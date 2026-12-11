@@ -1,0 +1,257 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 11:30:30 +0000
+Subject: [PATCH 06/20] A payer no remittance of the practice's carries is
+ priced by its own kind: the VA by Medicare's rate
+
+The biller saw a VA referral denial that only EMA showed listed at about two thirds of what
+the VA pays for the visit and its procedure. No remittance of VA community care ever reaches
+the practice, so the group has no lines of its own and no kind on file. The detector's rate for
+a line no remittance carries (Detector._rate, and _rate_as_sent for the clinician and place of
+service a claim's 837 names) passed the payer group alone, so the yardstick read the VA as a
+commercial plan and sized it by commercial plans' typical amounts.
+
+Now a group with no lines of its own is read first as the kind its name gives where Medicare's
+fee prices that kind (Detector._priced_kind: the VA's community care and TRICARE by regulation,
+Medicare, its Advantage plans, a supplement's share), so the VA's lines are sized by Medicare's
+rate, its PA and NP tier too. The list and the drawer show the same amount. A group with lines
+keeps its own rate, and a code Medicare's own remittances do not price keeps the typical amount
+it had, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                            |   7 +-
+ remitwatch/detect.py                          |  47 +++++--
+ ...test_rate_of_a_payer_with_no_remittance.py | 132 ++++++++++++++++++
+ 3 files changed, 173 insertions(+), 13 deletions(-)
+ create mode 100644 tests/test_rate_of_a_payer_with_no_remittance.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index b89fa96a87df7a07f30de895531c5bc72a1ec4d7..b9b77a9fd5c8cf880acdf1095bfc9594da7d8129 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -209,7 +209,12 @@ from the Claim & Claim Status report is listed too. With names shown, each shows
+ EMA's rows (the claim's policy number; the name from a remittance for another claim of the same EMA patient, when there
+ is one); with names off, initials, as for every other item. Each is
+ sized by the payer's usual rate for its codes and units (a second and later surgical procedure at the payer's usual
+-share), and one charge listed by two export layouts counts once. The newest export decides a claim's status: a
++share), and one charge listed by two export layouts counts once. A payer with no remittance of its own on file is sized
++as the kind of payer its name says, where Medicare's fee prices that kind: VA community care (no remittance of the VA's
++has ever arrived) and TRICARE at Medicare's rate, which they pay by regulation, and Medicare, its Advantage plans and a
++supplement the same way. A denial only EMA shows is sized by the same rule (the judge's reads of 11 Dec 2026: a VA
++referral denial was sized at the typical amount of commercial plans, about two thirds of what the VA pays). Where
++Medicare's own remittances price no such code, the other plans' typical amount is used, as before. The newest export decides a claim's status: a
+ spreadsheet's own creation time, or for a CSV the newest date among its rows.
+ 
+ Claims are read as far back as an item can still be open (the longest first-filing limit and appeal window); one sent
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index b47047893fe220e685e79502cc1ea61493aa4c67..57b4a78b6e74f95590055597dd2bb5c14e2d353b 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -13383,16 +13383,38 @@ class Detector:
+         its facility amount; else its product class's typical amount across settings. A claim with no remittance is never
+         sized at nothing (its charge, in EMA's checks) for want of one setting's lines. The class's lines of one setting too
+         few for a typical amount, or of every setting together, are read only in the last pass: the payer's own facility
+-        amount comes first (fix7c)."""
++        amount comes first (fix7c). A group with no remittance lines of its own is read as the kind its name gives where
++        Medicare's fee prices it (_priced_kind: the VA's community care at Medicare's rate), else as before."""
+         if not code:
+             return None
+-        for pos in ("office", "facility", "any"):
+-            rate, _b, _r = self.usual_rate({"payer_group": payer_group, "year": str(year or ""), "provider_tier": "unknown",
+-                                            "pos_class": pos, "pool": pos == "any"}, code)
+-            if rate is not None:
+-                return rate
++        for kind in self._priced_kinds(payer_group):
++            for pos in ("office", "facility", "any"):
++                rate, _b, _r = self.usual_rate({"payer_group": payer_group, "payer_kind": kind, "year": str(year or ""),
++                                                "provider_tier": "unknown", "pos_class": pos, "pool": pos == "any"}, code)
++                if rate is not None:
++                    return rate
+         return None
+ 
++    def _priced_kind(self, payer_group: str | None) -> str | None:
++        """The kind a payer group no remittance line of its own carries is priced as (_rate, _rate_as_sent: the lines of a
++        claim only EMA shows): the kind its name gives (the payer name rules, the VA's network) where Medicare's fee prices
++        that kind (MEDICARE_PRICED: the VA's community care and TRICARE by regulation, Medicare, its Advantage plans, a
++        supplement's share); None for a group whose own lines give its kind (the yardstick reads that, as before) and for
++        any other name (the commercial class, as before). No remittance of the VA's community care reaches the practice,
++        so its lines were read as a commercial plan's and sized by commercial plans' typical amounts (the judge's reads of
++        11 Dec 2026: a VA referral denial at about two thirds of what the VA pays)."""
++        g = " ".join(str(payer_group or "").split())
++        if not g or self.kinds.get(g) or self.kind_of_group.get(g):
++            return None
++        kind = VA_GROUP[1] if g == VA_GROUP[0] else next((k for _p, grp, k in _codes.PAYER_RULES if grp == g), None)
++        return kind if kind in MEDICARE_PRICED else None
++
++    def _priced_kinds(self, payer_group: str | None) -> tuple:
++        """The kinds a bare payer group is priced as, in turn: its kind by name (_priced_kind) first, where it has one, then
++        none (the yardstick's reading, as before), so a code Medicare's own remittances do not price keeps the size it had."""
++        kind = self._priced_kind(payer_group)
++        return (kind, None) if kind else (None,)
++
+     def _not_pursued_alone(self, lines: list[dict], code: str, dos: str | None, top: str | None) -> bool:
+         """Whether a service a whole claim's denial lists unpaid (its code and date, among the claim's `lines`) is one the rules
+         never pursue on their own, as the line rule reads a line: charged $1 or less ($0.00 and $0.01 included; every line of
+@@ -13590,12 +13612,13 @@ class Detector:
+             return None
+         line = {"payer_group": payer_group, "year": str(year or ""), "provider_tier": "nonphysician" if np_ else "unknown",
+                 "pos": pos if fac else None, "office_837": state}
+-        for p in (("facility", "any") if fac else ("office", "facility", "any")):
+-            rate, _b, _r = self.usual_rate(dict(line, pos_class=p, pool=p == "any"), code)
+-            if rate is not None:
+-                words = " and ".join(w for w, on in ((" for a PA or NP (the clinician the claim's 837 names)", np_),
+-                                                      (f" at a facility (place of service {pos} on the claim's 837)", fac)) if on)
+-                return rate, words.replace("  ", " ")
++        for kind in self._priced_kinds(payer_group):
++            for p in (("facility", "any") if fac else ("office", "facility", "any")):
++                rate, _b, _r = self.usual_rate(dict(line, payer_kind=kind, pos_class=p, pool=p == "any"), code)
++                if rate is not None:
++                    words = " and ".join(w for w, on in ((" for a PA or NP (the clinician the claim's 837 names)", np_),
++                                                          (f" at a facility (place of service {pos} on the claim's 837)", fac)) if on)
++                    return rate, words.replace("  ", " ")
+         return None
+ 
+     def _ratio(self, payer_group: str | None, code: str | None) -> float | None:
+diff --git a/tests/test_rate_of_a_payer_with_no_remittance.py b/tests/test_rate_of_a_payer_with_no_remittance.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..580ae8fc423f028fd5dfb0a66f76fd3866a3b1b5
+--- /dev/null
++++ b/tests/test_rate_of_a_payer_with_no_remittance.py
+@@ -0,0 +1,132 @@
++"""
++A payer no remittance of the practice's ever carries is priced by its own kind: the VA's community care by Medicare's fee.
++
++The judge's reads of 11 Dec 2026: a VA referral denial only EMA showed (no 835 for VA community care ever reaches the
++practice) was sized at about two thirds of what the VA pays here. The detector's rate for a line no remittance carries
++(Detector._rate, and _rate_as_sent for the clinician and place of service the claim's 837 names) passed the payer group
++alone; a group with no remittance lines of its own has no kind on file, so the rate read it as a commercial plan and
++sized it by commercial plans' typical amounts, though the VA's community care pays the Medicare rate by regulation (the
++yardstick's own design: Medicare's rate for Medicare, its Advantage plans, a supplement's share, the VA and TRICARE).
++
++Now a group with no lines of its own keeps the kind its name gives where Medicare's fee prices that kind, so the VA's
++lines are sized by Medicare's rate for the code (its PA and NP tier too). A group with lines keeps its own rate. Invented
++payers, NPIs, claims and amounts; the detector on the server's file store and on the compact image.
++"""
++from __future__ import annotations
++
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from tests.test_plan_rates import DR, NR, many, types  # noqa: E402
++from tests.test_sizes_and_rates import DOC, NP, World  # noqa: E402
++
++VA = "VA Community Care"
++# Medicare KY's own 2026 amounts on its remittances (invented), and a commercial plan's (its class's typical amount)
++MEDICARE = {"99212": "86.40", "17110": "58.20"}
++COMMERCIAL = {"99212": "52.10", "17110": "47.30", "11102": "88.80"}      # 11102: no Medicare line prices it
++
++
++@pytest.fixture(params=["file", "compact"])
++def kind(request):
++    return request.param
++
++
++def _world(tmp_path, kind: str) -> World:
++    w = World(tmp_path, kind)
++    types(w, (DOC, "127.80", DR, 1), (NP, "108.63", NR, 40))          # the physician and the NP typed by their Medicare visits
++    claims, n = [], 100
++    for code, amount in MEDICARE.items():
++        claims += many(n, 12, code, "150.00", amount, cfi="MB", prov=DR)
++        n += 20
++    w.remit(claims, "20260501", payer="KY MEDICARE", payer_id="15102")
++    claims = []
++    for code, amount in COMMERCIAL.items():
++        claims += many(n, 12, code, "150.00", amount)
++        n += 20
++    w.remit(claims, "20260501", payer="ANTHEM", payer_id="ANTTEST")
++    return w
++
++
++def test_the_vas_line_no_remittance_carries_is_sized_by_medicares_rate(tmp_path, kind):
++    w = _world(tmp_path, kind)
++    try:
++        det = w.run(today="2026-06-15")
++        for code, amount in MEDICARE.items():
++            assert det._rate(VA, code, "2026") == round(float(amount) * 100), (code, det._rate(VA, code, "2026"))
++        rate, basis, _r = det.usual_rate({"payer_group": VA, "payer_kind": det._priced_kind(VA), "year": "2026",
++                                          "provider_tier": "unknown", "pos_class": "office"}, "99212")
++        assert rate == 8640 and "the VA's community care pays the Medicare rate" in basis, (rate, basis)
++        # the claim's 837 names an NP at the office: Medicare's rate for a PA or NP
++        np_rate, words = det._rate_as_sent(VA, "99212", "2026", NP, "11", "KY")
++        assert np_rate == round(8640 * 0.85) and "PA or NP" in words, (np_rate, words)
++        # a code Medicare's own remittances do not price keeps the size it had (the typical amount, as before), never none
++        assert det._rate(VA, "11102", "2026") == 8880
++    finally:
++        w.store.close()
++
++
++def test_a_group_with_lines_of_its_own_keeps_its_own_rate(tmp_path, kind):
++    """The commercial plan's own rate stands; its kind is the one its lines give, whatever its name says."""
++    w = _world(tmp_path, kind)
++    try:
++        det = w.run(today="2026-06-15")
++        assert det._rate("Anthem / BCBS", "99212", "2026") == 5210
++        assert det._priced_kind("Anthem / BCBS") is None            # read from its own lines, as before
++        assert det._priced_kind(VA) == "va" and det._priced_kind("Medicare (other)") == "medicare"
++        assert det._priced_kind("Some Unnamed Plan") is None         # a name the rules do not know: the commercial class
++    finally:
++        w.store.close()
++
++
++# ------------------------------------------------------------------------------------------------ a whole run, EMA's side
++@pytest.fixture
++def _ema_env(monkeypatch):
++    from remitwatch import ema_checks as ec, ema_reports as er
++    from tests import ema_fixtures as F
++    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
++    monkeypatch.setenv("REMITWATCH_MODE", "server")
++    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
++    for k in ("VERCEL", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES",
++              "REMITWATCH_EMA_LEDGER", "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES"):
++        monkeypatch.delenv(k, raising=False)
++    ec._LAST_POST.clear()
++
++
++def test_a_va_referral_denial_only_ema_shows_is_worth_medicares_rate_in_the_list_and_the_drawer(tmp_path, _ema_env):
++    """The run on the server's store (EMA's reports are read there): the VA denied both lines of a visit for a missing
++    referral (CO-288), EMA posted it on a $0 check and wrote it off, and no remittance of the VA's is on file. The item is
++    worth Medicare's rate for each line (the VA's own payment for them), not the commercial plans' typical amounts, and the
++    drawer says the same amount."""
++    import datetime as dt
++
++    from remitwatch import ema_ledger as el, ema_reports as er, story
++    from tests import ema_fixtures as F
++    from tests.test_ema_wiring import SALT_HEX, adj, charge, load, one, pay, run
++    w = _world(tmp_path, "file")
++    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
++    try:
++        er.ensure_schema(w.store.conn)
++        w.store.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
++        w.store.conn.commit()
++        va, svc, posted = F.PAYERS["va"], dt.date(2026, 3, 9), dt.date(2026, 4, 20)
++        kw = dict(patient=1, svc=svc, payer=va, primary=va)
++        rows = []
++        for code, billed in (("99212", 140), ("17110", 90)):
++            rows += [charge(F.link_no(41), cpt=code, amount=billed, **kw), pay(F.link_no(41), F.check_no(41), 0, cpt=code, posted=posted, **kw),
++                     adj(F.link_no(41), "CO-288", billed, cpt=code, posted=posted, **kw)]
++        rows.append(charge(F.link_no(99), cpt="99212", patient=3, svc=dt.date(2026, 3, 20), posted=dt.date(2026, 5, 20),
++                           status="Payment Pending"))
++        load(w.store, lg, tmp_path, rows)
++        run(w.store, today="2026-06-01")
++        f = one(w.store, "signal='EMA_DENIED' AND COALESCE(stale,0)=0")
++        assert f["payer_group"] == VA and f["carc"] == "288", (f["payer_group"], f["carc"])
++        assert f["expected_cents"] == 8640 + 5820 and f["shortfall_cents"] == 8640 + 5820, (f["expected_cents"], f["evidence"])
++        nxt = story.next_step(w.store.conn, f["finding_id"], ledger=lg, today="2026-06-01")
++        assert nxt["expected_cents"] == f["expected_cents"], (nxt["expected_cents"], nxt["expected_basis"])
++    finally:
++        lg.close()
++        w.store.close()
+-- 
+2.43.0
+

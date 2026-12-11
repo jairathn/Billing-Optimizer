@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:17:48 +0000
+Subject: [PATCH 15/20] The dashboard-copy tests of the late corrected claim
+ and the strap dispute check the copy's own step
+
+What a reader of the tests would have missed: the two tests that run the serverless
+dashboard's copy for the corrected claim past an appeal window and for the strap
+beside a paid surgery only checked that the copy and the server agree. With either
+fix undone, both sides gave the old appeal or benefits step and the tests still
+passed, so neither fix was tested on the copy.
+
+What the tests do now: each also checks the copy's own step: "Do not appeal: ...
+window to appeal closed on ..." with the diagnosis a corrected claim points to the
+visit, and the coding dispute naming the same-day surgery. Undoing either fix (the
+corrected-claim limit read as a later window, the strap read beside its surgery)
+was seen to fail them. No rule changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_corrected_claim_limit_late.py | 4 ++++
+ tests/test_strap_beside_surgery.py       | 3 +++
+ 2 files changed, 7 insertions(+)
+
+diff --git a/tests/test_corrected_claim_limit_late.py b/tests/test_corrected_claim_limit_late.py
+index 6e59bcad1cecba288b7adc2acb31fb941a5251eb..4df93b379c2b97fdc73ff5003232f7004257f904 100644
+--- a/tests/test_corrected_claim_limit_late.py
++++ b/tests/test_corrected_claim_limit_late.py
+@@ -160,6 +160,10 @@ def test_the_dashboards_copy_gives_the_same_corrected_claim_step(tmp_path):
+     copy = dashboard_copy(w.store, tmp_path)
+     there = story.next_step(copy.conn, f["finding_id"], today=LATE)
+     assert (there["route"], there["action"]) == (server["route"], server["action"]), there["action"]
++    # the copy's own step, not only its agreement with the server's: the corrected claim, never the appeal
++    assert there["route"] == "corrected" and there["action"].startswith("Do not appeal: Anthem / BCBS Medicaid's window to appeal "
++                                                                        "closed on Sep 12, 2026"), there["action"]
++    assert "point that problem's own diagnosis to 99214-24" in there["action"], there["action"]
+     copy.close()
+     w.store.close()
+ 
+diff --git a/tests/test_strap_beside_surgery.py b/tests/test_strap_beside_surgery.py
+index 29c902cdafcd0d6337857bb1970846378f14a0d8..3d11ff6d6286c5822074ef8a74abba2304857fcd 100644
+--- a/tests/test_strap_beside_surgery.py
++++ b/tests/test_strap_beside_surgery.py
+@@ -121,6 +121,9 @@ def test_the_dashboards_copy_gives_the_same_dispute(tmp_path):
+     copy = dashboard_copy(w.store, tmp_path)
+     there = story.next_step(copy.conn, f["finding_id"], today=TODAY)
+     assert (there["route"], there["action"]) == (server["route"], server["action"]), there["action"]
++    # the copy's own step, not only its agreement with the server's: the coding dispute, never the benefits check
++    assert there["route"] == "appeal" and there["action"].startswith("Appeal to UHC Medicare Advantage: 29581 was a service separate "
++                                                                     "from the same-day 12034"), there["action"]
+     copy.close()
+     w.store.close()
+ 
+-- 
+2.43.0
+

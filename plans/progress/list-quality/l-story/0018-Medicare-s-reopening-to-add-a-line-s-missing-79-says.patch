@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:27:34 +0000
+Subject: [PATCH 18/20] Medicare's reopening to add a line's missing 79 says
+ where its 20 percent coinsurance goes once paid
+
+What the biller saw: a line denied inside another surgery's global period for
+lacking the 79 its paid twin line carries, at Medicare Part B, had the reopening
+and the fallback redetermination as its steps, and stopped there. The judge's step
+went on: once Medicare pays its 80 percent, the 20 percent coinsurance is the
+secondary payer's to bill.
+
+What the rule does now: the reopening's steps end with where the coinsurance goes
+once Medicare pays: to the supplement Medicare crossed the claim over to, as the
+claim's first answer did (check that it arrives); else to the secondary payer EMA
+names; else to the patient's secondary payer if there is one, or the patient. The
+route, the amount and the reopening are unchanged. Tested on the file store and
+the compact store; docs/OPERATIONS.md says it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md             |  2 +-
+ remitwatch/story.py            | 11 +++++++++++
+ tests/test_global_period_79.py | 16 ++++++++++++++++
+ 3 files changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index fd893a4b5d035bba3dab8aeeebc0c1b5b63b5a22..b63ef35932d4b556f50d4ef185454a0b9ffcd9d8 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1194,7 +1194,7 @@ Every day (whoever works the claims):
+    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+    An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first. A main procedure the payer answered on the claim with nothing paid and no denial reason (only the contract's write-down of its charge) is on the claim: the step says to ask the payer why it paid nothing for it, and to let the add-on go too if that stands, never to send a corrected claim adding it.
+-   A procedure denied as inside another surgery's global period (CO-97 with M144, pre- and post-operative care in the surgery's payment, or N525), billed without modifier 79 while another line of the same claim and day was billed with 79 and paid, lacks only the 79: the paid line shows the visit's procedures were unrelated to the earlier surgery. It is listed as a modifier to fix ("Fix and resubmit"), never as a bundled procedure to appeal. For Medicare Part B the step asks for a reopening (a clerical error, within a year of the remittance) to add 79, naming the paid line, and if the reopening is refused, a redetermination with the operative note by its own date. For other payers it is a corrected claim adding 79, let go if the note shows the line was part of the earlier surgery's own care; past the plan's corrected-claim limit, inside its window to dispute, the dispute asks for the line with 79 added, never as billed. No bulk appeal takes it. A global-period denial with no such paid line stays an appeal. Where the remark is N525, or M144 with an earlier surgery on file whose global period covers the date, its argument is modifier 79, never that the codes are separately reportable. M144 with no such surgery on file is read as a procedure bundled into a surgery of the same day (payers use M144 for that too): its argument is a separate lesion or site, and the step says 79 is right instead if an earlier surgery not on file covers the date. The payer's earlier payment of the same code on a day whose surgery's global period covers this date (that surgery's own payment) is never cited as the payer paying the code.
++   A procedure denied as inside another surgery's global period (CO-97 with M144, pre- and post-operative care in the surgery's payment, or N525), billed without modifier 79 while another line of the same claim and day was billed with 79 and paid, lacks only the 79: the paid line shows the visit's procedures were unrelated to the earlier surgery. It is listed as a modifier to fix ("Fix and resubmit"), never as a bundled procedure to appeal. For Medicare Part B the step asks for a reopening (a clerical error, within a year of the remittance) to add 79, naming the paid line, and if the reopening is refused, a redetermination with the operative note by its own date. Its steps also say where the 20 percent coinsurance goes once Medicare pays: to the supplement Medicare crossed the claim over to (check that it arrives), to the secondary payer EMA names, or else to the patient's secondary payer if there is one, or the patient. For other payers it is a corrected claim adding 79, let go if the note shows the line was part of the earlier surgery's own care; past the plan's corrected-claim limit, inside its window to dispute, the dispute asks for the line with 79 added, never as billed. No bulk appeal takes it. A global-period denial with no such paid line stays an appeal. Where the remark is N525, or M144 with an earlier surgery on file whose global period covers the date, its argument is modifier 79, never that the codes are separately reportable. M144 with no such surgery on file is read as a procedure bundled into a surgery of the same day (payers use M144 for that too): its argument is a separate lesion or site, and the step says 79 is right instead if an earlier surgery not on file covers the date. The payer's earlier payment of the same code on a day whose surgery's global period covers this date (that surgery's own payment) is never cited as the payer paying the code.
+    A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+ 4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index e4eaefa930e8ddd6d456c58317d2b5fbedd5f77a..922422dbadd814fcad9123b236a970195d2fa128 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2922,6 +2922,17 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+                     steps.append(f"If {grp} refuses the reopening, file a redetermination by {day(redet)} with the operative note showing "
+                                  f"{f.get('procedure_code') or 'the line'} was unrelated to the earlier surgery; Medicare takes no faxed "
+                                  "redeterminations.")
++                if g79:
++                    # once Medicare pays its 80 percent, the 20 percent coinsurance is the secondary payer's or the patient's (the
++                    # judge read of 11 Dec 2026): the supplement Medicare crossed the claim over to, EMA's secondary payer, or a check
++                    xo = next((x.get("crossover") for x in fx["r835"]["rows"] if x.get("crossover")), None)
++                    sec = next((ln.get("secondary_payer") for ln in fx["ema"]["lines"] if ln.get("secondary_payer")
++                                and str(ln.get("secondary_payer")).strip().lower() not in ("none", "-", "")), None)
++                    steps.append(f"Once {grp} pays it, its 20 percent coinsurance goes to {xo} on Medicare's crossover, as the claim's "
++                                 "first answer did: check that it arrives." if xo else
++                                 f"Once {grp} pays it, bill its 20 percent coinsurance to the secondary payer, {sec}." if sec else
++                                 f"Once {grp} pays it, bill its 20 percent coinsurance to the patient's secondary payer, if the patient "
++                                 "has one, or to the patient.")
+             else:
+                 steps.append(f"File the redetermination on {_mac_portal(f)} or by mail, with the records the remark asks for; "
+                              "Medicare takes no faxed redeterminations.")
+diff --git a/tests/test_global_period_79.py b/tests/test_global_period_79.py
+index ffb2f3a6add67a4ae66efee9c082bffba3b0b241..c58be15016bc7c0644ede061e1acff9401a97e44 100644
+--- a/tests/test_global_period_79.py
++++ b/tests/test_global_period_79.py
+@@ -336,3 +336,19 @@ def test_the_dashboards_copy_argues_79_for_m144_inside_an_earlier_surgerys_globa
+     assert "CO-97 with M144 puts 15002 inside another surgery's global period" in there["action"], there["action"]
+     copy.close()
+     w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_the_medicare_reopening_names_where_the_20_percent_goes_once_paid(tmp_path, kind):
++    """Once Medicare reopens the line and pays its 80 percent, the 20 percent coinsurance is the secondary payer's, where the
++    patient has one, else the patient's: the reopening's steps say so, as the judge's step did. Nothing else changes: the
++    route, the amount and the reopening itself."""
++    w = World(tmp_path, kind)
++    _graft_days(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    assert nxt["route"] == "corrected" and nxt["expected_cents"] == f["shortfall_cents"], nxt["route"]
++    assert any(s.startswith("Once Medicare KY (CGS J15) pays it, bill its 20 percent coinsurance to the patient's secondary payer, if "
++                            "the patient has one, or to the patient") for s in nxt["steps"]), nxt["steps"]
++    w.store.close()
+-- 
+2.43.0
+

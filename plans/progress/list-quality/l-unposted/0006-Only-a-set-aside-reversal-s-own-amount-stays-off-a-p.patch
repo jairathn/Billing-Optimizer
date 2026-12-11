@@ -1,0 +1,172 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:08:12 +0000
+Subject: [PATCH 6/7] Only a set-aside reversal's own amount stays off a
+ payment's offset
+
+The biller could see a supplement's payment listed "not posted in EMA"
+for money EMA held. EMA had filed the payment's lines under the number
+of a later remittance of the same payer, one whose only claim was a
+reversal of another payment (a second unit paid on paper) that EMA
+never posted. The rule that keeps such a reversal off the payment it
+did not undo kept that whole remittance off the payment's offset, so
+EMA's money under its number, this payment's own, could no longer meet
+the payment it belonged to.
+
+The claim-by-claim reading now carries, for each such remittance, what
+the reversals set aside there took back, and the offset keeps only that
+amount away from the payment they were set aside for. What else EMA
+holds under that remittance's number can still be set against it, as
+before the rule. A reversal EMA never posted still never cuts the
+payment it did not undo, and a payment made again after the reversal is
+still set against it. OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                |  8 ++++---
+ remitwatch/ema_checks.py          | 38 +++++++++++++++++++------------
+ tests/test_unposted_list_fixes.py | 18 +++++++++++++++
+ 3 files changed, 47 insertions(+), 17 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 5094808860b58df50a97dac7554606aee74156f0..45fbd9a4ad044a6449d8f4b162d63af1aa306f82 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -924,9 +924,11 @@ dropped.
+   wrong number, or on the patient's other visit). An over-posting on another patient's claim never makes a payment's
+   item smaller: that payment is listed for all EMA lacks, and the over-posting is counted on its own. Nor does a
+   reversal of another payment that EMA never posted (it reads as EMA holding more than that remittance paid): when it
+-  undid a payment no 835 carries (set aside above), it is never set against an earlier payment of the payer it did not
+-  undo. A payment the payer made again after it, which EMA never posted, can still be set against it: EMA's posting of
+-  the payment it reversed stands for the new one. The audit sets no check against another.
++  undid a payment no 835 carries (set aside above), its amount is never set against an earlier payment of the payer it
++  did not undo. Only its amount: what else EMA holds under that remittance's number (the earlier payment's own money,
++  filed there by mistake) can still be set against that payment. A payment the payer made again after it, which EMA
++  never posted, can still be set against it: EMA's posting of the payment it reversed stands for the new one. The audit
++  sets no check against another.
+ - **The four denial codes it left out.** 246 (a code reported for information) stays out. 209 (the patient cannot be
+   billed; it may go to a next payer) is counted as a second payer never billed when a second payer that is not Medicaid
+   is on file and nobody else answered, even when EMA wrote the balance off. 24 (capitation) is a denial like any other,
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index c0fbd4cb8da2e447797d08f518fa3d2f815f4750..c2ef1ed132ac450005b646a9351841f7e7f0fcb7 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1010,7 +1010,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+     newer word on a claim, a recoupment of another claim EMA posted under the check, money EMA posted under another
+     number, a payment the same payer made twice with EMA holding one, and the payment's own fee are not money to post. A
+     reversal of another payment no 835 on file carries (EMA posted that payment with no 835) is never taken from this one
+-    (_unfiled_reversals: its facts go in the evidence, 'unfiled_reversals'), nor is its remittance offset against it.
++    (_unfiled_reversals: its facts go in the evidence, 'unfiled_reversals'), nor is its own amount on its remittance offset
++    against it.
+     A payment whose own number EMA carries only as $0 rows is first tested, like one no EMA check carries, for money
+     posted under another number, by the payer EMA names on those rows (_zero_row_payers).
+     The item is what is left, never more than the trace's difference; what the claims explain is counted apart
+@@ -1244,17 +1245,21 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                 s["explained"] -= take
+                 room -= take
+             # only a payment whose story this one shares (_offset_touches): a stranger's shortfall is never what EMA
+-            # over-posted here (the judge read of 11 Dec 2026). Nor a payment this one reversed nothing of: a later reversal
+-            # of another payment, which K8 set aside for it (_unfiled_reversals' 'unfiled_tks'), reads as an over-posting
+-            # when EMA never posted it, and is that other payment's story (the review of 11 Dec 2026)
++            # over-posted here (the judge read of 11 Dec 2026)
+             near = sorted((s for s in shorts if s["left"] > 0 and s["tk"] in mine
+-                           and o["tk"] not in ((s.get("judged") or {}).get("unfiled_tks") or ())
+                            and abs(_days(s["paid_on"], o["paid_on"]) or 999) <= OFFSET_DAYS),
+                           key=lambda s: (abs(_days(s["paid_on"], o["paid_on"]) or 0), s["paid_on"], s["tk"]))
+             for s in near:
+                 if room <= 0:
+                     break
+-                take = min(room, s["left"])
++                # never the reversal of another payment that K8 set aside for this one (_unfiled_reversals' 'unfiled_tks'):
++                # EMA never posting it reads as an over-posting of its remittance, and that is the other payment's story
++                # (the review of 11 Dec 2026). Only the reversal's own amount: what else EMA holds under that remittance's
++                # number (this payment's money filed under it, say) is still this payment's (the review's second pass)
++                cut = int(((s.get("judged") or {}).get("unfiled_tks") or {}).get(o["tk"]) or 0)
++                take = min(room - cut, s["left"])
++                if take <= 0:
++                    continue
+                 s["left"] -= take
+                 room -= take
+             o["left"] = -room
+@@ -1794,8 +1799,8 @@ def _unfiled_reversals(procs_b: list[tuple], tk: str, me: tuple, rows: list[tupl
+     read as it). A reversal whose original is on file, or whose other payment EMA does not hold, is read as before.
+     `procs_b`: the payer's processings of the bill's claim ids (payment, day, status, paid, payer, claim key); `rows`:
+     EMA's postings on the bill (_claims_unposted's rows). Returns (the reversals' claim keys, the indexes of those
+-    postings in `rows`, the facts for the item's evidence, {the reversals' payments: their days}: the remittances whose
+-    difference in EMA is that other payment's story too)."""
++    postings in `rows`, the facts for the item's evidence, {the reversals' payments: [their day, what they took back]}: the
++    remittances whose difference in EMA is, to that amount, that other payment's story too)."""
+     mine = sorted((p for p in procs_b if _same_835_payer(p[4], me)), key=lambda p: (p[1], p[0], p[5]))
+     originals = [p for p in mine if p[2] != "22" and p[3] > 0]
+     used: set = set()
+@@ -1845,7 +1850,7 @@ def _unfiled_reversals(procs_b: list[tuple], tk: str, me: tuple, rows: list[tupl
+             continue
+         skip.add(p[5])
+         drop |= set(took)
+-        pays[p[0]] = str(p[1])[:10]
++        pays.setdefault(p[0], [str(p[1])[:10], 0])[1] -= int(p[3])
+         paid_rows = [rows[i] for i in took if rows[i][6] > 0]
+         facts.append({"date": str(p[1])[:10], "cents": -int(p[3]),
+                       "codes": sorted({str(r[1]) for r in paid_rows if r[1]}),
+@@ -2191,7 +2196,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+     (_credit_given_back): a posting to tidy in EMA, never money to post. A reversal of the payer whose original no 835 on
+     file carries, where EMA holds that other payment under a number no 835 carries (_unfiled_reversals), is no word on
+     this payment: it and EMA's postings of that payment are set aside ('unfiled': their facts, for the item's evidence;
+-    'unfiled_tks': the remittances of those reversals later than this payment, never offset against it).
++    'unfiled_tks': {the remittances of those reversals later than this payment: what the reversals took back there}, an
++    amount never offset against it).
+     Returns {transaction key: {'missing', 'kept', 'paid', 'taken_back', 'under_check', 'elsewhere', 'twice', 'fee', 'copy',
+     'bonus', 'credited', 'claims', 'claims_missing', 'unfiled' and 'unfiled_tks' where any, 'missing_claims' and
+     'over_claims' where any (_missing_claim)}}, in cents; nothing for a payment with no claims on file."""
+@@ -2422,10 +2428,14 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+                 unfiled |= skip
+                 drop_of[b] = drop
+                 res.setdefault("unfiled", []).extend(facts)
+-                # those reversals' remittances, when later than this payment (the reading before took them from it): what EMA
+-                # lacks of one (a reversal EMA never posted reads as an over-posting of its remittance) is the other
+-                # payment's story too, never offset against this one (unposted_remits)
+-                res["unfiled_tks"] = sorted(set(res.get("unfiled_tks") or ()) | {t for t, d_ in rev_pays.items() if d_ > day})
++                # those reversals' remittances, when later than this payment (the reading before took them from it), with what
++                # the reversals took back there: what EMA lacks of one (a reversal EMA never posted reads as an over-posting of
++                # its remittance) is the other payment's story too, never offset against this one, up to that amount
++                # (unposted_remits)
++                for t, (d_, c_) in rev_pays.items():
++                    if d_ > day:
++                        res.setdefault("unfiled_tks", {})
++                        res["unfiled_tks"][t] = res["unfiled_tks"].get(t, 0) + int(c_)
+         by_bill: dict[str, dict] = {}
+         named: list = []                    # the claims whose money EMA lacks, as the item names them (_missing_claim)
+         overs: list = []                    # the claims EMA holds more of under the payment's checks than it left there
+diff --git a/tests/test_unposted_list_fixes.py b/tests/test_unposted_list_fixes.py
+index 02e2aec2e407f6c21a57e14f288f28420366c34b..03fb9e1567a1717a0f79787ac02bf03330bd56c0 100644
+--- a/tests/test_unposted_list_fixes.py
++++ b/tests/test_unposted_list_fixes.py
+@@ -848,6 +848,24 @@ def test_a_reversal_of_another_payment_ema_never_posted_never_offsets_this_one(w
+     assert (s["offset_n"], s["offset_cents"], s["over_n"], s["over_cents"]) == (0, 0, 1, 1554), s
+ 
+ 
++def test_a_payment_ema_posted_under_the_reversals_number_is_still_offset_by_it(world, tmp_path):
++    """The review of 11 Dec 2026: the same reversal EMA never posted, 41 days after the day-31 payment, but EMA filed the
++    day-31 payment's four lines under the reversal remittance's number instead of the payment's own. The rule that keeps
++    the reversal off the payment's offset kept that whole remittance off it, so the payment read 'not posted in EMA' for
++    the $74.39 EMA holds under that number. Only the reversal's own $15.54 stays off the offset: what EMA holds there
++    beyond it is this payment's, and nothing is listed."""
++    store, lg = world
++    tk, rows, ar = _unit_two(store, reversal_posted=False, back_out=False, rev_on=D(2026, 5, 13))
++    for r in rows:
++        if r.get("Check Number") == "SUPEFT0031":
++            r["Check Number"] = "SUPEFT0104"        # EMA filed this payment under the reversal's number
++    load(store, lg, tmp_path, rows, ar)
++    run(store, today="2026-09-05")
++    assert listed(store, tk) == [], said(store, tk)
++    s = summary(store)
++    assert (s["offset_n"], s["offset_cents"], s["over_n"], s["n"]) == (1, 7439, 1, 0), s
++
++
+ def test_a_payment_again_of_the_reversed_unit_is_offset_by_the_reversal_ema_never_posted(world, tmp_path):
+     """Control: 45 days after that reversal the supplement paid the second unit again on an 835, and EMA posted neither the
+     reversal nor the new payment: EMA still holds the paper payment, which stands for the new one, so the new payment
+-- 
+2.43.0
+

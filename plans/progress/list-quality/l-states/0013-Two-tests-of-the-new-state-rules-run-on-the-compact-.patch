@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 13:20:41 +0000
+Subject: [PATCH 13/20] Two tests of the new state rules run on the compact
+ image too
+
+The review of 11 Dec 2026 (L6) found that the tests of a follow-up date on a Medicare claim never sent again
+(tests/test_follow_up_nothing_sent.py) and of a late-filing write-off made while the filing limit was open
+(tests/test_own_late_filing_write_off.py) ran on the server's store file and the dashboard's copy only. The serverless
+cycle analyses on the compact in-memory image, so CLAUDE.md asks for that store too.
+
+Both files now take the store fixture that gives the file store and the compact image (tests/test_scoreboard_year), so
+every test in them runs on each, the dashboard's copy built from the store it ran on (as the serverless site builds it from
+its compact image). All pass on both; no code changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_follow_up_nothing_sent.py    | 6 ++++--
+ tests/test_own_late_filing_write_off.py | 8 +++++---
+ 2 files changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/tests/test_follow_up_nothing_sent.py b/tests/test_follow_up_nothing_sent.py
+index 6f49b6f7ed8a31c5ed32a83185f3491e45492a94..d14cbdfec78885ddb6aa1f6e05a6df64b7a4ec47 100644
+--- a/tests/test_follow_up_nothing_sent.py
++++ b/tests/test_follow_up_nothing_sent.py
+@@ -12,7 +12,8 @@ follow_up_nothing_sent, route corrected, the kind "Fix and resubmit"), by Medica
+ Only where an 837 would show the fix: traditional Medicare's new claim after MA130 goes through the clearinghouse. A claim
+ sent after the answer, an 837 feed that ends before the follow-up date, a follow-up date still ahead and another payer's
+ denial (a corrected claim can go through its portal, which leaves no 837) keep their rules. Invented data only (the
+-builders of tests/test_states.py and tests/test_guard_a.py), on the server's store and on the dashboard's copy.
++builders of tests/test_states.py and tests/test_guard_a.py), on the server's store file and on the compact image the
++serverless cycle analyses (the review of 11 Dec 2026, L6), each with the dashboard's copy built from it.
+ """
+ from __future__ import annotations
+ 
+@@ -24,7 +25,8 @@ from remitwatch import states, story, x12_837
+ from tests import ema_fixtures as F
+ from tests.test_guard_a import ar_line, send_837
+ from tests.test_states import item, line_key, ln, pay, remit
+-from tests.test_story import _env, dashboard_copy, ledger, store  # noqa: F401  (fixtures, as the suite imports them)
++from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
++from tests.test_story import _env, dashboard_copy, ledger  # noqa: F401  (fixtures, as the suite imports them)
+ 
+ D = dt.date
+ P = F.PAYERS
+diff --git a/tests/test_own_late_filing_write_off.py b/tests/test_own_late_filing_write_off.py
+index f97b27eee33a6856725687a48e5907ac9433e244..0ea66003f7bc54ff167c759481fe31547cdcb1cf 100644
+--- a/tests/test_own_late_filing_write_off.py
++++ b/tests/test_own_late_filing_write_off.py
+@@ -12,8 +12,9 @@ filing limit for the service has not passed, the item is routed by its own denia
+ reverse the write-off. A payer's own late-filing denial (an 835 with CO-29), and a write-off after the filing limit
+ passed, keep the late-filing step.
+ 
+-Invented data only (the builders of tests/test_states.py, tests/ema_fixtures.py), on the server's store with its ledger
+-and on the dashboard's copy the serverless site serves.
++Invented data only (the builders of tests/test_states.py, tests/ema_fixtures.py), on the server's store file with its
++ledger and on the compact image the serverless cycle analyses (the review of 11 Dec 2026, L6), each with the dashboard's
++copy the serverless site serves built from it.
+ """
+ from __future__ import annotations
+ 
+@@ -24,7 +25,8 @@ import pytest
+ from remitwatch import ema_checks as ec, settled, states, story
+ from tests import ema_fixtures as F
+ from tests.test_states import SVC, adj, charge, item, later, line_key, ln, load, remit, pay
+-from tests.test_story import _env, dashboard_copy, ledger, store  # noqa: F401  (fixtures, as the suite imports them)
++from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
++from tests.test_story import _env, dashboard_copy, ledger  # noqa: F401  (fixtures, as the suite imports them)
+ 
+ D = dt.date
+ P = F.PAYERS
+-- 
+2.43.0
+

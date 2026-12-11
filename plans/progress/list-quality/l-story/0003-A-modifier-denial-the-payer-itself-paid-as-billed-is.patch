@@ -1,0 +1,629 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 11:42:32 +0000
+Subject: [PATCH 03/20] A modifier denial the payer itself paid as billed is
+ asked to be reprocessed as billed, never corrected
+
+What the biller saw: a visit billed with modifier 57 on a surgery day, denied
+CO-16 with N822 (a modifier missing), told the biller to add or correct the
+modifier on a corrected claim. The modifier was right: the plan had paid most of
+its earlier denials of the same kind as billed, on the original claim with the
+modifier unchanged, and the 835 archive showed it.
+
+What the rule does now: detection reads the payer's own record for a modifier
+denial (Detector.paid_as_billed): its other lines of the same code (every level
+of an office visit counts) with the same modifiers, denied with the same reason
+and remark, then paid as billed by a later answer, against those paid only once
+corrected (a replacement claim, or other modifiers). Where at least three were
+paid as billed and more than were corrected, the item is a dispute (actionable
+appeal, evidence paid_as_billed, the same id): its step asks the payer to
+reprocess the line as billed with the visit note, names how many it paid that
+way and the newest, says one request can list every such denial still open,
+and says not to send a corrected claim changing the modifier. Its kind of work
+is "Appeal with the visit note" in every list, count, export and row; the
+export's step and the packet are the same dispute, the packet naming the
+payer's record; its date is the payer's window to dispute. Past that window,
+inside a later corrected-claim limit, a corrected claim goes only where the note
+shows the modifier was wrong. A payer that paid the earlier ones only once
+corrected, fewer than three, another payer's record, Medicare Part B and a payer
+that takes no appeal keep the corrected claim. Tested on the file store, the
+compact store and the dashboard's copy, with the rows checked in node;
+docs/OPERATIONS.md says the rule.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                   |   2 +
+ remitwatch/appeals.py                |  21 ++-
+ remitwatch/detect.py                 |  93 ++++++++++-
+ remitwatch/insights.py               |  21 ++-
+ remitwatch/states.py                 |  10 +-
+ remitwatch/static/today.js           |   2 +
+ remitwatch/story.py                  |  21 +++
+ tests/late_kind_row_check.js         |   5 +
+ tests/test_paid_as_billed_pattern.py | 223 +++++++++++++++++++++++++++
+ 9 files changed, 393 insertions(+), 5 deletions(-)
+ create mode 100644 tests/test_paid_as_billed_pattern.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 484a4c71806222968834cc082ceb656738230aed..bd3f4d5fc09b301c99bfab841afcbb1cf6ca6517 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1224,6 +1224,8 @@ A denial to appeal that a corrected claim can also fix (an authorization number,
+ 
+ The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day, and its next step says not to send a corrected claim. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. The item's last day is the same as before. A payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before.
+ 
++A modifier denial the payer itself pays as billed. Some plans deny a line for a missing or wrong modifier (CO-16 with N822, for example a visit billed with modifier 57 on a surgery day) and later pay most such lines as billed: on the original claim, the modifier unchanged, with no corrected claim. Detection reads each payer's own record for the denial: its other lines of the same code (every level of an office visit counts) with the same modifiers, denied with the same reason and remark, then paid as billed by a later answer, against those it paid only once corrected (a replacement claim, or other modifiers). Where it paid at least three as billed, and more than it paid once corrected, the new denial is not a billing error to correct. Its step asks the payer to reprocess the line as billed, with the visit note, names how many it paid that way and the newest one, says one request can list every denial like it still open, and says not to send a corrected claim changing the modifier. Its kind of work is "Appeal with the visit note", its date is the payer's window to dispute, and its packet is a dispute that names the payer's record. If that window closes while a later corrected-claim limit is still open, a corrected claim goes only where the note shows the modifier was wrong; otherwise the item is let go. A payer that paid the earlier ones only once corrected, fewer than three, another payer's record, Medicare Part B (its clerical fixes have their own routes) and a payer that takes no appeal of a claim denial keep the corrected claim, as before.
++
+ How a date is counted. A window the payer states in months or years is counted in calendar months to the same day of the month (Humana's 18 months from May 24, 2025 end on November 24, 2026; two years from March 5, 2026 end on March 5, 2028), or on the month's last day when it has no such day (18 months from August 31 end on the last day of February). A window stated in days is counted in days. Medicare Part B's 120 days for a redetermination run from receipt of the remittance, which the regulation presumes is 5 days after its date (42 CFR 405.942(a)(1)), so the date shown is 125 days after the remittance. A window is open through the whole of its last day where the practice is: the site's "today" is the date in `REMITWATCH_TZ` (Eastern unless set), so an item due today stays listed, and Appeal by fax works, until midnight there.
+ 
+ A line Medicare denied that another payer answered afterwards (the owner's decision of 29 Nov 2026). When traditional Medicare (a Medicare contractor or Railroad Medicare) denied a line for a reason that names no other payer, and another payer answered the claim after it (Medicare's own crossover to Medicaid or a supplement, or a claim sent to that payer), the item stays in Work now while Medicare's own last window is open, even after the other payer's window to dispute its answer has closed. Its next step is the one Medicare's answer takes for its reason: an appeal (a redetermination), a decision first (a benefits check, for example), or a reopening of a clerical error, and the reopening once only it is left; while the other payer's window to dispute its answer is open too, the other payer's answer is named beside it. A short payment Medicare made is kept open the same way, and the words say Medicare's payment still stands, never a denial. Once Medicare's window has closed, the other payer's answer is worked while its own window is open, and the item closes on the later of the two dates. A Medicare denial whose reason names another payer (CO-22, 24, 26, 27, 31, 32, 33, 109, 177, 200, B9, B11, or the remark N418, a misrouted claim) and every first payer that is not Medicare itself, Medicare Advantage included, close when the other payer's window closes. An answer that came on Medicare's crossover says that Medicare itself sent the claim on: nobody rebilled it, and the crossover is never counted as a day someone worked the item. Three things keep the old rule for such a line, so it is never reopened for Medicare's appeal: a decision not to appeal on file (EMA's billing note), Medicare's own reversal of the line, and the archive's likely payment (checked first). Where the other payer takes no appeal of a claim denial (Kentucky Medicaid), its window is named as the time to send it a corrected claim, never a dispute. While the other payer's window keeps the item open after Medicare's has closed, that later day is the item's last day in every figure (at risk, lost, the weekly self-audit).
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index 69799ea2ee2146a18a4c614fa7d98abbe329b918..9e39733b0f0e01c2781040ee91a70567353b175e 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -131,6 +131,15 @@ MEDICARE_NEXT = {
+ 
+ LATE_DISPUTE_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the note before its "
+                      "window to dispute closes: ask it to reprocess the claim as billed where the note supports it.")
++AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit note: it paid its other lines denied the same way as "
++                  "billed (the item names them). Do not send a corrected claim changing the modifier.")
++
++
++def as_billed(f: dict) -> dict | None:
++    """A modifier denial detection gives a dispute because its payer paid its other lines denied the same way as billed
++    (states.paid_as_billed): that record, else None."""
++    from .states import paid_as_billed
++    return paid_as_billed(f)
+ 
+ 
+ def next_step(f: dict) -> str | None:
+@@ -142,6 +151,8 @@ def next_step(f: dict) -> str | None:
+         return None
+     if late_dispute(f):
+         return LATE_DISPUTE_NEXT
++    if as_billed(f):
++        return AS_BILLED_NEXT
+     if f.get("payer_kind") == "medicare" and f.get("actionable") == "correct_and_resubmit":
+         return MEDICARE_NEXT[_medicare_route(f)]
+     return None
+@@ -409,9 +420,11 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
+             ask = (f"Requested action: reprocess CPT {billed} as billed at the expected allowed amount of {money(f.get('expected_cents'))} "
+                    f"(versus {money(f.get('allowed_cents'))} allowed), with the member's cost share and the plan's payment recalculated on it.")
+         attachments += ["Complete progress note for the date of service, signed", "Any orders, results, outside records and prescriptions referenced in the note", "AMA CPT E/M MDM table (2021 guidelines) with the applicable rows highlighted"]
+-    elif late_dispute(f):
++    elif late_dispute(f) or as_billed(f):
+         # a corrected claim's denial past the payer's corrected-claim limit, open only under its window to dispute the answer
+-        # (states' open_late, late window 'appeal'): a dispute of the answer as billed, never the corrected claim
++        # (states' open_late, late window 'appeal'), or a modifier denial the payer paid as billed on its other lines
++        # (states.paid_as_billed): a dispute of the answer as billed, never the corrected claim
++        pab = as_billed(f)
+         mods = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
+         billed = f"{code}-{mods}" if code and mods else code
+         subject = f"Claim payment dispute: {billed or 'claim'} denied ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})".replace(" )", ")")
+@@ -423,6 +436,10 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
+             ("The claim was billed correctly, as the attached record documents:\n\n" + "\n".join("  " + p for p in clinical)) if clinical else
+             "The claim was billed correctly, as the attached record documents: [describe what the note shows that supports the code and "
+             "its modifiers as billed].",
++            *(["", f"The plan has paid as billed {pab['n']} other {'line' if int(pab['n']) == 1 else 'lines'} of CPT "
++                   f"{', '.join(pab.get('codes') or [code])} with modifier {','.join(pab.get('modifiers') or [])} that it first denied "
++                   f"for the same reason, with the modifier unchanged and no corrected claim, most recently on {pab.get('last')}."]
++              if pab else []),
+             "",
+             "We ask that the line be reprocessed as billed and paid.",
+         ])
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 974069d7205096431455ba9944f5ae6148b74343..461c069dd94937a57f48408385f53cf3218dbbb9 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -191,6 +191,9 @@ CONTRACT_REMARKS = {"N381"}         # "consult our contractual agreement": a CO-
+ PAIR_ORDER_MIN, PAIR_ORDER_SHARE = 5, 0.8   # a payer's own ranking of two procedures: claims needed, share ranked first
+ IGNORE_CARCS = {"45", "253", "144", "23", "94", "187", "59", "131", "237", "A2", "P1", "W1", "3", "2", "1"}
+ MODIFIER_RARCS = {"N822", "N823", "N519", "M78", "N793"}
++# a modifier denial the payer's own record pays as billed (Detector.paid_as_billed): at least this many of its other lines
++# of the same kind paid as billed after the same denial, and more than were paid only once corrected
++PAID_AS_BILLED_MIN = 3
+ CODING_RARCS = {"M20", "M51", "N56", "M53"}
+ LEVEL_RARCS = {"M25", "N657", "N610", "M85", "N22"}     # level-of-service remarks; only meaningful on visit codes
+ PRICING_MODIFIERS = {"26", "TC", "50", "52", "53", "54", "55", "56", "62", "66", "80", "81", "82", "AS", "22", "51", "73", "74", "FY", "GY"}
+@@ -517,6 +520,13 @@ def _fid(*parts) -> str:
+     return hashlib.sha256("|".join(str(p) for p in parts).encode()).hexdigest()[:24]
+ 
+ 
++def _code_family(code: str | None) -> str:
++    """A code's family where it has levels (an office visit's 99211 to 99215, fees.family_of), else the code itself: a
++    payer's rule about a modifier on a visit holds for every level of the visit."""
++    fam = family_of(code)
++    return fam[0] if fam else str(code or "")
++
++
+ def _one_per_export(ids: list, id_src: dict) -> list:
+     """The bill item ids of one charge (the same code, date, modifiers, units and charge) as many as one export lists: two
+     export layouts can key the same charge by two different ids, and a charge counted twice doubles the claim's content,
+@@ -4634,6 +4644,79 @@ class Detector:
+         them, else 1."""
+         return abs(l.get("original_units") or 0) or abs(l.get("paid_units") or 0) or self._units_from_bill(l) or 1
+ 
++    def paid_as_billed(self, l: dict, top: str | None, rarcs) -> dict | None:
++        """The payer's own record for a modifier denial (CO-16 with N822 and the like): its other lines of the same code
++        family with the same modifiers that it denied with the same reason and remark, then paid on a later answer as billed
++        (the modifiers unchanged, not a replacement claim), against those it paid only once corrected (a replacement claim, or
++        other modifiers). {'n': paid as billed, 'corrected', 'last': the newest such payment's date, 'codes', 'modifiers',
++        'carc', 'rarc'} where at least PAID_AS_BILLED_MIN were paid as billed and more than were corrected; else None. Such a
++        denial is the payer's own error, which it reverses when asked (the judge read of 11 Dec 2026: a plan paid most of its
++        surgery-day visits with modifier 57 denied CO-16 N822 as billed): it is worked by a dispute asking for the line as
++        billed, never a corrected claim changing the modifier. Not for Medicare Part B, whose clerical fixes have their own
++        routes, nor for a payer that takes no appeal of a claim denial (Kentucky Medicaid)."""
++        if l.get("payer_kind") == "medicare" or not top:
++            return None
++        mods = frozenset(m for m in (l.get("modifiers_list") or ()) if m)
++        rems = sorted(set(rarcs or ()) & MODIFIER_RARCS)
++        if not mods or not rems:
++            return None
++        if appeal_rule(l.get("payer_group"), l.get("payer_kind"), **rule_facts(l, carc=top)).get("no_appeal"):
++            return None
++        idx = self._paid_as_billed_index()
++        fam = _code_family(l.get("procedure_code"))
++        billed, fixed, last, codes, rarc, seen = 0, 0, "", set(), None, set()
++        for r in rems:
++            for lk, as_billed, when, code in idx.get((l.get("payer_group"), fam, mods, top, r), ()):
++                if lk == l["line_key"] or lk in seen:
++                    continue
++                seen.add(lk)
++                if as_billed:
++                    billed, last, rarc = billed + 1, max(last, when), rarc or r
++                    codes.add(code)
++                else:
++                    fixed += 1
++        if billed < PAID_AS_BILLED_MIN or billed <= fixed:
++            return None
++        return {"n": billed, "corrected": fixed, "last": last, "codes": sorted(codes), "modifiers": sorted(mods), "carc": top,
++                "rarc": rarc}
++
++    def _paid_as_billed_index(self) -> dict:
++        """paid_as_billed's record, built once a run: {(payer group, code family, modifiers, reason, remark): [(line, paid as
++        billed, the payment's date, code)]} for every line a payer denied with a modifier remark and paid later, by the
++        first payment of the same bill, code and date that still stands from the same payer."""
++        got = self.__dict__.get("_pab_index")
++        if got is not None:
++            return got
++        # the payer's answers to a replacement claim (CLP09 6 or 7), by claim id and payment date: a payment on one is the
++        # claim corrected, not paid as billed
++        replaced = {(r[0], r[1]) for r in self.conn.execute(
++            """SELECT cl.patient_control_number, t.payment_date FROM claims cl JOIN transactions t ON t.transaction_key = cl.transaction_key
++               WHERE t.superseded = 0 AND TRIM(COALESCE(cl.claim_frequency_code, '')) IN ('6', '7')""")}
++        idx: dict[tuple, list] = defaultdict(list)
++        for x in self.lines:
++            if (x.get("paid_cents") or 0) or not x.get("service_date") or x.get("claim_status_code") == "22":
++                continue
++            rems = set(self.rem.get(x["line_key"]) or ()) & MODIFIER_RARCS
++            mods = frozenset(m for m in (x.get("modifiers_list") or ()) if m)
++            if not rems or not mods:
++                continue
++            _adj, top_x, _pr, _carcs = self._line_carcs(x)
++            if not top_x:
++                continue
++            when = x.get("payment_date") or x.get("txn_payment_date") or ""
++            me = x.get("payer_id") or x.get("payer_name")
++            pays = [e for e in self.paid_events.get((bill_of(x["patient_control_number"]), x["procedure_code"], x["service_date"]), ())
++                    if e[0] and e[0] > when and e[6] == me and e[3] in ("1", "19")]
++            if not pays:
++                continue
++            first = min(pays)
++            as_billed = frozenset(m for m in (json.loads(first[9]) if first[9] else ()) if m) == mods and (first[4], first[0]) not in replaced
++            for r in rems:
++                idx[(x["payer_group"], _code_family(x["procedure_code"]), mods, top_x, r)].append(
++                    (x["line_key"], as_billed, first[0], x["procedure_code"]))
++        self.__dict__["_pab_index"] = idx
++        return idx
++
+     def paid_units_of(self, l) -> float:
+         """The units a payment pays: SVC05, else (empty or 0) the units billed where the line's adjustments account for its
+         whole charge, else 1."""
+@@ -7113,7 +7196,15 @@ class Detector:
+                     self._emit = emit
+                     continue
+                 if top in INFO_CARCS:
+-                    if any(r in MODIFIER_RARCS for r in rarcs):
++                    pab = self.paid_as_billed(l, top, rarcs) if any(r in MODIFIER_RARCS for r in rarcs) else None
++                    if pab:
++                        # the payer's own record: it paid its other lines denied this way as billed, the modifiers unchanged
++                        # (paid_as_billed): a dispute asking for this one as billed, never a corrected claim changing a modifier
++                        # the payer took as it was (the judge read of 11 Dec 2026)
++                        self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "appeal",
++                                   f"{code}-{','.join(mods)} denied ({rarc}), which {l['payer_group']} paid as billed on {pab['n']} other lines",
++                                   l, exp, exp, top, rarc, {"basis": basis, "paid_as_billed": pab})
++                    elif any(r in MODIFIER_RARCS for r in rarcs):
+                         self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit", f"{code} denied: missing/invalid modifier ({rarc})", l, exp, exp, top, rarc, {"basis": basis})
+                     elif any(r in CODING_RARCS for r in rarcs):
+                         self._emit("DENIED_CODING", "denial", "high", "correct_and_resubmit", f"{code} denied: coding error ({rarc})", l, exp, exp, top, rarc, {"basis": basis})
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index 739b483aef5417a777e79b155ea7476133a4dce5..7d37465aa62f2a993c487ddfdd0203dd6d842cd7 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -205,8 +205,17 @@ LATE_DISPUTE_TO = "note"
+ LATE_DISPUTE_NOT = ("EMA_DENIED", "REJECTED_PRE_PAYER", "NOT_SENT")
+ 
+ 
++# A modifier denial detection gives a dispute (actionable 'appeal': its payer paid its other lines denied the same way as
++# billed, detect.Detector.paid_as_billed) is worked by a dispute with the visit note, never the corrected claim its signal
++# names (the judge read of 11 Dec 2026). today.js signalKindFor reads the same rule.
++AS_BILLED_SIGNALS = ("DENIED_MISSING_MODIFIER",)
++AS_BILLED_KIND = "note"
++
++
+ def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
+     """The kind its signal's problem takes (work_type with no state rule)."""
++    if signal in AS_BILLED_SIGNALS and actionable == "appeal":
++        return AS_BILLED_KIND
+     if signal in CLAIM_DENIALS:
+         if actionable == "correct_and_resubmit":
+             return "fix"
+@@ -313,7 +322,17 @@ def _signal_kind_sql(kind: str) -> tuple[str, list]:
+         known = sorted(WORK_SIGNALS)
+         parts.append(f"(COALESCE(signal,'') NOT IN ({','.join('?' * len(known))}) AND {fallback})")
+         params += known
+-    return ("(" + " OR ".join(parts) + ")") if parts else "0", params
++    # a modifier denial detection gives a dispute is of the dispute's kind, never its signal's (_signal_kind)
++    asb = sorted(AS_BILLED_SIGNALS)
++    as_billed = f"(COALESCE(signal,'') IN ({','.join('?' * len(asb))}) AND COALESCE(actionable,'') = 'appeal')"
++    if kind == AS_BILLED_KIND:
++        parts.append(as_billed)
++        params += asb
++    out = ("(" + " OR ".join(parts) + ")") if parts else "0"
++    if kind != AS_BILLED_KIND and any(SIGNAL_WORK.get(sg) == kind for sg in asb):
++        out = f"({out} AND NOT {as_billed})"
++        params += asb
++    return out, params
+ 
+ 
+ def utc_today() -> str:
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 85ee98793d7dbd2585d3c04555ea4ee5981bd199..d4a0862c832889fc94bb294ecdf60118166420f1 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -5928,6 +5928,14 @@ def no_appeal_step(f: dict) -> str | None:
+             "ordinary claim denial") if r.get("no_appeal") else None
+ 
+ 
++def paid_as_billed(f: dict) -> dict | None:
++    """A modifier denial detection gives a dispute because its payer paid its other lines denied the same way as billed
++    (detect.Detector.paid_as_billed, evidence 'paid_as_billed'): that record, else None. Its route is the appeal asking for
++    the line as billed, never the corrected claim its signal names (the judge read of 11 Dec 2026)."""
++    pab = _ev(f).get("paid_as_billed")
++    return pab if f.get("actionable") == "appeal" and isinstance(pab, dict) and pab.get("n") else None
++
++
+ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
+     """The kind of work the item takes, from its state and facts: appeal, corrected, call, post, bill_patient,
+     bill_secondary, refund, contract, policy, fees, eob_first, cob, rate, repricing, decide, wait, nothing. The one place it is
+@@ -6002,7 +6010,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
+     if sig in ("DENIED_NONCOVERED", "DENIED_OTHER", "CODE_CHANGED", "CLAIM_DENIED_UNPAID", "DENIED_MISSING_PRIMARY", "DENIED_PROVIDER",
+                "DENIED_ENROLLMENT"):
+         return "decide"
+-    if f.get("actionable") == "correct_and_resubmit" or sig == "DENIED_MISSING_MODIFIER":
++    if f.get("actionable") == "correct_and_resubmit" or (sig == "DENIED_MISSING_MODIFIER" and not paid_as_billed(f)):
+         return "corrected"
+     if sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS", "SECOND_RATE") or (cat in SHORT and not sig.startswith("DOWNCODE")):
+         return "rate"
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index afd035fe6cea4ab7800a0c4cf1b9be3e4fc4ce1a..ed810917217ea3357fb68e3cd5700d17bf607ab9 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -78,6 +78,8 @@ function kindFor(b, r){
+   return k;
+ }
+ function signalKindFor(b, r){
++  // a modifier denial detection gives a dispute (its payer paid others like it as billed: insights.AS_BILLED_SIGNALS)
++  if(r.signal === 'DENIED_MISSING_MODIFIER' && r.actionable === 'appeal') return 'note';
+   if(r.signal === 'CLAIM_DENIED_UNPAID'){
+     if(r.actionable === 'correct_and_resubmit') return 'fix';
+     const ck = b.claim_kinds || {};
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index d40ec3c0e68817d9b194815418bdd8891e4bd4e0..8c2e38591424fa6289719406b30dca9d7c094367 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2180,6 +2180,11 @@ def _corrected_change(f: dict, fx: dict) -> str:
+     if sig == "EM_BUNDLED_MOD57_MINOR" or (sig == "DENIED_MISSING_MODIFIER" and "57" in mods and minor):
+         return (f"Change modifier 57 to 25 on {code} when the note shows a separate evaluation: the same-day procedures "
+                 f"({', '.join(same)}) have a 0- or 10-day global period, so 57 does not apply{tail_}; repeat every other line unchanged")
++    if sig == "DENIED_MISSING_MODIFIER" and S.paid_as_billed(f):
++        # past its window to dispute, inside a later corrected-claim limit: a corrected claim changes only the claim
++        return (f"{f.get('payer_group') or 'The payer'} paid its other lines denied this way as billed, but its window to dispute has "
++                f"closed, and a corrected claim can change only the claim. If the note shows the modifier on {code} was wrong, correct "
++                f"it{tail_}; if it was right, let it go")
+     if sig == "DENIED_MISSING_MODIFIER":
+         return f"Add or correct the modifier on {code} that the remark names ({_rarc_words(f.get('rarc')) or 'see the remittance'}){tail_}"
+     if sig == "DENIED_CODING":
+@@ -2308,6 +2313,18 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
+     paid_like = (f" {f.get('payer_group') or 'The payer'} paid {code} for this patient on {like['n']} other "
+                  f"{'date' if like['n'] == 1 else 'dates'} ({', '.join(day(d) for d in like['dates'])}" + (", ..." if like["n"] > 4 else "")
+                  + ") with nothing different: ask it to pay this one the same way." if like else "")
++    pab = S.paid_as_billed(f)
++    if pab:
++        # a modifier denial its payer paid as billed on its other lines (detect.Detector.paid_as_billed): the request for this
++        # line as billed, naming that record, never a corrected claim changing a modifier the payer took (the judge read of 11
++        # Dec 2026)
++        n = int(pab["n"])
++        mods_ = ",".join(pab.get("modifiers") or ())
++        reason = _carcs(fx) + (f" with {pab['rarc']}" if pab.get("rarc") else "")
++        return ([note], f"it paid as billed {n} other {'line' if n == 1 else 'lines'} of {_codes_words(pab.get('codes') or [code])} with "
++                        f"modifier {mods_} that it had first denied the same way ({reason}), with the modifier unchanged and no corrected "
++                        f"claim (the newest on {day(pab.get('last'))}). One request can list every denial like this one still open. Do not "
++                        f"send a corrected claim changing the modifier: {f.get('payer_group') or 'the payer'} took it as billed.")
+     if f.get("actionable") == "correct_and_resubmit":
+         # a corrected claim's denial disputed once its payer's corrected-claim limit has passed (states.legal_route, process
+         # 'appeal'; the judge read of 11 Dec 2026): the claim as billed where the note supports it, else the change the dispute
+@@ -2797,6 +2814,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+         cut = S.sentence_end(argument, semicolon=False)
+         first_sentence = [argument[:cut], argument[cut + 2:]] if cut is not None else [argument]
+         action = f"Appeal to {grp}: {first_sentence[0].rstrip('.')}."
++        if S.paid_as_billed(f):
++            mods_ = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
++            billed = f"{f.get('procedure_code')}-{mods_}" if mods_ else f.get("procedure_code")
++            action = f"Ask {grp} to reprocess {billed} as billed, with the visit note: {first_sentence[0].rstrip('.')}."
+         if f.get("payer_kind") == "medicare":
+             action += " Medicare contractors take no faxed redeterminations: file it on the contractor's portal or by mail."
+         if late and late.get("process") == "appeal":
+diff --git a/tests/late_kind_row_check.js b/tests/late_kind_row_check.js
+index 0a1b3943cb19b39805a9517ab261c587e9cfeb20..4b529de37c21bbc43aecbc152b27e2e12b3b1ded 100644
+--- a/tests/late_kind_row_check.js
++++ b/tests/late_kind_row_check.js
+@@ -4,6 +4,7 @@
+ // with the visit note". The same visit inside its window to appeal keeps its own kind; a denial only EMA saw keeps its own.
+ // The other way round, a modifier denial past its plan's corrected-claim limit and open only under its window to dispute
+ // (late_kind 'appeal') is worked by a dispute: Appeal with the visit note, Dispute by that window; inside the limit it is Fix.
++// A modifier denial the payer paid as billed on its other lines (actionable 'appeal') is the same dispute, whatever its window.
+ // Usage: node late_kind_row_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
+ const fs = require('fs'), vm = require('vm'), path = require('path');
+ const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
+@@ -32,6 +33,9 @@ const cases = {
+                  closes_on: '2027-04-06', legal_deadline: '2027-04-06' }),
+   fixing: row({ finding_id: 'l5', signal: 'DENIED_MISSING_MODIFIER', actionable: 'correct_and_resubmit', carc: '16',
+                 appeal_deadline: '2027-01-15', state_rule: 'open' }),
++  // a modifier denial the payer paid as billed on its other lines: detection gives it a dispute (actionable 'appeal')
++  asbilled: row({ finding_id: 'l6', signal: 'DENIED_MISSING_MODIFIER', actionable: 'appeal', carc: '16', appeal_deadline: '2027-01-15',
++                  state_rule: 'open' }),
+ };
+ const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
+   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
+@@ -44,6 +48,7 @@ const checks = {
+   ema: ctx.kindFor(BRIEF, cases.ema) !== 'fix',
+   dispute: out.dispute.kind === label('note') && /^Dispute by Apr 6/.test(out.dispute.due.l1) && ctx.kindFor(BRIEF, cases.dispute) === 'note',
+   fixing: out.fixing.kind === label('fix') && ctx.kindFor(BRIEF, cases.fixing) === 'fix',
++  asbilled: out.asbilled.kind === label('note') && ctx.kindFor(BRIEF, cases.asbilled) === 'note',
+ };
+ console.log(JSON.stringify({ out, checks }));
+ process.exit(Object.values(checks).every(Boolean) ? 0 : 1);
+diff --git a/tests/test_paid_as_billed_pattern.py b/tests/test_paid_as_billed_pattern.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..27442a39a309649186abf72dc8f8be8b018394b9
+--- /dev/null
++++ b/tests/test_paid_as_billed_pattern.py
+@@ -0,0 +1,223 @@
++"""
++A modifier denial the payer pays as billed when asked again (the judge read of 11 Dec 2026). A plan denied visits billed
++with modifier 57 on a surgery day with CO-16 and N822 (a modifier missing), and later paid most of them as billed: on the
++original claim, the modifier unchanged, no corrected claim. RemitWatch read each new denial of the same kind as a billing
++error and told the biller to add or correct the modifier on a corrected claim, when the modifier was right and the payer's
++own record showed what works: a request to reprocess the line as billed.
++
++Now detection reads the payer's own record for the denial: its other lines of the same code family and modifiers that it
++denied with the same reason and remark, and then paid as billed on a later answer (the modifiers unchanged, not a
++replacement claim), against those it paid only once corrected. Where at least three were paid as billed and more than
++were corrected, the item is a dispute (actionable 'appeal', evidence 'paid_as_billed'): its next step asks the payer to
++reprocess the line as billed with the visit note, names the payer's record, and says not to send a corrected claim
++changing the modifier; its kind of work is "Appeal with the visit note". A payer that paid the earlier ones only on
++corrected claims, or with another modifier, another payer's record, or fewer than three: the corrected claim, as before.
++
++Every claim, patient, payer and amount here is invented (tests/review3/r3helpers, tests/test_expected_amounts). Each test
++runs detection on the server's store file and on the compact in-memory store the serverless cycle builds.
++"""
++from __future__ import annotations
++
++import json
++
++import pytest
++
++from remitwatch import insights, story
++from tests.review3.r3helpers import clm, sv
++from tests.test_expected_amounts import World, usual, who
++
++KINDS = ["file", "compact"]
++PLAN = {"payer": "UHC MEDICARE SOLUTIONS TEST", "payer_id": "UHCMS"}
++OTHER = {"payer": "AETNA MEDICARE TEST PLAN", "payer_id": "AETMT"}
++VISIT = "CB0000901C017"
++DOS = "20260302"
++TODAY = "2026-05-01"          # inside the plan's corrected-claim limit (May 31, 2026) and its 12 months to dispute
++
++
++def _rates(w: World, payer: dict = PLAN) -> None:
++    w.remit(usual("99215", "260.00", "150.00", 100, dos="20260202") + usual("17311", "650.00", "500.00", 200, dos="20260202")
++            + usual("14040", "900.00", "700.00", 300, dos="20260202"), "20260216", **payer)
++
++
++def _surgery_claim(pcn: str, n: int, dos: str, visit: str, ctl: str) -> str:
++    """A Mohs stage and a flap (90-day global) paid, and the visit line given."""
++    lines = (sv("17311", "650.00", "500.00", 1, "CAS*CO*45*150.00~", dos, allowed="500.00")
++             + sv("14040", "900.00", "350.00", 1, "CAS*CO*45*200.00~CAS*CO*59*350.00~", dos, allowed="350.00", mods="51") + visit)
++    return clm(pcn, "1", "1810.00", "850.00", lines, who=who(n), payer_ctl=ctl, dos=dos)
++
++
++def _denied_visit(dos: str, mods: str = "57") -> str:
++    return sv("99215", "260.00", "0.00", 1, "CAS*CO*16*260.00~LQ*HE*N822~", dos, mods=mods)
++
++
++def _earlier(w: World, *, n: int = 3, payer: dict = PLAN, paid_mods: str = "57", corrected: bool = False) -> None:
++    """n other patients' surgery days with the visit billed 99215-57, denied CO-16 N822 on Jan 12, then the visit paid on
++    Feb 20: on the original claim with the modifier as billed, unless `paid_mods` changes it or `corrected` makes the
++    paying answer a replacement claim (CLP09 7)."""
++    first, again = [], []
++    for i in range(n):
++        pcn, dos = f"CB00009{10 + i:02d}C017", f"202512{10 + i:02d}"
++        first.append(_surgery_claim(pcn, 910 + i, dos, _denied_visit(dos), f"UP{910 + i}A"))
++        paid = clm(pcn, "1", "260.00", "150.00", sv("99215", "260.00", "150.00", 1, "CAS*CO*45*110.00~", dos, allowed="150.00",
++                                                    mods=paid_mods), who=who(910 + i), payer_ctl=f"UP{910 + i}B", dos=dos)
++        again.append(paid.replace("*11~", "*11*7~", 1) if corrected else paid)
++    w.remit(first, "20260112", **payer)
++    w.remit(again, "20260220", **payer)
++
++
++def _item_world(w: World, **earlier) -> None:
++    _rates(w)
++    if earlier.pop("none", False) is False:
++        _earlier(w, **earlier)
++    w.remit([_surgery_claim(VISIT, 900, DOS, _denied_visit(DOS), "UH900A")], "20260406", **PLAN)
++
++
++def _item(w: World) -> dict:
++    got = w.rows("signal='DENIED_MISSING_MODIFIER' AND patient_control_number=?", VISIT)
++    assert len(got) == 1, [(r["signal"], r["procedure_code"]) for r in w.rows("patient_control_number=?", VISIT)]
++    return got[0]
++
++
++def _kind(f: dict) -> str:
++    return insights.work_type(f["signal"], f["actionable"], f["carc"], f["state_rule"], f["late_kind"])
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_denial_the_payer_paid_as_billed_before_is_asked_to_be_reprocessed_as_billed(tmp_path, kind):
++    """The judge's shape: the plan paid three earlier denials of the same visit with modifier 57 as billed. The new denial
++    is a dispute asking for the line as billed, naming the payer's record; never a corrected claim changing the modifier.
++    Its amount and its item stay."""
++    w = World(tmp_path, kind)
++    _item_world(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    ev = json.loads(f["evidence"])
++    assert f["actionable"] == "appeal", (f["actionable"], ev.get("paid_as_billed"))
++    pab = ev["paid_as_billed"]
++    assert (pab["n"], pab["corrected"], pab["last"], pab["modifiers"]) == (3, 0, "2026-02-20", ["57"]), pab
++    assert (f["work_state"], f["state_rule"]) == ("work_now", "open"), f["state_basis"]
++    assert f["appeal_deadline"] >= "2027-04-06", f["appeal_deadline"]
++    assert _kind(f) == "note"
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    words = " ".join([nxt["action"]] + list(nxt["steps"]))
++    assert nxt["route"] == "appeal", nxt["route"]
++    assert nxt["action"].startswith("Ask UHC Medicare Advantage to reprocess 99215-57 as billed, with the visit note: it paid as billed "
++                                    "3 other lines of 99215 with modifier 57"), nxt["action"]
++    assert "Feb 20, 2026" in nxt["action"] and "CO-16 with N822" in nxt["action"], nxt["action"]
++    assert "Do not send a corrected claim changing the modifier" in words, words
++    assert "frequency 7" not in words and "Add or correct the modifier" not in words, words
++    assert "build_packet" in nxt["buttons"] and nxt["expected_cents"] == f["shortfall_cents"] == 15000
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", ["corrected", "other_modifier", "other_payer", "two", "none"])
++def test_without_the_payers_own_record_the_denial_is_still_a_corrected_claim(tmp_path, kind, case):
++    """The rule's real cases stay: a payer that paid the earlier ones only on replacement claims, or with modifier 25 in
++    place of 57, another payer's record, two earlier ones, or none: the corrected claim with the modifier, as before."""
++    w = World(tmp_path, kind)
++    if case == "other_payer":
++        _rates(w, OTHER)
++        _earlier(w, payer=OTHER)
++        _item_world(w, none=True)
++    else:
++        _item_world(w, **{"corrected": {"corrected": True}, "other_modifier": {"paid_mods": "25"}, "two": {"n": 2},
++                          "none": {"none": True}}[case])
++    w.run(today=TODAY)
++    f = _item(w)
++    assert f["actionable"] == "correct_and_resubmit" and "paid_as_billed" not in json.loads(f["evidence"]), case
++    assert _kind(f) == "fix"
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    assert nxt["route"] == "corrected" and nxt["action"].startswith("Add or correct the modifier on 99215"), nxt["action"]
++    w.store.close()
++
++
++def test_the_dashboards_copy_gives_the_same_reprocess_as_billed_step(tmp_path):
++    """The serverless dashboard's copy keeps the item's evidence: its next step is the same request as billed."""
++    from tests.test_story import dashboard_copy
++    w = World(tmp_path, "file")
++    _item_world(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    server = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    copy = dashboard_copy(w.store, tmp_path)
++    there = story.next_step(copy.conn, f["finding_id"], today=TODAY)
++    assert (there["route"], there["action"]) == (server["route"], server["action"]), there["action"]
++    assert there["action"].startswith("Ask UHC Medicare Advantage to reprocess 99215-57 as billed"), there["action"]
++    copy.close()
++    w.store.close()
++
++
++def test_the_packet_and_the_export_ask_for_the_line_as_billed(tmp_path):
++    """The appeal packet is a dispute of the answer as billed that names the payer's own record, with no correction
++    instructions; the export's step says the same."""
++    from remitwatch import appeals
++    w = World(tmp_path, "file")
++    _item_world(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    p = appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})
++    assert p["corrected_claim_instructions"] is None, p["corrected_claim_instructions"]
++    assert "Claim payment dispute: 99215-57 denied (16" in p["letter"], p["letter"][:400]
++    assert "The plan has paid as billed 3 other lines of CPT 99215 with modifier 57" in p["letter"], p["letter"]
++    assert "most recently on 2026-02-20" in p["letter"] and "reprocess CPT 99215-57 as billed" in p["letter"]
++    assert appeals.next_step(f) == appeals.AS_BILLED_NEXT
++    w.store.close()
++
++
++def test_the_kind_follows_the_dispute_and_each_kind_lists_what_it_counts():
++    import itertools
++    import sqlite3
++
++    from remitwatch import states
++    assert insights.work_type("DENIED_MISSING_MODIFIER", "appeal", "16", "open", None) == "note"
++    assert insights.work_type("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16", "open", None) == "fix"
++    # past its window to dispute and open only under a later corrected-claim limit: the corrected claim's kind
++    assert insights.work_type("DENIED_MISSING_MODIFIER", "appeal", "16", "open_late", "corrected") == "fix"
++    assert insights.work_type("DENIED_MISSING_MODIFIER", "appeal", "16", "follow_up_due", None) == "follow"
++    c = sqlite3.connect(":memory:")
++    c.execute("CREATE TABLE findings (id INTEGER PRIMARY KEY, signal TEXT, actionable TEXT, carc TEXT, state_rule TEXT, late_kind TEXT)")
++    sigs = [("DENIED_MISSING_MODIFIER", "appeal", "16"), ("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16"),
++            ("DENIED_CODING", "appeal", "4"), ("EM_BUNDLED_MOD24", "appeal", "97"), ("NOT_A_KNOWN_SIGNAL", "appeal", None),
++            ("CLAIM_DENIED_UNPAID", "correct_and_resubmit", "16"), (None, None, None)]
++    rows = []
++    for i, ((sig, act, carc), rule, late) in enumerate(itertools.product(
++            sigs, [None, "open", "open_late"] + sorted(states.WORK_AGAIN), [None, "corrected", "appeal"])):
++        c.execute("INSERT INTO findings VALUES (?,?,?,?,?,?)", (i, sig, act, carc, rule, late))
++        rows.append((i, insights.work_type(sig, act, carc, rule, late)))
++    for cols in ({r[1] for r in c.execute("PRAGMA table_info(findings)")}, None):
++        seen: dict[int, list[str]] = {}
++        for t in insights.WORK_TYPES:
++            cond, params = insights.kind_sql(t["key"], cols)
++            got = {r[0] for r in c.execute(f"SELECT id FROM findings WHERE {cond}", params)}
++            want = {i for i, k in rows if k == t["key"]} if cols else {
++                i for i, ((sig, act, carc), _r, _l) in enumerate(itertools.product(
++                    sigs, [None, "open", "open_late"] + sorted(states.WORK_AGAIN), [None, "corrected", "appeal"]))
++                if insights.work_type(sig, act, carc) == t["key"]}
++            assert got == want, (t["key"], cols is None)
++            for i in got:
++                seen.setdefault(i, []).append(t["key"])
++        assert all(len(v) == 1 for v in seen.values()) and len(seen) == len(rows)
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_past_its_window_to_dispute_inside_a_later_corrected_claim_limit_it_is_corrected_only_if_the_modifier_was_wrong(tmp_path, kind):
++    """A plan whose corrected-claim limit runs past its window to dispute (120 days from the remittance to appeal, a year
++    from the date of service to correct): past the window to dispute, the request as billed can no longer go, and a
++    corrected claim changes only the claim, so it goes only if the note shows the modifier was wrong; else let it go."""
++    plan = {"payer": "ANTHEM MEDICARE ADVANTAGE TEST", "payer_id": "ANTMA"}
++    w = World(tmp_path, kind)
++    _rates(w, plan)
++    _earlier(w, payer=plan)
++    w.remit([_surgery_claim(VISIT, 900, DOS, _denied_visit(DOS), "AN900A")], "20260406", **plan)
++    late = "2026-09-15"           # past Aug 4, 2026 (120 days), inside Mar 2, 2027 (a year from the date of service)
++    w.run(today=late)
++    f = _item(w)
++    assert f["actionable"] == "appeal" and json.loads(f["evidence"])["paid_as_billed"]["n"] == 3
++    assert (f["state_rule"], f["late_kind"]) == ("open_late", "corrected"), f["state_basis"]
++    assert _kind(f) == "fix"
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=late)
++    assert nxt["route"] == "corrected", nxt["route"]
++    assert "its window to dispute has closed, and a corrected claim can change only the claim" in nxt["action"], nxt["action"]
++    assert "If the note shows the modifier on 99215 was wrong, correct it" in nxt["action"] and "if it was right, let it go" in nxt["action"]
++    w.store.close()
+-- 
+2.43.0
+

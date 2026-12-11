@@ -8,7 +8,7 @@ export const meta = {
 // args: { groups: [{ name, wt, findings: '<json file: the second review\'s findings>', since: '<the last reviewed commit>' }] }
 const S = '/tmp/claude-0/s/930212557688/scratchpad'
 const REPO = '/home/user/Billing-Optimizer'
-const BASE = '074e68c'
+const BASE = 'f6f2d07'
 const TESTCMD = "UNSET=$(env | cut -d= -f1 | grep -E '^(ANTHROPIC_BASE_URL|SRFAX_|DROPBOX_|TRIZETTO_|SMTP_|MODMED_|REMITWATCH_)' | sed 's/^/-u /' | tr '\\n' ' '); env $UNSET python3 -m pytest -q -p no:cacheprovider -o tmp_path_retention_policy=failed <files>"
 const SCHEMA = {
   type: 'object',

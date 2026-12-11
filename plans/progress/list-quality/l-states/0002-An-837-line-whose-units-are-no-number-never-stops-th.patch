@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:17:20 +0000
+Subject: [PATCH 02/20] An 837 line whose units are no number never stops the
+ states
+
+The reading of a claim sent again unchanged (states.resend_unchanged) and of a visit sent again with modifier 24 alone
+(stakes._postop_resend_denied) compares each 837 line's units, which states._s837 turned into a number. A line stored with
+units that are no number (a file read wrong) would have raised there and stopped the state reading of every item in the
+chunk. Now states._units keeps the units as text that compares alike for the same number ("1" for 1 and 1.0, "1" when none
+is given), and the stored text itself when it is no number: the states are still decided, and a claim whose lines differ
+so is never read as sent again unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/states.py           | 13 ++++++++++++-
+ tests/test_resend_unchanged.py | 13 +++++++++++++
+ 2 files changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index e30fa82bd3983924aa410a23eb3d9dc088a7aa34..9027f54588bfdca198312492ca3e054d8b2e7a6a 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -1848,7 +1848,7 @@ def _s837(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
+                     s["services"].add((str(dos or "")[:10], code))
+                     # each line as sent (date, code, modifiers in order of no account, units): resend_unchanged compares them
+                     s["lines"].append((str(dos or "")[:10], code, ",".join(sorted(m for m in str(mods or "").split(",") if m.strip())),
+-                                       float(units) if units not in (None, "") else 1.0))
++                                       _units(units)))
+         for s in sends.values():
+             for fid in want.get(s["bill"], []):
+                 out[fid].append(s)
+@@ -1856,6 +1856,17 @@ def _s837(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
+     return out
+ 
+ 
++def _units(v: Any) -> str:
++    """An 837 line's units as sent, as text that compares alike for the same number ('1' when none is given): the stored
++    text itself when it is no number, so a file read wrong never stops the states and its lines still sort."""
++    if v in (None, ""):
++        return "1"
++    try:
++        return f"{float(v):g}"
++    except (TypeError, ValueError):
++        return str(v)
++
++
+ def _837_payer(s: dict) -> tuple[str, str]:
+     """An 837 send's payer group and the company it stands for: the VA's network by its payer id (named after its
+     administrator), else the payer name's group."""
+diff --git a/tests/test_resend_unchanged.py b/tests/test_resend_unchanged.py
+index d7eb08706b4e4cf6947c9841bc1b488187d15755..f785c6ccecab103150cc20dacc2668e91ed6052c 100644
+--- a/tests/test_resend_unchanged.py
++++ b/tests/test_resend_unchanged.py
+@@ -134,3 +134,16 @@ def test_the_drawer_says_not_to_call_and_to_send_the_corrected_claim(tmp_path, h
+     assert n["steps"][0].startswith("Do not call Bigco Health Medicaid about the claim sent again on"), n["steps"]
+     assert "frequency 7" in n["steps"][0] and "A Medicaid member cannot be billed" in " ".join(n["steps"]), n["steps"]
+     assert n["deadline"] == dd(365), n["deadline"]
++
++
++def test_a_line_whose_units_are_no_number_never_stops_the_states(store, ledger, tmp_path):
++    """An 837 line read with units that are no number (a file read wrong) is compared as its text: the state is still
++    decided, and a claim whose lines differ so is not read as sent again unchanged."""
++    _world(store, ledger, tmp_path)
++    store.conn.execute("UPDATE lines_837 SET units = 'n/a' WHERE claim_837_key = ? AND line_seq = 1", (f"K837-{dd(8)}-1",))
++    store.conn.commit()
++    x = _state(store)
++    assert (x["work_state"], x["rule"]) == ("work_now", "follow_up_due"), (x["rule"], x["state_basis"])
++    store.conn.execute("UPDATE lines_837 SET units = 1.0 WHERE claim_837_key = ? AND line_seq = 1", (f"K837-{dd(8)}-1",))
++    store.conn.commit()
++    assert _state(store)["rule"] == states.RESEND_UNCHANGED_RULE
+-- 
+2.43.0
+

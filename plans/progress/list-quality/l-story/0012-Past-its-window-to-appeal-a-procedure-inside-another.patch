@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:55:20 +0000
+Subject: [PATCH 12/20] Past its window to appeal, a procedure inside another
+ surgery's global period is corrected with 79, never XS
+
+What the biller saw: a procedure billed a week after an excision with a repair
+(10-day global periods), denied CO-97 with N525, read inside the window to appeal
+"the right modifier is 79 (not 59 or XS)", and once only the plan's
+corrected-claim limit was open, "If the note shows 11305 was done on a separate
+lesion or site, add modifier XS (or 59) to it". A corrected claim with XS for a
+procedure inside an earlier surgery's postoperative period is denied again, and
+the window then closes. The corrected-claim words for a bundled procedure never
+read the remark.
+
+What the rule does now: story._corrected_change reads the same global-period
+words the appeal does (_global_period_remarks: N525, or M144 with an earlier
+surgery on file in the evidence): the corrected claim adds 79 (not 59 or XS), or
+replaces the 59 or X modifier the line carries with 79, or, where the line already
+carries 79, changes only the diagnosis; it is let go if the note shows the line was
+part of that surgery's own care. An add-on denied so names 79 on both lines. A
+same-day bundle keeps XS (or 59). Tested on the file store, the compact store and
+the dashboard's copy; docs/OPERATIONS.md says it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                       |  2 +-
+ remitwatch/story.py                      | 17 +++++++-
+ tests/test_corrected_claim_limit_late.py | 52 ++++++++++++++++++++++++
+ 3 files changed, 69 insertions(+), 2 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 24682229f1be21276f6dd58755fd0a761c6dba28..b5bcf1bc9269726df69fa955cc7840a548d08c97 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1222,7 +1222,7 @@ Each finding shows its filing date and where the window comes from. Read in the
+ 
+ A claim fixed and sent again runs on a different clock from an appeal. Where the payer publishes it, the finding's date is that clock: Medicare Part B takes no corrected claims, so a clerical error (a wrong or missing modifier or code) is fixed by a reopening within one year of the remittance, information or records the claim lacked go in a redetermination within 120 days (a reopening takes no documents), and a claim returned as unprocessable (remark MA130, on the line or the claim) needs a new claim within one calendar year of the date of service; the instructions on the item say which; Humana Medicare Advantage takes a corrected claim within one year (its tip sheet counts from the original determination, its manual's filing limit from the date of service, so the earlier date is shown); Anthem Medicare Advantage within 365 days of the date of service; Humana's Kentucky Medicaid plan within 365 days of the date of service (marked not confirmed, because the remittance does not say whether the member is in the Kentucky or the Indiana plan, and Indiana's limits are shorter). For other payers the participation agreement sets the corrected-claim limit, usually counted from the date of service and often 90 days, so the finding keeps the appeal date, says so, and counts on the Data tab as resting on a window not yet confirmed. UHC Integrated Services (Wausau) is treated like UMR: UnitedHealthcare's 12 months, not confirmed for the plan itself. A participation agreement can set different periods for anything here, so treat the dates as estimates. To change a window, edit `APPEAL_RULES` or `CORRECTED_RULES` in `remitwatch/codes.py`.
+ 
+-A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day (the export's "File by" is the same day, and its "What to do" the corrected claim), and its next step says not to appeal and what the corrected claim changes. "Fax it to the payer" holds it: no appeal is faxed for it. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. The item's last day is the same as before.
++A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day (the export's "File by" is the same day, and its "What to do" the corrected claim), and its next step says not to appeal and what the corrected claim changes. "Fax it to the payer" holds it: no appeal is faxed for it. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. For a procedure the payer put inside another surgery's global period (CO-97 with N525, or with M144 after an earlier surgery on file), it is modifier 79, never 59 or XS, as the appeal argued; for a procedure bundled into a service of the same day, it is XS (or 59) where the note shows a separate lesion or site. The item's last day is the same as before.
+ 
+ The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79, or modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period. Its packet and the export say the same. The item's last day is the same as before. A payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before.
+ 
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 9e9fded8e97f3bd456c6b7cab70836fdc97d28d6..678eef61424eae06d02fe11f583ad74a1194a959 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2229,6 +2229,18 @@ def _corrected_change(f: dict, fx: dict) -> str:
+                 "nothing: let it go")
+     if sig == "PROCEDURE_BUNDLED":
+         marks = {m.strip().upper() for m in mods.split(",") if m.strip()}
++        said = _global_period_remarks(f)
++        if said:
++            # inside another surgery's global period (N525, or M144 after an earlier surgery on file): the modifier 79 question,
++            # as the appeal argues it (_appeal_needs), never XS or 59, which the payer denies again (review of 11 Dec 2026)
++            if "79" in marks:
++                return (f"{code} already carries modifier 79: a corrected claim can change only the diagnosis pointed to it. If the note "
++                        f"shows a problem unrelated to the earlier surgery whose own diagnosis the claim did not point to {code}, point it "
++                        f"there{tail_}; if not, let it go")
++            swap = sorted(marks & {"59", "XE", "XP", "XS", "XU"})
++            mod = f"replace {' and '.join(swap)} on it with 79" if swap else "add modifier 79 to it (not 59 or XS)"
++            return (f"CO-97 with {' and '.join(said)} puts {code} inside another surgery's global period. If the note shows {code} was "
++                    f"unrelated to that surgery, {mod}{tail_}; if it was part of that surgery's own care, let it go")
+         have = sorted(marks & {"XE", "XP", "XS", "XU"})
+         if have:
+             return (f"{code} already carries modifier {have[0]}: a corrected claim can change only the diagnosis pointed to it. If the note "
+@@ -2241,8 +2253,11 @@ def _corrected_change(f: dict, fx: dict) -> str:
+         from .codes import ADD_ON_PRIMARIES
+         mains = ADD_ON_PRIMARIES.get(code)
+         main = f"its main procedure ({_codes_words(mains)})" if mains else "the main procedure it goes with"
++        how = ("modifier 79 on both, where the note shows they were unrelated to the earlier surgery whose global period this date "
++               "falls in; not 59 or XS" if sig == "ADDON_BUNDLED" and _global_period_remarks(f) else
++               "a modifier such as XS for a separate lesion")
+         return (f"Send {code} again with {main} on the same claim, the main procedure listed first and corrected as its own denial "
+-                f"needs (a modifier such as XS for a separate lesion){tail_}; if the main procedure was not done, let it go")
++                f"needs ({how}){tail_}; if the main procedure was not done, let it go")
+     if sig == "DENIED_PROVIDER":
+         return (f"Once the clinician's enrollment with {f.get('payer_group') or 'the payer'} covers the date of service, send the claim again "
+                 f"with the rendering clinician as enrolled{tail_}")
+diff --git a/tests/test_corrected_claim_limit_late.py b/tests/test_corrected_claim_limit_late.py
+index 8d34524d78e797a20b8aa0826aa4f0e471829ee9..6e59bcad1cecba288b7adc2acb31fb941a5251eb 100644
+--- a/tests/test_corrected_claim_limit_late.py
++++ b/tests/test_corrected_claim_limit_late.py
+@@ -217,3 +217,55 @@ def test_the_worklist_export_dates_a_late_dispute_by_its_dispute_window(host, tm
+     c = _send_site(w, host, tmp_path, monkeypatch, LATE_DISPUTE)
+     table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if r["Claim ID"] == DISPUTED]
+     assert [(r["File by"], r["What to do"]) for r in table] == [("2027-04-06", appeals.LATE_DISPUTE_NEXT)], table
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_procedure_inside_an_earlier_surgerys_global_period_past_the_appeal_window_is_corrected_with_79(tmp_path, kind):
++    """A shave removal billed with no modifier a week after an excision with a layered repair (10-day global periods), denied
++    CO-97 with N525 (not covered within the global period of another service). Inside the window to appeal the step argues
++    modifier 79; past it, the corrected claim adds 79, never XS or 59, which would be denied again."""
++    w = World(tmp_path, kind)
++    line = (sv("11644", "520.00", "260.00", 1, "CAS*CO*45*260.00~", "20260401", allowed="260.00")
++            + sv("11305", "160.00", "0.00", 1, "CAS*CO*97*160.00~LQ*HE*N525~", "20260401"))
++    _postop_visit(w, code_line=line)
++    w.run(today="2026-07-01")
++    f = _item(w, "PROCEDURE_BUNDLED")
++    inside = story.next_step(w.store.conn, f["finding_id"], today="2026-07-01")
++    assert inside["route"] == "appeal" and "the right modifier is 79 (not 59 or XS)" in inside["action"], inside["action"]
++    w.run(run_id="r2", today=LATE)
++    f = _item(w, "PROCEDURE_BUNDLED")
++    assert (f["state_rule"], f["late_kind"]) == ("open_late", "corrected"), f["state_basis"]
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
++    assert nxt["route"] == "corrected" and nxt["action"].startswith("Do not appeal:"), nxt["action"]
++    assert ("CO-97 with N525 puts 11305 inside another surgery's global period. If the note shows 11305 was unrelated to that "
++            "surgery, add modifier 79 to it (not 59 or XS)") in nxt["action"], nxt["action"]
++    assert "XS (or 59)" not in nxt["action"] and "part of that surgery's own care, let it go" in nxt["action"], nxt["action"]
++    if kind == "file":
++        from tests.test_story import dashboard_copy
++        copy = dashboard_copy(w.store, tmp_path)
++        there = story.next_step(copy.conn, f["finding_id"], today=LATE)
++        assert there["action"] == nxt["action"], there["action"]
++        copy.close()
++    w.store.close()
++
++
++@pytest.mark.parametrize("sig, rarc, mods, ev, want", [
++    ("PROCEDURE_BUNDLED", "M144", "", {"global_of": {"code": "11644", "date": "2026-03-25", "global_days": 10}},
++     "CO-97 with M144 puts 11305 inside another surgery's global period. If the note shows 11305 was unrelated to that surgery, add "
++     "modifier 79 to it (not 59 or XS)"),
++    ("PROCEDURE_BUNDLED", "M144", "", {}, "If the note shows 11305 was done on a separate lesion or site, add modifier XS (or 59) to it"),
++    ("PROCEDURE_BUNDLED", "N525", "59", {}, "If the note shows 11305 was unrelated to that surgery, replace 59 on it with 79"),
++    ("PROCEDURE_BUNDLED", "N525", "79", {}, "11305 already carries modifier 79: a corrected claim can change only the diagnosis pointed to it"),
++    ("PROCEDURE_BUNDLED", "", "59", {}, "change modifier 59 on it to XS (a separate structure)"),
++    ("ADDON_BUNDLED", "N525", "", {}, "(modifier 79 on both, where the note shows they were unrelated to the earlier surgery whose "
++                                      "global period this date falls in; not 59 or XS)"),
++    ("ADDON_BUNDLED", "", "", {}, "(a modifier such as XS for a separate lesion)"),
++])
++def test_the_corrected_claim_names_79_only_inside_another_surgerys_global_period(sig, rarc, mods, ev, want):
++    """What a corrected claim of a bundled procedure changes: 79 where the payer's words put it inside another surgery's
++    global period (N525; M144 only with an earlier surgery on file), else the separate lesion's XS, as before."""
++    code = "17003" if sig == "ADDON_BUNDLED" else "11305"
++    f = {"signal": sig, "procedure_code": code, "carc": "97", "rarc": rarc, "modifiers": mods, "service_date": "2026-04-01",
++         "payer_group": "Testcare Health", "evidence": ev}
++    words = story._corrected_change(f, {"item": f, "r835": {"rows": [], "day_rows": []}})
++    assert want.replace("11305", code) in words, words
+-- 
+2.43.0
+

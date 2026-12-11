@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:22:39 +0000
+Subject: [PATCH 03/20] An answered reprocessing request is lost only when
+ nothing came since, takebacks aside
+
+The rule of the commit before (states.reprocess_answered) asked for nothing since the payer's reprocessing answered the
+request by reading every later "answer" the states know. That reading counts EMA's bare postings on the line, so a
+recoupment of the payments the reprocessing took back, posted in EMA in the weeks after it (the judge's item had such
+offsets), could have kept the item on "follow up"; and it reads a payment only from the denying payer's own group, so money
+EMA posted under another of the payer's names would not have stopped the rule.
+
+Now nothing since means: no answer of the claim on a later remittance, no other reason EMA posted from a remittance than the
+reprocessing's own, no insurance money posted on the line after it from any payer, and no claim of the bill sent. A takeback
+posted after the answer is no new answer; money posted since keeps the item to the usual rules, never lost.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/states.py             | 14 +++++++++++---
+ tests/test_reprocess_answered.py | 26 +++++++++++++++++++++++---
+ 2 files changed, 34 insertions(+), 6 deletions(-)
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 9027f54588bfdca198312492ca3e054d8b2e7a6a..335b5bd9a3b9aa2fcbe913773498046a6ef4794a 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -5797,11 +5797,19 @@ def reprocess_answered(fx: dict, work: list[dict], pending: str | None, lastw: s
+                      and a.get("follow_up") and str(a["follow_up"])[:10] < lastw})
+     if not follow:
+         return None
+-    if _payer_answers_after(fx, answer) or any(s["date"] > answer for s in fx.get("s837") or [] if s.get("freq") != "8"):
+-        return None             # the payer answered again, or a claim went since: their own rules follow
+-    first = min(earlier, key=lambda x: str(x.get("date") or ""))
+     codes = sorted({f"{g}-{c}" for x in mine if str(x.get("date") or "")[:10] == answer and x["status"] != "22"
+                     for g, c, _a in x["adj"] if g != "PR" or c not in PATIENT_SHARE})
++    # nothing since: no answer of the claim on a remittance, no insurance money posted on the line from any payer, no other
++    # reason EMA posted from a remittance, and no claim of the bill sent. A takeback of the payments the reprocessing took
++    # back, posted in EMA after it (the recoupment's offsets), is no new answer
++    later = _payer_answers_after(fx, answer)
++    if any(a["source"] == "835" for a in later) or any(a.get("codes") and not set(a["codes"]) <= set(codes) for a in later):
++        return None
++    if any((p.get("cents") or 0) > 0 and str(p.get("posted") or "")[:10] > answer for p in fx["ema"]["pays"]):
++        return None
++    if any(s["date"] > answer for s in fx.get("s837") or [] if s.get("freq") != "8"):
++        return None
++    first = min(earlier, key=lambda x: str(x.get("date") or ""))
+     said = ", ".join(codes) or "paid nothing"
+     end = (f"Its follow-up date of {day(follow[-1])} passed with a window still open and no appeal on file; the last window closed on "
+            f"{day(lastw)}: lost to the deadline")
+diff --git a/tests/test_reprocess_answered.py b/tests/test_reprocess_answered.py
+index c73551bbd89d3ed972f662a0e88bb53c0fc82adc..d2f48dac5659409f80ae0ae983db8123a35fefd8 100644
+--- a/tests/test_reprocess_answered.py
++++ b/tests/test_reprocess_answered.py
+@@ -25,7 +25,7 @@ import pytest
+ from remitwatch import states, story
+ from tests import ema_fixtures as F
+ from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
+-from tests.test_states import D, P, charge, item, later, ledger, ln, load, new_store, remit  # noqa: F401
++from tests.test_states import D, P, charge, item, later, ledger, ln, load, new_store, pay, remit  # noqa: F401
+ from tests.test_story import dashboard_copy
+ 
+ MEDICARE, MCARE = "KY MEDICARE TEST", "Medicare KY (CGS J15)"
+@@ -41,7 +41,8 @@ def dd(n: int) -> str:
+ TODAY = dd(456)
+ 
+ 
+-def _world(s, ledger, tmp_path, *, follow: D = D(2025, 6, 20), action: str = "Adjustment Request", reprocessed: bool = True) -> None:
++def _world(s, ledger, tmp_path, *, follow: D = D(2025, 6, 20), action: str = "Adjustment Request", reprocessed: bool = True,
++           posted_after: tuple = ()) -> None:
+     """Medicare paid on day 44 (received day 30) and the supplement its share on day 59; Medicare received the claim again
+     on day 98 and answered on day 102: the payment reversed, the service denied (CO-B12, N199). The A/R (day 452) carries
+     the claim action and its follow-up date."""
+@@ -69,7 +70,11 @@ def _world(s, ledger, tmp_path, *, follow: D = D(2025, 6, 20), action: str = "Ad
+     mc = P["medicare"]
+     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=VISIT, cpt=CODE, current=820, denial=820, status="Denied",
+                    action=action, follow=follow, aging=D(2026, 4, 10), primary=mc, note="Test note: fixture claim reviewed")]
+-    load(s, ledger, tmp_path, [charge(F.link_no(1), cpt=CODE, amount=820, svc=VISIT, status="Denied", primary=mc, payer=mc),
++    # `posted_after`: what EMA posted on the line after Medicare's answer, as (day, dollars): a takeback of its payment is
++    # negative, a payment positive (each on a check no 835 of this bill carries)
++    after = [pay(F.link_no(1), F.check_no(10 + i), dollars, cpt=CODE, svc=VISIT, posted=day_, payer=mc)
++             for i, (day_, dollars) in enumerate(posted_after)]
++    load(s, ledger, tmp_path, [charge(F.link_no(1), cpt=CODE, amount=820, svc=VISIT, status="Denied", primary=mc, payer=mc), *after,
+                                later(posted=D(2026, 4, 10))], ar_rows=ar)
+ 
+ 
+@@ -90,6 +95,21 @@ def test_an_answered_reprocessing_request_whose_follow_up_passed_in_time_is_lost
+     assert "answer" in kinds and "follow_up" in kinds and "owed_back" in kinds, kinds
+ 
+ 
++def test_a_takeback_posted_in_ema_after_the_answer_is_no_new_answer(store, ledger, tmp_path):
++    """Medicare's recoupment of the payment it took back, posted on the line weeks after its answer (a negative posting on
++    the check that offset it), is no answer of the claim: the request was still answered by the reprocessing."""
++    _world(store, ledger, tmp_path, posted_after=((D(2025, 5, 30), -540),))
++    x = _state(store)
++    assert (x["work_state"], x["rule"]) == ("expired", "reprocess_answered_expired"), (x["rule"], x["state_basis"])
++
++
++def test_money_posted_after_the_answer_keeps_the_follow_up(store, ledger, tmp_path):
++    """A payment EMA posted on the line after the answer is money that came since: the usual rules read it, never lost."""
++    _world(store, ledger, tmp_path, posted_after=((D(2025, 5, 30), 540),))
++    x = _state(store)
++    assert x["rule"] != "reprocess_answered_expired", (x["rule"], x["state_basis"])
++
++
+ @pytest.mark.parametrize("case", ["follow_up_after_the_window", "no_reprocessing", "an_appeal"])
+ def test_a_late_follow_up_date_an_answer_that_was_no_reprocessing_or_an_appeal_keep_the_follow_up(store, ledger, tmp_path, case):
+     kw = {"follow_up_after_the_window": dict(follow=D(2025, 9, 15)), "no_reprocessing": dict(reprocessed=False),
+-- 
+2.43.0
+

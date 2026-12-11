@@ -1,0 +1,205 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 13:05:36 +0000
+Subject: [PATCH 09/20] A post-op visit is closed only by the payer's answer to
+ the claim sent again
+
+The rule that closes a post-op visit sent again with modifier 24 alone and denied again (stakes._postop_resend_denied)
+took any bundling reason posted after the resend as the payer's answer to it. It read the answers through
+states._payer_answers_after, whose reasons loop counts a reason EMA posted on any day it posted a check. So when EMA posted
+the first denial's remittance late, after the resend, that posting closed the item as done (included in the global period,
+"denied again on" the posting day) while nothing had answered the resend. A claim the practice sent again before the first
+answer arrived was closed by that first answer the same way. The drawer then said nothing was owed and to keep the
+write-off: if the payer lost the resend, nobody would follow it up.
+
+Now the rule reads only the answers to the claim sent again (stakes._answers_to_send): an 835 of a claim the payer received
+on or after the day it went (with no received date, one of another claim than the item's own answer, dated after it), and
+EMA's postings of a check no 835 on file carries, with the reasons EMA posted on the line that day. EMA's posting of a check
+an 835 on file carries repeats that 835 and is read by the 835's received date. The resend's own denial still closes the
+visit, by its 835 or by EMA's posting of it, and the basis now names the 835's date where one is on file. Nothing else reads
+this helper; states._payer_answers_after is unchanged. OPERATIONS.md says which answer counts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                 |  7 ++--
+ remitwatch/stakes.py               | 51 +++++++++++++++++++++++++---
+ tests/test_postop_resend_denied.py | 53 ++++++++++++++++++++++++------
+ 3 files changed, 95 insertions(+), 16 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index ff9230e8cfe99e521af0941513b61d67a3d4813d..c7cc5c91965c749ee9591471077b352912f48118 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -415,8 +415,11 @@ A sweep of every listed item found items already worked or settled that the rule
+   of 11 Dec 2026: a visit eight days after a flap repair, listed as "work its answer"). Its step says nothing is owed: keep
+   the write-off as contractual and do not bill the patient; if the visit note shows a problem unrelated to the surgery,
+   dispute the denial with the note. Another change on the claim sent again, a procedure outside its global period, and a
+-  procedure the same day keep the answer to work. The serverless site's drawer shows the state the analysis stored: its
+-  copy keeps no member id to find the patient's surgery.
++  procedure the same day keep the answer to work. Only an answer to the claim sent again counts: a remittance of a claim
++  the payer received on or after the day it went, or EMA's posting of a check no remittance on file carries. EMA's posting
++  of the first denial, made after the claim went again, repeats that first remittance and answers nothing (the review of
++  11 Dec 2026). The serverless site's drawer shows the state the analysis stored: its copy keeps no member id to find the
++  patient's surgery.
+ 
+ ### Skin substitutes (the label, and the owner's policy)
+ 
+diff --git a/remitwatch/stakes.py b/remitwatch/stakes.py
+index ad2a84e9fd3a8f71e8ad28b0481ad12e77555827..2682b96bf7a7326fe3dee2958cd6097f401df7af 100644
+--- a/remitwatch/stakes.py
++++ b/remitwatch/stakes.py
+@@ -1844,11 +1844,56 @@ def _only_24_added(before: list, after: list, code: str, dos: str) -> bool:
+     return "24" not in mods(bv[0][2]) and mods(av[0][2]) == mods(bv[0][2]) | {"24"} and av[0][3] == bv[0][3]
+ 
+ 
++def _answers_to_send(fx: dict, sent: str) -> list[dict]:
++    """The item's payer's answers to a claim the practice sent on `sent`, as states._payer_answers_after gives answers
++    ({'date', 'source', 'paid', 'status', 'codes'}): an 835 of a claim the payer received on or after that day (one whose 835
++    gives no received date: of a claim other than the item's own answer, dated after the send), EMA's postings of a check no
++    835 on file carries (an answer that reached EMA only), and the reasons EMA posted on the line the day it posted such a
++    check. EMA's posting of a check an 835 on file carries repeats that 835, which is read by its own received date: a first
++    denial EMA posted after the claim was sent again, or the first answer of a claim the payer received before the resend, is
++    no answer to the resend (the review of 11 Dec 2026, H2: such a posting had closed the visit as included in the global
++    period while nothing had answered the claim sent again)."""
++    from .settled import same_company
++    from .states import PATIENT_SHARE, _grp_kind, row_group
++    f = fx["item"]
++    grp = f.get("payer_group")
++
++    def ours(group: Any) -> bool:
++        return not group or not grp or same_company(group, grp)
++    out = []
++    for x in fx["r835"]["rows"]:
++        recv, when = str(x.get("received") or "")[:10], str(x.get("date") or "")[:10]
++        if not when or not ours(row_group(x)[0]):
++            continue
++        if (recv and recv >= sent) or (not recv and when > sent and x.get("claim_key") != f.get("claim_key")):
++            out.append({"date": when, "source": "835", "paid": x.get("paid") or 0, "status": x.get("status"),
++                        "codes": [f"{g}-{c}" for g, c, _a in x.get("adj") or [] if g != "PR" or c not in PATIENT_SHARE]})
++    ema_only: set = set()       # (link, svc, cpt, day): the payer's check no 835 on file carries, posted on that line that day
++    for p in fx["ema"]["pays"]:
++        posted = str(p.get("posted") or "")[:10]
++        if posted <= sent or not (p.get("cents") or p.get("check")) or p.get("in_835"):
++            continue
++        if not ours(p.get("group") or (_grp_kind(p["payer"])[0] if p.get("payer") else None)):
++            continue            # another payer's posting (the patient's second payer) answers nothing of this payer's
++        ema_only.add((p.get("link"), p.get("svc"), p.get("cpt"), posted))
++        out.append({"date": posted, "source": "production", "paid": p.get("cents") or 0, "status": None, "codes": []})
++    for z in fx["ema"]["reasons"]:
++        if z.get("grp") in ("", "PR", None) or z.get("cls") in ("routine", "none", "patient", "ema_kind"):
++            continue
++        # a reason EMA posted that day with such a check is that answer's; one posted on another day is a person's adjustment
++        days = sorted(d for d in {str(z.get("first") or "")[:10], str(z.get("last") or "")[:10]}
++                      if d and (z.get("link"), z.get("svc"), z.get("cpt"), d) in ema_only)
++        if days:
++            out.append({"date": days[-1], "source": "production", "paid": 0, "status": None, "codes": [f"{z['grp']}-{z['code']}"]})
++    return sorted(out, key=lambda a: (a["date"], a.get("status") != "22", a["paid"]))
++
++
+ def _postop_resend_denied(fx, j, today, put, res, past_all):
+     """K9 when detection gave the visit no post-op reading of its own (a whole claim's denial of it, say): the visit lies in
+     the global period of the patient's procedure a payer paid or allowed (_postop_facts), the practice sent the claim again
+     with modifier 24 on the visit as its only change (the 837s), and the payer denied it again the same way, paying nothing
+-    (its 835, or EMA's posting of its answer). The visit is post-op care, part of the surgery's payment: done, included in the
++    (_answers_to_send: an 835 of the claim received since it went, or EMA's posting of a check no 835 on file carries; never
++    EMA's late posting of the first denial). The visit is post-op care, part of the surgery's payment: done, included in the
+     global period (the judge's reads of 11 Dec 2026: a visit eight days after a flap repair, its corrected claim with 24
+     denied again CO-97, listed as "work its answer"). Not where the payer paid since, or the resend changed anything else."""
+     post = j.get("postop")
+@@ -1871,9 +1916,7 @@ def _postop_resend_denied(fx, j, today, put, res, past_all):
+                    and _only_24_added(answered["lines"], s["lines"], code, dos)), None)
+     if resend is None:
+         return None
+-    from .states import _payer_answers_after, _same_payer
+-    after = [a for a in _payer_answers_after(fx, resend["date"]) if a.get("status") != "22"
+-             and (not a.get("group") or _same_payer(a.get("group"), f.get("payer_group")))]
++    after = [a for a in _answers_to_send(fx, resend["date"]) if a.get("status") != "22"]
+     if not after or any((a.get("paid") or 0) > 0 for a in after):
+         return None
+     denied = [a for a in after if any(str(c).split("-")[-1] in (BUNDLE_CARCS | {"B20"}) for c in a.get("codes") or [])]
+diff --git a/tests/test_postop_resend_denied.py b/tests/test_postop_resend_denied.py
+index 24e35d9b41c18aa364575e98ad083179d704a3cc..0ff296266684ab25abd2c1e25c79627ac25b230d 100644
+--- a/tests/test_postop_resend_denied.py
++++ b/tests/test_postop_resend_denied.py
+@@ -51,14 +51,17 @@ def _send(s, *, day: str, freq: str = "1", lines=(("99213", None, 1),)) -> None:
+     s.conn.commit()
+ 
+ 
+-def _world(s, ledger, tmp_path, *, resend=(("99213", "24", 1),), surgery_days_before: int = 8, same_day: bool = False) -> None:
++def _world(s, ledger, tmp_path, *, resend=(("99213", "24", 1),), surgery_days_before: int = 8, same_day: bool = False,
++           resend_day: int = 26, first_posted: D = D(2025, 3, 26), answered: bool = True, by_835: bool = False) -> None:
+     """The visit's claim went on day 2; Blue Cross paid the patient's skin graft (a 90-day global) on another claim and denied
+-    the visit (CO-97) on day 21; the claim went again on day 26 (`resend`); Blue Cross's answer to it reached EMA on day 42
+-    (CO-97, the line closed)."""
++    the visit (CO-97) on day 21, posted in EMA on `first_posted`; the claim went again on day `resend_day` (`resend`); with
++    `answered`, Blue Cross's answer to it reached EMA on day 42 (CO-97, the line closed), else nothing answered it and EMA
++    closed the line with the first answer's posting. by_835: that answer's 835 is on file too (dated day 40, the claim
++    received on the resend's day), and EMA's posting is of its check."""
+     svc = VISIT.isoformat()
+     surgery = (VISIT - dt.timedelta(days=surgery_days_before)).isoformat()
+     _send(s, day=dd(2))
+-    _send(s, day=dd(26), freq="7", lines=resend)
++    _send(s, day=dd(resend_day), freq="7", lines=resend)
+     other = [ln("15260", 1350, 815, [("CO", "45", 535)], svc=surgery, lcn="1")]
+     if same_day:
+         other.append(ln("11102", 160, 95, [("CO", "45", 65)], svc=svc, lcn="2"))
+@@ -70,12 +73,18 @@ def _world(s, ledger, tmp_path, *, resend=(("99213", "24", 1),), surgery_days_be
+          charge_cents=12500, expected_cents=6610, shortfall_cents=6610, payment_date=dd(21), service_date=svc,
+          appeal_deadline=dd(751), deadline_basis="Anthem: two years from the remittance", claim_key=f"{tk}-1", transaction_key=tk,
+          evidence={"codes": ["99213"], "unpaid": [["99213", svc]]})
+-    load(s, ledger, tmp_path, [charge(F.link_no(1), cpt="99213", amount=125, svc=VISIT, status="Resolved/Other"),
+-                               pay(F.link_no(1), F.check_no(1), 0, cpt="99213", svc=VISIT, posted=D(2025, 3, 26), reason="CO-97"),
+-                               pay(F.link_no(1), F.check_no(5), 0, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), reason="CO-97"),
+-                               adj(F.link_no(1), "CO-97", 125, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), check=F.check_no(5),
+-                                   contractual=True),
+-                               later(posted=D(2026, 5, 18))])
++    if by_835:
++        remit(s, trace=F.check_no(5), paid_on=dd(40), claims=[
++            {"pcn": F.claim_id(1), "status": "4", "received": dd(resend_day), "pccn": "PCN-W", "freq": "7",
++             "lines": [ln("99213", 125, 0, [("CO", "97", 125)], svc=svc, lcn="1", mods="24")]}])
++    rows = [charge(F.link_no(1), cpt="99213", amount=125, svc=VISIT, status="Resolved/Other"),
++            pay(F.link_no(1), F.check_no(1), 0, cpt="99213", svc=VISIT, posted=first_posted, reason="CO-97")]
++    if answered:
++        rows += [pay(F.link_no(1), F.check_no(5), 0, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), reason="CO-97"),
++                 adj(F.link_no(1), "CO-97", 125, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), check=F.check_no(5), contractual=True)]
++    else:
++        rows.append(adj(F.link_no(1), "CO-97", 125, cpt="99213", svc=VISIT, posted=first_posted, check=F.check_no(1), contractual=True))
++    load(s, ledger, tmp_path, rows + [later(posted=D(2026, 5, 18))])
+ 
+ 
+ def _state(s) -> dict:
+@@ -102,6 +111,30 @@ def test_another_change_a_surgery_outside_its_global_or_one_that_day_keep_the_an
+     assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (case, x["rule"], x["state_basis"])
+ 
+ 
++def test_the_resends_own_835_denied_again_still_closes_it_with_its_posting_late(store, ledger, tmp_path):
++    """The answer to the resend on an 835 of its own (the claim received the day it went), whose check EMA posted two weeks
++    later: still the payer's answer to the resend, and the visit is included in the global period. The first answer posted
++    after the resend is not read as it either way."""
++    _world(store, ledger, tmp_path, by_835=True, first_posted=D(2025, 4, 2))
++    x = _state(store)
++    assert (x["work_state"], x["rule"]) == ("done", "included_in_global"), (x["rule"], x["state_basis"])
++    assert "denied again on Apr 12, 2025 (CO-97)" in x["state_basis"], x["state_basis"]
++    assert next(r for r in x["evidence"] if r["date"] == dd(40))["source"] == "835", x["evidence"]
++
++
++@pytest.mark.parametrize("case", ["first_answer_posted_late", "resent_before_the_first_answer"])
++def test_the_first_answer_is_never_the_answer_to_the_claim_sent_again(store, ledger, tmp_path, case):
++    """The review of 11 Dec 2026 (H2): only an 835 of a claim the payer received on or after the resend, or EMA's posting
++    of a check no 835 on file carries, answers the resend. EMA's late posting of the first remittance (its 835 dated before
++    the resend), and the first answer of a claim received before the resend, are no answer to it: nothing answered the claim
++    sent again, so the visit is never closed as included in the global period on them."""
++    kw = {"first_answer_posted_late": dict(first_posted=D(2025, 4, 5), answered=False),
++          "resent_before_the_first_answer": dict(resend_day=10, answered=False)}[case]
++    _world(store, ledger, tmp_path, **kw)
++    x = _state(store)
++    assert x["rule"] != "included_in_global" and x["work_state"] != "done", (case, x["work_state"], x["rule"], x["state_basis"])
++
++
+ @pytest.mark.parametrize("host", ["server", "dashboard copy"])
+ def test_the_drawer_says_nothing_is_owed(tmp_path, host):
+     from remitwatch import ema_ledger as el
+-- 
+2.43.0
+

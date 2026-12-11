@@ -1,0 +1,66 @@
+# The work branch's history was rewritten on 11 Dec 2026 (about 19:00 UTC) on the owner's word, to take a payer plan
+# name and the judge read's amounts out of its older commits (plans/HANDOFF.md, the Now block, Privacy). Every commit from
+# the checkpoint of 04:30 on has a new hash; documents written before the rewrite may name the old one. Old, then new:
+29d5dea 683b32e The handoff says the owner holds the private files as a download
+f6c26b7 8fda6e8 Final checkpoint of the pause (11 Dec, 16:30 UTC): every agent stopped, every worktree saved, the li
+2a4f1d3 6717c32 The handoff of 11 Dec (the pause): Now block, resume steps, results, reviewers' material, folded lis
+2c53588 682c40f Detection's and denials' fourth round saved (detection_denials_round4)
+6575af0 4a27633 The merge run saved (merge_groups): merged, reviewed, answered, reviewed again
+6600124 6e86766 Merge the merge branch: write-offs and short payments merged, reviewed twice, and the merger's answe
+5e89677 46b8f36 A payer plan's name masked in round 1b's saved reviews
+7e6dcc8 1454935 The first list-fix run saved (list_fixes_A): unposted and states, through their answer to the second
+d9d7c4a 193a115 Round 2's audit groups saved (round2a): built, reviewed, answered and reviewed again
+7a82ed8 1dd8a81 Checkpoint (11 Dec, 14:55 UTC): pausing on the owner's word, the agents in flight finishing their st
+9e7acb0 0821db5 Handoff material: the checks before a push, the reviewers' tests and sketches, every workflow script
+4ee0d55 a0d4f3b The takeback group's fifth round saved; the list save script keeps the step-5 fixes too
+3fcae87 a23f74d Money on the table: the catalog's statuses for the merged write-offs and short payments, and the rev
+714a3bb 7858ec0 Money on the table: the short-payment probes build every table SHORT_PAY_SQL reads
+2800077 8f87d5f Audit: the comment above AUDIT_VERSION names version 4's rules
+a59032f 4759de3 Audit: the other bill's whole-claim denial holds a write-off only for the services it lists (a test)
+ee6ef83 bca7f44 Audit: one service under two bills is counted once, a gap when either rule's reading is one
+6060168 952471f The earlier review's findings verified (verify_unread): four confirmed, four more for release 2
+763c4c4 1cc1fc8 Hourly checkpoint (11 Dec, 13:30 UTC): reviews closing, step 5 verified, round 3 in review
+1e88fc1 eae05bc Detection's and denials' third round saved (round1b_fix)
+1d8096c a42be32 The plan of two releases: the billers' list first, then the rest of the money-gaps work
+1315241 562b412 Hourly checkpoint (11 Dec, 12:25 UTC): reviews closing, round 3 building, the first merge in review
+3c2ebf9 efd8f82 The takeback group's fourth round and the row fix's review saved (round1a_fix2)
+e3d2a73 5aba8dc The list save script keeps the row fix's answer too (l-prows)
+4fd8813 add4a6e Hourly checkpoint (11 Dec, 11:20 UTC): the list fixes in review, the merges under way
+f18ecc7 dafa564 Merged write-offs and short payments: their docs and the audit version's words
+8967128 5342a24 Merge g-short_payments: the short-payment group's reviewed series (round 1b)
+6baa0a1 fee1cba Merge g-writeoffs: the write-off group's reviewed series (round 1b)
+4458577 c2d3bc1 Hourly checkpoint (11 Dec, 10:05 UTC): six workflows building, reviewing and merging
+fb18d46 744f9f7 Round 1b's outcome saved; the write-off and detection series cleaned as the reviews asked
+809ee7c 809ee7c Audit: a Medicaid second payer's denial with no Medicaid rate on file is counted apart
+5e4ffd4 5e4ffd4 Audit: a payer-policy hold reads a write-off's denial reasons as the denial rule does
+0bc16f0 0bc16f0 Audit: the write-off tests' header names every rule they hold
+def180a def180a Audit: a Medicaid second payer's share is never read as the patient's
+0ab2ac2 0ab2ac2 Audit: a write-off on a claim EMA voided with its charge kept is counted apart, never a gap
+4257234 4257234 Audit: an automatic write-off is dated from the payer's 835, as detection dates its item
+f01f034 f01f034 Audit: an EMA write-off is held by the item of the 835 EMA posted on it, under that 835's bill
+81e39f1 81e39f1 Audit: tests for the write-off rule's modifier, denying payer and Medicaid second payer
+3b67bcc 3b67bcc Audit: a payer-policy pattern holds a line only for every reason its own evidence named
+c296447 c296447 Audit: a Medicaid second payer's denial counts only up to Medicaid's rate
+6183f88 6183f88 Audit: the payer that denied dates and sizes an automatic write-off
+98597f4 98597f4 Audit: a write-off pattern names the line's first modifier
+e72f67e e72f67e Audit: an accepted payer-policy pattern holds its write-offs and denials
+1a8416d a77c40f Hourly checkpoint (11 Dec, 08:55 UTC): round 1b in its last reviews, the list fixes building
+1418323 a0abf2a A save script for the list-fix worktrees, so the hourly checkpoint keeps their commits
+02c46b3 920aa9f The judge read of 11 Dec: what it found, the fixes under way, and a gold verdict for a wrong step
+d2b03c4 d2b03c4 Money on the table: a facility line is held to the payer's facility rate of the year before (SP3)
+074e68c f6f2d07 Merge the Work rows' fix: an item back in Work now after its work says what is due now
+1da7eba 1da7eba Money on the table: a line nothing places is held to a facility amount five lines show (SP3)
+e4772ff 1422f45 Hourly checkpoint (11 Dec, 07:50 UTC): round 1b answering its last two reviews
+84bcf7f 84bcf7f Money on the table: a rate is proven by the lines detection's evidence rule counts (SP6)
+a6d4e9e 063f05b Hourly checkpoint (11 Dec, 06:45 UTC): round 1b answering its reviews
+9c358fc a6107a1 Hourly checkpoint (11 Dec, 05:40 UTC): round 1b's builders done, its reviews running
+e8e0020 e8e0020 Money on the table: the short-payment tests say every rule they cover (SP6)
+6e0b3c9 2c4b485 The billers' Work now: what the live server shows, and the EMA check's protocol (11 Dec)
+e14c630 e14c630 Money on the table: a rate too few lines show counts its short lines apart (SP6)
+96e817c 96e817c Money on the table: short payments read the setting where nothing else names it (SP3)
+11804eb 11804eb Money on the table: a later procedure is judged against the payer's own share (SP8)
+19dbf23 4d58488 Hourly checkpoint (11 Dec, 04:30 UTC): round 1b's builders at work, holdings and states merged
+5335f19 5335f19 The new kind of work stays out of Ask's copy of "who fixes it", and the kinds' list test names it
+36cb18e 36cb18e A follow-up on work done is a kind of work of its own, so "Chase the payer" stays the claims never a
+5369cba 5369cba An item back in Work now after its work says what is due now, not its first problem
+5f4ce4f 5f4ce4f Money on the table: short payments read the place of service (SP3)

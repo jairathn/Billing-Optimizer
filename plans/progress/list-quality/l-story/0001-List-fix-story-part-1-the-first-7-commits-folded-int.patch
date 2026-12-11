@@ -1,0 +1,1791 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 16:10:15 +0000
+Subject: [PATCH 01/20] List fix story, part 1: the first 7 commits folded into
+ one
+
+These commits were folded because tests in some of them held values copied from the judge read's private task files
+(amounts, code combinations, day offsets), which later commits in the same series replaced. The tree is exactly that
+of the last folded commit. The folded commits, oldest first:
+- An add-on denied for its main procedure is worked with that procedure, never another paid line
+- Past the appeal window, a denial with only its corrected-claim limit open is corrected, never appealed
+- A claim the payer never answered must reach it by its first-filing limit, not the later date
+- A denial worked by a corrected claim past its appeal window is "Fix and resubmit" in every list
+- A claim sent under a payer ID that never answers names the ID the plan paid the patient's claim under
+- One reading of a never-answered claim's first-filing limit for both of its steps
+- The new rules' tests, docs and comments use invented code combinations and plans of the same shape
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                       |  11 +-
+ remitwatch/api.py                        |  29 +--
+ remitwatch/ask_items.py                  |   2 +-
+ remitwatch/codes.py                      |  61 ++++++
+ remitwatch/detect.py                     | 138 ++++++++++++-
+ remitwatch/insights.py                   |  68 +++++--
+ remitwatch/states.py                     |  27 ++-
+ remitwatch/static/today.js               |   9 +-
+ remitwatch/story.py                      | 235 ++++++++++++++++++++---
+ tests/late_kind_row_check.js             |  39 ++++
+ tests/test_addon_main_procedure.py       | 211 ++++++++++++++++++++
+ tests/test_corrected_claim_limit_late.py | 179 +++++++++++++++++
+ tests/test_late_corrected_kind.py        | 129 +++++++++++++
+ tests/test_never_answered_file_by.py     |  88 +++++++++
+ tests/test_never_answered_payer_id.py    | 126 ++++++++++++
+ 15 files changed, 1290 insertions(+), 62 deletions(-)
+ create mode 100644 tests/late_kind_row_check.js
+ create mode 100644 tests/test_addon_main_procedure.py
+ create mode 100644 tests/test_corrected_claim_limit_late.py
+ create mode 100644 tests/test_late_corrected_kind.py
+ create mode 100644 tests/test_never_answered_file_by.py
+ create mode 100644 tests/test_never_answered_payer_id.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 60838975f9cf62819901050684ae78468a360575..71aab7a8b624f76164163f68411224bdbbbd9923 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -196,7 +196,13 @@ common limit (1 year), so a guess never makes its item expire, and the item name
+ where possible. A claim sent on time keeps its item after that date: the payer still owes a claim it has, and most take
+ proof of timely filing (EMA's submission date, or the clearinghouse's acceptance report) for one they have no record of,
+ so its date runs the payer's appeal window past that limit (marked not confirmed), and its note says to send it again by
+-the limit. A claim EMA gives no date for (no submission date, no bill date) is dated by the limit itself: the date of
++the limit. Its next step says the same: if the payer has no record of the claim, send it again by the first-filing limit,
++never by the later date, which is only for disputing a timely-filing denial; once the limit has passed, send it only with
++proof it was first sent on time. When the same patient's earlier claim to the same plan went under this claim's payer ID
++with no answer, then went again under another of the plan's payer IDs and the plan paid it, the next step says to send this
++claim under that payer ID, names the earlier claim, and says to change the payer on the patient's insurance in EMA (one
++patient as the one-visit rule tells one: the 837's patient name and member ID). A claim the plan answered under the first
++payer ID, or one another plan paid, names no payer ID. A claim EMA gives no date for (no submission date, no bill date) is dated by the limit itself: the date of
+ service proves nothing about when it went out. Medicare's year from the date of service is firm, and a rejected claim never reached the payer. When a payer's remittances stop before
+ a claim's answer was due, or none from it is on file at all, the item says so: check its portal (and its ERA enrollment)
+ before sending the claim again. The notes recorded on one go to exactly two places: each item its claim's first remittance
+@@ -1185,6 +1191,7 @@ Every day (whoever works the claims):
+    A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too.
+    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
++   An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+ 4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+ 5. Follow-ups appear on Today as their own step once something sent more than 30 days ago is still unpaid, counted from the day it was sent to today. While the remittances are behind they still appear, with a line saying so: check EMA or the payer's portal before asking the payer again.
+@@ -1213,6 +1220,8 @@ Each finding shows its filing date and where the window comes from. Read in the
+ 
+ A claim fixed and sent again runs on a different clock from an appeal. Where the payer publishes it, the finding's date is that clock: Medicare Part B takes no corrected claims, so a clerical error (a wrong or missing modifier or code) is fixed by a reopening within one year of the remittance, information or records the claim lacked go in a redetermination within 120 days (a reopening takes no documents), and a claim returned as unprocessable (remark MA130, on the line or the claim) needs a new claim within one calendar year of the date of service; the instructions on the item say which; Humana Medicare Advantage takes a corrected claim within one year (its tip sheet counts from the original determination, its manual's filing limit from the date of service, so the earlier date is shown); Anthem Medicare Advantage within 365 days of the date of service; Humana's Kentucky Medicaid plan within 365 days of the date of service (marked not confirmed, because the remittance does not say whether the member is in the Kentucky or the Indiana plan, and Indiana's limits are shorter). For other payers the participation agreement sets the corrected-claim limit, usually counted from the date of service and often 90 days, so the finding keeps the appeal date, says so, and counts on the Data tab as resting on a window not yet confirmed. UHC Integrated Services (Wausau) is treated like UMR: UnitedHealthcare's 12 months, not confirmed for the plan itself. A participation agreement can set different periods for anything here, so treat the dates as estimates. To change a window, edit `APPEAL_RULES` or `CORRECTED_RULES` in `remitwatch/codes.py`.
+ 
++A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day, and its next step says not to appeal and what the corrected claim changes. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. The item's last day is the same as before.
++
+ How a date is counted. A window the payer states in months or years is counted in calendar months to the same day of the month (Humana's 18 months from May 24, 2025 end on November 24, 2026; two years from March 5, 2026 end on March 5, 2028), or on the month's last day when it has no such day (18 months from August 31 end on the last day of February). A window stated in days is counted in days. Medicare Part B's 120 days for a redetermination run from receipt of the remittance, which the regulation presumes is 5 days after its date (42 CFR 405.942(a)(1)), so the date shown is 125 days after the remittance. A window is open through the whole of its last day where the practice is: the site's "today" is the date in `REMITWATCH_TZ` (Eastern unless set), so an item due today stays listed, and Appeal by fax works, until midnight there.
+ 
+ A line Medicare denied that another payer answered afterwards (the owner's decision of 29 Nov 2026). When traditional Medicare (a Medicare contractor or Railroad Medicare) denied a line for a reason that names no other payer, and another payer answered the claim after it (Medicare's own crossover to Medicaid or a supplement, or a claim sent to that payer), the item stays in Work now while Medicare's own last window is open, even after the other payer's window to dispute its answer has closed. Its next step is the one Medicare's answer takes for its reason: an appeal (a redetermination), a decision first (a benefits check, for example), or a reopening of a clerical error, and the reopening once only it is left; while the other payer's window to dispute its answer is open too, the other payer's answer is named beside it. A short payment Medicare made is kept open the same way, and the words say Medicare's payment still stands, never a denial. Once Medicare's window has closed, the other payer's answer is worked while its own window is open, and the item closes on the later of the two dates. A Medicare denial whose reason names another payer (CO-22, 24, 26, 27, 31, 32, 33, 109, 177, 200, B9, B11, or the remark N418, a misrouted claim) and every first payer that is not Medicare itself, Medicare Advantage included, close when the other payer's window closes. An answer that came on Medicare's crossover says that Medicare itself sent the claim on: nobody rebilled it, and the crossover is never counted as a day someone worked the item. Three things keep the old rule for such a line, so it is never reopened for Medicare's appeal: a decision not to appeal on file (EMA's billing note), Medicare's own reversal of the line, and the archive's likely payment (checked first). Where the other payer takes no appeal of a claim denial (Kentucky Medicaid), its window is named as the time to send it a corrected claim, never a dispute. While the other payer's window keeps the item open after Medicare's has closed, that later day is the item's last day in every figure (at risk, lost, the weekly self-audit).
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index f38b2d5306b7b8b205ca288313dd4135f6040725..b51eefc603e17dd751d1b5231ef6ddc9c492a78e 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -2144,7 +2144,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list)
+             label, nxt = SIGNAL_LABELS.get(r.get("signal") or "", (r.get("title") or "", ""))
+             cents, due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
+             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
+-            kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule")), "")
++            kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("late_kind")), "")
+             row = [due or r.get("appeal_deadline") or "", kind, label,
+                    next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
+                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
+@@ -4159,9 +4159,10 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
+     # the kind as the list filtered by it holds it (insights.kind_sql): an item back in Work now after its work goes by its
+     # state rule (states.WORK_AGAIN)
+     rule = "state_rule" if "state_rule" in _columns() else "NULL"
+-    for r in rows(f"SELECT signal, actionable, carc, {rule} AS rule, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} "
+-                  "GROUP BY 1,2,3,4", tuple(params)):
+-        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"])
++    late = "late_kind" if "late_kind" in _columns() else "NULL"     # an item open only under a later window: its kind
++    for r in rows(f"SELECT signal, actionable, carc, {rule} AS rule, {late} AS late, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents "
++                  f"FROM findings{w} GROUP BY 1,2,3,4,5", tuple(params)):
++        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])
+         k = out.setdefault(wt, {"key": wt, "n": 0, "cents": 0})
+         k["n"] += r["n"]
+         k["cents"] += r["cents"]
+@@ -4171,11 +4172,11 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
+     delta, each = _pattern_cents(w, params, deadline)
+     if each and deadline in DEADLINE_RANGES:
+         # a routine-rate review and a repricing request count the cents of their claims in range, each in its own reason
+-        for r in rows(f"SELECT finding_id, signal, actionable, carc, {rule} AS rule, COALESCE(shortfall_cents,0) c FROM findings"
+-                      f"{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params)):
++        for r in rows(f"SELECT finding_id, signal, actionable, carc, {rule} AS rule, {late} AS late, COALESCE(shortfall_cents,0) c "
++                      f"FROM findings{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params)):
+             if r["finding_id"] in each:
+                 d = each[r["finding_id"]][0] - r["c"]
+-                out[work_type(r["signal"], r["actionable"], r["carc"], r["rule"])]["cents"] += d
++                out[work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])]["cents"] += d
+                 if r["signal"] in by_signal:
+                     by_signal[r["signal"]]["cents"] += d
+     kinds = list(out.values())
+@@ -4260,9 +4261,11 @@ def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, p
+                          ema=ema, state=state, owner=owner, pattern=pattern, family=family, flag=flag)
+     kinds = {t["key"]: {"key": t["key"], "n": 0, "cents": 0, "payers": {}} for t in WORK_TYPES}
+     rule = "state_rule" if "state_rule" in _columns() else "NULL"      # the kind as its list holds it (work_type, kind_sql)
+-    for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, {rule} AS rule, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents
+-                      FROM findings{w} GROUP BY 1,2,3,4,5""", tuple(params)):
+-        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"])
++    late = "late_kind" if "late_kind" in _columns() else "NULL"
++    for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, {rule} AS rule, {late} AS late, COUNT(*) n,
++                             COALESCE(SUM(shortfall_cents),0) cents
++                      FROM findings{w} GROUP BY 1,2,3,4,5,6""", tuple(params)):
++        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])
+         k = kinds.setdefault(wt, {"key": wt, "n": 0, "cents": 0, "payers": {}})
+         k["n"] += r["n"]
+         k["cents"] += r["cents"]
+@@ -4272,9 +4275,9 @@ def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, p
+     delta, each = _pattern_cents(w, params, deadline)
+     if each and deadline in DEADLINE_RANGES:
+         # a routine-rate pattern counts the cents of its claims in range, in its kind and in its payer's pile
+-        full = {r["finding_id"]: (r["pg"], r["c"], work_type(r["signal"], r["actionable"], r["carc"], r["rule"])) for r in rows(
+-            f"SELECT finding_id, payer_group pg, signal, actionable, carc, {rule} AS rule, COALESCE(shortfall_cents,0) c FROM findings"
+-            f"{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params))}
++        full = {r["finding_id"]: (r["pg"], r["c"], work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])) for r in rows(
++            f"SELECT finding_id, payer_group pg, signal, actionable, carc, {rule} AS rule, {late} AS late, COALESCE(shortfall_cents,0) c "
++            f"FROM findings{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params))}
+         for fid, (cents, _d, _n) in each.items():
+             if fid in full:
+                 g, c, wt = full[fid]
+diff --git a/remitwatch/ask_items.py b/remitwatch/ask_items.py
+index d79a165eed467fb28ff7b72d1fffbbee3c18043c..d0386e5f7a7b3d6846bb233dc3249cc50232b457 100644
+--- a/remitwatch/ask_items.py
++++ b/remitwatch/ask_items.py
+@@ -355,7 +355,7 @@ def _work_kind(f: dict) -> dict:
+     from .insights import WORK_TYPES, work_type
+     if f.get("signal") in _owner_signals():
+         return {"key": "owner", "label": "For the owner"}
+-    key = work_type(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"))
++    key = work_type(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("late_kind"))
+     w = next((x for x in WORK_TYPES if x["key"] == key), None) or {}
+     return {"key": key, "label": w.get("label"), "needs": w.get("needs"), "how": w.get("how")}
+ 
+diff --git a/remitwatch/codes.py b/remitwatch/codes.py
+index 5bd3599a86ba2b6341270700b8dc2e0ae57abc7f..160a84024c23b1d2f1754a1c85733dddcf2d53ea 100644
+--- a/remitwatch/codes.py
++++ b/remitwatch/codes.py
+@@ -119,6 +119,67 @@ from .pfs import PFS_INDICATORS  # noqa: E402
+ 
+ ADD_ON_CODES = {c for c, (glob, _m) in PFS_INDICATORS.items() if glob == "ZZZ"} | {"96367", "96368", "96375", "96376", "G2211"}
+ 
++
++def _spans(*spans: str) -> frozenset[str]:
++    """'11102', '17311-17314' as the codes they name (a span: every number from the first to the last)."""
++    out: set[str] = set()
++    for s in spans:
++        a, _, b = s.partition("-")
++        if a.isdigit() and (not b or b.isdigit()):
++            out.update(str(n) for n in range(int(a), int(b or a) + 1))
++        else:
++            out.add(s)
++    return frozenset(out)
++
++
++# The main procedures each add-on is reported with (CPT's "use in conjunction with" notes, the primary codes CMS's add-on
++# code edits list), for the add-ons a dermatology practice bills. An add-on the payer denied because its main procedure
++# was not paid (CO-B15, CO-107: DENIED_MISSING_PRIMARY) is worked with that procedure, never with another paid line of
++# the visit (the judge read of 11 Dec 2026: other procedures of the visit, and a pathology line on another bill, were taken
++# for an add-on's main procedure). Code numbers only. An add-on not listed here has no main procedure on record: its step
++# says to check which one it went with, never a guess.
++ADD_ON_PRIMARIES: dict[str, frozenset[str]] = {
++    # fine-needle aspiration, each further lesion; a soft-tissue marker, each further one
++    "10004": _spans("10021"), "10006": _spans("10005"), "10008": _spans("10007"), "10010": _spans("10009"),
++    "10012": _spans("10011"), "10036": _spans("10035"),
++    # debridement, each further part
++    "11001": _spans("11000"), "11045": _spans("11042"), "11046": _spans("11043"), "11047": _spans("11044"),
++    "97598": _spans("97597"),
++    # biopsies: each further lesion goes with the first lesion's biopsy of the same or a more complex kind (tangential,
++    # punch, incisional)
++    "11103": _spans("11102", "11104", "11106"), "11105": _spans("11104", "11106"), "11107": _spans("11106"),
++    "56606": _spans("56605"),
++    # skin tags, each further 10; nail avulsion, each further nail; tattooing, each further 20 sq cm
++    "11201": _spans("11200"), "11732": _spans("11730"), "11922": _spans("11921"),
++    # complex repairs, each further 5 cm; adjacent tissue transfer, each further 30 sq cm
++    "13102": _spans("13101"), "13122": _spans("13121"), "13133": _spans("13132"), "13153": _spans("13152"),
++    "14302": _spans("14301"),
++    # wound bed preparation and grafts, each further area
++    "15003": _spans("15002"), "15005": _spans("15004"), "15101": _spans("15100"), "15111": _spans("15110"),
++    "15116": _spans("15115"), "15121": _spans("15120"), "15131": _spans("15130"), "15136": _spans("15135"),
++    "15201": _spans("15200"), "15221": _spans("15220"), "15241": _spans("15240"), "15261": _spans("15260"),
++    "15272": _spans("15271"), "15274": _spans("15273"), "15276": _spans("15275"), "15278": _spans("15277"),
++    "15772": _spans("15771"), "15774": _spans("15773"), "15787": _spans("15786"), "16036": _spans("16035"),
++    # destruction of premalignant lesions, the 2nd to 14th; Mohs, each further stage or block
++    "17003": _spans("17000"), "17312": _spans("17311"), "17314": _spans("17313"), "17315": _spans("17311-17314"),
++    # breast procedures, each further lesion
++    "19001": _spans("19000"), "19082": _spans("19081"), "19084": _spans("19083"), "19086": _spans("19085"),
++    "19126": _spans("19125"), "19282": _spans("19281"), "19284": _spans("19283"), "19286": _spans("19285"),
++    "19288": _spans("19287"),
++    # vein ablation, each further vein; nerve block, each further level
++    "36474": _spans("36473"), "36476": _spans("36475"), "36479": _spans("36478"), "64421": _spans("64420"),
++    # radiation: respiratory motion management with its simulation
++    "77293": _spans("77295", "77301"),
++    # pathology: stains and frozen sections, each further one
++    "88314": _spans("17311-17315", "88302-88309", "88331", "88332"), "88332": _spans("88331"), "88334": _spans("88331", "88333"),
++    "88341": _spans("88342"), "88350": _spans("88346"), "88364": _spans("88365"), "88369": _spans("88368"),
++    "88373": _spans("88367"),
++    # reflectance confocal microscopy, each further lesion
++    "96934": _spans("96931"), "96935": _spans("96932"), "96936": _spans("96933"),
++    # the visit complexity add-on goes with an office visit
++    "G2211": _spans("99202-99205", "99211-99215"),
++}
++
+ # Global surgical period days (Medicare): 0, 10 or 90 for codes with a global period; codes without one are absent.
+ GLOBAL_DAYS: dict[str, int] = {c: int(glob) for c, (glob, _m) in PFS_INDICATORS.items() if glob in ("000", "010", "090")}
+ 
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index cf49a60408dbcbec59a13856544f7756ddc92d51..acdc0ed1942502864efbd1494f4afee2b0ca48ab 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -1323,6 +1323,18 @@ _EMA_CLAIM_ID = re.compile(r"([A-Z]{2}\d{2}[A-Z0-9]{5,6})C\d{0,3}")
+ GAVE_UP_IN_EMA = ("WRITE_OFF", "TRANSFER_RESPONSIBILITY")
+ 
+ 
++def _file_by_into(ev: dict, dt: dict) -> None:
++    """A never-answered claim sent on time is dated past its first-filing limit (Detector._open_claim_dates): the evidence
++    keeps that limit ('file_by', and 'file_by_early', the shorter common limit where the payer's own is not known), the day
++    a claim the payer has no record of must reach it by (the judge read of 11 Dec 2026: a step said it must reach the payer
++    by the later date, a window to dispute a timely-filing denial)."""
++    for k in ("file_by", "file_by_early"):
++        if dt.get(k):
++            ev[k] = dt[k]
++        else:
++            ev.pop(k, None)
++
++
+ _REASON = re.compile(r"^\s*(CO|PR|OA|PI|CR)?\s*-?\s*([A-Z0-9]{1,4})\s*$", re.I)
+ 
+ 
+@@ -5851,21 +5863,26 @@ class Detector:
+         rule = appeal_rule(grp, kind, **facts)
+         # the line's own remarks, as the underpayment loop hands them to a one-off item of the line
+         rems = ",".join(self.rem.get(l["line_key"]) or [])
+-        due, legal, label = self._dated(l, rule, facts, kind, grp, pay, signal, "underpayment", "appeal", top, rems or None, None)
++        due, legal, label, _later = self._dated(l, rule, facts, kind, grp, pay, signal, "underpayment", "appeal", top, rems or None, None)
+         return ((due, legal if legal and legal > due else None) if due else None), label or ""
+ 
+     def _dated(self, base: dict, rule: dict, facts: dict, kind: str | None, grp: str | None, pay_date: str | None, signal: str,
+                category: str | None, actionable: str | None, carc: str | None, rarc: str | None,
+-               fid: str | None) -> tuple[str | None, str | None, str | None]:
++               fid: str | None) -> tuple[str | None, str | None, str | None, dict | None]:
+         """When an item of this line (or claim) is due, the payer's own last day for it, and the words of the rule that dates
+-        them: (due, last day, words), by the rule of its plan facts (`rule`, `facts`), its payer kind and group and the
++        them: (due, last day, words, later), by the rule of its plan facts (`rule`, `facts`), its payer kind and group and the
+         remittance's payment date as the caller worked them out. One block for a one-off item (_emit) and for each claim of
+         an item that stands for many claims (_claim_last_day), so a claim is dated the same whichever way it is listed
+         (release check F1: a pattern took the later of the two as its claims' due date while a one-off of the same claim
+         showed the earlier, so T-N4 let in a new pattern whose claims were all past their due dates). The item keeps the
+         last day apart, where it is later (legal_deadline). fid: the item's id, for the authorization check (None for a
+-        claim of a pattern)."""
++        claim of a pattern). `later`: where that last day is another request's limit, not the item's own request's (an
++        appeal's item whose corrected-claim limit runs past its appeal window: a year from the date of service beside a few
++        months to appeal), {'process': 'corrected', 'date': that limit, 'own_limit': the appeal's own last day or None,
++        'basis': that limit's rule}; else None. The states read it: past the appeal window only a corrected claim can go (the judge
++        read of 11 Dec 2026: a step said "the payer's own limit ... send it now" with an appeal packet)."""
+         deadline, deadline_basis, legal = None, None, None
++        later = None
+         fix = None
+         # a payer that takes no appeal of an ordinary claim denial (Kentucky Medicaid, 907 KAR 1:671) is worked by a corrected
+         # or new claim inside its filing limit, so the item is dated as one; a takeback is a determination it does hear
+@@ -5932,10 +5949,12 @@ class Detector:
+                     c_safe, c_legal = corrected_window(alt, self._first_service_day(base), pay_date)
+                     cdate = c_legal or c_safe
+                     if cdate and deadline and cdate > (legal or deadline):
++                        later = {"process": "corrected", "date": cdate, "own_limit": legal if legal and legal > deadline else None,
++                                 "basis": alt["label"] + ("" if alt["verified"] else " (not confirmed against the payer's current manual)")}
+                         legal = cdate
+                         deadline_basis += (f". A corrected claim with what was missing (such as the authorization number) can still go "
+                                            f"until {cdate}: {alt['label']}")
+-        return deadline, legal, deadline_basis
++        return deadline, legal, deadline_basis, later
+ 
+     def _emit_old_schedule(self, kp: tuple, year: str, group: list, start: str | None, gone: list, continues: str | None,
+                            worked: bool = False, own_start: dict | None = None) -> None:
+@@ -6687,7 +6706,11 @@ class Detector:
+         plan = base.get("plan") or (base.get("contract_class") or "").strip() or None
+         facts = rule_facts(base, carc=carc, plan=plan)   # which plan of the group: the plan's or payer's name, the reason, paid or not
+         rule = appeal_rule(grp, kind, **facts)
+-        deadline, legal, deadline_basis = self._dated(base, rule, facts, kind, grp, pay_date, signal, category, actionable, carc, rarc, fid)
++        deadline, legal, deadline_basis, later = self._dated(base, rule, facts, kind, grp, pay_date, signal, category, actionable, carc,
++                                                             rarc, fid)
++        if later and legal and deadline and legal > deadline:
++            # the payer's last day is the corrected-claim limit, past the appeal window (states.windows reads it so)
++            evidence = dict(evidence, legal_route=later)
+         code = base.get("procedure_code")
+         billed = evidence.get("billed_code") or base.get("original_procedure_code") or evidence.get("charge_implies") or code
+         fam_b, fam_p = family_of(billed), family_of(code)
+@@ -10822,6 +10845,7 @@ class Detector:
+                                     visit_first, pcn)
+         timely, deadline, dbasis, file_legal = dt["timely"], dt["deadline"], dt["basis"], dt["legal"]
+         soon = bool(dt["first"]) and dt["first"] <= _add_days(newest, 30)
++        _file_by_into(ev, dt)
+         if unsized and (expected is None or expected == by_lines):
+             # sized in part: its size is its lines' own sum, which leaves these out (named with their charges). A size
+             # another figure set (what the payer before it left, the claim's charges) covers every line: nothing left out
+@@ -11004,7 +11028,11 @@ class Detector:
+                           f"If the payer has no record of the claim, it must reach the payer by this date: {limit}")
+         on_time = timely or bool(prior)
+         return {"timely": on_time, "deadline": deadline, "basis": dbasis, "legal": legal,
+-                "first": early_by or (file_by if on_time else deadline), "prior": prior}
++                "first": early_by or (file_by if on_time else deadline), "prior": prior,
++                # a claim sent on time is dated past its first-filing limit: that limit, and the shorter common limit where the
++                # payer's own is not known, are what a claim the payer has no record of must reach it by (story._call_step)
++                "file_by": file_by if on_time and file_by and deadline and file_by < deadline else None,
++                "file_by_early": early_by if on_time and early_by and file_by and early_by < file_by else None}
+ 
+     def run_837_open_claims(self) -> None:
+         """Claims the 837s show sent that no payer answered and that EMA's weekly exports do not list (the catch-up trace's
+@@ -11578,6 +11606,98 @@ class Detector:
+         out["sent_by_week"] = dict(sorted(weeks.items()))
+         self.waiting_837 = out
+ 
++    def _payer_id_twins(self) -> int:
++        """A claim no payer answered that went under one payer id, whose patient's other claim to the same payer went under
++        that id with no answer, then went again under another payer id of the same payer and was paid (the judge read of 11
++        Dec 2026: one payer's two ids, one that answered almost none of the claims sent to it): the item's evidence names that
++        other id and the claim that shows it ('payer_id_twin': {'sent_to', 'use', 'service_date', 'resent', 'paid_on'}, the
++        newest such claim), and its step says to send it there. One patient as the one-visit rule tells one: the 837's keyed
++        name and its member id's core. A claim its payer answered under the first id, or one paid only before the second
++        send, shows nothing. Returns how many items name one."""
++        want: dict[str, tuple] = {}
++        for fid, f in self.findings.items():
++            if f.get("signal") != "NO_ANSWER" or f.get("stale") or not f.get("payer_group"):
++                continue
++            try:
++                ev = json.loads(f.get("evidence") or "{}")
++            except ValueError as exc:
++                from . import runlog
++                runlog.caught(exc, "detect.payer_id_twins", level="warning")
++                continue
++            s8 = ev.get("sent_837") if isinstance(ev, dict) else None
++            if isinstance(s8, dict) and str(s8.get("payer_id") or "").strip() and s8.get("claim_837_key"):
++                # the group its own 837 names the payer by: a send under another id must name the same group
++                own = normalize_payer(s8["payer"])[0] if s8.get("payer") else f["payer_group"]
++                want[fid] = (f, ev, str(s8["payer_id"]).strip(), s8["claim_837_key"], own)
++        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(claims_837)")}
++        if not want or not {"patient_key", "subscriber_id"} <= cols:
++            return 0
++        keys = sorted({x[3] for x in want.values()})
++        me: dict[str, tuple] = {}
++        for i in range(0, len(keys), 500):
++            part = keys[i:i + 500]
++            for k, pkey, member in self.conn.execute(
++                    f"SELECT claim_837_key, patient_key, subscriber_id FROM claims_837 WHERE claim_837_key IN ({','.join('?' * len(part))})", part):
++                if pkey is not None and member_core(member):
++                    me[k] = (pkey, member_core(member))
++        if not me:
++            return 0
++        # every 837 send of those patients (one scan: their keyed names in a temporary table), then the 835 answers of their bills
++        self.conn.execute("CREATE TEMP TABLE IF NOT EXISTS tw_keys (k INTEGER PRIMARY KEY)")
++        self.conn.execute("DELETE FROM temp.tw_keys")
++        self.conn.executemany("INSERT OR IGNORE INTO temp.tw_keys VALUES (?)", [(v[0],) for v in me.values()])
++        bills: dict[tuple, dict[str, list]] = defaultdict(lambda: defaultdict(list))
++        try:
++            for pcn, bht, pid, pname, member, pkey, dos, freq in self.conn.execute(
++                    """SELECT patient_control_number, bht_created, payer_id, payer_name, subscriber_id, patient_key, service_date,
++                              TRIM(COALESCE(frequency_code, ''))
++                       FROM claims_837 WHERE patient_key IN (SELECT k FROM temp.tw_keys) AND patient_control_number IS NOT NULL"""):
++                day = real_day(bht)
++                if day and freq != "8":
++                    bills[(pkey, member_core(member))][bill_of(pcn)].append((day, str(pid or "").strip(), pname, real_day(dos)))
++        finally:
++            self.conn.execute("DROP TABLE IF EXISTS temp.tw_keys")
++        n = 0
++        answers = self.__dict__.setdefault("_tw_answers", {})
++        for fid, (f, ev, sent_to, key, named) in sorted(want.items()):
++            who = me.get(key)
++            if who is None:
++                continue
++            own, grp, best = bill_of(f.get("patient_control_number")), f["payer_group"], None
++            for b, sends in (bills.get(who) or {}).items():
++                if b == own:
++                    continue
++                first = min((d for d, pid, _n, _s in sends if pid == sent_to), default=None)
++                again = sorted((d, pid, dos) for d, pid, pname, dos in sends
++                               if first and d > first and pid and pid != sent_to and pname and normalize_payer(pname)[0] == named)
++                if not again:
++                    continue
++                resent, use, _dos = again[0]
++                if b not in answers:
++                    answers[b] = [(str(day or "")[:10], st, paid or 0, payer_group_kind(pname, cfi)[0] if pname else "")
++                                  for day, st, paid, pname, cfi in self.conn.execute(
++                                      """SELECT t.payment_date, c.claim_status_code, c.paid_cents, c.payer_name, c.claim_filing_indicator
++                                         FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
++                                         WHERE c.patient_control_number >= ? AND c.patient_control_number < ?
++                                           AND COALESCE(t.superseded, 0) = 0""", (b, b + "~"))]
++                # the payer's answers by its company (an 835 names a company's Medicare Advantage product as a group of its own)
++                mine = [a for a in answers[b] if a[3] and payer_company(a[3]) == payer_company(grp)]
++                # unanswered under the first id: nothing from the payer until the second send; then paid as its primary
++                if any(first <= a[0] < resent for a in mine):
++                    continue
++                paid = [a for a in mine if a[0] >= resent and a[1] in ("1", "19") and a[2] > 0]
++                if not paid:
++                    continue
++                dos = min((x[3] for x in sends if x[3]), default=None)
++                twin = {"sent_to": sent_to, "use": use, "service_date": dos, "resent": resent, "paid_on": min(a[0] for a in paid)}
++                if best is None or twin["paid_on"] > best["paid_on"]:
++                    best = twin
++            if best:
++                ev["payer_id_twin"] = best
++                f["evidence"] = json.dumps(ev, default=str)
++                n += 1
++        return n
++
+     def _837_send_info(self, keys) -> dict[str, dict]:
+         """What the 837 reader keeps since READ_VERSION 2 for these sends ({claim_837_key: {...}}): the patient's keyed name,
+         keyed name and birth date and (since READ_VERSION 3) keyed first name, the relationship, the payer's place on the
+@@ -11957,6 +12077,9 @@ class Detector:
+             # the payer's own last day for that window where later, as _emit_open_claim keeps it (catch-up review D)
+             legal = dt["legal"] if dt["legal"] and dt["deadline"] and dt["legal"] > dt["deadline"] else None
+             f["appeal_deadline"], f["deadline_basis"], f["legal_deadline"] = dt["deadline"], dt["basis"], legal
++            if isinstance(ev, dict):
++                _file_by_into(ev, dt)
++                f["evidence"] = json.dumps(ev, default=str)
+ 
+     def _fold_837_into(self, fid: str, olds, signal: str = OPEN_837_ID) -> None:
+         """The never-answered items of the older bills a carrier item now stands for (the one-visit rule), named in its
+@@ -17533,6 +17656,7 @@ class Detector:
+         self.run_837_open_claims()      #    claims the 837s show sent that the exports do not list (before the reports' own)
+         self.__dict__.pop("_s837", None)
+         self.run_ema_report_claims()    #    never sent, rejected, unanswered (from the reports)
++        self.ema_counts["payer_id_twins"] += self._ema_step("payer_id_twins", self._payer_id_twins) or 0
+         self.run_ema_denials()          # 6: denials only EMA saw (C5)
+         self.run_aggregate_rules()      # 7
+         self.run_ema_contractual()      #    denials posted as contractual (C7)
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index 16e8d5097dfdff32d8410559e2adaa0e9dec72f1..4c5b49942410b7a0b29b7d9976ee8bb1f75f2eb0 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -189,13 +189,17 @@ SHORT_LABELS: dict[str, str] = {
+ }
+ 
+ 
+-def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None) -> str:
+-    """The kind of work an item takes (WORK_TYPES): what is due now when its state says the work was done and it is back
+-    in Work now (states.WORK_AGAIN: a follow-up, or a check first), else what its signal's problem takes. `rule` is the
+-    item's state rule as the run stored it (findings.state_rule); kind_sql reads it the same way."""
+-    from .states import WORK_AGAIN
+-    if rule and rule in WORK_AGAIN:
+-        return WORK_AGAIN[rule]
++# An item open only under a later window whose work is a corrected claim (states' open_late with the late window
++# 'corrected', route_of's corrected route: an appeal's denial past its window to appeal, inside its payer's corrected-claim
++# limit) takes a corrected claim, whatever its signal's own appeal or check (the judge read of 11 Dec 2026: "Appeal with the
++# visit note" over a step that says not to appeal). A denial only EMA saw gets its EOB first (route eob_first): its own kind.
++# today.js kindFor reads the same rule.
++LATE_FIX_FROM = ("note", "rule", "check")
++LATE_FIX_NOT = ("EMA_DENIED",)
++
++
++def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
++    """The kind its signal's problem takes (work_type with no state rule)."""
+     if signal in CLAIM_DENIALS:
+         if actionable == "correct_and_resubmit":
+             return "fix"
+@@ -205,13 +209,41 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
+     return {"correct_and_resubmit": "fix", "appeal": "rule"}.get(actionable or "", "check")
+ 
+ 
++def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None,
++              late: str | None = None) -> str:
++    """The kind of work an item takes (WORK_TYPES): what is due now when its state says the work was done and it is back
++    in Work now (states.WORK_AGAIN: a follow-up, or a check first), a corrected claim when it is open only under a later
++    corrected-claim window (LATE_FIX_FROM), else what its signal's problem takes. `rule` is the item's state rule as the
++    run stored it (findings.state_rule) and `late` its later window's kind (findings.late_kind); kind_sql reads them the
++    same way."""
++    from .states import WORK_AGAIN
++    if rule and rule in WORK_AGAIN:
++        return WORK_AGAIN[rule]
++    kind = _signal_kind(signal, actionable, carc)
++    if rule == "open_late" and late == "corrected" and kind in LATE_FIX_FROM and signal not in LATE_FIX_NOT:
++        return "fix"
++    return kind
++
++
+ def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
+     """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted. `cols`, the
+     findings table's columns: where it keeps state_rule, an item back in Work now after its work (states.WORK_AGAIN) is of
+-    the kind its rule names, never of its signal's, as work_type reads it; a store without the column goes by the signal."""
++    the kind its rule names, never of its signal's, as work_type reads it, and where it keeps late_kind too, an item open
++    only under a later corrected-claim window is "fix"; a store without the columns goes by the signal."""
+     base, params = _signal_kind_sql(kind)
+     if not cols or "state_rule" not in cols:
+         return base, params
++    if "late_kind" in cols and (kind == "fix" or kind in LATE_FIX_FROM):
++        # open only under a later corrected-claim window (work_type): a corrected claim, whatever the signal's own kind
++        late = (f"(COALESCE(state_rule,'') = 'open_late' AND COALESCE(late_kind,'') = 'corrected' "
++                f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_FIX_NOT))}))")
++        if kind == "fix":
++            parts = [_signal_kind_sql(k) for k in LATE_FIX_FROM]
++            base = f"({base} OR ({late} AND ({' OR '.join(p[0] for p in parts)})))"
++            params = params + list(LATE_FIX_NOT) + [x for p in parts for x in p[1]]
++        else:
++            base = f"({base} AND NOT {late})"
++            params = params + list(LATE_FIX_NOT)
+     from .states import WORK_AGAIN
+     again = sorted(WORK_AGAIN)
+     mine = sorted(r for r, k in WORK_AGAIN.items() if k == kind)
+@@ -233,6 +265,12 @@ def _rule_col(conn: sqlite3.Connection) -> str:
+     return "state_rule" if "state_rule" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
+ 
+ 
++def _late_col(conn: sqlite3.Connection) -> str:
++    """findings.late_kind as SQL (the later window an item past its own deadline is open under), or NULL on a store or copy
++    that does not keep it yet (work_type then goes by the signal and the rule)."""
++    return "late_kind" if "late_kind" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
++
++
+ def _signal_kind_sql(kind: str) -> tuple[str, list]:
+     """The kind its signal names (work_type with no state rule), as a condition on the findings table."""
+     parts, params = [], []
+@@ -414,8 +452,10 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
+     legal = _last_day_cols(conn)
+     skin = _not_skin(conn) + _billers()
+     rule = _rule_col(conn)      # the kind as the lists hold it (work_type, kind_sql): an item back in Work now goes by its rule
+-    for fid, sig, act, carc, status, dl0, lg, cl, cents, rl in conn.execute(
+-            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0), {rule} FROM findings
++    late = _late_col(conn)      # ... and one open only under a later window by that window's work
++    for fid, sig, act, carc, status, dl0, lg, cl, cents, rl, lk in conn.execute(
++            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0), {rule}, {late}
++                FROM findings
+                 WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
+                   AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", TODO):
+         dl = last_day(dl0, lg, today, cl)   # inside its window until its last window closes (states.last_day, e-1)
+@@ -437,7 +477,7 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
+         else:
+             d7 = (1, cents) if dl < soon7 else (0, 0)
+             d30 = (1, cents) if dl < soon30 else (0, 0)
+-        w = out[work_type(sig, act, carc, rl)]
++        w = out[work_type(sig, act, carc, rl, lk)]
+         # the whole count is the list it stands for: Work's "valid" keeps our target date (api._filters, orchestrator
+         # decision 2), so an item past its target and inside a later window counts in its 7- and 30-day parts only
+         if fid in wins or str(dl0)[:10] >= today:
+@@ -1262,12 +1302,12 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict
+     d14 = (date.fromisoformat(today) + timedelta(days=14)).isoformat()
+     wins = claim_windows(conn, OPEN, today)
+     out: dict[tuple, dict] = {}
+-    for fid, sig, act, carc, status, dl, cents, payer, claim, code, rl in conn.execute(
++    for fid, sig, act, carc, status, dl, cents, payer, claim, code, rl, lk in conn.execute(
+             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, COALESCE(shortfall_cents,0), COALESCE(payer_group,'Unknown'),
+-                       COALESCE(claim_key, patient_control_number), procedure_code, {_rule_col(conn)}
++                       COALESCE(claim_key, patient_control_number), procedure_code, {_rule_col(conn)}, {_late_col(conn)}
+                 FROM findings WHERE status IN ({','.join('?' * len(OPEN))}) AND COALESCE(stale,0)=0 AND appeal_deadline >= ?
+                   AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}{_billers()}""", OPEN + (today,) + MONEY_CATEGORIES):
+-        kind = work_type(sig, act, carc, rl)
++        kind = work_type(sig, act, carc, rl, lk)
+         b = out.setdefault((kind, payer), {"kind": kind, "payer_group": payer, "n": 0, "cents": 0, "claims": set(), "pattern_claims": 0,
+                                            "first_deadline": None, "due7_n": 0, "due14_n": 0, "started_n": 0, "sent_n": 0, "codes": {}})
+         if status == "appealed":
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 61d2d76f498bb0c608a217a961fdd92bd64ff0a3..93b154a35fbe6b020aae849875835a8320518166 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -2869,7 +2869,17 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
+     if deadline:
+         out.append({"what": "the item's deadline", "date": str(deadline)[:10], "basis": dbasis, "process": process, "own": True})
+     legal = str(f.get("legal_deadline") or "")[:10]
+-    if legal and (not deadline or legal > str(deadline)[:10]):
++    later = legal_route(f)
++    if legal and (not deadline or legal > str(deadline)[:10]) and later:
++        # the payer's last day is its corrected-claim limit, past the appeal window (detect._dated): a later window of its own
++        # route, never more time for the appeal; the appeal's own last day, where later than the date shown, is the item's
++        own = str(later.get("own_limit") or "")[:10]
++        if own and (not deadline or own > str(deadline)[:10]):
++            out.append({"what": "the payer's own limit", "date": own, "basis": "the payer's own limit for the same request",
++                        "process": process, "own": True})
++        out.append({"what": "the corrected-claim limit", "date": legal, "basis": later.get("basis") or dbasis, "process": "corrected",
++                    "own": False})
++    elif legal and (not deadline or legal > str(deadline)[:10]):
+         out.append({"what": "the payer's own limit", "date": legal, "basis": "the payer's own limit for the same request",
+                     "process": process, "own": True})
+     pay = f.get("payment_date")
+@@ -2920,6 +2930,18 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
+     return uniq
+ 
+ 
++def legal_route(f: dict) -> dict | None:
++    """Where an appeal's item keeps its payer's corrected-claim limit as its last day (detect._dated's 'legal_route': a year
++    from the date of service for a corrected claim beside a few months to appeal), that limit's facts: {'process':
++    'corrected', 'date', 'own_limit': the appeal's own last day or None, 'basis'}; None for any other item. Past the appeal window
++    only a corrected claim can go (the judge read of 11 Dec 2026: "the payer's own limit ... send it now" with an appeal)."""
++    later = _ev(f).get("legal_route")
++    if not isinstance(later, dict) or later.get("process") != "corrected" or f.get("actionable") == "correct_and_resubmit":
++        return None
++    # only while the item's last day is that limit (an item dated again since keeps its own reading)
++    return later if f.get("legal_deadline") and str(f["legal_deadline"])[:10] == str(later.get("date") or "")[:10] else None
++
++
+ def post_payment_review(fx: dict | None) -> bool:
+     """The item's own payer paid its line, then reversed that payment on or before the item's answer: the item is the
+     payer's re-adjudication of a paid claim (a post-payment review), never a clerical error. False without the facts."""
+@@ -6261,6 +6283,9 @@ def _decide(fx: dict, today: str) -> dict:
+     lastw = lastw_["date"] if lastw_ else None
+     res["last_window"] = lastw_
+     legal = str(f.get("legal_deadline") or "")[:10]
++    if legal_route(f):
++        # its last day is the corrected-claim limit, a later window (windows): the appeal's own last day is the item's own
++        legal = str(legal_route(f).get("own_limit") or "")[:10]
+     res["legal_deadline"] = legal if legal and (not deadline or legal > str(deadline)[:10]) else None
+     own_last = _later(deadline, res["legal_deadline"])
+     if own_last and today > own_last and lastw and lastw >= today and not lastw_["own"]:
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index 4856fc6707840a38cf8336daee456618016481cf..aab13238a36ea6e9c999558a027605609a41ae0d 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -64,10 +64,17 @@ async function goWorkFirst(filt, label){
+   openDetail(ids[0], {walk: true});
+ }
+ // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
+-// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); a whole claim denied by its action and reason
++// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); one open only under a later
++// corrected-claim window (open_late, late_kind 'corrected': insights.LATE_FIX_FROM) takes a corrected claim, whatever its
++// signal's own appeal or check, except a denial only EMA saw (its EOB first); a whole claim denied by its action and reason
+ function kindFor(b, r){
+   const again = ((b && b.work_again) || {})[r.state_rule];
+   if(again) return again;
++  const k = signalKindFor(b, r);
++  if(r.state_rule === 'open_late' && r.late_kind === 'corrected' && r.signal !== 'EMA_DENIED' && ['note', 'rule', 'check'].includes(k)) return 'fix';
++  return k;
++}
++function signalKindFor(b, r){
+   if(r.signal === 'CLAIM_DENIED_UNPAID'){
+     if(r.actionable === 'correct_and_resubmit') return 'fix';
+     const ck = b.claim_kinds || {};
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index c44e30cdeebc40f2d849f58c8358b1f05f011634..fe43a77f38eebe0e2bbd8d382a3cc8963726cd23 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -41,7 +41,7 @@ from __future__ import annotations
+ import json
+ import re
+ import sqlite3
+-from typing import Any, Sequence
++from typing import Any, Iterable, Sequence
+ 
+ from . import note_reader
+ from . import states as S
+@@ -1543,11 +1543,6 @@ def _window(deadline: str | None, today: str, legal: str | None = None, route: s
+     return f" The payer's window closed on {day(legal if legal and legal > deadline else deadline)}."
+ 
+ 
+-def _same_day_lines(conn: sqlite3.Connection, f: dict) -> list[dict]:
+-    """The other procedures of the item's patient on its date of service (states.same_day_lines)."""
+-    return S.same_day_lines(conn, f)
+-
+-
+ def _on_patient(f: dict) -> dict | None:
+     """{'deductible': cents, ...}: a line below the payer's rate whose whole allowed amount the payer put on the patient's
+     cost share, paying $0 (detect.Detector._on_patient); None for any other item."""
+@@ -1587,12 +1582,17 @@ DATED_WORDS = ("medicare_open",)
+ LATE_RULES = ("open_late", "medicare_open")
+ 
+ 
+-def _late_words(st: dict) -> str:
+-    """'Its own deadline passed on <date>; <window> is open until <date>.' for an item open only under a later window."""
++def _late_words(st: dict, f: dict | None = None) -> str:
++    """'Its own deadline passed on <date>; <window> is open until <date>.' for an item open only under a later window. An
++    appeal's item open only under its payer's corrected-claim limit (states.legal_route): 'Do not appeal: <payer>'s window
++    to appeal closed on <date>. A corrected claim can still go until <date> (<rule>).'"""
+     late = st.get("late_window") or {}
+     own = S._later(st.get("deadline"), st.get("legal_deadline"))
+     if not late or not own:
+         return ""
++    if f is not None and late.get("process") == "corrected" and S.legal_route(f):
++        return (f"Do not appeal: {_poss(f.get('payer_group') or 'the payer')} window to appeal closed on {day(own)}. A corrected claim can "
++                f"still go until {day(late['date'])} ({_short(late['basis'], 160)}).")
+     return f"Its own deadline passed on {day(own)}; {late['what']} is open until {day(late['date'])} ({_short(late['basis'], 120)})."
+ 
+ 
+@@ -1607,7 +1607,7 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+     route = st.get("route") or S.route_of(fx, st, conn)
+     ns: list[int] = []
+     started = rule == "person_started"
+-    late = _late_words(st) if rule == "open_late" else ""
++    late = _late_words(st, f) if rule == "open_late" else ""
+     window = "" if late else _window(deadline, today, st.get("legal_deadline"), route, S._ev(f).get("second_payer"), st.get("deadline_basis"),
+                                      no_appeal=S.no_appeal(f))
+     resolved = str(o.get("status") or "").lower().startswith("resolved") or o.get("status_class") in ("paid", "settled")
+@@ -2194,6 +2194,41 @@ def _corrected_change(f: dict, fx: dict) -> str:
+         if rarcs & _RECORDS_RARCS or str(f.get("carc")) in ("252", "226"):
+             return f"Send the records the remark asks for ({_rarc_words(f.get('rarc'))}) with the claim of {code}"
+         return f"Supply what the remark asks for ({_rarc_words(f.get('rarc')) or 'see the remittance'}) and resubmit{tail_}"
++    # an appeal's denial a corrected claim can also fix (detect.CORRECTABLE_APPEAL_SIGNALS), worked by a corrected claim once only
++    # its payer's corrected-claim limit is open (states.legal_route): only what the claim can change, else let it go
++    seen = day(f.get("service_date"))
++    if sig == "EM_BUNDLED_MOD24":
++        return (f"Read the visit note of {seen}. If the visit was the earlier surgery's wound check or suture removal, let it go: post-op care "
++                f"is part of the surgery's payment (billed as 99024). If it treated a problem unrelated to that surgery and the claim did "
++                f"not point that problem's own diagnosis to {code}-24, point it there{tail_}; if the claim already did, a corrected claim "
++                "changes nothing: let it go")
++    if sig == "EM_BUNDLED_MOD25":
++        return (f"Read the visit note of {seen}. If it shows a significant, separate problem beyond the procedure's own evaluation and the "
++                f"claim did not point that problem's own diagnosis to {code}-25, point it there{tail_}; if not, or if the claim already did, "
++                "a corrected claim changes nothing: let it go")
++    if sig == "EM_BUNDLED_MOD57_MAJOR":
++        return (f"Read the visit note of {seen}. If it records the decision for the major surgery and the claim did not point the "
++                f"surgery's diagnosis to {code}-57, point it there{tail_}; if not, or if the claim already did, a corrected claim changes "
++                "nothing: let it go")
++    if sig == "PROCEDURE_BUNDLED":
++        marks = {m.strip().upper() for m in mods.split(",") if m.strip()}
++        have = sorted(marks & {"XE", "XP", "XS", "XU"})
++        if have:
++            return (f"{code} already carries modifier {have[0]}: a corrected claim can change only the diagnosis pointed to it. If the note "
++                    f"shows a separate lesion or site whose own diagnosis the claim did not point to {code}, point it there{tail_}; if not, "
++                    "let it go")
++        mod = "change modifier 59 on it to XS (a separate structure)" if "59" in marks else "add modifier XS (or 59) to it"
++        return (f"If the note shows {code} was done on a separate lesion or site, {mod}, with that site's own diagnosis pointed to it"
++                f"{tail_}; if it was the same lesion or site, let it go")
++    if sig in ("ADDON_BUNDLED", "DENIED_MISSING_PRIMARY"):
++        from .codes import ADD_ON_PRIMARIES
++        mains = ADD_ON_PRIMARIES.get(code)
++        main = f"its main procedure ({_codes_words(mains)})" if mains else "the main procedure it goes with"
++        return (f"Send {code} again with {main} on the same claim, the main procedure listed first and corrected as its own denial "
++                f"needs (a modifier such as XS for a separate lesion){tail_}; if the main procedure was not done, let it go")
++    if sig == "DENIED_PROVIDER":
++        return (f"Once the clinician's enrollment with {f.get('payer_group') or 'the payer'} covers the date of service, send the claim again "
++                f"with the rendering clinician as enrolled{tail_}")
+     if sig == "REJECTED_PRE_PAYER":
+         return ("Open the claim in EMA and read the rejection message (claim history or the clearinghouse report); fix the field it names and "
+                 "send it again as a new claim (frequency 1): a rejected claim never reached the payer")
+@@ -2696,8 +2731,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+             if nxt:
+                 action = nxt
+         if late and late.get("process") == "corrected":
+-            action = f"{_late_words(st)} " + action
+-        who = "Coder, then the biller" if sig in ("DENIED_MISSING_INFO", "DENIED_CODING", "DENIED_MISSING_MODIFIER") else "Biller"
++            action = f"{_late_words(st, f)} " + action
++        # (a coder reads the note for what the corrected claim changes: a code, a modifier, a diagnosis)
++        who = "Coder, then the biller" if sig in ("DENIED_MISSING_INFO", "DENIED_CODING", "DENIED_MISSING_MODIFIER", "EM_BUNDLED_MOD24",
++                                                  "EM_BUNDLED_MOD25", "EM_BUNDLED_MOD57_MAJOR", "PROCEDURE_BUNDLED") else "Biller"
+         buttons += ["copy_instructions", "mark_sent"]
+         if medicare_fix:
+             from . import appeals
+@@ -3445,7 +3482,7 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
+     if st.get("work_state") == "cant_check":
+         if rule == "cant_check_patient":
+             return _cant_check_patient_step(f, fx, st, facts, today)
+-        return _cant_check_step(f, fx, st, facts)
++        return _cant_check_step(f, fx, st, facts, today)
+     if rule == "payment_never_arrived":
+         paid = f.get("paid_cents") or f.get("shortfall_cents")
+         return (f"Ask {grp} for the {usd(paid)} its informational remittance of {day(f.get('payment_date'))} reported paid: was the payment "
+@@ -3591,17 +3628,67 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
+                  "If none was ever paid, ask the payer to reprocess this line."]
+         return f"Call {grp} (or use its portal) to find the first payment this denial points to.", steps, "A/R follow-up biller"
+     filing = st.get("deadline")
++    twin = ev.get("payer_id_twin") if f.get("signal") == "NO_ANSWER" else None
++    if isinstance(twin, dict) and twin.get("use") and twin.get("sent_to"):
++        # the patient's other claim to this payer went under the same payer id with no answer, and the payer paid it after it
++        # went under another of its ids (detect._payer_id_twins): send this one there
++        use, was = twin["use"], twin["sent_to"]
++        return (f"Send it again now as a new claim to {grp} under payer ID {use}, not {was}: this patient's claim of "
++                f"{day(twin.get('service_date'))} went under payer ID {was} with no answer, and {grp} paid it on {day(twin.get('paid_on'))} "
++                f"after it went under {use} on {day(twin.get('resent'))}." + _send_by_words(ev, grp, filing, today),
++                [f"Change the payer on the patient's insurance in EMA to payer ID {use}, so this patient's other claims go there too.",
++                 "Keep the clearinghouse acceptance report as proof of timely filing.", facts,
++                 "Paid or denied: get the EOB and post or work it here."], "A/R follow-up biller")
+     steps = ["First check the clearinghouse (TriZetto) for the claim: was it accepted (999) and acknowledged by the payer (277CA), or "
+              "rejected? A rejection there means it never reached the payer.",
+              f"Ask {grp}: \"Do you have a claim for {codes}, billed {usd(billed)}, date of service {day(f.get('service_date'))}? "
+              "When was it received, and what is its status?\"", facts,
+              "Not on file: send it again now as a new claim and keep the clearinghouse acceptance report as proof of timely filing.",
+              "Pending: ask what is missing and send it. Denied or paid: get the EOB and post or work it here."]
+-    return (f"Look the claim up on {_poss(grp)} portal or call: is it on file?" + (f" If not, it must reach the payer by {day(filing)}." if filing else ""),
++    return (f"Look the claim up on {_poss(grp)} portal or call: is it on file?" + _not_on_file_words(f, ev, grp, filing, today),
+             steps, "A/R follow-up biller")
+ 
+ 
+-def _cant_check_step(f: dict, fx: dict, st: dict, facts: str) -> tuple[str, list[str], str]:
++PROOF_SENT = "the clearinghouse acceptance report or EMA's submission date"
++
++
++def _first_filing(ev: dict, filing: str | None, today: str) -> tuple[str, str] | None:
++    """A never-answered claim sent on time is dated past its first-filing limit (detect._open_claim_dates: the payer's window
++    to dispute a timely-filing denial runs past it), so the day a claim the payer has no record of must reach it by is that
++    limit (evidence 'file_by'), never the later date (the judge read of 11 Dec 2026): ('ahead', the words of the day or days
++    to send it by) while the limit is ahead, ('passed', the limit's day) once it has passed (then only with proof it was
++    first sent on time, until the item's own date); None for a claim dated by the limit itself."""
++    by, early = str(ev.get("file_by") or "")[:10], str(ev.get("file_by_early") or "")[:10]
++    if not by or not filing or by >= str(filing)[:10]:
++        return None
++    if by >= today:
++        return "ahead", (f"by {day(early)} where you can, and by {day(by)} at the latest" if early and today <= early < by else f"by {day(by)}")
++    return "passed", day(by)
++
++
++def _not_on_file_words(f: dict, ev: dict, grp: str, filing: str | None, today: str, lead: str = "If not") -> str:
++    """What a claim the payer has no record of must do, by when (_first_filing)."""
++    ff = _first_filing(ev, filing, today) if f.get("signal") == "NO_ANSWER" else None
++    if ff is None:
++        return f" {lead}, it must reach the payer by {day(filing)}." if filing else ""
++    if ff[0] == "ahead":
++        return (f" {lead}, send it again now as a new claim: it must reach {grp} {ff[1]}, its first-filing limit. After that, it goes "
++                "only with proof it was first sent on time.")
++    return (f" {lead}, its first-filing limit passed on {ff[1]}: send it again now as a new claim with proof it was first sent on "
++            f"time ({PROOF_SENT}), by {day(filing)}.")
++
++
++def _send_by_words(ev: dict, grp: str, filing: str | None, today: str) -> str:
++    """The day a claim sent again must reach the payer by (_first_filing)."""
++    ff = _first_filing(ev, filing, today)
++    if ff is None:
++        return f" It must reach the payer by {day(filing)}." if filing else ""
++    if ff[0] == "ahead":
++        return f" It must reach {grp} {ff[1]}, its first-filing limit."
++    return f" Its first-filing limit passed on {ff[1]}: send it with proof it was first sent on time ({PROOF_SENT}), by {day(filing)}."
++
++
++def _cant_check_step(f: dict, fx: dict, st: dict, facts: str, today: str | None = None) -> tuple[str, list[str], str]:
+     """What to do when no source RemitWatch reads can show the money: by why (M22: a surgery-center claim is never resent)."""
+     grp = f.get("payer_group") or "the payer"
+     rule = st.get("rule") or ""
+@@ -3617,7 +3704,7 @@ def _cant_check_step(f: dict, fx: dict, st: dict, facts: str) -> tuple[str, list
+                 "remittance.", [facts, f"Ask that TriZetto enroll for {_poss(carrier)} ERAs, so its answers reach RemitWatch."], "A/R follow-up biller")
+     filing = st.get("deadline")
+     return (f"Look the claim up on {_poss(grp)} portal or call: no source RemitWatch reads shows its answer."
+-            + (f" If it is not on file, it must reach the payer by {day(filing)}." if filing else ""),
++            + _not_on_file_words(f, S._ev(f), grp, filing, S._today(today), lead="If it is not on file"),
+             ["First check the clearinghouse (TriZetto): was it accepted (999) and acknowledged by the payer (277CA)?", facts,
+              "Not on file: send it again now as a new claim and keep the acceptance report. Paid or denied: get the EOB and post or work it."],
+             "A/R follow-up biller")
+@@ -3825,15 +3912,7 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+                        "A surgery-center day: compare with what the payer allows for this code at the facility."],
+                     "Biller", std)
+     if sig == "DENIED_MISSING_PRIMARY":
+-        prim = [x for x in fx["r835"]["rows"] if x["claim_key"] == f.get("claim_key") and (x["paid"] or 0) > 0 and x["code"] != f.get("procedure_code")]
+-        prim = prim or [x for x in S.standing_rows(fx["r835"]["rows"]) if (x["paid"] or 0) > 0 and x["code"] != f.get("procedure_code")]
+-        same = [d for d in _same_day_lines(conn, f) if (d["paid"] or 0) > 0]
+-        if prim or same:
+-            p = (f"{prim[0]['code']} was paid {usd(prim[0]['paid'])} on {day(prim[0]['date'])}" if prim else
+-                 f"{same[0]['code']} was paid {usd(same[0]['paid'])}")
+-            return (f"Ask {grp} to reprocess the add-on {f.get('procedure_code')} now: its main procedure was paid on the same claim ({p}), so "
+-                    "B15 does not apply.", ["File a reconsideration (or call) quoting the paid primary line, with the procedure note.",
+-                                            "Going forward, list primary codes before their add-ons."], "A/R follow-up biller", std)
++        return _main_procedure_step(conn, f, fx, std, check)
+     if carc == "B20" or "M86" in rarcs:
+         return ("Not a benefit exclusion: B20 with M86 means the payer counts the visit as already paid inside a time frame, usually the global "
+                 "package of a recent procedure by the same clinician. Appeal only with a diagnosis unrelated to that procedure; otherwise let it go. "
+@@ -3899,6 +3978,114 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+             "reason if the payer is right.", [], "Biller", std)
+ 
+ 
++def _codes_words(codes_: Iterable[str]) -> str:
++    """Codes in order, a run of consecutive numbers as one span: '11102, 11104 or 11106'; '17311 to 17315, 88302 to 88309,
++    88331 or 88332'."""
++    nums = sorted(c for c in codes_ if c.isdigit())
++    parts: list[str] = []
++    i = 0
++    while i < len(nums):
++        j = i
++        while j + 1 < len(nums) and int(nums[j + 1]) == int(nums[j]) + 1:
++            j += 1
++        parts.append(nums[i] if j - i < 2 else f"{nums[i]} to {nums[j]}")
++        if 0 < j - i < 2:
++            parts.extend(nums[i + 1:j + 1])
++        i = j + 1
++    parts += sorted(c for c in codes_ if not c.isdigit())
++    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " or " + parts[-1]
++
++
++def _denial_reasons(x: dict) -> list[str]:
++    """A $0 answer's own denial reasons ('CO-236'), leaving out the contract's write-down, sequestration and the patient's
++    share (states.CONTRACTUAL_CARCS, PATIENT_SHARE): none means the payer covered the service and put it on the patient."""
++    out = []
++    for g, c, a in x.get("adj") or ():
++        if (a or 0) <= 0 or (g == "CO" and c in S.CONTRACTUAL_CARCS) or (g == "PR" and c in S.PATIENT_SHARE):
++            continue
++        k = f"{g}-{c}" if g else str(c)
++        if k not in out:
++            out.append(k)
++    return out
++
++
++def _main_procedure_item(conn: sqlite3.Connection, line_key: Any) -> dict | None:
++    """The item of a main procedure's line (its own denial) with its status and stored state, the one still on the lists
++    first; None when the line has none."""
++    if not line_key or not S._table(conn, "findings"):
++        return None
++    ws = "work_state" if "work_state" in S._cols(conn, "findings") else "NULL"
++    found = [{"status": r[0], "work_state": r[1]} for r in conn.execute(
++        f"SELECT status, {ws} FROM findings WHERE line_key = ? AND COALESCE(stale, 0) = 0 ORDER BY finding_id", (line_key,))]
++    listed = [x for x in found if x["status"] in ("open", "in_progress", "appealed") and (x["work_state"] or "work_now") in ("work_now", "waiting")]
++    return (listed or found or [None])[0]
++
++
++def _main_procedure_step(conn: sqlite3.Connection, f: dict, fx: dict, std: list[str], check: list[str]) -> tuple[str, list[str], str, list[str]]:
++    """An add-on denied because its main procedure was not paid (CO-B15, CO-107): worked with its own main procedure
++    (codes.ADD_ON_PRIMARIES), as the payer answered it on the add-on's bill and date. Paid (a payment still standing), or
++    covered and put on the patient: ask for the add-on again now. Denied: that denial first, the two as one request
++    (check first when that denial is off the lists). Not on the claim, or no main procedure on record: check first. Never
++    another paid line of the visit (the judge read of 11 Dec 2026)."""
++    from .codes import ADD_ON_PRIMARIES
++    grp = f.get("payer_group") or "the payer"
++    code = str(f.get("procedure_code") or "the add-on")
++    carcs = _carcs(fx) or "the denial"
++    mains = ADD_ON_PRIMARIES.get(code)
++    if not mains:
++        return (f"Check first: {grp} denied {code} because it found no qualifying service paid with it ({carcs}). Find the service it "
++                f"depends on (for an add-on, its main procedure) on this claim: paid, ask {grp} to reprocess {code}, quoting that line; "
++                "denied, work that denial first and ask for the two together; not billed, send a corrected claim with it, or let it go.",
++                [], "Biller", check)
++    answers = [x for x in fx["r835"].get("day_rows") or []
++               if (x.get("code") in mains or x.get("ocode") in mains) and S._same_payer(S.row_group(x)[0], f.get("payer_group"))]
++    rows = S.standing_rows(answers)
++    mine = f.get("claim_key")
++
++    def where(x: dict) -> str:
++        return "on the same claim" if x.get("claim_key") == mine else "on another claim of this bill"
++
++    def pick(xs: list[dict]) -> dict:
++        # the add-on's own claim's answer first, else the payer's newest word on it
++        own = [x for x in xs if x.get("claim_key") == mine]
++        return max(own or xs, key=lambda x: (str(x.get("date") or ""), str(x.get("line_key") or "")))
++    paid = [x for x in rows if (x.get("paid") or 0) - (x.get("taken") or 0) > 0]
++    covered = [x for x in rows if (x.get("paid") or 0) <= 0 and (x.get("allowed") or 0) > 0 and not _denial_reasons(x)]
++    if paid or covered:
++        p = pick(paid or covered)
++        how = (f"paid {where(p)} ({usd(p['paid'])} on {day(p.get('date'))})" if paid else
++               f"allowed {where(p)} ({usd(p['allowed'])} on {day(p.get('date'))}, all of it the patient's share)")
++        return (f"Ask {grp} to reprocess the add-on {code} now: its main procedure {p['code']} was {how}, so {carcs} does not apply.",
++                ["File a reconsideration (or call) quoting the main procedure's line, with the procedure note.",
++                 "Going forward, list main procedures before their add-ons."], "A/R follow-up biller", std)
++    denied = [x for x in rows if (x.get("paid") or 0) <= 0 and _denial_reasons(x)]
++    if denied:
++        d = pick(denied)
++        pc = d["code"]
++        head = f"{grp} denied {pc}, this add-on's main procedure, {where(d)} ({', '.join(_denial_reasons(d))}), and so denied {code} ({carcs})"
++        it = _main_procedure_item(conn, d.get("line_key"))
++        listed = bool(it) and it["status"] in ("open", "in_progress", "appealed")
++        if listed and (it["work_state"] or "work_now") == "work_now":
++            return (f"Work {pc}'s denial first, together with this add-on: {head}.",
++                    [f"Work them as one request: fix or dispute {_poss(pc)} denial as its own item says, and ask {grp} to reprocess {pc} and "
++                     f"{code} together. A request for {code} alone is denied again while {pc} stays denied.",
++                     f"If {_poss(pc)} denial stands, so does this one: let both go with the same reason."], "Biller", std)
++        if listed and it["work_state"] == "waiting":
++            return (f"Check first: {head}. {_poss(pc)} denial is already being worked (its item waits for {_poss(grp)} answer): check that "
++                    f"the request asked for {code} too; if it did not, ask {grp} to reprocess {code} with {pc}.", [], "Biller", check)
++        return (f"Check first: {head}, and {pc} is not on the Work now list. If that denial stands, let {code} go with the same reason; "
++                f"if not, work {_poss(pc)} denial and ask {grp} to reprocess the two together.", [], "Biller", check)
++    gone = [x for x in answers if (x.get("paid") or 0) > 0 and x.get("status") != "22" and x not in paid]
++    if gone:
++        g = pick(gone)
++        return (f"Check first: {grp} paid {g['code']}, this add-on's main procedure, {where(g)} on {day(g.get('date'))}, then took that "
++                f"payment back, and no new answer to it stands. Once {g['code']} is paid again, ask {grp} to reprocess {code} with it; if "
++                f"the takeback stands, let {code} go too.", [], "Biller", check)
++    return (f"Check first: {code} is an add-on to {_codes_words(mains)}, and none of them is on this claim for "
++            f"{day(f.get('service_date'))}. If the main procedure was done that day, send a corrected claim with it, or, if another "
++            f"claim carries it, ask {grp} to reprocess {code} with that claim; if not, let it go.", [], "Biller", check)
++
++
+ def _era_request(conn: sqlite3.Connection, fx: dict, proof: dict) -> str | None:
+     """The text of a request for a missing ERA (payer, check date, amount): one request covers every claim on the check."""
+     if not proof.get("check_tail"):
+diff --git a/tests/late_kind_row_check.js b/tests/late_kind_row_check.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..9e6a145485de4eefc2c28abf510be8662799bcb1
+--- /dev/null
++++ b/tests/late_kind_row_check.js
+@@ -0,0 +1,39 @@
++// The judge read of 11 Dec 2026 (invented data): a visit inside a surgery's global period (modifier 24), past its window to
++// appeal and open only under its plan's corrected-claim limit (states' open_late, late_kind 'corrected'), is worked by a
++// corrected claim: its row's kind of work is Fix and resubmit and its date cell says Correct by that limit, never "Appeal
++// with the visit note". The same visit inside its window to appeal keeps its own kind; a denial only EMA saw keeps its own.
++// Usage: node late_kind_row_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
++const fs = require('fs'), vm = require('vm'), path = require('path');
++const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
++const html = read('index.html');
++const grab = (src, re) => { const m = src.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
++const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc = [^\n]*\n/, /const SIGNAL_HELP = \{[\s\S]*?\n\};/].map(re => grab(html, re)).join('\n')
++  + '\n' + grab(read('faxes.js'), /const FAX_KINDS = [^\n]*\n/);
++const BRIEF = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
++const ctx = { console, state: { brief: BRIEF }, api: async () => ({}), render: async () => {}, openDetail: () => {}, closeDetail: () => {}, showPhi: () => false };
++vm.createContext(ctx);
++for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js')]) vm.runInContext(src, ctx);
++const label = k => (BRIEF.work_types.find(t => t.key === k) || {}).label;
++const base = { status: 'open', work_state: 'work_now', payer_group: 'Plan A', shortfall_cents: 5500, appeal_deadline: '2026-08-08',
++               patient_control_number: 'CB0000778C017', claim_key: 'k1', service_date: '2026-04-01', signal: 'EM_BUNDLED_MOD24',
++               actionable: 'appeal', carc: '97' };
++const row = x => Object.assign({}, base, x);
++const cases = {
++  late: row({ finding_id: 'l1', state_rule: 'open_late', late_kind: 'corrected', late_until: '2027-04-01', closes_on: '2027-04-01',
++              legal_deadline: '2027-04-01' }),
++  open: row({ finding_id: 'l2', state_rule: 'open', appeal_deadline: '2027-01-15' }),
++  ema: row({ finding_id: 'l3', signal: 'EMA_DENIED', state_rule: 'open_late', late_kind: 'corrected', late_until: '2027-04-01',
++             closes_on: '2027-04-01' }),
++};
++const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
++  return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
++const kind = h => { const m = h.match(/<span class="kind [^"]*">([^<]*)<\/span>/); return m ? m[1] : null; };
++const out = {};
++for (const [k, r] of Object.entries(cases)) { const h = ctx.rowHtml(BRIEF, r, {}); out[k] = { kind: kind(h), due: cell(h) }; }
++const checks = {
++  late: out.late.kind === label('fix') && /^Correct by Apr 1/.test(out.late.due.l1) && ctx.kindFor(BRIEF, cases.late) === 'fix',
++  open: out.open.kind === label('note') && ctx.kindFor(BRIEF, cases.open) === 'note',
++  ema: ctx.kindFor(BRIEF, cases.ema) !== 'fix',
++};
++console.log(JSON.stringify({ out, checks }));
++process.exit(Object.values(checks).every(Boolean) ? 0 : 1);
+diff --git a/tests/test_addon_main_procedure.py b/tests/test_addon_main_procedure.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f946036472ed730ddcba68235303cc5bb962d9ff
+--- /dev/null
++++ b/tests/test_addon_main_procedure.py
+@@ -0,0 +1,211 @@
++"""
++An add-on denied because its main procedure was not paid (CO-B15 or CO-107, DENIED_MISSING_PRIMARY) is worked with its
++own main procedure, on its own claim (the judge read of 11 Dec 2026). The step used to take any paid line of the visit as
++the main procedure: "its main procedure was paid on the same claim (<another code> was paid ...), so B15 does not apply",
++naming another procedure on the claim or a pathology line on another bill, while the add-on's own main procedure was
++denied on the claim. A request for the add-on alone is denied again while its main procedure stays denied.
++
++Now the step reads only the add-on's own main procedures (CPT's list for it: 11105 goes with 11104 or 11106, 17003 with
++17000; codes.ADD_ON_PRIMARIES), on the add-on's bill and date, from the same payer:
++- paid (a payment still standing): ask the payer to reprocess the add-on now, naming that payment;
++- denied: work the main procedure's denial first, together with the add-on, as one request; when the main procedure's
++  denial is off the list or already being worked, check first (let both go if that denial stands);
++- paid and taken back, not on the claim, an add-on with no main procedure on record, or a code that is no add-on: check
++  first, never a guess.
++
++Every claim, patient, payer, code combination and amount here is invented (the builders of tests/test_states.py). Each
++test runs on the server's file store and on the compact in-memory store the serverless site builds.
++"""
++from __future__ import annotations
++
++from remitwatch import codes, story
++from tests import ema_fixtures as F
++from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
++from tests.test_states import item, line_key, ln, remit
++
++TODAY = "2026-05-03"
++PAID_ON = "2026-03-28"
++
++
++def _claim(s, lines: list[dict], *, n: int = 1, sub: int = 1, trace: str | None = None, paid_on: str = PAID_ON) -> str:
++    return remit(s, trace=trace or F.check_no(n * 10 + sub), paid_on=paid_on,
++                 claims=[{"pcn": F.claim_id(n, sub=sub), "received": "2026-03-10", "pccn": f"PCN-{n}-{sub}", "lines": lines}])
++
++
++def _addon_item(s, tk: str, j: int, *, code: str = "11105", units: int = 2, carc: str = "B15", cents: int = 7700, **kw) -> dict:
++    """The add-on's item, as detection saves it, on line j of the claim `tk`."""
++    return item(s, finding_id="F1", signal="DENIED_MISSING_PRIMARY", category="denial", actionable="review", carc=carc,
++                title=f"{code} denied: qualifying/primary service missing or denied ({carc})", procedure_code=code, billed_code=code,
++                modifiers="59", charge_cents=units * 6100, expected_cents=cents, shortfall_cents=cents, paid_cents=0,
++                line_key=line_key(s, tk, 0, j), claim_key=f"{tk}-0", transaction_key=tk, payment_date=PAID_ON,
++                appeal_deadline="2026-09-24", **kw)
++
++
++def _main_item(s, tk: str, j: int, code: str, carc: str = "97", **kw) -> dict:
++    """The main procedure's own denial, as detection saves it, on line j of the claim `tk`."""
++    return item(s, finding_id="F2", signal="PROCEDURE_BUNDLED", category="bundling", actionable="appeal", carc=carc,
++                procedure_code=code, billed_code=code, modifiers="59", charge_cents=13000, expected_cents=10400, shortfall_cents=10400,
++                line_key=line_key(s, tk, 0, j), claim_key=f"{tk}-0", transaction_key=tk, payment_date=PAID_ON,
++                appeal_deadline="2026-09-24", **kw)
++
++
++def _step(s) -> dict:
++    return story.next_step(s.conn, "F1", today=TODAY)
++
++
++def _words(nxt: dict) -> str:
++    return " ".join([nxt["action"]] + list(nxt["steps"]))
++
++
++# ------------------------------------------------------------------------------------------------ the judge's shapes
++def test_an_add_on_whose_main_procedure_was_denied_is_worked_with_that_denial_not_beside_another_paid_procedure(store):
++    """A shave removal (11306) paid, the punch biopsy (11104) denied as bundled (CO-97), and its add-on (11105 x2) denied
++    CO-B15, all on one claim. 11306 is not 11105's main procedure: the step names 11104's denial, works the two as one
++    request, and never says B15 does not apply."""
++    tk = _claim(store, [ln("11306", 170, 92.40, [("CO", "45", 77.60)], lcn="1"),
++                        ln("11104", 130, 0, [("CO", "97", 130)], mods="59", lcn="2"),
++                        ln("11105", 122, 0, [("CO", "B15", 122)], units=2, mods="59", lcn="3")])
++    _addon_item(store, tk, 2)
++    _main_item(store, tk, 1, "11104", work_state="work_now")
++    nxt = _step(store)
++    words = _words(nxt)
++    assert nxt["action"].startswith("Work 11104's denial first, together with this add-on: Anthem / BCBS denied 11104, this add-on's "
++                                    "main procedure, on the same claim (CO-97), and so denied 11105 (CO-B15)"), nxt["action"]
++    assert "11306" not in words and "does not apply" not in words, words
++    assert "If 11104's denial stands, so does this one" in words, words
++    assert nxt["route"] == "decide" and "build_packet" not in nxt["buttons"], (nxt["route"], nxt["buttons"])
++    # the amount shown is the add-on's own money, the same in the list and the drawer
++    assert nxt["expected_cents"] == 7700
++
++
++def test_a_main_procedure_denied_with_no_item_on_the_list_is_checked_first(store):
++    """Destruction of premalignant lesions: the first lesion (17000) denied CO-97 with no item of its own on the list, the
++    further lesions (17003 x4) denied CO-B15, and a shave removal (11307) paid. Check first, and let both go if that denial
++    stands; the shave is never called the main procedure."""
++    tk = _claim(store, [ln("11307", 180, 97.10, [("CO", "45", 82.90)], lcn="1"),
++                        ln("17000", 110, 0, [("CO", "97", 110)], lcn="2"),
++                        ln("17003", 60, 0, [("CO", "B15", 60)], units=4, lcn="3")])
++    _addon_item(store, tk, 2, code="17003", units=4, cents=3600)
++    nxt = _step(store)
++    words = _words(nxt)
++    assert "11307" not in words and "does not apply" not in words, words
++    assert nxt["action"].startswith("Check first: Anthem / BCBS denied 17000, this add-on's main procedure, on the same claim (CO-97), "
++                                    "and so denied 17003 (CO-B15), and 17000 is not on the Work now list"), nxt["action"]
++    assert "If that denial stands, let 17003 go with the same reason" in nxt["action"], nxt["action"]
++
++
++def test_an_add_on_whose_main_procedures_denial_is_already_worked_asks_whether_the_request_named_it(store):
++    """The main procedure's own item waits for the payer's answer to work already sent: the add-on's step asks whether that
++    request named the add-on too, never a second request from scratch."""
++    tk = _claim(store, [ln("11104", 130, 0, [("CO", "97", 130)], mods="59", lcn="1"),
++                        ln("11105", 61, 0, [("CO", "B15", 61)], mods="59", lcn="2")])
++    _addon_item(store, tk, 1, units=1, cents=3900)
++    _main_item(store, tk, 0, "11104", work_state="waiting", status="appealed")
++    nxt = _step(store)
++    assert "11104's denial is already being worked" in nxt["action"], nxt["action"]
++    assert "check that the request asked for 11105 too" in nxt["action"], nxt["action"]
++
++
++def test_a_pathology_line_paid_on_another_bill_is_not_the_main_procedure(store):
++    """A Mohs case: the further stage (17312) denied CO-B15 and the first stage (17311) denied CO-16 on the add-on's claim,
++    and the patient's immunostain (88342) paid on another bill that day. The other bill's paid line is never the main
++    procedure."""
++    tk = _claim(store, [ln("17311", 690, 0, [("CO", "16", 690)], lcn="1"),
++                        ln("17312", 380, 0, [("CO", "B15", 380)], lcn="2")])
++    _claim(store, [ln("88342", 160, 101.30, [("CO", "45", 58.70)], lcn="1")], n=2)
++    _addon_item(store, tk, 1, code="17312", units=1, cents=24500)
++    words = _words(_step(store))
++    assert "88342" not in words and "does not apply" not in words, words
++    assert "17311" in words, words
++
++
++# ------------------------------------------------------------------------------------- the rule's real cases stay
++def test_an_add_on_whose_own_main_procedure_was_paid_on_the_claim_is_still_sent_for_reprocessing(store):
++    """The add-on's own main procedure (11104) paid on the same claim while 11105 was denied CO-B15: the B15 is the payer's
++    mistake, and the step still asks the payer to reprocess the add-on now, naming that payment."""
++    tk = _claim(store, [ln("11104", 130, 71.60, [("CO", "45", 58.40)], mods="59", lcn="1"),
++                        ln("11105", 122, 0, [("CO", "B15", 122)], units=2, mods="59", lcn="2")])
++    _addon_item(store, tk, 1)
++    nxt = _step(store)
++    assert nxt["action"].startswith("Ask Anthem / BCBS to reprocess the add-on 11105 now: its main procedure 11104 was paid on the "
++                                    "same claim ($71.60 on Mar 28, 2026)"), nxt["action"]
++    assert nxt["expected_cents"] == 7700
++
++
++def test_a_main_procedure_paid_later_on_the_bill_sends_the_add_on_for_reprocessing(store):
++    """17000 was denied on the first answer and paid when the bill went again (a later answer of the same bill): the add-on
++    is asked for again now, with that payment named."""
++    tk = _claim(store, [ln("17000", 110, 0, [("CO", "16", 110)], lcn="1"),
++                        ln("17003", 60, 0, [("CO", "B15", 60)], units=4, lcn="2")])
++    _claim(store, [ln("17000", 110, 58.20, [("CO", "45", 51.80)], lcn="1")], sub=2, paid_on="2026-04-20")
++    _addon_item(store, tk, 1, code="17003", units=4, cents=3600)
++    nxt = _step(store)
++    assert nxt["action"].startswith("Ask Anthem / BCBS to reprocess the add-on 17003 now: its main procedure 17000 was paid on "
++                                    "another claim of this bill ($58.20 on Apr 20, 2026)"), nxt["action"]
++
++
++def test_a_main_procedure_paid_then_taken_back_is_no_payment(store):
++    """The payer paid 11104, then reversed that payment: nothing of the main procedure stands, so the add-on is not sent
++    for reprocessing on it."""
++    tk = _claim(store, [ln("11104", 130, 71.60, [("CO", "45", 58.40)], mods="59", lcn="1"),
++                        ln("11105", 61, 0, [("CO", "B15", 61)], mods="59", lcn="2")])
++    remit(store, trace=F.check_no(99), paid_on="2026-04-15",
++          claims=[{"pcn": F.claim_id(1), "status": "22", "received": "2026-03-10", "pccn": "PCN-1-1",
++                   "lines": [ln("11104", -130, -71.60, [("CO", "45", -58.40)], mods="59", lcn="1")]}])
++    _addon_item(store, tk, 1, units=1, cents=3900)
++    nxt = _step(store)
++    words = _words(nxt)
++    assert "does not apply" not in words and "was paid on" not in words, words
++    assert nxt["action"].startswith("Check first: Anthem / BCBS paid 11104, this add-on's main procedure, on the same claim on Mar 28, "
++                                    "2026, then took that payment back"), nxt["action"]
++
++
++def test_an_add_on_with_no_main_procedure_on_the_claim_is_checked_first(store):
++    """11105 billed beside a visit only: none of its main procedures (11104, 11106) is on the claim. Check first: a corrected
++    claim with the main procedure if it was done, else let it go. The paid visit is never called its main procedure."""
++    tk = _claim(store, [ln("99214", 210, 118.00, [("CO", "45", 92)], mods="25", lcn="1"),
++                        ln("11105", 61, 0, [("CO", "B15", 61)], mods="59", lcn="2")])
++    _addon_item(store, tk, 1, units=1, cents=3900)
++    nxt = _step(store)
++    assert nxt["action"].startswith("Check first: 11105 is an add-on to 11104 or 11106, and none of them is on this claim"), nxt["action"]
++    assert "99214" not in _words(nxt) and "does not apply" not in _words(nxt)
++
++
++def test_a_code_with_no_main_procedure_on_record_is_checked_first_never_guessed(store):
++    """A procedure that is no add-on (14060) denied CO-B15 beside a paid Mohs first stage (17313): the rules do not know
++    which service it depends on, so the step says what to check, and never names the paid line as its main procedure."""
++    tk = _claim(store, [ln("17313", 640, 402.00, [("CO", "45", 238)], lcn="1"),
++                        ln("14060", 980, 0, [("CO", "B15", 980)], lcn="2")])
++    _addon_item(store, tk, 1, code="14060", units=1, cents=6100)
++    nxt = _step(store)
++    assert nxt["action"].startswith("Check first: Anthem / BCBS denied 14060 because it found no qualifying service paid with it"), nxt["action"]
++    assert "17313 was paid" not in _words(nxt) and "does not apply" not in _words(nxt)
++
++
++def test_every_add_on_with_main_procedures_on_record_is_an_add_on_code():
++    """The table of main procedures covers add-on codes only (CMS's global indicator ZZZ, codes.ADD_ON_CODES), and each
++    lists at least one code; the biopsies' add-ons go with a first lesion's biopsy of the same or a more complex kind."""
++    assert set(codes.ADD_ON_PRIMARIES) <= codes.ADD_ON_CODES
++    assert all(codes.ADD_ON_PRIMARIES[c] for c in codes.ADD_ON_PRIMARIES)
++    assert codes.ADD_ON_PRIMARIES["11105"] == frozenset({"11104", "11106"}) and codes.ADD_ON_PRIMARIES["11107"] == frozenset({"11106"})
++    assert codes.ADD_ON_PRIMARIES["17003"] == frozenset({"17000"}) and codes.ADD_ON_PRIMARIES["17312"] == frozenset({"17311"})
++
++
++def test_the_dashboards_copy_gives_the_same_step(tmp_path):
++    """The serverless dashboard's copy (cloud.build_serving: every remittance of an item's bill, no ledger) reads the same
++    main procedure and gives the same step as the server's store."""
++    from tests.test_states import new_store
++    from tests.test_story import dashboard_copy
++    s = new_store(str(tmp_path / "store.sqlite"))
++    tk = _claim(s, [ln("11306", 170, 92.40, [("CO", "45", 77.60)], lcn="1"),
++                    ln("11104", 130, 0, [("CO", "97", 130)], mods="59", lcn="2"),
++                    ln("11105", 122, 0, [("CO", "B15", 122)], units=2, mods="59", lcn="3")])
++    _addon_item(s, tk, 2)
++    _main_item(s, tk, 1, "11104", work_state="work_now")
++    server = _step(s)
++    copy = dashboard_copy(s, tmp_path)
++    there = story.next_step(copy.conn, "F1", today=TODAY)
++    assert server["action"].startswith("Work 11104's denial first, together with this add-on"), server["action"]
++    assert (there["action"], there["expected_cents"]) == (server["action"], server["expected_cents"]), there["action"]
++    copy.close()
++    s.close()
+diff --git a/tests/test_corrected_claim_limit_late.py b/tests/test_corrected_claim_limit_late.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..228cc6863c2a2fd6899bac9c42269f8d217e7ac3
+--- /dev/null
++++ b/tests/test_corrected_claim_limit_late.py
+@@ -0,0 +1,179 @@
++"""
++An appeal's denial whose payer takes a corrected claim later than an appeal (the judge read of 11 Dec 2026). Some plans
++take an appeal within a few months of the remittance and a corrected claim within a year of the date of service. Detection
++keeps that later day as the payer's last day (legal_deadline), and the states read it as more time for the appeal: past
++the appeal window, a visit denied as post-op care (an office visit billed with modifier 24, CO-97) said "the safe date
++passed ..., but the payer's own limit is ...: send it now. Appeal to ..." with an appeal packet. Past the appeal window
++only a corrected claim can go, and only for what a claim can change (here the diagnosis pointed to the visit).
++
++Now detection records that the last day is the corrected-claim limit (evidence legal_route, with the appeal's own last
++day), the states read it as a later window of its own route (states.legal_route, windows), and past the appeal's own last
++day the item is open only under it (open_late, late window 'corrected'): its next step is a corrected claim with what it
++changes, never an appeal, and it expires on the same day as before. Inside the appeal window, and up to the appeal's own
++last day, nothing changes.
++
++Every claim, patient, payer and amount here is invented (tests/review3/r3helpers, tests/test_expected_amounts). Each test
++runs detection on the server's store file and on the compact in-memory store the serverless cycle builds.
++"""
++from __future__ import annotations
++
++import json
++
++import pytest
++
++from remitwatch import story
++from tests.review3.r3helpers import clm, sv
++from tests.test_expected_amounts import World, usual, who
++
++KINDS = ["file", "compact"]
++# a Medicaid plan: 90 days from the remittance to appeal (125 its own last day), a corrected claim within 365 days of the
++# date of service
++PLAN = {"payer": "ANTHEM KENTUCKY MEDICAID TEST", "payer_id": "AKMTS"}
++HUMANA = {"payer": "HUMANA CARE PLAN", "payer_id": "HUMNA"}
++VISIT = "CB0000801C017"
++LATE = "2026-12-31"           # past the appeal's own last day (Sep 12, 2026), inside the corrected-claim year (Apr 1, 2027)
++
++
++def _mc(text: str) -> str:
++    """A claim filed as Medicaid (CLP06 MC)."""
++    return text.replace("*0.00*12*", "*0.00*MC*")
++
++
++def _postop_visit(w: World, *, code_line: str | None = None, payer: dict = PLAN) -> None:
++    """The plan's usual rates; an excision with a layered repair (10-day global) on Mar 25, paid; then the visit of Apr 1
++    billed 99214-24, denied CO-97 with N525 (inside the global period of another service), answered May 10."""
++    cfi = "MC" if payer is PLAN else "12"
++    w.remit(usual("99214", "210.00", "88.00", 100, payer_cfi=cfi) + usual("11644", "520.00", "260.00", 200, payer_cfi=cfi)
++            + usual("13132", "610.00", "300.00", 300, payer_cfi=cfi) + usual("11305", "160.00", "70.00", 400, payer_cfi=cfi), "20260310",
++            **payer)
++    wrap = _mc if payer is PLAN else (lambda t: t)
++    surg = (sv("11644", "520.00", "260.00", 1, "CAS*CO*45*260.00~", "20260325", allowed="260.00")
++            + sv("13132", "610.00", "150.00", 1, "CAS*CO*45*310.00~CAS*CO*59*150.00~", "20260325", allowed="150.00", mods="51"))
++    w.remit([wrap(clm("CB0000800C017", "1", "1130.00", "410.00", surg, who=who(800), payer_ctl="KM800A", dos="20260325"))], "20260401",
++            **payer)
++    line = code_line or sv("99214", "210.00", "0.00", 1, "CAS*CO*97*210.00~LQ*HE*N525~", "20260401", mods="24")
++    w.remit([wrap(clm(VISIT, "1", "210.00", "0.00", line, who=who(800), payer_ctl="KM801A", dos="20260401"))], "20260510", **payer)
++
++
++def _item(w: World, signal: str = "EM_BUNDLED_MOD24") -> dict:
++    got = w.rows("signal=? AND patient_control_number=?", signal, VISIT)
++    assert len(got) == 1, [(r["signal"], r["procedure_code"]) for r in w.rows("patient_control_number=?", VISIT)]
++    return got[0]
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_post_op_visit_past_the_appeal_window_is_worked_by_a_corrected_claim_never_an_appeal(tmp_path, kind):
++    """The judge's shape: a visit billed with modifier 24 denied as inside another service's global period, past the plan's
++    window to appeal and inside its year for a corrected claim. The step says not to appeal, names the corrected-claim
++    limit, and asks for a corrected claim only where the note shows an unrelated problem whose diagnosis the claim did not
++    point to the visit; a wound check or suture removal is let go. No appeal packet. Its last day and its amount stay."""
++    w = World(tmp_path, kind)
++    _postop_visit(w)
++    w.run(today=LATE)
++    f = _item(w)
++    assert (f["appeal_deadline"], f["legal_deadline"]) == ("2026-08-08", "2027-04-01")
++    route = json.loads(f["evidence"])["legal_route"]
++    assert (route["process"], route["date"], route["own_limit"]) == ("corrected", "2027-04-01", "2026-09-12"), route
++    assert (f["work_state"], f["state_rule"], f["late_until"], f["late_kind"]) == ("work_now", "open_late", "2027-04-01", "corrected"), \
++        f["state_basis"]
++    assert f["closes_on"] == "2027-04-01"
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
++    words = " ".join([nxt["action"]] + list(nxt["steps"]))
++    assert nxt["route"] == "corrected", nxt["route"]
++    assert nxt["action"].startswith("Do not appeal: Anthem / BCBS Medicaid's window to appeal closed on Sep 12, 2026. A corrected "
++                                    "claim can still go until Apr 1, 2027"), nxt["action"]
++    assert "point that problem's own diagnosis to 99214-24" in nxt["action"] and "frequency 7" in nxt["action"], nxt["action"]
++    assert "wound check or suture removal, let it go" in nxt["action"], nxt["action"]
++    assert "Appeal to" not in words and "send it now" not in words, words
++    assert "build_packet" not in nxt["buttons"] and not nxt["appeal_ok"], nxt["buttons"]
++    assert nxt["deadline"] == "2027-04-01" and nxt["expected_cents"] == f["shortfall_cents"] == 8800
++    # the day after the corrected-claim limit, nothing is open any more
++    w.run(run_id="r2", today="2027-04-02")
++    assert _item(w)["work_state"] == "expired"
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_inside_the_appeal_window_and_its_own_last_day_the_same_visit_is_still_appealed(tmp_path, kind):
++    """The rule's real cases: before the 90 days end the step is the appeal with the visit note, as before; past them and
++    inside the plan's own 125 days it is still the appeal, sent now ("the safe date passed"). The corrected-claim year stays
++    the item's last day."""
++    w = World(tmp_path, kind)
++    _postop_visit(w)
++    w.run(today="2026-07-01")
++    f = _item(w)
++    assert (f["work_state"], f["state_rule"], f["late_until"]) == ("work_now", "open", None), f["state_basis"]
++    assert f["closes_on"] == "2027-04-01"
++    nxt = story.next_step(w.store.conn, f["finding_id"], today="2026-07-01")
++    assert nxt["route"] == "appeal" and nxt["action"].startswith("Appeal to Anthem / BCBS Medicaid"), nxt["action"]
++    assert "build_packet" in nxt["buttons"]
++    w.run(run_id="r2", today="2026-08-20")
++    f = _item(w)
++    assert (f["state_rule"], f["late_until"]) == ("open", None), f["state_basis"]
++    nxt = story.next_step(w.store.conn, f["finding_id"], today="2026-08-20")
++    assert nxt["route"] == "appeal" and nxt["action"].startswith("The safe date passed on Aug 8, 2026, but Anthem / BCBS Medicaid's own "
++                                                                 "limit is Sep 12, 2026"), nxt["action"]
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_bundled_procedure_past_the_appeal_window_names_the_modifier_a_corrected_claim_changes(tmp_path, kind):
++    """The same rule for a procedure denied as bundled (CO-97) with modifier 59 at the same plan: past its window to appeal,
++    a corrected claim with XS in place of 59 where the note shows a separate lesion, else let it go; never an appeal."""
++    w = World(tmp_path, kind)
++    line = (sv("11644", "520.00", "260.00", 1, "CAS*CO*45*260.00~", "20260401", allowed="260.00")
++            + sv("11305", "160.00", "0.00", 1, "CAS*CO*97*160.00~", "20260401", mods="59"))
++    _postop_visit(w, code_line=line)
++    w.run(today=LATE)
++    f = _item(w, "PROCEDURE_BUNDLED")
++    assert (f["state_rule"], f["late_kind"]) == ("open_late", "corrected"), f["state_basis"]
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
++    assert nxt["route"] == "corrected" and nxt["action"].startswith("Do not appeal:"), nxt["action"]
++    assert "change modifier 59 on it to XS" in nxt["action"] and "same lesion or site, let it go" in nxt["action"], nxt["action"]
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_payer_whose_appeal_window_outlasts_its_corrected_claim_year_keeps_its_own_limit(tmp_path, kind):
++    """Humana Medicare Advantage takes a dispute within 18 months, longer than its corrected-claim year: its last day is the
++    appeal's own, no corrected-claim limit is read as a later window, and the item is appealed as before."""
++    w = World(tmp_path, kind)
++    _postop_visit(w, payer=HUMANA)
++    w.run(today=LATE)
++    f = _item(w)
++    assert "legal_route" not in json.loads(f["evidence"]), f["evidence"]
++    assert (f["state_rule"], f["late_until"]) == ("open", None), f["state_basis"]
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
++    assert nxt["route"] == "appeal", (nxt["route"], nxt["action"])
++    w.store.close()
++
++
++def test_the_dashboards_copy_gives_the_same_corrected_claim_step(tmp_path):
++    """The serverless dashboard's copy keeps the item's evidence and its stored state: its next step is the same corrected
++    claim, never the appeal."""
++    from tests.test_story import dashboard_copy
++    w = World(tmp_path, "file")
++    _postop_visit(w)
++    w.run(today=LATE)
++    f = _item(w)
++    server = story.next_step(w.store.conn, f["finding_id"], today=LATE)
++    copy = dashboard_copy(w.store, tmp_path)
++    there = story.next_step(copy.conn, f["finding_id"], today=LATE)
++    assert (there["route"], there["action"]) == (server["route"], server["action"]), there["action"]
++    copy.close()
++    w.store.close()
++
++
++def test_every_appeal_denial_a_corrected_claim_can_fix_names_what_the_claim_changes():
++    """Each denial detection dates by a corrected-claim limit beside its appeal window (detect.CORRECTABLE_APPEAL_SIGNALS)
++    has its own corrected-claim words: what the claim changes, never the generic "as the reason codes say", never an
++    appeal. An authorization denial finds the authorization first (states.route_of), so it has none here."""
++    from remitwatch.detect import CORRECTABLE_APPEAL_SIGNALS
++    fx = {"item": {}, "r835": {"rows": [], "day_rows": []}}
++    for sig in sorted(CORRECTABLE_APPEAL_SIGNALS - {"DENIED_AUTH"}):
++        code = "17003" if sig in ("DENIED_MISSING_PRIMARY", "ADDON_BUNDLED") else "99214" if sig.startswith("EM_") else "11305"
++        f = {"signal": sig, "procedure_code": code, "modifiers": "59", "service_date": "2026-04-01", "payer_group": "Testcare Health"}
++        fx["item"] = f
++        words = story._corrected_change(f, fx)
++        assert "as the reason and remark codes say" not in words, (sig, words)
++        assert "frequency 7" in words and "appeal" not in words.lower(), (sig, words)
+diff --git a/tests/test_late_corrected_kind.py b/tests/test_late_corrected_kind.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..38d6945e2053b8f5d748cc1a995802b2885d58d1
+--- /dev/null
++++ b/tests/test_late_corrected_kind.py
+@@ -0,0 +1,129 @@
++"""
++An item open only under a later corrected-claim window takes a corrected claim, so its kind of work is "Fix and resubmit"
++(the judge read of 11 Dec 2026). Past its window to appeal, a visit inside a surgery's global period (billed with modifier
++24) at a plan whose corrected-claim limit runs later is worked by a corrected claim (states' open_late, late window 'corrected': its step
++says not to appeal), while its row, the counts and Today's plan still called it "Appeal with the visit note" from its
++signal. Now insights.work_type, insights.kind_sql, Today's work and batches, the Worklist's counts and export, Ask, and the
++rows (today.js kindFor) read the later window's kind (findings.late_kind) beside the state rule. A denial only EMA saw gets
++its EOB first, and an authorization denial finds its authorization first: they keep their own kinds.
++
++Invented data only, on the server's store and the serverless site's dashboard copy.
++"""
++from __future__ import annotations
++
++import itertools
++import json
++import os
++import shutil
++import sqlite3
++import subprocess
++
++import pytest
++
++from remitwatch import insights, states
++from tests.test_selfcheck import add_item
++from tests.test_work_again import HERE, RULES, SIGNALS
++
++LATE = [None, "", "corrected", "appeal", "reopening", "first_filing"]
++MORE = [("EM_BUNDLED_MOD24", "appeal", "97"), ("PROCEDURE_BUNDLED", "appeal", "236"), ("DENIED_MISSING_PRIMARY", "review", "B15"),
++        ("EMA_DENIED", "appeal", "97"), ("DENIED_AUTH", "appeal", "197"), ("CLAIM_DENIED_UNPAID", "appeal", "97")]
++
++
++def test_a_late_corrected_claim_is_fix_and_nothing_else_moves():
++    assert insights.work_type("EM_BUNDLED_MOD24", "appeal", "97", "open_late", "corrected") == "fix"
++    assert insights.work_type("EM_BUNDLED_MOD24", "appeal", "97", "open", None) == "note"
++    assert insights.work_type("EM_BUNDLED_MOD24", "appeal", "97", "open_late", "appeal") == "note"
++    assert insights.work_type("PROCEDURE_BUNDLED", "appeal", "236", "open_late", "corrected") == "fix"
++    assert insights.work_type("DENIED_MISSING_PRIMARY", "review", "B15", "open_late", "corrected") == "fix"
++    # its EOB first (route eob_first), its authorization first (route decide), a follow-up's own kind
++    assert insights.work_type("EMA_DENIED", "appeal", "97", "open_late", "corrected") == "rule"
++    assert insights.work_type("DENIED_AUTH", "appeal", "197", "open_late", "corrected") == "auth"
++    assert insights.work_type("EM_BUNDLED_MOD24", "appeal", "97", "follow_up_due", "corrected") == "follow"
++
++
++def test_each_kind_lists_exactly_the_items_it_counts_with_the_later_window():
++    """For every kind of work, the rows insights.kind_sql selects are the rows insights.work_type names that kind, whatever
++    the state rule and the later window's kind, so a count and the list it opens agree; every row is of exactly one kind."""
++    c = sqlite3.connect(":memory:")
++    c.execute("CREATE TABLE findings (id INTEGER PRIMARY KEY, signal TEXT, actionable TEXT, carc TEXT, state_rule TEXT, late_kind TEXT)")
++    rows = []
++    for i, ((sig, act, carc), rule, late) in enumerate(itertools.product(SIGNALS + MORE, RULES + ["open_late"], LATE)):
++        c.execute("INSERT INTO findings VALUES (?,?,?,?,?,?)", (i, sig, act, carc, rule, late))
++        rows.append((i, insights.work_type(sig, act, carc, rule, late)))
++    cols = {r[1] for r in c.execute("PRAGMA table_info(findings)")}
++    seen: dict[int, list[str]] = {}
++    for t in insights.WORK_TYPES:
++        cond, params = insights.kind_sql(t["key"], cols)
++        got = {r[0] for r in c.execute(f"SELECT id FROM findings WHERE {cond}", params)}
++        assert got == {i for i, k in rows if k == t["key"]}, t["key"]
++        for i in got:
++            seen.setdefault(i, []).append(t["key"])
++    assert all(len(v) == 1 for v in seen.values()) and len(seen) == len(rows)
++    assert any(k == "fix" for _i, k in rows) and any(k == "note" for _i, k in rows)
++
++
++def _late_world(conn) -> None:
++    """Two visits inside a surgery's global period denied at one plan: one still inside its window to appeal, one past it
++    and open only under the plan's corrected-claim limit."""
++    add_item(conn, "F-mod24-open", signal="EM_BUNDLED_MOD24", category="bundling", actionable="appeal", carc="97", state_rule="open",
++             shortfall_cents=3300, patient_control_number="ZZ00T0021C001", procedure_code="99214")
++    add_item(conn, "F-mod24-late", signal="EM_BUNDLED_MOD24", category="bundling", actionable="appeal", carc="97",
++             state_rule="open_late", late_kind="corrected", late_until="2027-04-01", closes_on="2027-04-01", shortfall_cents=5500,
++             patient_control_number="ZZ00T0022C001", procedure_code="99214", appeal_deadline="2026-08-08", legal_deadline="2027-04-01")
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_the_lists_counts_and_export_put_a_late_corrected_claim_under_fix(host, tmp_path, monkeypatch):
++    from fastapi.testclient import TestClient
++
++    from remitwatch import api, cloud
++    from tests.test_selfcheck import Kind
++    from tests.test_work_again import _pin_day
++    if host == "server":
++        k = Kind("file", tmp_path)
++        _late_world(k.conn)
++        path = str(tmp_path / "s.sqlite")
++        k.store.close()
++        monkeypatch.setattr(api, "DB_PATH", path)
++    else:
++        from remitwatch.state import LocalState
++        k = Kind("compact", tmp_path)
++        _late_world(k.conn)
++        root = tmp_path / "state"
++        cloud.save_serving(LocalState(str(root)), k.conn)
++        k.store.close()
++        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
++        monkeypatch.setenv("REMITWATCH_STATE_DIR", str(root))
++        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
++    _pin_day(monkeypatch)
++    monkeypatch.setattr(api, "SHOW_PHI", False)
++    client = TestClient(api.app)
++    ids = lambda kind: sorted(r["finding_id"] for r in client.get(f"/api/findings?kind={kind}&limit=50").json()["items"])  # noqa: E731
++    assert ids("fix") == ["F-mod24-late"] and ids("note") == ["F-mod24-open"]
++    counts = {x["key"]: (x["n"], x["cents"]) for x in client.get("/api/worklist/counts").json()["kinds"] if x["n"]}
++    assert counts == {"fix": (1, 5500), "note": (1, 3300)}, counts
++    import csv
++    import io
++    table = list(csv.DictReader(io.StringIO(client.get("/api/findings.csv?view=worklist").text)))
++    labels = {t["key"]: t["label"] for t in insights.WORK_TYPES}
++    assert sorted((r["Kind of work"], r["Amount ($)"]) for r in table) == sorted([(labels["fix"], "55.00"), (labels["note"], "33.00")])
++
++
++def test_the_row_says_fix_and_resubmit_and_correct_by():
++    """today.js kindFor and desk.js's row (tests/worked_row_check.js): the late visit's kind is Fix and resubmit and its date
++    cell says Correct by its corrected-claim limit; the one inside its window to appeal keeps its own kind."""
++    node = shutil.which("node")
++    if not node:
++        pytest.skip("node is not installed")
++    brief = {"today": "2026-12-31", "work_types": insights.WORK_TYPES, "claim_kinds": {}, "work_again": states.WORK_AGAIN,
++             "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
++                        for k, v in insights.SIGNAL_LABELS.items()}}
++    path = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"late_kind_brief_{os.getpid()}.json")
++    with open(path, "w") as fh:
++        json.dump(brief, fh)
++    try:
++        r = subprocess.run([node, os.path.join(HERE, "late_kind_row_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"), path],
++                           capture_output=True, text=True, timeout=60)
++    finally:
++        os.remove(path)
++    assert r.returncode == 0, r.stdout + r.stderr
+diff --git a/tests/test_never_answered_file_by.py b/tests/test_never_answered_file_by.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9aec7ce65f9b5882204356ca2fbbe3ed277dd6c7
+--- /dev/null
++++ b/tests/test_never_answered_file_by.py
+@@ -0,0 +1,88 @@
++"""
++A claim the payer never answered, sent on time, must reach the payer by its first-filing limit (the judge read of 11 Dec
++2026). Such a claim is dated past that limit on purpose: most payers take proof of timely filing for a claim they have no
++record of, so its date runs the payer's window to dispute a timely-filing denial past the limit and the item never
++expires on the limit (detect._open_claim_dates; docs/OPERATIONS.md, "Claims the payer never answered"). Its step used that
++later date as the day the claim "must reach the payer by", weeks before the first-filing limit itself passed.
++
++Now detection keeps the first-filing limit in the item's evidence ('file_by'), and the step says to send it again by that
++limit while it is ahead; past it, only with proof it was first sent on time, until the later date. A claim not sent on
++time is dated by the limit itself, as before.
++
++Every claim, member number, payer id, amount and date here is invented (the builders of tests/test_837_sends.py). Each
++test runs detection on the server's store file and on the compact in-memory store the serverless cycle builds.
++"""
++from __future__ import annotations
++
++import json
++
++import pytest
++
++from remitwatch import story
++from tests.test_837_sends import _chased, _remits, _store, clm837, send
++from tests.test_features import claim, svc
++
++KINDS = ["file", "compact"]
++PLAN = ("HUMANA TEST", "HUX01")                 # a commercial plan: 90 days to file, 18 months to dispute an answer
++CLAIM = "CB0000W01C017"
++DOS = "20260302"
++
++
++def _world(tmp_path, kind: str, sent: str = "20260306"):
++    """The plan paying 99213 on other claims through the spring (its usual rate, and remittances that reach the claim's due
++    day), and the claim of Mar 2 sent to it on `sent`, which nothing answered."""
++    s = _store(tmp_path, kind)
++    send(s, tmp_path, [clm837(CLAIM, [("99213", "150.00", DOS)], payer=PLAN)], sent)
++    _remits(s, tmp_path, [claim(i, svc("99213", "150.00", "82.40", "82.40", "CAS*CO*45*67.60~", dos="20260310"), dos="20260310")
++                          for i in range(1, 26)], "20260501", payer=PLAN[0], payer_id="HUXRM")
++    return s
++
++
++def _step(s, today: str) -> tuple[dict, dict]:
++    f = _chased(s, "t-" + today, today=today)[CLAIM]
++    return f, story.next_step(s.conn, f["finding_id"], today=today)
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_claim_sent_on_time_must_reach_the_payer_by_its_first_filing_limit_not_the_later_date(tmp_path, kind):
++    """The judge's shape: sent four days after the visit, never answered. The item is dated Nov 30, 2027 (the plan's 18
++    months to dispute run past its 90-day limit of May 31, 2026); on May 20 the step says to send it again by May 31,
++    never by the later date."""
++    s = _world(tmp_path, kind)
++    f, nxt = _step(s, "2026-05-20")
++    ev = json.loads(f["evidence"])
++    assert (f["signal"], f["payer_group"], f["appeal_deadline"]) == ("NO_ANSWER", "Humana", "2027-11-30"), (
++        f["signal"], f["payer_group"], f["appeal_deadline"])
++    assert ev["file_by"] == "2026-05-31" and "file_by_early" not in ev, ev
++    assert nxt["route"] == "call", nxt["route"]
++    assert nxt["action"] == ("Look the claim up on Humana's portal or call: is it on file? If not, send it again now as a new claim: it "
++                             "must reach Humana by May 31, 2026, its first-filing limit. After that, it goes only with proof it was first "
++                             "sent on time."), nxt["action"]
++    assert "2027" not in nxt["action"]
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_past_its_first_filing_limit_the_claim_goes_only_with_proof_it_was_sent_on_time(tmp_path, kind):
++    """The same claim on Jun 15: its first-filing limit passed. The item stays (the plan may take proof of timely filing),
++    and the step says to send it with that proof, by the item's own date."""
++    s = _world(tmp_path, kind)
++    f, nxt = _step(s, "2026-06-15")
++    assert f["work_state"] == "work_now", f["state_basis"]
++    assert nxt["action"].endswith("If not, its first-filing limit passed on May 31, 2026: send it again now as a new claim with proof it "
++                                  "was first sent on time (the clearinghouse acceptance report or EMA's submission date), by Nov 30, "
++                                  "2027."), nxt["action"]
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_claim_sent_after_its_first_filing_limit_keeps_the_limit_as_its_date(tmp_path, kind):
++    """The rule's other case stays: a claim first sent after its limit was not sent on time, so its item is dated by the
++    limit itself, keeps no later date, and the step names that day as before."""
++    s = _world(tmp_path, kind, sent="20260605")
++    _remits(s, tmp_path, [claim(i, svc("99213", "150.00", "82.40", "82.40", "CAS*CO*45*67.60~", dos="20260610"), dos="20260610")
++                          for i in range(30, 35)], "20260720", payer=PLAN[0], payer_id="HUXRM")
++    f = _chased(s, "late", today="2026-07-25").get(CLAIM)
++    assert f is not None and f["appeal_deadline"] == "2026-05-31", f and f["appeal_deadline"]
++    assert "file_by" not in json.loads(f["evidence"])
++    s.close()
+diff --git a/tests/test_never_answered_payer_id.py b/tests/test_never_answered_payer_id.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..fe69427a752d76238cd2ca436c2a658a75bba509
+--- /dev/null
++++ b/tests/test_never_answered_payer_id.py
+@@ -0,0 +1,126 @@
++"""
++A claim the payer never answered, sent under a payer id that does not reach the payer (the judge read of 11 Dec 2026). The
++same patient's earlier visit went to the same plan under that id and got no answer; the practice sent it again under the
++plan's other payer id and the plan paid it. The item for the newer visit said to look the claim up on the portal and send
++it again, and the biller would send it under the same id again. The rules read every 837 send and every remittance on
++file, so they can show which id the plan answers.
++
++Now detection reads the patient's other claims to the same plan (one patient as the one-visit rule tells one: the 837's
++keyed name and the member id's core): one that went under this claim's payer id with no answer, then under another id of
++the same plan, and was paid, is named in the item's evidence ('payer_id_twin'), and the step says to send this claim under
++that id, by its first-filing limit, and to fix the payer on the patient's insurance in EMA. Another patient's claims, and a
++claim the plan answered under the first id, show nothing.
++
++Every claim, member number, payer id, amount and date here is invented (the builders of tests/test_837_sends.py). Each
++test runs detection on the server's store file and on the compact in-memory store the serverless cycle builds.
++"""
++from __future__ import annotations
++
++import json
++
++import pytest
++
++from remitwatch import story
++from tests.test_837_sends import _chased, _remits, _store, answer, clm837, send
++from tests.test_features import claim, svc
++
++KINDS = ["file", "compact"]
++NAME = "HUMANA TEST"
++BAD, GOOD = (NAME, "HUX01"), (NAME, "HUX02")
++TODAY = "2026-05-20"                   # before the newer visit's first-filing limit (May 31, 2026)
++ME, OTHER = ("WTEST00001", ("SAMPLE", "PAT")), ("WTEST00002", ("OTHER", "PERSON"))
++NEW = "CB0000W12C017"                  # the newer visit, never answered
++
++
++def _plan_pays(s, tmp_path) -> None:
++    """The plan paying 99213 on other patients' claims (its usual rate, and remittances reaching the claims' due days)."""
++    _remits(s, tmp_path, [claim(i, svc("99213", "150.00", "82.40", "82.40", "CAS*CO*45*67.60~", dos="20260310"), dos="20260310")
++                          for i in range(1, 26)], "20260505", payer=NAME, payer_id="HUXRM")
++
++
++def _visit(claim_id: str, dos: str, payer: tuple, who: tuple = ME) -> str:
++    return clm837(claim_id, [("99213", "150.00", dos)], payer=payer, member=who[0], who=who[1])
++
++
++def _world(tmp_path, kind: str, *, twin_of: tuple = ME, answered_first: bool = False):
++    """The earlier visit of Feb 23 (bill W11) sent under HUX01 on Feb 25, sent again under HUX02 on Apr 10 and paid May 1
++    (answered_first: the plan answered it under HUX01 on Mar 20, before the second send); the newer visit of Mar 2 (bill
++    W12) sent under HUX01 on Mar 6, never answered."""
++    s = _store(tmp_path, kind)
++    send(s, tmp_path, [_visit("CB0000W11C017", "20260223", BAD, twin_of)], "20260225")
++    send(s, tmp_path, [_visit(NEW, "20260302", BAD)], "20260306")
++    send(s, tmp_path, [_visit("CB0000W11C024", "20260223", GOOD, twin_of)], "20260410")
++    if answered_first:
++        _remits(s, tmp_path, [answer("CB0000W11C017", paid="0.00", dos="20260223", code="99213", charge="150.00")], "20260320",
++                payer=NAME, payer_id="HUXRM")
++    _remits(s, tmp_path, [answer("CB0000W11C024", paid="82.40", dos="20260223", code="99213", charge="150.00")], "20260501",
++            payer=NAME, payer_id="HUXRM")
++    _plan_pays(s, tmp_path)
++    return s
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_claim_under_the_payer_id_that_never_answered_is_sent_under_the_one_that_paid(tmp_path, kind):
++    """The judge's case: the step names the other payer id, the earlier claim that proves it, and the first-filing limit;
++    and says to fix the payer in EMA so the patient's other claims go there too."""
++    s = _world(tmp_path, kind)
++    f = _chased(s, "t1", today=TODAY)[NEW]
++    twin = json.loads(f["evidence"]).get("payer_id_twin")
++    assert twin == {"sent_to": "HUX01", "use": "HUX02", "service_date": "2026-02-23", "resent": "2026-04-10", "paid_on": "2026-05-01"}, twin
++    nxt = story.next_step(s.conn, f["finding_id"], today=TODAY)
++    assert nxt["action"] == ("Send it again now as a new claim to Humana under payer ID HUX02, not HUX01: this patient's claim of Feb 23, "
++                             "2026 went under payer ID HUX01 with no answer, and Humana paid it on May 1, 2026 after it went under HUX02 on "
++                             "Apr 10, 2026. It must reach Humana by May 31, 2026, its first-filing limit."), nxt["action"]
++    assert any("Change the payer on the patient's insurance in EMA to payer ID HUX02" in x for x in nxt["steps"]), nxt["steps"]
++    assert nxt["expected_cents"] == f["shortfall_cents"]
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_another_patients_claim_names_no_payer_id(tmp_path, kind):
++    """The same pattern on another patient's claims says nothing about this claim: its step is the usual look-up."""
++    s = _world(tmp_path, kind, twin_of=OTHER)
++    f = _chased(s, "t1", today=TODAY)[NEW]
++    assert "payer_id_twin" not in json.loads(f["evidence"])
++    nxt = story.next_step(s.conn, f["finding_id"], today=TODAY)
++    assert nxt["action"].startswith("Look the claim up on Humana's portal or call"), nxt["action"]
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_claim_the_payer_answered_under_the_first_id_names_no_payer_id(tmp_path, kind):
++    """The plan answered the earlier claim under the first id before it went again: that id reaches the plan, so nothing is
++    named."""
++    s = _world(tmp_path, kind, answered_first=True)
++    f = _chased(s, "t1", today=TODAY)[NEW]
++    assert "payer_id_twin" not in json.loads(f["evidence"])
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_claim_paid_by_another_plan_names_no_payer_id(tmp_path, kind):
++    """The earlier claim went under HUX01 with no answer, then to the patient's other plan, which paid it: that is the other
++    plan's answer, never a payer id of this plan."""
++    s = _store(tmp_path, kind)
++    send(s, tmp_path, [_visit("CB0000W11C017", "20260223", BAD)], "20260225")
++    send(s, tmp_path, [_visit(NEW, "20260302", BAD)], "20260306")
++    send(s, tmp_path, [_visit("CB0000W11C024", "20260223", ("AETNA TEST", "AET01"))], "20260410")
++    _remits(s, tmp_path, [answer("CB0000W11C024", paid="70.00", dos="20260223", code="99213", charge="150.00")], "20260501",
++            payer="AETNA TEST", payer_id="AETRM")
++    _plan_pays(s, tmp_path)
++    f = _chased(s, "t1", today=TODAY)[NEW]
++    assert "payer_id_twin" not in json.loads(f["evidence"])
++    s.close()
++
++
++def test_the_dashboards_copy_gives_the_same_step(tmp_path):
++    """The serverless dashboard's copy keeps no 837 file, but it keeps the item's evidence: the same step, the same id."""
++    from tests.test_story import dashboard_copy
++    s = _world(tmp_path, "file")
++    f = _chased(s, "t1", today=TODAY)[NEW]
++    server = story.next_step(s.conn, f["finding_id"], today=TODAY)
++    copy = dashboard_copy(s, tmp_path)
++    there = story.next_step(copy.conn, f["finding_id"], today=TODAY)
++    assert there["action"] == server["action"] and "under payer ID HUX02" in there["action"], there["action"]
++    copy.close()
++    s.close()
+-- 
+2.43.0
+

@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 13:17:38 +0000
+Subject: [PATCH 12/20] A claim that left the item's own line as it was is not
+ the work the payer denied again
+
+The rule that reads a corrected claim denied again the same way as worked, the denial upheld (states.corrected_denied_again)
+took any claim of the bill sent to the payer between its first answer and the item's answer as the work. It never looked
+at what that claim changed. A corrected claim that fixed another line of the claim (a modifier on the procedure beside the
+visit), or the same claim sent again unchanged, denied again the same way, became "worked, the denial upheld": route
+decide, kind Check first, step "Do not send it again ... dispute ... or Let go". The visit's own fix (its modifier, say)
+was never asked for, and a biller following the step would let money go that a corrected claim could still bring.
+
+Now the claim sent in between counts as the work only when it fixed the item's own line: its line (date, code, modifiers,
+units) changed from the claim the payer first answered (found by that answer's received date, as the other rules find a
+claim the payer answered), or it is a corrected claim (frequency 7) that changed no line the 837s show, so its fix is in what
+they do not compare, such as the diagnoses (the judge's item: a corrected claim with the same lines, denied again for the
+global period). A corrected claim that changed only another line, a claim sent again unchanged, and a claim whose first
+send is not on file to compare leave the denial's own work due, as before the rule. Tests on both store kinds; the existing
+reading of the judge's item is unchanged. OPERATIONS.md says which claim counts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                   |  6 +++-
+ remitwatch/states.py                 | 21 ++++++++++++-
+ tests/test_corrected_denied_again.py | 45 +++++++++++++++++++++++-----
+ 3 files changed, 62 insertions(+), 10 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 7daa87371fed1604be55822b3faecec1afe860a9..894b1b1d3f333c86ca223e944a8e5f6847805616 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -411,7 +411,11 @@ A sweep of every listed item found items already worked or settled that the rule
+   has worked it" and offered to fix and resubmit). It is a person's decision, "Check first": its step says not to send it
+   again, and for a global-period reason to read the visit note, then dispute the denial where the visit treated a separate
+   problem, or let it go. A new answer with another reason, no claim sent in between, and a claim sent after the answer
+-  keep their rules.
++  keep their rules. The claim sent in between counts as the work only when it changed the item's own line (its code,
++  modifiers or units) from the claim the payer first answered, or when it is a corrected claim (frequency 7) that changed
++  no line the 837s show, so that its fix is in what they do not compare, such as the diagnoses. A corrected claim that
++  changed only another line of the claim, a claim sent again unchanged, and a claim whose first send is not on file to
++  compare leave the denial's own work due (the review of 11 Dec 2026).
+ - A visit denied as bundled that falls in the global period of the patient's procedure a payer paid (10 or 90 days, no
+   procedure that day), whose claim the practice sent again with modifier 24 as its only change and the payer denied again
+   the same way (its remittance, or EMA's posting of its answer), is post-op care, part of the surgery's payment: done,
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index a7ef7cc8bf4a7da1b70676c6ff0e3867253cc96e..92de4913fa9ea02a2822865c416be50f6c2906ce 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -5744,7 +5744,10 @@ def corrected_denied_again(fx: dict) -> dict | None:
+     The work was done and the denial upheld (the judge's reads of 11 Dec 2026: a visit with modifier 24 denied as inside a
+     procedure's global period, M144; a corrected claim six weeks later; the payer reversed its answer and denied it again
+     the same way, and the item read "nobody has worked it" and offered to fix and resubmit). What is left is a person's
+-    decision, whether to dispute it, never the same claim again."""
++    decision, whether to dispute it, never the same claim again. Only a send that fixed the item's own line is that work:
++    its line (date, code, modifiers, units) changed from the claim the payer first answered, or a corrected claim (7) that
++    changed no line the 837s show (its fix is in what they do not compare, the diagnoses say); never a corrected claim that
++    changed only another line, a claim sent again unchanged, or one whose first send is not on file to compare."""
+     f = fx["item"]
+     answer = str(f.get("payment_date") or "")[:10]
+     carc = str(f.get("carc") or "")
+@@ -5772,6 +5775,22 @@ def corrected_denied_again(fx: dict) -> dict | None:
+     if not ours:
+         return None
+     sent = max(ours, key=lambda s: s["date"])
++    # the work is a claim that fixed the item's own line (the review of 11 Dec 2026, M1): its line changed from the claim the
++    # payer first answered, or a corrected claim (7) changed no line the 837s show (its fix is in what they do not compare:
++    # the diagnoses, a note). A corrected claim that changed only another line of the claim, or a claim sent again unchanged,
++    # never fixed this one, and neither can be told without the claim the payer first answered on file
++    frecv = answered_received(fx, first)
++    ffloor = _add(first, -SEND_LEAD_DAYS) or first
++    before = [s for s in sends if _837_payer(s)[1] == company and s.get("lines") and (s["date"] <= frecv if frecv else s["date"] < ffloor)]
++    if not before or not sent.get("lines"):
++        return None
++    was = max(before, key=lambda s: s["date"])
++    days = {(str(d or "")[:10], c) for d, c in keys}
++
++    def part(s: dict, own: bool) -> list:
++        return sorted(ln for ln in s["lines"] if ((ln[0], ln[1]) in days) == own)
++    if part(was, True) == part(sent, True) and (sent.get("freq") != "7" or part(was, False) != part(sent, False)):
++        return None
+     codes = sorted({f"{g}-{c}" for x in now for g, c, _a in x["adj"] if g != "PR" or c not in PATIENT_SHARE}
+                    | {str(r) for x in now for r in x.get("rmk") or [] if r})
+     what = "corrected claim" if sent.get("freq") == "7" else "claim sent again"
+diff --git a/tests/test_corrected_denied_again.py b/tests/test_corrected_denied_again.py
+index 7ce0ebf93b9fdebcbe3db8b888ea210bc59e49ec..e9bfb1cd01a3921595a28987ec13e66e30f483ad 100644
+--- a/tests/test_corrected_denied_again.py
++++ b/tests/test_corrected_denied_again.py
+@@ -39,25 +39,31 @@ def dd(n: int) -> str:
+ TODAY = dd(651)
+ 
+ 
+-def _send(s, *, day: str, freq: str = "1") -> None:
++ORIGINAL = (("99214", "24"), ("11305", None))
++
++
++def _send(s, *, day: str, freq: str = "1", lines=ORIGINAL) -> None:
+     x12_837.ensure_schema(s.conn)
+     cid = F.claim_id(1)
+     key = f"K837-{day}-{freq}"
+     s.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id) "
+                    "VALUES (?,?,?,?,?,?)", (key, cid, day, freq, "BLUE CROSS TEST", "BCBS1"))
+-    s.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, modifiers, "
+-                   "service_date, units) VALUES (?,?,?,?,?,?,?,?)", (key + "-1", key, cid, 1, "99214", "24", VISIT.isoformat(), 1))
++    for i, (code, mods) in enumerate(lines):
++        s.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, modifiers, "
++                       "service_date, units) VALUES (?,?,?,?,?,?,?,?)", (f"{key}-{i + 1}", key, cid, i + 1, code, mods, VISIT.isoformat(), 1))
+     s.conn.commit()
+ 
+ 
+-def _world(s, ledger, tmp_path, *, corrected: str | None = dd(40), again: tuple = ("CO", "97"), resent_after: str | None = None) -> None:
+-    """The claim went on day 2; Blue Cross denied the visit on day 9 (CO-97, M144); the corrected claim (frequency 7) went
+-    on `corrected`; Blue Cross processed it on day 47 (CO-129, N770), then on day 82 reversed its first answer and answered
+-    the corrected claim (`again`). EMA wrote the visit off the day it posted that answer."""
++def _world(s, ledger, tmp_path, *, corrected: str | None = dd(40), again: tuple = ("CO", "97"), resent_after: str | None = None,
++           freq: str = "7", lines=ORIGINAL) -> None:
++    """The claim (the visit and a shave the payer paid) went on day 2; Blue Cross denied the visit on day 9 (CO-97, M144);
++    the corrected claim (frequency `freq`, its lines `lines`) went on `corrected`; Blue Cross processed it on day 47 (CO-129,
++    N770), then on day 82 reversed its first answer and answered the corrected claim (`again`). EMA wrote the visit off the
++    day it posted that answer."""
+     svc = VISIT.isoformat()
+     _send(s, day=dd(2))
+     if corrected:
+-        _send(s, day=corrected, freq="7")
++        _send(s, day=corrected, freq=freq, lines=lines)
+     if resent_after:
+         _send(s, day=resent_after, freq="7")
+     remit(s, trace=F.check_no(1), paid_on=dd(9), claims=[{"pcn": F.claim_id(1), "status": "4", "received": dd(2), "pccn": "PCN-A",
+@@ -106,6 +112,29 @@ def test_another_reason_no_claim_in_between_or_one_sent_after_keep_their_rules(s
+         assert "nobody has worked it" in x["state_basis"].lower(), x["state_basis"]
+ 
+ 
++@pytest.mark.parametrize("case", ["another_line_corrected", "sent_again_unchanged"])
++def test_a_claim_that_left_the_items_line_as_it_was_is_not_its_work(store, ledger, tmp_path, case):
++    """The review of 11 Dec 2026 (M1): only a claim that changed the item's own line (or a corrected claim that changed no
++    line the 837s show: its fix is in what they do not compare, the diagnoses say) is the work the payer denied again. A
++    corrected claim that changed only another line of the claim, or a claim sent again unchanged, never fixed this one: its
++    denial's own fix is still due."""
++    kw = {"another_line_corrected": dict(lines=(("99214", "24"), ("11305", "59"))),
++          "sent_again_unchanged": dict(freq="1")}[case]
++    _world(store, ledger, tmp_path, **kw)
++    x = _state(store)
++    assert x["rule"] != states.CORRECTED_AGAIN_RULE, (case, x["rule"], x["state_basis"])
++    assert x["work_state"] == "work_now" and "nobody has worked it" in x["state_basis"], (case, x["work_state"], x["rule"], x["state_basis"])
++
++
++def test_a_claim_that_changed_the_items_own_line_is_its_work(store, ledger, tmp_path):
++    """A claim sent again (an original, frequency 1) whose visit line changed (modifier 25 beside 24), denied again the
++    same way: the work was done and the denial upheld."""
++    _world(store, ledger, tmp_path, freq="1", lines=(("99214", "24,25"), ("11305", None)))
++    x = _state(store)
++    assert (x["work_state"], x["rule"]) == ("work_now", states.CORRECTED_AGAIN_RULE), (x["rule"], x["state_basis"])
++    assert "claim sent again of Mar 8, 2025 was denied again the same way" in x["state_basis"], x["state_basis"]
++
++
+ @pytest.mark.parametrize("host", ["server", "dashboard copy"])
+ def test_the_drawer_says_not_to_send_it_again_and_to_read_the_note(tmp_path, host):
+     from remitwatch import ema_ledger as el
+-- 
+2.43.0
+

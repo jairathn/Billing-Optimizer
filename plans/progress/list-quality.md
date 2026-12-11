@@ -109,7 +109,7 @@ What went wrong, by rule (each becomes a test and a fix):
 
 ## Fixes under way (11 Dec, 08:05)
 
-Five branches from 074e68c (the merged head), each built test first by builders working from private task files (the
+Five branches from f6f2d07 (the merged head), each built test first by builders working from private task files (the
 judge's right step and amount for each item; nothing from them goes into the repository), then reviewed by an
 independent skeptic, answered and reviewed again: list/unposted (1), list/story (2 and routing), list/states (3),
 list/amounts (4 and the PA/NP rate by office state), list/patient (5 and 6). They merge with the money-gaps groups; the
@@ -118,7 +118,7 @@ measure at step 6 then reads the judge's gold file too (gold_check.py, `S` for a
 ## Two releases (the owner asked at 12:30 on 11 Dec how much was left: about 15 hours in all)
 
 Release 1 ships what fixes the billers' list first, then release 2 the rest of the money-gaps handoff.
-- Release 1: merge/money-gaps as it stands (holdings, the takeback state, the Work rows fix 074e68c, write-offs and short
+- Release 1: merge/money-gaps as it stands (holdings, the takeback state, the Work rows fix f6f2d07, write-offs and short
   payments, once the merge's review accepts), the five list fixes (list/unposted, story, states, amounts, patient) and the
   row fix's answer (list/prows), each once its review accepts, merged with a review of every resolution
   (plans/progress/money-gaps/wip/scratch/workflows/merge_batch.js); the confirmed findings of verify_unread.js fixed on that head (step 5); then the measure
@@ -135,7 +135,7 @@ A group whose review is still open is left out of a release, never shipped with 
 
 The judge read's wrong items (162 read; 56 found wrong, 55 after the skeptics: W 16, S 26, A 11, U 2; "The judge read
 of 11 Dec" above) were split into 11 task files, built in
-five branches made at 074e68c, with the row fix's answer in a sixth: list/unposted, list/states, list/story,
+five branches made at f6f2d07, with the row fix's answer in a sixth: list/unposted, list/states, list/story,
 list/amounts, list/patient and list/prows (worktrees .claude/worktrees/l-*, saved by save_list.sh). The two runs' full
 results, with every review's findings: `plans/progress/money-gaps/wip/results/list_fixes_A.json` and
 `list_fixes_B.json` (both written before the fold: find a commit by its subject in `list-quality/fold_map.md`) (the judge read's real amounts there are replaced by [amount]), and `prows_fix.json`. Each group's
@@ -163,12 +163,12 @@ measure of release 1 against the judge's verdicts needs it uploaded to the new s
 
 ## Built
 
-- Merged at 074e68c (11 Dec, 08:00; 326 tests of the rows, desk, workable, insights, Ask, states and docs pass). Lead 1, on branch p-rows from 0a348cbd (worktree .claude/worktrees/p-rows; its patch is `list-quality/0001-*.patch`, made
+- Merged at f6f2d07 (11 Dec, 08:00; 326 tests of the rows, desk, workable, insights, Ask, states and docs pass). Lead 1, on branch p-rows from 0a348cbd (worktree .claude/worktrees/p-rows; its patch is `list-quality/0001-*.patch`, made
   with `git format-patch --zero-commit --full-index 0a348cbd..HEAD`): states.WORK_AGAIN, the kind of work of an item back in
   Work now after its work (Follow up on work done, a kind of its own so that Chase the payer stays the claims never
   answered; Check first) in every list, count, export and row. tests/test_work_again.py and tests/worked_row_check.js;
   break checks done; the second commit answers tests/test_workable and tests/test_hotfix2d, which the first broke. Merged
-  at 074e68c; its patches 0001 to 0003 in list-quality/ are kept for the record: never apply them.
+  at f6f2d07; its patches 0001 to 0003 in list-quality/ are kept for the record: never apply them.
 - Names, measured again on world3 (837s read again with main's reader): 2 of 2,444 billers' Work now rows show no patient
   (25 more name a payment by design). Missing names are not the cause; the open question is whether the practice manager's
   site shows names (REMITWATCH_SHOW_PHI) and whether the payer's spelling matches EMA's.

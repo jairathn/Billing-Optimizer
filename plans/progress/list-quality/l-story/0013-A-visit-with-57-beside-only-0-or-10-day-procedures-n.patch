@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:11:36 +0000
+Subject: [PATCH 13/20] A visit with 57 beside only 0- or 10-day procedures
+ never borrows the payer's record of major surgery days
+
+What the biller saw: a visit billed 99215-57 beside a Mohs stage and an
+intermediate repair (0- and 10-day global periods), denied CO-16 with N822, read
+"Ask ... to reprocess 99215-57 as billed ... Do not send a corrected claim changing
+the modifier", with a packet saying the claim was billed correctly, because the
+plan had paid three earlier 57 denials as billed on days with a flap (a 90-day
+global period). Modifier 57 is the decision for a major surgery: on a day of minor
+procedures it is wrong, and 25 is right. As an appeal, it could also join the bulk
+appeal once that is on.
+
+What the rule does now: Detector.paid_as_billed skips a line billed with 57 whose
+claim's procedures all have a 0- or 10-day global period (minor_surgery_day, the
+day as em_bundle reads it); such a modifier denial keeps the corrected claim, and
+its evidence names the day's procedures (same_day_codes), so the step reads
+"Change modifier 57 to 25 on 99215 when the note shows a separate evaluation: the
+same-day procedures (...) have a 0- or 10-day global period", and past the plan's
+corrected-claim limit the dispute asks for 25 in place of 57 (appeals.named_change).
+A 57 on a major surgery day keeps the payer's record and its dispute. Tested on the
+file store and the compact store; docs/OPERATIONS.md says it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                   |  2 +-
+ remitwatch/detect.py                 | 21 +++++++++++++-
+ tests/test_paid_as_billed_pattern.py | 41 ++++++++++++++++++++++++++++
+ 3 files changed, 62 insertions(+), 2 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index b5bcf1bc9269726df69fa955cc7840a548d08c97..e09041db66be2887429ce2ef26dc907e5ce35885 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1226,7 +1226,7 @@ A denial to appeal that a corrected claim can also fix (an authorization number,
+ 
+ The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79, or modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period. Its packet and the export say the same. The item's last day is the same as before. A payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before.
+ 
+-A modifier denial the payer itself pays as billed. Some plans deny a line for a missing or wrong modifier (CO-16 with N822, for example a visit billed with modifier 57 on a surgery day) and later pay most such lines as billed: on the original claim, the modifier unchanged, with no corrected claim. Detection reads each payer's own record for the denial: its other lines of the same code (every level of an office visit counts) with the same modifiers, denied with the same reason and remark, then paid as billed by a later answer, against those it paid only once corrected (a replacement claim, or other modifiers). Where it paid at least three as billed, and more than it paid once corrected, the new denial is not a billing error to correct. Its step asks the payer to reprocess the line as billed, with the visit note, names how many it paid that way and the newest one, says one request can list every denial like it still open, and says not to send a corrected claim changing the modifier. Its kind of work is "Appeal with the visit note", its date is the payer's window to dispute, and its packet is a dispute that names the payer's record. If that window closes while a later corrected-claim limit is still open, a corrected claim goes only where the note shows the modifier was wrong; otherwise the item is let go. A payer that paid the earlier ones only once corrected, fewer than three, another payer's record, Medicare Part B (its clerical fixes have their own routes) and a payer that takes no appeal of a claim denial keep the corrected claim, as before.
++A modifier denial the payer itself pays as billed. Some plans deny a line for a missing or wrong modifier (CO-16 with N822, for example a visit billed with modifier 57 on a surgery day) and later pay most such lines as billed: on the original claim, the modifier unchanged, with no corrected claim. Detection reads each payer's own record for the denial: its other lines of the same code (every level of an office visit counts) with the same modifiers, denied with the same reason and remark, then paid as billed by a later answer, against those it paid only once corrected (a replacement claim, or other modifiers). Where it paid at least three as billed, and more than it paid once corrected, the new denial is not a billing error to correct. Its step asks the payer to reprocess the line as billed, with the visit note, names how many it paid that way and the newest one, says one request can list every denial like it still open, and says not to send a corrected claim changing the modifier. Its kind of work is "Appeal with the visit note", its date is the payer's window to dispute, and its packet is a dispute that names the payer's record. If that window closes while a later corrected-claim limit is still open, a corrected claim goes only where the note shows the modifier was wrong; otherwise the item is let go. A payer that paid the earlier ones only once corrected, fewer than three, another payer's record, Medicare Part B (its clerical fixes have their own routes) and a payer that takes no appeal of a claim denial keep the corrected claim, as before. A visit billed with 57 on a day whose procedures all have a 0- or 10-day global period never takes the payer's record of its major surgery days: 57 (the decision for a major surgery) does not apply to that day, so its step is the corrected claim changing 57 to 25, naming the day's procedures.
+ 
+ How a date is counted. A window the payer states in months or years is counted in calendar months to the same day of the month (Humana's 18 months from May 24, 2025 end on November 24, 2026; two years from March 5, 2026 end on March 5, 2028), or on the month's last day when it has no such day (18 months from August 31 end on the last day of February). A window stated in days is counted in days. Medicare Part B's 120 days for a redetermination run from receipt of the remittance, which the regulation presumes is 5 days after its date (42 CFR 405.942(a)(1)), so the date shown is 125 days after the remittance. A window is open through the whole of its last day where the practice is: the site's "today" is the date in `REMITWATCH_TZ` (Eastern unless set), so an item due today stays listed, and Appeal by fax works, until midnight there.
+ 
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index b29b5b9fec92cacf64f093f72a14545f351d14cf..fef8115cdaf916b3d77183aed1d615dbbb3f2497 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -4739,6 +4739,17 @@ class Detector:
+             out[ck] = [x for other in others for x in self.lines_by_claim.get(other, ())]
+         return out
+ 
++    def minor_surgery_day(self, l: dict) -> list[str]:
++        """The procedures with a 0- or 10-day global period on the line's claim (codes.GLOBAL_DAYS), where it has such procedures
++        and none with a 90-day period, as em_bundle reads a visit's day: modifier 57, the decision for a major surgery, does not
++        apply to such a day and 25 does. [] for a day with a major surgery, or with no procedure that has a global period."""
++        codes = sorted({o.get("procedure_code") for o in self.lines_by_claim.get(l["claim_key"], ())
++                        if o["line_key"] != l["line_key"] and o.get("procedure_code")})
++        days = [GLOBAL_DAYS.get(c) for c in codes]
++        if 90 in days:
++            return []
++        return [c for c in codes if GLOBAL_DAYS.get(c) in (0, 10)]
++
+     def paid_as_billed(self, l: dict, top: str | None, rarcs) -> dict | None:
+         """The payer's own record for a modifier denial (CO-16 with N822 and the like): its other lines of the same code
+         family with the same modifiers that it denied with the same reason and remark, then paid on a later answer as billed
+@@ -4755,6 +4766,10 @@ class Detector:
+         rems = sorted(set(rarcs or ()) & MODIFIER_RARCS)
+         if not mods or not rems:
+             return None
++        if "57" in mods and self.minor_surgery_day(l):
++            # 57 is the decision for a major surgery: on a day whose procedures all have a 0- or 10-day global period it
++            # is wrong and 25 is right, whatever the payer did with 57 on its major surgery days (review of 11 Dec 2026)
++            return None
+         if appeal_rule(l.get("payer_group"), l.get("payer_kind"), **rule_facts(l, carc=top)).get("no_appeal"):
+             return None
+         idx = self._paid_as_billed_index()
+@@ -7312,7 +7327,11 @@ class Detector:
+                                    f"{code}-{','.join(mods)} denied ({rarc}), which {l['payer_group']} paid as billed on {pab['n']} other lines",
+                                    l, exp, exp, top, rarc, {"basis": basis, "paid_as_billed": pab})
+                     elif any(r in MODIFIER_RARCS for r in rarcs):
+-                        self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit", f"{code} denied: missing/invalid modifier ({rarc})", l, exp, exp, top, rarc, {"basis": basis})
++                        # a 57 on a day of 0- and 10-day procedures: the day's procedures, so the step says 25 in place of 57
++                        # (story._corrected_change, appeals.named_change)
++                        minor = self.minor_surgery_day(l) if "57" in mods else []
++                        self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit", f"{code} denied: missing/invalid modifier ({rarc})", l, exp, exp, top, rarc,
++                                   {"basis": basis, **({"same_day_codes": minor} if minor else {})})
+                     elif any(r in CODING_RARCS for r in rarcs):
+                         self._emit("DENIED_CODING", "denial", "high", "correct_and_resubmit", f"{code} denied: coding error ({rarc})", l, exp, exp, top, rarc, {"basis": basis})
+                     else:
+diff --git a/tests/test_paid_as_billed_pattern.py b/tests/test_paid_as_billed_pattern.py
+index 27442a39a309649186abf72dc8f8be8b018394b9..565e5c3f35702a90a719085fc3e835bd9a829f9e 100644
+--- a/tests/test_paid_as_billed_pattern.py
++++ b/tests/test_paid_as_billed_pattern.py
+@@ -221,3 +221,44 @@ def test_past_its_window_to_dispute_inside_a_later_corrected_claim_limit_it_is_c
+     assert "its window to dispute has closed, and a corrected claim can change only the claim" in nxt["action"], nxt["action"]
+     assert "If the note shows the modifier on 99215 was wrong, correct it" in nxt["action"] and "if it was right, let it go" in nxt["action"]
+     w.store.close()
++
++
++def _minor_claim(pcn: str, n: int, dos: str, visit: str, ctl: str) -> str:
++    """A Mohs stage (a 0-day global period) and an intermediate repair (10 days) paid, and the visit line given: no
++    procedure of the day has a 90-day global period."""
++    lines = (sv("17313", "700.00", "520.00", 1, "CAS*CO*45*180.00~", dos, allowed="520.00")
++             + sv("12034", "500.00", "175.00", 1, "CAS*CO*45*150.00~CAS*CO*59*175.00~", dos, allowed="175.00", mods="51") + visit)
++    return clm(pcn, "1", "1460.00", "695.00", lines, who=who(n), payer_ctl=ctl, dos=dos)
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_57_beside_only_minor_procedures_never_borrows_the_payers_record_of_major_surgery_days(tmp_path, kind):
++    """The plan paid its earlier visits with 57 as billed on major surgery days (a flap, 90 days). A visit billed with 57 on
++    a day whose procedures all have a 0- or 10-day global period is no such visit: 57 (the decision for a major surgery)
++    does not apply there, 25 does. It is the corrected claim changing 57 to 25, naming the day's procedures, never a
++    request to reprocess 57 as billed, and no bulk appeal takes it."""
++    w = World(tmp_path, kind)
++    _rates(w)
++    _earlier(w)
++    w.remit([_minor_claim(VISIT, 900, DOS, _denied_visit(DOS), "UH900A")], "20260406", **PLAN)
++    w.run(today=TODAY)
++    f = _item(w)
++    ev = json.loads(f["evidence"])
++    assert f["actionable"] == "correct_and_resubmit" and "paid_as_billed" not in ev, (f["actionable"], ev.get("paid_as_billed"))
++    assert ev.get("same_day_codes") == ["12034", "17313"], ev
++    assert _kind(f) == "fix"
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    words = " ".join([nxt["action"]] + list(nxt["steps"]))
++    assert nxt["route"] == "corrected" and nxt["action"].startswith("Change modifier 57 to 25 on 99215 when the note shows a separate "
++                                                                   "evaluation: the same-day procedures (12034, 17313)"), nxt["action"]
++    assert "as billed" not in words, words
++    # past the plan's corrected-claim limit (May 31, 2026), inside its window to dispute: the dispute asks for 25 in
++    # place of 57, never for 57 as billed
++    w.run(run_id="r2", today="2026-07-15")
++    f = _item(w)
++    assert (f["state_rule"], f["late_kind"]) == ("open_late", "appeal"), f["state_basis"]
++    nxt = story.next_step(w.store.conn, f["finding_id"], today="2026-07-15")
++    assert "ask UHC Medicare Advantage to reprocess 99215 with modifier 25 in place of 57: the same-day procedures (12034, "\
++        "17313)" in nxt["action"], nxt["action"]
++    assert "as billed" not in " ".join([nxt["action"]] + list(nxt["steps"])), nxt["steps"]
++    w.store.close()
+-- 
+2.43.0
+

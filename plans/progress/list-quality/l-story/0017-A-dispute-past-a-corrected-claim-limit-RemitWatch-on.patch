@@ -1,0 +1,203 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:25:58 +0000
+Subject: [PATCH 17/20] A dispute past a corrected-claim limit RemitWatch only
+ estimates says the limit is not confirmed
+
+What the biller saw: a denial past its plan's corrected-claim limit read "Do not
+send a corrected claim: <payer>'s limit for one passed on <date>", flatly, even
+where that limit is RemitWatch's estimate: UnitedHealthcare's 90 days is its
+guide's example of an agreement's limit, not this practice's agreement, and the
+item's filing window already marked it "not confirmed". A practice whose
+agreement allows 180 days was told never to send a corrected claim.
+
+What the rule does now: where the item's own corrected-claim limit is marked not
+confirmed in its deadline basis (appeals.limit_unconfirmed), the step says the
+date is an estimate, not confirmed for this practice, and that if the
+participation agreement allows a corrected claim later, one goes instead; the
+export's and the drawer's "What to do" add the same (UNCONFIRMED_LIMIT_NEXT). A
+limit the payer's own manual sets is said flatly, as before. The route, the
+dispute and the dates are unchanged. Tested on the file store, the compact store,
+the export on both hosts and both readings of the limit; docs/OPERATIONS.md says
+it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                          |  2 +-
+ remitwatch/appeals.py                       | 15 ++++++++-
+ remitwatch/story.py                         |  8 +++--
+ tests/test_corrected_claim_limit_late.py    |  4 ++-
+ tests/test_dispute_after_corrected_limit.py | 35 +++++++++++++++++++--
+ tests/test_export_step_evidence.py          |  3 +-
+ tests/test_global_period_79.py              |  3 +-
+ 7 files changed, 60 insertions(+), 10 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index df4c5596d131731c222758b4d97b5b5f55cf295c..fd893a4b5d035bba3dab8aeeebc0c1b5b63b5a22 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1226,7 +1226,7 @@ A claim fixed and sent again runs on a different clock from an appeal. Where the
+ 
+ A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day (the export's "File by" is the same day, and its "What to do" the corrected claim), and its next step says not to appeal and what the corrected claim changes. "Fax it to the payer" holds it: no appeal is faxed for it. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. For a procedure the payer put inside another surgery's global period (CO-97 with N525, or with M144 after an earlier surgery on file), it is modifier 79, never 59 or XS, as the appeal argued; for a procedure bundled into a service of the same day, it is XS (or 59) where the note shows a separate lesion or site. The item's last day is the same as before.
+ 
+-The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79, or modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period. Its packet and the export say the same. The item's last day is the same as before. A payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before.
++The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. Where that corrected-claim limit is an estimate, not confirmed for the payer (for example a guide's example of an agreement's limit, marked "not confirmed" in the filing window), the step and the export say so: if the participation agreement allows a corrected claim later, send one instead. Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79, or modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period. Its packet and the export say the same. The item's last day is the same as before. A payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before.
+ 
+ A modifier denial the payer itself pays as billed. Some plans deny a line for a missing or wrong modifier (CO-16 with N822, for example a visit billed with modifier 57 on a surgery day) and later pay most such lines as billed: on the original claim, the modifier unchanged, with no corrected claim. Detection reads each payer's own record for the denial: its other lines of the same code (every level of an office visit counts) with the same modifiers, denied with the same reason and remark, then paid as billed by a later answer, against those it paid only once corrected (a replacement claim, or other modifiers). Where it paid at least three as billed, and more than it paid once corrected, the new denial is not a billing error to correct. Its step asks the payer to reprocess the line as billed, with the visit note, names how many it paid that way and the newest one, says one request can list every denial like it still open, and says not to send a corrected claim changing the modifier. Its kind of work is "Appeal with the visit note", its date is the payer's window to dispute, and its packet is a dispute that names the payer's record. If that window closes while a later corrected-claim limit is still open, a corrected claim goes only where the note shows the modifier was wrong; otherwise the item is let go. A payer that paid the earlier ones only once corrected, fewer than three, another payer's record, Medicare Part B (its clerical fixes have their own routes) and a payer that takes no appeal of a claim denial keep the corrected claim, as before. A visit billed with 57 on a day whose procedures all have a 0- or 10-day global period never takes the payer's record of its major surgery days: 57 (the decision for a major surgery) does not apply to that day, so its step is the corrected claim changing 57 to 25, naming the day's procedures.
+ 
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index dfc327d8e282a99db996cdb50a6dc79063d31160..42c2c3a9f857b0675deacbc29c690184277e4466 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -133,6 +133,10 @@ LATE_DISPUTE_NEXT = ("Do not send a corrected claim: the payer's limit for one h
+                      "window to dispute closes: ask it to reprocess the claim as billed where the note supports it.")
+ LATE_FIX_NEXT = ("Do not appeal: the payer's window to appeal has passed. Send a corrected claim before its corrected-claim limit, only "
+                  "with what the claim can change (the item says what); if a corrected claim changes nothing, let it go.")
++# a late dispute whose corrected-claim limit RemitWatch only estimates (limit_unconfirmed): what to check before giving up on a
++# corrected claim
++UNCONFIRMED_LIMIT_NEXT = ("The corrected-claim limit used here is not confirmed for this practice: check the participation agreement "
++                          "first, and if it allows a corrected claim later, send one instead.")
+ # a late dispute whose line went out wrong in a way the item's own facts name (named_change): the dispute asks for that change
+ LATE_79_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the operative note before "
+                 "its window to dispute closes: ask it to reprocess the line with modifier 79 added, as on the paid line of the same claim "
+@@ -169,7 +173,8 @@ def next_step(f: dict) -> str | None:
+         return LATE_FIX_NEXT
+     if late_dispute(f):
+         chg = named_change(f)
+-        return (LATE_79_NEXT if chg["add"] == "79" else LATE_25_NEXT) if chg else LATE_DISPUTE_NEXT
++        text = (LATE_79_NEXT if chg["add"] == "79" else LATE_25_NEXT) if chg else LATE_DISPUTE_NEXT
++        return f"{text} {UNCONFIRMED_LIMIT_NEXT}" if limit_unconfirmed(f) else text
+     if as_billed(f):
+         return AS_BILLED_NEXT
+     from .states import _ev
+@@ -390,6 +395,14 @@ def named_change(f: dict) -> dict | None:
+     return None
+ 
+ 
++def limit_unconfirmed(f: dict) -> bool:
++    """The corrected-claim limit an item is dated by is one RemitWatch estimates, not one the payer's own manual sets (its
++    deadline basis marks that limit "(not confirmed ...)", before what it says of a later window to dispute: detect._dated).
++    A late dispute past such a limit says so, with what to check, instead of saying flatly that the limit passed (review of
++    11 Dec 2026: a guide's example of an agreement's 90 days, not this practice's agreement)."""
++    return "not confirmed" in str(f.get("deadline_basis") or "").split(". After that, a dispute")[0]
++
++
+ def late_dispute(f: dict) -> bool:
+     """A corrected claim's denial open only under its payer's later window to dispute the answer (states' open_late with the
+     late window 'appeal', as the analysis stored it: past the payer's corrected-claim limit). Its packet is a dispute of the
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 66aeeadda14dd0b4aeb8d9c84d2de7685ac15097..e4eaefa930e8ddd6d456c58317d2b5fbedd5f77a 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -1596,8 +1596,12 @@ def _late_words(st: dict, f: dict | None = None) -> str:
+         return (f"Do not appeal: {_poss(f.get('payer_group') or 'the payer')} window to appeal closed on {day(own)}. A corrected claim can "
+                 f"still go until {day(late['date'])} ({_short(late['basis'], 160)}).")
+     if f is not None and late.get("process") == "appeal" and S.legal_route(f):
+-        return (f"Do not send a corrected claim: {_poss(f.get('payer_group') or 'the payer')} limit for one passed on {day(own)}. Its "
+-                f"window to dispute the answer is open until {day(late['date'])} ({_short(late['basis'], 160)}).")
++        from . import appeals
++        # a limit RemitWatch only estimates is said so, with what to check (appeals.limit_unconfirmed)
++        hedge = (" (an estimate, not confirmed for this practice: if the participation agreement allows a corrected claim later, send "
++                 "one instead)") if appeals.limit_unconfirmed(f) else ""
++        return (f"Do not send a corrected claim: {_poss(f.get('payer_group') or 'the payer')} limit for one passed on {day(own)}{hedge}. "
++                f"Its window to dispute the answer is open until {day(late['date'])} ({_short(late['basis'], 160)}).")
+     return f"Its own deadline passed on {day(own)}; {late['what']} is open until {day(late['date'])} ({_short(late['basis'], 120)})."
+ 
+ 
+diff --git a/tests/test_corrected_claim_limit_late.py b/tests/test_corrected_claim_limit_late.py
+index 4df93b379c2b97fdc73ff5003232f7004257f904..c30c0715664d939c47d306568d053cc4ecb61cc3 100644
+--- a/tests/test_corrected_claim_limit_late.py
++++ b/tests/test_corrected_claim_limit_late.py
+@@ -220,7 +220,9 @@ def test_the_worklist_export_dates_a_late_dispute_by_its_dispute_window(host, tm
+     w.run(today=LATE_DISPUTE)
+     c = _send_site(w, host, tmp_path, monkeypatch, LATE_DISPUTE)
+     table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if r["Claim ID"] == DISPUTED]
+-    assert [(r["File by"], r["What to do"]) for r in table] == [("2027-04-06", appeals.LATE_DISPUTE_NEXT)], table
++    # (the plan's corrected-claim limit is not confirmed for this practice, and the words say so)
++    assert [(r["File by"], r["What to do"]) for r in table] == [
++        ("2027-04-06", appeals.LATE_DISPUTE_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT)], table
+ 
+ 
+ @pytest.mark.parametrize("kind", KINDS)
+diff --git a/tests/test_dispute_after_corrected_limit.py b/tests/test_dispute_after_corrected_limit.py
+index 40341e1017e966235b832bf23395285818c3450a..e339077ddf8030d6fe148eb3dbff98dbed56b063 100644
+--- a/tests/test_dispute_after_corrected_limit.py
++++ b/tests/test_dispute_after_corrected_limit.py
+@@ -77,8 +77,11 @@ def test_past_the_corrected_claim_limit_a_modifier_denial_is_disputed_never_corr
+     nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+     words = " ".join([nxt["action"]] + list(nxt["steps"]))
+     assert nxt["route"] == "appeal", nxt["route"]
+-    assert nxt["action"].startswith("Do not send a corrected claim: UHC Medicare Advantage's limit for one passed on May 31, 2026. Its "
+-                                    "window to dispute the answer is open until Apr 6, 2027"), nxt["action"]
++    # the plan's corrected-claim limit is the guide's example of an agreement's limit, not confirmed for this practice: the step
++    # says so, and what to do if the agreement allows a corrected claim later
++    assert nxt["action"].startswith("Do not send a corrected claim: UHC Medicare Advantage's limit for one passed on May 31, 2026 (an "
++                                    "estimate, not confirmed for this practice: if the participation agreement allows a corrected claim "
++                                    "later, send one instead). Its window to dispute the answer is open until Apr 6, 2027"), nxt["action"]
+     assert "Dispute it with UHC Medicare Advantage" in nxt["action"] and "99215-57" in nxt["action"], nxt["action"]
+     assert "frequency 7" not in words and "send it now" not in words and "safe date passed" not in words, words
+     assert "build_packet" in nxt["buttons"], nxt["buttons"]
+@@ -356,7 +359,33 @@ def test_past_the_limit_a_57_on_a_minor_surgery_day_is_disputed_with_25_never_as
+     assert "as billed" not in words, words
+     from remitwatch import appeals
+     g = dict(f, evidence=json.loads(f["evidence"]))
+-    assert appeals.next_step(g) == appeals.LATE_25_NEXT, appeals.next_step(g)
++    # the plan's corrected-claim limit is not confirmed for this practice: the export's words say so too
++    assert appeals.next_step(g) == appeals.LATE_25_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, appeals.next_step(g)
+     p = appeals.build_packet({"finding": g, "remit": {}, "claim": {}, "lines": []})
+     assert "billed correctly" not in p["letter"] and "reprocess CPT 99215 with modifier 25 in place of 57" in p["letter"], p["letter"]
+     w.store.close()
++
++
++@pytest.mark.parametrize("confirmed", [True, False])
++def test_the_late_dispute_says_whether_the_corrected_claim_limit_is_confirmed(confirmed):
++    """A corrected-claim limit the payer's own manual sets is said flatly; one RemitWatch only estimates (a guide's example of
++    an agreement's limit) is said as not confirmed, with what to do if the agreement allows a corrected claim later. The
++    export's words say the same."""
++    from remitwatch import appeals
++    route = {"process": "appeal", "date": "2027-04-06", "own_limit": None, "basis": "Testcare: a dispute within 12 months of the EOB"}
++    limit = "Testcare: a corrected claim within 90 days of the date of service" + ("" if confirmed else
++                                                                                  " (not confirmed against the payer's current manual)")
++    f = {"signal": "DENIED_MISSING_MODIFIER", "actionable": "correct_and_resubmit", "payer_group": "Testcare Health", "payer_kind": "commercial",
++         "carc": "16", "state_rule": "open_late", "late_kind": "appeal", "legal_deadline": "2027-04-06", "evidence": {"legal_route": route},
++         "deadline_basis": limit + ". After that, a dispute of the payer's answer stays open until 2027-04-06: Testcare: a dispute within "
++                                   "12 months of the EOB (not confirmed against the payer's current manual)"}
++    st = {"late_window": {"process": "appeal", "date": "2027-04-06", "basis": route["basis"], "what": "the payer's dispute window"},
++          "deadline": "2026-05-31", "legal_deadline": None}
++    words = story._late_words(st, f)
++    if confirmed:
++        assert words.startswith("Do not send a corrected claim: Testcare Health's limit for one passed on May 31, 2026. Its window"), words
++        assert "not confirmed" not in words and appeals.next_step(f) == appeals.LATE_DISPUTE_NEXT, words
++    else:
++        assert words.startswith("Do not send a corrected claim: Testcare Health's limit for one passed on May 31, 2026 (an estimate, not "
++                                "confirmed for this practice: if the participation agreement allows a corrected claim later"), words
++        assert appeals.next_step(f) == appeals.LATE_DISPUTE_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, appeals.next_step(f)
+diff --git a/tests/test_export_step_evidence.py b/tests/test_export_step_evidence.py
+index dc32f03ad0a04522877d967a1ef9b6fc076479ff..1217dc42bf0ee30c8fe93414d1e5fc60e27121a2 100644
+--- a/tests/test_export_step_evidence.py
++++ b/tests/test_export_step_evidence.py
+@@ -60,4 +60,5 @@ def test_past_the_corrected_claim_limit_the_export_disputes_for_the_79(host, tmp
+     _graft_days(w, PLAN)
+     w.run(today=LATE)
+     c = _send_site(w, host, tmp_path, monkeypatch, LATE)
+-    assert _export(c, DAY) == [("15002", LABELS["note"], appeals.LATE_79_NEXT)]
++    # (the plan's corrected-claim limit is not confirmed for this practice, and the words say so)
++    assert _export(c, DAY) == [("15002", LABELS["note"], appeals.LATE_79_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT)]
+diff --git a/tests/test_global_period_79.py b/tests/test_global_period_79.py
+index a99ddfa80e267864b1d2f02ceb7f1ef0fedbabec..ffb2f3a6add67a4ae66efee9c082bffba3b0b241 100644
+--- a/tests/test_global_period_79.py
++++ b/tests/test_global_period_79.py
+@@ -248,7 +248,8 @@ def test_past_the_corrected_claim_limit_the_packet_and_the_drawers_step_ask_for_
+     assert p["corrected_claim_instructions"] is None, p["corrected_claim_instructions"]
+     assert "billed correctly" not in p["letter"] and "reprocessed as billed" not in p["letter"], p["letter"]
+     assert "CPT 15220-79 on the same claim" in p["letter"] and "reprocess CPT 15002 with modifier 79" in p["letter"], p["letter"]
+-    assert appeals.next_step(f) == appeals.LATE_79_NEXT, appeals.next_step(f)
++    # (the plan's corrected-claim limit is not confirmed for this practice, and the words say so)
++    assert appeals.next_step(f) == appeals.LATE_79_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, appeals.next_step(f)
+     w.store.close()
+ 
+ 
+-- 
+2.43.0
+

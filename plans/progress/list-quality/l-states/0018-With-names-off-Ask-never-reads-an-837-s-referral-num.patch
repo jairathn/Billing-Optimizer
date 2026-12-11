@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:36:32 +0000
+Subject: [PATCH 18/20] With names off, Ask never reads an 837's referral
+ number
+
+The review of 11 Dec 2026 (N1) found that the referral number the 837 reader keeps since its version 7
+(claims_837.referral, REF*9F) was open to Ask's query tool on the server with REMITWATCH_SHOW_PHI off. A question
+answered by a query of the 837s sent a patient's referral number to the model, while the authorization number in the
+column beside it was refused under the same policy. The privacy sweep planted an authorization number but no referral
+number, so it stayed green. The dashboard's copy was not affected: it never carries the column.
+
+Now ask_query.PHI_COLUMNS lists the referral number with the 837's authorization number, so a query reads it only where
+the site shows names, as the pages do. The sweep plants a referral number in its 837 and checks that no tool's answer
+holds it on the server and on the dashboard's copy, and the names-switch test reads the column with names off (refused)
+and on (read).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/ask_query.py         | 11 ++++++-----
+ tests/test_ask_privacy_sweep.py |  6 ++++--
+ tests/test_ask_query.py         |  4 +++-
+ 3 files changed, 13 insertions(+), 8 deletions(-)
+
+diff --git a/remitwatch/ask_query.py b/remitwatch/ask_query.py
+index 327018e530bf68df4399baf00d0f369ae10d8eb3..686fd3c53df833c09317dd838334f18e19c58762 100644
+--- a/remitwatch/ask_query.py
++++ b/remitwatch/ask_query.py
+@@ -114,16 +114,17 @@ LEDGER_TABLES = {
+     "names": "The ledger's names by id: payers, plans, kinds, statuses and actions.",
+ }
+ # patients' names and ids: readable only where the site shows names (REMITWATCH_SHOW_PHI), as the pages show them: names,
+-# member and record numbers, authorization numbers, a takeback's reference (a Medicare one can carry the patient's
+-# Medicare number); free text people typed too, which can hold a name
++# member and record numbers, authorization and referral numbers, a takeback's reference (a Medicare one can carry the
++# patient's Medicare number); free text people typed too, which can hold a name
+ PHI_COLUMNS = {
+     "claims": {"patient_last", "patient_first", "patient_middle", "patient_id", "insured_last", "insured_first",
+                "insured_id", "corrected_patient_last", "corrected_patient_first", "member_id_ref", "medical_record_number",
+                "authorization_number", "prior_authorization", "group_number"},
+     "ema_rows": {"patient_id", "policy_number", "auth_number", "group_number", "batch_name"},
+-    # the patient's name the 837s and EMA's A/R report keep since 7 Dec 2026, the member ID a claim was billed under,
+-    # and the A/R's initials
+-    "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id", "prior_auth"},
++    # the patient's name the 837s and EMA's A/R report keep since 7 Dec 2026, the member ID a claim was billed under, the
++    # claim's authorization number (REF*G1) and its referral number (REF*9F, kept since the 837 reader's version 7), and
++    # the A/R's initials
++    "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id", "prior_auth", "referral"},
+     "ema_ar": {"patient_name", "initials"},
+     "plb": {"reference"},
+     # an item's evidence: a takeback's (TAKEBACK) and a vendor fee's (FEE_SKIM) copy the provider-level adjustment's
+diff --git a/tests/test_ask_privacy_sweep.py b/tests/test_ask_privacy_sweep.py
+index 3218fa252982b0940d188c86c78900e2799faaa3..9f2560b6cd85114aa545f788633f9f1868ff96b1 100644
+--- a/tests/test_ask_privacy_sweep.py
++++ b/tests/test_ask_privacy_sweep.py
+@@ -18,7 +18,7 @@ from tests.test_runlog import (FIRST, LAST, MEMBER, MRN, REPORT_NOTE, REPORTER,
+                                _plant_report, _report_files, denial_files)
+ 
+ TAX_ID = "998877665"
+-PLANTED = [LAST, FIRST, "Vexmoorstad", "Thaddeusine", MEMBER, MRN, "1960", "02/29", "PAQX7781", "AUQX5531", "GRPQX44",
++PLANTED = [LAST, FIRST, "Vexmoorstad", "Thaddeusine", MEMBER, MRN, "1960", "02/29", "PAQX7781", "RFQX6623", "AUQX5531", "GRPQX44",
+            "QXACCT7731", "QXACCT7742", "QXRCV5521", "QXRCVR77", "r001.RMT", "AR 2026", "Production(Sheet1)", TAX_ID]
+ # the tax id is planted in the payee loop, REF*TJ and PLB01 (plb.provider_id, which no query reads since the review)
+ 
+@@ -45,8 +45,10 @@ def _world(tmp_path, monkeypatch) -> str:
+     x12_837.ensure_schema(c)
+     actions.ensure_hide_rules(c)
+     pcn = c.execute("SELECT patient_control_number FROM findings WHERE patient_control_number IS NOT NULL LIMIT 1").fetchone()[0]
++    # an 837's authorization number (REF*G1) and its referral number (REF*9F, kept since the reader's version 7)
+     c.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, patient_last, patient_first, subscriber_id, prior_auth, "
+-              "source_name, service_date, payer_name) VALUES ('k837', ?, ?, ?, ?, 'PAQX7781', ?, '2026-04-01', 'ANTHEM')",
++              "referral, source_name, service_date, payer_name) "
++              "VALUES ('k837', ?, ?, ?, ?, 'PAQX7781', 'RFQX6623', ?, '2026-04-01', 'ANTHEM')",
+               (pcn, LAST, FIRST, MEMBER, f"837 {LAST}.txt"))
+     cols = {r[1] for r in c.execute("PRAGMA table_info(ema_rows)")}
+     if cols:
+diff --git a/tests/test_ask_query.py b/tests/test_ask_query.py
+index 5ffb93b0fa743ed5f712e8a17f728c4a77d74e3f..e426a6a8adca1887e791c198ddbe3a50c8498f77 100644
+--- a/tests/test_ask_query.py
++++ b/tests/test_ask_query.py
+@@ -227,9 +227,11 @@ def test_member_record_and_free_reference_numbers_follow_the_names_switch_and_ba
+     free-form references of a remittance reached the model under other column names. Now a member, record or
+     authorization number, and a takeback's reference, read only where the site shows names; a remittance's free-form
+     references, and the bank accounts, the tax id and the receiver numbers on a payment (the interchange's receiver can be
+-    the practice's tax id) never, whatever the site shows."""
++    the practice's tax id) never, whatever the site shows. The review of 11 Dec 2026 (N1): the referral number the 837
++    reader keeps since its version 7 (claims_837.referral) follows the names switch as the authorization number beside it."""
+     gated = ("SELECT policy_number FROM ema_rows", "SELECT auth_number FROM ema_rows", "SELECT medical_record_number FROM claims",
+              "SELECT authorization_number FROM claims", "SELECT reference FROM plb", "SELECT prior_auth FROM claims_837",
++             "SELECT referral FROM claims_837",
+              "SELECT note FROM spot_checks", "SELECT note FROM hide_rules", "SELECT batch_name FROM ema_rows",
+              "SELECT group_number FROM claims", "SELECT group_number FROM ema_rows")
+     never = ("SELECT other_refs FROM claims", "SELECT other_refs FROM lines", "SELECT payee_account FROM transactions",
+-- 
+2.43.0
+

@@ -1,0 +1,223 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:47:11 +0000
+Subject: [PATCH 19/20] A post-op visit is closed by the resend's answer only,
+ whatever number EMA keyed the first check under
+
+The review of 11 Dec 2026 (N2) found the fix of the post-op rule (stakes._answers_to_send) held only where EMA's check
+number matched the 835's trace exactly. The rule set aside EMA's posting of a check an 835 carries by in_835, which the
+ledger sets only for an exact match. The check match (ema_checks) also pairs a check with its 835 loosely (dashes, letters'
+case, leading zeros, a long trace's last 10 characters in the same payer group) and reads a number a spreadsheet turned
+into scientific notation as most likely an 835's. For those, EMA's late posting of the first denial, made after the claim
+went again with modifier 24, was still read as the payer's answer to the resend: the visit closed as done, included in
+the global period, and the drawer said to keep the write-off while nothing had answered the claim sent again.
+
+Now the states' facts carry what the check match made of each posting's check (its match and cause), and
+states.posting_of_835 reads a posting as an 835's as ema_checks does (exact, loose, misnumbered or damaged). The post-op
+rule sets every such posting aside: the 835 itself is read by the claim's received date. The resend's own 835, posted in
+EMA under a number keyed with dashes, still closes the visit, now on the 835's date with the 835 as proof; a check no
+835 carries (an answer that reached EMA only) still answers the resend. Tests on the file store and the compact image;
+OPERATIONS.md says the number EMA keyed does not matter.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                 |  6 ++-
+ remitwatch/stakes.py               |  8 ++--
+ remitwatch/states.py               | 24 ++++++++++--
+ tests/test_postop_resend_denied.py | 61 ++++++++++++++++++++++++++----
+ 4 files changed, 83 insertions(+), 16 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 0991228fb09e6eb14f4b2fa60e9e3f123be7e8d8..db9196b47542c16223cefe2aaba554bad35e61f4 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -428,8 +428,10 @@ A sweep of every listed item found items already worked or settled that the rule
+   procedure the same day keep the answer to work. Only an answer to the claim sent again counts: a remittance of a claim
+   the payer received on or after the day it went, or EMA's posting of a check no remittance on file carries. EMA's posting
+   of the first denial, made after the claim went again, repeats that first remittance and answers nothing (the review of
+-  11 Dec 2026). The serverless site's drawer shows the state the analysis stored: its copy keeps no member id to find the
+-  patient's surgery.
++  11 Dec 2026). That holds whatever number EMA keyed the check under. The check match pairs the remittance with a number
++  keyed with dashes, in another case, with leading zeros, or as only the last 10 characters of a long trace, and a number
++  a spreadsheet turned into scientific notation is most likely a remittance's too. The serverless site's drawer shows the
++  state the analysis stored: its copy keeps no member id to find the patient's surgery.
+ 
+ ### Skin substitutes (the label, and the owner's policy)
+ 
+diff --git a/remitwatch/stakes.py b/remitwatch/stakes.py
+index 2682b96bf7a7326fe3dee2958cd6097f401df7af..b25e1c87ecc9a490495331005c84fbb42be5523c 100644
+--- a/remitwatch/stakes.py
++++ b/remitwatch/stakes.py
+@@ -1852,9 +1852,11 @@ def _answers_to_send(fx: dict, sent: str) -> list[dict]:
+     check. EMA's posting of a check an 835 on file carries repeats that 835, which is read by its own received date: a first
+     denial EMA posted after the claim was sent again, or the first answer of a claim the payer received before the resend, is
+     no answer to the resend (the review of 11 Dec 2026, H2: such a posting had closed the visit as included in the global
+-    period while nothing had answered the claim sent again)."""
++    period while nothing had answered the claim sent again). A check is an 835's as the check match reads it
++    (states.posting_of_835), not only by its exact number: EMA keys a number with dashes, or only a long trace's last 10
++    characters, and a spreadsheet can damage one (the review's N2)."""
+     from .settled import same_company
+-    from .states import PATIENT_SHARE, _grp_kind, row_group
++    from .states import PATIENT_SHARE, _grp_kind, posting_of_835, row_group
+     f = fx["item"]
+     grp = f.get("payer_group")
+ 
+@@ -1871,7 +1873,7 @@ def _answers_to_send(fx: dict, sent: str) -> list[dict]:
+     ema_only: set = set()       # (link, svc, cpt, day): the payer's check no 835 on file carries, posted on that line that day
+     for p in fx["ema"]["pays"]:
+         posted = str(p.get("posted") or "")[:10]
+-        if posted <= sent or not (p.get("cents") or p.get("check")) or p.get("in_835"):
++        if posted <= sent or not (p.get("cents") or p.get("check")) or posting_of_835(p):
+             continue
+         if not ours(p.get("group") or (_grp_kind(p["payer"])[0] if p.get("payer") else None)):
+             continue            # another payer's posting (the patient's second payer) answers nothing of this payer's
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 9fa3d9168dd7ed768ff2c9efe7f61ee6ea54124b..f5c0011c4c5025a52280f661a773acbe476a99ad 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -382,6 +382,15 @@ def tail(check: Any) -> str:
+     return re.sub(r"[^A-Za-z0-9]", "", str(check or ""))[-4:]
+ 
+ 
++def posting_of_835(p: dict) -> bool:
++    """Whether EMA's posting (one of the facts' 'pays') is of a check an 835 carries, as the check match reads it
++    (ema_checks' via835): an exact match of its number (in_835), a loose one (dashes, letters' case, leading zeros, a long
++    trace's last 10 characters in the same payer group), or no 835 of its number but one the check match paired it with
++    ('misnumbered') or a number a spreadsheet damaged ('damaged', most likely an 835's). Such a posting repeats that 835's
++    answer; it is no answer of its own."""
++    return bool(p.get("in_835")) or p.get("match") in ("exact", "loose") or p.get("cause") in ("misnumbered", "damaged")
++
++
+ def _table(conn: sqlite3.Connection, name: str) -> bool:
+     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+ 
+@@ -1155,14 +1164,21 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
+             # store too), so a takeback EMA posted late is told from one of money paid after it (the TAKEBACK rule)
+             tdate, tjoin = (("t.payment_date", "LEFT JOIN transactions t ON t.transaction_key = y.trace_key")
+                             if "trace_key" in pcols and _table(conn, "transactions") else ("NULL", ""))
+-            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td in conn.execute(
++            # 'match' and 'cause': what the check match (ema_checks) made of the posting's check, beyond in_835 (an exact
++            # match only): an 835's loosely, or with no 835 of its number the likely cause (posting_of_835 reads them)
++            kcols = _cols(conn, "ema_checks")
++            kmatch, kjoin = (("ck.match, ck.cause, ck.damaged", "LEFT JOIN ema_checks ck ON ck.check_no = y.check_no AND ck.payer = y.payer")
++                             if {"check_no", "payer", "match", "cause", "damaged"} <= kcols else ("NULL, NULL, NULL", ""))
++            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td, km, kc, kd in conn.execute(
+                     f"""SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, {in835},
+-                               {'y.role' if 'role' in pcols else 'NULL'}, {tkey}, {tdate}
++                               {'y.role' if 'role' in pcols else 'NULL'}, {tkey}, {tdate}, {kmatch}
+                         FROM temp.st_ek k JOIN ema_line_payments y ON y.link = k.link AND y.svc = k.svc AND y.cpt = k.cpt
+-                        {tjoin}"""):
++                        {tjoin} {kjoin}"""):
+                 pays.setdefault((lk, svc, cpt), []).append({"check": chk or "", "check_tail": tail(chk), "posted": posted, "payer": payer or "",
+                                                            "group": grp, "cents": cents or 0, "in_835": bool(i8), "role": role,
+-                                                           "trace_key": tk, "trace_date": td})
++                                                           "trace_key": tk, "trace_date": td, "match": km,
++                                                           # a number a spreadsheet damaged is read as ema_checks reads it
++                                                           "cause": "damaged" if kd and kc != "misnumbered" else kc})
+         if _table(conn, "ema_line_reasons"):
+             for lk, svc, cpt, grp, code, cls, payer, contr, nonc, first, last in conn.execute(
+                     """SELECT z.link, z.svc, z.cpt, z.grp, z.code, z.reason_class, z.payer, z.contractual, z.noncontractual,
+diff --git a/tests/test_postop_resend_denied.py b/tests/test_postop_resend_denied.py
+index 0ff296266684ab25abd2c1e25c79627ac25b230d..c006686a8783a77a7f043a2f2fec1695062f5aec 100644
+--- a/tests/test_postop_resend_denied.py
++++ b/tests/test_postop_resend_denied.py
+@@ -52,20 +52,24 @@ def _send(s, *, day: str, freq: str = "1", lines=(("99213", None, 1),)) -> None:
+ 
+ 
+ def _world(s, ledger, tmp_path, *, resend=(("99213", "24", 1),), surgery_days_before: int = 8, same_day: bool = False,
+-           resend_day: int = 26, first_posted: D = D(2025, 3, 26), answered: bool = True, by_835: bool = False) -> None:
++           resend_day: int = 26, first_posted: D = D(2025, 3, 26), answered: bool = True, by_835: bool = False,
++           first_trace: str | None = None, first_check: str | None = None, answer_check: str | None = None) -> None:
+     """The visit's claim went on day 2; Blue Cross paid the patient's skin graft (a 90-day global) on another claim and denied
+     the visit (CO-97) on day 21, posted in EMA on `first_posted`; the claim went again on day `resend_day` (`resend`); with
+     `answered`, Blue Cross's answer to it reached EMA on day 42 (CO-97, the line closed), else nothing answered it and EMA
+     closed the line with the first answer's posting. by_835: that answer's 835 is on file too (dated day 40, the claim
+-    received on the resend's day), and EMA's posting is of its check."""
++    received on the resend's day), and EMA's posting is of its check. first_trace and first_check: the first answer's
++    trace on its 835 and the number EMA posted its check under (both the same invented number unless given); answer_check:
++    the number EMA posted the second answer's check under."""
+     svc = VISIT.isoformat()
+     surgery = (VISIT - dt.timedelta(days=surgery_days_before)).isoformat()
++    trace = first_trace or F.check_no(1)
+     _send(s, day=dd(2))
+     _send(s, day=dd(resend_day), freq="7", lines=resend)
+     other = [ln("15260", 1350, 815, [("CO", "45", 535)], svc=surgery, lcn="1")]
+     if same_day:
+         other.append(ln("11102", 160, 95, [("CO", "45", 65)], svc=svc, lcn="2"))
+-    tk = remit(s, trace=F.check_no(1), paid_on=dd(21), claims=[
++    tk = remit(s, trace=trace, paid_on=dd(21), claims=[
+         {"pcn": F.claim_id(2), "status": "1", "received": dd(-5), "pccn": "PCN-S", "lines": other},
+         {"pcn": F.claim_id(1), "status": "4", "received": dd(2), "pccn": "PCN-V",
+          "lines": [ln("99213", 125, 0, [("CO", "97", 125)], svc=svc, lcn="1")]}])
+@@ -77,13 +81,14 @@ def _world(s, ledger, tmp_path, *, resend=(("99213", "24", 1),), surgery_days_be
+         remit(s, trace=F.check_no(5), paid_on=dd(40), claims=[
+             {"pcn": F.claim_id(1), "status": "4", "received": dd(resend_day), "pccn": "PCN-W", "freq": "7",
+              "lines": [ln("99213", 125, 0, [("CO", "97", 125)], svc=svc, lcn="1", mods="24")]}])
++    first, second = first_check or trace, answer_check or F.check_no(5)
+     rows = [charge(F.link_no(1), cpt="99213", amount=125, svc=VISIT, status="Resolved/Other"),
+-            pay(F.link_no(1), F.check_no(1), 0, cpt="99213", svc=VISIT, posted=first_posted, reason="CO-97")]
++            pay(F.link_no(1), first, 0, cpt="99213", svc=VISIT, posted=first_posted, reason="CO-97")]
+     if answered:
+-        rows += [pay(F.link_no(1), F.check_no(5), 0, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), reason="CO-97"),
+-                 adj(F.link_no(1), "CO-97", 125, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), check=F.check_no(5), contractual=True)]
++        rows += [pay(F.link_no(1), second, 0, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), reason="CO-97"),
++                 adj(F.link_no(1), "CO-97", 125, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), check=second, contractual=True)]
+     else:
+-        rows.append(adj(F.link_no(1), "CO-97", 125, cpt="99213", svc=VISIT, posted=first_posted, check=F.check_no(1), contractual=True))
++        rows.append(adj(F.link_no(1), "CO-97", 125, cpt="99213", svc=VISIT, posted=first_posted, check=first, contractual=True))
+     load(s, ledger, tmp_path, rows + [later(posted=D(2026, 5, 18))])
+ 
+ 
+@@ -135,6 +140,48 @@ def test_the_first_answer_is_never_the_answer_to_the_claim_sent_again(store, led
+     assert x["rule"] != "included_in_global" and x["work_state"] != "done", (case, x["work_state"], x["rule"], x["state_basis"])
+ 
+ 
++def _dashed(n: str) -> str:
++    """An invented check number as a person may key it in EMA: in groups of three, with dashes."""
++    return "-".join(n[i:i + 3] for i in range(0, len(n), 3))
++
++
++# the first answer's trace on its 835 and the number EMA posted its check under: the check match pairs them loosely (a
++# number keyed with dashes; the last 10 characters of a long trace, in the same payer group), or a spreadsheet damaged the
++# number (scientific notation: most likely an 835's, as ema_checks reads it)
++LOOSE = {"dashes": (F.check_no(1), _dashed(F.check_no(1)), "loose"),
++         "last_ten_of_a_long_trace": ("6613579246801", "3579246801", "loose"),
++         "damaged_by_a_spreadsheet": (F.check_no(1), "8.80000001E+08", "none")}
++
++
++@pytest.mark.parametrize("case", sorted(LOOSE))
++def test_emas_late_posting_of_the_first_answer_under_a_number_matched_loosely_is_no_answer_to_the_resend(store, ledger, tmp_path,
++                                                                                                         case):
++    """The review of 11 Dec 2026 (N2): the first answer's check, posted in EMA after the claim went again, repeats that 835
++    whatever number EMA keyed it under. The ledger marks a posting as an 835's (in_835) only for an exact match of the
++    check; the check match (ema_checks) also pairs it with the 835 loosely (dashes, letters' case, leading zeros, the last
++    10 characters of a long trace) or reads a number a spreadsheet damaged as most likely an 835's. Such a posting was read
++    as the payer's answer to the resend and closed the visit as included in the global period while nothing had answered
++    the claim sent again; with the exact number the item stayed listed."""
++    trace, check, match = LOOSE[case]
++    _world(store, ledger, tmp_path, first_posted=D(2025, 4, 5), answered=False, first_trace=trace, first_check=check)
++    assert store.conn.execute("SELECT match FROM ema_checks WHERE check_no = ?", (check,)).fetchone()[0] == match
++    assert store.conn.execute("SELECT MAX(in_835) FROM ema_line_payments WHERE check_no = ?", (check,)).fetchone()[0] == 0
++    x = _state(store)
++    assert x["rule"] != "included_in_global" and x["work_state"] != "done", (case, x["work_state"], x["rule"], x["state_basis"])
++
++
++def test_the_resends_own_835_posted_in_ema_under_a_number_matched_loosely_still_closes_it(store, ledger, tmp_path):
++    """The answer to the resend on an 835 of its own, its check posted in EMA under the number keyed with dashes: EMA's
++    posting is that 835's (read by the claim's received date on the 835), so the visit is still included in the global
++    period, with the 835 as the answer's proof."""
++    _world(store, ledger, tmp_path, by_835=True, first_posted=D(2025, 4, 2), answer_check=_dashed(F.check_no(5)))
++    assert store.conn.execute("SELECT match FROM ema_checks WHERE check_no = ?", (_dashed(F.check_no(5)),)).fetchone()[0] == "loose"
++    x = _state(store)
++    assert (x["work_state"], x["rule"]) == ("done", "included_in_global"), (x["rule"], x["state_basis"])
++    assert "denied again on Apr 12, 2025 (CO-97)" in x["state_basis"], x["state_basis"]
++    assert next(r for r in x["evidence"] if r["date"] == dd(40))["source"] == "835", x["evidence"]
++
++
+ @pytest.mark.parametrize("host", ["server", "dashboard copy"])
+ def test_the_drawer_says_nothing_is_owed(tmp_path, host):
+     from remitwatch import ema_ledger as el
+-- 
+2.43.0
+

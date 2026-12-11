@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:59:27 +0000
+Subject: [PATCH 08/20] A QMB denial's size leaves out a deductible or copay
+ its paid line took once
+
+The billers saw a Medicare Advantage visit of a Qualified Medicare Beneficiary (N781 or N782 on the claim's paid lines),
+denied for a missing modifier, listed at well under the plan's share of its rate when the paid line beside it carried the
+year's deductible (PR-1) or the visit's copay (PR-3). states.qmb_share sized the denial at the rate times what the plan paid
+of its allowed amount on the paid lines, and the allowed amount there included the deductible and the copay. Each is taken
+once: the deductible was met on the paid line and the copay is the visit's, so the denied line, overturned, pays the plan's
+share of its whole rate (80% less 2% under 20% coinsurance). A paid line that met most of the deductible could shrink the
+item to a few dollars, in the list and in the drawer alike.
+
+Now the share is counted on the paid lines' allowed amount less their deductible and copay (QMB_ONCE_PR), with or without
+the allowed amount on the 835. Coinsurance and sequestration still come off, as they would on the overturned line. A line the
+deductible took whole paid nothing and is not read, and a plan that paid all it allowed less the deductible and the copay
+leaves the whole rate. The drawer's basis and OPERATIONS.md say so (the docs had called the deductible part of the share).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md            | 12 +++++++-----
+ remitwatch/states.py          | 23 ++++++++++++++++-------
+ remitwatch/story.py           |  3 ++-
+ tests/test_qmb_denial_size.py | 31 +++++++++++++++++++++++++++++++
+ 4 files changed, 56 insertions(+), 13 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 17b7dbf653d86f5b7fc0bed755486ab710329fc8..ff9230e8cfe99e521af0941513b61d67a3d4813d 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -155,11 +155,13 @@ person's decision, and the item stays listed.
+ 
+ A Medicare or Medicare Advantage denial whose claim's paid lines carry the remark N781 or N782 (the patient is a Medicaid
+ or Qualified Medicare Beneficiary: the patient's share is not billed) is worth only the payer's share (the judge's reads
+-of 11 Dec 2026). Overturned, the payer pays its allowed amount less the patient's coinsurance or deductible, and that
+-share cannot be billed to the patient. So the item is sized at the payer's rate for the service times the part of its
+-allowed amount the payer paid on those lines (its sequestration comes out too), in the list and in the item alike, and
+-its basis says why. Its expected amount stays the payer's rate. When another payer paid on those lines (a second payer
+-may cover the patient's share), or the payer paid all it allowed there, the item keeps its whole rate.
++of 11 Dec 2026). Overturned, the payer pays its allowed amount less the patient's coinsurance, and that share cannot
++be billed to the patient. So the item is sized at the payer's rate for the service times the part of its allowed amount
++the payer paid on those lines (its sequestration comes out too), in the list and in the item alike, and its basis says
++why. A deductible or a copay those lines carried is left out of that part: the deductible was met there and the copay is
++the visit's, each taken once, so neither comes off the denied line again. Its expected amount stays the payer's rate.
++When another payer paid on those lines (a second payer may cover the patient's share), or the payer paid all it allowed
++there less the deductible and the copay, the item keeps its whole rate.
+ 
+ ### Claims the payer never answered
+ 
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index d07daa04c076256b85615a261eeeb1384b18aa45..a7ef7cc8bf4a7da1b70676c6ff0e3867253cc96e 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -186,6 +186,10 @@ CORRECTED_SLACK_CENTS = 100
+ # kept as its expected amount (RATE_KEPT_SIZES)
+ QMB_SIZE = "qmb_payer_share"
+ QMB_RARCS = frozenset({"N781", "N782"})
++# the patient's shares a paid line carries that are taken once, not on every line: the deductible (met on that line) and
++# the copay (one for the visit). The share qmb_share keeps is counted without them; coinsurance (PR-2) and sequestration
++# (CO-253) come off every line, the overturned denial's too
++QMB_ONCE_PR = frozenset({"1", "3"})
+ # a follow-up date set in EMA that passed with no claim sent since the payer's answer, on a claim whose fix an 837 would
+ # show (nothing_sent_since): the denial's own work, never a call
+ NOTHING_SENT_RULE = "follow_up_nothing_sent"
+@@ -5120,11 +5124,14 @@ def qmb_share(fx: dict) -> dict | None:
+     """A $0 denial of a Medicare or Medicare Advantage service whose claim's paid lines carry N781 or N782 (the patient is
+     a Medicaid or Qualified Medicare Beneficiary: do not bill, review the patient's liability): {'cents', 'ratio', 'paid',
+     'allowed', 'codes'}, else None. Overturned, the denial brings only what the payer pays of its allowed amount: the
+-    patient's coinsurance or deductible cannot be billed to the patient (the judge's reads of 11 Dec 2026: a Humana Medicare
+-    Advantage visit listed at the plan's whole allowed amount, EMA having taken the patient's coinsurance off the paid
+-    lines). Its size is the payer's rate (the item's expected amount) times the share of the allowed amount the payer paid
+-    on those paid lines of the same claim (sequestration out too). None when no such line, when another payer paid on them
+-    (a second payer may cover the patient's share), or when the payer paid all it allowed."""
++    patient's coinsurance cannot be billed to the patient (the judge's reads of 11 Dec 2026: a Humana Medicare Advantage
++    visit listed at the plan's whole allowed amount, EMA having taken the patient's coinsurance off the paid lines). Its
++    size is the payer's rate (the item's expected amount) times the share of the allowed amount the payer paid on those
++    paid lines of the same claim (sequestration out too), counted on the allowed amount less the deductible (PR-1) and the
++    copay (PR-3) those lines carried: each is taken once (a deductible met on the paid line, a copay for the visit), so the
++    denied line, overturned, pays the payer's share of its whole rate (the review of 11 Dec 2026, H1: a paid line that met
++    the deductible had cut the size by the deductible's part). None when no such line, when another payer paid on them (a
++    second payer may cover the patient's share), or when the payer paid all it allowed less them."""
+     f = fx["item"]
+     if f.get("category") not in ("denial", "bundling") or f.get("payer_kind") not in ("medicare", "medicare_advantage") \
+             or int(f.get("paid_cents") or 0) > 0:
+@@ -5145,10 +5152,12 @@ def qmb_share(fx: dict) -> dict | None:
+         return None             # another payer paid on those services: the patient's share may be covered as second payer
+ 
+     def allowed_of(x: dict) -> int:
++        # a deductible or a copay on the paid line is taken once (QMB_ONCE_PR): never part of the share the payer keeps
++        once = sum(int(a or 0) for g, c, a in x.get("adj") or [] if g == "PR" and str(c) in QMB_ONCE_PR)
+         if x.get("allowed"):
+-            return int(x["allowed"])
++            return int(x["allowed"]) - once
+         # the allowed amount from the answer itself: the payment, the patient's share and the sequestration
+-        return int(x.get("paid") or 0) + sum(int(a or 0) for g, c, a in x.get("adj") or [] if g == "PR" or (g == "CO" and c == "253"))
++        return int(x.get("paid") or 0) + sum(int(a or 0) for g, c, a in x.get("adj") or [] if g == "PR" or (g == "CO" and c == "253")) - once
+     paid = sum(int(x.get("paid") or 0) for x in qmb)
+     allowed = sum(allowed_of(x) for x in qmb)
+     if allowed <= 0 or paid >= allowed:
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index d400e2d2726788a553a483397c1d51f7ce348457..fd9d5ec0742730cbcc6603f10fc98bc4bd98c1d3 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2445,7 +2445,8 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
+               "patient_open": "what the payer put on the patient when it reprocessed the claim, at most what EMA shows still open",
+               S.QMB_SIZE: "the payer's share of its usual rate: the patient is a Qualified Medicare Beneficiary (N781 or N782 on the "
+                           "claim's paid lines), so the share the payer would put on the patient cannot be billed; the rate times "
+-                          "what the payer paid of its allowed amount on those lines",
++                          "what the payer paid of its allowed amount on those lines, less a deductible or a copay they carried (each "
++                          "taken once)",
+               S.MEDICAID_REFERRAL_SIZE: "what the plan pays for the service once the referral is on the claim (its usual rate): a "
+                                         "Medicaid member is never billed for the charge it put on them"}
+ 
+diff --git a/tests/test_qmb_denial_size.py b/tests/test_qmb_denial_size.py
+index 2f764a5b85bd1c90fc819170dd111fc08a0865ad..b8ddab075a78b473366acfbbaa63af2a9814253b 100644
+--- a/tests/test_qmb_denial_size.py
++++ b/tests/test_qmb_denial_size.py
+@@ -28,6 +28,13 @@ from tests.test_payer_windows import _run  # noqa: E402
+ # the repair the plan paid: allowed $600.00, coinsurance $120.00 on the patient, sequestration $9.60, $470.40 paid
+ REPAIR_QMB = svc("14040", "900.00", "470.40", "600.00", "CAS*CO*45*300.00~CAS*PR*2*120.00~CAS*CO*253*9.60~", dos=DOS) + "LQ*HE*N781~LQ*HE*N782~"
+ REPAIR = svc("14040", "900.00", "470.40", "600.00", "CAS*CO*45*300.00~CAS*PR*2*120.00~CAS*CO*253*9.60~", dos=DOS)
++# the same repair with the year's deductible ($150.00) met on it first: coinsurance $90.00 and sequestration $7.20 of the
++# $450.00 left, $352.80 paid. The deductible is taken once: the visit, overturned, pays the plan's share of its whole rate
++REPAIR_QMB_DEDUCTIBLE = svc("14040", "900.00", "352.80", "600.00",
++                            "CAS*CO*45*300.00~CAS*PR*1*150.00~CAS*PR*2*90.00~CAS*CO*253*7.20~", dos=DOS) + "LQ*HE*N781~"
++# the same repair under a plan with a $40.00 copay and no coinsurance: sequestration $11.20 of the $560.00 left, $548.80
++# paid. The copay is the visit's, taken once
++REPAIR_QMB_COPAY = svc("14040", "900.00", "548.80", "600.00", "CAS*CO*45*300.00~CAS*PR*3*40.00~CAS*CO*253*11.20~", dos=DOS) + "LQ*HE*N782~"
+ 
+ 
+ def _item(tmp_path, compact: bool, repair: str) -> tuple:
+@@ -49,6 +56,21 @@ def test_a_qmb_patients_denial_is_worth_the_payers_share_in_the_list_and_the_dra
+         store.close()
+ 
+ 
++@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
++@pytest.mark.parametrize("repair, cents", [(REPAIR_QMB_DEDUCTIBLE, 10306), (REPAIR_QMB_COPAY, 12882)], ids=["deductible", "copay"])
++def test_a_deductible_or_a_copay_the_paid_line_carried_never_shrinks_the_payers_share(tmp_path, compact, repair, cents):
++    """The review of 11 Dec 2026 (H1): a deductible (PR-1) or a copay (PR-3) on the claim's paid line is taken once, so it
++    is no part of the share the plan keeps of the visit's rate. The share is what the plan paid of its allowed amount less
++    them: $131.45 x 0.784 with 20% coinsurance and 2% sequestration, $131.45 x 0.98 with a copay alone."""
++    from remitwatch import story
++    store, f = _item(tmp_path, compact, repair)
++    try:
++        assert (f["expected_cents"], f["shortfall_cents"]) == (13145, cents), (f["expected_cents"], f["shortfall_cents"])
++        assert story.next_step(store.conn, f["finding_id"], today=INSIDE)["expected_cents"] == cents
++    finally:
++        store.close()
++
++
+ @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+ def test_without_the_remark_the_denial_keeps_the_whole_rate(tmp_path, compact):
+     from remitwatch import story
+@@ -85,3 +107,12 @@ def test_the_share_is_read_from_the_claims_paid_lines_that_carry_the_remark():
+     assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [both, dict(medicaid, paid=0)]}))["cents"] == 7840
+     # with no allowed amount on the 835, it is the payment, the patient's share and the sequestration
+     assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [dict(paid, allowed=None)]}))["cents"] == 7840
++    # a deductible (PR-1) or a copay (PR-3) on the paid line is taken once: the share is of the allowed amount less them,
++    # with or without the allowed amount on the 835
++    met = dict(paid, paid=5880, allowed=10000, adj=[("CO", "45", 5000), ("PR", "1", 2500), ("PR", "2", 1500), ("CO", "253", 120)])
++    assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [met]}))["cents"] == 7840
++    assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [dict(met, allowed=None)]}))["cents"] == 7840
++    copay = dict(paid, paid=9604, allowed=10000, adj=[("CO", "45", 5000), ("PR", "3", 200), ("CO", "253", 196)])
++    assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [copay]}))["cents"] == 9800
++    # a line the deductible took whole paid nothing: no share is read from it
++    assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [dict(met, paid=0, adj=[("CO", "45", 5000), ("PR", "1", 10000)])]})) is None
+-- 
+2.43.0
+

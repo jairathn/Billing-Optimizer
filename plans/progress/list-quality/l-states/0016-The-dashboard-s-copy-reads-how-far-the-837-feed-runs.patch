@@ -1,0 +1,194 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 13:33:03 +0000
+Subject: [PATCH 16/20] The dashboard's copy reads how far the 837 feed runs as
+ the analysis did
+
+The review of 11 Dec 2026 (L3) found the drawer giving different first steps on the two hosts for an undated A/R note of a
+resubmission that the 837s place at the claim the payer already answered (states.note_of_answered_send). The server's
+drawer first asked to check the claim's history in EMA, since a claim sent through the payer's portal leaves no 837; the
+serverless site's drawer went straight to the referral. The dashboard's copy keeps only the items' own bills of the 837s,
+so it read the feed's span from those and could not set the note aside, and the facts of the reading (note_answered) are
+not stored with the item.
+
+Now each detection run keeps the span the whole feed runs (states.save_span_837, meta states:span_837, beside the payers'
+answer times it already keeps for the copy), and states.span_837 reads it on the dashboard's copy (meta cache:built), so
+the copy sets the note aside as the server did and its drawer asks to check the claim history first too. A store that is
+no copy reads its own 837s whatever is stored; a copy built before this run stored a span reads its own as before. The
+rules that also read the span (nothing_sent_since, correction_lost) read the run's span on the copy now; nothing_sent_since
+stays a rule whose stored state the copy shows. OPERATIONS.md says the serverless drawer asks the same.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                      |  4 ++-
+ remitwatch/detect.py                    |  2 ++
+ remitwatch/states.py                    | 46 ++++++++++++++++++++-----
+ tests/test_note_of_the_answered_send.py | 41 ++++++++++++++++++++--
+ 4 files changed, 81 insertions(+), 12 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index c630638d82edad1c024e720265f7872be945b447..4046002af22d405c1972f6cf199d3b57e7d240d3 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -611,7 +611,9 @@ answer to that A/R, carry the claim the payer answered, and hold no claim of the
+ 11 Dec 2026: such a note waited a month on a Medicaid plan's missing referral that nobody had fixed). The denial's own
+ work is then due, and its step first asks to check the claim's history in EMA: a claim sent through the payer's portal
+ after the answer leaves no 837. A claim the 837s show after the answer, a feed that ends before that A/R, and a note that
+-records a call or an appeal too keep holding the item as before.
++records a call or an appeal too keep holding the item as before. The serverless site's drawer asks the same first: each
++analysis keeps how far the 837 feed runs (meta `states:span_837`), and the dashboard's copy, which holds only the items'
++own bills of the 837s, reads it from there (the review of 11 Dec 2026).
+ 
+ Where and when: each site reads its own notes when it reads an A/R report, and only where `ANTHROPIC_API_KEY` is set (the
+ practice's business associate agreement with Anthropic covers it). The patient's name, record number and claim numbers,
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 57b4a78b6e74f95590055597dd2bb5c14e2d353b..f63be9a0c0e15d8ebfc04f9c5b00a9545884f7e3 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -16114,6 +16114,8 @@ class Detector:
+             return
+         # each payer group's usual answer time, measured once per run (meta states:response_days; the copy reads it)
+         self._ema_step("response_days", states.save_response_days, self.conn)
++        # the 837 feed's span, read from the whole store, which the dashboard's copy reads too (states.span_837)
++        self._ema_step("span_837", states.save_span_837, self.conn)
+         outcomes = dict(self.ema_outcomes) if self.ema_on else {}
+         reopened = getattr(self, "_overridden", set()) or set()
+         for r in items:
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 5367c3bfe5343e0f560b8352462808aee84cd924..9fa3d9168dd7ed768ff2c9efe7f61ee6ea54124b 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -63,6 +63,9 @@ FOLLOW_UP_MARGIN = 14           # a follow-up of work nobody can confirm falls d
+ APPEAL_WAIT = {"medicare": 60, "medicare_advantage": 60, "medicaid": 30, "commercial": 30, "supplement": 30, "tricare": 45,
+                "va": 45, "other": 45}
+ RESPONSE_KEY = "states:response_days"
++# the days the 837 feed on file runs from and to, as the analysis read them (save_span_837): the dashboard's copy keeps only
++# the items' own bills of the 837s, so it reads the feed's span from here
++SPAN_837_KEY = "states:span_837"
+ CHUNK = 500
+ 
+ MONEY = ("denial", "bundling", "downcoding", "underpayment")
+@@ -209,9 +212,9 @@ CORRECTED_AGAIN_RULE = "corrected_denied_again"
+ # (detect._set_states)
+ RATE_KEPT_SIZES = frozenset({CORRECTED_REST, QMB_SIZE})
+ # state rules the dashboard's copy cannot decide again: it keeps no keyed name to tie another claim's answer to the
+-# patient (ema_reports.KEY_COLUMNS, no key salt), only the items' own bills of the 837s, so it cannot see how far the
+-# 837 feed runs (nothing_sent_since), and no authorization number of a claim (resend_unchanged); its panel shows the state
+-# the run stored (story._state_of)
++# patient (ema_reports.KEY_COLUMNS, no key salt), only the items' own bills of the 837s (how far the whole feed runs it reads
++# from the span the analysis stored, span_837, yet nothing_sent_since stays the run's), and no authorization or referral
++# number of a claim (resend_unchanged); its panel shows the state the run stored (story._state_of)
+ COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE, NOTHING_SENT_RULE, RESEND_UNCHANGED_RULE})
+ # The Work now rules whose work is a call (route_of's 'call' route: the work was done and nothing came, or a payer answered
+ # it) and those a person decides first ('decide': EMA shows it settled, a note RemitWatch cannot read, the patient paid what
+@@ -646,6 +649,34 @@ def response_table(conn: sqlite3.Connection) -> dict:
+     return out
+ 
+ 
++def span_837(conn: sqlite3.Connection) -> tuple:
++    """(first, last): the days the 837 feed on file runs from and to (BHT04 of its claims), (None, None) with none. On the
++    dashboard's copy (meta cache:built), which keeps only the items' own bills of the 837s, the span the analysis stored
++    (SPAN_837_KEY) when it stored one."""
++    try:
++        copy = conn.execute("SELECT 1 FROM meta WHERE key = 'cache:built'").fetchone() is not None
++    except sqlite3.Error:
++        copy = False
++    stored = _meta(conn, SPAN_837_KEY, None) if copy else None
++    if isinstance(stored, list) and len(stored) == 2:
++        return (str(stored[0])[:10] if stored[0] else None, str(stored[1])[:10] if stored[1] else None)
++    if not _table(conn, "claims_837"):
++        return (None, None)
++    lo, hi = conn.execute("SELECT MIN(bht_created), MAX(bht_created) FROM claims_837 WHERE bht_created IS NOT NULL").fetchone()
++    return (str(lo)[:10] if lo else None, str(hi)[:10] if hi else None)
++
++
++def save_span_837(conn: sqlite3.Connection) -> tuple:
++    """Keep the 837 feed's span (span_837, read from the whole store) in meta states:span_837, so the dashboard's copy reads
++    the feed as the analysis did. The detection run calls this once, before the states."""
++    conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
++    conn.execute("DELETE FROM meta WHERE key=?", (SPAN_837_KEY,))
++    got = span_837(conn)
++    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (SPAN_837_KEY, json.dumps(list(got))))
++    conn.commit()
++    return got
++
++
+ def save_response_days(conn: sqlite3.Connection) -> dict:
+     """Measure every payer group's answer time and keep it in meta states:response_days, so a serverless dashboard copy
+     (which holds only the claims of items) answers the same. The detection run calls this once, before the states."""
+@@ -2099,11 +2130,10 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
+     # each payer group's answer time after a send, from the 837s (detect.ANSWER_DAYS_META): how long a bill sent again waits
+     ctx["answer_837"] = _meta(conn, "detect:answer_days_837", {}) or {}
+     # the days the 837 feed on file runs from and to: only a feed that covers a stretch of time shows that no claim went
+-    # in it (correction_lost)
+-    ctx["span_837"] = (None, None)
+-    if _table(conn, "claims_837"):
+-        lo, hi = conn.execute("SELECT MIN(bht_created), MAX(bht_created) FROM claims_837 WHERE bht_created IS NOT NULL").fetchone()
+-        ctx["span_837"] = (str(lo)[:10] if lo else None, str(hi)[:10] if hi else None)
++    # in it (correction_lost). The dashboard's copy holds only the items' own bills of the 837s: it reads the span the
++    # analysis read (save_span_837), so its rules read the feed as the run did (the review of 11 Dec 2026, L3: the copy's
++    # drawer never asked to check EMA's claim history first where the server's did, note_of_answered_send)
++    ctx["span_837"] = span_837(conn)
+     # guard A (remitwatch.settled): the owner's switches, and the days EMA posted a reason in bulk (no person's decision)
+     from . import settled
+     ctx["switches"] = settled.switches(conn)
+diff --git a/tests/test_note_of_the_answered_send.py b/tests/test_note_of_the_answered_send.py
+index aade5fab04b69680bbd2fcb653ab95dae5795acb..7c454ffe0bb6f4b5e64a50fbba58b7147cde78a2 100644
+--- a/tests/test_note_of_the_answered_send.py
++++ b/tests/test_note_of_the_answered_send.py
+@@ -127,6 +127,7 @@ def test_the_drawer_says_to_check_the_claim_history_then_fix_the_referral(tmp_pa
+             s.conn.execute("UPDATE findings SET work_state=?, follow_up_on=?, state_basis=?, state_rule=?, appeal_block=? "
+                            "WHERE finding_id='F1'", (st["work_state"], st["follow_up_on"], st["state_basis"], st["rule"], st["appeal_block"]))
+             s.conn.commit()
++            states.save_span_837(s.conn)        # as the detection run keeps it for the copy (detect._set_states)
+             mem = dashboard_copy(s, tmp_path)
+             try:
+                 out = story.explain(mem.conn, "F1", today=TODAY)
+@@ -140,6 +141,40 @@ def test_the_drawer_says_to_check_the_claim_history_then_fix_the_referral(tmp_pa
+     assert "retroactive referral" in n["action"] and "never billed" in n["action"], n["action"]
+     words = " ".join(n["steps"])
+     assert "corrected claim" in words, words
+-    if host == "server":
+-        assert n["steps"][0].startswith("First check the claim's history in EMA"), n["steps"]
+-        assert "none sent after it" in n["steps"][0], n["steps"][0]
++    # on both hosts (the review of 11 Dec 2026, L3: the copy, which keeps only the items' own bills of the 837s, read the 837
++    # feed's span from them and never set the note aside, so its first step was the referral, never the claim history)
++    assert n["steps"][0].startswith("First check the claim's history in EMA"), (host, n["steps"])
++    assert "none sent after it" in n["steps"][0] and f"they run to {story.day(dd(314))}" in n["steps"][0], n["steps"][0]
++
++
++def test_the_dashboards_copy_reads_the_837_feeds_span_the_analysis_stored(store):
++    """The run keeps the 837 feed's span, read from the whole store (states.save_span_837); the dashboard's copy (meta
++    cache:built) reads it from there, and a store that is no copy reads its own 837s whatever is stored."""
++    x12_837.ensure_schema(store.conn)
++    for key, day_ in (("K837-A", dd(-20)), ("K837-B", dd(314))):
++        store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, "
++                           "payer_id) VALUES (?,?,?,?,?,?)", (key, F.claim_id(1), day_, "1", PLAN_835, "BIG01"))
++    store.conn.commit()
++    assert states.save_span_837(store.conn) == (dd(-20), dd(314))
++    store.conn.execute("DELETE FROM claims_837 WHERE claim_837_key = 'K837-B'")
++    store.conn.commit()
++    assert states.span_837(store.conn) == (dd(-20), dd(-20)), "the full store reads its own 837s"
++    store.conn.execute("INSERT INTO meta (key, value) VALUES ('cache:built', '1')")
++    store.conn.commit()
++    assert states.span_837(store.conn) == (dd(-20), dd(314)), "the copy reads the span the analysis stored"
++
++
++def test_the_detection_run_keeps_the_837_feeds_span_for_the_copy(tmp_path):
++    """detect._set_states stores the span once a run, before the states, as it stores the payers' answer times (a store
++    with no 837 on file keeps an empty span: the copy then knows none either)."""
++    import json
++
++    from tests.test_dispute_after_corrected_limit import BOOK, CLAIM, PAY
++    from tests.test_payer_windows import _run
++    got = _run(tmp_path, False, BOOK + [CLAIM], PAY, "HUMANA", "61101", today="2026-02-20")
++    s = got.pop("_store")
++    try:
++        row = s.conn.execute("SELECT value FROM meta WHERE key=?", (states.SPAN_837_KEY,)).fetchone()
++        assert row is not None and json.loads(row[0]) == [None, None], row
++    finally:
++        s.close()
+-- 
+2.43.0
+

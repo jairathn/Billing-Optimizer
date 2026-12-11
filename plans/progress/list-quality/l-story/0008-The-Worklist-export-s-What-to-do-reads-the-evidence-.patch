@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:20:04 +0000
+Subject: [PATCH 08/20] The Worklist export's "What to do" reads the evidence a
+ modifier denial's step rests on
+
+What the biller saw: in the Worklist export, a modifier denial the payer had paid
+as billed on its other lines read "Appeal with the visit note" beside "Add or
+correct the modifier the remark names and resubmit as a corrected claim", and a
+line lacking only the 79 its paid twin line carries read the same corrected-claim
+words instead of "Add modifier 79 to the line". The drawer said to ask for the
+line as billed, or to add the 79. The export reads the rows the lists read, which
+carry no evidence, so appeals.next_step never saw paid_as_billed or global_79.
+
+What the rule does now: the export reads the evidence of the items whose step rests
+on it (appeals.STEP_EVIDENCE_SIGNALS: the modifier denials), in one query per 500
+rows, and hands it to appeals.next_step as the drawer does; every other row is as
+before. Tested through the export on the server's store and the serverless
+dashboard copy.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/api.py                  | 12 +++++--
+ remitwatch/appeals.py              |  5 +++
+ tests/test_export_step_evidence.py | 51 ++++++++++++++++++++++++++++++
+ 3 files changed, 66 insertions(+), 2 deletions(-)
+ create mode 100644 tests/test_export_step_evidence.py
+
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index eb3ee2de46dcfcecbd91633d7f4dffbf4889c75f..48473e1984196457de157110a4277f47a83239d4 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -2121,12 +2121,20 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
+ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) -> StreamingResponse:
+     """The worklist as the page shows it: the date it must be done by, the kind of work, what happened and what to do in
+     plain words, the amount (a routine-rate pattern's claims in the date range), the status in the page's words."""
+-    from .appeals import next_step
++    from .appeals import STEP_EVIDENCE_SIGNALS, next_step
+     from .insights import SIGNAL_LABELS, STATUS_LABELS, WORK_TYPES, work_type
+     kinds = {t["key"]: t["label"] for t in WORK_TYPES}
+     _delta, each = _pattern_cents(w, params, deadline)
+     if SHOW_PHI:
+         _with_patient(data)
++    # the list's rows carry no evidence: what to do for the items whose step rests on it (a payer's record of paying the
++    # denial as billed, the 79 a paid twin line carries) is read from it, as the drawer reads it (review of 11 Dec 2026)
++    need = [r["finding_id"] for r in data if r.get("signal") in STEP_EVIDENCE_SIGNALS]
++    evidence: dict[str, Any] = {}
++    for i in range(0, len(need), 500):
++        part = need[i:i + 500]
++        evidence.update((x["finding_id"], x["evidence"]) for x in rows(
++            f"SELECT finding_id, evidence FROM findings WHERE finding_id IN ({','.join('?' * len(part))})", tuple(part)))
+ 
+     def file_by(r: dict) -> str | None:
+         # the day the row's Due column shows (desk.js dueOf): a routine-rate pattern's claims in range by theirs; an item past
+@@ -2152,7 +2160,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list)
+             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
+             kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("late_kind")), "")
+             row = [file_by(r) or "", kind, label,
+-                   next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
++                   next_step(dict(r, evidence=evidence[r["finding_id"]]) if r["finding_id"] in evidence else r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
+                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
+                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
+                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index 382b079a7bd7f8f8f552c8ea2cccf1fc4b2e6a43..201844402d90517d13ba9ebe41934df77a636f10 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -139,6 +139,11 @@ GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same
+                   "go if the note shows the line was part of the earlier surgery's own care.")
+ 
+ 
++# The signals whose next_step reads the item's evidence (a payer's record of paying the denial as billed, the 79 a paid twin
++# line carries): a caller holding rows without the evidence column (the Worklist export) reads it for these
++STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER",)
++
++
+ def as_billed(f: dict) -> dict | None:
+     """A modifier denial detection gives a dispute because its payer paid its other lines denied the same way as billed
+     (states.paid_as_billed): that record, else None."""
+diff --git a/tests/test_export_step_evidence.py b/tests/test_export_step_evidence.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..133899d9449c1276f82d77f1006586efdc62e07c
+--- /dev/null
++++ b/tests/test_export_step_evidence.py
+@@ -0,0 +1,51 @@
++"""
++The Worklist export's "What to do" for an item whose step rests on its evidence (review of 11 Dec 2026). The export reads
++the findings the lists read, and those rows carry no evidence: appeals.next_step, which names the step for a modifier
++denial the payer paid as billed on its other lines (evidence paid_as_billed) and for a line that lacks only the 79 its
++paid twin line carries (evidence global_79), never saw either. The export said "Add or correct the modifier the remark
++names and resubmit as a corrected claim" for both, beside "Appeal with the visit note" for the first, while the drawer said
++to ask for the line as billed, or to add the 79.
++
++Now the export reads the evidence of the items whose step rests on it (appeals.STEP_EVIDENCE_SIGNALS), so its "What to do"
++is the drawer's. Every claim, patient, payer and amount here is invented (the builders of the tests named); each test runs
++through the export on the server's store and on the serverless host's dashboard copy.
++"""
++from __future__ import annotations
++
++import csv
++import io
++
++import pytest
++
++from remitwatch import appeals, insights
++from tests.test_dispute_after_corrected_limit import _send_site
++from tests.test_expected_amounts import World
++
++HOSTS = ["server", "serverless"]
++LABELS = {t["key"]: t["label"] for t in insights.WORK_TYPES}
++
++
++def _export(c, claim_id: str) -> list[tuple]:
++    rows = csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text))
++    return [(r["Code"], r["Kind of work"], r["What to do"]) for r in rows if r["Claim ID"] == claim_id]
++
++
++@pytest.mark.parametrize("host", HOSTS)
++def test_a_denial_the_payer_paid_as_billed_is_asked_as_billed_in_the_export(host, tmp_path, monkeypatch):
++    from tests.test_paid_as_billed_pattern import TODAY, VISIT, _item_world
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _item_world(w)
++    w.run(today=TODAY)
++    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
++    assert _export(c, VISIT) == [("99215", LABELS["note"], appeals.AS_BILLED_NEXT)]
++
++
++@pytest.mark.parametrize("host", HOSTS)
++def test_a_line_lacking_the_79_its_paid_twin_carries_gets_the_79_in_the_export(host, tmp_path, monkeypatch):
++    from tests.test_global_period_79 import DAY, PLAN, TODAY, _graft_days
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _graft_days(w, PLAN)
++    w.run(today=TODAY)
++    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
++    assert _export(c, DAY) == [("15002", LABELS["fix"], appeals.GLOBAL_79_NEXT)]
++
+-- 
+2.43.0
+

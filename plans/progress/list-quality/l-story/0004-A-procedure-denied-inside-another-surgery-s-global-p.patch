@@ -1,0 +1,501 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:20:59 +0000
+Subject: [PATCH 04/20] A procedure denied inside another surgery's global
+ period without the 79 its paid twin line carries gets the 79 added
+
+What the biller saw: a graft and its site preparation done days after an earlier
+graft at Medicare Part B: the graft, billed with 79, was paid; the site
+preparation, billed with no modifier, was denied CO-97 with M144 (pre- and
+post-operative care is in the surgery's payment). The item said to appeal that
+the codes are separately reportable under NCCI, cited the earlier surgery's own
+payment of the same code as the payer paying it "with nothing different" (the
+payment whose global period the line fell into), and a bulk appeal could take
+it. The line lacked only the 79.
+
+What the rule does now: detection reads CO-97 with M144 or N525 (on the line or
+its claim) on a line billed without 79, beside a line of the same claim and day
+billed with 79 that the payer paid and has not taken back
+(Detector.global_79_twin), as a modifier to fix (DENIED_MISSING_MODIFIER, the id
+the line had kept, evidence global_79): for Medicare Part B a reopening of a
+clerical error within a year of the remittance to add 79, naming the paid line,
+and if the reopening is refused a redetermination with the operative note by its
+own date; for other payers a corrected claim adding 79, let go if the note shows
+the line was part of the earlier surgery's own care. Its kind is "Fix and
+resubmit", no bulk appeal takes it, and the packet's correction and the
+export's step say the same. A global-period denial with no such line stays an
+appeal: M144 now argues modifier 79 as N525 did, never NCCI (a redetermination
+with the operative note for Medicare), and a payment of the same code on a day
+whose surgery's global period covers this date is never cited as evidence; one
+on a day no global period covers still is. Tested on the file store, the compact
+store and the dashboard's copy; docs/OPERATIONS.md says the rule.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md             |   1 +
+ remitwatch/appeals.py          |  15 ++-
+ remitwatch/detect.py           |  36 +++++-
+ remitwatch/story.py            |  71 ++++++++++-
+ tests/test_global_period_79.py | 209 +++++++++++++++++++++++++++++++++
+ 5 files changed, 326 insertions(+), 6 deletions(-)
+ create mode 100644 tests/test_global_period_79.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index bd3f4d5fc09b301c99bfab841afcbb1cf6ca6517..e088a3c661199650a36cfe4fe2db8c9766a45d9b 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1192,6 +1192,7 @@ Every day (whoever works the claims):
+    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+    An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first.
++   A procedure denied as inside another surgery's global period (CO-97 with M144, pre- and post-operative care in the surgery's payment, or N525), billed without modifier 79 while another line of the same claim and day was billed with 79 and paid, lacks only the 79: the paid line shows the visit's procedures were unrelated to the earlier surgery. It is listed as a modifier to fix ("Fix and resubmit"), never as a bundled procedure to appeal. For Medicare Part B the step asks for a reopening (a clerical error, within a year of the remittance) to add 79, naming the paid line, and if the reopening is refused, a redetermination with the operative note by its own date. For other payers it is a corrected claim adding 79, let go if the note shows the line was part of the earlier surgery's own care. No bulk appeal takes it. A global-period denial with no such paid line stays an appeal: its argument is modifier 79 (M144 as N525), never that the codes are separately reportable, and the payer's earlier payment of the same code on a day whose surgery's global period covers this date (that surgery's own payment) is never cited as the payer paying the code.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+ 4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+ 5. Follow-ups appear on Today as their own step once something sent more than 30 days ago is still unpaid, counted from the day it was sent to today. While the remittances are behind they still appear, with a line saying so: check EMA or the payer's portal before asking the payer again.
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index 9e39733b0f0e01c2781040ee91a70567353b175e..c4e5f18ce102656c103bcb72ff58411347eec8a1 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -133,6 +133,8 @@ LATE_DISPUTE_NEXT = ("Do not send a corrected claim: the payer's limit for one h
+                      "window to dispute closes: ask it to reprocess the claim as billed where the note supports it.")
+ AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit note: it paid its other lines denied the same way as "
+                   "billed (the item names them). Do not send a corrected claim changing the modifier.")
++GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim; let it "
++                  "go if the note shows the line was part of the earlier surgery's own care.")
+ 
+ 
+ def as_billed(f: dict) -> dict | None:
+@@ -153,6 +155,10 @@ def next_step(f: dict) -> str | None:
+         return LATE_DISPUTE_NEXT
+     if as_billed(f):
+         return AS_BILLED_NEXT
++    from .states import _ev
++    g79 = _ev(f).get("global_79")       # the row's evidence, parsed or as the store keeps it
++    if isinstance(g79, dict) and f.get("payer_kind") != "medicare" and f.get("actionable") == "correct_and_resubmit":
++        return GLOBAL_79_NEXT           # the 79 left off one line (detect.global_79_twin); Medicare's reopening is below
+     if f.get("payer_kind") == "medicare" and f.get("actionable") == "correct_and_resubmit":
+         return MEDICARE_NEXT[_medicare_route(f)]
+     return None
+@@ -608,6 +614,11 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
+             "DENIED_MISSING_INFO": f"Supply the missing information named by the remark code ({f.get('rarc')}) and resubmit (corrected claim or attachment, per the payer's instructions).",
+             "CLAIM_DENIED_UNPAID": "Correct the error named by the reason and remark codes and resubmit the claim.",
+         }
++        g79 = ev0.get("global_79") if isinstance(ev0, dict) else None
++        if sig == "DENIED_MISSING_MODIFIER" and isinstance(g79, dict) and g79.get("code"):
++            # the 79 left off one line (detect.global_79_twin): what the correction adds, and why
++            fixes[sig] = (f"Add modifier 79 to {code} (unrelated to the earlier surgery whose global period the line fell in, as "
++                          f"{g79['code']}-79 on the same claim, which the plan paid) and submit a corrected claim (frequency code 7).")
+         corrected_claim = fixes.get(sig, "Correct the claim and resubmit.")
+         if f.get("payer_kind") == "medicare":
+             # Medicare Part B takes no corrected claims (frequency code 7): a clerical error is fixed by a reopening, a claim
+@@ -616,7 +627,9 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
+             what = {
+                 "EM_BUNDLED_NO_MODIFIER": f"Add modifier 25 to {code} (if the visit was significant and separately identifiable from the same-day procedure).",
+                 "EM_BUNDLED_MOD57_MINOR": f"Change modifier 57 to 25 on {code}: the same-day procedure has a 0- or 10-day global period.",
+-                "DENIED_MISSING_MODIFIER": f"Add or correct the modifier on {code} that the remark code names ({f.get('rarc') or 'see the remittance'}).",
++                "DENIED_MISSING_MODIFIER": (f"Add modifier 79 to {code}, as {g79['code']}-79 on the same claim, which Medicare paid."
++                                            if isinstance(g79, dict) and g79.get("code") else
++                                            f"Add or correct the modifier on {code} that the remark code names ({f.get('rarc') or 'see the remittance'})."),
+                 "DENIED_CODING": f"Correct the code or modifier combination on {code} ({f.get('carc') or ''} {f.get('rarc') or ''}).".replace("( ", "(").replace(" )", ")"),
+             }.get(sig, "Correct the error the reason and remark codes name.")
+             if route == "new_claim":
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 461c069dd94937a57f48408385f53cf3218dbbb9..dbf649405c3dcde56440d08a4eaa8bba093441e3 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -191,6 +191,9 @@ CONTRACT_REMARKS = {"N381"}         # "consult our contractual agreement": a CO-
+ PAIR_ORDER_MIN, PAIR_ORDER_SHARE = 5, 0.8   # a payer's own ranking of two procedures: claims needed, share ranked first
+ IGNORE_CARCS = {"45", "253", "144", "23", "94", "187", "59", "131", "237", "A2", "P1", "W1", "3", "2", "1"}
+ MODIFIER_RARCS = {"N822", "N823", "N519", "M78", "N793"}
++# the payer's words for a line it denied as inside another surgery's global period: M144 (pre- and post-operative care is
++# in the surgery's payment) and N525 (not covered within the global period of another service)
++GLOBAL_RARCS = frozenset({"M144", "N525"})
+ # a modifier denial the payer's own record pays as billed (Detector.paid_as_billed): at least this many of its other lines
+ # of the same kind paid as billed after the same denial, and more than were paid only once corrected
+ PAID_AS_BILLED_MIN = 3
+@@ -4644,6 +4647,25 @@ class Detector:
+         them, else 1."""
+         return abs(l.get("original_units") or 0) or abs(l.get("paid_units") or 0) or self._units_from_bill(l) or 1
+ 
++    def global_79_twin(self, l: dict, top: str | None, rarcs, mods) -> dict | None:
++        """A procedure denied CO-97 with the payer's words for another surgery's global period (GLOBAL_RARCS, on the line or
++        its claim), billed without modifier 79, beside a line of the same claim and day billed with 79 that the payer paid
++        and has not taken back: that line, {'code', 'paid_cents', 'remark'}; else None. The 79 says the visit's procedures
++        were unrelated to the earlier surgery, and the payer took it so on the other line: this line lacks only the 79 (the
++        judge read of 11 Dec 2026), a clerical fix (a corrected claim, or a Medicare reopening) rather than an appeal."""
++        if top != "97" or "79" in (mods or ()):
++            return None
++        said = (set(rarcs or ()) | set(self.claim_rem.get(l["claim_key"], ()))) & GLOBAL_RARCS
++        if not said:
++            return None
++        dos = l.get("service_date")
++        for o in self.lines_by_claim.get(l["claim_key"], ()):
++            if o["line_key"] == l["line_key"] or o.get("service_date") != dos or "79" not in (o.get("modifiers_list") or ()):
++                continue
++            if (o.get("paid_cents") or 0) > 0 and self.standing.get(o["line_key"]):
++                return {"code": o.get("procedure_code"), "paid_cents": int(o.get("paid_cents") or 0), "remark": sorted(said)[0]}
++        return None
++
+     def paid_as_billed(self, l: dict, top: str | None, rarcs) -> dict | None:
+         """The payer's own record for a modifier denial (CO-16 with N822 and the like): its other lines of the same code
+         family with the same modifiers that it denied with the same reason and remark, then paid on a later answer as billed
+@@ -7191,8 +7213,18 @@ class Detector:
+                         self._emit("ADDON_BUNDLED", "bundling", "high", "appeal", f"Add-on {code} paid $0 as bundled (add-ons are payable with their primary)", l, exp, exp, top, rarc, {"basis": basis})
+                     else:
+                         comp = sorted({o["procedure_code"] for o in self.lines_by_claim[l["claim_key"]] if o["line_key"] != l["line_key"] and o.get("procedure_code")})
+-                        self._emit("PROCEDURE_BUNDLED", "bundling", "high" if (exp or 0) >= 10000 else "medium", "appeal",
+-                                   f"{code} bundled into another same-day service ({top})", l, exp, exp, top, rarc, {"basis": basis, "same_day_codes": comp})
++                        twin = self.global_79_twin(l, top, rarcs, mods)
++                        if twin:
++                            # inside another surgery's global period, billed without the 79 a paid line of the same claim and
++                            # day carries (global_79_twin): the 79 left off one line, fixed by adding it, never an appeal that
++                            # the codes are separately reportable (the judge read of 11 Dec 2026). The id the line had stays
++                            self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit",
++                                       f"{code} denied inside another surgery's global period ({top} {twin['remark']}), billed without the "
++                                       f"79 that {twin['code']}-79 on the same claim carries", l, exp, exp, top, rarc,
++                                       {"basis": basis, "same_day_codes": comp, "global_79": twin}, id_signal="PROCEDURE_BUNDLED")
++                        else:
++                            self._emit("PROCEDURE_BUNDLED", "bundling", "high" if (exp or 0) >= 10000 else "medium", "appeal",
++                                       f"{code} bundled into another same-day service ({top})", l, exp, exp, top, rarc, {"basis": basis, "same_day_codes": comp})
+                     self._emit = emit
+                     continue
+                 if top in INFO_CARCS:
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 8c2e38591424fa6289719406b30dca9d7c094367..69cd054dc12dc36fdf0055555fefa15a66862ed9 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2180,6 +2180,13 @@ def _corrected_change(f: dict, fx: dict) -> str:
+     if sig == "EM_BUNDLED_MOD57_MINOR" or (sig == "DENIED_MISSING_MODIFIER" and "57" in mods and minor):
+         return (f"Change modifier 57 to 25 on {code} when the note shows a separate evaluation: the same-day procedures "
+                 f"({', '.join(same)}) have a 0- or 10-day global period, so 57 does not apply{tail_}; repeat every other line unchanged")
++    g79 = S._ev(f).get("global_79")
++    if sig == "DENIED_MISSING_MODIFIER" and isinstance(g79, dict) and g79.get("code"):
++        # denied inside another surgery's global period without the 79 a paid line of the claim carries (detect.global_79_twin)
++        said = _carcs(fx) + (f" with {g79['remark']}" if g79.get("remark") else "")
++        return (f"Add modifier 79 to {code}, as {g79['code']}-79 on the same claim, which {f.get('payer_group') or 'the payer'} paid: "
++                f"{code} was denied as inside another surgery's global period ({said}), and 79 says it was unrelated to that "
++                f"surgery{tail_}; if the note shows {code} was part of that surgery's own care, let it go")
+     if sig == "DENIED_MISSING_MODIFIER" and S.paid_as_billed(f):
+         # past its window to dispute, inside a later corrected-claim limit: a corrected claim changes only the claim
+         return (f"{f.get('payer_group') or 'The payer'} paid its other lines denied this way as billed, but its window to dispute has "
+@@ -2294,12 +2301,50 @@ def _payer_paid_like(conn: sqlite3.Connection, f: dict) -> dict | None:
+         if grp and not S._same_payer(S.row_group({"payer": payer, "cfi": cfi})[0], grp):
+             continue
+         hits.setdefault(svc, paid)
++    # a payment on a day whose surgery's global period covers this date is that surgery's own, the very payment the denial
++    # puts this line inside (the judge read of 11 Dec 2026): never evidence that the payer pays this line
++    for d in _surgery_days(conn, f, list(hits)):
++        hits.pop(d, None)
+     if not hits:
+         return None
+     dates = sorted(hits)
+     return {"n": len(dates), "dates": dates[:4], "paid": hits[dates[0]]}
+ 
+ 
++def _surgery_days(conn: sqlite3.Connection, f: dict, days: list) -> set:
++    """Of `days` (dates before the item's), those on which the patient had a procedure with a 10- or 90-day global period
++    paid whose period covers the item's date (codes.GLOBAL_DAYS), on the item's bill or the patient's other claims as
++    _payer_paid_like reads them."""
++    from .codes import GLOBAL_DAYS
++    svc0 = f.get("service_date")
++    days = sorted({str(d) for d in days if d and svc0 and str(d) < str(svc0)})
++    if not days or not S._table(conn, "claims") or not S._table(conn, "lines"):
++        return set()
++    marks = ",".join("?" * len(days))
++    b = S.bill_of(f.get("patient_control_number"))
++    rows: list = []
++    if b:
++        rows += [r[:2] for r in conn.execute(
++            f"""SELECT COALESCE(l.service_date, c.statement_from), l.procedure_code, c.patient_control_number
++                FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key JOIN lines l ON l.claim_key = c.claim_key
++                WHERE c.patient_control_number >= ? AND c.patient_control_number < ? AND COALESCE(t.superseded, 0) = 0
++                  AND COALESCE(l.paid_cents, 0) > 0 AND COALESCE(l.service_date, c.statement_from) IN ({marks})""",
++            (b, b + "~", *days)) if S.bill_of(r[2]) == b]
++    if "patient_id" in S._cols(conn, "claims") and f.get("claim_key"):
++        rows += S._same_patient_rows(
++            conn, f["claim_key"],
++            f"""SELECT l.service_date, l.procedure_code, c.patient_id, c.patient_last, c.patient_first
++                FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = c.transaction_key
++                WHERE COALESCE(t.superseded, 0) = 0 AND COALESCE(l.paid_cents, 0) > 0 AND l.service_date IN ({marks})
++                  AND rw_member_core(c.patient_id) = ?""", tuple(days))
++    out = set()
++    for d, code in rows:
++        g, n = GLOBAL_DAYS.get(str(code or "")), S._days(d, svc0)
++        if g in (10, 90) and n is not None and 1 <= n <= g:
++            out.add(d)
++    return out
++
++
+ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str], str]:
+     """What an appeal packet needs, and the argument, by signal, reason and code."""
+     sig = f.get("signal") or ""
+@@ -2351,10 +2396,15 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
+                 "Modifier 24: the visit treated a problem unrelated to the surgery whose post-op period it falls in; a wound check or suture "
+                 "removal of that surgery is in its global package (billed as 99024).")
+     if sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
+-        if carc == "97" and "N525" in rarcs:
++        said = sorted(rarcs & {"N525", "M144"})
++        if carc == "97" and said:
++            # M144 (pre- and post-operative care is in the surgery's payment), like N525, is another surgery's global period
++            # (the judge read of 11 Dec 2026): the modifier 79 question, never NCCI. Medicare Part B takes no corrected claim
++            how = ("ask in the redetermination for 79, with the operative note" if f.get("payer_kind") == "medicare" else
++                   "send a corrected claim with 79 or appeal with the note")
+             return (["the operative note showing the procedure was unrelated to the earlier surgery"],
+-                    f"CO-97 with N525 puts {code} inside another surgery's global period: when it was unrelated, the right modifier is 79 "
+-                    "(not 59 or XS); send a corrected claim with 79 or appeal with the note.")
++                    f"CO-97 with {' and '.join(said)} puts {code} inside another surgery's global period: when it was unrelated, the right "
++                    f"modifier is 79 (not 59 or XS); {how}.")
+         if is_radiation_code(code):      # every radiation code (codes.is_radiation_code), the label's own rule
+             return (["the treatment record of the course (each fraction and what was delivered)", "the physician's order for the course"],
+                     f"{code} is a service separate from the radiation delivery it was bundled into, documented on its own in the treatment "
+@@ -2770,9 +2820,19 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+                          "what the denial asks for within 12 months of the date of service (907 KAR 1:673), or within 6 months of "
+                          "Medicare's answer where Medicare answered it first and that is later (907 KAR 3:005).")
+         medicare_fix = f.get("payer_kind") == "medicare" and sig not in ("REJECTED_PRE_PAYER", "NOT_SENT") and not isinstance(sp, dict)
++        g79 = S._ev(f).get("global_79") if medicare_fix else None
+         if medicare_fix:
+             from . import appeals
+             nxt = appeals.next_step(dict(f, evidence=S._ev(f)))
++            if isinstance(g79, dict) and g79.get("code") and appeals._medicare_route(dict(f, evidence=S._ev(f))) == "reopening":
++                # the 79 left off one line (detect.global_79_twin): the reopening says what it changes and why
++                code_ = f.get("procedure_code") or "the line"
++                said = _carcs(fx) + (f" with {g79['remark']}" if g79.get("remark") else "")
++                nxt = (f"Ask {grp} for a reopening to add modifier 79 to {code_}: a clerical error, within a year of the remittance. "
++                       f"{grp} denied {code_} as inside another surgery's global period ({said}), and {g79['code']}-79 on the same "
++                       "claim, which it paid, says the procedures of this visit were unrelated to that surgery.")
++            else:
++                g79 = None
+             if nxt:
+                 action = nxt
+         if late and late.get("process") == "corrected":
+@@ -2788,6 +2848,11 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+                 steps.append("Send it from EMA through the clearinghouse as a new claim and keep the acceptance report (proof of timely filing).")
+             elif mroute == "reopening":
+                 steps.append(f"Ask for the reopening on {_mac_portal(f)} or by phone; write its reference number in Mark sent.")
++                redet = next((c["date"] for c in clocks if c["process"] == "appeal" and c["date"] and c["date"] >= t), None)
++                if g79 and redet:
++                    steps.append(f"If {grp} refuses the reopening, file a redetermination by {day(redet)} with the operative note showing "
++                                 f"{f.get('procedure_code') or 'the line'} was unrelated to the earlier surgery; Medicare takes no faxed "
++                                 "redeterminations.")
+             else:
+                 steps.append(f"File the redetermination on {_mac_portal(f)} or by mail, with the records the remark asks for; "
+                              "Medicare takes no faxed redeterminations.")
+diff --git a/tests/test_global_period_79.py b/tests/test_global_period_79.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..4bf1f992f2f9fb3c38ae999bd1a43d74b96c5aaf
+--- /dev/null
++++ b/tests/test_global_period_79.py
+@@ -0,0 +1,209 @@
++"""
++A procedure denied as inside another surgery's global period, billed without the modifier 79 that a paid line of the same
++claim carries (the judge read of 11 Dec 2026). A graft and its site preparation done eight days after an earlier graft:
++the graft billed with 79 (unrelated to the earlier surgery) was paid, and the site preparation, billed with no modifier,
++was denied CO-97 with M144 (pre- and post-operative care is in the surgery's payment). RemitWatch called it a procedure
++bundled into another one, argued that the codes are separately reportable under NCCI, cited the earlier surgery's own
++payment of the same code as the payer paying it "with nothing different" (the very payment whose global period the line
++fell into), and let a bulk appeal take it. The fix is the 79 left off one line: a corrected claim adding it, and for
++Medicare Part B a reopening of a clerical error, within a year of the remittance.
++
++Now detection gives such a line its own reading: CO-97 with M144 or N525 (the payer's words for another surgery's global
++period), no 79 of its own, and a paid line of the same claim and day billed with 79. It is a modifier denial
++(DENIED_MISSING_MODIFIER, the id the line had as a bundled procedure kept, evidence 'global_79'): its step adds 79 to the
++line, naming the paid line that carries it, by a reopening for Medicare (a redetermination with the operative note if the
++reopening is refused), by a corrected claim for other payers; its kind is "Fix and resubmit"; no bulk appeal takes it.
++A global-period denial with no such line keeps its appeal, which argues modifier 79, never NCCI, and the payer's earlier
++payment of the same code on a surgery day whose global period covers this date is never cited as evidence.
++
++Every claim, patient, payer and amount here is invented (tests/review3/r3helpers, tests/test_expected_amounts). Each test
++runs detection on the server's store file and on the compact in-memory store the serverless cycle builds.
++"""
++from __future__ import annotations
++
++import json
++
++import pytest
++
++from remitwatch import insights, story
++from remitwatch.detect import _fid
++from tests.review3.r3helpers import clm, sv
++from tests.test_expected_amounts import World, usual, who
++
++KINDS = ["file", "compact"]
++MEDICARE = {"payer": "KY MEDICARE", "payer_id": "MCRKY"}
++PLAN = {"payer": "UHC MEDICARE SOLUTIONS TEST", "payer_id": "UHCMS"}
++FIRST, DAY = "CB0000950C017", "CB0000951C017"
++FIRST_DOS, DOS = "20260302", "20260310"
++TODAY = "2026-05-01"
++
++
++def _graft_days(w: World, payer: dict = MEDICARE, *, graft_mods: str = "79", graft_paid: bool = True, line_mods: str = "",
++                remark: str = "M144") -> None:
++    """The payer's usual rates; a graft (90-day global) with its site preparation on Mar 2, both paid; then on Mar 10 the
++    same patient's second graft billed with `graft_mods`, paid unless `graft_paid` is False, and its site preparation billed
++    with `line_mods`, denied CO-97 with `remark`, answered Apr 14."""
++    w.remit(usual("15220", "800.00", "600.00", 100, dos="20260202") + usual("15002", "400.00", "300.00", 200, dos="20260202"),
++            "20260216", **payer)
++    first = (sv("15220", "800.00", "480.00", 1, "CAS*CO*45*200.00~CAS*PR*2*120.00~", FIRST_DOS, allowed="600.00")
++             + sv("15002", "400.00", "240.00", 1, "CAS*CO*45*100.00~CAS*PR*2*60.00~", FIRST_DOS, allowed="300.00", mods="51"))
++    w.remit([clm(FIRST, "1", "1200.00", "720.00", first, who=who(950), payer_ctl="MC950A", dos=FIRST_DOS)], "20260320", **payer)
++    graft = (sv("15220", "800.00", "480.00", 1, "CAS*CO*45*200.00~CAS*PR*2*120.00~", DOS, allowed="600.00", mods=graft_mods)
++             if graft_paid else sv("15220", "800.00", "0.00", 1, "CAS*CO*97*800.00~LQ*HE*M144~", DOS, mods=graft_mods))
++    rmk = f"LQ*HE*{remark}~" if remark else ""
++    prep = sv("15002", "400.00", "0.00", 1, f"CAS*CO*97*400.00~{rmk}", DOS, mods=line_mods)
++    paid = "480.00" if graft_paid else "0.00"
++    w.remit([clm(DAY, "1", "1200.00", paid, graft + prep, who=who(950), payer_ctl="MC951A", dos=DOS)], "20260414", **payer)
++
++
++def _item(w: World) -> dict:
++    got = [r for r in w.rows("patient_control_number=? AND procedure_code='15002'", DAY) if r["category"] in ("denial", "bundling")]
++    assert len(got) == 1, [(r["signal"], r["procedure_code"]) for r in w.rows("patient_control_number=?", DAY)]
++    return got[0]
++
++
++def _kind(f: dict) -> str:
++    return insights.work_type(f["signal"], f["actionable"], f["carc"], f["state_rule"], f["late_kind"])
++
++
++def _words(nxt: dict) -> str:
++    return " ".join([nxt["action"]] + list(nxt["steps"]) + list(nxt["needs"]))
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_medicare_reopens_to_add_the_79_its_paid_twin_line_carries(tmp_path, kind):
++    """The judge's shape at Medicare Part B: the step asks for a reopening (a clerical error) to add 79 to the site
++    preparation, naming the graft billed with 79 on the same claim, which Medicare paid, and a redetermination with the
++    operative note if the reopening is refused. No NCCI argument, no citing the earlier surgery's payment, no bulk appeal.
++    The item keeps the id it had and its amount."""
++    w = World(tmp_path, kind)
++    _graft_days(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    ev = json.loads(f["evidence"])
++    assert f["signal"] == "DENIED_MISSING_MODIFIER" and f["finding_id"] == _fid("PROCEDURE_BUNDLED", f["line_key"]), f["signal"]
++    assert (f["actionable"], ev["global_79"]["code"]) == ("correct_and_resubmit", "15220"), ev
++    assert f["appeal_deadline"] == "2027-04-14", (f["appeal_deadline"], f["deadline_basis"])
++    assert _kind(f) == "fix"
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    words = _words(nxt)
++    assert nxt["route"] == "corrected" and not nxt["appeal_ok"], (nxt["route"], nxt["appeal_ok"])
++    assert nxt["action"].startswith("Ask Medicare KY (CGS J15) for a reopening to add modifier 79 to 15002"), nxt["action"]
++    assert "15220-79 on the same claim, which it paid" in nxt["action"], nxt["action"]
++    assert any(s.startswith("If Medicare KY (CGS J15) refuses the reopening, file a redetermination by Aug 17, 2026 with the operative "
++                            "note") for s in nxt["steps"]), nxt["steps"]
++    assert "NCCI" not in words and "with nothing different" not in words and "Mar 2, 2026" not in words, words
++    assert "build_packet" not in nxt["buttons"] and nxt["expected_cents"] == f["shortfall_cents"], nxt["buttons"]
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_another_payer_takes_a_corrected_claim_adding_the_79(tmp_path, kind):
++    """The same shape at a Medicare Advantage plan: a corrected claim adding 79 to the line, naming the paid line that carries
++    it; let it go if the note shows the line was part of the earlier surgery's own care."""
++    w = World(tmp_path, kind)
++    _graft_days(w, PLAN)
++    w.run(today=TODAY)
++    f = _item(w)
++    assert f["signal"] == "DENIED_MISSING_MODIFIER" and json.loads(f["evidence"])["global_79"]["code"] == "15220"
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    assert nxt["route"] == "corrected", nxt["route"]
++    assert nxt["action"].startswith("Add modifier 79 to 15002, as 15220-79 on the same claim, which UHC Medicare Advantage paid"), nxt["action"]
++    assert "frequency 7" in nxt["action"] and "part of that surgery's own care, let it go" in nxt["action"], nxt["action"]
++    assert "NCCI" not in _words(nxt)
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", ["twin_without_79", "twin_denied", "no_global_remark", "line_has_79"])
++def test_without_a_paid_twin_line_carrying_79_it_stays_a_bundled_procedure(tmp_path, kind, case):
++    """The real cases the rule leaves alone: the same-claim graft billed without 79, a graft with 79 that was denied too, a
++    CO-97 with no global-period remark (a same-day bundle question), and a line that carries 79 itself: a bundled
++    procedure, as before."""
++    w = World(tmp_path, kind)
++    _graft_days(w, **{"twin_without_79": {"graft_mods": ""}, "twin_denied": {"graft_paid": False},
++                      "no_global_remark": {"remark": ""}, "line_has_79": {"line_mods": "79"}}[case])
++    w.run(today=TODAY)
++    f = _item(w)
++    assert f["signal"] == "PROCEDURE_BUNDLED" and "global_79" not in json.loads(f["evidence"]), (case, f["signal"])
++    # whatever its argument, the earlier surgery's own payment of the code (Mar 2, inside whose global period this day
++    # falls) is never cited as the payer paying it
++    words = _words(story.next_step(w.store.conn, f["finding_id"], today=TODAY))
++    assert "with nothing different" not in words and "Mar 2, 2026" not in words, (case, words)
++    w.store.close()
++
++
++def test_the_dashboards_copy_gives_the_same_reopening_step(tmp_path):
++    """The serverless dashboard's copy keeps the item's evidence and its stored state: the same reopening step."""
++    from tests.test_story import dashboard_copy
++    w = World(tmp_path, "file")
++    _graft_days(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    server = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    copy = dashboard_copy(w.store, tmp_path)
++    there = story.next_step(copy.conn, f["finding_id"], today=TODAY)
++    assert (there["route"], there["action"], there["steps"]) == (server["route"], server["action"], server["steps"]), there["action"]
++    copy.close()
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("payer, how", [(MEDICARE, "ask in the redetermination for 79, with the operative note"),
++                                        (PLAN, "send a corrected claim with 79 or appeal with the note")])
++def test_a_global_period_denial_with_no_twin_argues_79_and_never_cites_the_earlier_surgerys_payment(tmp_path, kind, payer, how):
++    """With no paid line carrying 79, the item stays an appeal of a bundled procedure. M144, like N525, puts the line
++    inside another surgery's global period: the argument is modifier 79, never NCCI, and the earlier surgery's payment of
++    the same code (the day whose global period covers this one) is no evidence that the payer pays this line."""
++    w = World(tmp_path, kind)
++    _graft_days(w, payer, graft_mods="")
++    w.run(today=TODAY)
++    f = _item(w)
++    assert f["signal"] == "PROCEDURE_BUNDLED", f["signal"]
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    words = _words(nxt)
++    assert nxt["route"] == "appeal", nxt["route"]
++    assert "CO-97 with M144 puts 15002 inside another surgery's global period" in nxt["action"], nxt["action"]
++    assert "the right modifier is 79" in words and how in words, words
++    assert "NCCI" not in words and "with nothing different" not in words and "Mar 2, 2026" not in words, words
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_payment_of_the_code_on_a_day_no_global_period_covers_is_still_cited(tmp_path, kind):
++    """The real case the payer's earlier payment proves: the same code paid for the same patient on another date whose day
++    held no surgery with a global period over this date (here 40 days before, the site preparation alone) is still named
++    as the payer paying the code with nothing different."""
++    w = World(tmp_path, kind)
++    w.remit(usual("15002", "400.00", "300.00", 200, dos="20260202"), "20260216", **PLAN)
++    alone = sv("15002", "400.00", "300.00", 1, "CAS*CO*45*100.00~", "20260129", allowed="300.00")
++    w.remit([clm(FIRST, "1", "400.00", "300.00", alone, who=who(950), payer_ctl="UH950A", dos="20260129")], "20260210", **PLAN)
++    prep = sv("15002", "400.00", "0.00", 1, "CAS*CO*97*400.00~", DOS)
++    w.remit([clm(DAY, "1", "400.00", "0.00", prep, who=who(950), payer_ctl="UH951A", dos=DOS)], "20260414", **PLAN)
++    w.run(today=TODAY)
++    f = _item(w)
++    assert f["signal"] == "PROCEDURE_BUNDLED", f["signal"]
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    assert "paid 15002 for this patient on 1 other date (Jan 29, 2026) with nothing different" in _words(nxt), _words(nxt)
++    w.store.close()
++
++
++@pytest.mark.parametrize("payer, words", [(MEDICARE, "Add modifier 79 to 15002, as 15220-79 on the same claim, which Medicare paid. Medicare "
++                                                     "Part B does not take corrected claims"),
++                                          (PLAN, "Add modifier 79 to 15002 (unrelated to the earlier surgery whose global period the line "
++                                                 "fell in, as 15220-79 on the same claim, which the plan paid) and submit a corrected claim")])
++def test_the_packets_correction_adds_the_79(tmp_path, payer, words):
++    """The packet's correction instructions say what to add and why: a reopening for Medicare, a corrected claim for
++    another payer."""
++    from remitwatch import appeals
++    w = World(tmp_path, "file")
++    _graft_days(w, payer)
++    w.run(today=TODAY)
++    f = _item(w)
++    p = appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})
++    assert words in (p["corrected_claim_instructions"] or ""), p["corrected_claim_instructions"]
++    # the item box's and the export's "What to do": Medicare's reopening, or the corrected claim adding 79
++    for row in (dict(f, evidence=json.loads(f["evidence"])), f):          # parsed, or as the store row keeps it (the export)
++        todo = appeals.next_step(row)
++        assert todo == (appeals.MEDICARE_NEXT["reopening"] if payer is MEDICARE else appeals.GLOBAL_79_NEXT), todo
++    w.store.close()
+-- 
+2.43.0
+

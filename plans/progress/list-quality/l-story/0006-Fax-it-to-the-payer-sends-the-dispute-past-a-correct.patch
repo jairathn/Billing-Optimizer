@@ -1,0 +1,186 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:01:06 +0000
+Subject: [PATCH 06/20] "Fax it to the payer" sends the dispute past a
+ corrected-claim limit and holds an appeal past its window
+
+What the biller saw: a denial waiting on a corrected claim, past its plan's
+corrected-claim limit and inside its window to dispute, has a dispute step, a
+packet and the "Fax it to the payer" button, but pressing it came back held:
+"This one is corrected in EMA and sent again as a claim, not appealed." The send
+worked out the kind of work from the signal alone, without the later window the
+lists read. The other way round, an appeal's denial past its window to appeal,
+open only under its corrected-claim limit, whose step says not to appeal, could
+still be faxed as an appeal until that later limit.
+
+What the rule does now: the send, and the bulk list's kind of each item, read the
+item's later window as every list does (api._letter_kind, insights.work_type with
+the state rule open_late and the stored late_kind): the dispute is a letter to
+fax, the late corrected claim is held as not an appeal. A rule that puts an item
+back in Work now for a check or a follow-up is left to the send's own holds, as
+before, so a person's "Checked: still unpaid" still lets a fax go. Tested through
+the API on the server's store and the serverless dashboard copy;
+docs/OPERATIONS.md says what the button does for each.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                          |  4 +-
+ remitwatch/api.py                           | 22 +++++--
+ tests/test_dispute_after_corrected_limit.py | 66 +++++++++++++++++++++
+ 3 files changed, 85 insertions(+), 7 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 1c50445ae2bbad6203e1e5eed3c57619786482d8..442683422490401cbaf363350f3fae0db70203da 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1222,9 +1222,9 @@ Each finding shows its filing date and where the window comes from. Read in the
+ 
+ A claim fixed and sent again runs on a different clock from an appeal. Where the payer publishes it, the finding's date is that clock: Medicare Part B takes no corrected claims, so a clerical error (a wrong or missing modifier or code) is fixed by a reopening within one year of the remittance, information or records the claim lacked go in a redetermination within 120 days (a reopening takes no documents), and a claim returned as unprocessable (remark MA130, on the line or the claim) needs a new claim within one calendar year of the date of service; the instructions on the item say which; Humana Medicare Advantage takes a corrected claim within one year (its tip sheet counts from the original determination, its manual's filing limit from the date of service, so the earlier date is shown); Anthem Medicare Advantage within 365 days of the date of service; Humana's Kentucky Medicaid plan within 365 days of the date of service (marked not confirmed, because the remittance does not say whether the member is in the Kentucky or the Indiana plan, and Indiana's limits are shorter). For other payers the participation agreement sets the corrected-claim limit, usually counted from the date of service and often 90 days, so the finding keeps the appeal date, says so, and counts on the Data tab as resting on a window not yet confirmed. UHC Integrated Services (Wausau) is treated like UMR: UnitedHealthcare's 12 months, not confirmed for the plan itself. A participation agreement can set different periods for anything here, so treat the dates as estimates. To change a window, edit `APPEAL_RULES` or `CORRECTED_RULES` in `remitwatch/codes.py`.
+ 
+-A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day, and its next step says not to appeal and what the corrected claim changes. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. The item's last day is the same as before.
++A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day, and its next step says not to appeal and what the corrected claim changes. "Fax it to the payer" holds it: no appeal is faxed for it. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. The item's last day is the same as before.
+ 
+-The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day, and its next step says not to send a corrected claim. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. The item's last day is the same as before. A payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before.
++The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day, and its next step says not to send a corrected claim. Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. The item's last day is the same as before. A payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before.
+ 
+ A modifier denial the payer itself pays as billed. Some plans deny a line for a missing or wrong modifier (CO-16 with N822, for example a visit billed with modifier 57 on a surgery day) and later pay most such lines as billed: on the original claim, the modifier unchanged, with no corrected claim. Detection reads each payer's own record for the denial: its other lines of the same code (every level of an office visit counts) with the same modifiers, denied with the same reason and remark, then paid as billed by a later answer, against those it paid only once corrected (a replacement claim, or other modifiers). Where it paid at least three as billed, and more than it paid once corrected, the new denial is not a billing error to correct. Its step asks the payer to reprocess the line as billed, with the visit note, names how many it paid that way and the newest one, says one request can list every denial like it still open, and says not to send a corrected claim changing the modifier. Its kind of work is "Appeal with the visit note", its date is the payer's window to dispute, and its packet is a dispute that names the payer's record. If that window closes while a later corrected-claim limit is still open, a corrected claim goes only where the note shows the modifier was wrong; otherwise the item is let go. A payer that paid the earlier ones only once corrected, fewer than three, another payer's record, Medicare Part B (its clerical fixes have their own routes) and a payer that takes no appeal of a claim denial keep the corrected claim, as before.
+ 
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index b51eefc603e17dd751d1b5231ef6ddc9c492a78e..10f9646147d069224348b1d80e26341d30c8cc28 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -6449,6 +6449,18 @@ def _vouch(f: dict) -> dict | None:
+         conn.close()
+ 
+ 
++def _letter_kind(f: dict) -> str:
++    """The kind of work (insights.work_type) a fax from the item's panel or the bulk list is checked against: its signal's,
++    or, for an item open only under a later window (states' open_late), that window's, as every list reads it: a corrected
++    claim's denial past its corrected-claim limit is a dispute a letter carries, and an appeal's denial past its window to
++    appeal is a corrected claim sent from EMA, never an appeal (review of 11 Dec 2026). A rule that puts an item back in Work
++    now for a check or a follow-up (states.WORK_AGAIN) is not read here: the send's own holds stop such an item (its
++    appeal_block), and a person's "Checked: still unpaid" lifts them."""
++    from .insights import work_type
++    rule = f.get("state_rule")
++    return work_type(f.get("signal"), f.get("actionable"), f.get("carc"), rule if rule == "open_late" else None, f.get("late_kind"))
++
++
+ @app.post("/api/appeals/send", dependencies=[Depends(require_xhr)])
+ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth), request: Request = None):
+     """One item all the way to the payer: the visit note from EMA where the appeal rests on it (Claude reviews it and
+@@ -6465,8 +6477,7 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
+         raise HTTPException(400, "finding_id is required")
+     detail = finding_detail(fid, "ok")
+     f = detail["finding"]
+-    from .insights import work_type
+-    kind = work_type(f.get("signal"), f.get("actionable"), f.get("carc"))
++    kind = _letter_kind(f)
+     out = {"finding_id": fid, "payer_group": f.get("payer_group"), "cents": f.get("shortfall_cents"), "kind": kind}
+ 
+     def held(code: str, reason: str, **kw) -> dict:
+@@ -6734,7 +6745,6 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
+     Worklist's Service filter, so the list is the services the page shows (an unknown one is a 400); `flag`: its Flags
+     filter (remitwatch.flags), the same way."""
+     from . import fax, modmed
+-    from .insights import work_type
+     fam = _family_sql(family, _columns())       # refused before anything else, paused or not
+     fl = _flag_sql(flag)
+     if not bulk_appeals_on():
+@@ -6747,7 +6757,9 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
+     chosen = ([payer] if payer else []) + (list(fam[1]) if fam else [])
+     today = _day(0)
+     if _bulk_ready(cols):
+-        items = rows(f"""SELECT finding_id, payer_group, signal, actionable, carc, shortfall_cents, appeal_deadline FROM findings
++        # each item's kind as the send checks it (_letter_kind): a later window the store keeps names it
++        late = ", ".join(c if c in cols else f"NULL AS {c}" for c in ("state_rule", "late_kind"))
++        items = rows(f"""SELECT finding_id, payer_group, signal, actionable, carc, shortfall_cents, appeal_deadline, {late} FROM findings
+                          WHERE {cond} AND {BULK_RULE} AND claim_key IS NOT NULL{by_choice}
+                          ORDER BY appeal_deadline, COALESCE(shortfall_cents, 0) DESC, finding_id LIMIT ?""",
+                       (*params, today, *chosen, limit))
+@@ -6774,7 +6786,7 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
+     for i in items:
+         if i["finding_id"] in sent:
+             continue
+-        k = work_type(i["signal"], i["actionable"], i["carc"])
++        k = _letter_kind(i)
+         pg = i["payer_group"] or ""
+         # a group of many insurers keeps no number: its appeals are faxed by hand (fax.shared_group); a payer that files no
+         # faxed first-level appeal (fax.no_fax) gets them on its portal or by mail
+diff --git a/tests/test_dispute_after_corrected_limit.py b/tests/test_dispute_after_corrected_limit.py
+index 91f85c52d925811dc597143608b097f343da5957..01a826f8c5a8786046b623e59083edb77659a01c 100644
+--- a/tests/test_dispute_after_corrected_limit.py
++++ b/tests/test_dispute_after_corrected_limit.py
+@@ -260,3 +260,69 @@ def test_the_packet_is_a_dispute_as_billed_past_the_limit_and_the_correction_ins
+     else:
+         assert "corrected claim (frequency code 7)" in (p["corrected_claim_instructions"] or ""), p["corrected_claim_instructions"]
+     w.store.close()
++
++
++def _send_site(w: World, host: str, tmp_path, monkeypatch, today: str):
++    """The API on the analysed store as each host serves it (the server's store file; the serverless host's dashboard copy of
++    the compact store), on `today` where the practice is, with the practice's details filled in and a fax line set up."""
++    import datetime as dt
++
++    from fastapi.testclient import TestClient
++
++    from remitwatch import api, appeals, cloud, fax, runtime
++    from tests.fake_fax import FakeLine
++    w.store.conn.commit()
++    if host == "server":
++        monkeypatch.setattr(api, "DB_PATH", str(tmp_path / "s.sqlite"))
++    else:
++        from remitwatch.state import LocalState
++        root = tmp_path / "state"
++        cloud.save_serving(LocalState(str(root)), w.store.conn)
++        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
++        monkeypatch.setenv("REMITWATCH_STATE_DIR", str(root))
++        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
++    w.store.close()
++    monkeypatch.setattr(runtime, "_utc_now", lambda: dt.datetime.fromisoformat(today + "T17:00:00+00:00"))
++    monkeypatch.setattr(api, "SHOW_PHI", False)
++    for k, v in {"name": "Test Dermatology", "address": "1 Main St, Anytown KY", "tin": "61-0000000", "npi": "1999999999",
++                 "phone": "(270) 555-0100", "fax": "(270) 555-0101", "email": "billing@example.org"}.items():
++        monkeypatch.setitem(appeals.PRACTICE, k, v)
++    line = FakeLine()
++    monkeypatch.setattr(fax, "provider", lambda env=None: line)
++    monkeypatch.setattr(fax, "configured", lambda env=None: True)
++    return TestClient(api.app)
++
++
++def _send(c, fid: str) -> dict:
++    # the remittances here are months older than the day pinned: a person's "still unpaid in EMA" lets the send go on
++    return c.post("/api/appeals/send", json={"finding_id": fid, "stale_ok": True}, headers={"X-Requested-With": "remitwatch"}).json()
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_the_fax_from_the_panel_takes_the_dispute_past_the_corrected_claim_limit(host, tmp_path, monkeypatch):
++    """The step past the corrected-claim limit is a dispute with its packet and the payer's fax: "Send to payer" works it as
++    one (the kind of work the item's later window names), never holding it as a corrected claim to send from EMA. Here it
++    stops only at the payer's fax number, which nobody has saved yet."""
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _surgery_day(w)
++    w.run(today=LATE)
++    fid = _item(w)["finding_id"]
++    r = _send(_send_site(w, host, tmp_path, monkeypatch, LATE), fid)
++    assert (r["status"], r["kind"], r["code"]) == ("held", "note", "no_number"), r
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_the_fax_from_the_panel_holds_an_appeal_past_its_window_as_a_corrected_claim(host, tmp_path, monkeypatch):
++    """The other way round: an appeal's denial past its window to appeal, open only under its payer's corrected-claim limit,
++    takes a corrected claim from EMA. No appeal is faxed for it, whatever the payer's later limit."""
++    from tests.test_corrected_claim_limit_late import LATE as LATE_FIX
++    from tests.test_corrected_claim_limit_late import _item as _visit_item
++    from tests.test_corrected_claim_limit_late import _postop_visit
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _postop_visit(w)
++    w.run(today=LATE_FIX)
++    f = _visit_item(w)
++    assert (f["state_rule"], f["late_kind"]) == ("open_late", "corrected"), f["state_basis"]
++    r = _send(_send_site(w, host, tmp_path, monkeypatch, LATE_FIX), f["finding_id"])
++    assert (r["status"], r["kind"], r["code"]) == ("held", "fix", "not_appealable"), r
++    assert r["reason"] == "This one is corrected in EMA and sent again as a claim, not appealed.", r
+-- 
+2.43.0
+

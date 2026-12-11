@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 13:37:11 +0000
+Subject: [PATCH 17/20] Past a corrected-claim limit that stands in for the
+ agreement's, the step checks it first
+
+The review of 11 Dec 2026 (L2) found that the dispute after a corrected-claim limit (states.dispute_after_correction) also
+reads payers whose limit on file is no number of their own. UnitedHealthcare's 90 days is its guide's example of an
+agreement's filing limit, and the Federal Employee Program's is the common 90 days: the participation agreement's own
+number is not on file for either. Past those 90 days the drawer stated as fact that a corrected claim sent now would be
+denied as late, and said to send none, though the agreement may allow one still, which is the better fix.
+
+Now those two rules are marked as standing in for the agreement's limit (codes.CORRECTED_RULES 'agreement'), and for such
+an item the drawer says the limit on file is a common one, not the agreement's, and its first step is to check the
+agreement: if its limit has not passed, send the corrected claim (frequency 7) with the fix; if it has, file the dispute.
+The route, the dates and the amount are unchanged, and payers whose limit is their own (Humana Medicare Advantage's year)
+keep "would be denied as late". The list still files such an item under its first problem's kind, Fix and resubmit, which
+OPERATIONS.md now says; moving the kind to the dispute (work_type and kind_sql read no late window, nor does the page) is
+left for a change of its own.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                          |  2 +-
+ remitwatch/codes.py                         |  5 ++--
+ remitwatch/story.py                         | 32 ++++++++++++++++++---
+ tests/test_dispute_after_corrected_limit.py | 29 +++++++++++++++++++
+ 4 files changed, 61 insertions(+), 7 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 4046002af22d405c1972f6cf199d3b57e7d240d3..0991228fb09e6eb14f4b2fa60e9e3f123be7e8d8 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1323,7 +1323,7 @@ Each finding shows its filing date and where the window comes from. Read in the
+ 
+ A claim fixed and sent again runs on a different clock from an appeal. Where the payer publishes it, the finding's date is that clock: Medicare Part B takes no corrected claims, so a clerical error (a wrong or missing modifier or code) is fixed by a reopening within one year of the remittance, information or records the claim lacked go in a redetermination within 120 days (a reopening takes no documents), and a claim returned as unprocessable (remark MA130, on the line or the claim) needs a new claim within one calendar year of the date of service; the instructions on the item say which; Humana Medicare Advantage takes a corrected claim within one year (its tip sheet counts from the original determination, its manual's filing limit from the date of service, so the earlier date is shown); Anthem Medicare Advantage within 365 days of the date of service; Humana's Kentucky Medicaid plan within 365 days of the date of service (marked not confirmed, because the remittance does not say whether the member is in the Kentucky or the Indiana plan, and Indiana's limits are shorter). For other payers the participation agreement sets the corrected-claim limit, usually counted from the date of service and often 90 days, so the finding keeps the appeal date, says so, and counts on the Data tab as resting on a window not yet confirmed. UHC Integrated Services (Wausau) is treated like UMR: UnitedHealthcare's 12 months, not confirmed for the plan itself. A participation agreement can set different periods for anything here, so treat the dates as estimates. To change a window, edit `APPEAL_RULES` or `CORRECTED_RULES` in `remitwatch/codes.py`.
+ 
+-Past the corrected-claim limit, a dispute (the judge's reads of 11 Dec 2026). Some payers take a dispute of their answer for longer than they take a corrected claim: Humana Medicare Advantage takes a corrected claim within one year of the date of service and a claim dispute within 18 months of its answer, and a payer whose corrected-claim limit in `CORRECTED_RULES` closes before its dispute window is read the same way. Such an item is dated by the corrected claim's limit and keeps the dispute's last day beside it. Once the corrected claim's limit has passed, a corrected claim would be denied as late, so the item is open only under the dispute window: its next step is a claim dispute that asks the payer to reprocess the line with the same fix (a visit with modifier 57 beside a 90-day procedure argues the decision to operate, or modifier 25 for a separate problem), filed the way the payer takes disputes, with the visit note. Its Due column says "Dispute by", and it closes when the dispute window closes. RemitWatch builds no packet and sends no fax for it: its packet gives a corrected claim's instructions for this kind of item. Traditional Medicare (a claim returned as unprocessable, MA130, has no appeal rights) and Kentucky Medicaid (no appeal of an ordinary denial) keep their own routes.
++Past the corrected-claim limit, a dispute (the judge's reads of 11 Dec 2026). Some payers take a dispute of their answer for longer than they take a corrected claim: Humana Medicare Advantage takes a corrected claim within one year of the date of service and a claim dispute within 18 months of its answer, and a payer whose corrected-claim limit in `CORRECTED_RULES` closes before its dispute window is read the same way. Such an item is dated by the corrected claim's limit and keeps the dispute's last day beside it. Once the corrected claim's limit has passed, a corrected claim would be denied as late, so the item is open only under the dispute window: its next step is a claim dispute that asks the payer to reprocess the line with the same fix (a visit with modifier 57 beside a 90-day procedure argues the decision to operate, or modifier 25 for a separate problem), filed the way the payer takes disputes, with the visit note. Its Due column says "Dispute by", and it closes when the dispute window closes. RemitWatch builds no packet and sends no fax for it: its packet gives a corrected claim's instructions for this kind of item. Traditional Medicare (a claim returned as unprocessable, MA130, has no appeal rights) and Kentucky Medicaid (no appeal of an ordinary denial) keep their own routes. Where the corrected-claim limit on file only stands in for the participation agreement's own, which is not on file (UnitedHealthcare's and the Federal Employee Program's, marked `agreement` in `CORRECTED_RULES`: the date shown is a common 90 days), the step never says a corrected claim would be denied as late: it says the limit is not the agreement's and asks first to check the agreement, then to send the corrected claim with the fix if its limit has not passed, else the dispute (the review of 11 Dec 2026). The list still files such an item under its first problem's kind of work, "Fix and resubmit".
+ 
+ How a date is counted. A window the payer states in months or years is counted in calendar months to the same day of the month (Humana's 18 months from May 24, 2025 end on November 24, 2026; two years from March 5, 2026 end on March 5, 2028), or on the month's last day when it has no such day (18 months from August 31 end on the last day of February). A window stated in days is counted in days. Medicare Part B's 120 days for a redetermination run from receipt of the remittance, which the regulation presumes is 5 days after its date (42 CFR 405.942(a)(1)), so the date shown is 125 days after the remittance. A window is open through the whole of its last day where the practice is: the site's "today" is the date in `REMITWATCH_TZ` (Eastern unless set), so an item due today stays listed, and Appeal by fax works, until midnight there.
+ 
+diff --git a/remitwatch/codes.py b/remitwatch/codes.py
+index 5bd3599a86ba2b6341270700b8dc2e0ae57abc7f..1057d08528a8db8c1dc02fde7de54e11a309d614 100644
+--- a/remitwatch/codes.py
++++ b/remitwatch/codes.py
+@@ -641,7 +641,7 @@ def _public(r: dict, **extra) -> dict:
+     out.update(months=r.get("months"), year_end=r.get("year_end"), receipt_days=int(r.get("receipt_days") or 0), legal=r.get("legal"),
+                since=r.get("since"), before=_public(r["before"]) if r.get("before") else None, no_appeal=bool(r.get("no_appeal")),
+                no_appeal_step=r.get("no_appeal_step"), cob=r.get("cob"))
+-    for k in ("clock", "or_dos", "resubmit_denials", "crossover", "process", "channel"):
++    for k in ("clock", "or_dos", "resubmit_denials", "crossover", "process", "channel", "agreement"):
+         if k in r:
+             out[k] = r[k]
+     out.update(extra)
+@@ -1045,7 +1045,7 @@ CORRECTED_RULES: list[dict] = [
+      "source": "Anthem Blue Cross and Blue Shield Medicaid (Kentucky) Reimbursement Policy G-16001, Corrected Claims (last approved 08/28/2023)"},
+     # A participating provider's FEP claims, corrected ones included, go within the agreement's filing limit (Anthem's provider
+     # manual); the brochure's December 31 is the member's own deadline (deadlines reviews r1-1, r2-3)
+-    {"match": FEP_GROUP, "plan": FEP_PLAN, "kinds": None, "days": 90, "clock": "dos", "verified": False,
++    {"match": FEP_GROUP, "plan": FEP_PLAN, "kinds": None, "days": 90, "clock": "dos", "verified": False, "agreement": True,
+      "label": "Federal Employee Program (Anthem): a corrected claim goes within the filing limit in the participation agreement, counted from "
+               "the date of service: FEP claims go 'within the timeframe listed in the Provider or Facility Agreement', and 'Any rejected "
+               "Claims must be corrected and resubmitted within the timely filing period'. The agreement's number is not on file: the date "
+@@ -1053,6 +1053,7 @@ CORRECTED_RULES: list[dict] = [
+      "source": FEHBP_MANUAL + "; the same manual, Claims Filing Tips, Proof of Timely Filing"},
+     # the 90 days is the guide's example of an agreement's limit, not the practice's own number (deadlines review r1-8)
+     {"match": r"^(UnitedHealthcare|UHC)(?! Integrated)", "kinds": None, "days": 90, "clock": "dos", "verified": False,
++     "agreement": True,
+      "label": "UnitedHealthcare: a corrected claim must reach it within the participation agreement's filing limit, counted from the date of "
+               "service ('This number of days also applies to submission of corrected claims'). The agreement's number is not on file: "
+               "the date shown uses the guide's own example, 90 days",
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index bffa68e6ac27fa6366e969a57e22d16b4e67d153..84cbe90d6514ae22fd7d255b1a82ba0af74f45eb 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -1587,15 +1587,30 @@ DATED_WORDS = ("medicare_open",)
+ LATE_RULES = ("open_late", "medicare_open")
+ 
+ 
++def _agreement_limit(f: dict) -> bool:
++    """The corrected-claim limit on file for the item's payer stands in for the participation agreement's own number, which
++    is not on file (codes.CORRECTED_RULES 'agreement': the date shown is a common one, such as a guide's example)."""
++    from . import codes
++    r = codes.corrected_rule(f.get("payer_group"), f.get("payer_kind"), f.get("rarc"), f.get("signal"), str(f.get("carc") or ""),
++                             **codes.rule_facts(f))
++    return bool(r and r.get("agreement"))
++
++
+ def _late_words(st: dict, f: dict | None = None) -> str:
+     """'Its own deadline passed on <date>; <window> is open until <date>.' for an item open only under a later window. A
+     denial a corrected claim fixes (`f`), open only under the payer's dispute window (states.dispute_after_correction),
+-    names the corrected claim's limit that passed: a corrected claim sent now would be denied as late."""
++    names the corrected claim's limit that passed: a corrected claim sent now would be denied as late. Where that limit
++    stands in for the agreement's own, which is not on file (_agreement_limit), it says so instead (the review of 11 Dec
++    2026, L2: the words had stated a guide's example as the payer's limit)."""
+     late = st.get("late_window") or {}
+     own = S._later(st.get("deadline"), st.get("legal_deadline"))
+     if not late or not own:
+         return ""
+     if (f or {}).get("actionable") == "correct_and_resubmit" and late.get("process") == "appeal":
++        if _agreement_limit(f or {}):
++            return (f"The limit on file for a corrected claim passed on {day(own)}, but it is a common limit, not the participation "
++                    f"agreement's own, which is not on file: a corrected claim may still be on time; {late['what']} is open until "
++                    f"{day(late['date'])} ({_short(late['basis'], 120)}).")
+         return (f"The limit for a corrected claim passed on {day(own)}, so one sent now would be denied as late; {late['what']} is "
+                 f"open until {day(late['date'])} ({_short(late['basis'], 120)}).")
+     return f"Its own deadline passed on {day(own)}; {late['what']} is open until {day(late['date'])} ({_short(late['basis'], 120)})."
+@@ -2815,9 +2830,18 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+         if lw.get("date") and not late:
+             # a rule of its own decided the state (a person's Started): the dispute's last day is still the one to act by
+             deadline, basis = lw["date"], lw.get("basis")
+-        steps += [f"File it as a claim dispute the way {grp} takes it, with the visit note of {day(f.get('service_date'))}. Send no corrected "
+-                  "claim: past its limit it would be denied as late.",
+-                  "Write the dispute's reference number in Mark sent."]
++        if _agreement_limit(f):
++            # the limit on file is a common one, not the agreement's (codes.CORRECTED_RULES 'agreement'): a corrected claim may
++            # still be on time, and is the better fix where it is
++            change = _corrected_change(f, fx, tail=False)
++            change = change[:1].lower() + change[1:] if change[1:2].islower() else change
++            steps += [f"First check the corrected-claim limit in {_poss(grp)} participation agreement. If it has not passed, send the "
++                      f"corrected claim (frequency 7) instead: {change}; then Mark sent. If it has, file the dispute.",
++                      f"File it as a claim dispute the way {grp} takes it, with the visit note of {day(f.get('service_date'))}."]
++        else:
++            steps += [f"File it as a claim dispute the way {grp} takes it, with the visit note of {day(f.get('service_date'))}. Send no "
++                      "corrected claim: past its limit it would be denied as late."]
++        steps.append("Write the dispute's reference number in Mark sent.")
+         who = "Coder reads the note, then the biller files it"
+         buttons += ["copy_instructions", "mark_sent"]
+     else:
+diff --git a/tests/test_dispute_after_corrected_limit.py b/tests/test_dispute_after_corrected_limit.py
+index dabd39d99fbb36a71961570bf11afd4b1d5fa1d7..6348141ec42504e636a1f2486eb4e8ea03b571b6 100644
+--- a/tests/test_dispute_after_corrected_limit.py
++++ b/tests/test_dispute_after_corrected_limit.py
+@@ -154,3 +154,32 @@ def test_a_dispute_a_person_started_is_dated_by_the_dispute_window(tmp_path, com
+         assert n["deadline"] == "2026-10-02", (n["deadline"], n["basis"])
+     finally:
+         store.close()
++
++
++# UnitedHealthcare: a corrected claim within the participation agreement's filing limit, which is not on file (the date on
++# file is the guide's own example, 90 days from the service); a reconsideration within 12 months of the remittance
++UHC_PAST = "2025-08-01"         # past the 90 days (Jun 10, 2025), inside the 12 months (Apr 2, 2026)
++
++
++@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
++def test_a_corrected_claim_limit_that_stands_in_for_the_agreements_is_checked_before_the_dispute(tmp_path, compact):
++    """The review of 11 Dec 2026 (L2): past a corrected-claim limit the rules do not confirm (the agreement's own number
++    is not on file), the step never says a corrected claim sent now would be denied as late. It asks to check the
++    agreement's limit first: still open, the corrected claim goes with the fix; passed, the dispute goes."""
++    from remitwatch import story
++    book = clean_visits(1, 25, "99215", "312.40", "131.45", cfi="CI", dos=DOS)
++    got = _run(tmp_path, compact, book + [claim(300, VISIT + REPAIR, cfi="CI", dos=DOS)], PAY, "UNITEDHEALTHCARE", "87726", today=UHC_PAST)
++    store = got.pop("_store")
++    try:
++        f = got["DENIED_MISSING_MODIFIER"]
++        assert (f["payer_group"], f["state_rule"], f["late_kind"]) == ("UnitedHealthcare", "open_late", "appeal"), \
++            (f["payer_group"], f["state_rule"], f["late_kind"], f["state_basis"])
++        nxt = story.next_step(store.conn, f["finding_id"], today=UHC_PAST)
++        words = " ".join([nxt["action"]] + list(nxt["steps"]))
++        assert nxt["route"] == "appeal" and "Dispute the denial with UnitedHealthcare" in nxt["action"], (nxt["route"], nxt["action"])
++        assert "would be denied as late" not in words, words
++        assert "not the participation agreement's own" in nxt["action"], nxt["action"]
++        assert nxt["steps"][0].startswith("First check the corrected-claim limit in UnitedHealthcare's participation agreement"), nxt["steps"]
++        assert "frequency 7" in nxt["steps"][0], nxt["steps"][0]
++    finally:
++        store.close()
+-- 
+2.43.0
+

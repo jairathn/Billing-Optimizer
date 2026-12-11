@@ -57,7 +57,7 @@ private files, the measure, the four environments, the scans and the release). I
 - At 12:30 the owner asked how much was left ("This is getting egregious"; "I mean done with everything. The whole
   checklist"): about 15 hours of machine time at the session's estimate, in two releases (below). The owner did not
   object to two releases.
-- Not answered yet: whether to rewrite the work branch's history (below), the owner's questions of the money-gaps work
+- Not answered yet: the owner's questions of the money-gaps work
   (15 ids in `plans/progress/money-gaps.md`, "The owner's questions", put to the owner as 13 questions in plain words),
   and 45 to 135 minutes a week of the practice's people for spot checks (not built).
 
@@ -80,26 +80,29 @@ does not gate release 1; if it fails again after fresh exports, read the diagnos
   round 3 (the second payer), each once accepted, the critic's five findings, then the same checks and the push.
 - A group or commit with an open high or medium finding is left out of a release, never shipped with it.
 
-**Privacy: what is where, and what the owner decides** (none of it is on main but item 3):
-1. A real payer plan's name (flagged by a review as a possible alias of the practice's): a build agent's test held it in
-   g-writeoffs' early commits on 10 Dec, and the reviewers' own text quoted it in results/round1b.json. It was in the
-   trees of the work branch's commits 19dbf23 to 7e6dcc8 (32 commits), including 074e68c, f18ecc7, 6baa0a1, 8967128 and
-   3fcae87, the bases of the local list/*, s5/* and merge/money-gaps branches: never push those branches as they are.
-   Masked in the current tree at 5e89677, and in the private alias list check_push.sh reads.
-2. The judge read's real amounts, code combinations and day offsets: builders copied a few from their private task files
-   into early test commits of the list fixes, which later commits replaced; the hourly saves pushed those commits as
-   patch files (in the work branch's tree until the fold of 11 Dec, still in its history since 08:55). No name, date of
-   service, claim, member or check number was among them. At the pause each list branch's early commits were folded
-   into one (plans/progress/list-quality/fold_map.md), and the saved patches were made again from the folded branches,
-   so the current tree holds none (taskvals_check.py counts them where the task files exist).
+**Privacy: what was where, and what was done** (on the owner's word of 11 Dec: "I'll take your recommendation for the
+history"):
+1. A real payer plan's name (flagged by a review as a possible alias of the practice's) and 2. a few of the judge
+   read's real amounts, code combinations and day offsets (copied by builders from their private task files into early
+   test commits of the list fixes, which the hourly saves pushed as patch files) were in the work branch's commits from
+   the checkpoint of 04:30 on. No name, date of service, claim, member or check number was among them, and none of it
+   reached main. At about 19:00 UTC the work branch's history was rewritten from that checkpoint (git filter-branch,
+   each new commit signed): the plan name is replaced by "[a payer plan's name]" in every version of the two files that
+   held it, and the saved list patches were taken out of the old checkpoints (the current, clean ones are in the newest
+   commit). A scan of every file version and message of the branch since main finds neither. Every commit from that
+   checkpoint on has a new hash: plans/progress/money-gaps/wip/rewrite_map.txt maps each old hash to its new one, and
+   the documents' references were updated (the results in wip/results/ keep the old ones). GitHub can keep the old
+   commits reachable by their hashes for a while; GitHub's support removes cached commits on request. The plan name is
+   in the private alias list the checks before every push read, and the list branches were folded
+   (plans/progress/list-quality/fold_map.md), so neither comes back.
 3. On main already: a guard test (tests/test_guard_b_ema_side.py, from the review of 9 Dec) told one real item's
    amount and code; the branch's 6fa8d2d (folded into list/unposted) tells it in invented figures, and main's history
    keeps it. And one real item's priced amount and its plan's group rate (the amounts review's F8) are in main's
    remitwatch/detect.py comments, tests/test_expected_amounts.py and plans/progress/guard-DE.md since an earlier
-   review: still to be told in invented figures (a small commit, before release 1).
-Release 1 therefore goes to main as one new commit whose tree is the release head's, never as the branch's history
-(the progress file's R2, step 5). Rewriting the work branch's history (a force-push) to drop items 1 and 2 from it, and
-main's history for item 3, is the owner's call.
+   review: still to be told in invented figures (the progress file's R2, step 0). main's history is left as it is
+   (rewriting it would disturb both sites' deploys).
+Release 1 goes to main as one new commit whose tree is the release head's, never as the branch's history (the progress
+file's R2, step 5).
 
 **Where everything is.**
 - `plans/progress/money-gaps/wip/`: every build worktree saved as patches (`save.sh`; `apply.sh` makes them again),
@@ -110,7 +113,7 @@ main's history for item 3, is the owner's call.
   workflow script of 10 and 11 Dec).
 - `plans/progress/list-quality/`: the list fixes saved as patches (`save_list.sh`; it also saves the two step-5
   worktrees s5-sp and s5-dw), and `fold_map.md` (the fold of 11 Dec: each branch's old commits and their new ones).
-- The merge branch merge/money-gaps is local; its head 3fcae87 is 6600124's second parent (the progress file's R0).
+- The merge branch merge/money-gaps is local; its head a23f74d is 6e86766's second parent (the progress file's R0).
 - `plans/tools/privwords/check_push.sh`: the checks before every push, in one script (README there).
 - Private, not in git, in this container only: `$RW_PRIV` (/root/rw-priv: the private world and its measure of main,
   the judge read's packs and verdicts `judge/gold.json`, the private word lists, the list-fix runs' unredacted results in
@@ -124,8 +127,8 @@ main's history for item 3, is the owner's call.
 
 **Where each stream stood when it stopped** (details in `plans/progress/money-gaps.md`, "Resume here, 11 Dec", and each
 review's findings in full in `plans/progress/money-gaps/wip/results/`):
-- In the work branch's history now: holdings, the takeback state, the Work rows fix (074e68c), and write-offs with
-  short payments (the merge branch, merged at 6600124 after two reviews; one medium open, the progress file's R2 step 0).
+- In the work branch's history now: holdings, the takeback state, the Work rows fix (f6f2d07), and write-offs with
+  short payments (the merge branch, merged at 6e86766 after two reviews; one medium open, the progress file's R2 step 0).
 - Release 1's list fixes: unposted and states through their answer to the second review (not reviewed yet: the gate);
   story and patient through their second review (two mediums open each), amounts through its answer to the first review
   (its report cut off at the stop; its commits kept); the row fix's answer reviewed, one medium open.

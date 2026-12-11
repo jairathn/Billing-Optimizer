@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:56:45 +0000
+Subject: [PATCH 2/7] Name the payer's bonus in the deposit a payment to post
+ is found by
+
+A payment EMA never posted that paid real claims beside a fund's bonus is
+now listed for the claims' money alone. Its step still said to find the
+deposit "for that date and amount", while the deposit holds the bonus
+too, or less a bonus the payer took back: the poster would look for an
+amount the bank does not show.
+
+Where the item's evidence carries the bonus, the deposit step now says the
+deposit also carries the payer's bonus (or that the payer took part of an
+earlier bonus back from it), outside any claim, which EMA does not post to
+a claim, and names the deposit. The amount to post is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/story.py               | 7 +++++++
+ tests/test_unposted_list_fixes.py | 4 ++++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index a55a7feb4164d7c0245a3ceb110526cdac78a570..aaaed7acb28c3195d7e8c16a67f82ca31ffb54ce 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -3128,6 +3128,13 @@ def _post_step(f: dict, fx: dict, st: dict):
+     steps = ["Find the deposit on the bank statement (or the payer's portal) for that date and amount.",
+              "Post each claim line of the remittance in EMA under that trace: payment, contractual adjustment and patient share as the 835 shows.",
+              "If EMA posted it under another number, correct the number; if it never arrived, ask the payer to reissue it."]
++    bonus = int(ev.get("bonus_cents") or 0) if f.get("signal") == "REMIT_NOT_POSTED" else 0
++    if bonus:
++        # ema_checks: a payer's bonus beside the claims is never part of the money to post, but it moves the deposit
++        dep = f" The deposit is {usd(ev.get('deposit_cents'))}." if ev.get("deposit_cents") is not None else ""
++        steps[0] = (steps[0][:-1] + ": " + (f"it also carries the payer's bonus of {usd(bonus)}" if bonus > 0 else
++                                             f"the payer took {usd(-bonus)} of an earlier bonus back from it")
++                    + f", outside any claim, which EMA does not post to a claim.{dep}")
+     return action, steps, "Payment poster", None, "Post it now: the deposit is in the bank and nobody else will find it"
+ 
+ 
+diff --git a/tests/test_unposted_list_fixes.py b/tests/test_unposted_list_fixes.py
+index ca242f604168b26d0e68a77a8baa18b3c9205954..cf515a09ded6a161d3502e34e37f3fc3e9a5bd9f 100644
+--- a/tests/test_unposted_list_fixes.py
++++ b/tests/test_unposted_list_fixes.py
+@@ -219,6 +219,10 @@ def test_a_bonus_taken_back_beside_a_claim_ema_never_posted_never_hides_the_clai
+     got = listed(store, tk)
+     assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 8200)], said(store, tk)
+     assert json.loads(got[0]["evidence"])["claim_paid_cents"] == 8200
++    d = _drawer(store, got[0], "2026-05-03")
++    assert d["expected"] == 8200 and "$82.00" in d["text"], d["text"]
++    for words in ("took $24.00 of an earlier bonus back", "The deposit is $58.00"):
++        assert words in d["text"], (words, d["text"])
+ 
+ 
+ def test_a_bonus_code_on_a_claim_that_pays_less_than_it_charged_is_still_claim_money(world, tmp_path):
+-- 
+2.43.0
+

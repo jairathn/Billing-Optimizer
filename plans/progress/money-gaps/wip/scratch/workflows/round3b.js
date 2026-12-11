@@ -44,7 +44,7 @@ const AUDIT_FILES = 'every test file that names self_audit, _cov_, short_payment
 const DET_FILES = 'every test file that names a function you changed in detect.py, ema_checks.py, states.py or codes.py (grep; for run_secondary_not_billed also grep SECONDARY_NOT_BILLED and secondary_not_billed in tests/), tests/test_cloud.py and tests/test_runlog.py'
 
 
-const LISTNOTE = `ALSO IN FLIGHT: the list fixes of 11 Dec (the judge read of 162 Work now items) are on branches made at 074e68c, a
+const LISTNOTE = `ALSO IN FLIGHT: the list fixes of 11 Dec (the judge read of 162 Work now items) are on branches made at f6f2d07, a
 later head that holds this worktree's base. Three commits on branch list/patient change the second payer's rule too: 14b8cb8 (a
 second payer that paid $0 on every earlier bill is a patient balance at its follow-up), d382853 (a claim to a Medicaid plan
 after the first payer is worth its rate less that payment) and d0bae29 (a second payer is not "never billed" before the

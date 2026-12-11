@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:29:29 +0000
+Subject: [PATCH 19/20] A check-first item still goes by fax once a person
+ checked it: the send reads only a later window's kind
+
+The review of 11 Dec 2026 asked the fax send to read the item's state rule with its
+later window's kind (insights.work_type). An item EMA shows settled, or the archive
+shows likely paid, is in Work now under a check-first rule (settled_in_ema,
+check_first: kind "check"), and the send's own hold for it (check_first) is lifted
+by the person's "Checked: still unpaid, fax it". Read as "check", such an item
+would be held as not an appeal even after the check. The send reads the state rule
+only where it is open_late (api._letter_kind, 59d66e4); this test holds that: the
+check-first item is held until the person checks, then faxed. It was seen to fail
+with the state rule read in full. No rule changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_api_review.py | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/tests/test_api_review.py b/tests/test_api_review.py
+index 3025c4f02617e08c7fa35b6a30f016fae008505d..00e04bc7aa27d3f618858e183bf08108c4ca7549 100644
+--- a/tests/test_api_review.py
++++ b/tests/test_api_review.py
+@@ -834,6 +834,19 @@ def test_a_line_ema_shows_settled_or_the_archive_shows_likely_paid_goes_only_aft
+     assert r["status"] == "sent" and len(site.line.sent) == 1, r
+ 
+ 
++@pytest.mark.parametrize("block,rule", [("settled_in_ema", "settled_in_ema"), ("likely_paid", "check_first")])
++def test_a_check_first_item_goes_once_a_person_checked_whatever_its_state_rule(site, monkeypatch, block, rule):  # noqa: F811
++    """The kind of work a fax is checked against reads an item's later window (open_late), never the rule that puts it back
++    in Work now for a check (states.WORK_AGAIN, kind "check"): that rule's hold is the send's own check_first, which the
++    person's "Checked: still unpaid, fax it" lifts. Read as "check", the item could never be faxed after the check (the
++    review of 11 Dec 2026 asked for the state rule to be read; only its later window is)."""
++    fid = _ready_to_fax(site, monkeypatch, status="open", work_state="work_now", appeal_block=block, state_rule=rule)
++    r = site.c.post("/api/appeals/send", json={"finding_id": fid}, headers=XHR).json()
++    assert r["status"] == "held" and r["code"] == "check_first" and site.line.sent == {}, r
++    r = site.c.post("/api/appeals/send", json={"finding_id": fid, "checked": True}, headers=XHR).json()
++    assert r["status"] == "sent" and r["kind"] == "rate" and len(site.line.sent) == 1, r
++
++
+ def test_one_item_inside_the_payers_own_limit_is_sent_from_its_panel(site, monkeypatch):  # noqa: F811
+     """Review C1 (high), orchestrator decision 2: an item past its safe date but inside the payer's own limit is appealed
+     one at a time from its panel; the send held it as expired on the safe date alone. Past both dates it is held, and the
+-- 
+2.43.0
+

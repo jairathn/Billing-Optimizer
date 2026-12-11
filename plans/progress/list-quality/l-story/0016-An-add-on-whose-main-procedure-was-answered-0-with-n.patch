@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:21:03 +0000
+Subject: [PATCH 16/20] An add-on whose main procedure was answered $0 with no
+ denial reason is told it is on the claim
+
+What the biller saw: an add-on denied CO-B15 beside its main procedure on the same
+claim, the main procedure answered $0 with only the contract's write-down of its
+whole charge (CO-45) and no denial reason, read "Check first: 11105 is an add-on to
+11104 or 11106, and none of them is on this claim ... send a corrected claim with
+it". The main procedure was neither paid, covered nor denied by the step's reading,
+so it fell through to "not on the claim"; a corrected claim would add a second
+line of it.
+
+What the rule does now: story._main_procedure_step reads such an answer as its own
+case: the step says the payer answered the main procedure on the claim with
+nothing paid and no denial reason (naming the reasons it gave), to ask the payer
+why it paid nothing for it, to ask for the two together if it reprocesses it, to
+let the add-on go too if the $0 stands, and not to send a corrected claim adding
+it. The item's amount is unchanged. Tested on the file store and the compact
+store; docs/OPERATIONS.md says it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                 |  2 +-
+ remitwatch/story.py                | 12 ++++++++++++
+ tests/test_addon_main_procedure.py | 18 ++++++++++++++++++
+ 3 files changed, 31 insertions(+), 1 deletion(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 8183335c1e175db3df294d2e46307fcb606fd34a..df4c5596d131731c222758b4d97b5b5f55cf295c 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1193,7 +1193,7 @@ Every day (whoever works the claims):
+    A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too.
+    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+-   An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first.
++   An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first. A main procedure the payer answered on the claim with nothing paid and no denial reason (only the contract's write-down of its charge) is on the claim: the step says to ask the payer why it paid nothing for it, and to let the add-on go too if that stands, never to send a corrected claim adding it.
+    A procedure denied as inside another surgery's global period (CO-97 with M144, pre- and post-operative care in the surgery's payment, or N525), billed without modifier 79 while another line of the same claim and day was billed with 79 and paid, lacks only the 79: the paid line shows the visit's procedures were unrelated to the earlier surgery. It is listed as a modifier to fix ("Fix and resubmit"), never as a bundled procedure to appeal. For Medicare Part B the step asks for a reopening (a clerical error, within a year of the remittance) to add 79, naming the paid line, and if the reopening is refused, a redetermination with the operative note by its own date. For other payers it is a corrected claim adding 79, let go if the note shows the line was part of the earlier surgery's own care; past the plan's corrected-claim limit, inside its window to dispute, the dispute asks for the line with 79 added, never as billed. No bulk appeal takes it. A global-period denial with no such paid line stays an appeal. Where the remark is N525, or M144 with an earlier surgery on file whose global period covers the date, its argument is modifier 79, never that the codes are separately reportable. M144 with no such surgery on file is read as a procedure bundled into a surgery of the same day (payers use M144 for that too): its argument is a separate lesion or site, and the step says 79 is right instead if an earlier surgery not on file covers the date. The payer's earlier payment of the same code on a day whose surgery's global period covers this date (that surgery's own payment) is never cited as the payer paying the code.
+    A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 678eef61424eae06d02fe11f583ad74a1194a959..66aeeadda14dd0b4aeb8d9c84d2de7685ac15097 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -4254,6 +4254,18 @@ def _main_procedure_step(conn: sqlite3.Connection, f: dict, fx: dict, std: list[
+                     f"the request asked for {code} too; if it did not, ask {grp} to reprocess {code} with {pc}.", [], "Biller", check)
+         return (f"Check first: {head}, and {pc} is not on the Work now list. If that denial stands, let {code} go with the same reason; "
+                 f"if not, work {_poss(pc)} denial and ask {grp} to reprocess the two together.", [], "Biller", check)
++    zeroed = [x for x in rows if (x.get("paid") or 0) <= 0 and (x.get("allowed") or 0) <= 0 and not _denial_reasons(x)]
++    if zeroed:
++        # on the claim, answered $0 with only the contract's write-down (CO-45 of the whole charge) and no denial reason: not
++        # "none of them is on this claim", and never a corrected claim adding a second line of it (review of 11 Dec 2026)
++        z = pick(zeroed)
++        pc = z["code"]
++        said = ", ".join(dict.fromkeys(f"{g}-{c}" for g, c, a in z.get("adj") or () if (a or 0) > 0)) or "no reason code"
++        whole = sum(a or 0 for _g, _c, a in z.get("adj") or ()) >= (z.get("charge") or 0) > 0
++        return (f"Check first: {grp} answered {pc}, this add-on's main procedure, {where(z)} with nothing paid and no denial reason "
++                f"({said}{' for the whole charge' if whole else ''}), and denied {code} ({carcs}) with it. Ask {grp} (call or portal) "
++                f"why it paid nothing for {pc}: if it reprocesses {pc}, ask it to reprocess {code} with it; if its $0 stands, let {code} "
++                f"go too. Do not send a corrected claim adding {pc}: it is on the claim already.", [], "Biller", check)
+     gone = [x for x in answers if (x.get("paid") or 0) > 0 and x.get("status") != "22" and x not in paid]
+     if gone:
+         g = pick(gone)
+diff --git a/tests/test_addon_main_procedure.py b/tests/test_addon_main_procedure.py
+index f946036472ed730ddcba68235303cc5bb962d9ff..4dbe761d71f86ccd71d15f831a720545190d4736 100644
+--- a/tests/test_addon_main_procedure.py
++++ b/tests/test_addon_main_procedure.py
+@@ -209,3 +209,21 @@ def test_the_dashboards_copy_gives_the_same_step(tmp_path):
+     assert (there["action"], there["expected_cents"]) == (server["action"], server["expected_cents"]), there["action"]
+     copy.close()
+     s.close()
++
++
++def test_a_main_procedure_answered_with_nothing_paid_and_no_denial_reason_is_on_the_claim(store):
++    """The punch biopsy (11104) on the claim answered $0 with only the contract's write-down of its whole charge (CO-45), no
++    denial reason, and its add-on (11105) denied CO-B15. The main procedure is on the claim: the step never says none of
++    them is, nor asks for a corrected claim adding it (a second 11104 line); it says to ask why the payer paid nothing for
++    it, and to let the add-on go too if that $0 stands."""
++    tk = _claim(store, [ln("11104", 130, 0, [("CO", "45", 130)], mods="59", lcn="1"),
++                        ln("11105", 61, 0, [("CO", "B15", 61)], mods="59", lcn="2")])
++    _addon_item(store, tk, 1, units=1, cents=3900)
++    nxt = _step(store)
++    words = _words(nxt)
++    assert "none of them is on this claim" not in words and "send a corrected claim with it" not in words, words
++    assert nxt["action"].startswith("Check first: Anthem / BCBS answered 11104, this add-on's main procedure, on the same claim with "
++                                    "nothing paid and no denial reason (CO-45 for the whole charge)"), nxt["action"]
++    assert "Do not send a corrected claim adding 11104: it is on the claim" in nxt["action"], nxt["action"]
++    assert "if its $0 stands, let 11105 go too" in nxt["action"], nxt["action"]
++    assert nxt["expected_cents"] == 3900
+-- 
+2.43.0
+

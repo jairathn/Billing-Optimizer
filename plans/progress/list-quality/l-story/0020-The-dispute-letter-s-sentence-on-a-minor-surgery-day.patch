@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:36:05 +0000
+Subject: [PATCH 20/20] The dispute letter's sentence on a minor surgery day
+ loses a stray f-string prefix
+
+No rule or wording changes: a sentence of the late dispute's letter asking for 25
+in place of 57 (31b2d4f) was written as an f-string with nothing to fill in.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/appeals.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index 42c2c3a9f857b0675deacbc29c690184277e4466..ba7024787943f12ad5b3d3adc521898306c3fc4a 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -515,7 +515,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
+             why = (f"The visit, CPT {code}, was a significant, separately identifiable evaluation beyond the pre-procedure work of the "
+                    f"same-day {same_day}, as the attached note documents" + (":" + note if note else ": [describe the separate problem "
+                                                                                       "evaluated and managed]."))
+-            body = "\n".join([said, "", why, "", f"Those procedures have a 0- or 10-day global period, so the visit takes modifier 25. "
++            body = "\n".join([said, "", why, "", "Those procedures have a 0- or 10-day global period, so the visit takes modifier 25. "
+                               "Modifier 57, which the claim carried, applies to the decision for a major surgery only.", "",
+                               f"We ask that CPT {code} be reprocessed with modifier 25 in place of 57 and paid."])
+             ask = (f"Requested action: reprocess CPT {code} with modifier 25 in place of 57 and pay the allowed amount of "
+-- 
+2.43.0
+

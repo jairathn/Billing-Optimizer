@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:53:28 +0000
+Subject: [PATCH 5/7] A reversed claim's step never says to post it all again
+ when part is elsewhere
+
+The biller could read two amounts in one item's steps. A person had
+reversed one claim of a check in EMA, and EMA had posted more than the
+835 paid on another claim of the same check. The item was right: what
+the whole check lacked. But the reversed claim's step still said "if no
+refund went to the payer, post the" claim's whole amount "again", while
+the step after it said part of that money already sat on the other claim,
+to move, and only the rest was left to post. Doing both would over-post
+the check. The earlier change that made a short claim's step say what it
+lacks covered only short claims, not reversed ones.
+
+Where the claims named come to more than the item, the reversed claim's
+step now says that if no refund went to the payer the claim lacks its
+money, but EMA already holds part of it elsewhere, and points to the step
+that says where and what is left to post. The refund check and the
+request to reprocess are unchanged; the amount is unchanged.
+OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                |  5 +++--
+ remitwatch/story.py               | 13 ++++++++++---
+ tests/test_unposted_list_fixes.py | 20 ++++++++++++++++++++
+ 3 files changed, 33 insertions(+), 5 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 0b70d63c85dc79bbe963df0c97ab2dd839280a43..5094808860b58df50a97dac7554606aee74156f0 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -336,8 +336,9 @@ A sweep of every listed item found items already worked or settled that the rule
+ A payment EMA posted short (its check holds less than the 835 paid) names the claims EMA lacks, largest first, each with
+ its own step, so nobody reconciles a whole check to find one claim. When the claims named come to more than the item,
+ the step says where EMA holds the rest: more than the 835 paid on another claim of the same check (move it to the
+-claims named), or under another check of the payer near this one. Only what is left is to post. Two cases are a check
+-first ("Check first"), never "Post the payment":
++claims named), or under another check of the payer near this one. Only what is left is to post: each claim's own step
++then says what it lacks, never to post all of it (a claim a person reversed too: its step points to the one that says
++what to move and what is left). Two cases are a check first ("Check first"), never "Post the payment":
+ 
+ - A person reversed it. EMA posted the payment in full under its own check, and a person later took part of it back under
+   that same check, while no 835 of the payer took that money back and the claim is still open. It may have been a refund
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 857f345d8d83607943a552413cd6d1a504242d0b..322a44423518d8382075e5c59fb2b098628ed5f1 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -3169,15 +3169,22 @@ def _back_out_words(m: dict, payer: str) -> str:
+     return words + "."
+ 
+ 
+-def _back_out_check(m: dict, payer: str) -> str:
++def _back_out_check(m: dict, payer: str, lacks: bool = False) -> str:
+     """The check a person's back-out asks for before anything is posted: a refund to the payer, or a reversal by mistake.
+-    A later payer's request to reprocess goes with the first payer's newest answer (ema_checks._first_answer)."""
++    A later payer's request to reprocess goes with the first payer's newest answer (ema_checks._first_answer). With
++    `lacks` (EMA holds part of the claims' money elsewhere, and a step after the claims says where: _held_elsewhere_step),
++    it never says to post the claim's money again in full (the review of 11 Dec 2026: doing both would over-post the
++    check)."""
+     fp = m.get("first_payer") or {}
+     with_ = ""
+     if fp.get("date"):
+         first = S._grp_kind(fp.get("payer"))[0] if fp.get("payer") else "the first payer"
+         share = f", {usd(fp.get('patient_cents'))} left on the patient" if fp.get("patient_cents") else ""
+         with_ = f", and send it the first payer's newest answer ({first}, {day(fp['date'])}{share})"
++    if lacks:
++        return (f"Check that reversal in EMA. If no refund went to {payer}, the claim lacks its {usd(m.get('cents'))}, but EMA "
++                f"already holds part of it elsewhere: the step below says where, and what is left to post. If {payer} was "
++                f"refunded, ask {payer} to reprocess the claim{with_}.")
+     return (f"Check that reversal in EMA: if no refund went to {payer}, post the {usd(m.get('cents'))} again; if {payer} was "
+             f"refunded, ask {payer} to reprocess the claim{with_}.")
+ 
+@@ -3201,7 +3208,7 @@ def _named_claim_step(m: dict, payer: str, lacks: bool = False) -> str:
+     """One named claim's step on a payment EMA posted short. With `lacks` (EMA holds part of the claims' money elsewhere: a
+     step after these says where), a claim EMA holds short says what it lacks, never to post all of it."""
+     if m.get("how") == "backed_out":
+-        return _back_out_words(m, payer) + " " + _back_out_check(m, payer)
++        return _back_out_words(m, payer) + " " + _back_out_check(m, payer, lacks)
+     if m.get("how") == "voided":
+         return _voided_words(m, payer)
+     if m.get("how") == "no_ema_claim":
+diff --git a/tests/test_unposted_list_fixes.py b/tests/test_unposted_list_fixes.py
+index f0dbabc4b5f779149ce13516ab194fece6e3191f..02e2aec2e407f6c21a57e14f288f28420366c34b 100644
+--- a/tests/test_unposted_list_fixes.py
++++ b/tests/test_unposted_list_fixes.py
+@@ -984,6 +984,26 @@ def test_one_claim_backed_out_of_a_many_claim_payment_is_named(world, tmp_path):
+     assert not [n for n in others if F.claim_id(n) in d["text"]], d["text"]
+ 
+ 
++def test_a_back_out_beside_a_claim_ema_over_posted_never_says_to_post_it_all_again(world, tmp_path):
++    """The review of 11 Dec 2026: Harbor's check, with $10 more posted on claim 1 than the $96 it paid there (EMA holds
++    $106). The item is the check's $32.80, rightly, but claim 3's step said to 'post the $42.80 again' while a later step
++    said $10 of it sat on claim 1 and only $32.80 was left to post: doing both would over-post the check. The back-out's
++    step now says the claim lacks its $42.80, and points to the step that says what to move and what is left to post."""
++    store, lg = world
++    tk, rows, ar = _harbor(store)
++    rows.append(pay(F.link_no(1), F.check_no(1), 10, posted=D(2026, 4, 25), payer=HAR, patient=1, primary=HAR))
++    load(store, lg, tmp_path, rows, ar)
++    run(store, today="2026-11-10")
++    got = listed(store, tk)
++    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 3280)], said(store, tk)
++    d = _drawer(store, got[0], "2026-11-10")
++    assert d["expected"] == 3280, d
++    assert "post the $42.80 again" not in d["text"], d["text"]
++    for words in (F.claim_id(3), "refund", "lacks its $42.80", "the step below", "$10.00", F.claim_id(1),
++                  "Only $32.80 is left to post"):
++        assert words in d["text"], (words, d["text"])
++
++
+ def test_a_claim_backed_out_beside_a_claim_never_posted_stays_a_payment_to_post_naming_both(world, tmp_path):
+     """Control: on the same check EMA also never posted claim 2 ($187.45). That money is simply to post: the item stays
+     'Post the payment' for both claims' $230.25, and names each claim with its own step (post claim 2; check claim 3's
+-- 
+2.43.0
+

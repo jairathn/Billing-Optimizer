@@ -1,0 +1,494 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 13:27:31 +0000
+Subject: [PATCH 15/20] A referral denial's resend is read with its referral
+ number, which the 837 reader now keeps
+
+The rule for a claim sent again unchanged after an authorization or referral denial (states.resend_unchanged) read "no
+authorization number" from claims_837.prior_auth, which the 837 reader fills from REF*G1 alone. A referral number goes in
+REF*9F, and the reader dropped it. So a Medicaid plan's missing-referral denial whose resend carried the referral the plan
+asked for read as "same lines and no authorization number, so it carries nothing the denial asked for", and its step said
+not to call and to send a corrected claim with the number: duplicate work while the resend with the referral could be
+pending at the plan.
+
+Now the reader keeps the referral number (REF*9F of the claim or of a line, in claims_837.referral) and its version is 7,
+so every 837 file read before is read again once on each host, as each version change is (pipeline.reread_837,
+cloud.reread_837). A resend that carried a referral number is never read as unchanged, and a referral denial's resend must
+have been read at version 7 (x12_837.REFERRAL_SINCE): read before, its referral number is not known until its file is
+read again, and the follow-up stands meanwhile. An authorization denial's resend is read by REF*G1 as before, whenever it
+was read. The words name what was missing: "no referral or authorization number" for a referral denial, "no authorization
+number" for an authorization denial, in the state and in the drawer's step. The dashboard's copy keeps neither number (the
+rule is one it shows as the run stored it). The version 6 tests now check the reader's version where they had pinned 6.
+OPERATIONS.md and ARCHITECTURE.md say what version 7 reads.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ ARCHITECTURE.md                |  2 +-
+ docs/OPERATIONS.md             | 11 +++--
+ remitwatch/states.py           | 41 ++++++++++++----
+ remitwatch/story.py            |  2 +-
+ remitwatch/x12_837.py          | 19 +++++++-
+ tests/test_837_referral.py     | 88 ++++++++++++++++++++++++++++++++++
+ tests/test_837_v5.py           | 16 ++++---
+ tests/test_resend_unchanged.py | 31 +++++++++---
+ 8 files changed, 180 insertions(+), 30 deletions(-)
+ create mode 100644 tests/test_837_referral.py
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 9bda54f9a4bc389bedd9393cb745dd4abd0b0fb5..1538a6ed48e31f1a0152ced14b457fc899941d98 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -15,7 +15,7 @@ One process, one SQLite file. A cycle (`remitwatch.cli cycle`, or the scheduler
+ 
+ `x12_835.py` reads 005010X221A1 835s: ISA/GS envelopes (several per file are handled), BPR/TRN payment identity, 1000A/B payer and payee, 2000 LX, 2100 CLP with NM1/REF/DTM/AMT/MOA/MIA, 2110 SVC with DTM/CAS/REF/AMT/QTY/LQ, and PLB. Money is integer cents. Each line keeps the adjudicated code (SVC01), the submitted code when reported (SVC06), modifiers, charge, paid, allowed (AMT B6), units, service date, the line item control number (REF 6R), and all CAS adjustments and RARCs. A drug line the payer answers under its NDC (SVC01 qualifier N4) with the billed HCPCS code in SVC06 is stored as sent, and the analysis reads it as the billed code with its modifiers (`detect.NDC_ANSWER`): the NDC names the drug, so it is no change of code, and the denial and payment rules run on it as on the same answer under the J-code. Balancing is checked at line, claim and transaction level. A content fingerprint of ST..SE lets the store ignore the same remittance delivered under a new file name, and `mark_superseded` flags older versions of a trace number that was re-delivered with different content.
+ 
+-`x12_837.py` reads 837P claim files (CLM, SV1, DTP 472, REF 6R) so paid lines can be compared with submitted lines even when the payer omits SVC06. Since its version 6 (`x12_837.READ_VERSION`, for the insurer map; version 5 keeps the patient's name) each claim also keeps its plan's group number and name (the subscriber loop's SBR03 and SBR04, never another payer's), its office (the billing provider's state and five-digit ZIP, and the service facility's NPI, name, state and five-digit ZIP of 2310C) and its rendering clinician's taxonomy (2310B PRV*PE; the billing provider's PRV*BI is not the clinician's). Only those two addresses are read, as a state and a ZIP: no street line of anyone and no address of the subscriber, the patient, the payer or another payer, so the store holds no address of a person; a visit in the patient's home (place of service 12) keeps the facility's state only. The dashboard's copy carries none of these columns. A release that changes the reader reads every 837 file again on each host (`pipeline.reread_837`, `cloud.reread_837`): see docs/OPERATIONS.md, section 9.
++`x12_837.py` reads 837P claim files (CLM, SV1, DTP 472, REF 6R) so paid lines can be compared with submitted lines even when the payer omits SVC06. Since its version 6 (`x12_837.READ_VERSION`, for the insurer map; version 5 keeps the patient's name) each claim also keeps its plan's group number and name (the subscriber loop's SBR03 and SBR04, never another payer's), its office (the billing provider's state and five-digit ZIP, and the service facility's NPI, name, state and five-digit ZIP of 2310C) and its rendering clinician's taxonomy (2310B PRV*PE; the billing provider's PRV*BI is not the clinician's). Only those two addresses are read, as a state and a ZIP: no street line of anyone and no address of the subscriber, the patient, the payer or another payer, so the store holds no address of a person; a visit in the patient's home (place of service 12) keeps the facility's state only. The dashboard's copy carries none of these columns. Since version 7 each claim also keeps its referral number (REF*9F, of the claim or of a line, in `referral`), as it always kept its authorization number (REF*G1, in `prior_auth`); a claim read before version 7 has no referral number known, not none (`states.resend_unchanged` reads a referral denial's resend only from version 7 on), and the dashboard's copy carries neither. A release that changes the reader reads every 837 file again on each host (`pipeline.reread_837`, `cloud.reread_837`): see docs/OPERATIONS.md, section 9.
+ 
+ The office state of a visit (`Detector._office_state`, used by a payer's PA and NP rule by state and by the routine-rate reasons) is its claim's latest 837's first (a correction over the claim first sent, then the newest file, as the setting is read): the service facility's state, else the billing provider's where that 837 names no service facility (X12 leaves the facility out when the service was at the billing address). Then, for a claim read before version 6, the state of the Medicare carrier the clinician's claims of that day went to, then the claim's EMA location. It is kept on each line (`office_837`).
+ 
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 4be29750fba9b2c5942b75f8f24c6510cadd8437..c630638d82edad1c024e720265f7872be945b447 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -387,9 +387,11 @@ A sweep of every listed item found items already worked or settled that the rule
+   (the judge's reads of 11 Dec 2026: a Medicaid plan's missing referral, the claim sent again unchanged, then a call due
+   months on). A call cannot fix a referral the claim never carried. The item is the denial's own work: find the
+   authorization or referral, or get one after the fact, then send a corrected claim with its number. Its step says not to
+-  call, and to check the payer's portal first for a referral put on file before the claim went again (the 837s do not
+-  carry the referral number). A corrected claim, a changed line or an authorization number on the claim sent again keeps
+-  the follow-up. The serverless site's drawer shows the state the analysis stored: its copy keeps no authorization number.
++  call, and to check the payer's portal first for a referral put on file before the claim went again. A corrected claim, a
++  changed line, or an authorization or referral number on the claim sent again keeps the follow-up. For a referral denial
++  the claim sent again must have been read since the 837 reader keeps the referral number (REF*9F, its version 7): read
++  before that, its referral number is not known until its file is read again, and the follow-up stands meanwhile (the
++  review of 11 Dec 2026). The serverless site's drawer shows the state the analysis stored: its copy keeps neither number.
+ - A denial only EMA shows (no remittance on file) whose reason names a missing authorization or referral (197, 198, 15,
+   39, 62, 243, 288) is worked by finding the authorization or referral, or getting one after the fact. Its step never
+   starts with getting the EOB: EMA's posting already gives the reason, and an appeal of the record does not fix a missing
+@@ -1336,7 +1338,8 @@ A payment below the payer's own rate found too late. A payment short of the rate
+ The AWS server updates itself: a merge to main is deployed within about 5 minutes (`docs/SERVER_RUNBOOK.md`, "Automatic deploys"). On another host: `git pull`, then `REMITWATCH_COMMIT=$(git rev-parse HEAD) docker compose build` (with the commit, `/api/health` says what runs; a plain `docker compose build` shows `"commit": null`), then `docker compose up -d`, each with `sudo` where Docker is root's. The store is migrated on start. Detection keeps every status, note and appeal date across runs, including when a new rule changes how a line is classified.
+ 
+ A release that reads more of each 837 claim file (the patient, the payer's place on the claim, the other payer and what it
+-answered; since the insurer map, the plan's group, the office and the rendering clinician's taxonomy) reads every 837 file
++answered; since the insurer map, the plan's group, the office and the rendering clinician's taxonomy; since version 7, the
++referral number) reads every 837 file
+ read before it again, once, on each host: the server from the copy it read, or from a file of the same name and the same
+ bytes under its Dropbox mirror (`REMITWATCH_DATA_DIR`) or its kept uploads, or from a zip it holds there (a member of the
+ file's name and bytes); Vercel from the Dropbox folder, by the name each file was read under, and a file that came only in
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 5da0549a7cb045fce45780d4e09b80a3e7f3f934..5367c3bfe5343e0f560b8352462808aee84cd924 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -131,6 +131,8 @@ WORKED_KINDS = frozenset(WORK_KINDS) | {"started", "no_appeal", "new_claim"}
+ CORRECTABLE_SIGNALS = ("DENIED_AUTH", "DENIED_MISSING_MODIFIER", "DENIED_CODING", "EM_BUNDLED_NO_MODIFIER", "EM_BUNDLED_MOD57_MINOR",
+                        "DENIED_MISSING_INFO", "DENIED_REFERRAL")
+ AUTH_CARCS = frozenset({"197", "198", "243", "288", "15", "62", "39"})
++# of them, the reasons that name a referral (a member's primary care office's), whose number a claim carries in REF*9F
++REFERRAL_CARCS = frozenset({"243", "288"})
+ # remarks naming a code, a modifier or a diagnosis that is missing or wrong: a Medicare reopening can fix those (a clerical
+ # error); a wrong diagnosis behind a medical-necessity denial is one too (C24), and so is a drug's code (C59, M51)
+ CLERICAL_RARCS = frozenset({"M51", "M76", "M81", "MA63", "M20", "M67", "M77"})
+@@ -1825,16 +1827,19 @@ def _s837(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
+     has_lines = _table(conn, "lines_837")
+     # the claim's COB loop (2330B and AMT*D): the payer that answered before the one it went to, and what that payer paid
+     # (settled.secondary_sends: a second payer's claim built from the first payer's answer); the authorization number it
+-    # carried (REF*G1), where the store keeps it (the dashboard's copy does not: 'auth' is then absent, never empty)
++    # carried (REF*G1), where the store keeps it (the dashboard's copy does not: 'auth' is then absent, never empty), and its
++    # referral number (REF*9F, kept since the 837 reader's version 7: 'referral' with the claim's 'read_version')
+     ccols = _cols(conn, "claims_837")
+-    cob = ", ".join(f"c.{c}" if c in ccols else "NULL" for c in ("other_payer_name", "other_paid_cents", "prior_auth"))
++    cob = ", ".join(f"c.{c}" if c in ccols else "NULL" for c in ("other_payer_name", "other_paid_cents", "prior_auth", "referral",
++                                                                 "read_version"))
+     has_auth = "prior_auth" in ccols
++    has_ref = "referral" in ccols
+     lcols = _cols(conn, "lines_837") if has_lines else set()
+     lmore = ", ".join(f"l.{c}" if c in lcols else "NULL" for c in ("modifiers", "units"))
+     for part in _chunks(sorted(want)):
+         _temp(conn, "st_8b", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
+         sends: dict[str, dict] = {}
+-        for b, key, cid, bht, freq, pid, pname, oname, opaid, auth in conn.execute(
++        for b, key, cid, bht, freq, pid, pname, oname, opaid, auth, ref, rv in conn.execute(
+                 f"""SELECT b.bill, c.claim_837_key, c.patient_control_number, c.bht_created, TRIM(COALESCE(c.frequency_code, '')),
+                           c.payer_id, c.payer_name, {cob}
+                    FROM temp.st_8b b JOIN claims_837 c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi"""):
+@@ -1842,7 +1847,8 @@ def _s837(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
+                 continue
+             sends[key] = {"bill": b, "key": key, "claim_id": cid, "date": str(bht)[:10], "freq": freq, "payer_id": pid, "payer": pname,
+                           "services": set(), "other_payer": oname, "other_paid": opaid, "lines": [],
+-                          **({"auth": str(auth or "").strip()} if has_auth else {})}
++                          **({"auth": str(auth or "").strip()} if has_auth else {}),
++                          **({"referral": str(ref or "").strip(), "read_version": int(rv or 0)} if has_ref else {})}
+         if has_lines and sends:
+             for key, dos, code, mods, units in conn.execute(
+                     f"""SELECT l.claim_837_key, l.service_date, l.procedure_code, {lmore} FROM temp.st_8b b
+@@ -7543,14 +7549,26 @@ def nothing_sent_since(fx: dict, until: str | None) -> dict | None:
+     return {"answer": answer, "feed_to": hi, "row": {"source": "837", "kind": "sends", "date": hi, "text": text}}
+ 
+ 
++def referral_denial(f: dict) -> bool:
++    """An authorization denial whose reason names a referral (REFERRAL_CARCS, or the signal DENIED_REFERRAL)."""
++    return str(f.get("carc") or "") in REFERRAL_CARCS or f.get("signal") == "DENIED_REFERRAL"
++
++
++def resend_lacks(f: dict) -> str:
++    """What a claim sent again unchanged after the item's denial carried none of, in the words of the state and the step."""
++    return "no referral or authorization number" if referral_denial(f) else "no authorization number"
++
++
+ def resend_unchanged(fx: dict, row: dict | None) -> dict | None:
+     """A claim sent again to the denying payer after an authorization or referral denial (AUTH_CARCS) that carries nothing
+     the denial asked for: {'answered', 'resent', 'row'}, else None. The 837s show the resend went as an original again
+     (frequency 1) with the same lines as the claim the payer answered (dates, codes, modifiers, units) and the same
+     authorization number, none (the judge's reads of 11 Dec 2026: a Medicaid plan's missing referral, the claim sent again
+-    unchanged a fortnight later, followed up by a call months on; a call cannot fix a referral the claim never carried).
+-    The referral number itself (REF*9F) is not read from the 837s, so the step says to check the plan's portal for one put
+-    on file before the resend. Only on a store that keeps the authorization number (the dashboard's copy does not:
++    unchanged a fortnight later, followed up by a call months on; a call cannot fix a referral the claim never carried),
++    and no referral number (REF*9F). A referral denial's resend must have been read since the 837 reader keeps that number
++    (x12_837.REFERRAL_SINCE): one read before may have carried the referral, unread until its file is read again (the
++    review of 11 Dec 2026, M2: such a resend read as carrying nothing). The step still says to check the plan's portal for a
++    referral put on file before the resend. Only on a store that keeps both numbers (the dashboard's copy keeps neither:
+     COPY_BLIND_RULES); a resend to another payer, a corrected claim (7) or a changed line is real work and keeps its rules."""
+     f = fx["item"]
+     if not row or row.get("source") != "837" or row.get("kind") != "resubmitted" or row.get("other_payer") or row.get("before_answer"):
+@@ -7562,6 +7580,11 @@ def resend_unchanged(fx: dict, row: dict | None) -> dict | None:
+     answer = str(f.get("payment_date") or "")[:10]
+     if not resent or "auth" not in resent or resent.get("freq") not in ("1", "") or not resent.get("lines") or not answer:
+         return None
++    if resent.get("referral"):
++        return None             # it carried a referral number: what a referral denial asks for, maybe an authorization's too
++    from .x12_837 import REFERRAL_SINCE
++    if referral_denial(f) and ("referral" not in resent or int(resent.get("read_version") or 0) < REFERRAL_SINCE):
++        return None             # read before the reader kept REF*9F: whether it carried the referral is not known
+     from .settled import SEND_LEAD_DAYS
+     recv = answered_received(fx, answer)
+     floor = _add(answer, -SEND_LEAD_DAYS) or answer
+@@ -7574,7 +7597,7 @@ def resend_unchanged(fx: dict, row: dict | None) -> dict | None:
+     if sorted(answered.get("lines") or []) != sorted(resent["lines"]) or answered.get("auth") != resent.get("auth") or resent.get("auth"):
+         return None
+     text = (f"837 claim files of this bill: the claim the payer answered, sent {day(answered['date'])}, and the one sent again on "
+-            f"{day(resent['date'])} as an original with the same lines and no authorization number")
++            f"{day(resent['date'])} as an original with the same lines and {resend_lacks(f)}")
+     return {"answered": answered["date"], "resent": resent["date"],
+             "row": {"source": "837", "kind": "sends", "date": resent["date"], "text": text}}
+ 
+@@ -8127,7 +8150,7 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text:
+         # the claim was sent again with nothing the authorization or referral denial asked for: a call about it fixes
+         # nothing, so the denial's own work is due (route_of: the authorization's decision), with the 837s as proof
+         res["appeal_block"] = None
+-        tail = (". It went as an original again with the same lines and no authorization number, so it carries nothing the "
++        tail = (f". It went as an original again with the same lines and {resend_lacks(f)}, so it carries nothing the "
+                 "denial asked for: get the authorization or referral, then send a corrected claim with its number")
+         return put("work_now", RESEND_UNCHANGED_RULE, _fit(f"{text}; no answer by {day(follow)}{tail}", f"{text}{tail}"),
+                    rows + [same["row"]], follow=follow)
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index fd9d5ec0742730cbcc6603f10fc98bc4bd98c1d3..bffa68e6ac27fa6366e969a57e22d16b4e67d153 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -4033,7 +4033,7 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+             # the claim was sent again unchanged and not answered by its day (states.resend_unchanged): no call fixes it
+             sent = day((st.get("work") or {}).get("date"))
+             steps.insert(0, f"Do not call {grp} about the claim sent again on {sent}: it went as an original again with the same lines and "
+-                            f"no authorization number, so {grp} will deny it again unless the referral or authorization was put on file "
++                            f"{S.resend_lacks(f)}, so {grp} will deny it again unless the referral or authorization was put on file "
+                             f"with it before it went (check {_poss(grp)} portal). Send the corrected claim (frequency 7) with the number.")
+         return (f"{grp} denied it because {what} ({words}): {lead} for {day(f.get('service_date'))}, or get one after the fact.", steps,
+                 "Referral coordinator, then the biller", std + ["mark_sent"])
+diff --git a/remitwatch/x12_837.py b/remitwatch/x12_837.py
+index 687e5ee11989401684288b642282744b2dc43d9b..7f263b17c1d911fdf08c8e2dba153e1f2c8395e2 100644
+--- a/remitwatch/x12_837.py
++++ b/remitwatch/x12_837.py
+@@ -43,6 +43,10 @@ two N4 are read: no street line (N3) of anyone, no city, and no N4 of the subscr
+ payer (2010BB) or another payer's loops (2320 to 2330G), so the store holds no address of a person. At a visit in the
+ patient's home (place of service 12), or with a facility named as a person (NM102 1), the facility's name, NPI and ZIP
+ can be the patient's: only its state is kept there. A line's own facility or clinician (2420C, 2420A) is not the claim's.
++
++Read since READ_VERSION 7, per claim: the referral number (REF*9F, of the claim or of a line; the authorization number,
++REF*G1, has always been kept in prior_auth). A claim sent again after a referral denial carries it once the referral was
++got; read before version 7, a claim's referral number is unknown, not absent.
+ """
+ from __future__ import annotations
+ 
+@@ -57,8 +61,12 @@ from .x12_835 import Seg, cents, iso_date, iter_segments, sniff_delims, split_en
+ # the one before the claim's own place, with the patient's keyed first name (3), since what that payer left the
+ # patient is read from the lines' AMT*EAF (2430) when its claim loop has none (4), with the patient's name (5), and since
+ # the plan's group, the office and the rendering clinician's taxonomy are read (6: the insurer map, built as a version 5 of
+-# its own beside the names; a store read under either 5 is read again once, and then holds both)
+-READ_VERSION = 6
++# its own beside the names; a store read under either 5 is read again once, and then holds both), and since the referral
++# number is read (7: REF*9F, which a claim sent again after a referral denial carries when the referral was got)
++READ_VERSION = 7
++# the version since which a claim's referral number (REF*9F) is on file: a claim read before it may have carried one
++# (states.resend_unchanged reads a referral denial's resend only from it on)
++REFERRAL_SINCE = 7
+ 
+ DDL = """
+ CREATE TABLE IF NOT EXISTS claims_837 (
+@@ -88,6 +96,9 @@ EXTRA_CLAIM_COLS = {
+     # and a "no" drops sbr_group_name and the two ZIP columns here. The dashboard's copy never carries any of these.
+     "sbr_group_number": "TEXT", "sbr_group_name": "TEXT", "billing_state": "TEXT", "billing_zip5": "TEXT", "facility_npi": "TEXT",
+     "facility_name": "TEXT", "facility_state": "TEXT", "facility_zip5": "TEXT", "rendering_taxonomy": "TEXT",
++    # READ_VERSION 7: the referral number (REF*9F of the claim, or of a line), as the authorization number (REF*G1) is kept in
++    # prior_auth. Never on the dashboard's copy (cloud.CLAIMS_837_COLUMNS), as prior_auth is not
++    "referral": "TEXT",
+ }
+ # what the reader before READ_VERSION 2 could take from another payer's loop (2330A NM1*IL, 2330B NM1*PR, 2330D NM1*82):
+ # reading a file again rewrites them from the fresh read (reread_837_bytes)
+@@ -353,6 +364,7 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
+                     "frequency_code": pos[2] if len(pos) > 2 else None, "place_of_service": pos[0] if pos else None,
+                     "payer_name": payer_name, "payer_id": payer_id, "billing_npi": billing_npi, "rendering_npi": rendering_npi,
+                     "subscriber_id": subscriber_id, "service_date": None, "original_reference_number": None, "prior_auth": None,
++                    "referral": None,
+                     "line_count": 0, "payer_resp": sub["resp"], "relationship": rel, "filing_indicator": sub["cfi"],
+                     "patient_key": pk, "person_key": prk, "other_payer_name": None, "other_payer_id": None, "other_payer_resp": None,
+                     "other_paid_cents": None, "other_left_cents": None, "other_pr_cents": None, "read_version": READ_VERSION,
+@@ -416,6 +428,9 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
+                     claim["original_reference_number"] = v
+                 elif q == "G1":
+                     claim["prior_auth"] = v
++                elif q == "9F" and v and not claim.get("referral"):
++                    # the referral number (READ_VERSION 7), the claim's or a line's: the first one the claim gives
++                    claim["referral"] = v
+             elif sid == "DTP":
+                 q, v = seg.get(1), seg.get(3)
+                 if q == "472":
+diff --git a/tests/test_837_referral.py b/tests/test_837_referral.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd83c3725da087faca0593dc987ad808ca3b7528
+--- /dev/null
++++ b/tests/test_837_referral.py
+@@ -0,0 +1,88 @@
++"""The 837 at READ_VERSION 7: each claim's referral number (REF*9F, of the claim or of a line) is kept, as its authorization
++number (REF*G1) always was (prior_auth).
++
++The review of 11 Dec 2026 (M2): the rule for a claim sent again unchanged after a referral denial
++(states.resend_unchanged) read "no authorization number" from REF*G1 alone, and the reader dropped REF*9F, where a referral
++number goes. A resend that carried the referral the denial asked for read as carrying nothing, and its item said not to
++call and to send a corrected claim. Now the reader keeps the referral number, every 837 file read before version 7 is
++read again once on each host (as every version change is: pipeline.reread_837, cloud.reread_837), and until then a claim's
++referral number is unknown, not absent (tests/test_resend_unchanged.py reads it so).
++
++Everything here is invented: names, member numbers, NPIs, claim ids, referral numbers and amounts."""
++from __future__ import annotations
++
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import x12_837  # noqa: E402
++from remitwatch.store import Store  # noqa: E402
++from tests.test_837_v5 import billing, clm, file837, subscriber  # noqa: E402
++
++REFERRAL = "RFTEST00099"
++AUTH = "AUTEST00042"
++
++
++def _claim(pcn: str, *, claim_ref: str | None = None, line_ref: str | None = None, auth: str | None = None) -> str:
++    """One claim: REF*9F (and REF*G1) on the claim right after CLM, or REF*9F on its line after the line's date."""
++    c = clm(pcn)
++    refs = (f"REF*9F*{claim_ref}~" if claim_ref else "") + (f"REF*G1*{auth}~" if auth else "")
++    if refs:
++        c = c.replace("~", "~" + refs, 1)
++    return c + (f"REF*9F*{line_ref}~" if line_ref else "")
++
++
++def _file(*claims: str, n: int = 1) -> bytes:
++    return file837(billing() + subscriber(2) + "".join(claims), n=n)
++
++
++def test_the_reader_is_version_7_and_keeps_the_referral_column_on_every_store():
++    assert x12_837.READ_VERSION == 7 and x12_837.REFERRAL_SINCE == 7
++    assert x12_837.EXTRA_CLAIM_COLS.get("referral") == "TEXT" and "referral" in x12_837.CLAIM_COLS
++    conn = Store(":memory:").conn
++    conn.executescript(x12_837.DDL)                     # a store made before version 7 gains the column
++    x12_837.ensure_schema(conn)
++    assert "referral" in {r[1] for r in conn.execute("PRAGMA table_info(claims_837)")}
++
++
++def test_a_referral_number_on_the_claim_or_on_a_line_is_kept_beside_the_authorization_number():
++    got = {c["patient_control_number"]: c for c in x12_837.parse_837_bytes(_file(
++        _claim("CB0000R01C017", claim_ref=REFERRAL, auth=AUTH), _claim("CB0000R02C017", line_ref=REFERRAL), _claim("CB0000R03C017")))["claims"]}
++    assert (got["CB0000R01C017"]["referral"], got["CB0000R01C017"]["prior_auth"]) == (REFERRAL, AUTH)
++    assert (got["CB0000R02C017"]["referral"], got["CB0000R02C017"]["prior_auth"]) == (REFERRAL, None)
++    assert (got["CB0000R03C017"]["referral"], got["CB0000R03C017"]["prior_auth"]) == (None, None)
++    assert {c["read_version"] for c in got.values()} == {7}
++
++
++@pytest.mark.parametrize("kind", ["file", "compact"])
++def test_the_store_keeps_it_and_a_claim_read_before_version_7_gets_it_when_read_again(tmp_path, kind):
++    """Ingested on the server's file store and the compact image the serverless cycle works on; a claim as the reader of
++    version 6 left it (no referral read) gets its referral number and the new version when its file is read again."""
++    s = Store(str(tmp_path / "s.sqlite")) if kind == "file" else Store(":memory:", compact=True)
++    try:
++        data = _file(_claim("CB0000R01C017", claim_ref=REFERRAL), _claim("CB0000R03C017"))
++        path = tmp_path / "claims.837"
++        path.write_bytes(data)
++        assert x12_837.ingest_837_file(s, str(path))["claims"] == 2
++        rows = {r[0]: (r[1], r[2]) for r in s.conn.execute("SELECT patient_control_number, referral, read_version FROM claims_837")}
++        assert rows == {"CB0000R01C017": (REFERRAL, 7), "CB0000R03C017": (None, 7)}, rows
++        s.conn.execute("UPDATE claims_837 SET referral=NULL, read_version=6")
++        s.conn.commit()
++        assert x12_837.files_to_reread(s.conn), "a claim read before version 7 is listed to be read again"
++        x12_837.reread_837_bytes(s.conn, data)
++        rows = {r[0]: (r[1], r[2]) for r in s.conn.execute("SELECT patient_control_number, referral, read_version FROM claims_837")}
++        assert rows == {"CB0000R01C017": (REFERRAL, 7), "CB0000R03C017": (None, 7)}, rows
++        assert not x12_837.files_to_reread(s.conn)
++    finally:
++        s.close()
++
++
++def test_another_payers_referral_number_is_never_the_claims():
++    """A REF*9F in another payer's loops (2330B: the other payer's referral number) is not the claim's own."""
++    c = clm("CB0000R04C017", other=True).replace("NM1*PR*2*OTHER TEST PAYER*****PI*OTH01~",
++                                                 "NM1*PR*2*OTHER TEST PAYER*****PI*OTH01~REF*9F*RFOTHER0001~")
++    got = x12_837.parse_837_bytes(_file(c))["claims"]
++    assert got[0]["referral"] is None, got[0]["referral"]
+diff --git a/tests/test_837_v5.py b/tests/test_837_v5.py
+index be5b7f2f9fdbceace6ddbf9948918f3502b4b5a0..30e9bd4b23a71feec122cf81bf213b96ad528818 100644
+--- a/tests/test_837_v5.py
++++ b/tests/test_837_v5.py
+@@ -108,7 +108,8 @@ def _as_version_4(conn) -> None:
+ 
+ # =============================================================================================== what the reader keeps
+ def test_the_reader_is_version_6_and_its_new_columns_are_on_every_store():
+-    assert x12_837.READ_VERSION == 6
++    # version 7 (the referral number, tests/test_837_referral.py) keeps every column version 6 added
++    assert x12_837.READ_VERSION >= 6
+     for col in V5_COLS:
+         assert x12_837.EXTRA_CLAIM_COLS.get(col) == "TEXT", col
+     conn = Store(":memory:").conn
+@@ -123,7 +124,7 @@ def test_a_claim_with_a_service_facility_fills_the_facility_columns():
+     c = got[0]
+     assert (c["facility_npi"], c["facility_name"], c["facility_state"], c["facility_zip5"]) == (FACILITY_NPI, "TEST OFFICE NORTH", "IN", "46204")
+     assert (c["billing_state"], c["billing_zip5"]) == ("KY", "40202")
+-    assert c["read_version"] == 6
++    assert c["read_version"] == x12_837.READ_VERSION
+ 
+ 
+ def test_a_claim_with_no_service_facility_leaves_it_empty_and_keeps_the_billing_state():
+@@ -218,7 +219,7 @@ def test_a_store_read_at_version_4_is_filled_by_reading_its_837_again(tmp_path,
+     r = x12_837.reread_837_bytes(s.conn, p.read_bytes())
+     assert r["updated"] == 1
+     c = _claims(s.conn)["CB0000T06C017"]
+-    assert c["read_version"] == 6 and (c["facility_state"], c["billing_state"], c["sbr_group_number"], c["rendering_taxonomy"]) == \
++    assert c["read_version"] == x12_837.READ_VERSION and (c["facility_state"], c["billing_state"], c["sbr_group_number"], c["rendering_taxonomy"]) == \
+         ("IN", "KY", "G0000001", PA_TAXONOMY), c
+     assert not x12_837.files_to_reread(s.conn)
+     s.close()
+@@ -292,7 +293,7 @@ def test_the_server_stops_looking_in_its_zips_at_the_deadline_and_goes_on_later(
+     assert out == {"listed": 1, "read": 0, "claims": 0, "missing": 0, "remaining": 1}, out
+     monkeypatch.setattr(os, "walk", real)
+     out = pipeline.reread_837(s, data_dir=str(data_dir), deadline=time.time() + 60, log=lambda *a: None)
+-    assert out["read"] == 1 and _claims(s.conn)["CB0000T06C017"]["read_version"] == 6, out
++    assert out["read"] == 1 and _claims(s.conn)["CB0000T06C017"]["read_version"] == x12_837.READ_VERSION, out
+     s.close()
+ 
+ 
+@@ -317,7 +318,7 @@ def _both(conn) -> dict:
+     return dict(zip(cols, conn.execute(f"SELECT {', '.join(cols)} FROM claims_837").fetchone()))
+ 
+ 
+-WANT_BOTH = {"read_version": 6, "patient_last": "TESTKID", "patient_first": "CHILD", "facility_state": "IN",
++WANT_BOTH = {"read_version": x12_837.READ_VERSION, "patient_last": "TESTKID", "patient_first": "CHILD", "facility_state": "IN",
+              "sbr_group_number": "G0000001", "rendering_taxonomy": PA_TAXONOMY}
+ 
+ 
+@@ -366,7 +367,7 @@ def _vercel_from_archive(box, as_left=None):
+     out = cycle(state, client)
+     assert out["ingest"].get("from_archive") == 1, out["ingest"]
+     store, existed = cloud.load_raw(state)
+-    assert existed and _claims(store.conn)["CB0000T06C017"]["read_version"] == 6
++    assert existed and _claims(store.conn)["CB0000T06C017"]["read_version"] == x12_837.READ_VERSION
+     (as_left or _as_version_4)(store.conn)
+     cloud.save_raw(state, store, lambda *a: None)
+     store.close()
+@@ -379,7 +380,8 @@ def test_vercel_reads_again_an_837_that_came_in_the_first_loads_archive(box):
+     assert out.get("reread_837", {}).get("read") == 1 and out["reread_837"]["missing"] == 0, out.get("reread_837")
+     store, _ = cloud.load_raw(state)
+     c = _claims(store.conn)["CB0000T06C017"]
+-    assert c["read_version"] == 6 and (c["facility_state"], c["facility_zip5"], c["sbr_group_number"]) == ("IN", "46204", "G0000001"), c
++    assert c["read_version"] == x12_837.READ_VERSION and (c["facility_state"], c["facility_zip5"], c["sbr_group_number"]) == \
++        ("IN", "46204", "G0000001"), c
+     assert not x12_837.files_to_reread(store.conn)
+     store.close()
+     again = cycle(state, client)
+diff --git a/tests/test_resend_unchanged.py b/tests/test_resend_unchanged.py
+index f785c6ccecab103150cc20dacc2668e91ed6052c..e99cec091cfb29326543e3f3aa9142b36d5ebefe 100644
+--- a/tests/test_resend_unchanged.py
++++ b/tests/test_resend_unchanged.py
+@@ -40,12 +40,16 @@ TODAY = dd(160)
+ LINES = (("99204", ""), ("87102", ""))
+ 
+ 
+-def _send(s, *, day: str, freq: str = "1", lines=LINES, auth: str | None = None) -> None:
++def _send(s, *, day: str, freq: str = "1", lines=LINES, auth: str | None = None, referral: str | None = None,
++          version: int = x12_837.READ_VERSION) -> None:
++    """One 837 claim of the bill as the reader of `version` keeps it: its authorization number (REF*G1) and, since version
++    7, its referral number (REF*9F)."""
+     x12_837.ensure_schema(s.conn)
+     cid = F.claim_id(1)
+     key = f"K837-{day}-{freq}"
+     s.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id, "
+-                   "prior_auth) VALUES (?,?,?,?,?,?,?)", (key, cid, day, freq, PLAN_835, "BIG01", auth))
++                   "prior_auth, referral, read_version) VALUES (?,?,?,?,?,?,?,?,?)",
++                   (key, cid, day, freq, PLAN_835, "BIG01", auth, referral, version))
+     for i, (code, mods) in enumerate(lines):
+         s.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, modifiers, "
+                        "service_date, units) VALUES (?,?,?,?,?,?,?,?)", (f"{key}-{i}", key, cid, i + 1, code, mods or None,
+@@ -63,7 +67,7 @@ def _world(s, ledger, tmp_path, *, resend: dict | None = None, carc: str = "288"
+                claims=[{"pcn": F.claim_id(1), "cfi": "MC", "received": dd(8),
+                         "lines": [ln("99204", 245, 0, [(group, carc, 245)], svc=VISIT.isoformat(), lcn="1"),
+                                   ln("87102", 40, 0, [(group, carc, 40)], svc=VISIT.isoformat(), lcn="2")]}])
+-    sig, act = ("DENIED_REFERRAL", "correct_and_resubmit") if carc == "288" else ("DENIED_MISSING_INFO", "correct_and_resubmit")
++    sig, act = {"288": "DENIED_REFERRAL", "197": "DENIED_AUTH"}.get(carc, "DENIED_MISSING_INFO"), "correct_and_resubmit"
+     ev = {"carc_group": group, "payer_rate_cents": 5115, "payer_rate_basis": "Bigco Health Medicaid's usual 2026 rate for 99204"}
+     if group == "PR":
+         ev["patient_share"] = {"cents": 24500, "pr": [[f"PR-{carc}", 24500]], "charge_cents": 24500, "payers_paid_cents": 0}
+@@ -91,21 +95,36 @@ def test_a_resend_that_changed_nothing_is_no_follow_up_the_referral_is_the_work(
+     x = _state(store)
+     assert (x["work_state"], x["rule"]) == ("work_now", states.RESEND_UNCHANGED_RULE), (x["rule"], x["state_basis"])
+     assert x["route"] == "decide" and x["appeal_block"] == "check_first", (x["route"], x["appeal_block"])
+-    assert "same lines and no authorization number" in x["state_basis"] and "corrected claim" in x["state_basis"], x["state_basis"]
++    assert "same lines and no referral or authorization number" in x["state_basis"] and "corrected claim" in x["state_basis"], \
++        x["state_basis"]
+     row = next(r for r in x["evidence"] if r["source"] == "837" and r["kind"] == "sends")
+     assert row["date"] == dd(28), row
+     assert insights.work_type("DENIED_REFERRAL", "correct_and_resubmit", "288", x["rule"]) != "follow"
+ 
+ 
+-@pytest.mark.parametrize("case", ["corrected", "changed_line", "authorization", "missing_info"])
++@pytest.mark.parametrize("case", ["corrected", "changed_line", "authorization", "referral", "read_before_referrals_were_kept",
++                                  "missing_info"])
+ def test_a_corrected_claim_a_changed_line_a_number_or_another_denial_keep_the_follow_up(store, ledger, tmp_path, case):
++    """The review of 11 Dec 2026 (M2) added two: a resend that carried a referral number (REF*9F, which the 837 reader keeps
++    since its version 7) carried what the denial asked for, and a resend read before that version may have carried one
++    that was never read (until its file is read again), so neither is read as sent again unchanged."""
+     kw = {"corrected": dict(resend={"freq": "7"}), "changed_line": dict(resend={"lines": (("99204", "25"), ("87102", ""))}),
+-          "authorization": dict(resend={"auth": "REF-TEST-1"}), "missing_info": dict(carc="16", group="CO")}[case]
++          "authorization": dict(resend={"auth": "REF-TEST-1"}), "referral": dict(resend={"referral": "RFTEST00007"}),
++          "read_before_referrals_were_kept": dict(resend={"version": 6}), "missing_info": dict(carc="16", group="CO")}[case]
+     _world(store, ledger, tmp_path, **kw)
+     x = _state(store)
+     assert x["rule"] == "follow_up_due", (case, x["rule"], x["state_basis"])
+ 
+ 
++def test_an_authorization_denials_resend_is_read_by_its_authorization_number_whenever_it_was_read(store, ledger, tmp_path):
++    """REF*G1, the authorization number, has always been read: an authorization denial's resend read before version 7, with
++    none, is still read as sent again unchanged; the words name the authorization alone."""
++    _world(store, ledger, tmp_path, carc="197", group="CO", resend={"version": 6})
++    x = _state(store)
++    assert (x["work_state"], x["rule"]) == ("work_now", states.RESEND_UNCHANGED_RULE), (x["rule"], x["state_basis"])
++    assert "same lines and no authorization number" in x["state_basis"], x["state_basis"]
++
++
+ @pytest.mark.parametrize("host", ["server", "dashboard copy"])
+ def test_the_drawer_says_not_to_call_and_to_send_the_corrected_claim(tmp_path, host):
+     from remitwatch import ema_ledger as el
+-- 
+2.43.0
+

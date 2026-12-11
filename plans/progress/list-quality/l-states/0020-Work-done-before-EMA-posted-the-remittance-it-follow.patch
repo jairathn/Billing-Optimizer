@@ -1,0 +1,231 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:18:10 +0000
+Subject: [PATCH 20/20] Work done before EMA posted the remittance it followed
+ is not answered by that posting
+
+The review of 11 Dec 2026 (L1) found the mechanism behind its H2 still open outside the post-op rule. EMA often posts a
+remittance days or weeks after its 835. When the practice sent a claim again (or called, or appealed) in between, EMA's
+posting of the remittance the work followed came after the work, and states._payer_answers_after read the reason EMA
+posted with it that day as the payer's answer to the work. The biller saw "Sent again ...; the payer answered on <EMA's
+posting day> (answered CO-..): work its answer" while nothing had answered the claim sent again. The item stayed on Work
+now, so no money was hidden, but its step was wrong and the list counted a false answer. With a check number EMA keyed
+loosely (with dashes, say), EMA's posting itself was read as an answer too.
+
+Now the states' facts carry the 835 the check match paired each posting's check with (trace_835: by its number, exactly
+or loosely, or a misnumbered check's pair). EMA's posting of a check of an 835 of the bill dated on or before the work's
+day is that earlier answer posted late: neither the posting nor a reason EMA posted with it that day is an answer after
+the work. The work waits for its own answer (Waiting, follow up on its usual day), then comes back as a follow-up, as
+any unanswered work does. A check no 835 on file carries (an answer that reached EMA only), an 835 that answers the work,
+and a day EMA posted anything else too, still count as before. Every rule that reads the payer's answers after a day reads
+them so. Tests on the file store and the compact image; OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                            |   6 +
+ remitwatch/states.py                          |  31 +++--
+ .../test_late_posting_of_an_earlier_answer.py | 106 ++++++++++++++++++
+ 3 files changed, 136 insertions(+), 7 deletions(-)
+ create mode 100644 tests/test_late_posting_of_an_earlier_answer.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index db9196b47542c16223cefe2aaba554bad35e61f4..d14406ded1b82d7e22d7f8111d452952a2eecbf9 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -375,6 +375,12 @@ A sweep of every listed item found items already worked or settled that the rule
+   settled or the patient paying what the payer put on the practice is "Check first". Every list, count, Today's plan and
+   the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was done on
+   hover and the last day to file beside it. "Chase the payer" stays the claims no payer ever answered.
++- EMA often posts a remittance days or weeks after its 835. Work done in between (a claim sent again, a call, an appeal)
++  is not answered by that posting: a check that matches a remittance of the bill dated on or before the work (by its
++  number, exactly or loosely), and a reason EMA posted with it that day, are that earlier answer, posted late (the review
++  of 11 Dec 2026: a claim sent again read "the payer answered: work its answer" on the day EMA posted the denial it
++  followed). The work waits for its own answer, then comes back as a follow-up. A check no remittance on file carries,
++  and a remittance that answers the work, still answer it.
+ - A follow-up date set in EMA that has passed is a follow-up, except on a Medicare claim returned as unprocessable (MA130),
+   which only a new claim through the clearinghouse fixes (the judge's reads of 11 Dec 2026). When the 837 files on file
+   run from before Medicare's answer past the follow-up date, carry the claim Medicare answered, and show no claim of the
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index f5c0011c4c5025a52280f661a773acbe476a99ad..321af17ee477328dfcd1cf74a4ee50b55e90cc64 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -1165,11 +1165,14 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
+             tdate, tjoin = (("t.payment_date", "LEFT JOIN transactions t ON t.transaction_key = y.trace_key")
+                             if "trace_key" in pcols and _table(conn, "transactions") else ("NULL", ""))
+             # 'match' and 'cause': what the check match (ema_checks) made of the posting's check, beyond in_835 (an exact
+-            # match only): an 835's loosely, or with no 835 of its number the likely cause (posting_of_835 reads them)
++            # match only): an 835's loosely, or with no 835 of its number the likely cause (posting_of_835 reads them);
++            # 'trace_835': the 835 it paired the check with (by its number, exactly or loosely, or a misnumbered check's pair)
+             kcols = _cols(conn, "ema_checks")
+-            kmatch, kjoin = (("ck.match, ck.cause, ck.damaged", "LEFT JOIN ema_checks ck ON ck.check_no = y.check_no AND ck.payer = y.payer")
+-                             if {"check_no", "payer", "match", "cause", "damaged"} <= kcols else ("NULL, NULL, NULL", ""))
+-            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td, km, kc, kd in conn.execute(
++            kmatch, kjoin = (("ck.match, ck.cause, ck.damaged, COALESCE(ck.trace_key, ck.pair_trace)",
++                              "LEFT JOIN ema_checks ck ON ck.check_no = y.check_no AND ck.payer = y.payer")
++                             if {"check_no", "payer", "match", "cause", "damaged", "trace_key", "pair_trace"} <= kcols
++                             else ("NULL, NULL, NULL, NULL", ""))
++            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td, km, kc, kd, kt in conn.execute(
+                     f"""SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, {in835},
+                                {'y.role' if 'role' in pcols else 'NULL'}, {tkey}, {tdate}, {kmatch}
+                         FROM temp.st_ek k JOIN ema_line_payments y ON y.link = k.link AND y.svc = k.svc AND y.cpt = k.cpt
+@@ -1178,7 +1181,8 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
+                                                            "group": grp, "cents": cents or 0, "in_835": bool(i8), "role": role,
+                                                            "trace_key": tk, "trace_date": td, "match": km,
+                                                            # a number a spreadsheet damaged is read as ema_checks reads it
+-                                                           "cause": "damaged" if kd and kc != "misnumbered" else kc})
++                                                           "cause": "damaged" if kd and kc != "misnumbered" else kc,
++                                                           "trace_835": tk or kt})
+         if _table(conn, "ema_line_reasons"):
+             for lk, svc, cpt, grp, code, cls, payer, contr, nonc, first, last in conn.execute(
+                     """SELECT z.link, z.svc, z.cpt, z.grp, z.code, z.reason_class, z.payer, z.contractual, z.noncontractual,
+@@ -2791,10 +2795,22 @@ def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = ()
+     remit_days = set()
+     days_835 = sorted({x["date"] for x in fx["r835"]["rows"] if x["date"]})
+     tks = {x.get("tk") for x in fx["r835"]["rows"] if x.get("tk")}
++    # EMA's posting, after `since`, of a check the check match pairs with an 835 of the bill dated on or before `since`
++    # ('trace_835': by its number, exactly or loosely) is that earlier answer posted late, never an answer after `since`,
++    # and a reason EMA posted with it that day is that answer's (the review of 11 Dec 2026, L1: EMA's late posting of the
++    # remittance a claim sent again followed read as the payer's answer to the claim sent again)
++    tk_day = {x["tk"]: str(x["date"] or "")[:10] for x in fx["r835"]["rows"] if x.get("tk")}
++    late_days: set = set()
++    other_days: set = set()
+     for p in fx["ema"]["pays"]:
+         if p["posted"] and (p["cents"] or p["check"]):
+             remit_days.add(p["posted"])
+         if (p["posted"] or "") > since and (p["cents"] or p["check"]):
++            t835 = p.get("trace_835") or p.get("trace_key")
++            if t835 in tk_day and tk_day[t835] <= str(since)[:10]:
++                late_days.add(p["posted"])
++                continue
++            other_days.add(p["posted"])
+             # EMA's posting of a remittance whose 835 is on file repeats that 835's answer (posted days or weeks later)
+             if p.get("in_835") and (p.get("trace_key") in tks or any(0 <= (_days(d, p["posted"]) or 99) <= 14 for d in days_835)):
+                 continue
+@@ -2806,8 +2822,9 @@ def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = ()
+         if z["grp"] in ("", "PR") or z.get("cls") in ("routine", "none", "patient", "ema_kind"):
+             continue
+         # a reason EMA posted on a day a remittance was posted is the payer's; one posted on another day is a person's
+-        # adjustment in EMA (a write-off), not an answer
+-        days = sorted(d for d in {z["first"], z["last"]} if d and d in remit_days and d > since)
++        # adjustment in EMA (a write-off), not an answer. A day EMA posted only earlier answers late gives none (L1)
++        days = sorted(d for d in {z["first"], z["last"]} if d and d in remit_days and d > since
++                      and (d in other_days or d not in late_days))
+         if days:
+             out.append({"date": days[-1], "source": "production", "paid": 0, "status": None, "payer": z["payer"],
+                         "group": _grp_kind(z["payer"])[0] if z["payer"] else None, "codes": [f"{z['grp']}-{z['code']}"]})
+diff --git a/tests/test_late_posting_of_an_earlier_answer.py b/tests/test_late_posting_of_an_earlier_answer.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6c91dadc1554b4f3186bd6f3204ba11a87fa6134
+--- /dev/null
++++ b/tests/test_late_posting_of_an_earlier_answer.py
+@@ -0,0 +1,106 @@
++"""
++EMA's late posting of the remittance a claim sent again followed is no answer to that claim.
++
++The review of 11 Dec 2026 (L1): states._payer_answers_after read a reason EMA posted on any day it posted a check as the
++payer's answer after the work. EMA often posts a remittance days or weeks after its 835, so when the practice sent the
++claim again in between, EMA's posting of the first denial, with its reason, came after the resend: the item read "the payer
++answered on <EMA's posting day>: work its answer", while nothing had answered the claim sent again. The item stayed on Work
++now, so no money was hidden, but its step was wrong: the claim sent again waits for its own answer, then a follow-up.
++
++Now EMA's posting of a check the check match pairs with an 835 of the bill dated on or before the work's day (exactly, or
++loosely: a number keyed with dashes) is that earlier answer, posted late: neither the posting nor a reason EMA posted with
++it that day is an answer after the work. A check no 835 on file carries (the payer's answer that reached EMA only), and the
++835 that answers the claim sent again, still answer it. Invented data only (the builders of tests/test_states.py), on the
++file store and the compact image.
++"""
++from __future__ import annotations
++
++import datetime as dt
++
++import pytest
++
++from remitwatch import states, x12_837
++from tests import ema_fixtures as F
++from tests.test_ema_checks import adj
++from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
++from tests.test_states import D, charge, item, later, ledger, ln, load, pay, remit  # noqa: F401
++
++VISIT = D(2025, 6, 2)
++
++
++def dd(n: int) -> str:
++    return (VISIT + dt.timedelta(days=n)).isoformat()
++
++
++def _send(s, *, day: str, freq: str, mods: str | None) -> None:
++    x12_837.ensure_schema(s.conn)
++    key = f"K837-{day}-{freq}"
++    s.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id) "
++                   "VALUES (?,?,?,?,?,?)", (key, F.claim_id(1), day, freq, "BLUE CROSS TEST", "BCBS1"))
++    s.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, modifiers, "
++                   "service_date, units) VALUES (?,?,?,?,?,?,?,?)", (f"{key}-1", key, F.claim_id(1), 1, "11200", mods, VISIT.isoformat(), 1))
++    s.conn.commit()
++
++
++def _world(s, ledger, tmp_path, *, first_check: str | None = None, first_posted: int = 30, answer: str | None = None) -> None:
++    """The claim went on day 1; Blue Cross denied 11200 for a missing modifier (CO-4) on its 835 of day 20 (check
++    F.check_no(1)); the practice sent a corrected claim with the modifier on day 24; EMA posted the day-20 check on day
++    `first_posted`, under `first_check` (the 835's own number unless given), with the reason and the write-off. answer:
++    'ema', the payer's answer to the corrected claim reached EMA only (day 52, a check no 835 carries); 'ema_same_day', so
++    did it, posted the same day as the day-20 check; '835', it came on an 835 of its own (day 50, the claim received on day
++    25)."""
++    svc = VISIT.isoformat()
++    _send(s, day=dd(1), freq="1", mods=None)
++    _send(s, day=dd(24), freq="7", mods="59")
++    tk = remit(s, trace=F.check_no(1), paid_on=dd(20), claims=[
++        {"pcn": F.claim_id(1), "status": "1", "received": dd(1), "pccn": "PCN-L1",
++         "lines": [ln("11200", 95, 0, [("CO", "4", 95)], svc=svc, lcn="1")]}])
++    item(s, signal="DENIED_MISSING_MODIFIER", category="denial", carc="4", actionable="correct_and_resubmit", procedure_code="11200",
++         billed_code="11200", charge_cents=9500, expected_cents=6100, shortfall_cents=6100, payment_date=dd(20), service_date=svc,
++         appeal_deadline=dd(385), deadline_basis="Anthem: a year from the date of service for a corrected claim",
++         line_key=f"{tk}-0-0", claim_key=f"{tk}-0", transaction_key=tk)
++    if answer == "835":
++        remit(s, trace=F.check_no(7), paid_on=dd(50), claims=[
++            {"pcn": F.claim_id(1), "status": "4", "received": dd(25), "pccn": "PCN-L1", "freq": "7",
++             "lines": [ln("11200", 95, 0, [("CO", "4", 95)], svc=svc, lcn="1", mods="59")]}])
++    first = first_check or F.check_no(1)
++    rows = [charge(F.link_no(1), cpt="11200", amount=95, svc=VISIT, status="Denied"),
++            pay(F.link_no(1), first, 0, cpt="11200", svc=VISIT, posted=VISIT + dt.timedelta(days=first_posted), reason="CO-4"),
++            adj(F.link_no(1), "CO-4", 95, cpt="11200", svc=VISIT, posted=VISIT + dt.timedelta(days=first_posted), check=first)]
++    if answer:
++        check, day = {"835": (F.check_no(7), 52), "ema": (F.check_no(8), 52), "ema_same_day": (F.check_no(8), first_posted)}[answer]
++        rows.append(pay(F.link_no(1), check, 0, cpt="11200", svc=VISIT, posted=VISIT + dt.timedelta(days=day), reason="CO-4"))
++    load(s, ledger, tmp_path, rows + [later(posted=D(2026, 1, 15))])
++
++
++def _state(s, today: str) -> dict:
++    f = dict(s.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
++    return states.state_of(s.conn, f, today=today)
++
++
++def _dashed(n: str) -> str:
++    return "-".join(n[i:i + 3] for i in range(0, len(n), 3))
++
++
++@pytest.mark.parametrize("check", ["exact", "dashes"])
++def test_emas_late_posting_of_the_answer_the_resend_followed_is_no_answer_to_it(store, ledger, tmp_path, check):
++    _world(store, ledger, tmp_path, first_check=None if check == "exact" else _dashed(F.check_no(1)))
++    x = _state(store, dd(40))
++    assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting"), (check, x["rule"], x["state_basis"])
++    assert x["state_basis"].startswith("Sent again") and "the payer answered on" not in x["state_basis"], (check, x["state_basis"])
++    assert x["follow_up_on"] > dd(40) and not x.get("answered"), (check, x["follow_up_on"], x.get("answered"))
++    later_ = _state(store, dd(200))
++    assert (later_["work_state"], later_["rule"]) == ("work_now", "follow_up_due"), (check, later_["rule"], later_["state_basis"])
++    assert "work its answer" not in later_["state_basis"], later_["state_basis"]
++
++
++@pytest.mark.parametrize("answer, day", [("ema", 52), ("ema_same_day", 30), ("835", 50)])
++def test_the_payers_answer_to_the_claim_sent_again_is_still_its_answer(store, ledger, tmp_path, answer, day):
++    """The real answer stays: a check no 835 on file carries, posted after the resend (the payer's answer that reached EMA
++    only, on the day EMA posted the earlier check late too), or the 835 of the claim received the day after the resend,
++    answers the claim sent again: work its answer."""
++    _world(store, ledger, tmp_path, answer=answer)
++    x = _state(store, dd(60))
++    assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (answer, x["rule"], x["state_basis"])
++    assert x["answered"]["date"] >= dd(day) and "work its answer" in x["state_basis"], (x["answered"], x["state_basis"])
++    assert "(answered CO-4)" in x["state_basis"], x["state_basis"]       # the reason EMA posted with the answer is its own
+-- 
+2.43.0
+

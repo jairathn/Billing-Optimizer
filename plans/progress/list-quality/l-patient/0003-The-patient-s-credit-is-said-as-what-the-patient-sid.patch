@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:13:45 +0000
+Subject: [PATCH 3/3] The patient's credit is said as what the patient side
+ holds, not what the patient paid
+
+The previous commit's words said "the patient paid $22.00 more than the
+charge" for a patient side that held $230.00 of payments and $4.40 taken
+off the balance against a $212.40 charge: the patient paid $17.60 more,
+and the side holds a $22.00 credit. The list now says "A credit of
+$22.00 on the patient's side: refund it or apply it to another balance",
+then what EMA holds (payments, what was taken off, the charge); the
+drawer says the patient paid $230.00 against the $212.40 charge, not "of"
+it; docs/OPERATIONS.md says the same. The rule and its sizes are
+unchanged.
+
+Tests: tests/test_list_paid_by_patient.py (both hosts: the list's and
+the drawer's words, with the figures).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                 |  9 +++++----
+ remitwatch/states.py               |  2 +-
+ remitwatch/story.py                |  2 +-
+ tests/test_list_paid_by_patient.py | 10 ++++++----
+ 4 files changed, 13 insertions(+), 10 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 6e0ef156d0d14b1ebb61238d500d70d7830810d5..a736a56aae7397460a49fce88c664da4c9edee02 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -182,10 +182,11 @@ patient. Its proof is EMA's patient postings for each service, reconciled to the
+ The patient is the one the claim's 837 names, by name and birth date; by name alone only when that name is one patient that
+ day and code. A patient who paid less than the payer would pay, money still open there, or a service EMA holds nowhere
+ keeps the claim listed. So does a Medicaid plan's member, and the owner's switch patient_paid_settles turns the rule off.
+-When the patient paid more than the charge there, no payer owes the claim, but the patient may be owed the difference: the
+-item is on Work now as a check of the patient's account, at $0 from the payer (rule patient_side_credit). Its step says to
+-refund the credit or apply it to another balance, then mark it Done; never to ask the payer. The dashboard's copy keeps no
+-patient keys, so it shows the state the analysis saved.
++When the patient's payments and what was taken off their balance there come to more than the charge (a credit on the
++patient's side), no payer owes the claim, but the patient may be owed the credit: the item is on Work now as a check of the
++patient's account, at $0 from the payer (rule patient_side_credit). Its step says to refund the credit or apply it to
++another balance, then mark it Done; never to ask the payer. The dashboard's copy keeps no patient keys, so it shows the
++state the analysis saved.
+ 
+ A claim sent to a Medicaid plan after another payer answered (Dec 11, 2026). A Medicaid plan as the second or later payer
+ usually pays up to its own rate less what the payers before it paid, service by service, and its member cannot be billed
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 264d02907d78b3e99abab708ca6352eda93a8657..ede58a61bfa1a53358b96f2379f9dc557a03f353 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -7008,7 +7008,7 @@ def _decide(fx: dict, today: str) -> dict:
+         # credit in one proof row only (the review of 11 Dec 2026, F6)
+         _size(res, 0, PATIENT_CREDIT_SIZE)
+         # (a basis is cut at 300 characters: the step first, then what EMA holds)
+-        text = (f"The patient paid {usd(ps['credit'])} more than the charge: refund it or apply it to another balance. EMA holds "
++        text = (f"A credit of {usd(ps['credit'])} on the patient's side: refund it or apply it to another balance. EMA holds "
+                 f"{ps['what']} on the patient's side only, with no claim: payments {usd(ps['paid'])}"
+                 + (f" and {usd(ps['adjusted'])} taken off" if ps["adjusted"] else "")
+                 + f", against the {usd(ps['charge'])} charge; no payer answered this claim, and none owes it")
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index f19889a0c454bffb125e6a70c0bcd328a845243e..7e5719653891433963cb7da4b17510741176ee65 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -3874,7 +3874,7 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+         ps = S.paid_on_patient_side(fx)
+         credit = usd(ps["credit"]) if ps else ""
+         # (the dashboard's copy keeps no patient keys, COPY_BLIND_RULES: there the words the run stored say what it found)
+-        said = ((f"the patient paid {usd(ps['paid'])} of the {usd(ps['charge'])} charge"
++        said = ((f"the patient paid {usd(ps['paid'])} against the {usd(ps['charge'])} charge"
+                  + (f" and {usd(ps['adjusted'])} was taken off their balance" if ps["adjusted"] else "")
+                  + ", on EMA's patient side with no claim; no payer owes this claim") if ps else _lower(st.get("state_basis") or ""))
+         return (f"Refund or apply the patient's credit{' of ' + credit if ps else ''}: {said}.",
+diff --git a/tests/test_list_paid_by_patient.py b/tests/test_list_paid_by_patient.py
+index c468eeee33c1fc39fb252ee5d069e29efe418734..a293ae5948dead799147131a73e0b66c2e69aa7e 100644
+--- a/tests/test_list_paid_by_patient.py
++++ b/tests/test_list_paid_by_patient.py
+@@ -216,8 +216,8 @@ def test_n1_controls_money_the_payer_may_still_owe_stays_listed(world, tmp_path,
+ 
+ 
+ def test_n1_a_patient_who_paid_more_than_the_charge_is_a_credit_to_check_never_closed_with_it(world, tmp_path, monkeypatch):
+-    """The review of 11 Dec 2026 (F6): the patient paid $120.00 and $110.00 of the $212.40 charge, and $4.40 was taken off
+-    their balance: $22.00 more than the charge, a credit the patient may be owed. The payer owes nothing (as in the judges'
++    """The review of 11 Dec 2026 (F6): the patient paid $120.00 and $110.00 against the $212.40 charge, and $4.40 was taken
++    off their balance: a credit of $22.00 on the patient's side, which the patient may be owed. The payer owes nothing (as in the judges'
+     case), but closing the claim as settled named that credit in one proof row only, on no list. It is Work now as a check
+     of the patient's account at $0 from the payer, in the list and the drawer alike: refund the $22.00 or apply it to
+     another balance, then mark it Done. Never "chase the payer", never an appeal or a packet, never let go. The dashboard's
+@@ -233,12 +233,14 @@ def test_n1_a_patient_who_paid_more_than_the_charge_is_a_credit_to_check_never_c
+     assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "patient_side_credit", 0), \
+         (r["state_rule"], r["state_basis"])
+     b = r["state_basis"]
+-    assert "$22.00 more than the charge" in b and "refund" in b and "no payer answered" in b, b
++    assert b.startswith("A credit of $22.00 on the patient's side") and "refund" in b and "no payer answered" in b, b
++    assert "payments $230.00 and $4.40 taken off, against the $212.40 charge" in b, b
+     assert states.WORK_AGAIN.get(r["state_rule"]) == "check", states.WORK_AGAIN.get(r["state_rule"])
+     store.conn.row_factory = None
+     out = story.explain(store.conn, r["finding_id"], today=TODAY_N1)
+     nxt = out["next_step"]
+-    assert nxt["route"] == "decide" and nxt["action"].startswith("Refund or apply the patient's credit of $22.00"), nxt["action"]
++    assert nxt["route"] == "decide" and nxt["action"].startswith("Refund or apply the patient's credit of $22.00: the patient paid "
++                                                                 "$230.00 against the $212.40 charge"), nxt["action"]
+     assert nxt["expected_cents"] == r["shortfall_cents"] == 0, (nxt["expected_cents"], nxt["expected_basis"])
+     assert "mark_done" in nxt["buttons"] and not {"let_go", "build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
+     assert "Chase" not in nxt["action"] and not nxt["appeal_ok"], nxt
+-- 
+2.43.0
+

@@ -12,7 +12,7 @@ export const meta = {
 const S = '/tmp/claude-0/s/930212557688/scratchpad'
 const REPO = '/home/user/Billing-Optimizer'
 const WT = `${REPO}/.claude/worktrees/l-prows`
-const BASE = '074e68c'
+const BASE = 'f6f2d07'
 const CO_AUTHOR = 'Claude Opus 5.5 <noreply@anthropic.com>'
 const SESSION_LINK = 'https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w'
 const TESTCMD = "UNSET=$(env | cut -d= -f1 | grep -E '^(ANTHROPIC_BASE_URL|SRFAX_|DROPBOX_|TRIZETTO_|SMTP_|MODMED_|REMITWATCH_)' | sed 's/^/-u /' | tr '\\n' ' '); env $UNSET python3 -m pytest -q -p no:cacheprovider -o tmp_path_retention_policy=failed <files>"

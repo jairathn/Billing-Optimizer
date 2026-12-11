@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 13:20:50 +0000
+Subject: [PATCH 14/20] A billing note never holds Medicare's open denial past
+ the margin before its window
+
+The commit that has a billing note no reader can classify read first on Medicare's open denial (states._medicare_open,
+handing the note to _note_or_follow) let a note dated after Medicare's answer hold the item Waiting for a month
+(NOTE_HOLD_DAYS), with no cap. A note written a week before Medicare's last window closed kept the item off Work now until
+after the window had closed; the day after, it was past every window of Medicare's. Before that commit such an item was on
+Work now with the window open.
+
+Now _note_or_follow takes the last day of the window the work after the note is open under (hold_by), and the note's month
+ends at the latest FOLLOW_UP_MARGIN days before it (margin_cap, as every follow-up of work nobody can confirm does). Medicare's
+open denial passes Medicare's last window, so a note written within two weeks of it is read now, on Work now ("read it
+before working", never in a bulk appeal), with Medicare's window in its words; a note written earlier still waits its
+month or until the margin, whichever comes first. Items whose note comes through the other path keep their hold as before.
+OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md               |  2 +-
+ remitwatch/states.py             | 10 +++++++---
+ tests/test_medicare_open_note.py | 14 ++++++++++++++
+ 3 files changed, 22 insertions(+), 4 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 894b1b1d3f333c86ca223e944a8e5f6847805616..4be29750fba9b2c5942b75f8f24c6510cadd8437 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1325,7 +1325,7 @@ How a date is counted. A window the payer states in months or years is counted i
+ 
+ A window that runs from the payer's original determination (Humana, UnitedHealthcare and the plans it runs, Aetna, Cigna, CHAMPVA) is counted from the first time the payer answered the service with nothing paid. That is its first denial with the same reason, or its first answer of the same claim whatever the reason: the same payer claim number, or the same claim received on the same day. A reprocessing of a claim the payer already answered does not start the window again, even when it gives a new reason (the judge's reads of 11 Dec 2026). A claim the payer received again, such as a corrected claim it answered as a claim of its own, has its own window.
+ 
+-A line Medicare denied that another payer answered afterwards (the owner's decision of 29 Nov 2026). When traditional Medicare (a Medicare contractor or Railroad Medicare) denied a line for a reason that names no other payer, and another payer answered the claim after it (Medicare's own crossover to Medicaid or a supplement, or a claim sent to that payer), the item stays in Work now while Medicare's own last window is open, even after the other payer's window to dispute its answer has closed. Its next step is the one Medicare's answer takes for its reason: an appeal (a redetermination), a decision first (a benefits check, for example), or a reopening of a clerical error, and the reopening once only it is left; while the other payer's window to dispute its answer is open too, the other payer's answer is named beside it. A short payment Medicare made is kept open the same way, and the words say Medicare's payment still stands, never a denial. Once Medicare's window has closed, the other payer's answer is worked while its own window is open, and the item closes on the later of the two dates. A Medicare denial whose reason names another payer (CO-22, 24, 26, 27, 31, 32, 33, 109, 177, 200, B9, B11, or the remark N418, a misrouted claim) and every first payer that is not Medicare itself, Medicare Advantage included, close when the other payer's window closes. An answer that came on Medicare's crossover says that Medicare itself sent the claim on: nobody rebilled it, and the crossover is never counted as a day someone worked the item. Three things keep the old rule for such a line, so it is never reopened for Medicare's appeal: a decision not to appeal on file (EMA's billing note), Medicare's own reversal of the line, and the archive's likely payment (checked first). A billing note on the line that no reader could classify, written from Medicare's answer on, may record the reopening or the appeal already sent: the item says to read that note first, names Medicare's window as the work after it, and is never sent in a bulk appeal (the judge's reads of 11 Dec 2026). A note written after the answer, with a date of its own, holds the item a month first, as such a note does on any item. Where the other payer takes no appeal of a claim denial (Kentucky Medicaid), its window is named as the time to send it a corrected claim, never a dispute. While the other payer's window keeps the item open after Medicare's has closed, that later day is the item's last day in every figure (at risk, lost, the weekly self-audit).
++A line Medicare denied that another payer answered afterwards (the owner's decision of 29 Nov 2026). When traditional Medicare (a Medicare contractor or Railroad Medicare) denied a line for a reason that names no other payer, and another payer answered the claim after it (Medicare's own crossover to Medicaid or a supplement, or a claim sent to that payer), the item stays in Work now while Medicare's own last window is open, even after the other payer's window to dispute its answer has closed. Its next step is the one Medicare's answer takes for its reason: an appeal (a redetermination), a decision first (a benefits check, for example), or a reopening of a clerical error, and the reopening once only it is left; while the other payer's window to dispute its answer is open too, the other payer's answer is named beside it. A short payment Medicare made is kept open the same way, and the words say Medicare's payment still stands, never a denial. Once Medicare's window has closed, the other payer's answer is worked while its own window is open, and the item closes on the later of the two dates. A Medicare denial whose reason names another payer (CO-22, 24, 26, 27, 31, 32, 33, 109, 177, 200, B9, B11, or the remark N418, a misrouted claim) and every first payer that is not Medicare itself, Medicare Advantage included, close when the other payer's window closes. An answer that came on Medicare's crossover says that Medicare itself sent the claim on: nobody rebilled it, and the crossover is never counted as a day someone worked the item. Three things keep the old rule for such a line, so it is never reopened for Medicare's appeal: a decision not to appeal on file (EMA's billing note), Medicare's own reversal of the line, and the archive's likely payment (checked first). A billing note on the line that no reader could classify, written from Medicare's answer on, may record the reopening or the appeal already sent: the item says to read that note first, names Medicare's window as the work after it, and is never sent in a bulk appeal (the judge's reads of 11 Dec 2026). A note written after the answer, with a date of its own, holds the item a month first, as such a note does on any item, but never past two weeks before Medicare's last window closes: a note written later than that is read now, on Work now (the review of 11 Dec 2026). Where the other payer takes no appeal of a claim denial (Kentucky Medicaid), its window is named as the time to send it a corrected claim, never a dispute. While the other payer's window keeps the item open after Medicare's has closed, that later day is the item's last day in every figure (at risk, lost, the weekly self-audit).
+ 
+ A credit the patient settled (the owner's decision of 4 Dec 2026). When every payer's answer to a service paid nothing and said the claim is not that payer's (another payer covers it, not its member, outside its coverage dates: CO-109, 22 and the like) or the service is not covered (96, 204, 49), and EMA shows the patient paid for that service with no insurance money and nothing left, the credit balance on that line is done: the patient settled it, as a denial the patient paid in full is, and no refund is due. Its proof is the payers' answers and EMA's postings (rule credit_settled_by_patient). A denial of the same service waits under the credit at $0 and is counted there once, but only when every reason it gives is one of those. A denial with any other reason on any of its lines is listed on its own, for example a 16 to correct and send again, whether the 835 or only EMA shows it. So is a denial with a line that has no reason on file. A credit stays listed when any answer gives another reason (45, 16, 252, A1 and the rest put the money on the practice, so the patient may be owed a refund), when a payer paid something, for a Medicaid plan's member, and when the owner's switch patient_paid_settles is off. An answer that names another payer to bill (by its name, its payer id or both) does not keep the credit listed while that payer has not answered the claim: a refund takes money from the practice (the owner's decision of 4 Dec 2026). A hold for that case is built and switched off (`NAMED_PAYER_HOLDS` in `remitwatch/states.py`). Switched on, it lists the service as it was before this rule until the named payer answers. The named payer has answered when an answer to any submission of the claim came from it (its name or its payer id), or from the same kind of plan of its own company. A company's other plan is another payer: its commercial plan's answer is no answer of its Medicare Advantage or Medicaid plan. A payer that only shares its first word has not answered either. An answer that names a Medicaid plan to bill keeps the credit listed, switch or not: the patient is that plan's member. A Medicaid plan is known by the word Medicaid or by a Medicaid brand that names no other kind of plan (Aetna Better Health, UnitedHealthcare Community Plan, Humana Healthy Horizons, a state's own program name: `MEDICAID_BRANDS` in `remitwatch/codes.py`); a company's name alone, or a name that says Medicare or Advantage, is not one.
+ 
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 92de4913fa9ea02a2822865c416be50f6c2906ce..5da0549a7cb045fce45780d4e09b80a3e7f3f934 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -7616,12 +7616,14 @@ def note_of_answered_send(fx: dict, e: dict) -> dict | None:
+ 
+ 
+ def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired, past_all: bool, *, then: str = "",
+-                    extra: Sequence[dict] = ()) -> dict:
++                    extra: Sequence[dict] = (), hold_by: str | None = None) -> dict:
+     """An item whose only work is a billing note RemitWatch cannot read (an A/R reader that does not classify notes) or
+     a follow-up date a person set in EMA: never 'nobody has worked it'. A follow-up date still ahead holds the item until
+     that day; one that passed is a follow-up due; a note alone is read first, and never appealed in bulk. `then`: the
+     words of the work the note's reading leads to, after a note's own words (Medicare's open denial, _medicare_open);
+-    `extra`: that work's evidence rows, kept beside the note's."""
++    `extra`: that work's evidence rows, kept beside the note's; `hold_by`: the last day of the window that work is open
++    under, before which a note's month ends at the latest (margin_cap: Medicare's last window, the review of 11 Dec 2026,
++    M3: a note written a week before it closed held the item Waiting until after it had)."""
+     notes = [e for e in work_ev if e["kind"] == "note"]
+     fus = [e for e in work_ev if e["kind"] == "follow_up"]
+     note = max(notes, key=lambda e: e.get("date") or "") if notes else None
+@@ -7652,6 +7654,8 @@ def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired
+     # first A/R may be older than the denial
+     held = (_add(note["date"], NOTE_HOLD_DAYS) if note and note.get("date") and note.get("dated_by") != "first_report" and pay_day
+             and note["date"] > pay_day else None)
++    if held and hold_by:
++        held = margin_cap(held, note["date"], hold_by)
+     if held and held >= today and not (fu and fu["follow_up"] >= held) and fx["item"].get("signal") not in CLAIM_SIGNALS:
+         # C20: a note written after the denial is a person's work of a kind RemitWatch cannot read: it waits a month from the
+         # note's date for that work to show, then a person reads the note first
+@@ -7869,7 +7873,7 @@ def _medicare_open(res: dict, fx: dict, a: dict, ag: str, text: str, closes: str
+     open_, _closed = answer_window_words(ag, res.get("answer_window"))
+     tail = f"; {open_} {day(closes)}" if closes and today <= closes else ""
+     if notes:
+-        return _note_or_follow(res, fx, list(notes), today, put, None, False, then=f"{stands}: {act}", extra=rows)
++        return _note_or_follow(res, fx, list(notes), today, put, None, False, then=f"{stands}: {act}", extra=rows, hold_by=mw["date"])
+     head, short, core = f"{text}; {ag} {said} on {day(a['date'])}", f"{ag} {said} on {day(a['date'])}", f". {stands}: {act}"
+     # the other payer's open window comes before the crossover's sentence (that sentence is the evidence row's own words):
+     # a window nothing else in the drawer names is never cut first (review 2, mw2-2)
+diff --git a/tests/test_medicare_open_note.py b/tests/test_medicare_open_note.py
+index 6ff02458deaffb136a8caba9a0c30a85a089bb7d..9a1ed62c4e0a9d2c2cfb1bb501185d5b59b29016 100644
+--- a/tests/test_medicare_open_note.py
++++ b/tests/test_medicare_open_note.py
+@@ -94,6 +94,20 @@ def test_a_note_written_after_medicares_answer_waits_a_month_as_any_such_note(st
+     assert (later_["work_state"], later_["rule"], later_["appeal_block"]) == ("work_now", "note_unread", "note"), later_["state_basis"]
+ 
+ 
++def test_a_note_written_near_the_end_of_medicares_window_never_holds_the_item_past_it(store, ledger, tmp_path):
++    """The review of 11 Dec 2026 (M3): a note written after the denial holds the item a month, but never past the margin
++    before Medicare's last window, as any follow-up of work nobody can confirm (states.margin_cap). A note dated 8 days before
++    the window closes is read now, on Work now, while the window is open; it is never Waiting until after the window. A
++    note written earlier still holds the item its month (the test above)."""
++    _world(store, ledger, tmp_path, kind="", note_date="2026-07-15", ar_day=D(2026, 7, 17))
++    store.conn.execute("UPDATE ema_ar SET note_kind=NULL")
++    store.conn.commit()
++    st = _state(store, "2026-07-18")
++    assert (st["work_state"], st["rule"], st["appeal_block"]) == ("work_now", "note_unread", "note"), \
++        (st["work_state"], st["rule"], st["follow_up_on"], st["state_basis"])
++    assert "Jul 23, 2026" in st["state_basis"], st["state_basis"]
++
++
+ def test_without_a_note_the_owners_rule_for_medicares_denial_stands(store, ledger, tmp_path):
+     _world(store, ledger, tmp_path, note=None)
+     st = _state(store)
+-- 
+2.43.0
+

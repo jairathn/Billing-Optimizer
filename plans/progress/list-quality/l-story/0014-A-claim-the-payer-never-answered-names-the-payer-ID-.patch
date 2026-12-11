@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:17:00 +0000
+Subject: [PATCH 14/20] A claim the payer never answered names the payer ID of
+ the send the plan paid, never the first resend
+
+What the biller saw: a visit sent under one payer ID and never answered, whose
+patient's earlier claim had gone under that ID with no answer, then under a second
+ID with no answer either, then under a third ID that the plan paid, read "Send it
+again now ... under payer ID <the second ID> ... paid it after it went under <the
+second ID>". The rule took the first send under any other ID as the one to use:
+the claim would go to an ID that never answers, and could miss its first-filing
+limit, with a step saying something false about the payment.
+
+What the rule does now: Detector._payer_id_twins names the send the plan paid: the
+one whose claim ID the plan's first payment after the resends answers, else the
+newest send before that payment, and only when that send went under another of
+the plan's IDs (the plan's own group). Paid once sent again under the claim's own
+ID, the earlier claim names no ID. The step's words and the evidence's dates are
+that send's. Tested on the file store and the compact store, with the payment's
+claim ID matching a send and matching none; docs/OPERATIONS.md says it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                    |  6 ++--
+ remitwatch/detect.py                  | 28 +++++++++++------
+ tests/test_never_answered_payer_id.py | 45 +++++++++++++++++++++++++++
+ 3 files changed, 68 insertions(+), 11 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index e09041db66be2887429ce2ef26dc907e5ce35885..8183335c1e175db3df294d2e46307fcb606fd34a 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -201,8 +201,10 @@ never by the later date, which is only for disputing a timely-filing denial; onc
+ proof it was first sent on time. When the same patient's earlier claim to the same plan went under this claim's payer ID
+ with no answer, then went again under another of the plan's payer IDs and the plan paid it, the next step says to send this
+ claim under that payer ID, names the earlier claim, and says to change the payer on the patient's insurance in EMA (one
+-patient as the one-visit rule tells one: the 837's patient name and member ID). A claim the plan answered under the first
+-payer ID, or one another plan paid, names no payer ID. A claim EMA gives no date for (no submission date, no bill date) is dated by the limit itself: the date of
++patient as the one-visit rule tells one: the 837's patient name and member ID). The payer ID named is the one of the send
++the plan paid (the send whose claim ID its payment answers, else the newest send before the payment), never simply the
++first send after the unanswered one, which may have gone unanswered too. A claim the plan answered under the first
++payer ID, one it paid once sent again under that ID, or one another plan paid, names no payer ID. A claim EMA gives no date for (no submission date, no bill date) is dated by the limit itself: the date of
+ service proves nothing about when it went out. Medicare's year from the date of service is firm, and a rejected claim never reached the payer. When a payer's remittances stop before
+ a claim's answer was due, or none from it is on file at all, the item says so: check its portal (and its ERA enrollment)
+ before sending the claim again. The notes recorded on one go to exactly two places: each item its claim's first remittance
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index fef8115cdaf916b3d77183aed1d615dbbb3f2497..847adbdbaf6b761b27d93abf6ed43b7ea78cc093 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -11892,7 +11892,8 @@ class Detector:
+                        FROM claims_837 WHERE patient_key IN (SELECT k FROM temp.tw_keys) AND patient_control_number IS NOT NULL"""):
+                 day = real_day(bht)
+                 if day and freq != "8":
+-                    bills[(pkey, member_core(member))][bill_of(pcn)].append((day, str(pid or "").strip(), pname, real_day(dos)))
++                    bills[(pkey, member_core(member))][bill_of(pcn)].append((day, str(pid or "").strip(), pname, real_day(dos),
++                                                                             str(pcn)))
+         finally:
+             self.conn.execute("DROP TABLE IF EXISTS temp.tw_keys")
+         n = 0
+@@ -11905,16 +11906,17 @@ class Detector:
+             for b, sends in (bills.get(who) or {}).items():
+                 if b == own:
+                     continue
+-                first = min((d for d, pid, _n, _s in sends if pid == sent_to), default=None)
+-                again = sorted((d, pid, dos) for d, pid, pname, dos in sends
++                first = min((d for d, pid, _n, _s, _c in sends if pid == sent_to), default=None)
++                again = sorted((d, pid) for d, pid, pname, _s, _c in sends
+                                if first and d > first and pid and pid != sent_to and pname and normalize_payer(pname)[0] == named)
+                 if not again:
+                     continue
+-                resent, use, _dos = again[0]
++                resent = again[0][0]
+                 if b not in answers:
+-                    answers[b] = [(str(day or "")[:10], st, paid or 0, payer_group_kind(pname, cfi)[0] if pname else "")
+-                                  for day, st, paid, pname, cfi in self.conn.execute(
+-                                      """SELECT t.payment_date, c.claim_status_code, c.paid_cents, c.payer_name, c.claim_filing_indicator
++                    answers[b] = [(str(day or "")[:10], st, paid or 0, payer_group_kind(pname, cfi)[0] if pname else "", str(pcn or ""))
++                                  for day, st, paid, pname, cfi, pcn in self.conn.execute(
++                                      """SELECT t.payment_date, c.claim_status_code, c.paid_cents, c.payer_name, c.claim_filing_indicator,
++                                                c.patient_control_number
+                                          FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
+                                          WHERE c.patient_control_number >= ? AND c.patient_control_number < ?
+                                            AND COALESCE(t.superseded, 0) = 0""", (b, b + "~"))]
+@@ -11923,11 +11925,19 @@ class Detector:
+                 # unanswered under the first id: nothing from the payer until the second send; then paid as its primary
+                 if any(first <= a[0] < resent for a in mine):
+                     continue
+-                paid = [a for a in mine if a[0] >= resent and a[1] in ("1", "19") and a[2] > 0]
++                paid = sorted(a for a in mine if a[0] >= resent and a[1] in ("1", "19") and a[2] > 0)
+                 if not paid:
+                     continue
++                # the send the plan paid: the one whose claim id its first payment answers, else the newest send before that
++                # payment; never the first send after the unanswered one, which may have gone unanswered too (review of 11 Dec
++                # 2026). Paid after a send under this claim's own id, or another plan's: no other id is shown to reach the plan
++                pay_day, pay_claim = paid[0][0], paid[0][4]
++                answered = [x for x in sends if x[4] == pay_claim and x[0] <= pay_day]
++                took = max(answered or [x for x in sends if x[0] < pay_day], key=lambda x: (x[0], x[4]), default=None)
++                if not took or not took[1] or took[1] == sent_to or not took[2] or normalize_payer(took[2])[0] != named:
++                    continue
+                 dos = min((x[3] for x in sends if x[3]), default=None)
+-                twin = {"sent_to": sent_to, "use": use, "service_date": dos, "resent": resent, "paid_on": min(a[0] for a in paid)}
++                twin = {"sent_to": sent_to, "use": took[1], "service_date": dos, "resent": took[0], "paid_on": pay_day}
+                 if best is None or twin["paid_on"] > best["paid_on"]:
+                     best = twin
+             if best:
+diff --git a/tests/test_never_answered_payer_id.py b/tests/test_never_answered_payer_id.py
+index fe69427a752d76238cd2ca436c2a658a75bba509..60e2d22f2102e9f9ab01dc30c73f32afa58014a9 100644
+--- a/tests/test_never_answered_payer_id.py
++++ b/tests/test_never_answered_payer_id.py
+@@ -124,3 +124,48 @@ def test_the_dashboards_copy_gives_the_same_step(tmp_path):
+     assert there["action"] == server["action"] and "under payer ID HUX02" in there["action"], there["action"]
+     copy.close()
+     s.close()
++
++
++THIRD = (NAME, "HUX05")
++
++
++def _three_sends(tmp_path, kind: str, last: tuple, paid_claim: str = "CB0000W11C024"):
++    """The earlier visit of Feb 23 sent under HUX01 on Feb 25 (no answer), under HUX05 on Mar 20 (no answer either), then
++    under `last` on Apr 10, and paid on May 1 on that last send's claim id (or on `paid_claim`, a claim id no send of the
++    bill carries); the newer visit sent under HUX01 on Mar 6, never answered."""
++    s = _store(tmp_path, kind)
++    send(s, tmp_path, [_visit("CB0000W11C017", "20260223", BAD)], "20260225")
++    send(s, tmp_path, [_visit(NEW, "20260302", BAD)], "20260306")
++    send(s, tmp_path, [_visit("CB0000W11C020", "20260223", THIRD)], "20260320")
++    send(s, tmp_path, [_visit("CB0000W11C024", "20260223", last)], "20260410")
++    _remits(s, tmp_path, [answer(paid_claim, paid="82.40", dos="20260223", code="99213", charge="150.00")], "20260501",
++            payer=NAME, payer_id="HUXRM")
++    _plan_pays(s, tmp_path)
++    return s
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("paid_claim", ["CB0000W11C024", "CB0000W11C099"])
++def test_the_id_named_is_the_one_whose_send_the_plan_paid_never_the_first_resend(tmp_path, kind, paid_claim):
++    """The earlier claim went under two other ids after HUX01, and the plan paid the second of them: the step names that id
++    and that send, by the claim id the payment answers, else as the newest send before the payment. The first resend,
++    under an id that never answered either, is never named."""
++    s = _three_sends(tmp_path, kind, GOOD, paid_claim)
++    f = _chased(s, "t1", today=TODAY)[NEW]
++    twin = json.loads(f["evidence"]).get("payer_id_twin")
++    assert twin == {"sent_to": "HUX01", "use": "HUX02", "service_date": "2026-02-23", "resent": "2026-04-10", "paid_on": "2026-05-01"}, twin
++    nxt = story.next_step(s.conn, f["finding_id"], today=TODAY)
++    assert "under payer ID HUX02, not HUX01" in nxt["action"] and "after it went under HUX02 on Apr 10, 2026" in nxt["action"], \
++        nxt["action"]
++    assert "HUX05" not in " ".join([nxt["action"]] + list(nxt["steps"])), nxt["action"]
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_claim_the_plan_paid_once_sent_again_under_the_first_id_names_no_payer_id(tmp_path, kind):
++    """The plan paid the earlier claim once it went again under HUX01, the newer claim's own id: that id reaches the plan,
++    so no other id is named (the resend under HUX05 got no answer)."""
++    s = _three_sends(tmp_path, kind, BAD)
++    f = _chased(s, "t1", today=TODAY)[NEW]
++    assert "payer_id_twin" not in json.loads(f["evidence"]), json.loads(f["evidence"]).get("payer_id_twin")
++    s.close()
+-- 
+2.43.0
+

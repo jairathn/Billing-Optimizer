@@ -1,0 +1,229 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:10:01 +0000
+Subject: [PATCH 2/3] A patient who paid more than the charge on EMA's patient
+ side is a credit to check
+
+The review of 11 Dec 2026 (F6) found that paid_on_patient_side (34a5b02)
+accepted a patient side that held a credit (the patient's payments and
+adjustments above the charge) and closed the claim as settled. The
+refund the patient may be owed was named only in one proof row ("a
+credit of $22.00 to the patient"), and patient-side rows make no
+CREDIT_BALANCE item, so the money was on no list and in no count.
+
+Such a claim is now Work now as a check of the patient's account (rule
+patient_side_credit, a decide rule of kind "check": never in a packet, a
+fax or a bulk appeal, never let go), sized at $0 from the payer, the
+payer's rate kept as its expected amount, in the list and the drawer
+alike. Its words say the patient paid the credit more than the charge:
+refund it or apply it to another balance, then mark it Done, never ask
+the payer. The claim with nothing over the charge is done as before.
+The dashboard's copy keeps no patient keys, so it shows the state the run
+saved, and its drawer reads the run's words. docs/OPERATIONS.md says what
+the rule does.
+
+Tests: tests/test_list_paid_by_patient.py (both hosts: the patient's
+$230.00 and $4.40 against a $212.40 charge, Work now at $0 with the $22.00
+credit, its step and buttons, the drawer's balance, the dashboard's
+copy; the judges' case stays done). Break check: the credit closed again,
+the test fails on both hosts; restored, it passes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                 |  5 +++-
+ remitwatch/states.py               | 33 ++++++++++++++++++++-----
+ remitwatch/story.py                | 19 ++++++++++++++-
+ tests/test_list_paid_by_patient.py | 39 ++++++++++++++++++++++++++++++
+ 4 files changed, 88 insertions(+), 8 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index b60a8ba196ec00e482dd3c4b273b26dd34090114..6e0ef156d0d14b1ebb61238d500d70d7830810d5 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -182,7 +182,10 @@ patient. Its proof is EMA's patient postings for each service, reconciled to the
+ The patient is the one the claim's 837 names, by name and birth date; by name alone only when that name is one patient that
+ day and code. A patient who paid less than the payer would pay, money still open there, or a service EMA holds nowhere
+ keeps the claim listed. So does a Medicaid plan's member, and the owner's switch patient_paid_settles turns the rule off.
+-The dashboard's copy keeps no patient keys, so it shows the state the analysis saved.
++When the patient paid more than the charge there, no payer owes the claim, but the patient may be owed the difference: the
++item is on Work now as a check of the patient's account, at $0 from the payer (rule patient_side_credit). Its step says to
++refund the credit or apply it to another balance, then mark it Done; never to ask the payer. The dashboard's copy keeps no
++patient keys, so it shows the state the analysis saved.
+ 
+ A claim sent to a Medicaid plan after another payer answered (Dec 11, 2026). A Medicaid plan as the second or later payer
+ usually pays up to its own rate less what the payers before it paid, service by service, and its member cannot be billed
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index cc81e57f1e782b04212fc9272ebce78722a7c9f8..264d02907d78b3e99abab708ca6352eda93a8657 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -189,13 +189,19 @@ CORRECTED_SLACK_CENTS = 100
+ # sizes that are what is left of the item's money whatever its state: the save stores them as the item's shortfall and
+ # keeps its expected amount (the payer's rate for it), so the item's panel works the same rest out again from that rate
+ # (detect._set_states)
+-RATE_KEPT_SIZES = frozenset({CORRECTED_REST, "preop"})
++RATE_KEPT_SIZES = frozenset({CORRECTED_REST, "preop", "patient_credit"})
+ # state rules the dashboard's copy cannot decide again: it keeps no keyed name to tie another claim's answer to the
+ # patient (ema_reports.KEY_COLUMNS, no key salt), so its panel shows the state the run stored (story._state_of)
+ # a claim no payer answered that EMA holds only on the patient's side, paid by the patient (paid_on_patient_side, the list fix
+ # of 11 Dec 2026): found by the patient's keys alone
+ PATIENT_SIDE_RULE = "patient_paid_no_claim"
+-COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE, PATIENT_SIDE_RULE})
++# the same, where the patient paid more than the charge there: no payer owes it, and the patient may be owed the difference
++# back. Work now as a check of the patient's account (refund or apply the credit), sized at $0 from the payer, the payer's
++# rate kept as its expected amount (RATE_KEPT_SIZES): never closed with the credit named in one proof row only (the review
++# of 11 Dec 2026, F6)
++PATIENT_SIDE_CREDIT_RULE = "patient_side_credit"
++PATIENT_CREDIT_SIZE = "patient_credit"
++COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE, PATIENT_SIDE_RULE, PATIENT_SIDE_CREDIT_RULE})
+ # The Work now rules whose work is a call (route_of's 'call' route: the work was done and nothing came, or a payer answered
+ # it) and those a person decides first ('decide': EMA shows it settled, a note RemitWatch cannot read, the patient paid what
+ # the payer put on the practice)
+@@ -203,7 +209,7 @@ CALL_RULES = ("work_answered", "work_stale", "follow_up_due", "forwarded_late",
+               "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
+               "new_claim_denied_in_ema", CORRECTED_SHORT_RULE)
+ DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid",
+-                "preop_visit")
++                "preop_visit", "patient_side_credit")
+ # a visit with 57 on a surgery the same clinician planned at an earlier biopsy or surgery (stakes.preop_of): pre-op care the
+ # payer owes nothing for unless the note shows a separate new problem, which the rules cannot read (the judges' read of 11 Dec
+ # 2026). Work now as a check of the note, sized at $0, the visit's rate kept as its expected amount (RATE_KEPT_SIZES)
+@@ -3850,7 +3856,7 @@ CONTRACTUAL_CARCS = frozenset({"45", "253", "144", "59", "131", "94", "237", "2"
+ COB_CARCS = frozenset({"22"})
+ CHECK_HINTS = ("Possibly paid", "Processed on claim", "Partly paid")
+ # work-now rules whose next step is a check before anything else: never a packet, a fax or a bulk appeal
+-CHECK_RULES = ("check_first", "settled_in_ema", "note_says_paid", "preop_visit")
++CHECK_RULES = ("check_first", "settled_in_ema", "note_says_paid", "preop_visit", "patient_side_credit")
+ # what an item whose billing note says the payer paid says (the note reader, the owner's decision of 2 Dec 2026)
+ NOTE_PAID_WORDS = "A note says it was paid; EMA does not show the payment yet: check EMA"
+ # appeal_block for a work-now item whose next step is not an appeal (unit B's bulk SQL reads appeal_block IS NULL): its
+@@ -5039,7 +5045,9 @@ def paid_on_patient_side(fx: dict) -> dict | None:
+     settled_in_ema's claim no payer answered whose EMA line the patient closed, read where EMA holds no claim for the visit:
+     the practice holds the money, and a payment from the payer now would go back to the patient. Less than that leaves the
+     payer's share unanswered: the claim is chased as never answered. Under the owner's switch patient_paid_settles, never
+-    for a Medicaid plan's member (_patient_paid_may_settle). {'text', 'rows', 'proof'}, else None."""
++    for a Medicaid plan's member (_patient_paid_may_settle). {'text', 'rows', 'proof', 'credit' (what the patient's money
++    there comes to beyond the charge: _decide lists it as a check of the patient's account), 'paid', 'charge', 'adjusted',
++    'what'}, else None."""
+     f = fx["item"]
+     side = fx.get("patient_side") or []
+     if not side or f.get("signal") not in CLAIM_SIGNALS or f.get("carc") or own_rows(fx) or fx["ema"]["lines"]:
+@@ -5075,7 +5083,9 @@ def paid_on_patient_side(fx: dict) -> dict | None:
+             f"{usd(ch)} charge" + (f" and {usd(pa)} was taken off their balance" if pa else "") + ", nothing open; no payer answered "
+             "this claim, and a payment from the payer now would go back to the patient")
+     proof = {"rule": PATIENT_SIDE_RULE, "cents": 0, "date": None, "payer": None, "source": "production", "text": text}
+-    return {"text": text, "rows": rows, "proof": proof}
++    # what the patient paid, and had taken off, beyond the charge: a credit the patient may be owed back (F6)
++    credit = max(0, pp + pa - ch)
++    return {"text": text, "rows": rows, "proof": proof, "credit": credit, "paid": pp, "charge": ch, "adjusted": pa, "what": what}
+ 
+ 
+ def settled_in_ema(fx: dict) -> dict | None:
+@@ -6992,6 +7002,17 @@ def _decide(fx: dict, today: str) -> dict:
+     # a claim no payer answered that EMA holds only on the patient's side, with no claim, and the patient paid it (the list
+     # fix of 11 Dec 2026): settled by the patient, as the claim whose EMA line the patient closed is just below
+     ps = paid_on_patient_side(fx) if short is None else None
++    if ps and ps["credit"] > 100:
++        # the patient paid more than the charge there: no payer owes the claim, and the patient may be owed the difference
++        # back. A check of the patient's account (refund or apply the credit), at $0 from the payer, never closed with the
++        # credit in one proof row only (the review of 11 Dec 2026, F6)
++        _size(res, 0, PATIENT_CREDIT_SIZE)
++        # (a basis is cut at 300 characters: the step first, then what EMA holds)
++        text = (f"The patient paid {usd(ps['credit'])} more than the charge: refund it or apply it to another balance. EMA holds "
++                f"{ps['what']} on the patient's side only, with no claim: payments {usd(ps['paid'])}"
++                + (f" and {usd(ps['adjusted'])} taken off" if ps["adjusted"] else "")
++                + f", against the {usd(ps['charge'])} charge; no payer answered this claim, and none owes it")
++        return put("work_now", PATIENT_SIDE_CREDIT_RULE, text, ps["rows"])
+     if ps:
+         res["proof"], res["appeal_block"] = ps["proof"], "paid"
+         return put("done", PATIENT_SIDE_RULE, ps["text"], ps["rows"])
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 3d24e5927e50fa9dedc5c740e5651ad3b6d1ace2..f19889a0c454bffb125e6a70c0bcd328a845243e 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2460,7 +2460,9 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
+               S.CORRECTED_REST: "the payer's rate for this service less what it allowed on the corrected claim it paid short",
+               "patient_open": "what the payer put on the patient when it reprocessed the claim, at most what EMA shows still open",
+               S.PREOP_SIZE: "nothing: pre-op care inside the surgery's global package (the visit's rate only if the note shows a "
+-                            "separate new problem, on a corrected claim with 25)"}
++                            "separate new problem, on a corrected claim with 25)",
++              S.PATIENT_CREDIT_SIZE: "nothing from the payer: the patient paid the claim, and more than its charge (the credit is the "
++                                     "patient's to refund or apply)"}
+ 
+ 
+ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: dict, today: str | None) -> dict:
+@@ -3866,6 +3868,21 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+     if rule == "check_first":
+         a, s_, w = _check_first_step(f, fx, st)
+         return a, s_, w, check
++    if rule == S.PATIENT_SIDE_CREDIT_RULE:
++        # no payer answered the claim and the patient paid more than its charge on EMA's patient side (the review of 11 Dec
++        # 2026, F6): the patient's credit is the work, never the payer
++        ps = S.paid_on_patient_side(fx)
++        credit = usd(ps["credit"]) if ps else ""
++        # (the dashboard's copy keeps no patient keys, COPY_BLIND_RULES: there the words the run stored say what it found)
++        said = ((f"the patient paid {usd(ps['paid'])} of the {usd(ps['charge'])} charge"
++                 + (f" and {usd(ps['adjusted'])} was taken off their balance" if ps["adjusted"] else "")
++                 + ", on EMA's patient side with no claim; no payer owes this claim") if ps else _lower(st.get("state_basis") or ""))
++        return (f"Refund or apply the patient's credit{' of ' + credit if ps else ''}: {said}.",
++                [f"Open the patient's account in EMA and find the {credit + ' credit' if ps else 'credit'} on this visit.",
++                 "Refund it to the patient, or apply it to another balance of theirs as the practice's policy says.",
++                 "Then mark this item Done. Do not ask the payer for this claim: a payment from it now would be owed back to the "
++                 "patient too."],
++                "Patient accounts", ["open_in_ema", "copy_instructions", "log_outcome", "mark_done"])
+     if rule == S.PREOP_RULE:
+         # a visit with 57 on a surgery the same clinician planned before (stakes.preop_of): the note decides, nothing else
+         from . import stakes
+diff --git a/tests/test_list_paid_by_patient.py b/tests/test_list_paid_by_patient.py
+index 800a17b298265cbc8fdd4feb31eca139178fb9e8..c468eeee33c1fc39fb252ee5d069e29efe418734 100644
+--- a/tests/test_list_paid_by_patient.py
++++ b/tests/test_list_paid_by_patient.py
+@@ -215,6 +215,45 @@ def test_n1_controls_money_the_payer_may_still_owe_stays_listed(world, tmp_path,
+         assert (bal["basis"], bal["patient_paid_cents"], bal["patient_adjusted_cents"]) == ("patient_side", 4000, 17240), bal
+ 
+ 
++def test_n1_a_patient_who_paid_more_than_the_charge_is_a_credit_to_check_never_closed_with_it(world, tmp_path, monkeypatch):
++    """The review of 11 Dec 2026 (F6): the patient paid $120.00 and $110.00 of the $212.40 charge, and $4.40 was taken off
++    their balance: $22.00 more than the charge, a credit the patient may be owed. The payer owes nothing (as in the judges'
++    case), but closing the claim as settled named that credit in one proof row only, on no list. It is Work now as a check
++    of the patient's account at $0 from the payer, in the list and the drawer alike: refund the $22.00 or apply it to
++    another balance, then mark it Done. Never "chase the payer", never an appeal or a packet, never let go. The dashboard's
++    copy, which keeps no patient keys, shows the state the run saved."""
++    import sqlite3
++
++    from remitwatch import insights, states, story
++    from tests.test_ema_checks import serving_copy
++    store, lg = world
++    cid = n1_world(store, lg, tmp_path, n=46, paid=(120.00, 110.00))
++    run(store, TODAY_N1)
++    r = n1_item(store, cid)
++    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "patient_side_credit", 0), \
++        (r["state_rule"], r["state_basis"])
++    b = r["state_basis"]
++    assert "$22.00 more than the charge" in b and "refund" in b and "no payer answered" in b, b
++    assert states.WORK_AGAIN.get(r["state_rule"]) == "check", states.WORK_AGAIN.get(r["state_rule"])
++    store.conn.row_factory = None
++    out = story.explain(store.conn, r["finding_id"], today=TODAY_N1)
++    nxt = out["next_step"]
++    assert nxt["route"] == "decide" and nxt["action"].startswith("Refund or apply the patient's credit of $22.00"), nxt["action"]
++    assert nxt["expected_cents"] == r["shortfall_cents"] == 0, (nxt["expected_cents"], nxt["expected_basis"])
++    assert "mark_done" in nxt["buttons"] and not {"let_go", "build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
++    assert "Chase" not in nxt["action"] and not nxt["appeal_ok"], nxt
++    bal = out["story"]["balance"]
++    assert (bal["basis"], bal["open_cents"], bal["reconciles"]) == ("patient_side", -2200, True), bal
++    path = tmp_path / "serving.sqlite"
++    serving_copy(store, path, monkeypatch)
++    copy = sqlite3.connect(str(path))
++    try:
++        got = story.explain(copy, r["finding_id"], today=TODAY_N1)
++    finally:
++        copy.close()
++    assert (got["state"]["work_state"], got["state"]["rule"]) == ("work_now", "patient_side_credit"), got["state"]
++
++
+ def test_n1_the_summaries_keep_the_patients_own_postings_no_single_claim_line_takes(world, tmp_path):
+     """What the ledger's summaries keep (ema_patient_side): the patient's own postings with no claim link of a day and code
+     that none of the patient's claim lines has, when a charge is posted there (99214: kept, claim_lines 0), or that two of
+-- 
+2.43.0
+

@@ -1,0 +1,190 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 16:13:07 +0000
+Subject: [PATCH 2/4] A PA's visits one remittance paid at 85 percent stay
+ short until the plan shows it kept paying so
+
+The biller could lose a PA's short payments from the list with no item: after months of full payments, one remittance
+paid five visits of one day at 85 percent on a Medicare Advantage plan, and the rule that reads the clinician's level
+now counted five lines, so it took that one batch as the plan's pricing of the PA and dropped all five until a later full
+payment broke the run. The owner's rule lists 85 percent here and there among full payments as short.
+
+Now the 85 percent run of a PA or NP is the plan's pricing of the clinician only when its lines were paid on two
+remittances or more and for two days of service or more. One batch stays short, as before, each line listed. A level at
+another share still joins the clinician's review as before (its money stays listed there either way).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ ARCHITECTURE.md                  |  2 +-
+ docs/OPERATIONS.md               |  2 +-
+ remitwatch/detect.py             | 24 +++++++++++++---------
+ tests/test_list_amounts_rates.py | 34 ++++++++++++++++++++++++--------
+ 4 files changed, 43 insertions(+), 19 deletions(-)
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index d4e596a7b378e44f81ae31f756b0ff4f86005c40..2b58e25348f39ad402785be49774cc76833fced4 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -24,7 +24,7 @@ The office state of a visit (`Detector._office_state`, used by a payer's PA and
+ ## Baselines (no contracts needed)
+ 
+ - Provider tier: each rendering NPI is classified physician or non-physician from its Medicare allowed amounts (non-physician practitioners are paid 85 percent). A clinician Medicare's payments do not type is typed by the same vote on Medicare Advantage lines, each plan's amounts against the top clinician's in the same plan, then by the taxonomy the 837 states for the rendering clinician; only a person's NPI is typed these two ways, never a group's. `provider_tiers.source` says which decided. Provider names are the commonest personal spelling across payers.
+-- A PA's or NP's own level now (`Detector._np_levels`): from the clinician's newest clean line with a rate base back, the lines paid one share of the payer's full rate for their codes, within $1 each (a full rate read with the PAs' and NPs' own lines, `pa_read`, is left out); five lines or more. A line the rate rules call short at that level is no one-off (`Detector._one_off`, `_own_level_of`): at the PA/NP 85 percent on a Medicare Advantage plan it is the plan's pricing of the clinician now (no item, counter `np_level_medicare_85`); at another share below the rate it joins the clinician's review for the payer (`PROVIDER_RATE_GAP`, emitted after the routine-rate pass), whose note names the other PAs and NPs the payer pays the same share (`_level_peers`). A payer that pays PAs and NPs by the office's state keeps its state rule.
++- A PA's or NP's own level now (`Detector._np_levels`): from the clinician's newest clean line with a rate base back, the lines paid one share of the payer's full rate for their codes, within $1 each (a full rate read with the PAs' and NPs' own lines, `pa_read`, is left out); five lines or more. A line the rate rules call short at that level is no one-off (`Detector._one_off`, `_own_level_of`): at the PA/NP 85 percent on a Medicare Advantage plan it is the plan's pricing of the clinician now (no item, counter `np_level_medicare_85`), where the level's lines span two remittances and two dates of service or more (one remittance's batch is no sign the plan kept paying it: short as before); at another share below the rate it joins the clinician's review for the payer (`PROVIDER_RATE_GAP`, emitted after the routine-rate pass), whose note names the other PAs and NPs the payer pays the same share (`_level_peers`). A payer that pays PAs and NPs by the office's state keeps its state rule.
+ - Fee table: the practice's charge amounts per code and year, learned from unaltered lines. A charge that equals the fee of a higher-level code reveals a downcode even when the payer hides the original code.
+ - Payer rates: per payer group, year, code, tier and place-of-service class (office or facility), the most common allowed amount on cleanly paid primary lines, using only the highest-ranked surgical procedure on each claim. Lines with pricing modifiers, bundling codes or level-of-care codes are left out. Facility-setting visits are paid less by design, so they have their own baseline and never read as underpaid against the office rate.
+ - Medicare baseline: the same rates from Medicare KY (CGS J15), falling back to Medicare IN.
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index a73ca23963c63bf820d536e414a9ebf9d9e90484..40a9dca1db4ef235edd5e29da8bf49e72ff23f0a 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1222,7 +1222,7 @@ Underpayments (the list on the Contracts & underpayment tab) come in two kinds.
+ 
+ A line paid short once on a claim whose other line is in such a finding is not appealed on its own when something shows the payer priced it on that lower schedule too: it is paid the same share of its own rate as the finding's code, its code is paid the same amount on the finding's other claims, or the claim, like the finding's claims, is missing the sequestration (CO-253) the payer takes on its standard claims. The finding says which. A line whose code the payer paid in full on the finding's other claims, at an amount and share of its own, stays an appeal of its own. Such a line becomes a finding of its own code for the owner, beside the claim's finding, with its own dollars and window. Its title and its step name the claim's finding, and the claim's finding names it, so the owner asks the payer once about every line of those claims. A finding at 85 percent of the rate (a PA's or NP's rate) or at half (a second procedure that day) is about its own lines, not the claim's schedule, so a line beside it stays an appeal of its own. A line a biller already worked keeps its item.
+ 
+-A PA or NP is held to what the payer pays the clinician now, read across every code. When the clinician's paid lines with a plan, from a date to the newest, are all at one share of the plan's rate (five lines or more), a line at that share is not appealed on its own. On a Medicare Advantage plan, 85 percent is what Medicare pays a PA or NP: it is the plan's pricing of the clinician now, even where the plan paid the clinician in full before, so nothing is listed. A commercial plan's rate for a PA or NP is its contract's, so its 85 percent is still short, as before. Any other share below the rate is a level of the clinician's own: the line goes on the clinician's review for that payer (a contract or credentialing question for the owner, with its dollars), not on a biller's list. Where the payer pays other PAs or NPs the same share, the review says so: it is probably a second PA or NP rate of the payer's, and the owner checks once which rate the contract gives the clinician. A line paid 85 percent here and there among full payments is still short. So is a line of a payer that pays PAs and NPs by the office's state, where that state's rate decides.
++A PA or NP is held to what the payer pays the clinician now, read across every code. When the clinician's paid lines with a plan, from a date to the newest, are all at one share of the plan's rate (five lines or more), a line at that share is not appealed on its own. On a Medicare Advantage plan, 85 percent is what Medicare pays a PA or NP: once those lines were paid on two remittances or more, for two days or more, it is the plan's pricing of the clinician now, even where the plan paid the clinician in full before, so nothing is listed. A commercial plan's rate for a PA or NP is its contract's, so its 85 percent is still short, as before. Any other share below the rate is a level of the clinician's own: the line goes on the clinician's review for that payer (a contract or credentialing question for the owner, with its dollars), not on a biller's list. Where the payer pays other PAs or NPs the same share, the review says so: it is probably a second PA or NP rate of the payer's, and the owner checks once which rate the contract gives the clinician. A line paid 85 percent here and there among full payments is still short, and so are the visits of one remittance paid 85 percent after full payments, until a later remittance shows the plan kept paying so. So is a line of a payer that pays PAs and NPs by the office's state, where that state's rate decides.
+ 
+ Contract findings (Anthem commercial visits at 59 to 72 percent of Medicare, Medicare Advantage below Medicare) and payment fees go to the practice administrator, not the billers.
+ 
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 5601a8fe21e48841fa5f191f454070f9ec7a6eb6..199550f861dd251fd514289588befea16a2077d9 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -3247,8 +3247,9 @@ class Detector:
+         (the lines the payer's rate is read on, a professional service each, against its code's full rate where that
+         rate was read on other clinicians' lines), the lines paid one share of the full rate, within $1 each. The share
+         is the newest line's: the PA/NP 85 percent where that line is at it within $1, none where it is the full rate.
+-        {(rate base, NPI): {'q', 'n', 'since', 'keys'}} for a clinician with SECOND_RATE_MIN_LINES lines or more in the
+-        run; a line of another level ends it (the payer changed what it pays the clinician there, or paid one line apart)."""
++        {(rate base, NPI): {'q', 'n', 'since', 'keys', 'days', 'remits'}} for a clinician with SECOND_RATE_MIN_LINES lines
++        or more in the run ('days' and 'remits': how many dates of service and remittances the run spans); a line of another
++        level ends it (the payer changed what it pays the clinician there, or paid one line apart)."""
+         by: dict[tuple, list] = defaultdict(list)
+         for i, l in enumerate(self.lines):
+             per, npi = per_of[i], l.get("rendering_provider_npi")
+@@ -3257,13 +3258,13 @@ class Detector:
+             r = self.yard.get((self._rate_group(l), l["year"], l["procedure_code"], l["pos_class"], RATE_COMPONENTS[comp_of[i]]))
+             if not r or r.get("pa_read") or r["share"] < FULL_SHARE or not r.get("mode"):
+                 continue
+-            by[(self._base(l), npi)].append((l.get("service_date") or "", l["line_key"], per, r["mode"]))
++            by[(self._base(l), npi)].append((l.get("service_date") or "", l["line_key"], per, r["mode"], l.get("payment_date") or ""))
+         out: dict[tuple, dict] = {}
+         for k, rows in by.items():
+             if len(rows) < SECOND_RATE_MIN_LINES:
+                 continue
+             rows.sort()
+-            _d, _lk, per, mode = rows[-1]
++            _d, _lk, per, mode, _p = rows[-1]
+             if abs(per - round(mode * NP_TIER)) <= 100:
+                 q = NP_TIER
+             elif abs(per / mode - 1) <= SAME_BAND:
+@@ -3271,12 +3272,13 @@ class Detector:
+             else:
+                 q = per / mode
+             run = []
+-            for d, lk, per, mode in reversed(rows):
++            for d, lk, per, mode, paid_on in reversed(rows):
+                 if abs(per - round(mode * q)) > 100:
+                     break
+-                run.append((d, lk))
++                run.append((d, lk, paid_on))
+             if len(run) >= SECOND_RATE_MIN_LINES:
+-                out[k] = {"q": q, "n": len(run), "since": run[-1][0], "keys": {lk for _d, lk in run}}
++                out[k] = {"q": q, "n": len(run), "since": run[-1][0], "keys": {lk for _d, lk, _p in run},
++                          "days": len({d for d, _lk, _p in run}), "remits": len({p for _d, _lk, p in run if p})}
+         return out
+ 
+     def _own_level_of(self, l, r: dict | None) -> str | None:
+@@ -3285,7 +3287,10 @@ class Detector:
+         full rate; this line one of them), and what that makes it:
+         - 'tier': the PA/NP 85 percent on a Medicare Advantage plan, which pays PAs and NPs as Medicare does. The plan's
+           pricing of the clinician now (it may have paid the clinician in full before), never a short payment (the check
+-          of 11 Dec 2026). A commercial plan's PA/NP rate is its contract's: its 85 percent stays short as before;
++          of 11 Dec 2026), where the run spans two remittances and two dates of service or more: one remittance's batch
++          (five visits of one day) is no sign the plan kept paying it, and 85 percent here and there among full payments
++          is short (the review of 11 Dec 2026). A commercial plan's PA/NP rate is its contract's: its 85 percent stays
++          short as before;
+         - 'level': another share below the payer's rate (not 85 percent, not a multiple-procedure half): a level of the
+           clinician's own, which the owner's rule of 24 Nov 2026 lists once per payer and clinician (PROVIDER_RATE_GAP)
+           with its dollars, never as one appeal per line (the plan may pay its PAs and NPs at a second level: the owner
+@@ -3304,7 +3309,8 @@ class Detector:
+             return None
+         q = lvl["q"]
+         if q == NP_TIER:
+-            return "tier" if self._rate_kind(l) == "medicare_advantage" else None
++            seen = lvl.get("remits", 0) >= 2 and lvl.get("days", 0) >= 2
++            return "tier" if self._rate_kind(l) == "medicare_advantage" and seen else None
+         if q >= 1 - SAME_BAND or in_band(q, NP_BAND) or in_band(q, HALF_BAND):
+             return None
+         return "level"
+diff --git a/tests/test_list_amounts_rates.py b/tests/test_list_amounts_rates.py
+index b645cf5634a24ef657a4e08045b93469da0085be..2f2106f351f1f743a02f2a353c472cb0e423be46 100644
+--- a/tests/test_list_amounts_rates.py
++++ b/tests/test_list_amounts_rates.py
+@@ -4,10 +4,11 @@ now items against every raw row of a copy of the practice's data, and a skeptic
+ a rate the rules got wrong, with the rule that now gives the judge's answer, and cases where the same rule must leave a
+ real shortfall listed:
+ 
+-  R1  a PA or NP a Medicare Advantage plan paid its full rate, then the PA/NP 85 percent on every line from a date on:
+-      the plan's own pricing for the clinician now (Medicare's rule for PAs and NPs), never a short payment on each line
+-      since. Guards: the same lines on a commercial plan, a clinician the plan paid in full again since, and 85 percent
+-      here and there among full payments (the owner's rule of 24 Nov 2026: short) stay listed.
++  R1  a PA or NP a Medicare Advantage plan paid its full rate, then the PA/NP 85 percent on every line from a date on, on
++      more than one remittance: the plan's own pricing for the clinician now (Medicare's rule for PAs and NPs), never a
++      short payment on each line since. Guards: the same lines on a commercial plan, a clinician the plan paid in full
++      again since, one remittance's batch of visits at 85 percent, and 85 percent here and there among full payments (the
++      owner's rule of 24 Nov 2026: short) stay listed.
+   R2  a PA or NP a plan pays one share of its rate on every line of every code (here 80 percent, a share the plan pays
+       another of its NPs too: probably its second PA/NP rate), though for one code the plan's commonest PA/NP amount is
+       its 85 percent one: a line at the clinician's share is no biller's appeal against that amount. By the owner's rule
+@@ -85,8 +86,9 @@ MOVED = ["CB0003001C017", "CB0003002C017", "CB0003011C017", "CB0003012C017", "CB
+ 
+ 
+ def _moved_world(tmp_path, kind: str, cfi: str = "16", back_in_full: bool = False, grouped: bool = False) -> World:
+-    """The plan paid the PA its full rate on 24 visits through spring, then 85 percent on every visit from June 1:
+-    two 99213, two 99214 and a 99205 (each code's 85 percent amount on too few lines to be a routine amount of the plan's).
++    """The plan paid the PA its full rate on 24 visits through spring, then 85 percent on every visit from June 1, on two
++    remittances: two 99213, two 99214 and a 99205 (each code's 85 percent amount on too few lines to be a routine amount of
++    the plan's).
+     With `back_in_full`, a 99213 of June 20 is paid in full again: the plan's pricing of the PA did not stay at 85.
+     With `grouped`, an NP the plan pays 85 percent on every visit (ten 99213) makes the PA's 99213 amount one the plan
+     pays routinely, and physicians' visits paid in full in July leave the PA's two no reason of their own: they reach the
+@@ -98,8 +100,8 @@ def _moved_world(tmp_path, kind: str, cfi: str = "16", back_in_full: bool = Fals
+     if grouped:
+         w.remit(_pa(2200, 10, "99213", 0.85, "20260304", cfi, NP3, NP3_PROV)
+                 + clean(1900, 5, "99213", RATE["99213"][0], RATE["99213"][1], cfi=cfi, dos="20260701"), "20260715", **PLAN)
+-    later = (_pa(3001, 2, "99213", 0.85, "20260601", cfi) + _pa(3011, 2, "99214", 0.85, "20260603", cfi)
+-             + _pa(3021, 1, "99205", 0.85, "20260605", cfi))
++    w.remit(_pa(3001, 2, "99213", 0.85, "20260601", cfi) + _pa(3011, 2, "99214", 0.85, "20260603", cfi), "20260620", **PLAN)
++    later = _pa(3021, 1, "99205", 0.85, "20260605", cfi)
+     if back_in_full:
+         later += _pa(3031, 1, "99213", 1, "20260620", cfi)
+     w.remit(later, "20260705", **PLAN)
+@@ -136,6 +138,22 @@ def test_r1_control_a_pa_paid_in_full_again_since_stays_listed(tmp_path, kind):
+     w.store.close()
+ 
+ 
++@pytest.mark.parametrize("kind", ["file", "compact"])
++def test_r1_control_one_remittances_batch_at_85_percent_stays_listed(tmp_path, kind):
++    """The plan paid the PA in full on 24 visits, then one remittance paid five visits of one day at 85 percent: the newest
++    run of lines, but one batch, no sign the plan kept paying her so. The owner's rule of 24 Nov 2026 holds: a clinician
++    paid in full is short when paid 85 percent, so all five stay listed (the review of 11 Dec 2026: they left the list with
++    no item until a later full payment broke the run)."""
++    w = World(tmp_path, kind)
++    _typed(w, (PA, PA_PROV))
++    _physicians(w, "16")
++    w.remit(_pa(2000, 12, "99213", 1, "20260302", "16") + _pa(2100, 12, "99214", 1, "20260303", "16"), "20260401", **PLAN)
++    w.remit(_pa(3001, 3, "99213", 0.85, "20260601", "16") + _pa(3011, 2, "99214", 0.85, "20260601", "16"), "20260705", **PLAN)
++    w.run(today="2026-08-01")
++    assert sorted(_short(w)) == ["CB0003001C017", "CB0003002C017", "CB0003003C017", "CB0003011C017", "CB0003012C017"], _short(w)
++    w.store.close()
++
++
+ @pytest.mark.parametrize("kind", ["file", "compact"])
+ def test_r1_control_85_percent_here_and_there_among_full_payments_stays_listed(tmp_path, kind):
+     """The owner's rule of 24 Nov 2026: a clinician paid in full is short when paid 85 percent. Two such lines between
+-- 
+2.43.0
+

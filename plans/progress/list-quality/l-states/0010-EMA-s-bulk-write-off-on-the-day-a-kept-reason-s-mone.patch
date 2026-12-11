@@ -1,0 +1,211 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 13:15:34 +0000
+Subject: [PATCH 10/20] EMA's bulk write-off on the day a kept reason's money
+ was posted is nobody's decision
+
+The billers saw denials leave Work now as "A person wrote this off in EMA" when EMA had written off the same reason on many
+patients' lines in one posting, with no remittance that day, and with Medicare's window still open. Since the commit that
+dates a write-off by the day its money was posted (settled._money_day), a reason EMA kept with no money on the remittance's
+posting is dated by its later money day. The check for EMA's bulk postings (settled.bulk_days) still grouped every reason
+by its first posting: for a kept reason that is the remittance's own day, which its no-payment test leaves out. So a bulk
+posting on the money day was never seen, and each of its lines was accepted as a person's write-off. When the reason's money
+came on its first posting, the same day was found to be bulk and the items stayed listed.
+
+Now bulk_days counts each reason on the day its money was posted, by the same conditions _money_day uses (the reason kept
+with no money on a remittance's posting, the line's first denial money after it and by the reason's last posting, no
+remittance on the line in between, the line's only non-routine reason with money). A bulk posting on that day keeps the
+items listed, and a person's clean-up of whole unpaid charges on that day is still read line by line as that person's
+decision, with the day's count as proof. A reason whose money came on its first posting is counted as before. OPERATIONS.md
+says the bulk check reads the money day.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                            |  6 +-
+ remitwatch/settled.py                         | 58 ++++++++++++++-----
+ ...rite_off_after_a_reason_kept_at_posting.py | 57 ++++++++++++++++--
+ 3 files changed, 103 insertions(+), 18 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index c7cc5c91965c749ee9591471077b352912f48118..7daa87371fed1604be55822b3faecec1afe860a9 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -149,7 +149,11 @@ write-offs, still counted with what can be recovered. EMA often keeps the payer'
+ with no money for it, and the money comes off later. The write-off is dated by the day its money was posted, not by that
+ first posting (the judge's reads of 11 Dec 2026: Medicare's bundling denial kept so, then written off by a person months
+ later, was left on Work now as a follow-up). Money posted with a later remittance is that remittance's posting, never a
+-person's decision, and the item stays listed.
++person's decision, and the item stays listed. The check for EMA's bulk postings reads the same day: when one reason's money
++was posted on ten or more patients' lines that day, it is EMA's posting, nobody's decision, and the items stay listed; when
++most of those lines had their whole unpaid charge written off, it is a person's clean-up, read line by line as that
++person's decision with the day's count as proof (the review of 11 Dec 2026: a bulk posting on the money day had been read
++as each line's own write-off).
+ 
+ ### A denial of a Qualified Medicare Beneficiary's service
+ 
+diff --git a/remitwatch/settled.py b/remitwatch/settled.py
+index c314adc71e79275783d60b50e27d8163a94d175a..a36fd59020a648c9c7d384f61cb8585beada826e 100644
+--- a/remitwatch/settled.py
++++ b/remitwatch/settled.py
+@@ -124,24 +124,56 @@ def bulk_days(conn: sqlite3.Connection) -> tuple[set, dict]:
+     split in two: ({(day, group, code)}: bulk postings, nobody's decision on the item; {(day, group, code): {'lines',
+     'patients'}}: a person's clean-up of unpaid denied lines, read line by line as that person's decision). A day is a
+     clean-up when at least half of its rows write off at least the line's charge less $1, on a line with no insurance
+-    money, posted after the line's first insurance posting (the payer's answer), for a reason other than late filing."""
++    money, posted after the line's first insurance posting (the payer's answer), for a reason other than late filing. Each
++    reason counts on the day its money was posted, as staff_writeoff dates it (_money_day): a reason EMA kept with no money
++    on a remittance's posting counts on the later day it was written off, never on the remittance's day."""
+     if not (S._table(conn, "ema_line_reasons") and S._table(conn, "ema_lines")):
+         return set(), {}
+-    no_pay = ("AND NOT EXISTS (SELECT 1 FROM ema_line_payments y WHERE y.link = z.link AND y.svc = z.svc AND y.cpt = z.cpt "
+-              "AND y.posted = z.first_posted)") if S._table(conn, "ema_line_payments") else ""
++    pays = S._table(conn, "ema_line_payments")
+     lcols = S._cols(conn, "ema_lines")
++    zcols = S._cols(conn, "ema_line_reasons")
++    # the day a reason's money was posted (_money_day, as staff_writeoff dates a write-off): its first posting, unless EMA
++    # kept the reason with no money on a remittance's posting that day and posted its money later. The line's first denial
++    # money then dates it, when it falls after that posting and by the reason's last, no remittance was posted on the line in
++    # between, and the reason is the line's only non-routine one with money (the review of 11 Dec 2026, H3: a bulk posting
++    # on the money day was never seen here, and each of its lines read as a person's write-off)
++    from .ema_ledger import _ignore_sql
++    ign = _ignore_sql()
++
++    def paid_on(cond: str) -> str:
++        return (f"EXISTS (SELECT 1 FROM ema_line_payments y WHERE y.link = z.link AND y.svc = z.svc AND y.cpt = z.cpt AND {cond} "
++                "AND (COALESCE(y.ins_paid, 0) <> 0 OR COALESCE(y.check_no, '') <> ''))")
++    kept = (f"""z.grp <> 'PR' AND COALESCE(z.code, '') NOT IN ({ign}) AND {paid_on('y.posted = z.first_posted')}
++               AND l.denial_first_posted > z.first_posted AND l.denial_first_posted <= z.last_posted
++               AND NOT {paid_on('y.posted > z.first_posted AND y.posted <= z.last_posted')}
++               AND NOT EXISTS (SELECT 1 FROM ema_line_reasons o WHERE o.link = z.link AND o.svc = z.svc AND o.cpt = z.cpt
++                               AND COALESCE(o.grp, '') NOT IN ('', 'PR') AND COALESCE(o.code, '') NOT IN ({ign})
++                               AND (o.grp <> z.grp OR COALESCE(o.code, '') <> COALESCE(z.code, ''))
++                               AND COALESCE(o.contractual, 0) + COALESCE(o.noncontractual, 0) <> 0)"""
++            if pays and "denial_first_posted" in lcols and "last_posted" in zcols else "0")
++    no_pay = ("AND NOT EXISTS (SELECT 1 FROM ema_line_payments y WHERE y.link = r.link AND y.svc = r.svc AND y.cpt = r.cpt "
++              "AND y.posted = r.day)") if pays else ""
+     # a store whose lines carry no first insurance posting cannot tell a clean-up from a bulk posting: every such day stays bulk
+-    whole = (f"""CASE WHEN COALESCE(l.charges, 0) > 0
+-                       AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) >= COALESCE(l.charges, 0) - {WHOLE_CHARGE_SLACK_CENTS}
+-                       AND COALESCE(l.ins_paid, 0) <= 0 AND l.first_ins_posting IS NOT NULL
+-                       AND z.first_posted > l.first_ins_posting THEN 1 ELSE 0 END"""
++    whole = (f"""CASE WHEN COALESCE(r.charges, 0) > 0
++                       AND r.money >= COALESCE(r.charges, 0) - {WHOLE_CHARGE_SLACK_CENTS}
++                       AND COALESCE(r.ins_paid, 0) <= 0 AND r.first_ins_posting IS NOT NULL
++                       AND r.day > r.first_ins_posting THEN 1 ELSE 0 END"""
+              if {"charges", "ins_paid", "first_ins_posting"} <= lcols else "0")
+-    q = f"""SELECT z.first_posted, z.grp, z.code, COUNT(*), COUNT(DISTINCT COALESCE(l.person, -l.link)), SUM({whole})
+-            FROM ema_line_reasons z
+-            JOIN ema_lines l ON l.link = z.link AND l.svc = z.svc AND l.cpt = z.cpt
+-            WHERE z.first_posted IS NOT NULL AND COALESCE(z.grp, '') <> ''
+-              AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) > 0 {no_pay}
+-            GROUP BY z.first_posted, z.grp, z.code HAVING COUNT(DISTINCT COALESCE(l.person, -l.link)) >= ?"""
++    first_ins = "l.first_ins_posting" if "first_ins_posting" in lcols else "NULL"
++    charges = "l.charges" if "charges" in lcols else "NULL"
++    ins_paid = "l.ins_paid" if "ins_paid" in lcols else "NULL"
++    q = f"""WITH r AS (
++                SELECT z.link AS link, z.svc AS svc, z.cpt AS cpt, z.grp AS grp, z.code AS code, l.person AS person,
++                       COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) AS money, {charges} AS charges,
++                       {ins_paid} AS ins_paid, {first_ins} AS first_ins_posting,
++                       CASE WHEN {kept} THEN l.denial_first_posted ELSE z.first_posted END AS day
++                FROM ema_line_reasons z
++                JOIN ema_lines l ON l.link = z.link AND l.svc = z.svc AND l.cpt = z.cpt
++                WHERE z.first_posted IS NOT NULL AND COALESCE(z.grp, '') <> ''
++                  AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) > 0)
++            SELECT r.day, r.grp, r.code, COUNT(*), COUNT(DISTINCT COALESCE(r.person, -r.link)), SUM({whole})
++            FROM r WHERE 1 {no_pay}
++            GROUP BY r.day, r.grp, r.code HAVING COUNT(DISTINCT COALESCE(r.person, -r.link)) >= ?"""
+     batch: set = set()
+     sweeps: dict = {}
+     try:
+diff --git a/tests/test_staff_write_off_after_a_reason_kept_at_posting.py b/tests/test_staff_write_off_after_a_reason_kept_at_posting.py
+index 66c260e2fc1e11dbbeb55bd45c9404a7b6a21fff..60b87560dfa7916b8c5f245a7b036863c76bbf30 100644
+--- a/tests/test_staff_write_off_after_a_reason_kept_at_posting.py
++++ b/tests/test_staff_write_off_after_a_reason_kept_at_posting.py
+@@ -18,7 +18,9 @@ from __future__ import annotations
+ 
+ import datetime as dt
+ 
+-from remitwatch import states
++import pytest
++
++from remitwatch import settled, states
+ from tests import ema_fixtures as F
+ from tests.test_ema_checks import adj
+ from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
+@@ -32,10 +34,30 @@ def dd(n: int) -> str:
+     return (VISIT + dt.timedelta(days=n)).isoformat()
+ 
+ 
+-def _world(s, ledger, tmp_path, *, zero_row: bool = True, again_on: D | None = None) -> None:
++def _others(zero_row: bool, whole: bool = False) -> list:
++    """BATCH_PATIENTS other patients' visits Medicare denied the same way on the same remittance, each posted in EMA as the
++    item's was (the reason kept with no money when zero_row, the routine part taken off) and written off with CO-97 the
++    same Jun 20: EMA's bulk posting of that reason, nobody's decision on any one line. whole: nothing taken off at posting,
++    and each line's whole charge written off that day (a person's clean-up of unpaid denied lines, bulk_days' sweep)."""
++    mc = P["medicare"]
++    rows = []
++    for i in range(1, settled.BATCH_PATIENTS + 1):
++        lk, svc, dob = F.link_no(20 + i), VISIT + dt.timedelta(days=i), D(1951, 2, i + 1)
++        who = dict(patient=i % 4, dob=dob, svc=svc, cpt="99213", payer=mc)
++        rows += [charge(lk, amount=128, primary=mc, **who),
++                 pay(lk, F.check_no(1), 0, posted=D(2025, 3, 17), **who, **({"reason": "CO-97"} if zero_row else {})),
++                 adj(lk, "CO-97", 128 if whole else 62.15, posted=D(2025, 6, 20), status="Resolved/Other", contractual=True, **who)]
++        if not whole:
++            rows.append(adj(lk, "CO-45", 65.85, posted=D(2025, 3, 17), contractual=True, check=F.check_no(1), **who))
++    return rows
++
++
++def _world(s, ledger, tmp_path, *, zero_row: bool = True, again_on: D | None = None, bulk: bool = False,
++           sweep: bool = False) -> None:
+     """Medicare's $0 answer of Mar 14 (CO-97, M80) of 99213 billed 24 and 25, posted in EMA Mar 17 with the routine part
+     taken off; the rest written off with CO-97 on Jun 20, a day no remittance was posted (or, with again_on, with a later
+-    remittance's posting). EMA's claim action on the whole claim, first seen on the only Production report, of Jan 6."""
++    remittance's posting). EMA's claim action on the whole claim, first seen on the only Production report, of Jan 6.
++    bulk: other patients' lines written off the same way the same day (_others); sweep: their whole charges written off."""
+     ans = dd(32)
+     tk = remit(s, trace=F.check_no(1), paid_on=ans, payer=MEDICARE,
+                claims=[{"pcn": F.claim_id(1), "cfi": "MB", "received": dd(4),
+@@ -56,7 +78,7 @@ def _world(s, ledger, tmp_path, *, zero_row: bool = True, again_on: D | None = N
+             later(posted=D(2026, 1, 6))]
+     if again_on:
+         rows.insert(2, pay(F.link_no(1), F.check_no(2), 0, cpt="99213", svc=VISIT, posted=again_on, payer=mc, reason="CO-97"))
+-    load(s, ledger, tmp_path, rows)
++    load(s, ledger, tmp_path, rows + (_others(zero_row, whole=sweep) if bulk or sweep else []))
+ 
+ 
+ def _state(s) -> dict:
+@@ -86,3 +108,30 @@ def test_money_posted_with_a_later_remittance_is_that_answers_posting_and_stays_
+     x = _state(store)
+     assert x["rule"] != "staff_writeoff", x["state_basis"]
+     assert x["work_state"] == "work_now", (x["rule"], x["state_basis"])
++
++
++@pytest.mark.parametrize("zero_row", [True, False], ids=["reason_kept_at_posting", "money_on_its_first_posting"])
++def test_a_bulk_write_off_on_the_money_day_is_nobodys_decision_however_the_reason_was_posted(store, ledger, tmp_path, zero_row):
++    """The review of 11 Dec 2026 (H3): the same write-off posted the same day on many patients' lines is EMA's bulk posting
++    (settled.bulk_days), nobody's decision. bulk_days grouped a reason by its first posting, which for a reason EMA kept with
++    no money is the remittance's own day (left out: a payment was posted then), so the bulk day was never seen there and each
++    line read as a person's write-off. It now groups such a reason by the day its money was posted, as staff_writeoff dates it
++    (settled._money_day): either way the day is a bulk posting and the item stays the billers' work."""
++    _world(store, ledger, tmp_path, zero_row=zero_row, bulk=True)
++    assert ("2025-06-20", "CO", "97") in settled.batch_days(store.conn)
++    x = _state(store)
++    assert x["rule"] != "staff_writeoff", x["state_basis"]
++    assert x["work_state"] == "work_now", (x["rule"], x["state_basis"])
++
++
++def test_a_persons_clean_up_on_the_money_day_is_read_as_that_persons_decision(store, ledger, tmp_path):
++    """The same day's write-offs of whole charges of unpaid denied lines, each reason kept with no money at its remittance's
++    posting: a person's clean-up (bulk_days' sweep), read on the money day as well, so the item is that person's decision
++    with the day's count as its proof."""
++    _world(store, ledger, tmp_path, sweep=True)
++    batch, sweeps = settled.bulk_days(store.conn)
++    assert ("2025-06-20", "CO", "97") in sweeps and ("2025-06-20", "CO", "97") not in batch, (batch, sweeps)
++    x = _state(store)
++    assert (x["work_state"], x["rule"]) == ("accepted", "staff_writeoff"), (x["rule"], x["state_basis"])
++    assert "in a clean-up of 11 patients' lines the same day" in x["state_basis"], x["state_basis"]
++    assert any(r["kind"] == "sweep" for r in x["evidence"]), x["evidence"]
+-- 
+2.43.0
+

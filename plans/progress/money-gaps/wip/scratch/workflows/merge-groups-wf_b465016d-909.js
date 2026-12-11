@@ -24,7 +24,7 @@ worktree or the main checkout, never rewrite history, no network.
 Merge these branches, in this order, each with git merge --no-ff (a merge commit of its own):
 ${B.map((b, i) => `${i + 1}. ${b.branch}: the ${b.group} group of the money-on-the-table work, built at ${BASE} and accepted by its reviews (the reviews and the builders' notes, with each item's doc_sentence, are in ${RES}/${b.results}, in "result", the entry named "${b.key}").`).join('\n')}
 The merge branch already holds the holdings and states groups (merged at eaaa616 and 104a1a1, their docs at 99857da: read
-git show 99857da to see how docs were added) and the Work rows' fix (074e68c). The groups were built in parallel from the
+git show 99857da to see how docs were added) and the Work rows' fix (f6f2d07). The groups were built in parallel from the
 same base, so they conflict where two of them changed the same rule (git merge-tree showed: selfcheck.py WHOLE_CLAIM_HELD,
 _more_entries, _second_denials, reached, NOTE_FIGURES).
 

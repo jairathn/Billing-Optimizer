@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 16:14:42 +0000
+Subject: [PATCH 3/4] A visit's modifier question the payer priced on its
+ answer is worth that price in the list too
+
+The biller could see a visit with modifier 24 on a procedure day, answered with the payer's contractual reduction and
+CO-16 N657 for the rest, listed at the payer's usual rate while the item's drawer gave the charge less the reduction:
+detection held a denial to the price on its answer only on the main path of lines paid nothing, and this modifier
+question is decided before it.
+
+Now that path holds the item to the same price (no more than the charge less CO-45 and any CO-59 cut, where a reason of
+the payer's denied the rest), so the list and the drawer give one amount. An answer with no price, or a price above the
+usual rate, keeps the usual rate as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/detect.py    |  9 ++++++---
+ tests/test_guard_jlm.py | 19 +++++++++++++++++++
+ 2 files changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 199550f861dd251fd514289588befea16a2077d9..33bc3bd831b39dabd8bd692c7d2b38cb28fae81b 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -7447,11 +7447,14 @@ class Detector:
+                 exp, basis = self.expected_allowed(l, code)
+                 if stakes.modifier_question(carcs, rarcs, mods):
+                     # guard JLM (K19): CO-16 N657 on a visit with 24 or 57 is a modifier question on a procedure day (resend
+-                    # with the right modifier and the note), never a level denial; the id it had stays
++                    # with the right modifier and the note), never a level denial; the id it had stays. A denial, so never
++                    # worth more than the price the payer put on the line on this answer, as the drawer reads it (_priced_size:
++                    # the review of 11 Dec 2026 found the two disagreeing on this path)
++                    pexp, pbasis = self._priced_size(l, exp, basis)
+                     self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit",
+                                f"{code}-{','.join(mods)} denied CO-16 N657 (bill with the appropriate code): the modifier on a procedure "
+-                               f"day, not the visit's level ({l['payer_group']})", l, exp, exp, top or "16", rarc, {"basis": basis},
+-                               id_signal="DOWNCODE_LEVEL_DENIED", resolved_by=self.later_payment(l, expected=exp))
++                               f"day, not the visit's level ({l['payer_group']})", l, pexp, pexp, top or "16", rarc, {"basis": pbasis},
++                               id_signal="DOWNCODE_LEVEL_DENIED", resolved_by=self.later_payment(l, expected=pexp))
+                     continue
+                 # a lower-level visit line paid on the same claim and date means the payer swapped the line rather than denied the visit
+                 swap = next((o for o in self.lines_by_claim[l["claim_key"]] if o["line_key"] != l["line_key"] and (o.get("paid_cents") or 0) > 0
+diff --git a/tests/test_guard_jlm.py b/tests/test_guard_jlm.py
+index d6a0d55a150a68fa830e0d8164f17d4c0b07066c..01dc84de2748ea398073e441cf41d4b73a3fb3a4 100644
+--- a/tests/test_guard_jlm.py
++++ b/tests/test_guard_jlm.py
+@@ -460,6 +460,25 @@ def test_k19_co16_n657_on_a_visit_with_24_or_57_is_a_modifier_question(tmp_path,
+     s.close()
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++def test_k19_a_modifier_question_the_payer_priced_on_its_answer_is_worth_that_price(tmp_path, kind):
++    """99214-24 beside a repair, answered CO-45 $45.00 and CO-16 N657 for the rest ($105.00): the payer priced the visit
++    at $105.00 on that answer. The modifier question is worth that price in the list, as the drawer reads it, never the
++    payer's usual $108.63 above it (the review of 11 Dec 2026: the two disagreed on this path)."""
++    s = _store(tmp_path, kind)
++    base = _visits(1000, 25, "99214", "150.00", "108.63")
++    item = [claim(1102, svc("99214", "150.00", "0.00", None, "CAS*CO*45*45.00~CAS*CO*16*105.00~LQ*HE*N657~", mods="24")
++                  + svc("14040", "900.00", "600.00", "600.00", "CAS*CO*45*300.00~"))]
++    _remits(s, tmp_path, base + item, "20260515", payer="ANTHEM", payer_id="00660")
++    rows = run(s, today="2026-06-15")
++    a = [r for r in rows.values() if (r["patient_control_number"] or "").startswith("CB0001102") and r["procedure_code"] == "99214"]
++    assert [(r["signal"], r["expected_cents"], r["shortfall_cents"]) for r in a] == [("DENIED_MISSING_MODIFIER", 10500, 10500)], \
++        [(r["signal"], r["expected_cents"], r["shortfall_cents"]) for r in a]
++    from remitwatch import story
++    assert story.explain(s.conn, a[0]["finding_id"], today="2026-06-15")["next_step"]["expected_cents"] == 10500
++    s.close()
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ def test_k20_nothing_allowed_on_an_hmo_product_is_the_owners_contract_question(tmp_path, kind):
+     """An HMO line (claim filing indicator HM): 99204 billed, 99203 shown, nothing allowed, nothing paid, nothing on the
+-- 
+2.43.0
+

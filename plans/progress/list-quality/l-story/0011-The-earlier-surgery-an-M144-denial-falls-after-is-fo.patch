@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:48:56 +0000
+Subject: [PATCH 11/20] The earlier surgery an M144 denial falls after is found
+ at detection, so the dashboard copy argues the same
+
+What the biller would have seen: on the serverless site, a procedure denied CO-97
+with M144 inside an earlier surgery's global period read "separately reportable
+... there is no earlier surgery on file", while the server said "the right
+modifier is 79". The previous commit looked for that surgery in the store when
+the step was told, and the dashboard's copy holds only the claims of the bills
+with items: the earlier surgery's bill, fully paid, is not in it.
+
+What the rule does now: detection finds the patient's newest earlier surgery
+whose global period covers the date (Detector.earlier_global: a 10- or 90-day
+procedure on the patient's other claims or the same one, paid or allowed, the
+same reading as the post-op visit rule) for a bundled procedure denied CO-97 with
+M144, and keeps it in the item's evidence (global_of); the step reads the
+evidence (story._global_period_remarks), on every host alike. N525 is read as
+before. Tested on the file store, the compact store and the dashboard's copy,
+which is checked to lack the earlier bill.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/detect.py           | 54 ++++++++++++++++++++++++++++++++--
+ remitwatch/story.py            | 22 +++++---------
+ tests/test_global_period_79.py | 20 +++++++++++++
+ 3 files changed, 80 insertions(+), 16 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 8b4dcaf5e81daba904983910f6a195aa6ce2f708..b29b5b9fec92cacf64f093f72a14545f351d14cf 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -4691,6 +4691,54 @@ class Detector:
+                 return {"code": o.get("procedure_code"), "paid_cents": int(o.get("paid_cents") or 0), "remark": sorted(said)[0]}
+         return None
+ 
++    def earlier_global(self, l: dict) -> dict | None:
++        """The patient's newest earlier surgery whose global period covers the line's date: a procedure with a 10- or 90-day
++        global period (codes.GLOBAL_DAYS) on the patient's other claims or the same one, done 1 to that many days before,
++        which the payer paid or allowed (stakes.postop_of's reading of a global period): {'code', 'date', 'global_days'}; else
++        None. A procedure denied CO-97 with M144 inside one is the modifier 79 question; with none on file it is a procedure
++        bundled into a surgery of the same day, for which payers use M144 too (review of 11 Dec 2026). Kept in the item's
++        evidence ('global_of'), so the dashboard's copy, which holds only the claims of the bills with items, reads the same."""
++        dos = l.get("service_date")
++        if not dos:
++            return None
++        rows = self._m144_people().get(l["claim_key"], []) + [o for o in self.lines_by_claim.get(l["claim_key"], ())
++                                                             if o["line_key"] != l["line_key"]]
++        best = None
++        for x in rows:
++            g = GLOBAL_DAYS.get(x.get("procedure_code"))
++            if g not in (10, 90) or "26" in (x.get("modifiers_list") or ()):
++                continue
++            n = _days_between(x.get("service_date"), dos)
++            if n is None or not 1 <= n <= g or not ((x.get("paid_cents") or 0) > 0 or (x.get("allowed_cents") or 0) > 0):
++                continue
++            if best is None or (x.get("service_date") or "") > (best.get("service_date") or ""):
++                best = x
++        if best is None:
++            return None
++        return {"code": best.get("procedure_code"), "date": best.get("service_date"), "global_days": GLOBAL_DAYS.get(best.get("procedure_code"))}
++
++    def _with_global_of(self, l: dict, top: str | None, rarcs, ev: dict) -> dict:
++        """A bundled procedure's evidence, with the earlier surgery whose global period covers its date (earlier_global) where
++        the payer said M144 with CO-97: the story argues modifier 79 only then (story._global_period_remarks)."""
++        if top == "97" and "M144" in set(rarcs or ()):
++            g = self.earlier_global(l)
++            if g:
++                return dict(ev, global_of=g)
++        return ev
++
++    def _m144_people(self) -> dict[str, list]:
++        """{claim key: the same patient's lines on the patient's other claims} for the claims with a line answered with M144
++        (stakes.patient_claims: the same member id and first name), built once a run for those claims only."""
++        got = self.__dict__.get("_m144_people_of")      # (a name of its own: the method's name would shadow it)
++        if got is not None:
++            return got
++        want = sorted({x["claim_key"] for x in self.lines if "M144" in (self.rem.get(x["line_key"]) or ())})
++        out: dict[str, list] = {}
++        self.__dict__["_m144_people_of"] = out
++        for ck, others in stakes.patient_claims(self, want, "m144_pp").items():
++            out[ck] = [x for other in others for x in self.lines_by_claim.get(other, ())]
++        return out
++
+     def paid_as_billed(self, l: dict, top: str | None, rarcs) -> dict | None:
+         """The payer's own record for a modifier denial (CO-16 with N822 and the like): its other lines of the same code
+         family with the same modifiers that it denied with the same reason and remark, then paid on a later answer as billed
+@@ -7235,7 +7283,8 @@ class Detector:
+                             ttl, ev_b["postop"] = stakes.postop_title(code, post), post
+                         self._emit(sig, "bundling", sev, act, ttl, l, exp, exp, top, rarc, ev_b)
+                     elif code in ADD_ON_CODES:
+-                        self._emit("ADDON_BUNDLED", "bundling", "high", "appeal", f"Add-on {code} paid $0 as bundled (add-ons are payable with their primary)", l, exp, exp, top, rarc, {"basis": basis})
++                        self._emit("ADDON_BUNDLED", "bundling", "high", "appeal", f"Add-on {code} paid $0 as bundled (add-ons are payable with their primary)", l, exp, exp, top, rarc,
++                                   self._with_global_of(l, top, rarcs, {"basis": basis}))
+                     else:
+                         comp = sorted({o["procedure_code"] for o in self.lines_by_claim[l["claim_key"]] if o["line_key"] != l["line_key"] and o.get("procedure_code")})
+                         twin = self.global_79_twin(l, top, rarcs, mods)
+@@ -7249,7 +7298,8 @@ class Detector:
+                                        {"basis": basis, "same_day_codes": comp, "global_79": twin}, id_signal="PROCEDURE_BUNDLED")
+                         else:
+                             self._emit("PROCEDURE_BUNDLED", "bundling", "high" if (exp or 0) >= 10000 else "medium", "appeal",
+-                                       f"{code} bundled into another same-day service ({top})", l, exp, exp, top, rarc, {"basis": basis, "same_day_codes": comp})
++                                       f"{code} bundled into another same-day service ({top})", l, exp, exp, top, rarc,
++                                       self._with_global_of(l, top, rarcs, {"basis": basis, "same_day_codes": comp}))
+                     self._emit = emit
+                     continue
+                 if top in INFO_CARCS:
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 381088ec6eccd21e5009d03bc6ed8f330f9e5149..9e9fded8e97f3bd456c6b7cab70836fdc97d28d6 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2345,26 +2345,20 @@ def _surgery_days(conn: sqlite3.Connection, f: dict, days: list) -> set:
+     return out
+ 
+ 
+-GLOBAL_PERIOD_DAYS = 90         # the longest global period (codes.GLOBAL_DAYS): an earlier surgery further back covers nothing
+-
+-
+-def _global_period_remarks(conn: sqlite3.Connection | None, f: dict) -> list[str]:
++def _global_period_remarks(f: dict) -> list[str]:
+     """The payer's words that put a procedure denied as bundled (CO-97) inside another surgery's global period, where they
+     do: N525 (not covered within the global period of another service) always; M144 (pre- and post-operative care is in the
+-    surgery's payment) only where an earlier surgery on file has a global period that covers the date (_surgery_days), for a
+-    payer also uses it for a procedure bundled into a surgery of the same day. For these the question is modifier 79 (an
+-    unrelated procedure in an earlier surgery's postoperative period); for a same-day bundle it is a separate lesion or site
+-    (59 or XS) (review of 11 Dec 2026: every M144 was told 79 was right). Without the store (conn None), M144 counts for
+-    nothing."""
++    surgery's payment) only where detection found an earlier surgery of the patient whose global period covers the date
++    (evidence 'global_of', detect.Detector.earlier_global, read the same on the dashboard's copy), for a payer also uses it
++    for a procedure bundled into a surgery of the same day. For these the question is modifier 79 (an unrelated procedure in
++    an earlier surgery's postoperative period); for a same-day bundle it is a separate lesion or site (59 or XS) (review of
++    11 Dec 2026: every M144 was told 79 was right)."""
+     if str(f.get("carc") or "") != "97":
+         return []
+     said = sorted({x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()} & {"N525", "M144"})
+     if "N525" in said:
+         return said
+-    if not said or conn is None or not f.get("service_date"):
+-        return []
+-    earlier = [S._add(f["service_date"], -n) for n in range(1, GLOBAL_PERIOD_DAYS + 1)]
+-    return said if _surgery_days(conn, f, [d for d in earlier if d]) else []
++    return said if said and isinstance(S._ev(f).get("global_of"), dict) else []
+ 
+ 
+ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str], str]:
+@@ -2447,7 +2441,7 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
+                 f"shows a distinct site, if the payer takes one instead; if the strap was part of the surgery's own care, let it go. Do "
+                 "not bill the patient: the denial is the practice's (group CO).")
+     if sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
+-        said = _global_period_remarks(conn, f)
++        said = _global_period_remarks(f)
+         if said:
+             # N525, and M144 with an earlier surgery's global period on file over the date (_global_period_remarks; the judge
+             # read of 11 Dec 2026): the modifier 79 question, never NCCI. Medicare Part B takes no corrected claim
+diff --git a/tests/test_global_period_79.py b/tests/test_global_period_79.py
+index 02443a31ebdb0c44d6c262791799cba68e7e4db6..a99ddfa80e267864b1d2f02ceb7f1ef0fedbabec 100644
+--- a/tests/test_global_period_79.py
++++ b/tests/test_global_period_79.py
+@@ -315,3 +315,23 @@ def test_a_same_day_bundle_denied_with_n525_keeps_the_79_argument(tmp_path, kind
+     words = _words(_bundle_step(w))
+     assert "CO-97 with N525 puts 11305 inside another surgery's global period" in words and "the right modifier is 79" in words, words
+     w.store.close()
++
++
++def test_the_dashboards_copy_argues_79_for_m144_inside_an_earlier_surgerys_global_period(tmp_path):
++    """The earlier surgery is on a bill of its own with no item, so the serverless dashboard's copy, which holds only the
++    claims of the bills with items, does not have it: detection keeps it in the item's evidence ('global_of'), and the copy
++    argues modifier 79 as the server does."""
++    from tests.test_story import dashboard_copy
++    w = World(tmp_path, "file")
++    _graft_days(w, PLAN, graft_mods="")
++    w.run(today=TODAY)
++    f = _item(w)
++    assert json.loads(f["evidence"])["global_of"] == {"code": "15220", "date": "2026-03-02", "global_days": 90}, f["evidence"]
++    server = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    copy = dashboard_copy(w.store, tmp_path)
++    assert not copy.conn.execute("SELECT 1 FROM claims WHERE patient_control_number=?", (FIRST,)).fetchall()
++    there = story.next_step(copy.conn, f["finding_id"], today=TODAY)
++    assert there["action"] == server["action"], there["action"]
++    assert "CO-97 with M144 puts 15002 inside another surgery's global period" in there["action"], there["action"]
++    copy.close()
++    w.store.close()
+-- 
+2.43.0
+

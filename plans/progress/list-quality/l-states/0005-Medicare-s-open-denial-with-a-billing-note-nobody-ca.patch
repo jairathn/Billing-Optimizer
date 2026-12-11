@@ -1,0 +1,277 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 11:14:04 +0000
+Subject: [PATCH 05/20] Medicare's open denial with a billing note nobody can
+ read is read first, never bulk-appealed
+
+The biller saw traditional Medicare's denial on Work now as plain appeal work, open to a bulk
+appeal, though the line on EMA's A/R carried a billing note no reader could classify. The note
+may record the reopening or the redetermination already sent. The owner's rule for Medicare's
+own denial that another payer answered since (states._medicare_open) kept the item on Work now
+while Medicare's window was open, set no appeal block, and never looked at the note.
+
+Now such a note, written from Medicare's answer on, is handled by the note's own rule
+(_note_or_follow): the item says to read the note first (note_unread, block 'note', so no bulk
+appeal takes it), and Medicare's denial and its window stay in its words as the work after the
+note. A note written after the answer with a date of its own waits a month first, as on any item.
+With no note, or a note the reader classified, the owner's rule stands as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md               |   2 +-
+ remitwatch/states.py             |  31 +++++--
+ tests/test_medicare_open_note.py | 137 +++++++++++++++++++++++++++++++
+ 3 files changed, 161 insertions(+), 9 deletions(-)
+ create mode 100644 tests/test_medicare_open_note.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 5ce97a45fbc4709203b1aba065c61d876ab4f16e..b89fa96a87df7a07f30de895531c5bc72a1ec4d7 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1300,7 +1300,7 @@ How a date is counted. A window the payer states in months or years is counted i
+ 
+ A window that runs from the payer's original determination (Humana, UnitedHealthcare and the plans it runs, Aetna, Cigna, CHAMPVA) is counted from the first time the payer answered the service with nothing paid. That is its first denial with the same reason, or its first answer of the same claim whatever the reason: the same payer claim number, or the same claim received on the same day. A reprocessing of a claim the payer already answered does not start the window again, even when it gives a new reason (the judge's reads of 11 Dec 2026). A claim the payer received again, such as a corrected claim it answered as a claim of its own, has its own window.
+ 
+-A line Medicare denied that another payer answered afterwards (the owner's decision of 29 Nov 2026). When traditional Medicare (a Medicare contractor or Railroad Medicare) denied a line for a reason that names no other payer, and another payer answered the claim after it (Medicare's own crossover to Medicaid or a supplement, or a claim sent to that payer), the item stays in Work now while Medicare's own last window is open, even after the other payer's window to dispute its answer has closed. Its next step is the one Medicare's answer takes for its reason: an appeal (a redetermination), a decision first (a benefits check, for example), or a reopening of a clerical error, and the reopening once only it is left; while the other payer's window to dispute its answer is open too, the other payer's answer is named beside it. A short payment Medicare made is kept open the same way, and the words say Medicare's payment still stands, never a denial. Once Medicare's window has closed, the other payer's answer is worked while its own window is open, and the item closes on the later of the two dates. A Medicare denial whose reason names another payer (CO-22, 24, 26, 27, 31, 32, 33, 109, 177, 200, B9, B11, or the remark N418, a misrouted claim) and every first payer that is not Medicare itself, Medicare Advantage included, close when the other payer's window closes. An answer that came on Medicare's crossover says that Medicare itself sent the claim on: nobody rebilled it, and the crossover is never counted as a day someone worked the item. Three things keep the old rule for such a line, so it is never reopened for Medicare's appeal: a decision not to appeal on file (EMA's billing note), Medicare's own reversal of the line, and the archive's likely payment (checked first). Where the other payer takes no appeal of a claim denial (Kentucky Medicaid), its window is named as the time to send it a corrected claim, never a dispute. While the other payer's window keeps the item open after Medicare's has closed, that later day is the item's last day in every figure (at risk, lost, the weekly self-audit).
++A line Medicare denied that another payer answered afterwards (the owner's decision of 29 Nov 2026). When traditional Medicare (a Medicare contractor or Railroad Medicare) denied a line for a reason that names no other payer, and another payer answered the claim after it (Medicare's own crossover to Medicaid or a supplement, or a claim sent to that payer), the item stays in Work now while Medicare's own last window is open, even after the other payer's window to dispute its answer has closed. Its next step is the one Medicare's answer takes for its reason: an appeal (a redetermination), a decision first (a benefits check, for example), or a reopening of a clerical error, and the reopening once only it is left; while the other payer's window to dispute its answer is open too, the other payer's answer is named beside it. A short payment Medicare made is kept open the same way, and the words say Medicare's payment still stands, never a denial. Once Medicare's window has closed, the other payer's answer is worked while its own window is open, and the item closes on the later of the two dates. A Medicare denial whose reason names another payer (CO-22, 24, 26, 27, 31, 32, 33, 109, 177, 200, B9, B11, or the remark N418, a misrouted claim) and every first payer that is not Medicare itself, Medicare Advantage included, close when the other payer's window closes. An answer that came on Medicare's crossover says that Medicare itself sent the claim on: nobody rebilled it, and the crossover is never counted as a day someone worked the item. Three things keep the old rule for such a line, so it is never reopened for Medicare's appeal: a decision not to appeal on file (EMA's billing note), Medicare's own reversal of the line, and the archive's likely payment (checked first). A billing note on the line that no reader could classify, written from Medicare's answer on, may record the reopening or the appeal already sent: the item says to read that note first, names Medicare's window as the work after it, and is never sent in a bulk appeal (the judge's reads of 11 Dec 2026). A note written after the answer, with a date of its own, holds the item a month first, as such a note does on any item. Where the other payer takes no appeal of a claim denial (Kentucky Medicaid), its window is named as the time to send it a corrected claim, never a dispute. While the other payer's window keeps the item open after Medicare's has closed, that later day is the item's last day in every figure (at risk, lost, the weekly self-audit).
+ 
+ A credit the patient settled (the owner's decision of 4 Dec 2026). When every payer's answer to a service paid nothing and said the claim is not that payer's (another payer covers it, not its member, outside its coverage dates: CO-109, 22 and the like) or the service is not covered (96, 204, 49), and EMA shows the patient paid for that service with no insurance money and nothing left, the credit balance on that line is done: the patient settled it, as a denial the patient paid in full is, and no refund is due. Its proof is the payers' answers and EMA's postings (rule credit_settled_by_patient). A denial of the same service waits under the credit at $0 and is counted there once, but only when every reason it gives is one of those. A denial with any other reason on any of its lines is listed on its own, for example a 16 to correct and send again, whether the 835 or only EMA shows it. So is a denial with a line that has no reason on file. A credit stays listed when any answer gives another reason (45, 16, 252, A1 and the rest put the money on the practice, so the patient may be owed a refund), when a payer paid something, for a Medicaid plan's member, and when the owner's switch patient_paid_settles is off. An answer that names another payer to bill (by its name, its payer id or both) does not keep the credit listed while that payer has not answered the claim: a refund takes money from the practice (the owner's decision of 4 Dec 2026). A hold for that case is built and switched off (`NAMED_PAYER_HOLDS` in `remitwatch/states.py`). Switched on, it lists the service as it was before this rule until the named payer answers. The named payer has answered when an answer to any submission of the claim came from it (its name or its payer id), or from the same kind of plan of its own company. A company's other plan is another payer: its commercial plan's answer is no answer of its Medicare Advantage or Medicaid plan. A payer that only shares its first word has not answered either. An answer that names a Medicaid plan to bill keeps the credit listed, switch or not: the patient is that plan's member. A Medicaid plan is known by the word Medicaid or by a Medicaid brand that names no other kind of plan (Aetna Better Health, UnitedHealthcare Community Plan, Humana Healthy Horizons, a state's own program name: `MEDICAID_BRANDS` in `remitwatch/codes.py`); a company's name alone, or a name that says Medicare or Advantage, is not one.
+ 
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 5c3f541cffdfe9c2885b3f6a9a19524274734e9c..2d899b86d06efe85d836bd905c47a23ffda3a782 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -7584,10 +7584,13 @@ def note_of_answered_send(fx: dict, e: dict) -> dict | None:
+     return {"answer": answer, "sent": sent, "feed_to": hi, "row": {"source": "837", "kind": "sends", "date": sent, "text": text}}
+ 
+ 
+-def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired, past_all: bool) -> dict:
++def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired, past_all: bool, *, then: str = "",
++                    extra: Sequence[dict] = ()) -> dict:
+     """An item whose only work is a billing note RemitWatch cannot read (an A/R reader that does not classify notes) or
+     a follow-up date a person set in EMA: never 'nobody has worked it'. A follow-up date still ahead holds the item until
+-    that day; one that passed is a follow-up due; a note alone is read first, and never appealed in bulk."""
++    that day; one that passed is a follow-up due; a note alone is read first, and never appealed in bulk. `then`: the
++    words of the work the note's reading leads to, after a note's own words (Medicare's open denial, _medicare_open);
++    `extra`: that work's evidence rows, kept beside the note's."""
+     notes = [e for e in work_ev if e["kind"] == "note"]
+     fus = [e for e in work_ev if e["kind"] == "follow_up"]
+     note = max(notes, key=lambda e: e.get("date") or "") if notes else None
+@@ -7600,6 +7603,10 @@ def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired
+     lead = " and ".join(bits)
+     rows = [e for e in (note, fu) if e]
+     anchor = max((e.get("date") or "" for e in rows), default="") or None
++    rows += list(extra)
++
++    def told(words: str) -> str:
++        return _fit(f"{words}. {then}", words) if then else words
+     answers = _payer_answers_after(fx, anchor) if anchor else []
+     if answers:
+         a = answers[-1]
+@@ -7619,8 +7626,8 @@ def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired
+         # note's date for that work to show, then a person reads the note first
+         res["appeal_block"] = "waiting"
+         res["work"] = note
+-        return put("waiting", "note_waiting", f"{lead}, written after the payer's answer: a person is working it; read the note first. "
+-                   f"It waits until {day(held)}", rows, follow=held)
++        return put("waiting", "note_waiting", told(f"{lead}, written after the payer's answer: a person is working it; read the note "
++                                                   f"first. It waits until {day(held)}"), rows, follow=held)
+     if fu and fu["follow_up"] >= today:
+         res["appeal_block"] = "waiting"
+         res["work"] = fu
+@@ -7643,7 +7650,7 @@ def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired
+         return put("work_now", "follow_up_due", f"{lead}; that day passed with no answer from the payer on file: read the claim's notes in "
+                    "EMA, then follow up", rows, follow=fu["follow_up"])
+     res["appeal_block"] = "note"
+-    return put("work_now", "note_unread", f"{lead}: read it before working (RemitWatch cannot read what it says)", rows)
++    return put("work_now", "note_unread", told(f"{lead}: read it before working (RemitWatch cannot read what it says)"), rows)
+ 
+ 
+ def _billed_patient(res: dict, fx: dict, billed: dict, who: str, today: str, put) -> dict:
+@@ -7807,13 +7814,16 @@ WINDOW_THEN = {"appeal": "an appeal", "reopening": "a reopening of a clerical er
+ 
+ 
+ def _medicare_open(res: dict, fx: dict, a: dict, ag: str, text: str, closes: str | None, mw: dict, today: str, put,
+-                   rows: list) -> dict:
++                   rows: list, notes: Sequence[dict] = ()) -> dict:
+     """Work now as traditional Medicare's own answer (_follow): another payer answered (a, of group ag) after Medicare's
+     crossover or the claim sent to it, and Medicare's last window (mw) is still open. Routed like Medicare's denial
+     (route_of reads no rule of this one), with no appeal block of its own. The words name the window to act by first, as
+     an item open under its own date says it (the item's own deadline while it is open, then the later window it is open
+     under, late_window), by what it is for, and Medicare's last window after it; the other payer's window while it is
+-    open too. A payment Medicare made short is never called a denial."""
++    open too. A payment Medicare made short is never called a denial. `notes`: billing notes on the line no reader could
++    classify, from Medicare's answer on: a person's work of a kind nobody knows, which may be the reopening or the
++    redetermination already sent. Such a note is read first and never appealed in bulk, as a note is on any item
++    (_note_or_follow), with Medicare's denial and its window as the work after it (the judge's reads of 11 Dec 2026)."""
+     f = fx["item"]
+     res["appeal_block"] = None
+     res["medicare_window"] = {"date": mw["date"], "basis": mw.get("basis"), "what": mw.get("what"), "process": mw.get("process")}
+@@ -7827,6 +7837,8 @@ def _medicare_open(res: dict, fx: dict, a: dict, ag: str, text: str, closes: str
+         act += f", then {WINDOW_THEN[_window_kind(mw)]} until {day(mw['date'])}"
+     open_, _closed = answer_window_words(ag, res.get("answer_window"))
+     tail = f"; {open_} {day(closes)}" if closes and today <= closes else ""
++    if notes:
++        return _note_or_follow(res, fx, list(notes), today, put, None, False, then=f"{stands}: {act}", extra=rows)
+     head, short, core = f"{text}; {ag} {said} on {day(a['date'])}", f"{ag} {said} on {day(a['date'])}", f". {stands}: {act}"
+     # the other payer's open window comes before the crossover's sentence (that sentence is the evidence row's own words):
+     # a window nothing else in the drawer names is never cut first (review 2, mw2-2)
+@@ -7976,7 +7988,10 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text:
+                                                     and not medicare_held(f, fx, ev)) else {}
+             mlast = mw.get("date")
+             if mlast and today <= mlast:
+-                return _medicare_open(res, fx, a, ag, text, closes, mw, today, put, rows + [answer_row])
++                # a billing note on the line no reader could classify, from Medicare's answer on (_work_seen's reading of a
++                # note), is read before Medicare's denial is worked
++                unread = [e for e in ev if e.get("kind") == "note" and (e.get("date") or "") >= str(f.get("payment_date") or "")]
++                return _medicare_open(res, fx, a, ag, text, closes, mw, today, put, rows + [answer_row], unread)
+             # a payer Medicare crossed the claim to (a supplement) that answered only by following Medicare's own answer
+             # (OA-23, the prior payer's adjudication: nothing paid, no reason of its own) has nothing of its own to dispute:
+             # its answer opens no window, so once Medicare's last window has closed nothing is left (K6: a supplement's
+diff --git a/tests/test_medicare_open_note.py b/tests/test_medicare_open_note.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ff02458deaffb136a8caba9a0c30a85a089bb7d
+--- /dev/null
++++ b/tests/test_medicare_open_note.py
+@@ -0,0 +1,137 @@
++"""
++Traditional Medicare's denial that another payer answered since is read against a billing note first, never appealed blind.
++
++The judge's reads of 11 Dec 2026: Medicare denied a visit billed with modifier 57 beside a major procedure, its supplement
++answered the crossover with nothing paid, and the visit's line on EMA's A/R carried a billing note no reader could
++classify (its date unknown: it was already on the first A/R). The owner's rule for Medicare's own denial (29 Nov 2026)
++kept the item on Work now while Medicare's window was open (states._medicare_open), and that rule set no appeal block:
++the item's appeal route let it into a bulk appeal, though the note may record a reopening or a redetermination already
++sent. A note RemitWatch cannot read is a person's work of a kind nobody knows; its own rule (states._note_or_follow) has it
++read first, and never appealed in bulk.
++
++Now Medicare's open denial with such a note on its line is read first (note_unread, block 'note'), with Medicare's
++windows kept in its words; a note written after the denial waits a month as any such note does. Without a note, or with
++a note the reader classified, the owner's rule stands as before. Invented data only (the builders of tests/test_states.py),
++on the file store and the compact image, with the drawer's next step.
++"""
++from __future__ import annotations
++
++import pytest
++
++from remitwatch import states, story
++from tests import ema_fixtures as F
++from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
++from tests.test_states import D, P, charge, item, later, ledger, ln, load, new_store, remit  # noqa: F401
++from tests.test_story import dashboard_copy
++
++MEDICARE, MCARE = "KY MEDICARE TEST", "Medicare KY (CGS J15)"
++SUPPLEMENT = "BLUE CROSS TEST"
++CODE = "99215"
++VISIT = D(2026, 2, 16)
++PAY = "2026-03-20"              # Medicare's denial
++OWN = "2026-07-23"              # its redetermination window (125 days after the remittance)
++TODAY = "2026-05-12"
++UNREAD = "Test note: fixture claim reviewed"          # no kind the keyword reader knows
++
++
++def _world(s, ledger, tmp_path, *, note: str | None = UNREAD, kind: str | None = "unread", note_date: str | None = None,
++           ar_day: D = D(2026, 4, 24)) -> None:
++    """Medicare's $0 answer of the visit (CO-97, crossed over to the supplement, MA18) and the supplement's $0 answer of the
++    crossover; the visit's A/R row (its first A/R on `ar_day`) with `note`. kind: 'unread' leaves the note as the keyword
++    reader read it (no kind), else the kinds written in as a reader would."""
++    svc = VISIT.isoformat()
++    tk = remit(s, trace=F.check_no(1), paid_on=PAY, payer=MEDICARE,
++               claims=[{"pcn": F.claim_id(1), "cfi": "MB", "received": "2026-02-27", "crossover": "SUPPLEMENT TEST",
++                        "lines": [ln(CODE, 210, 0, [("CO", "97", 210)], svc=svc, lcn="1", mods="57", rmk=["MA18"])]}])
++    remit(s, trace="T2", paid_on="2026-03-31", payer=SUPPLEMENT,
++          claims=[{"pcn": F.claim_id(1), "cfi": "12", "status": "1", "received": "2026-03-24",
++                   "lines": [ln(CODE, 210, 0, [("CO", "45", 210)], svc=svc, lcn="1", mods="57")]}])
++    item(s, signal="EM_BUNDLED_MOD57_MAJOR", category="bundling", carc="97", actionable="appeal", procedure_code=CODE,
++         billed_code=CODE, modifiers="57", charge_cents=21000, expected_cents=13300, shortfall_cents=13300, service_date=svc,
++         payment_date=PAY, payer_name=MEDICARE, payer_group=MCARE, payer_kind="medicare", appeal_deadline=OWN,
++         deadline_basis="Medicare Part B: redetermination within 120 days of receipt of the remittance",
++         line_key=f"{tk}-0-0", claim_key=f"{tk}-0", transaction_key=tk)
++    mc = P["medicare"]
++    if note is not None:
++        ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=VISIT, cpt=CODE, current=210, denial=210, status="Denied",
++                       aging=ar_day, primary=mc, note=note)]
++        load(s, ledger, tmp_path, [charge(F.link_no(1), cpt=CODE, amount=210, svc=VISIT, status="Denied", primary=mc, payer=mc),
++                                   later(posted=ar_day)], ar_rows=ar)
++        if kind != "unread":
++            s.conn.execute("UPDATE ema_ar SET note_kind=?, note_date=?", (kind, note_date))
++            s.conn.commit()
++
++
++def _state(s, today: str = TODAY) -> dict:
++    f = dict(s.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
++    return states.decide(states.facts_of(s.conn, [f], today=today)["F1"], today, s.conn)
++
++
++def test_medicares_open_denial_with_a_note_nobody_can_read_is_read_first_never_bulk_appealed(store, ledger, tmp_path):
++    _world(store, ledger, tmp_path)
++    st = _state(store)
++    assert (st["work_state"], st["rule"], st["appeal_block"]) == ("work_now", "note_unread", "note"), \
++        (st["work_state"], st["rule"], st["appeal_block"], st["state_basis"])
++    assert "read it before working" in st["state_basis"], st["state_basis"]
++    # Medicare's denial and its window stay in the words: what is worked once the note is read
++    assert "Medicare's denial still stands" in st["state_basis"] and "Jul 23, 2026" in st["state_basis"], st["state_basis"]
++    assert st["medicare_window"]["date"] == OWN
++    nxt = story.next_step(store.conn, "F1", today=TODAY)
++    assert nxt["action"].startswith("Read EMA's billing note on this claim first"), nxt["action"]
++    assert not nxt["appeal_ok"] and nxt["deadline"] == OWN, (nxt["appeal_ok"], nxt["deadline"])
++
++
++def test_a_note_written_after_medicares_answer_waits_a_month_as_any_such_note(store, ledger, tmp_path):
++    """A note dated after the denial (the date it states) is a person's work in progress: the item waits 30 days from it,
++    then is read first."""
++    _world(store, ledger, tmp_path, kind="", note_date="2026-04-28", ar_day=D(2026, 5, 4))
++    store.conn.execute("UPDATE ema_ar SET note_kind=NULL")
++    store.conn.commit()
++    st = _state(store)
++    assert (st["work_state"], st["rule"], st["follow_up_on"]) == ("waiting", "note_waiting", "2026-05-28"), \
++        (st["work_state"], st["rule"], st["follow_up_on"], st["state_basis"])
++    later_ = _state(store, "2026-06-02")
++    assert (later_["work_state"], later_["rule"], later_["appeal_block"]) == ("work_now", "note_unread", "note"), later_["state_basis"]
++
++
++def test_without_a_note_the_owners_rule_for_medicares_denial_stands(store, ledger, tmp_path):
++    _world(store, ledger, tmp_path, note=None)
++    st = _state(store)
++    assert (st["work_state"], st["rule"]) == ("work_now", "medicare_open"), st["state_basis"]
++
++
++def test_a_note_the_reader_classified_is_worked_as_its_kind_says(store, ledger, tmp_path):
++    """A note read as a call (its kind on file) is known work: it holds the item as that work does, never 'read it first'."""
++    _world(store, ledger, tmp_path, kind="call", note_date="2026-04-27", ar_day=D(2026, 4, 30))
++    st = _state(store)
++    assert st["rule"] != "note_unread" and st["work_state"] == "waiting", (st["work_state"], st["rule"], st["state_basis"])
++
++
++@pytest.mark.parametrize("host", ["server", "dashboard copy"])
++def test_the_drawer_reads_the_note_first_on_the_server_and_on_the_dashboards_copy(tmp_path, host):
++    """The drawer on the server's store, and on the dashboard's copy of what the run saved (no ledger, no keys)."""
++    from remitwatch import ema_ledger as el
++    s = new_store(str(tmp_path / "store.sqlite"))
++    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
++    try:
++        _world(s, lg, tmp_path)
++        if host == "server":
++            out = story.explain(s.conn, "F1", ledger=lg, today=TODAY)
++        else:
++            st = _state(s)
++            s.conn.execute("UPDATE findings SET work_state=?, follow_up_on=?, state_basis=?, state_rule=?, appeal_block=?, closes_on=? "
++                           "WHERE finding_id='F1'", (st["work_state"], st["follow_up_on"], st["state_basis"], st["rule"],
++                                                     st["appeal_block"], states.saved_last_day(st)))
++            s.conn.commit()
++            mem = dashboard_copy(s, tmp_path)
++            try:
++                out = story.explain(mem.conn, "F1", today=TODAY)
++            finally:
++                mem.close()
++    finally:
++        lg.close()
++        s.close()
++    n = out["next_step"]
++    assert (out["state"]["work_state"], out["state"]["rule"]) == ("work_now", "note_unread"), out["state"]
++    assert n["action"].startswith("Read EMA's billing note on this claim first") and not n["appeal_ok"], n["action"]
++    assert "Medicare's denial still stands" in n["action"], n["action"]
+-- 
+2.43.0
+

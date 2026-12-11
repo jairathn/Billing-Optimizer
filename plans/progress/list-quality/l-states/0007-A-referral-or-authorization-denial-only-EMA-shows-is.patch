@@ -1,0 +1,318 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 11:49:41 +0000
+Subject: [PATCH 07/20] A referral or authorization denial only EMA shows is
+ worked by finding one, not by an EOB
+
+The biller saw a VA referral denial (CO-288 on both lines) that only EMA showed told to get
+the EOB from the portal and appeal with the record, listed as a decision to check. Every
+denial only EMA shows took the route eob_first (states.route_of) before its reason was read,
+and the list's kind of work for a whole claim denied did not know 288 or 62 as authorization
+reasons. An EOB and the record do not fix a missing referral.
+
+Now such an item, its reason one the states read as an authorization or referral
+(AUTH_CARCS), takes the authorization's decision (route decide, blocked from any bulk appeal).
+Its step says no EOB is needed, then find the authorization or referral, or get one after the
+fact, or let it go. For VA community care the step names the VA's referral portal (HealthShare
+Referral Manager), the VA medical center's community care office, every line the VA denied,
+and says not to bill the veteran. Its kind of work is Get the authorization, on the server
+(insights.CLAIM_KIND_CARCS, now with 288 and 62, which also moves a whole-claim 835 denial for
+those reasons from Check first) and on the page, whose kindFor now reads a denial only EMA
+shows by its reason as the server does. A denial only EMA shows for any other reason still
+starts with the EOB.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                |   7 ++
+ remitwatch/insights.py            |   2 +-
+ remitwatch/states.py              |   7 +-
+ remitwatch/static/today.js        |   5 +-
+ remitwatch/story.py               |  22 +++++-
+ tests/test_ema_referral_denial.py | 120 ++++++++++++++++++++++++++++++
+ tests/test_work_again.py          |   6 +-
+ tests/worked_row_check.js         |   6 ++
+ 8 files changed, 166 insertions(+), 9 deletions(-)
+ create mode 100644 tests/test_ema_referral_denial.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index b9b77a9fd5c8cf880acdf1095bfc9594da7d8129..17b7dbf653d86f5b7fc0bed755486ab710329fc8 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -384,6 +384,13 @@ A sweep of every listed item found items already worked or settled that the rule
+   call, and to check the payer's portal first for a referral put on file before the claim went again (the 837s do not
+   carry the referral number). A corrected claim, a changed line or an authorization number on the claim sent again keeps
+   the follow-up. The serverless site's drawer shows the state the analysis stored: its copy keeps no authorization number.
++- A denial only EMA shows (no remittance on file) whose reason names a missing authorization or referral (197, 198, 15,
++  39, 62, 243, 288) is worked by finding the authorization or referral, or getting one after the fact. Its step never
++  starts with getting the EOB: EMA's posting already gives the reason, and an appeal of the record does not fix a missing
++  referral (the judge's reads of 11 Dec 2026). It is listed as "Get the authorization", and no bulk appeal takes it. For
++  VA community care the step names the VA's referral portal (HealthShare Referral Manager) and the VA medical center's
++  community care office, lists every line the VA denied, and says not to bill the veteran. A denial only EMA shows for
++  any other reason still starts with the payer's EOB.
+ - An EMA claim action that asks the payer to reprocess or adjust the claim ("Adjustment Request"), with no date of its
+   own, is no follow-up once every window has closed when the payer's reprocessing is the item's own answer (its remittance
+   says the payer received the claim again after an earlier answer of the service) and the action's own follow-up date in
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index 16e8d5097dfdff32d8410559e2adaa0e9dec72f1..598e4d937c18ca47de9d503bd845bed9431d224a 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -83,7 +83,7 @@ CLAIM_DENIAL = "CLAIM_DENIED_UNPAID"
+ # a denial only EMA saw (no remittance on file) is worked like a whole claim denied: by its action, else by its reason
+ CLAIM_DENIALS = (CLAIM_DENIAL, "EMA_DENIED")
+ CLAIM_KIND_CARCS = {
+-    "auth": {"197", "198", "15", "39", "210", "243"},
++    "auth": {"197", "198", "15", "39", "62", "210", "243", "288"},
+     "note": {"50", "B12", "B22", "167", "56", "A1", "B5", "272", "58", "216", "150", "186", "151", "119", "222", "273", "B14", "35"},
+     "rule": {"97", "B10", "236", "234", "231", "M15"},
+ }
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 2d899b86d06efe85d836bd905c47a23ffda3a782..d07daa04c076256b85615a261eeeb1384b18aa45 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -6217,9 +6217,12 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
+         return "call"
+     if sig in ("REJECTED_PRE_PAYER", "NOT_SENT"):
+         return "corrected"
+-    if sig == "EMA_DENIED":
+-        return "eob_first"
+     carc = str(f.get("carc") or "")
++    if sig == "EMA_DENIED":
++        # the reason EMA posted names a missing authorization or referral: its fix is finding one, or one after the fact, and
++        # the payer's EOB adds nothing to that (the judge's reads of 11 Dec 2026: a VA referral denial told to get the EOB
++        # and appeal with the record). Any other reason is read on the EOB first
++        return "decide" if carc in AUTH_CARCS else "eob_first"
+     if carc in COB_CARCS:
+         return "cob"
+     o = fx.get("outcome") or {}
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index 4856fc6707840a38cf8336daee456618016481cf..fbbbcde743102ca7878c3ed62787a11cf4638254 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -64,11 +64,12 @@ async function goWorkFirst(filt, label){
+   openDetail(ids[0], {walk: true});
+ }
+ // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
+-// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); a whole claim denied by its action and reason
++// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); a whole claim denied, and a denial
++// only EMA shows, by its action and reason (insights.CLAIM_DENIALS)
+ function kindFor(b, r){
+   const again = ((b && b.work_again) || {})[r.state_rule];
+   if(again) return again;
+-  if(r.signal === 'CLAIM_DENIED_UNPAID'){
++  if(r.signal === 'CLAIM_DENIED_UNPAID' || r.signal === 'EMA_DENIED'){
+     if(r.actionable === 'correct_and_resubmit') return 'fix';
+     const ck = b.claim_kinds || {};
+     return Object.keys(ck).find(k => (ck[k]||[]).includes(String(r.carc||''))) || 'check';
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 0b321719cb292837482bfc9a2d565aae69519222..d400e2d2726788a553a483397c1d51f7ce348457 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -4010,14 +4010,32 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+                  (" A Medicaid member cannot be billed." if f.get("payer_kind") == "medicaid" else
+                   " Do not bill the patient unless the payer's answer is final and the patient agreed in writing beforehand.")]
+         words = f"{f['carc_group']}-{carc}" if f.get("carc_group") else _reason_words(fx)
++        lead = "find the authorization or referral"
++        if f.get("payer_kind") == "va":
++            # the VA's community care: the referral is the VA's own, in its referral portal, and a missing one comes from the VA
++            # medical center's community care office; the veteran is not billed (the judge's reads of 11 Dec 2026)
++            codes = sorted({str(x[0]) for x in S._ev(f).get("lines") or [] if isinstance(x, list) and x and x[0]})
++            every = f"every line it denied ({', '.join(codes)})" if len(codes) > 1 else "the line"
++            lead = "find the veteran's VA referral"
++            steps = ["Look up the veteran's referral for the date of service in the VA's referral portal (HealthShare Referral "
++                     "Manager) and in EMA.",
++                     f"Found: send {grp} a reconsideration, or a corrected claim (frequency 7), for {every} with the referral number.",
++                     "Not found: ask the VA medical center's community care office for a referral that covers the date of service.",
++                     "No referral comes, or the window has closed: Let go with that reason, and tell the front desk which service "
++                     "needs it. Do not bill the veteran."]
++        if f.get("signal") == "EMA_DENIED":
++            # no remittance reached RemitWatch, but EMA's posting names the reason: the EOB adds nothing to this fix
++            thing = "referral" if carc in ("288", "243") else "authorization"
++            steps.insert(0, f"No EOB is needed first: EMA's posting of {_poss(grp)} answer gives the reason, and a missing {thing} is "
++                            "fixed by finding one, not by an appeal of the record.")
+         if rule == S.RESEND_UNCHANGED_RULE:
+             # the claim was sent again unchanged and not answered by its day (states.resend_unchanged): no call fixes it
+             sent = day((st.get("work") or {}).get("date"))
+             steps.insert(0, f"Do not call {grp} about the claim sent again on {sent}: it went as an original again with the same lines and "
+                             f"no authorization number, so {grp} will deny it again unless the referral or authorization was put on file "
+                             f"with it before it went (check {_poss(grp)} portal). Send the corrected claim (frequency 7) with the number.")
+-        return (f"{grp} denied it because {what} ({words}): find the authorization or referral for {day(f.get('service_date'))}, or get one after "
+-                "the fact.", steps, "Referral coordinator, then the biller", std + ["mark_sent"])
++        return (f"{grp} denied it because {what} ({words}): {lead} for {day(f.get('service_date'))}, or get one after the fact.", steps,
++                "Referral coordinator, then the biller", std + ["mark_sent"])
+     if sig == "DENIED_NONCOVERED":
+         steps = ["Check the member's benefits for the service on the date (portal or call).",
+                  "Covered after all, or another plan is primary: send it to the right payer, or appeal with the coverage rule.",
+diff --git a/tests/test_ema_referral_denial.py b/tests/test_ema_referral_denial.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..30d6e627bc4c49b77e8aed45339fca771fc3b1bd
+--- /dev/null
++++ b/tests/test_ema_referral_denial.py
+@@ -0,0 +1,120 @@
++"""
++A denial only EMA shows whose reason names a missing referral or authorization is worked by finding one, never by an EOB.
++
++The judge's reads of 11 Dec 2026: the VA's community care denied both lines of a visit for a missing referral (CO-288),
++EMA posted it on a $0 check and wrote it off, and no remittance of the VA's reaches the practice. Every denial only EMA
++shows took the route 'eob_first' (states.route_of) before its reason was read, so the step said to get the EOB from the
++portal and appeal with the record, and the list called it a decision to check. A missing referral is fixed by the referral:
++find it, or ask for one after the fact, or let it go; an EOB and the record change nothing.
++
++Now such an item takes the authorization's decision (route 'decide', blocked from a bulk appeal), its step says no EOB is
++needed and names the VA's own referral portal, the VA medical center's community care office, every line it denied and
++that the veteran is not billed; its kind of work is getting the authorization (insights.CLAIM_KIND_CARCS, on the server and
++on the page, today.js kindFor). A denial only EMA shows for any other reason still starts with the EOB. Invented payers,
++patients, claims and amounts; the run on the server's store, and the drawer on the server and on the dashboard's copy.
++"""
++from __future__ import annotations
++
++import datetime as dt
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import ema_ledger as el, ema_reports as er, insights, states, story  # noqa: E402
++from tests import ema_fixtures as F  # noqa: E402
++from tests.test_ema_wiring import SALT_HEX, adj, charge, load, one, pay, run  # noqa: E402
++from tests.test_rate_of_a_payer_with_no_remittance import _ema_env, _world  # noqa: E402,F401
++from tests.test_story import dashboard_copy  # noqa: E402
++
++TODAY = "2026-06-01"
++SVC = dt.date(2026, 3, 9)
++
++
++def _item(tmp_path, payer: str, reason: str, codes=(("99212", 140), ("17110", 90))):
++    """The run over Medicare's and a commercial plan's remittances (tests/test_rate_of_a_payer_with_no_remittance.py) and
++    EMA's postings: `payer` answered every line of EMA claim 41 on a $0 check with `reason`, written off at posting; no
++    remittance covers it. Returns (store, ledger, the item)."""
++    w = _world(tmp_path, "file")
++    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
++    er.ensure_schema(w.store.conn)
++    w.store.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", (SALT_HEX,))
++    w.store.conn.commit()
++    kw = dict(patient=1, svc=SVC, payer=payer, primary=payer)
++    posted = dt.date(2026, 4, 20)
++    rows = []
++    for code, billed in codes:
++        rows += [charge(F.link_no(41), cpt=code, amount=billed, **kw), pay(F.link_no(41), F.check_no(41), 0, cpt=code, posted=posted, **kw),
++                 adj(F.link_no(41), reason, billed, cpt=code, posted=posted, **kw)]
++    rows.append(charge(F.link_no(99), cpt="99211", patient=3, svc=dt.date(2026, 3, 20), posted=dt.date(2026, 5, 20),
++                       status="Payment Pending"))
++    load(w.store, lg, tmp_path, rows)
++    run(w.store, today=TODAY)
++    return w.store, lg, one(w.store, "signal='EMA_DENIED' AND COALESCE(stale,0)=0")
++
++
++@pytest.mark.parametrize("host", ["server", "dashboard copy"])
++def test_a_va_referral_denial_only_ema_shows_is_worked_by_finding_the_referral(tmp_path, _ema_env, host):
++    s, lg, f = _item(tmp_path, F.PAYERS["va"], "CO-288")
++    try:
++        assert (f["payer_group"], f["payer_kind"], f["carc"]) == ("VA Community Care", "va", "288"), (f["payer_group"], f["carc"])
++        assert f["work_state"] == "work_now" and f["appeal_block"] == "check_first", (f["work_state"], f["appeal_block"])
++        if host == "server":
++            out = story.explain(s.conn, f["finding_id"], ledger=lg, today=TODAY)
++        else:
++            mem = dashboard_copy(s, tmp_path)
++            try:
++                out = story.explain(mem.conn, f["finding_id"], today=TODAY)
++            finally:
++                mem.close()
++    finally:
++        lg.close()
++        s.close()
++    n = out["next_step"]
++    assert n["route"] == "decide" and not n["appeal_ok"], (n["route"], n["appeal_ok"])
++    assert n["action"].startswith("VA Community Care denied it because a referral was absent"), n["action"]
++    assert "find the veteran's VA referral for Mar 9, 2026" in n["action"] and "EOB" not in n["action"], n["action"]
++    said = " ".join(n["steps"])
++    assert n["steps"][0].startswith("No EOB is needed first"), n["steps"]
++    assert "HealthShare Referral Manager" in said and "community care office" in said, said
++    assert "every line it denied (17110, 99212)" in said and "Do not bill the veteran" in said, said
++    assert "appeal with the record" not in n["action"].lower()
++    # the list's kind of work: getting the authorization, never "check first" or an appeal on the rules
++    assert insights.work_type(f["signal"], f["actionable"], f["carc"], f["state_rule"]) == "auth"
++
++
++def test_another_payers_authorization_denial_only_ema_shows_takes_the_same_decision(tmp_path, _ema_env):
++    """A commercial plan's CO-197 (no authorization) known only from EMA: the authorization's decision, in its own words."""
++    s, lg, f = _item(tmp_path, F.PAYERS["commercial"], "CO-197", codes=(("17110", 90),))
++    try:
++        nx = story.next_step(s.conn, f["finding_id"], ledger=lg, today=TODAY)
++    finally:
++        lg.close()
++        s.close()
++    assert nx["route"] == "decide" and "find the authorization or referral" in nx["action"], nx["action"]
++    assert nx["steps"][0].startswith("No EOB is needed first") and "veteran" not in " ".join(nx["steps"]), nx["steps"]
++
++
++def test_a_denial_only_ema_shows_for_another_reason_still_starts_with_the_eob(tmp_path, _ema_env):
++    """A real one stays: CO-50 (medical necessity) is read on the payer's EOB first."""
++    s, lg, f = _item(tmp_path, F.PAYERS["commercial"], "CO-50", codes=(("17110", 90),))
++    try:
++        nx = story.next_step(s.conn, f["finding_id"], ledger=lg, today=TODAY)
++        fx = states.facts_of(s.conn, [f], today=TODAY)[f["finding_id"]]
++        assert states.route_of(fx, {"work_state": "work_now", "rule": "open"}) == "eob_first"
++    finally:
++        lg.close()
++        s.close()
++    assert nx["route"] == "eob_first" and "Get the EOB" in nx["action"], nx["action"]
++
++
++@pytest.mark.parametrize("signal", ["EMA_DENIED", "CLAIM_DENIED_UNPAID"])
++def test_a_whole_claim_denied_for_a_missing_referral_or_authorization_is_authorization_work(signal):
++    """Every reason the states read as an authorization or referral (states.AUTH_CARCS) is the kind 'auth' on a whole claim
++    denied, as the route says; a correction stays a fix, and another reason keeps its kind."""
++    for carc in sorted(states.AUTH_CARCS):
++        assert insights.work_type(signal, "appeal", carc) == "auth", carc
++    assert insights.work_type(signal, "correct_and_resubmit", "288") == "fix"
++    assert insights.work_type(signal, "appeal", "50") == "note"
+diff --git a/tests/test_work_again.py b/tests/test_work_again.py
+index 5073c8d1928c72ae4758ed45ebab85fe4c215aa2..4c1274591dc1397890e79dc78f6f6a576f14f906 100644
+--- a/tests/test_work_again.py
++++ b/tests/test_work_again.py
+@@ -173,11 +173,13 @@ def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_no
+ def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
+     """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
+     tables: a second payer billed since says Follow up on work done and Follow up now, the state's words on hover; a note EMA
+-    holds says Check first; the same kinds with nothing done keep their first problem's kind and date."""
++    holds says Check first; the same kinds with nothing done keep their first problem's kind and date; a denial only EMA
++    shows goes by its reason, as on the server (a missing referral: Get the authorization)."""
+     node = shutil.which("node")
+     if not node:
+         pytest.skip("node is not installed")
+-    brief = {"today": TODAY, "work_types": insights.WORK_TYPES, "claim_kinds": {}, "work_again": states.WORK_AGAIN,
++    brief = {"today": TODAY, "work_types": insights.WORK_TYPES, "work_again": states.WORK_AGAIN,
++             "claim_kinds": {k: sorted(v) for k, v in insights.CLAIM_KIND_CARCS.items()},
+              "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
+                         for k, v in insights.SIGNAL_LABELS.items()}}
+     path = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"worked_row_brief_{os.getpid()}.json")
+diff --git a/tests/worked_row_check.js b/tests/worked_row_check.js
+index 2cab09995ebf9685afc81c6322f708069c196b6d..5a2124e824b4717ac1380b5a43dc3f7fc0e276de 100644
+--- a/tests/worked_row_check.js
++++ b/tests/worked_row_check.js
+@@ -29,6 +29,9 @@ const cases = {
+   sent: row({ finding_id: 'w5', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, status: 'appealed',
+               appealed_at: '2026-11-02T15:00:00+00:00' }),
+   closed_window: row({ finding_id: 'w6', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, appeal_deadline: '2026-10-01' }),
++  // a denial only EMA shows is a whole claim denied: its kind goes by its reason (the brief's claim_kinds), as on the server
++  ema_referral: row({ finding_id: 'w7', signal: 'EMA_DENIED', actionable: 'appeal', carc: '288', state_rule: 'open' }),
++  ema_note: row({ finding_id: 'w8', signal: 'EMA_DENIED', actionable: 'appeal', carc: '50', state_rule: 'open' }),
+ };
+ const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
+   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
+@@ -48,6 +51,9 @@ const checks = {
+   // today.js's kindFor reads the same table
+   kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'follow' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
+     && ctx.kindFor(BRIEF, cases.bill_open) === 'bill',
++  // a missing referral only EMA shows is getting the authorization; a medical-necessity one is an appeal with the note
++  ema_referral: out.ema_referral.kind === label('auth') && ctx.kindFor(BRIEF, cases.ema_referral) === 'auth',
++  ema_note: out.ema_note.kind === label('note') && ctx.kindFor(BRIEF, cases.ema_note) === 'note',
+ };
+ console.log(JSON.stringify({ out, checks }));
+ process.exit(Object.values(checks).every(Boolean) ? 0 : 1);
+-- 
+2.43.0
+

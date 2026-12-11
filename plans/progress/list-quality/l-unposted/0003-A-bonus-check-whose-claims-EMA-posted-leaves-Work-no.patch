@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:10:18 +0000
+Subject: [PATCH 3/7] A bonus check whose claims EMA posted leaves Work now on
+ purpose
+
+The biller could keep seeing a fund's check on Work now as "posted short"
+by the fund's bonus, with the hint that RemitWatch's self-check kept it
+until a person checked it. EMA had posted the check's claims in full
+(or split wrong between them); only the bonus beside them, which EMA
+does not post to a claim, was missing. The bonus rule now leaves the
+bonus out of what EMA must hold, which brings such a check within C4's
+rounding, so it left the run before the claim-by-claim reading and no
+reason reached the detector: the item an earlier release listed had no
+route out, and the self-check kept it as vanished.
+
+Such a check now leaves on purpose, with the bonus rule's counter
+(unposted_bonus), as a check of bonus claims alone does. The decision
+log's "Why did this change?" names it. TROUBLESHOOTING.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/TROUBLESHOOTING.md           |  3 ++-
+ remitwatch/ema_checks.py          |  5 +++++
+ tests/test_unposted_list_fixes.py | 27 +++++++++++++++++++++++++++
+ 3 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 9fe2af60b158b664a77ca6d0c3718204e67d685d..8e5cd728ae4a2120b74fe8382a827946efc337af 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -148,7 +148,8 @@ another bill (a bill made again); `g2211_not_denials`, `g2211_payer_policy`, `g2
+ `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
+ paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
+ `unposted_explained`, a payment to post whose own claims now explain what EMA lacks, and `unposted_bonus`, a payer's bonus
+-check (every line procedure code BONUS), never money to post, both counted in meta ema:unposted; the unseen claims are
++check (every line procedure code BONUS), or a check whose claims EMA holds once the payer's bonus beside them is left
++out, never money to post, both counted in meta ema:unposted; the unseen claims are
+ counted in meta ema:unanswered_unseen and on the Data tab, the others in meta ema:wiring). A claim whose payer's
+ remittances stop before its due day is counted unseen too,
+ but it is not retired: a listed one stays on Work now and an expired one is counted by `left_record`, so an outage of a
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index b34896faa93e80a97bd79dc8e3af35e56e7b0369..8ccabfcf779fb7b954409ec6f6af0114d39173b4 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1077,6 +1077,11 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             continue                    # EMA may have posted it under a number a spreadsheet changed: never itemized
+         diff = paid - posted
+         if abs(diff) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)):
++            if beside:
++                # the bonus left out was all the difference: EMA holds the claims' money under the check. An item an earlier
++                # release listed for it leaves on purpose (the review of 11 Dec 2026: with no route, the self-check kept it
++                # on Work now as vanished)
++                bonus_tks.append(tk)
+             continue
+         if (bonus.get(tk) or {}).get("all"):
+             # a bonus check: every claim it pays is the payer's bonus paid as a claim of its own (bonus_claim_sql), money
+diff --git a/tests/test_unposted_list_fixes.py b/tests/test_unposted_list_fixes.py
+index cf515a09ded6a161d3502e34e37f3fc3e9a5bd9f..339f5e4f9ae5a0bcbe5b98ef6e27fcd56f0644c2 100644
+--- a/tests/test_unposted_list_fixes.py
++++ b/tests/test_unposted_list_fixes.py
+@@ -56,6 +56,8 @@ from __future__ import annotations
+ import datetime as dt
+ import json
+ 
++import pytest
++
+ from remitwatch import ema_checks as ec
+ from remitwatch.detect import _fid
+ from tests import ema_fixtures as F
+@@ -207,6 +209,31 @@ def test_a_bonus_ema_posted_beside_the_claims_is_no_over_posting(world, tmp_path
+     assert (s["short_n"], s["over_n"], s["bonus_n"]) == (0, 0, 0), s
+ 
+ 
++@pytest.mark.parametrize("posted", [(132, 58), (119, 71)], ids=["in_full", "split_wrong"])
++def test_a_bonus_check_whose_claims_ema_posted_leaves_work_now_on_purpose(world, tmp_path, monkeypatch, posted):
++    """The review of 11 Dec 2026: the fund's check pays claim 1 $132, claim 2 $58 and its $27 bonus, and EMA posted the
++    claims' $190 under it (exactly, or split wrong between the two). The rules before the bonus rule listed it '$27.00
++    short'. The bonus rule brings the check within C4's rounding once the bonus is left out, so the check left the run
++    before K8 with no route: the self-check kept the old item on Work now as vanished, 'until a person checks it'. It now
++    leaves on purpose, with the rule that took it off (the decision log's 'Why did this change?')."""
++    store, lg = world
++    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer=FUND,
++               claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 220, 132, [("CO", "45", 88)])]},
++                       {"pcn": F.claim_id(2), "lines": [ln("99213", 150, 58, [("CO", "45", 92)])]}, bonus("QUALITYBONUS", 27)])
++    rows = [charge(F.link_no(1), cpt="99214", amount=220), charge(F.link_no(2)),
++            pay(F.link_no(1), F.check_no(1), posted[0], cpt="99214"), pay(F.link_no(2), F.check_no(1), posted[1]), later()]
++    load(store, lg, tmp_path, rows, pairs(1, 2))
++    with monkeypatch.context() as m:
++        m.setattr(ec, "bonus_claim_sql", lambda c="c": "0")       # the rules before: no claim is a payer's bonus
++        run(store)
++    assert [(f["work_state"], f["shortfall_cents"]) for f in listed(store, tk)] == [("work_now", 2700)], said(store, tk)
++    det = run(store, today="2026-05-04")
++    assert listed(store, tk) == [], said(store, tk)
++    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_bonus", det.retired
++    s = summary(store)
++    assert (s["short_n"], s["bonus_n"], s["bonus_cents"]) == (0, 1, 2700), s
++
++
+ def test_a_bonus_taken_back_beside_a_claim_ema_never_posted_never_hides_the_claims_money(world, tmp_path):
+     """The fund's remittance pays a claim $82 that EMA never posted and takes $24 of an earlier bonus back (a bonus
+     'claim' paid -$24): it was listed at the net $58, hiding $24 of the claim's money. The claim's $82 is to post; the
+-- 
+2.43.0
+

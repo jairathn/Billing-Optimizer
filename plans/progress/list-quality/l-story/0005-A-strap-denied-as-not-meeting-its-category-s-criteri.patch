@@ -1,0 +1,315 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:45:27 +0000
+Subject: [PATCH 05/20] A strap denied as not meeting its category's criteria
+ beside a paid surgery is a coding dispute, not a benefits check
+
+What the biller saw: a compression wrap applied after a repair on the same claim
+and day, the repair paid and the wrap denied CO-96 with N180 (not the criteria of
+the category billed), read "Check benefits: send it to the right payer, bill the
+patient only where allowed, or let it go". It is no benefit question: the payer
+applied its coding rule for a strap applied with a surgery, the denial is the
+practice's (group CO), and the work is the one a procedure bundled into a
+same-day surgery takes.
+
+What the rule does now: detection reads a cast or strapping code (CPT 29000 to
+29799) denied CO-96 with N180, on a claim whose same-day surgery (a procedure
+with a global period) the payer paid and has not taken back
+(Detector.strap_with), as a bundled procedure (PROCEDURE_BUNDLED, the id the line
+had kept, evidence strap_with). Its kind is "Appeal on the coding rules"; its
+step disputes it with the operative note as a service separate from that
+surgery, names a corrected claim with XS (or 59) only where the note shows a
+distinct site, lets it go if the strap was part of the surgery's own care, says
+not to bill the patient, and names the visit's other open items to work with
+it; its packet names the plan's coding rule, never a benefit. The amount is
+unchanged. A strap with no paid surgery that day, a CO-96 with another remark or
+none, and any other code keep the benefits check. Tested on the file store, the
+compact store and the dashboard's copy; docs/OPERATIONS.md says the rule.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                 |   1 +
+ remitwatch/appeals.py              |  17 ++++
+ remitwatch/detect.py               |  39 +++++++-
+ remitwatch/story.py                |  11 +++
+ tests/test_strap_beside_surgery.py | 141 +++++++++++++++++++++++++++++
+ 5 files changed, 208 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test_strap_beside_surgery.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index e088a3c661199650a36cfe4fe2db8c9766a45d9b..1c50445ae2bbad6203e1e5eed3c57619786482d8 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1193,6 +1193,7 @@ Every day (whoever works the claims):
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+    An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first.
+    A procedure denied as inside another surgery's global period (CO-97 with M144, pre- and post-operative care in the surgery's payment, or N525), billed without modifier 79 while another line of the same claim and day was billed with 79 and paid, lacks only the 79: the paid line shows the visit's procedures were unrelated to the earlier surgery. It is listed as a modifier to fix ("Fix and resubmit"), never as a bundled procedure to appeal. For Medicare Part B the step asks for a reopening (a clerical error, within a year of the remittance) to add 79, naming the paid line, and if the reopening is refused, a redetermination with the operative note by its own date. For other payers it is a corrected claim adding 79, let go if the note shows the line was part of the earlier surgery's own care. No bulk appeal takes it. A global-period denial with no such paid line stays an appeal: its argument is modifier 79 (M144 as N525), never that the codes are separately reportable, and the payer's earlier payment of the same code on a day whose surgery's global period covers this date (that surgery's own payment) is never cited as the payer paying the code.
++   A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+ 4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+ 5. Follow-ups appear on Today as their own step once something sent more than 30 days ago is still unpaid, counted from the day it was sent to today. While the remittances are behind they still appear, with a line saying so: check EMA or the payer's portal before asking the payer again.
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index c4e5f18ce102656c103bcb72ff58411347eec8a1..8611522fe8ac94f3fadc141e3ef21a6f205c5b3b 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -495,6 +495,23 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
+         ])
+         ask = f"Requested action: reprocess line {code}-{mod} and pay the allowed amount of {money(f.get('expected_cents'))}."
+         attachments += ["Complete progress note for the date of service showing the separate E/M work", "Procedure note for the same-day procedure"]
++    elif sig == "PROCEDURE_BUNDLED" and (f.get("evidence") or {}).get("strap_with"):
++        # a strap denied CO-96 with N180 beside a surgery the plan paid that day (detect.strap_with): the plan's coding rule
++        surgery = f["evidence"]["strap_with"]
++        subject = f"Request for reconsideration: {code} denied beside {surgery} ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})"
++        body = "\n".join([
++            f"CPT {code} on the date of service above was denied with reason code {f.get('carc')}: {CARC.get(f.get('carc') or '', '')}"
++            + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}" if f.get("rarc") else "")
++            + f", beside CPT {surgery} on the same claim, which the plan paid.",
++            "",
++            "The denial applies the plan's coding rule for a strap applied with a surgery, not a benefit the plan excludes. The strapping "
++            f"was a service separate from {surgery}, as the attached operative note documents: "
++            + ("\n\n" + "\n".join("  " + p for p in clinical) if clinical else "[describe the site and the problem it treated]."),
++            "",
++            "We ask that the line be reprocessed and paid.",
++        ])
++        ask = f"Requested action: reprocess CPT {code} and pay the allowed amount of {money(f.get('expected_cents'))}."
++        attachments += ["Operative note for the date of service"]
+     elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
+         same_day = ", ".join((f.get("evidence") or {}).get("same_day_codes") or [])
+         subject = f"Request for reconsideration: {code} denied as included in another service ({f.get('carc')})"
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index dbf649405c3dcde56440d08a4eaa8bba093441e3..8b4dcaf5e81daba904983910f6a195aa6ce2f708 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -191,6 +191,11 @@ CONTRACT_REMARKS = {"N381"}         # "consult our contractual agreement": a CO-
+ PAIR_ORDER_MIN, PAIR_ORDER_SHARE = 5, 0.8   # a payer's own ranking of two procedures: claims needed, share ranked first
+ IGNORE_CARCS = {"45", "253", "144", "23", "94", "187", "59", "131", "237", "A2", "P1", "W1", "3", "2", "1"}
+ MODIFIER_RARCS = {"N822", "N823", "N519", "M78", "N793"}
++# CPT's application of casts and strapping (29000 to 29799), and the remark that a service does not meet the criteria of the
++# category it was billed under: together, beside a surgery the payer paid that day, the payer's coding rule for a strap
++# applied with a surgery, never a benefit the plan excludes (Detector.strap_with)
++STRAP_RE = re.compile(r"^29[0-7]\d\d$")
++CRITERIA_RARCS = frozenset({"N180"})
+ # the payer's words for a line it denied as inside another surgery's global period: M144 (pre- and post-operative care is
+ # in the surgery's payment) and N525 (not covered within the global period of another service)
+ GLOBAL_RARCS = frozenset({"M144", "N525"})
+@@ -4647,6 +4652,26 @@ class Detector:
+         them, else 1."""
+         return abs(l.get("original_units") or 0) or abs(l.get("paid_units") or 0) or self._units_from_bill(l) or 1
+ 
++    def strap_with(self, l: dict, top: str | None, rarcs) -> str | None:
++        """A cast or strapping code (STRAP_RE) denied CO-96 with N180 (CRITERIA_RARCS: not the criteria of the category it was
++        billed under), on a claim whose same-day surgery (a procedure with a global period, not a strap or a visit) the payer
++        paid and has not taken back: that surgery's code, the one with the longest global period first; else None. The payer
++        applied its coding rule for a strap applied with a surgery: a dispute with the operative note showing a separate
++        service, or a corrected claim with XS (or 59) where the note shows a distinct site (the judge read of 11 Dec 2026)."""
++        code = str(l.get("procedure_code") or "")
++        if top != "96" or not STRAP_RE.match(code) or not (set(rarcs or ()) & CRITERIA_RARCS):
++            return None
++        dos, best = l.get("service_date"), None
++        for o in self.lines_by_claim.get(l["claim_key"], ()):
++            oc = str(o.get("procedure_code") or "")
++            if o["line_key"] == l["line_key"] or o.get("service_date") != dos or not oc or STRAP_RE.match(oc) or oc in EM_CODES:
++                continue
++            if GLOBAL_DAYS.get(oc) not in (0, 10, 90) or not ((o.get("paid_cents") or 0) > 0 and self.standing.get(o["line_key"])):
++                continue
++            if best is None or GLOBAL_DAYS[oc] > GLOBAL_DAYS[best]:
++                best = oc
++        return best
++
+     def global_79_twin(self, l: dict, top: str | None, rarcs, mods) -> dict | None:
+         """A procedure denied CO-97 with the payer's words for another surgery's global period (GLOBAL_RARCS, on the line or
+         its claim), billed without modifier 79, beside a line of the same claim and day billed with 79 that the payer paid
+@@ -7296,7 +7321,19 @@ class Detector:
+                     self._emit = emit
+                     continue
+                 if top in NONCOV_CARCS:
+-                    self._emit("DENIED_NONCOVERED", "denial", "low", "review", f"{code} not covered ({top})", l, exp, exp, top, rarc, {"basis": basis})
++                    surgery = self.strap_with(l, top, rarcs)
++                    if surgery:
++                        # a strap denied CO-96 with N180 beside a surgery the payer paid that day (strap_with): the payer's coding
++                        # rule, worked as a procedure bundled into that surgery, never a benefits check or a bill to the patient
++                        # (the judge read of 11 Dec 2026). The id the line had stays
++                        comp = sorted({o["procedure_code"] for o in self.lines_by_claim[l["claim_key"]]
++                                       if o["line_key"] != l["line_key"] and o.get("procedure_code")})
++                        self._emit("PROCEDURE_BUNDLED", "bundling", "medium", "appeal",
++                                   f"{code} denied beside the same-day {surgery} ({top} {rarc}): the payer's coding rule for a strap, not a "
++                                   "benefit exclusion", l, exp, exp, top, rarc, {"basis": basis, "same_day_codes": comp, "strap_with": surgery},
++                                   id_signal="DENIED_NONCOVERED")
++                    else:
++                        self._emit("DENIED_NONCOVERED", "denial", "low", "review", f"{code} not covered ({top})", l, exp, exp, top, rarc, {"basis": basis})
+                     self._emit = emit
+                     continue
+                 if cat not in ("postop",):
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 69cd054dc12dc36fdf0055555fefa15a66862ed9..ba3036c7bca07b64e83fcca343d42a04693b1a0e 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2395,6 +2395,17 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
+         return ([note + " showing a problem unrelated to the earlier surgery"],
+                 "Modifier 24: the visit treated a problem unrelated to the surgery whose post-op period it falls in; a wound check or suture "
+                 "removal of that surgery is in its global package (billed as 99024).")
++    strap = S._ev(f).get("strap_with") if sig == "PROCEDURE_BUNDLED" else None
++    if strap:
++        # a strap denied CO-96 with N180 beside a surgery the payer paid that day (detect.strap_with): the payer's coding rule,
++        # disputed with the note; never a benefits check, never the patient's (the judge read of 11 Dec 2026)
++        return ([f"the operative note showing {code} as a service separate from {strap} (its own site or problem)"],
++                f"{code} was a service separate from the same-day {strap}, as the operative note documents. {f.get('payer_group') or 'The payer'} "
++                f"denied it as not meeting the criteria of the category billed ({_carcs(fx)}{' with ' + str(f.get('rarc')) if f.get('rarc') else ''}): "
++                f"its coding rule for a strap applied "
++                f"with a surgery, not a benefit the plan excludes. Send a corrected claim with XS (or 59) on {code} only where the note "
++                f"shows a distinct site, if the payer takes one instead; if the strap was part of the surgery's own care, let it go. Do "
++                "not bill the patient: the denial is the practice's (group CO).")
+     if sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
+         said = sorted(rarcs & {"N525", "M144"})
+         if carc == "97" and said:
+diff --git a/tests/test_strap_beside_surgery.py b/tests/test_strap_beside_surgery.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..29c902cdafcd0d6337857bb1970846378f14a0d8
+--- /dev/null
++++ b/tests/test_strap_beside_surgery.py
+@@ -0,0 +1,141 @@
++"""
++A strapping code denied as not meeting the criteria of the category billed, beside a surgery the payer paid the same day
++(the judge read of 11 Dec 2026). A compression wrap applied after a repair, on the same claim and day: the payer paid the
++repair and denied the wrap CO-96 with N180. RemitWatch read CO-96 as a benefit the plan excludes and told the biller to
++check benefits, send it to the right payer, bill the patient where allowed or let it go. It is the payer's coding rule for a
++strap applied with a surgery, not a benefit question, and the practice's own liability (group CO): the work is the one a
++procedure bundled into a same-day surgery takes, a dispute with the operative note showing a separate service, or a
++corrected claim with XS (or 59) where the note shows a distinct site, and never a bill to the patient.
++
++Now detection reads it so: a cast or strapping code (CPT 29000 to 29799) denied CO-96 with N180, on a claim whose same-day
++surgery (a procedure with a global period) the payer paid, is a bundled procedure (PROCEDURE_BUNDLED, the id the line had
++kept, evidence 'strap_with'): its kind is "Appeal on the coding rules", its step disputes it with the operative note, names
++the corrected claim with XS (or 59) only where the note shows a distinct site, says not to bill the patient, and the
++visit's other open items are worked with it. A wrap with no paid surgery that day, a CO-96 with another remark, and a code
++that is no strap keep the benefits check, as before.
++
++Every claim, patient, payer and amount here is invented (tests/review3/r3helpers, tests/test_expected_amounts). Each test
++runs detection on the server's store file and on the compact in-memory store the serverless cycle builds.
++"""
++from __future__ import annotations
++
++import json
++
++import pytest
++
++from remitwatch import insights, story
++from remitwatch.detect import _fid
++from tests.review3.r3helpers import clm, sv
++from tests.test_expected_amounts import World, usual, who
++
++KINDS = ["file", "compact"]
++PLAN = {"payer": "UHC MEDICARE SOLUTIONS TEST", "payer_id": "UHCMS"}
++DAY, DOS = "CB0000970C017", "20260302"
++TODAY = "2026-05-01"
++
++
++def _repair_day(w: World, *, code: str = "29581", remark: str = "N180", surgery: bool = True, surgery_paid: bool = True,
++                visit: bool = True) -> None:
++    """The plan's usual rates; one claim: an intermediate repair (10-day global) paid unless `surgery_paid` is False (left
++    off with `surgery` False), `code` denied CO-96 with `remark`, and a visit billed with modifier 25 denied CO-16 with N823
++    (a modifier to correct: another open item of the same visit), answered Apr 6."""
++    w.remit(usual("12034", "500.00", "350.00", 100, dos="20260202") + usual(code, "120.00", "60.00", 200, dos="20260202")
++            + usual("99213", "150.00", "95.00", 300, dos="20260202"), "20260216", **PLAN)
++    lines = ""
++    if surgery:
++        lines += (sv("12034", "500.00", "350.00", 1, "CAS*CO*45*150.00~", DOS, allowed="350.00", mods="RT") if surgery_paid else
++                  sv("12034", "500.00", "0.00", 1, "CAS*CO*197*500.00~", DOS, mods="RT"))
++    lines += sv(code, "120.00", "0.00", 1, f"CAS*CO*96*120.00~{f'LQ*HE*{remark}~' if remark else ''}", DOS, mods="RT")
++    if visit:
++        lines += sv("99213", "150.00", "0.00", 1, "CAS*CO*16*150.00~LQ*HE*N823~", DOS, mods="25")
++    w.remit([clm(DAY, "1", "770.00", "350.00" if surgery and surgery_paid else "0.00", lines, who=who(970), payer_ctl="UH970A",
++                 dos=DOS)], "20260406", **PLAN)
++
++
++def _item(w: World, code: str = "29581") -> dict:
++    got = [r for r in w.rows("patient_control_number=? AND procedure_code=?", DAY, code) if r["category"] in ("denial", "bundling")]
++    assert len(got) == 1, [(r["signal"], r["procedure_code"]) for r in w.rows("patient_control_number=?", DAY)]
++    return got[0]
++
++
++def _kind(f: dict) -> str:
++    return insights.work_type(f["signal"], f["actionable"], f["carc"], f["state_rule"], f["late_kind"])
++
++
++def _words(nxt: dict) -> str:
++    return " ".join([nxt["action"]] + list(nxt["steps"]) + list(nxt["needs"]))
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_strap_denied_beside_a_paid_surgery_is_a_coding_question_never_a_benefits_check(tmp_path, kind):
++    """The judge's shape: the wrap is disputed with the operative note as a service separate from the repair, a corrected
++    claim with XS (or 59) only where the note shows a distinct site, never billed to the patient, and worked together with
++    the visit's other open item. The item keeps the id it had and its amount."""
++    w = World(tmp_path, kind)
++    _repair_day(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    ev = json.loads(f["evidence"])
++    assert f["signal"] == "PROCEDURE_BUNDLED" and f["finding_id"] == _fid("DENIED_NONCOVERED", f["line_key"]), f["signal"]
++    assert (f["category"], f["actionable"], f["carc"], ev["strap_with"]) == ("bundling", "appeal", "96", "12034"), ev
++    assert _kind(f) == "rule"
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    words = _words(nxt)
++    assert nxt["route"] == "appeal", nxt["route"]
++    assert nxt["action"].startswith("Appeal to UHC Medicare Advantage: 29581 was a service separate from the same-day 12034"), nxt["action"]
++    assert "not a benefit the plan excludes" in words and "Do not bill the patient" in words, words
++    assert "XS (or 59) on 29581 only where the note shows a distinct site" in words, words
++    assert "Also open on this visit: 99213" in words and "Work them together" in words, words
++    assert "Check benefits" not in words and "bill the patient only where allowed" not in words, words
++    assert any("the operative note" in n for n in nxt["needs"]), nxt["needs"]
++    assert nxt["expected_cents"] == f["shortfall_cents"]
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", ["no_surgery", "surgery_denied", "benefit_remark", "no_remark", "not_a_strap"])
++def test_without_a_paid_surgery_and_the_criteria_remark_it_stays_a_benefits_check(tmp_path, kind, case):
++    """The real cases the rule leaves alone: a wrap with no surgery that day, or with the surgery denied too; a CO-96 with
++    a benefits remark (N130) or none; and a code that is no strap (a skin tag removal): not covered, check benefits, as
++    before."""
++    w = World(tmp_path, kind)
++    args = {"no_surgery": {"surgery": False}, "surgery_denied": {"surgery_paid": False}, "benefit_remark": {"remark": "N130"},
++            "no_remark": {"remark": ""}, "not_a_strap": {"code": "11200"}}[case]
++    _repair_day(w, **args)
++    w.run(today=TODAY)
++    f = _item(w, args.get("code", "29581"))
++    assert f["signal"] == "DENIED_NONCOVERED" and "strap_with" not in json.loads(f["evidence"]), (case, f["signal"])
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    assert nxt["action"].startswith("Check benefits"), nxt["action"]
++    w.store.close()
++
++
++def test_the_dashboards_copy_gives_the_same_dispute(tmp_path):
++    """The serverless dashboard's copy keeps the item's evidence and its stored state: the same dispute."""
++    from tests.test_story import dashboard_copy
++    w = World(tmp_path, "file")
++    _repair_day(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    server = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
++    copy = dashboard_copy(w.store, tmp_path)
++    there = story.next_step(copy.conn, f["finding_id"], today=TODAY)
++    assert (there["route"], there["action"]) == (server["route"], server["action"]), there["action"]
++    copy.close()
++    w.store.close()
++
++
++def test_the_packet_disputes_the_coding_rule_never_a_benefit(tmp_path):
++    """The appeal packet names the denial as the plan's coding rule for a strap applied with a surgery it paid, not a
++    benefit exclusion, and asks for the strap as a separate service, with the operative note."""
++    from remitwatch import appeals
++    w = World(tmp_path, "file")
++    _repair_day(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    p = appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})
++    assert p["subject"].startswith("Request for reconsideration: 29581 denied beside 12034"), p["subject"]
++    assert "beside CPT 12034 on the same claim, which the plan paid" in p["letter"], p["letter"]
++    assert "not a benefit the plan excludes" in p["letter"] and "Mohs" not in p["letter"], p["letter"]
++    assert "Operative note for the date of service" in p["attachments"] and p["corrected_claim_instructions"] is None
++    w.store.close()
+-- 
+2.43.0
+
