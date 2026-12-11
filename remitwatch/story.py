@@ -2229,6 +2229,18 @@ def _corrected_change(f: dict, fx: dict) -> str:
                 "nothing: let it go")
     if sig == "PROCEDURE_BUNDLED":
         marks = {m.strip().upper() for m in mods.split(",") if m.strip()}
+        said = _global_period_remarks(f)
+        if said:
+            # inside another surgery's global period (N525, or M144 after an earlier surgery on file): the modifier 79 question,
+            # as the appeal argues it (_appeal_needs), never XS or 59, which the payer denies again (review of 11 Dec 2026)
+            if "79" in marks:
+                return (f"{code} already carries modifier 79: a corrected claim can change only the diagnosis pointed to it. If the note "
+                        f"shows a problem unrelated to the earlier surgery whose own diagnosis the claim did not point to {code}, point it "
+                        f"there{tail_}; if not, let it go")
+            swap = sorted(marks & {"59", "XE", "XP", "XS", "XU"})
+            mod = f"replace {' and '.join(swap)} on it with 79" if swap else "add modifier 79 to it (not 59 or XS)"
+            return (f"CO-97 with {' and '.join(said)} puts {code} inside another surgery's global period. If the note shows {code} was "
+                    f"unrelated to that surgery, {mod}{tail_}; if it was part of that surgery's own care, let it go")
         have = sorted(marks & {"XE", "XP", "XS", "XU"})
         if have:
             return (f"{code} already carries modifier {have[0]}: a corrected claim can change only the diagnosis pointed to it. If the note "
@@ -2241,8 +2253,11 @@ def _corrected_change(f: dict, fx: dict) -> str:
         from .codes import ADD_ON_PRIMARIES
         mains = ADD_ON_PRIMARIES.get(code)
         main = f"its main procedure ({_codes_words(mains)})" if mains else "the main procedure it goes with"
+        how = ("modifier 79 on both, where the note shows they were unrelated to the earlier surgery whose global period this date "
+               "falls in; not 59 or XS" if sig == "ADDON_BUNDLED" and _global_period_remarks(f) else
+               "a modifier such as XS for a separate lesion")
         return (f"Send {code} again with {main} on the same claim, the main procedure listed first and corrected as its own denial "
-                f"needs (a modifier such as XS for a separate lesion){tail_}; if the main procedure was not done, let it go")
+                f"needs ({how}){tail_}; if the main procedure was not done, let it go")
     if sig == "DENIED_PROVIDER":
         return (f"Once the clinician's enrollment with {f.get('payer_group') or 'the payer'} covers the date of service, send the claim again "
                 f"with the rendering clinician as enrolled{tail_}")

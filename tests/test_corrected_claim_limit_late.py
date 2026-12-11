@@ -217,3 +217,55 @@ def test_the_worklist_export_dates_a_late_dispute_by_its_dispute_window(host, tm
     c = _send_site(w, host, tmp_path, monkeypatch, LATE_DISPUTE)
     table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if r["Claim ID"] == DISPUTED]
     assert [(r["File by"], r["What to do"]) for r in table] == [("2027-04-06", appeals.LATE_DISPUTE_NEXT)], table
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_procedure_inside_an_earlier_surgerys_global_period_past_the_appeal_window_is_corrected_with_79(tmp_path, kind):
+    """A shave removal billed with no modifier a week after an excision with a layered repair (10-day global periods), denied
+    CO-97 with N525 (not covered within the global period of another service). Inside the window to appeal the step argues
+    modifier 79; past it, the corrected claim adds 79, never XS or 59, which would be denied again."""
+    w = World(tmp_path, kind)
+    line = (sv("11644", "520.00", "260.00", 1, "CAS*CO*45*260.00~", "20260401", allowed="260.00")
+            + sv("11305", "160.00", "0.00", 1, "CAS*CO*97*160.00~LQ*HE*N525~", "20260401"))
+    _postop_visit(w, code_line=line)
+    w.run(today="2026-07-01")
+    f = _item(w, "PROCEDURE_BUNDLED")
+    inside = story.next_step(w.store.conn, f["finding_id"], today="2026-07-01")
+    assert inside["route"] == "appeal" and "the right modifier is 79 (not 59 or XS)" in inside["action"], inside["action"]
+    w.run(run_id="r2", today=LATE)
+    f = _item(w, "PROCEDURE_BUNDLED")
+    assert (f["state_rule"], f["late_kind"]) == ("open_late", "corrected"), f["state_basis"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+    assert nxt["route"] == "corrected" and nxt["action"].startswith("Do not appeal:"), nxt["action"]
+    assert ("CO-97 with N525 puts 11305 inside another surgery's global period. If the note shows 11305 was unrelated to that "
+            "surgery, add modifier 79 to it (not 59 or XS)") in nxt["action"], nxt["action"]
+    assert "XS (or 59)" not in nxt["action"] and "part of that surgery's own care, let it go" in nxt["action"], nxt["action"]
+    if kind == "file":
+        from tests.test_story import dashboard_copy
+        copy = dashboard_copy(w.store, tmp_path)
+        there = story.next_step(copy.conn, f["finding_id"], today=LATE)
+        assert there["action"] == nxt["action"], there["action"]
+        copy.close()
+    w.store.close()
+
+
+@pytest.mark.parametrize("sig, rarc, mods, ev, want", [
+    ("PROCEDURE_BUNDLED", "M144", "", {"global_of": {"code": "11644", "date": "2026-03-25", "global_days": 10}},
+     "CO-97 with M144 puts 11305 inside another surgery's global period. If the note shows 11305 was unrelated to that surgery, add "
+     "modifier 79 to it (not 59 or XS)"),
+    ("PROCEDURE_BUNDLED", "M144", "", {}, "If the note shows 11305 was done on a separate lesion or site, add modifier XS (or 59) to it"),
+    ("PROCEDURE_BUNDLED", "N525", "59", {}, "If the note shows 11305 was unrelated to that surgery, replace 59 on it with 79"),
+    ("PROCEDURE_BUNDLED", "N525", "79", {}, "11305 already carries modifier 79: a corrected claim can change only the diagnosis pointed to it"),
+    ("PROCEDURE_BUNDLED", "", "59", {}, "change modifier 59 on it to XS (a separate structure)"),
+    ("ADDON_BUNDLED", "N525", "", {}, "(modifier 79 on both, where the note shows they were unrelated to the earlier surgery whose "
+                                      "global period this date falls in; not 59 or XS)"),
+    ("ADDON_BUNDLED", "", "", {}, "(a modifier such as XS for a separate lesion)"),
+])
+def test_the_corrected_claim_names_79_only_inside_another_surgerys_global_period(sig, rarc, mods, ev, want):
+    """What a corrected claim of a bundled procedure changes: 79 where the payer's words put it inside another surgery's
+    global period (N525; M144 only with an earlier surgery on file), else the separate lesion's XS, as before."""
+    code = "17003" if sig == "ADDON_BUNDLED" else "11305"
+    f = {"signal": sig, "procedure_code": code, "carc": "97", "rarc": rarc, "modifiers": mods, "service_date": "2026-04-01",
+         "payer_group": "Testcare Health", "evidence": ev}
+    words = story._corrected_change(f, {"item": f, "r835": {"rows": [], "day_rows": []}})
+    assert want.replace("11305", code) in words, words
