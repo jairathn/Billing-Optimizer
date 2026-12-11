@@ -1,10 +1,11 @@
 """A takeback EMA posts late, after the payer's repayment (the review's takebacks-4). The TAKEBACK item's state closes a
 takeback as paid again on what came back after it (tests/test_taken_back_states.py): the payments posted after the takeback
-on checks no 835 carries, less what was taken from the line after the first of them. A biller often posts the 835's
-recoupment days or weeks late, after the paper repayment. That negative posting is the takeback the item already measures,
-not money taken from the repayment: it must not cancel the repayment. A recoupment on a later 835, dated after the
-takeback, still does, even when it is dated before EMA posted the repayment. Every row is invented; each test runs on the server's file store, the serverless compact store and
-that store's image."""
+on checks no 835 carries, less what was taken from the line since. A biller often posts the 835's recoupment days or weeks
+late, after the paper repayment. That negative posting is the takeback the item already measures, not money taken from the
+repayment: it must not cancel the repayment. A recoupment on a later 835, dated after the takeback, still does, whatever
+day EMA posted it. So does a negative off the 835s posted after the takeback once the takeback's own 835 posting is on
+file, or posted after the repayment. Every row is invented; each test runs on the server's file store, the serverless
+compact store and that store's image."""
 from __future__ import annotations
 
 import datetime as dt
@@ -115,5 +116,64 @@ def test_recoupment_dated_between_takeback_and_repayment_posting(kind, kstore, l
                                     pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
                                     pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)),
                                     pay(F.link_no(1), F.check_no(3), -34.00, posted=D(2026, 5, 16)), later(posted=D(2026, 5, 17))])
+    st = _state(kind, kstore, "2026-05-18")
+    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
+
+
+def test_a_later_recoupment_posted_before_the_repayment_still_counts(kind, kstore, ledger, tmp_path):
+    """Blue Cross pays $34.00 (check 1), recoups it on its 835 of April 20 (check 2, the item), and recoups $34.00 again on
+    its 835 of May 5 (check 3), which the biller posts on time, May 6. A $34.00 paper repayment is posted May 10, and the
+    item's own recoupment late, May 15. On the money (+34 -34 -34 +34) nothing came back to stay: $34.00 is still owed. The
+    May 5 recoupment is dated after the takeback, so it counts whatever day EMA posted it. Still work now."""
+    _paid_then_taken(kstore)
+    _recouped_again(kstore, "2026-05-05", 34.00)
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
+                                    pay(F.link_no(1), F.check_no(3), -34.00, posted=D(2026, 5, 6)),
+                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
+                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)), later(posted=D(2026, 5, 17))])
+    st = _state(kind, kstore, "2026-05-18")
+    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
+
+
+def test_a_refund_off_the_835s_before_the_repayment_counts_once_the_takeback_is_posted(kind, kstore, ledger, tmp_path):
+    """The item's own recoupment (check 2, April 20) is posted late, May 15. The practice also refunded $34.00 by its own
+    check (posted May 6, off any 835), and the payer's $34.00 paper check (posted May 10) returned that refund. On the
+    money (+34 -34 -34 +34) $34.00 is still owed. Once the takeback's own 835 posting is on file, a negative off the 835s
+    posted after the takeback cannot be that takeback: it counts. Still work now."""
+    _paid_then_taken(kstore)
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
+                                    pay(F.link_no(1), "REFUND-5501", -34.00, posted=D(2026, 5, 6)),
+                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
+                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)), later(posted=D(2026, 5, 17))])
+    st = _state(kind, kstore, "2026-05-18")
+    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
+
+
+@pytest.mark.parametrize("posted,want", [(D(2026, 5, 6), ("done", "repaid_after_takeback")), (D(2026, 5, 15), ("work_now", "fees"))])
+def test_the_takeback_posted_by_hand_off_the_835s(kind, kstore, ledger, tmp_path, posted, want):
+    """The item's own recoupment posted by hand under a reference no 835 carries, and no posting of its 835 on file. Posted
+    before the $34.00 paper repayment (May 6) it may be the takeback itself: it is not counted, and the repayment closes the
+    item, as before takebacks-4. Posted after the repayment (May 15) nothing tells it from money taken back from the
+    repayment: it counts, and the item stays work now."""
+    _paid_then_taken(kstore)
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
+                                    pay(F.link_no(1), "RECOUP-0420", -34.00, posted=posted),
+                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)), later(posted=D(2026, 5, 17))])
+    st = _state(kind, kstore, "2026-05-18")
+    assert (st["work_state"], st["rule"]) == want, (st["rule"], st["state_basis"])
+
+
+def test_a_late_posting_whose_835_date_is_unknown_is_judged_as_any_other(kind, kstore, ledger, tmp_path):
+    """The late posting of the 835's recoupment (May 15), but the 835 its check matches has no payment date on file: which
+    day that 835 carries cannot be read, so the posting is judged as any other negative. Posted after the $34.00 paper
+    repayment, it counts against it: work now, as when no 835 is known at all."""
+    _paid_then_taken(kstore)
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
+                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
+                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)), later(posted=D(2026, 5, 17))])
+    (tk, in835), = kstore.conn.execute("SELECT trace_key, in_835 FROM ema_line_payments WHERE ins_paid < 0").fetchall()
+    assert tk and in835 == 1
+    kstore.conn.execute("UPDATE transactions SET payment_date = NULL WHERE transaction_key = ?", (tk,))
+    kstore.conn.commit()
     st = _state(kind, kstore, "2026-05-18")
     assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
