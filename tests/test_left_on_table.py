@@ -437,16 +437,18 @@ def _em_items(s) -> list[dict]:
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("cas", ["CAS*CO*97*156.66~", "CAS*CO*45*118.29~CAS*CO*97*38.37~"])
-def test_d2_a_bundling_denial_with_the_allowed_amount_reported_is_listed(tmp_path, kind, cas):
+@pytest.mark.parametrize("cas, expected", [("CAS*CO*97*156.66~", 7615), ("CAS*CO*45*118.29~CAS*CO*97*38.37~", 3837)])
+def test_d2_a_bundling_denial_with_the_allowed_amount_reported_is_listed(tmp_path, kind, cas, expected):
     """99213-25 priced at $38.37 by the payer and paid nothing, CO-97 taking the whole charge (or the allowed part beside
-    the contractual reduction): the visit's bundling denial, listed for the appeal (significant, separately identifiable),
-    sized at the payer's usual rate for the visit."""
+    the contractual reduction): the visit's bundling denial, listed for the appeal (significant, separately identifiable).
+    With CO-97 taking the whole charge it is sized at the payer's usual rate for the visit. With the payer's contractual
+    reduction on the answer (CO-45) and CO-97 taking the rest, the answer itself prices the visit: reversing the denial
+    pays $38.37, so the item is worth that, as the drawer says (detect.answer_price; the check of 11 Dec 2026)."""
     s = _bundled(tmp_path, kind, cas)
     Detector(s, run_id="t", today="2026-11-24").run()
     got = _em_items(s)
     assert [(r["signal"], r["status"], r["work_state"]) for r in got] == [("EM_BUNDLED_MOD25", "open", "work_now")]
-    assert got[0]["expected_cents"] == 7615
+    assert got[0]["expected_cents"] == expected
     s.close()
 
 
