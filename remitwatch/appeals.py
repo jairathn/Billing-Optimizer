@@ -129,12 +129,19 @@ MEDICARE_NEXT = {
 }
 
 
+LATE_DISPUTE_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the note before its "
+                     "window to dispute closes: ask it to reprocess the claim as billed where the note supports it.")
+
+
 def next_step(f: dict) -> str | None:
-    """What to do, where the payer's own route differs from the plain label: a Medicare Part B fix goes by its route. A
-    claim no payer answered, or one rejected before reaching the payer, has no remittance to reopen or redetermine: its
-    label says what to do (detect.run_ema_open_claims)."""
+    """What to do, where the payer's own route differs from the plain label: a Medicare Part B fix goes by its route, and a
+    corrected claim's denial past the payer's corrected-claim limit is disputed (late_dispute). A claim no payer answered,
+    or one rejected before reaching the payer, has no remittance to reopen or redetermine: its label says what to do
+    (detect.run_ema_open_claims)."""
     if f.get("signal") in ("NO_ANSWER", "REJECTED_PRE_PAYER"):
         return None
+    if late_dispute(f):
+        return LATE_DISPUTE_NEXT
     if f.get("payer_kind") == "medicare" and f.get("actionable") == "correct_and_resubmit":
         return MEDICARE_NEXT[_medicare_route(f)]
     return None
@@ -315,6 +322,14 @@ def _cost_share_words(ev: dict) -> str:
     return " and ".join(k for k in ("deductible", "coinsurance", "copay") if share.get(k)) or "cost share"
 
 
+def late_dispute(f: dict) -> bool:
+    """A corrected claim's denial open only under its payer's later window to dispute the answer (states' open_late with the
+    late window 'appeal', as the analysis stored it: past the payer's corrected-claim limit). Its packet is a dispute of the
+    answer, never a corrected claim the payer no longer takes (the judge read of 11 Dec 2026)."""
+    return (f.get("actionable") == "correct_and_resubmit" and f.get("state_rule") == "open_late" and f.get("late_kind") == "appeal"
+            and f.get("signal") not in ("EMA_DENIED", "REJECTED_PRE_PAYER", "NOT_SENT"))
+
+
 def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = None) -> dict[str, Any]:
     """`clinical` is the list of paragraphs written from the reviewed note; without it the letter carries prompts in brackets."""
     f = d["finding"]
@@ -394,6 +409,26 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             ask = (f"Requested action: reprocess CPT {billed} as billed at the expected allowed amount of {money(f.get('expected_cents'))} "
                    f"(versus {money(f.get('allowed_cents'))} allowed), with the member's cost share and the plan's payment recalculated on it.")
         attachments += ["Complete progress note for the date of service, signed", "Any orders, results, outside records and prescriptions referenced in the note", "AMA CPT E/M MDM table (2021 guidelines) with the applicable rows highlighted"]
+    elif late_dispute(f):
+        # a corrected claim's denial past the payer's corrected-claim limit, open only under its window to dispute the answer
+        # (states' open_late, late window 'appeal'): a dispute of the answer as billed, never the corrected claim
+        mods = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
+        billed = f"{code}-{mods}" if code and mods else code
+        subject = f"Claim payment dispute: {billed or 'claim'} denied ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})".replace(" )", ")")
+        body = "\n".join([
+            f"{'CPT ' + billed if billed else 'The claim'} on the date of service above was denied with reason code {f.get('carc')}: "
+            f"{CARC.get(f.get('carc') or '', '')}" + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}"
+                                                       if f.get("rarc") else "") + ".",
+            "",
+            ("The claim was billed correctly, as the attached record documents:\n\n" + "\n".join("  " + p for p in clinical)) if clinical else
+            "The claim was billed correctly, as the attached record documents: [describe what the note shows that supports the code and "
+            "its modifiers as billed].",
+            "",
+            "We ask that the line be reprocessed as billed and paid.",
+        ])
+        ask = (f"Requested action: reprocess {'CPT ' + billed if billed else 'the claim'} as billed and pay the allowed amount of "
+               f"{money(f.get('expected_cents'))}.")
+        attachments += ["Complete progress or procedure note for the date of service, signed"]
     elif sig == "CODE_CHANGED":
         subject = f"Request for reconsideration: procedure code changed by the payer from {orig} to {code}"
         body = "\n".join([
@@ -546,8 +581,8 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         body = "[State the basis for reconsideration.]"
         ask = f"Requested action: reprocess and pay {money(f.get('shortfall_cents'))}."
 
-    # correctable errors come with instructions instead of an appeal
-    if f.get("actionable") == "correct_and_resubmit":
+    # correctable errors come with instructions instead of an appeal, while the payer still takes a correction
+    if f.get("actionable") == "correct_and_resubmit" and not late_dispute(f):
         fixes = {
             "EM_BUNDLED_NO_MODIFIER": f"Append modifier 25 to {code} (if the E/M was significant and separately identifiable from the same-day procedure) and submit a corrected claim (frequency code 7, original payer claim number in the reference field).",
             "EM_BUNDLED_MOD57_MINOR": f"Replace modifier 57 with modifier 25 on {code}: the same-day procedure has a 0- or 10-day global period, so modifier 57 does not apply. Submit a corrected claim (frequency code 7).",

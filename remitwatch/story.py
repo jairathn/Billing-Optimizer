@@ -1585,7 +1585,9 @@ LATE_RULES = ("open_late", "medicare_open")
 def _late_words(st: dict, f: dict | None = None) -> str:
     """'Its own deadline passed on <date>; <window> is open until <date>.' for an item open only under a later window. An
     appeal's item open only under its payer's corrected-claim limit (states.legal_route): 'Do not appeal: <payer>'s window
-    to appeal closed on <date>. A corrected claim can still go until <date> (<rule>).'"""
+    to appeal closed on <date>. A corrected claim can still go until <date> (<rule>).' A corrected claim's item open only
+    under its payer's window to dispute the answer: 'Do not send a corrected claim: <payer>'s limit for one passed on
+    <date>. Its window to dispute the answer is open until <date> (<rule>).'"""
     late = st.get("late_window") or {}
     own = S._later(st.get("deadline"), st.get("legal_deadline"))
     if not late or not own:
@@ -1593,6 +1595,9 @@ def _late_words(st: dict, f: dict | None = None) -> str:
     if f is not None and late.get("process") == "corrected" and S.legal_route(f):
         return (f"Do not appeal: {_poss(f.get('payer_group') or 'the payer')} window to appeal closed on {day(own)}. A corrected claim can "
                 f"still go until {day(late['date'])} ({_short(late['basis'], 160)}).")
+    if f is not None and late.get("process") == "appeal" and S.legal_route(f):
+        return (f"Do not send a corrected claim: {_poss(f.get('payer_group') or 'the payer')} limit for one passed on {day(own)}. Its "
+                f"window to dispute the answer is open until {day(late['date'])} ({_short(late['basis'], 160)}).")
     return f"Its own deadline passed on {day(own)}; {late['what']} is open until {day(late['date'])} ({_short(late['basis'], 120)})."
 
 
@@ -2237,6 +2242,19 @@ def _corrected_change(f: dict, fx: dict) -> str:
     return f"Correct the claim as the reason and remark codes say ({_reason_words(fx)}){tail_}"
 
 
+def _fix_words(f: dict, fx: dict) -> str:
+    """What a corrected claim of the item would have changed, in a few words: the change a dispute has to ask for once the
+    payer's corrected-claim limit has passed."""
+    sig = f.get("signal") or ""
+    rw = _rarc_words(f.get("rarc"))
+    named = f", {rw}" if rw else ""
+    return {"DENIED_MISSING_MODIFIER": f"the modifier the remark names{named}",
+            "DENIED_CODING": f"the code or modifier the reason names, {_reason_words(fx)}",
+            "DENIED_MISSING_INFO": f"what the remark asks for{named}",
+            "EM_BUNDLED_NO_MODIFIER": "modifier 25 on the visit, where the note shows a separate problem",
+            "EM_BUNDLED_MOD57_MINOR": "modifier 25 in place of 57"}.get(sig, f"what the reason and remark codes name, {_reason_words(fx)}")
+
+
 def _payer_paid_like(conn: sqlite3.Connection, f: dict) -> dict | None:
     """The same payer paid this code on the patient's other claims of the same bill (another date of a treatment course,
     another fraction): {'n', 'dates', 'paid'}, the evidence that the denial is the payer's error. None when it did not."""
@@ -2290,6 +2308,16 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
     paid_like = (f" {f.get('payer_group') or 'The payer'} paid {code} for this patient on {like['n']} other "
                  f"{'date' if like['n'] == 1 else 'dates'} ({', '.join(day(d) for d in like['dates'])}" + (", ..." if like["n"] > 4 else "")
                  + ") with nothing different: ask it to pay this one the same way." if like else "")
+    if f.get("actionable") == "correct_and_resubmit":
+        # a corrected claim's denial disputed once its payer's corrected-claim limit has passed (states.legal_route, process
+        # 'appeal'; the judge read of 11 Dec 2026): the claim as billed where the note supports it, else the change the dispute
+        # has to carry, which the payer may refuse that late
+        payer = f.get("payer_group") or "the payer"
+        mods_ = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
+        billed = f"{code}-{mods_}" if mods_ else code
+        return ([note], f"where the note supports {billed} as billed, ask {payer} to reprocess the claim as billed. If the note shows the "
+                        f"claim went out wrong, ask in the dispute for the change a corrected claim would have made: {_fix_words(f, fx)}. "
+                        f"If {payer} takes no change past its corrected-claim limit, let it go.")
     if sig.startswith("DOWNCODE") or sig == "CODE_CHANGED":
         return ([note, "the AMA CPT E/M table (medical decision making or time) with the rows that apply highlighted"],
                 f"The note supports {f.get('original_procedure_code') or code} as billed: medical decision making (or time) meets that level.")
@@ -2772,7 +2800,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         if f.get("payer_kind") == "medicare":
             action += " Medicare contractors take no faxed redeterminations: file it on the contractor's portal or by mail."
         if late and late.get("process") == "appeal":
-            action = f"{_late_words(st)} Dispute it with {grp}: {first_sentence[0].rstrip('.')}."
+            action = f"{_late_words(st, f)} Dispute it with {grp}: {first_sentence[0].rstrip('.')}."
         steps += [f"Build the appeal packet; it needs {', '.join(needs)}."]
         if _on_patient(f):
             # a visit allowed at a lower level's rate with all of it on the patient (build 1): where its gap goes once reprocessed

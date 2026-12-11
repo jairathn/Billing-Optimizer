@@ -196,6 +196,13 @@ SHORT_LABELS: dict[str, str] = {
 # today.js kindFor reads the same rule.
 LATE_FIX_FROM = ("note", "rule", "check")
 LATE_FIX_NOT = ("EMA_DENIED",)
+# The other way round: a corrected claim's denial open only under its payer's later window to dispute the answer (open_late
+# with the late window 'appeal', route_of's appeal route: past the payer's corrected-claim limit) takes a dispute with the
+# note, never the corrected claim its signal names (the judge read of 11 Dec 2026). A denial only EMA saw gets its EOB first,
+# and a claim that never reached a payer has no answer to dispute: their own kinds. today.js kindFor reads the same rule.
+LATE_DISPUTE_FROM = ("fix",)
+LATE_DISPUTE_TO = "note"
+LATE_DISPUTE_NOT = ("EMA_DENIED", "REJECTED_PRE_PAYER", "NOT_SENT")
 
 
 def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
@@ -213,7 +220,8 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
               late: str | None = None) -> str:
     """The kind of work an item takes (WORK_TYPES): what is due now when its state says the work was done and it is back
     in Work now (states.WORK_AGAIN: a follow-up, or a check first), a corrected claim when it is open only under a later
-    corrected-claim window (LATE_FIX_FROM), else what its signal's problem takes. `rule` is the item's state rule as the
+    corrected-claim window (LATE_FIX_FROM), a dispute with the note when a corrected claim's denial is open only under a
+    later dispute window (LATE_DISPUTE_FROM), else what its signal's problem takes. `rule` is the item's state rule as the
     run stored it (findings.state_rule) and `late` its later window's kind (findings.late_kind); kind_sql reads them the
     same way."""
     from .states import WORK_AGAIN
@@ -222,6 +230,8 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
     kind = _signal_kind(signal, actionable, carc)
     if rule == "open_late" and late == "corrected" and kind in LATE_FIX_FROM and signal not in LATE_FIX_NOT:
         return "fix"
+    if rule == "open_late" and late == "appeal" and kind in LATE_DISPUTE_FROM and signal not in LATE_DISPUTE_NOT:
+        return LATE_DISPUTE_TO
     return kind
 
 
@@ -229,7 +239,8 @@ def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
     """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted. `cols`, the
     findings table's columns: where it keeps state_rule, an item back in Work now after its work (states.WORK_AGAIN) is of
     the kind its rule names, never of its signal's, as work_type reads it, and where it keeps late_kind too, an item open
-    only under a later corrected-claim window is "fix"; a store without the columns goes by the signal."""
+    only under a later corrected-claim window is "fix", and a corrected claim's denial open only under a later dispute
+    window is "note"; a store without the columns goes by the signal."""
     base, params = _signal_kind_sql(kind)
     if not cols or "state_rule" not in cols:
         return base, params
@@ -237,13 +248,20 @@ def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
         # open only under a later corrected-claim window (work_type): a corrected claim, whatever the signal's own kind
         late = (f"(COALESCE(state_rule,'') = 'open_late' AND COALESCE(late_kind,'') = 'corrected' "
                 f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_FIX_NOT))}))")
+        # a corrected claim's denial open only under a later dispute window: a dispute with the note (work_type)
+        dispute = (f"(COALESCE(state_rule,'') = 'open_late' AND COALESCE(late_kind,'') = 'appeal' "
+                   f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_DISPUTE_NOT))}))")
         if kind == "fix":
             parts = [_signal_kind_sql(k) for k in LATE_FIX_FROM]
-            base = f"({base} OR ({late} AND ({' OR '.join(p[0] for p in parts)})))"
-            params = params + list(LATE_FIX_NOT) + [x for p in parts for x in p[1]]
+            base = f"(({base} AND NOT {dispute}) OR ({late} AND ({' OR '.join(p[0] for p in parts)})))"
+            params = params + list(LATE_DISPUTE_NOT) + list(LATE_FIX_NOT) + [x for p in parts for x in p[1]]
         else:
             base = f"({base} AND NOT {late})"
             params = params + list(LATE_FIX_NOT)
+            if kind == LATE_DISPUTE_TO:
+                parts = [_signal_kind_sql(k) for k in LATE_DISPUTE_FROM]
+                base = f"({base} OR ({dispute} AND ({' OR '.join(p[0] for p in parts)})))"
+                params = params + list(LATE_DISPUTE_NOT) + [x for p in parts for x in p[1]]
     from .states import WORK_AGAIN
     again = sorted(WORK_AGAIN)
     mine = sorted(r for r, k in WORK_AGAIN.items() if k == kind)

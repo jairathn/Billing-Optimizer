@@ -2,6 +2,8 @@
 // appeal and open only under its plan's corrected-claim limit (states' open_late, late_kind 'corrected'), is worked by a
 // corrected claim: its row's kind of work is Fix and resubmit and its date cell says Correct by that limit, never "Appeal
 // with the visit note". The same visit inside its window to appeal keeps its own kind; a denial only EMA saw keeps its own.
+// The other way round, a modifier denial past its plan's corrected-claim limit and open only under its window to dispute
+// (late_kind 'appeal') is worked by a dispute: Appeal with the visit note, Dispute by that window; inside the limit it is Fix.
 // Usage: node late_kind_row_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
@@ -24,6 +26,12 @@ const cases = {
   open: row({ finding_id: 'l2', state_rule: 'open', appeal_deadline: '2027-01-15' }),
   ema: row({ finding_id: 'l3', signal: 'EMA_DENIED', state_rule: 'open_late', late_kind: 'corrected', late_until: '2027-04-01',
              closes_on: '2027-04-01' }),
+  // the other way round: a modifier denial past its plan's corrected-claim limit, open only under its window to dispute
+  dispute: row({ finding_id: 'l4', signal: 'DENIED_MISSING_MODIFIER', actionable: 'correct_and_resubmit', carc: '16',
+                 appeal_deadline: '2026-05-31', state_rule: 'open_late', late_kind: 'appeal', late_until: '2027-04-06',
+                 closes_on: '2027-04-06', legal_deadline: '2027-04-06' }),
+  fixing: row({ finding_id: 'l5', signal: 'DENIED_MISSING_MODIFIER', actionable: 'correct_and_resubmit', carc: '16',
+                appeal_deadline: '2027-01-15', state_rule: 'open' }),
 };
 const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
@@ -34,6 +42,8 @@ const checks = {
   late: out.late.kind === label('fix') && /^Correct by Apr 1/.test(out.late.due.l1) && ctx.kindFor(BRIEF, cases.late) === 'fix',
   open: out.open.kind === label('note') && ctx.kindFor(BRIEF, cases.open) === 'note',
   ema: ctx.kindFor(BRIEF, cases.ema) !== 'fix',
+  dispute: out.dispute.kind === label('note') && /^Dispute by Apr 6/.test(out.dispute.due.l1) && ctx.kindFor(BRIEF, cases.dispute) === 'note',
+  fixing: out.fixing.kind === label('fix') && ctx.kindFor(BRIEF, cases.fixing) === 'fix',
 };
 console.log(JSON.stringify({ out, checks }));
 process.exit(Object.values(checks).every(Boolean) ? 0 : 1);

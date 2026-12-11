@@ -5879,8 +5879,10 @@ class Detector:
         claim of a pattern). `later`: where that last day is another request's limit, not the item's own request's (an
         appeal's item whose corrected-claim limit runs past its appeal window: a year from the date of service beside a few
         months to appeal), {'process': 'corrected', 'date': that limit, 'own_limit': the appeal's own last day or None,
-        'basis': that limit's rule}; else None. The states read it: past the appeal window only a corrected claim can go (the judge
-        read of 11 Dec 2026: a step said "the payer's own limit ... send it now" with an appeal packet)."""
+        'basis': that limit's rule}; for a corrected claim's item whose payer's dispute window runs past its corrected-claim
+        limit, the same with 'process': 'appeal' and the dispute window's date; else None. The states read it: past the appeal
+        window only a corrected claim can go, and past the corrected-claim limit only a dispute (the judge read of 11 Dec 2026:
+        steps said "the payer's own limit ... send it now" with an appeal packet, and with a corrected claim)."""
         deadline, deadline_basis, legal = None, None, None
         later = None
         fix = None
@@ -5914,8 +5916,14 @@ class Detector:
                 # Part B is left out: an unprocessable claim (MA130) has no appeal rights, and its other windows are its own.
                 disp = legal_deadline(pay_date, rule) or window_end(pay_date, rule)
                 if disp and deadline and disp > (legal or deadline):
+                    used = rule_at(pay_date, rule)
+                    if not no_appeal:
+                        # that last day is the dispute's, not the corrected claim's: past the corrected-claim limit only a
+                        # dispute can go (the judge read of 11 Dec 2026: "send it now" with a corrected claim after its limit)
+                        later = {"process": "appeal", "date": disp, "own_limit": legal if legal and legal > deadline else None,
+                                 "basis": used["label"] + ("" if used["verified"] else " (not confirmed against the payer's current manual)")}
                     legal = disp
-                    deadline_basis += f". After that, a dispute of the payer's answer stays open until {disp}: {rule_at(pay_date, rule)['label']}"
+                    deadline_basis += f". After that, a dispute of the payer's answer stays open until {disp}: {used['label']}"
         elif actionable in ("appeal", "correct_and_resubmit") or signal == "TAKEBACK" or (category in END_DATED_CATEGORIES and pay_date):
             # a takeback is disputed inside the payer's appeal window from the remittance that took the money back; any other
             # money item from a remittance (a non-covered or timely-filing denial to review, a claim sent on to another
@@ -6709,7 +6717,8 @@ class Detector:
         deadline, legal, deadline_basis, later = self._dated(base, rule, facts, kind, grp, pay_date, signal, category, actionable, carc,
                                                              rarc, fid)
         if later and legal and deadline and legal > deadline:
-            # the payer's last day is the corrected-claim limit, past the appeal window (states.windows reads it so)
+            # the payer's last day is the corrected-claim limit past the appeal window, or the dispute window past the
+            # corrected-claim limit (states.windows reads it so)
             evidence = dict(evidence, legal_route=later)
         code = base.get("procedure_code")
         billed = evidence.get("billed_code") or base.get("original_procedure_code") or evidence.get("charge_implies") or code
