@@ -1107,7 +1107,7 @@ server's: on the Vercel site the page says so, and the exports keep going to the
 
 With a fax line connected, an appeal goes to the payer in one click and is chased until the claim is paid or decided.
 
-**One click.** On any list (the Worklist, a claim page), tick the items, or the box at the top of the list for all of them, and press **Appeal by fax**. Or press **Appeal everything appealable** at the top of the Worklist (or the Faxes page): every open item an appeal letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. For each item the site:
+**One click.** On any list (the Worklist, a claim page), tick the items, or the box at the top of the list for all of them, and press **Appeal by fax**. Or press **Appeal everything appealable** at the top of the Worklist (or the Faxes page): every open item an appeal letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. A Left out line names every such item it does not send, with why (paid, waiting, settled in EMA, likely paid, a follow-up due, check first and the rest), each opening its panel. For each item the site:
 
 1. reads the visit note from EMA where the appeal rests on it (a medical necessity or level denial, a bundled visit, a bundled procedure);
 2. has Claude review the note and write the paragraphs that justify the claim, quoting the note;

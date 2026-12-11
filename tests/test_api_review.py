@@ -854,6 +854,19 @@ def test_a_bulk_send_never_faxes_an_item_the_lists_call_a_follow_up_or_a_check(s
     assert r["status"] == "sent" and len(site.line.sent) == 1, r
 
 
+@pytest.mark.parametrize("rule,block,reason", [("settled_in_ema", "settled_in_ema", "settled"), ("touched_answered", None, "check_first"),
+                                               ("follow_up_due", "call", "follow_up")])
+def test_the_bulk_lists_left_out_line_names_an_open_letter_the_lists_call_a_follow_up_or_a_check(site, monkeypatch, rule, block, reason):  # noqa: F811
+    """The review of 11 Dec 2026: "Appeal everything appealable" names what it leaves out and why. The fax world's rate
+    letter, EMA showing its line settled, or put back by the trace (a store analysed before its block), or its follow-up
+    due, was neither listed nor left out: it vanished from the view. It is left out, with why."""
+    fid = _ready_to_fax(site, monkeypatch, status="open", work_state="work_now", appeal_block=block, state_rule=rule)
+    a = site.c.get("/api/appeals/appealable").json()
+    assert fid not in {i["finding_id"] for i in a["items"]}
+    left = {i["finding_id"]: i["reason"] for i in a["left_out"]["items"]}
+    assert left.get(fid) == reason, (rule, a["left_out"]["line"])
+
+
 def test_one_item_inside_the_payers_own_limit_is_sent_from_its_panel(site, monkeypatch):  # noqa: F811
     """Review C1 (high), orchestrator decision 2: an item past its safe date but inside the payer's own limit is appealed
     one at a time from its panel; the send held it as expired on the safe date alone. Past both dates it is held, and the

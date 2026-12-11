@@ -206,6 +206,45 @@ def test_an_item_the_lists_call_a_follow_up_or_a_check_is_never_appealed_in_bulk
     assert listed == {"F-again-00"}
 
 
+def _left_world(conn) -> None:
+    """_again_world, and two rate letters whose blocks say more than their rule: EMA shows the line settled
+    (settled_in_ema), the archive shows it likely paid (check_first)."""
+    _again_world(conn)
+    for fid, rule, block in (("F-settled", "settled_in_ema", "settled_in_ema"), ("F-likely", "check_first", "likely_paid")):
+        add_item(conn, fid, signal="UNDERPAID_VS_OWN_RATE", category="underpayment", actionable="appeal", carc="45", state_rule=rule,
+                 appeal_block=block, appeal_deadline="2027-03-01", shortfall_cents=500, claim_key=f"CK-{fid}",
+                 patient_control_number="ZZ00T0999C001")
+
+
+@pytest.fixture(params=["server", "serverless"])
+def left_site(request, tmp_path, monkeypatch):
+    return _site(request.param, tmp_path, monkeypatch, _left_world)
+
+
+def test_the_bulk_lists_left_out_line_names_every_item_a_letter_would_settle(left_site):
+    """The review of 11 Dec 2026: "Appeal everything appealable" picked its items by the kind the lists show, so an item
+    back in Work now after its work was neither listed nor on the Left out line: a rate letter EMA shows settled was named
+    nowhere, and "likely paid" could no longer appear. The view picks by the kind the item's signal names, as a person's own
+    fax does: every open letter in its window is listed or left out with why, and one the lists call a follow-up or a check
+    first is left out under a reason of its own (a block that says more, settled or likely paid, says it)."""
+    from remitwatch import api
+    a = left_site.get("/api/appeals/appealable").json()
+    listed = {i["finding_id"] for i in a["items"]}
+    left = {i["finding_id"]: i for i in a["left_out"]["items"]}
+    rules = ["open"] + sorted(states.WORK_AGAIN)
+    assert listed == {"F-again-00"} and not listed & set(left)
+    want = {f"F-again-{i:02d}": ("follow_up" if states.WORK_AGAIN[r] == "follow" else "check_first") for i, r in enumerate(rules) if i}
+    want.update({"F-settled": "settled", "F-likely": "likely_paid"})
+    assert {k: v["reason"] for k, v in left.items()} == want
+    assert all(v["words"] == api.LEFT_OUT_WORDS[v["reason"]] for v in left.values())
+    n_follow = sum(1 for r in rules[1:] if states.WORK_AGAIN[r] == "follow")
+    n_check = len(rules) - 1 - n_follow
+    lo = a["left_out"]
+    assert (lo["n"], lo["follow_up"], lo["check_first"], lo["settled"], lo["likely_paid"]) == (len(want), n_follow, n_check, 1, 1)
+    assert lo["line"] == (f"Left out: {len(want)} items (settled in EMA 1, likely paid 1, follow-up due {n_follow}, "
+                          f"check first {n_check})")
+
+
 def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_now(client):
     ids = lambda kind: sorted(r["finding_id"] for r in client.get(f"/api/findings?kind={kind}&limit=50").json()["items"])  # noqa: E731
     assert ids("bill") == ["F-bill-open"]
