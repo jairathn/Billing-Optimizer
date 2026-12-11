@@ -3874,7 +3874,7 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
         ps = S.paid_on_patient_side(fx)
         credit = usd(ps["credit"]) if ps else ""
         # (the dashboard's copy keeps no patient keys, COPY_BLIND_RULES: there the words the run stored say what it found)
-        said = ((f"the patient paid {usd(ps['paid'])} of the {usd(ps['charge'])} charge"
+        said = ((f"the patient paid {usd(ps['paid'])} against the {usd(ps['charge'])} charge"
                  + (f" and {usd(ps['adjusted'])} was taken off their balance" if ps["adjusted"] else "")
                  + ", on EMA's patient side with no claim; no payer owes this claim") if ps else _lower(st.get("state_basis") or ""))
         return (f"Refund or apply the patient's credit{' of ' + credit if ps else ''}: {said}.",

@@ -7008,7 +7008,7 @@ def _decide(fx: dict, today: str) -> dict:
         # credit in one proof row only (the review of 11 Dec 2026, F6)
         _size(res, 0, PATIENT_CREDIT_SIZE)
         # (a basis is cut at 300 characters: the step first, then what EMA holds)
-        text = (f"The patient paid {usd(ps['credit'])} more than the charge: refund it or apply it to another balance. EMA holds "
+        text = (f"A credit of {usd(ps['credit'])} on the patient's side: refund it or apply it to another balance. EMA holds "
                 f"{ps['what']} on the patient's side only, with no claim: payments {usd(ps['paid'])}"
                 + (f" and {usd(ps['adjusted'])} taken off" if ps["adjusted"] else "")
                 + f", against the {usd(ps['charge'])} charge; no payer answered this claim, and none owes it")

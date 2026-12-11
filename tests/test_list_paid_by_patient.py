@@ -216,8 +216,8 @@ def test_n1_controls_money_the_payer_may_still_owe_stays_listed(world, tmp_path,
 
 
 def test_n1_a_patient_who_paid_more_than_the_charge_is_a_credit_to_check_never_closed_with_it(world, tmp_path, monkeypatch):
-    """The review of 11 Dec 2026 (F6): the patient paid $120.00 and $110.00 of the $212.40 charge, and $4.40 was taken off
-    their balance: $22.00 more than the charge, a credit the patient may be owed. The payer owes nothing (as in the judges'
+    """The review of 11 Dec 2026 (F6): the patient paid $120.00 and $110.00 against the $212.40 charge, and $4.40 was taken
+    off their balance: a credit of $22.00 on the patient's side, which the patient may be owed. The payer owes nothing (as in the judges'
     case), but closing the claim as settled named that credit in one proof row only, on no list. It is Work now as a check
     of the patient's account at $0 from the payer, in the list and the drawer alike: refund the $22.00 or apply it to
     another balance, then mark it Done. Never "chase the payer", never an appeal or a packet, never let go. The dashboard's
@@ -233,12 +233,14 @@ def test_n1_a_patient_who_paid_more_than_the_charge_is_a_credit_to_check_never_c
     assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "patient_side_credit", 0), \
         (r["state_rule"], r["state_basis"])
     b = r["state_basis"]
-    assert "$22.00 more than the charge" in b and "refund" in b and "no payer answered" in b, b
+    assert b.startswith("A credit of $22.00 on the patient's side") and "refund" in b and "no payer answered" in b, b
+    assert "payments $230.00 and $4.40 taken off, against the $212.40 charge" in b, b
     assert states.WORK_AGAIN.get(r["state_rule"]) == "check", states.WORK_AGAIN.get(r["state_rule"])
     store.conn.row_factory = None
     out = story.explain(store.conn, r["finding_id"], today=TODAY_N1)
     nxt = out["next_step"]
-    assert nxt["route"] == "decide" and nxt["action"].startswith("Refund or apply the patient's credit of $22.00"), nxt["action"]
+    assert nxt["route"] == "decide" and nxt["action"].startswith("Refund or apply the patient's credit of $22.00: the patient paid "
+                                                                 "$230.00 against the $212.40 charge"), nxt["action"]
     assert nxt["expected_cents"] == r["shortfall_cents"] == 0, (nxt["expected_cents"], nxt["expected_basis"])
     assert "mark_done" in nxt["buttons"] and not {"let_go", "build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
     assert "Chase" not in nxt["action"] and not nxt["appeal_ok"], nxt
