@@ -1,0 +1,1036 @@
+{
+ "script": "round2a.js (scratch/workflows/round2a.js): round 2's two audit groups, never answered (g2-unanswered) and never posted (g2-unposted), each built, reviewed, answered and reviewed again",
+ "run": "wf_8c89c9fe-e10",
+ "note": "Finished at 14:55 on 11 Dec, before the pause took effect: its last steps were the re-reviews.",
+ "agents_finished": 8,
+ "stopped_before_finishing": [],
+ "result": [
+  {
+   "label": "build:unanswered",
+   "value": {
+    "group": "unanswered (g2-unanswered)",
+    "head_commit": "f5c496c4e9b752013ef850d170ef24eb9982b561",
+    "items": [
+     {
+      "id": "NA2",
+      "status": "built",
+      "commits": [
+       "7574823309b9c25c4dfd10aa236294ae379631ba",
+       "e40b6e0d16727648261b87cf600d0df5c19fbed3",
+       "9d6801bf01eb830f78cce32d3f911461368d7d6b",
+       "42de5928c23884371355eb437b1d29772e53609a"
+      ],
+      "tests": [
+       "tests/test_audit_unanswered_more.py::test_NA2_the_helper_gives_g8s_dates_and_the_last_day_its_item_is_worked",
+       "tests/test_audit_unanswered_more.py::test_NA2_a_medicare_claim_is_past_its_window_a_year_after_its_service",
+       "tests/test_audit_unanswered_more.py::test_NA2_a_medicare_year_that_ends_on_a_weekend_runs_to_the_next_workday",
+       "tests/test_audit_unanswered_more.py::test_NA2_a_medicare_claim_inside_its_year_and_at_the_year_end_stays_a_gap_until_its_last_day",
+       "tests/test_audit_unanswered_more.py::test_NA2_a_claim_first_charged_after_its_limit_is_dated_by_the_limit",
+       "tests/test_audit_unanswered_more.py::test_NA2_a_claim_rejected_before_the_payer_is_dated_by_the_limit",
+       "tests/test_audit_unanswered_more.py::test_NA2_a_service_one_of_whose_claims_ema_shows_with_no_status_or_an_unknown_one_reached_the_payer",
+       "tests/test_audit_unanswered_more.py::test_NA2_a_bill_that_went_out_is_on_time_by_its_first_send_not_its_first_charge",
+       "tests/test_audit_unanswered_more.py::test_NA2_the_first_filing_limits_own_last_day_counts_where_it_is_the_latest",
+       "tests/test_audit_unanswered_more.py::test_NA2_a_payer_whose_limit_is_not_known_dates_a_late_charge_by_the_longest_limit",
+       "tests/test_audit_unanswered_more.py::test_NA2_guard_a_claim_charged_on_time_stays_a_gap_to_the_payers_own_last_day",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA2_each_line_never_answered_ends_with_its_item",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA2_a_claim_charged_on_time_is_listed_to_the_last_day_its_item_is_worked"
+      ],
+      "break_checks": [
+       "never_answered_dates: timely without kind != medicare: caught (helper test)",
+       "never_answered_dates: timely without reached: caught",
+       "never_answered_dates: last without the payer's own last day (legal): caught",
+       "never_answered_dates: last without the first-filing limit's own last day: caught (monkeypatched-limit test)",
+       "never_answered_dates: appeal window started at file_by, not max(file_by, due): caught",
+       "never_answered_dates: on time judged by file_by, not the shortest common limit: caught",
+       "shared helper's appeal deadline moved a day: detection's tests fail (test_fx_windows), so G8 calls the one helper",
+       "audit dated by the first charge instead of the bill's first send: caught",
+       "reached read as 'no claim rejected' (the old reading): caught; reached always True: caught",
+       "a void 837 counted as a send: caught",
+       "EMA's submission dates read by MAX instead of MIN; first and newest sends not merged across sources: both caught",
+       "G8 refactor: detection's own 425 tests green unchanged (test_ema_checks, test_ema_wiring, test_fx_837, test_fx_windows, test_gap_one_claim, test_payer_windows, test_rv_check_setting_price, test_rv_d_needs)",
+       "every break restored and checked byte for byte (cmp)"
+      ],
+      "adds_lines": true,
+      "doc_sentence": "A line of money never answered is dated as detection dates its item: Medicare's year from the date of service is firm, a claim first sent (or, with no send on file, first charged) after the first-filing limit or one EMA shows rejected or never sent ends with that limit, and one sent on time runs the payer's appeal window past it; on the day after the last day its item is worked, the line is counted past its window, never a gap.",
+      "notes": "Reviewed the builders' three commits: right by the money and matching G8 and the 837 and exports passes (_open_claim_dates: on time by the first send, the window from the newest send's due day). The audit's last day is the item's last day worked (its date or the payer's own last day, states.windows), so the reproducer's guard that compared the line with the item's own date (2028-04-04) now reads 2028-04-05, the item's legal day; detection and the audit agree (side-by-side test). adds_lines: a claim charged on time late in its limit now runs the window from its due day, so a line counted past its window before can be on the table. Residual differences, not built (each needs its own reproduction): detection counts only a send to the payer the newest send went to as proof of timely filing, the audit any send of the bill; the exports pass uses the bill's creation date when EMA gives no submission date (and the date of service: never on time), the audit the first charge; a line keyed by its EMA claim number (no claim id on file) whose 837 went out is dated by its first charge, while the 837 pass matched it by content and dates it by its send (probe: a late send leaves it a gap to 2028; rare while the A/R names every open claim). Left for the owner: the reproducer's caveat on a payer whose limit is not known (detection ends a claim charged after 90 days on day 365), to change on both sides together."
+     },
+     {
+      "id": "NA3",
+      "status": "built",
+      "commits": [
+       "7bf4028bb8336596d77e7f2891dafc750539a746",
+       "a5f3a1194d601b493a4ff789eb1b146bf17fa1fa",
+       "42de5928c23884371355eb437b1d29772e53609a"
+      ],
+      "tests": [
+       "tests/test_audit_unanswered_more.py::test_NA3_a_claim_sent_again_waits_for_the_answer_to_its_newest_send",
+       "tests/test_audit_unanswered_more.py::test_NA3_guard_a_resend_whose_answer_is_overdue_is_a_gap_and_a_listed_one_stays_listed",
+       "tests/test_audit_unanswered_more.py::test_NA3_a_claim_due_after_productions_last_day_is_a_gap_that_cannot_be_checked",
+       "tests/test_audit_unanswered_more.py::test_NA3_a_bill_sent_with_no_answers_on_file_at_all_is_a_gap_that_cannot_be_checked",
+       "tests/test_audit_unanswered_more.py::test_NA3_a_line_past_the_feeds_last_day_keeps_the_holding_of_the_item_remitwatch_set_aside",
+       "tests/test_audit_unanswered_more.py::test_NA3_the_audit_waits_g8s_charge_to_answer_time_not_the_835s_service_to_answer_time",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA3_a_claim_sent_again_waits_with_detection",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA3_a_resend_whose_answer_is_overdue_is_listed_by_its_item",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA3_a_claim_first_sent_past_its_limit_is_past_its_window",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA3_a_claim_due_after_productions_last_day_is_a_gap_detection_cannot_check_yet",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA3_a_claim_ema_alone_knows_waits_g8s_time_from_its_charge"
+      ],
+      "break_checks": [
+       "waiting rule removed: caught",
+       "waiting without the 'no item holds it' test: caught",
+       "waiting without the 'inside its window' test: caught",
+       "due from the first send instead of the newest: caught",
+       "a claim EMA alone knows waited by the send clock: caught",
+       "waiting_charge_cents always the charge: caught",
+       "behind always False: caught",
+       "known_to swapped between the two clocks (both ways): caught",
+       "REVIEW: behind without its guard for answers known through no day: no test caught it (a crash on None); a5f3a11 adds one, now caught",
+       "REVIEW: feed_behind given to any gap, not only one no item works: no test caught it; a5f3a11 adds one (an item set aside, an item expired keep their holding and id), now caught",
+       "every break restored and checked byte for byte (cmp)"
+      ],
+      "adds_lines": true,
+      "doc_sentence": "A line of money never answered waits for its answer as detection waits: from its bill's newest send (30 days, or the payer's usual time from the visit) or, for a claim EMA alone knows, from its first charge (G8's wait); a line not yet due that no item lists is counted apart in the row's notes with its dollars, and a line due by today whose due day the feeds on file do not reach is a gap named as one the feeds cannot check yet (feed_behind), never waiting forever on a stalled feed.",
+      "notes": "Reviewed the builder's commit: the clocks match P1/P2 (sent_due: newest send + 30, or service + the 835s' p95) and G8 (g8_due, judged against Production's as_of); 'waiting' is a note row (waiting_n, waiting_cents, waiting_charge_cents), neither a gap nor dropped nor in the coverage, which I kept: a line not yet due needs no work, and counting it as held would raise the share. 'Can't check' is a gap named feed_behind in gaps_by_holding and Ask's by_how_held, with its dollars (rule 3); only a gap no item works is renamed. Its own row on Results still says 'No item works this line' (audit_rows reads the finding id only). adds_lines: detection's clock can be earlier than the old wait (service + the 835s' time when the charge was posted late, or G8's charge time shorter than that), so a line can be a gap sooner. Residual differences, not built: the exports pass waits longer for a payer whose checks reach EMA with no 835 (C15, stakes.answer_wait); the audit waits the 835s' time, so such a claim can be a gap for some weeks before detection lists it (design: a shared helper over stakes._no835_lags, used for bills the exports list); a line keyed by its EMA claim number whose 837 went out waits by G8's clock (detection's waiting view names its EMA claim: feed:waiting_837's entry carries ema_link). Not mine: NA4 (a stale Production or a quiet payer: G8 lists nothing, the audit counts a plain gap); whether a line on detection's waiting view because the feeds stop before its due day counts as held is the owner's call (the audit counts it a gap, as the reproducer's fix_risk asked)."
+     },
+     {
+      "id": "NA5",
+      "status": "built",
+      "commits": [
+       "308f13585778ae7a23deede085465bed29f93ffb",
+       "7faf4ffadb829e559071caa35f93899a376ea7ba",
+       "42de5928c23884371355eb437b1d29772e53609a"
+      ],
+      "tests": [
+       "tests/test_audit_unanswered_more.py::test_NA5_an_837_claims_item_lists_the_ema_claim_it_names_where_ema_knows_no_bill",
+       "tests/test_audit_unanswered_more.py::test_NA5_guard_an_item_of_a_bill_ema_knows_holds_its_line_and_a_denial_item_holds_no_unanswered_line",
+       "tests/test_audit_unanswered_more.py::test_NA5_guard_a_claim_item_holds_the_lines_of_its_bill_it_does_not_name",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA5_the_837_claims_item_lists_its_ema_claims_line"
+      ],
+      "break_checks": [
+       "claim item filed under its bill only (no EMA claim key): caught",
+       "filed under its EMA claim only (no bill): caught",
+       "every signal filed by bill, not only the claim signals: caught (a denial item would hold an unanswered line)",
+       "every break restored and checked byte for byte (cmp)"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "An item for a claim no payer answered holds the lines of the EMA claim it names as well as those of its own bill, also where EMA knows no claim id for that claim.",
+      "notes": "Reviewed: right; the item is filed under 'link:<EMA claim>' whenever it names one, which is harmless where the claim map knows a bill (those lines are keyed by the bill). An expired item names the gap as expired with its id; an EMA claim no item names stays a gap with no item. Merge: _item_index collides with the holdings group (README)."
+     },
+     {
+      "id": "NA6",
+      "status": "built",
+      "commits": [
+       "032c6f741cff4aa1c47c3cd59c5a3eefde28babd",
+       "16a4b228a77887197f7351941e1c3b9f386574cf",
+       "f51f31ed7c6150204e3d9b9354b39ba3c53dbbb6",
+       "f5c496c4e9b752013ef850d170ef24eb9982b561",
+       "42de5928c23884371355eb437b1d29772e53609a"
+      ],
+      "tests": [
+       "tests/test_audit_unanswered_more.py::test_NA6_a_line_its_payer_answered_on_another_ema_claim_is_counted_apart_never_a_gap",
+       "tests/test_audit_unanswered_more.py::test_NA6_guard_another_charge_another_payer_or_a_second_service_stays_a_gap",
+       "tests/test_audit_unanswered_more.py::test_NA6_a_copy_counts_its_open_balance_and_a_bill_with_one_copy_of_two_claims_stays_a_gap",
+       "tests/test_audit_unanswered_more.py::test_NA6_a_line_whose_other_claim_an_835_answered_that_ema_never_posted_is_a_copy",
+       "tests/test_audit_unanswered_more.py::test_NA6_guard_an_835_answer_of_another_payer_another_code_or_a_later_payer_leaves_the_line_a_gap",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA6_a_copy_of_the_visit_its_payer_answered_is_counted_apart",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA6_guard_a_claim_of_another_charge_stays_a_gap",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA6_a_copy_of_a_visit_an_835_answered_that_ema_never_posted_is_counted_once"
+      ],
+      "break_checks": [
+       "all of a key's EMA claims copies -> any: caught",
+       "payer group test dropped: caught",
+       "2% charge test dropped: caught",
+       "part test (26, TC, whole) dropped: caught",
+       "each answered line takes one copy (remove dropped): caught",
+       "copy dollars at the charge instead of the open balance: caught",
+       "f51f31e: the 835 answer of the other claim not read: caught (unit and side-by-side tests fail; this is the code before the fix)",
+       "f51f31e: first payer's answer filter (status 1, 19, 4) dropped: caught (a later payer's answer)",
+       "f51f31e: same-payer test dropped: caught (another payer's answer)",
+       "f51f31e: the other claim's key built from its EMA claim number only: caught",
+       "every break restored and checked byte for byte (cmp)"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A line left open on one of EMA's claims whose service (the same patient, date and code, the charge within 2%, the same part) its payer answered on another of EMA's claims, in EMA or in an 835 EMA has not posted, is counted apart in the row's notes at its open balance, a balance to take off in EMA, never a gap.",
+      "notes": "Review finding, fixed in f51f31e: the builders' copy rule read only EMA's answers, so where EMA never posted the 835 that answered the other claim, one service was counted twice (money to post on the answered claim, and a gap of money never answered on its copy); the reproducer's fix named the 835 too. Now the other claim's own bill, date and code answered in an 835 as its first payer's answer (status 1, 19, 4), by the same payer (ema_checks._same_payer), makes the open line a copy; a later payer's, another payer's or another code's answer, or a two-unit claim beside a one-unit answer, leaves it a gap. Residual, not built: an 835 answer under a bill no EMA claim carries (a visit billed again under a claim id EMA does not have) is not read; G8 skips such a claim by patient, date and code, the audit keeps it a gap (the catalog's 'under another bill or patient key', not verified). The copy test runs before the item lookup, so a copy an item lists is counted apart, not as listed. Two real services billed on two claims at one fee would be read as a copy (fix_risk); two open claims beside one answered keep the second a gap."
+     },
+     {
+      "id": "NA10",
+      "status": "built",
+      "commits": [
+       "6051361aa8dfe4259cb41aa59998750b9ae5b27c",
+       "42de5928c23884371355eb437b1d29772e53609a"
+      ],
+      "tests": [
+       "tests/test_audit_unanswered_more.py::test_NA10_an_835_line_dated_by_its_service_period_answers_its_ema_line",
+       "tests/test_audit_unanswered_more.py::test_NA10_a_period_dated_payment_ema_never_posted_is_money_to_post",
+       "tests/test_audit_unanswered_more.py::test_NA10_guard_a_period_of_several_days_stays_undated_as_in_detection",
+       "tests/test_audit_unanswered_more.py::test_NA10_a_period_dated_payment_that_names_no_claim_is_money_to_post_on_its_own_day",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA10_a_period_dated_answer_is_read_as_detection_reads_it"
+      ],
+      "break_checks": [
+       "temp.sc_svc dated by l.service_date again: caught",
+       "temp.sc_svc's WHERE without the period: caught",
+       "never posted's line read: SELECT and WHERE back to l.service_date: each caught",
+       "PARTIAL_LINES_SQL: SELECT and WHERE back to l.service_date: each caught (the money-to-post test reads it through _bill_postings)",
+       "query plan on the file store: the dated read still uses ix_lines_svc_date (MULTI-INDEX OR)",
+       "every break restored and checked byte for byte (cmp)"
+      ],
+      "adds_lines": true,
+      "doc_sentence": "An 835 line with no date of service of its own is dated by its one-day service period, else its claim's one-day statement, as detection dates it, in the answers the audit reads and in the payments it checks against EMA's postings; a period of several days still names no day.",
+      "notes": "Reviewed: right. adds_lines: period-dated lines now enter temp.sc_svc, which the denial, takeback and G2211 rules read too, and never posted's line read (detection already reads them), so a denial, a takeback or a payment to post on such a line can be counted for the first time. Merge note: that sc_svc change reaches the denials and takebacks groups' rules; _usual_rates, _denial_cases, COST_SHARE_209_SQL and SHORT_PAY_SQL still read l.service_date (other groups' rules; the reproducer suggested them for one reading everywhere). selfcheck now imports archive.LINE_DAY_SQL at its top (archive imports only the standard library at its top: no cycle)."
+     },
+     {
+      "id": "NA1c",
+      "status": "built",
+      "commits": [
+       "7df60d59cdb0a305d116bad3d153db895951ed8a",
+       "42de5928c23884371355eb437b1d29772e53609a"
+      ],
+      "tests": [
+       "tests/test_audit_unanswered_more.py::test_NA1c_a_g2211_never_answered_beside_a_visit_billed_with_modifier_25_is_no_money",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA1c_a_g2211_beside_a_visit_billed_with_modifier_25_is_on_no_list"
+      ],
+      "break_checks": [
+       "G2211 skip removed: caught",
+       "payer group dropped from the visit test (any payer's visit with 25): caught",
+       "every break restored and checked byte for byte (cmp)"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A G2211 no payer answered beside a visit its payer answered billed with modifier 25 that day is no money never answered (MLN Matters MM13473), as the denial and write-off rules read it.",
+      "notes": "Reviewed: right, and read exactly as _cov_auto_writeoffs reads it (EMA's payer group against the 835's visits with 25, _Facts.visits_25). A visit with another modifier or none, another payer's visit, another day or another bill leaves the G2211 a gap; the claim's other lines are untouched. NA1's detection rule is not this group's."
+     }
+    ],
+    "test_runs": [
+     "Step 5 set (31 files: every test file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION, every file naming unanswered_claims, never_answered_dates, g8_due or sent_due, tests/test_ema_checks*.py, tests/test_cloud.py, tests/test_runlog.py, tests/test_docs.py) on head f5c496c4, Python 3.13.18 / SQLite 3.53.1, ANTHROPIC_BASE_URL unset, in 9 runs: 2599 passed, 1 skipped (test_docs.py:616, the private-word scan: REMITWATCH_PRIVATE_WORDS not set)",
+     "tests/test_audit_unanswered_more.py on Python 3.12.3 / SQLite 3.45.1: 146 passed",
+     "tests/test_audit_unanswered_more.py on Python 3.11.1 / SQLite 3.40.0: 98 passed, 48 skipped (the image store kind: that build has no Connection.serialize, as CLAUDE.md expects)",
+     "Detection's tests after the builders' G8 refactor (test_ema_checks, test_ema_wiring, test_fx_837, test_fx_windows, test_gap_one_claim, test_payer_windows, test_rv_check_setting_price, test_rv_d_needs): 425 passed",
+     "Scenario file plans/progress/money-gaps/scenarios/unanswered_scenarios.py copied as tests/test_scratch_gapdiag_unanswered.py (deleted, never committed): on the head 27 of 62 fail as expected (they assert main's gaps for NA1c, NA2 a-d, NA3 a, b, d, NA5, NA6, NA7b, NA9e2, NA10 a, b); the guards pass except the NA2 guard's comparison of the line with the item's own date (the line now carries the item's last day, 2028-04-05, its legal day)",
+     "The side-by-side tests on the base code 0a348cbd (selfcheck.py and ema_checks.py checked out from it, then restored): 12 of 14 fail on the file store; the two that pass are the overdue resend and the A/R-named NA5 control",
+     "Break checks: 40 breaks with tools in the scratchpad (brk.py: copy, break, run, restore, cmp); 38 caught by the builders' tests, 2 caught only after a5f3a11's tests"
+    ],
+    "notes": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/g2-unanswered, branch g2-unanswered, head f5c496c4e9b752013ef850d170ef24eb9982b561, 14 commits on 0a348cbd: the builders' ten (no uncommitted diff was left; the main checkout's wip README lists the same ten) and four of mine: a5f3a11 (NA3: tests for two parts no test caught), f51f31e (NA6: the copy rule reads an 835 EMA never posted), 42de592 (side-by-side tests: real detection, then the audit, on the file store, the compact store and its image, for all six items), f5c496c (the NA6 extension side by side). Patches: /tmp/claude-0/s/930212557688/scratchpad/patches_r2/unanswered/0001 to 0014. Scratch test copies deleted; the tree is clean (tests/test_scratch_isolation.py is a tracked file from earlier history, untouched). No docs, plans, AUDIT_VERSION or NEW_RULES_WORDS changed.\n\nReview of the builders' commits: each read against detection (G8 in ema_checks.unanswered_claims, the 837 and exports passes' _open_claim_dates and waits in detect.py, states.windows) and broken part by part. All ten are right by the money and the owner's rules; one gap of scope (NA6 read only EMA's answers: fixed in f51f31e) and two untested parts (tests in a5f3a11). G8 now calls ema_checks.never_answered_dates and g8_due with exactly the results it gave (detection's tests unchanged and green); sent_due is the audit's only (the passes' wait, without the paper-check wait).\n\nadds_lines true for NA2, NA3 and NA10 (see each item): the version 4 words should name them at merge.\n\nResidual differences found while reviewing, not built (no new item type needed for any of my items): (1) the exports pass's paper-check wait (C15) for payers whose checks reach EMA with no 835; (2) a line keyed by its EMA claim number whose 837 went out is waited for and dated by G8's clock (detection's waiting view names its EMA claim); (3) the exports pass's send basis when EMA gives no submission date; (4) proof of timely filing only by a send to the newest send's payer; (5) an 835 answer under a bill no EMA claim carries, for NA6. Observation (the write-offs group's too): _cov_unanswered skips a service any of whose EMA claims is void, with no count: a silent skip outside this round's items.\n\nMerge notes: NOTE_FIGURES and _row_notes (waiting_*, copy_*) collide with short_payments and denials; _item_index (claim items filed by EMA claim) with holdings; _cov_unposted (LINE_DAY_SQL) with unposted; the sc_svc dating (NA10) reaches the denials and takebacks rules. f51f31e touches only _Facts.copies (new in this group) and _cov_unanswered's docstring.\n\nLeft for the owner, not decided here: NA8 (a patient row on the claim hides it from G8), NA4 (whether 'unseen' counts as held; a stale Production), the NA2 (d) caveat on a payer whose limit is not known, and whether a line detection holds on its waiting view because the feeds stop before its due day counts as held (the audit counts it a gap named feed_behind, as the reproducer asked)."
+   }
+  },
+  {
+   "label": "build:unposted",
+   "value": {
+    "group": "unposted",
+    "head_commit": "c50ce2f5bacec74cfe91c4db0183b3121c1c70a3",
+    "items": [
+     {
+      "id": "NP7",
+      "status": "built",
+      "commits": [
+       "b0c1a432184d51ae50ddd5298c080a25bc2cf22f"
+      ],
+      "tests": [
+       "test_np7_an_old_835_of_another_payer_under_the_same_number_is_another_check",
+       "test_np7_an_old_835_of_the_same_payer_paid_before_productions_first_posting_is_left_out",
+       "test_np7_control_without_the_old_835_the_money_is_posted_elsewhere",
+       "test_np7_an_old_835_of_the_same_payer_across_a_year_end_is_left_out",
+       "test_np7_one_check_split_over_two_835s_paid_the_same_day_before_the_span_is_one_check",
+       "test_np7_guard_a_check_split_over_two_835s_is_still_summed",
+       "test_np7_guard_a_number_two_payers_used_in_the_span_keeps_the_second_payers_money",
+       "test_np7_an_over_posting_of_one_payers_check_never_pays_another_payers_check_of_that_number",
+       "test_np7_emas_money_no_835_is_named_for_goes_to_its_own_payers_check_of_the_number",
+       "test_np7_emas_money_under_a_number_one_payer_used_goes_to_that_check",
+       "test_np7_an_835_before_the_span_an_ema_check_was_paired_with_stays_in_its_check",
+       "test_np7_a_payment_the_audit_judges_is_never_left_out_of_its_check",
+       "test_np7_emas_check_the_ledger_matched_to_another_payers_835_is_that_payers"
+      ],
+      "break_checks": [
+       "Reviewed (an earlier builder's commit): its tests run against its parent's selfcheck.py in a scratch copy: 27 of 39 cases fail for the reason claimed (the old 835 joins the check, another payer's over-posting pays this payer's check, the direct _whole_checks cases); the 12 cases of its guards pass."
+      ],
+      "adds_lines": true,
+      "doc_sentence": "A check is judged whole by its number and its payer: an 835 another payer sent under the same number is another check, and an 835 paid before Production's first posting that no EMA check names is left out of the check (it is counted with the payments that could not be checked), unless another 835 of the check was paid the same day.",
+      "notes": "Kept as it was. It is right by the money both ways: only the whole-check cap moves, and a line still needs its bill short. It adds lines: one payer's over-posting under a shared number no longer hides another payer's money to post. Accepted risk named in the catalog: a check split over two 835s whose payer names fall in two payer groups is no longer summed. Not changed, and older than this branch: when the ledger matches EMA's check to an 835 of a number the audit does not read, that money still goes to the check of its own number."
+     },
+     {
+      "id": "NP12",
+      "status": "built",
+      "commits": [
+       "9faef13d86c9f92d070ac11339f317c8c91f4466"
+      ],
+      "tests": [
+       "test_np12_a_big_check_posted_40_dollars_short_keeps_the_40_dollars_to_post",
+       "test_np12_80_cents_short_on_a_big_check_is_rounding",
+       "test_np12_a_check_short_by_80_cents_beside_a_posting_to_move_keeps_no_rounding_line",
+       "test_np12_only_what_ema_posted_over_on_the_checks_other_bills_moves",
+       "test_np12_a_big_check_ema_posted_over_moves_its_short_line",
+       "test_np12_the_payments_own_fee_explains_what_the_big_check_is_short_by"
+      ],
+      "break_checks": [
+       "Reviewed (an earlier builder's commit): its tests against its parent's selfcheck.py: 9 of 18 cases fail (the $40 short kept as money to post, only the over on the check's other bills moved, the payment's own fee explained); its 3 guards (80 cents of rounding, a check EMA posted over) pass."
+      ],
+      "adds_lines": true,
+      "doc_sentence": "A check counts as posted in full only when EMA holds it within $1, or more: a large check EMA posted short keeps what it is short by as money to post, and only what EMA posted over the 835 on the check's other bills is a posting to move.",
+      "notes": "Audit part only. Built as a stricter 'posted in full': C4's $1, never its 0.5% share. Under $1 is still rounding, which the bill-by-bill comparison already drops. Because a check short by more than $1 is now judged as posted short, only what EMA posted over on the check's other bills goes to the posted-elsewhere note. That is exactly what the catalog's fix asks for. NP12's detection part (K8 before C4's tolerance) belongs to the detection group."
+     },
+     {
+      "id": "NP-L",
+      "status": "built",
+      "commits": [
+       "c6bc0097857e78a774397f65d1b95088c73bb38e"
+      ],
+      "tests": [
+       "test_np_l_an_item_of_another_kind_in_work_now_never_lists_money_to_post",
+       "test_np_l_a_gap_never_names_an_item_of_another_kind",
+       "test_np_l_the_payments_own_item_holds_or_names_the_line",
+       "test_np_l_an_item_on_the_service_that_asks_for_the_posting_lists_it",
+       "test_np_l_a_persons_decision_on_the_service_still_holds_its_money_to_post",
+       "test_np_l_the_payments_item_in_work_now_lists_it_beside_a_decision_on_the_service",
+       "test_np_l_other_kinds_of_money_are_still_held_by_their_services_items"
+      ],
+      "break_checks": [
+       "Reviewed (an earlier builder's commit): its tests against its parent's selfcheck.py: 28 of 34 cases fail (an item of another kind in Work now listed the money; a gap named an item of another kind; the payment's own item); its guards pass."
+      ],
+      "adds_lines": false,
+      "doc_sentence": "Money to post is listed only by an item that asks someone to post it (the payment's own item, or one of that kind on the service): an item of another kind on the same service neither lists it nor is named by its gap, while a person's decision on the service still holds it.",
+      "notes": "This is the reproduce file's CAVEAT (line lookup). It adds no line but moves lines from listed to gap, so the not_posted row's gap figure grows. A person's decision on any item of the service still holds the money, as the existing two-kinds-on-one-service test in tests/test_money_review_fixes2.py requires (the owner's rule 2). _line_entries is shared, and only its era_payment_not_posted branch changed. Merge note: this change collides with the takebacks and holdings groups' edits to _line_entries."
+     },
+     {
+      "id": "NP8 (3)",
+      "status": "built",
+      "commits": [
+       "2997f1856e6ac2a3cb1f1e228e312463372d435b",
+       "af69a6211662b7c3f462d657b565dadf578e35ab"
+      ],
+      "tests": [
+       "test_np8_3_an_informational_remittance_beside_another_payers_funded_835_is_no_money_to_post",
+       "test_np8_3_the_same_payers_informational_copy_is_no_money_to_post_nor_paid_twice",
+       "test_np8_3_no_funded_835_is_money_to_ask_the_payer_for_never_money_to_post",
+       "test_np8_3_a_recovery_the_payer_took_keeps_the_remittance_funded",
+       "test_np8_3_a_recovery_reason_that_took_no_money_leaves_the_remittance_informational",
+       "test_np8_3_a_negative_deposit_moved_money_and_stays_counted",
+       "test_np8_3_a_non_remittance_that_reports_a_deposit_is_informational_too",
+       "test_np8_3_an_informational_reversal_never_hides_another_bills_short_posting",
+       "test_np8_3_a_remittance_that_moved_no_money_ema_posted_a_check_under_stays_the_bills",
+       "test_np8_3_a_remittance_that_moved_no_money_is_no_part_of_a_check_judged_whole"
+      ],
+      "break_checks": [
+       "Reviewed (an earlier builder's commit 2997f18): its tests against its parent's selfcheck.py: 21 of 42 cases fail; its guards pass (a recovery PLB keeps the remittance funded, a negative deposit, a check EMA posted under the NON number).",
+       "Review fix af69a62, in a scratch copy: the informational remittance kept among a check's members: 3 fail; the set not passed to the whole-check reading: 3 fail."
+      ],
+      "adds_lines": true,
+      "doc_sentence": "A remittance that moved no money (BPR04 'NON' or a $0 deposit) funds nothing unless the payer took the money by a recovery (WO, 72, FB and the like): what it reports paid is never money to post, and it is no part of any bill's comparison or any check judged whole.",
+      "notes": "The review found one place the fix did not reach. _whole_checks still summed a NON remittance sent under the number of the payer's own funded check, so a check EMA posted in full looked short and a posting to move became a false gap. Fixed in af69a62. Two catalog pins named control or refuted change on purpose. The same payer's NON copy is no longer counted 'paid twice': it moved no money, so no refund is owed. NP8 (3) adds lines: an informational reversal no longer hides another bill's short posting. Left for the owner: money a payer reported on an informational remittance with no funded twin (C4's 'payment never arrived' item) is counted on no row of the audit. The branch base counted it as money to post only when a CS PLB happened to be on it. Whether it becomes its own kind (money to ask the payer for) is the owner's call."
+     },
+     {
+      "id": "NP8 (4)",
+      "status": "built",
+      "commits": [
+       "cfbafd9f0a1a72da0446bb310a51fb051e41bb48"
+      ],
+      "tests": [
+       "test_np8_4_a_takeback_named_by_the_payers_claim_number_takes_the_payment_back",
+       "test_np8_4_the_payers_claim_number_inside_the_reference_or_in_lower_case_names_the_claim",
+       "test_np8_4_a_takeback_named_by_the_claim_id_on_a_bill_with_no_ema_lines_takes_the_payment_back",
+       "test_np8_4_a_takeback_of_part_of_the_payment_leaves_the_rest_to_post",
+       "test_np8_4_a_reference_that_names_no_claim_on_file_leaves_the_money_to_post",
+       "test_np8_4_a_payers_claim_number_two_bills_carry_names_neither",
+       "test_np8_4_two_words_that_name_two_claims_name_neither",
+       "test_np8_4_the_payers_claim_number_on_the_claim_in_lower_case_is_named_in_capitals",
+       "test_np8_4_a_claim_number_on_two_claims_of_one_bill_names_no_one_claim",
+       "test_np8_4_a_reference_with_claim_ids_of_two_bills_names_no_claim_by_a_number_beside_them",
+       "test_np8_4_another_payers_claim_number_names_none_of_this_payers_claims",
+       "test_np8_4_on_a_bill_with_no_ema_lines_a_takeback_takes_what_a_posted_check_paid_first",
+       "test_np8_4_on_a_bill_with_no_ema_lines_a_takeback_leaves_the_largest_service_to_post_first"
+      ],
+      "break_checks": [
+       "The work in hand against HEAD's code: 21 cases fail, the 21 cases of the guards pass.",
+       "No claim-number resolution in _plb_by_bill: 15 fail.",
+       "Payer ignored when matching a number: 3 fail.",
+       "A number carried by two claims accepted, as the whole reference: 6 fail; as a word: 3 fail.",
+       "Words never read: 3 fail. Words read beside claim ids: 3 fail. Two words naming two claims accepted: 3 fail.",
+       "The claim's own number not folded to capitals (in the SELECT or in the WHERE): 3 fail each.",
+       "No takeback on a bill with no EMA lines: 21 fail. Takeback not taken from the posted checks first: 6 fail. Smallest service placed first: 3 fail.",
+       "Each break was made in a copy and restored; cmp identical."
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A takeback whose reference holds no claim id names the claim whose payer's claim number it is (the whole reference, or a word of six characters or more, in any case), when that payer's number is on exactly one claim; on a bill EMA has no line for, a takeback takes from the money to post after what the checks EMA posted paid the bill.",
+      "notes": "Finished the earlier builder's work in hand, which matched the 08:55 checkpoint exactly. Four of its breaks were caught by no test, so I added four test cases: a word naming two claims, two words naming two claims, the claim's own number in lower case, and the order of services on a bill with no EMA lines. On a linked bill, K8 used to explain the money after the fact. Now the takeback is netted in the bill's own comparison: there is no gap either way, and the catalog's refuted NP8(4) pin no longer shows explained_cents. Detection's ledger (detect._plb_names) matches the payer's claim number in exact case, while the audit ignores case; this is noted for the detection group."
+     },
+     {
+      "id": "NP6b",
+      "status": "built",
+      "commits": [
+       "35ecae3eff918ffbae75e670456fdc537781ce18",
+       "c50ce2f5bacec74cfe91c4db0183b3121c1c70a3"
+      ],
+      "tests": [
+       "test_np6b_a_service_productions_box_does_not_cover_is_counted_unchecked",
+       "test_np6b_two_claims_of_one_payment_outside_the_box_are_one_payment_unchecked",
+       "test_np6b_a_claims_statement_dates_decide_as_c4_reads_them",
+       "test_np6b_a_takeback_outside_the_box_is_never_counted_as_money_unchecked",
+       "test_np6b_money_the_claim_was_paid_above_its_line_is_counted_unchecked_too",
+       "test_np6b_a_claim_inside_the_box_beside_one_outside_it_stays_money_to_post",
+       "test_np6b_guard_a_covered_claim_of_a_payment_c4_drops_stays_a_line",
+       "test_np6b_a_posted_date_box_covers_the_payment_whatever_its_service_date",
+       "test_np6b_a_box_reported_too_soon_after_the_payment_cannot_show_it"
+      ],
+      "break_checks": [
+       "Before the fix: 18 cases fail (gaps of $85 and $70 counted), the 6 cases of the guards pass.",
+       "All breaks below were made in a scratch copy. No claim read as blind: 24 of 30 fail.",
+       "Blind rows kept by _cov_unposted's own reading: 24 fail. Blind rows kept by the bill comparison: 24 fail.",
+       "As-of ignored: 3 fail, once the test's box held the service day. Posted-date boxes dropped: 3 fail, with a service file beside a posted-date file. Statement dates ignored: 3 fail.",
+       "Counted per claim instead of per payment: 3 fail. A negative blind amount counted: 3 fail.",
+       "No Production box on file read as blind: 33 fail (the NP-L and NP7 hand-built stores).",
+       "The posted-date prefilter alone: no test fails, as expected. It only saves a read, since _remit_covered tests the posted boxes again."
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A claim of a payment EMA never posted whose service Production's report cannot show (its service dates in no box reported at least 21 days after the payment, and no posted-date box covering the payment) is counted with the payments that could not be checked, never as money to post.",
+      "notes": "Each claim is judged with C4's own test (ema_checks._remit_covered) and C4's claim dates (statement dates, else the lines' first and last). The money is counted once per payment in the unchecked figures and left out of the bill's comparison. One extra pass reads the claims of never-posted payments that no posted-date box covers. A store with EMA's checks and no Production file on file is judged as before. Operational note for the owner: if Production 2025 is not exported again, 2025 services paid well after its as-of become unchecked. They show in dollars on the not_posted row, and C4 already treats them the same way. c50ce2f only rewords this item's summary at the top of the test file. Merge note: this collides in text with the unanswered group's NA10 (LINE_DAY_SQL in _cov_unposted's rows query and docstring)."
+     },
+     {
+      "id": "NP11",
+      "status": "built",
+      "commits": [
+       "d2695c1aa529b3c37ebc140b8356790ba505afaa"
+      ],
+      "tests": [
+       "test_np11_the_payers_own_recovery_on_a_bill_with_no_trusted_link_is_explained",
+       "test_np11_guard_with_a_trusted_link_the_recovery_is_explained_as_before",
+       "test_np11_a_recovery_that_does_not_match_the_money_added_is_never_netted",
+       "test_np11_once_the_payer_answers_the_claim_again_its_own_recovery_is_no_longer_netted",
+       "test_np11_a_payment_ema_never_posted_is_money_to_post_net_of_the_payers_own_recovery"
+      ],
+      "break_checks": [
+       "Before the fix: 9 cases fail (a $20 gap held by the done P4 item; $110 to post where C4 lists $90); the guards pass.",
+       "All breaks below were made in a scratch copy. Recovery not subtracted from the check's short: 9 of 18 fail.",
+       "Every recovery PLB netted, matched or not: 3 fail. The recoveries never read: 9 fail.",
+       "C4's own offsets read directly, without its bring-back after a new answer: 3 fail."
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A check whose bills have no link the audit trusts nets the money the payer added to its own lines and kept back on the same remittance, as detection does: that money is explained, never money to post, until the payer answers the claim again.",
+      "notes": "Built the audit part only (P4 done). The recovery is read through C4's own claim-by-claim reading (offset_self from ema_checks._claims_unposted). It is read only for unlinked payments of short checks that carry a recovery PLB, found in one PLB pass. So C4's limits hold: amounts matched to $1, never more than the payer kept, and nothing once the payer answers the bill again. Done items still never hold a line. Left for the owner: after a reversal and a new answer, the add-on the payer took back twice stays counted as money to post, because the audit follows C4; it is really money to ask the payer for, a question of label. Not changed, and older than this branch: a check holding a linked P4 payment beside an unlinked payment keeps the linked add-on, because the cap is per check. NP11 (worked, stale) belongs to the self-check (NP5's fix) and is not built here."
+     }
+    ],
+    "test_runs": [
+     "tests/test_audit_unposted_more.py on Python 3.13.18 / SQLite 3.53.1 at c50ce2f: 244 passed",
+     "tests/test_audit_unposted_more.py on Python 3.11.1 / SQLite 3.40.0 (Vercel's) at af69a62: 163 passed, 81 skipped (the image kind: that build cannot serialize a store image)",
+     "Step 5 at af69a62, the 22 files every test file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION, plus tests/test_docs.py, on Python 3.13 in three shards: 916 + 852 + 469 = 2237 passed, 1 skipped (the private-word scan: REMITWATCH_PRIVATE_WORDS not set)",
+     "After NP6b: the 9 files that read money to post (test_audit_holdings, test_audit_money_rules, test_ema_pages2, test_money_review_fixes, test_money_review_fixes2, test_money_review_fixes2_words, test_money_table, test_results, test_guard_unposted_claims): 1370 passed",
+     "The catalog's pins (plans/progress/money-gaps/scenarios/unposted_scenarios.py, run as a scratch test in a scratch copy, file store) at af69a62: 10 pins flip because their mechanisms are fixed (NP6b, NP7, NP8(3) twice, NP8(4) twice, NP12, both caveat pins, NP11 P4); 29 hold (NP1 to NP6, NP9, NP10, NP11 worked and stale, and their controls and causes)"
+    ],
+    "notes": "Branch g2-unposted in /home/user/Billing-Optimizer/.claude/worktrees/g2-unposted, at c50ce2f5bacec74cfe91c4db0183b3121c1c70a3, base 0a348cbd. It has 9 commits. The patches are in /tmp/claude-0/s/930212557688/scratchpad/patches_r2/unposted/ (0001 to 0009, from git format-patch). Only remitwatch/selfcheck.py and tests/test_audit_unposted_more.py change. AUDIT_VERSION, NEW_RULES_WORDS, the docs and plans/ are untouched. No scratch file is committed, and my scratch files are deleted. tests/test_scratch_isolation.py is a tracked file of the project, not mine. Nothing was pushed and no network was used.\n\nReview of the earlier builders' four commits (NP7, NP12, NP-L, NP8 (3)). Each is right by the money both ways and follows the owner's rules. Each one's tests run on the three store kinds and fail against the commit's parent, while its guards pass. The review found one defect, in NP8 (3): the whole-check reading still summed a remittance that moved no money. It is fixed in a new commit, af69a62. No history was rewritten. The NP8 (4) work in hand matched the 08:55 checkpoint exactly. I committed it with four more test cases covering breaks no test had caught.\n\nNo item needs a new item type.\n\nLeft for the owner:\n(1) Money a payer reported on an informational remittance with no funded twin (C4's 'payment never arrived' item) is counted on no row of the audit. Should it be a kind of its own, money to ask the payer for?\n(2) NP6b depends on Production's boxes. 2025 services paid long after Production 2025's as-of are now counted unchecked, as C4 already treats them. Exporting Production 2025 again would make them checkable.\n(3) NP11: after a reversal and a new answer, the add-on the payer took twice stays counted as money to post, because the audit follows C4. That is a question of label.\n(4) NP7's accepted risk: a split check whose payer names fall in two payer groups is no longer summed.\n\nMerge notes: _cov_unposted collides with the unanswered group's NA10 (its rows query, with c renamed cl, and its docstring). _line_entries (NP-L) collides with the takebacks and holdings groups. Resolve each by reading both sides and running both groups' tests."
+   }
+  },
+  {
+   "label": "review:unanswered",
+   "value": {
+    "group": "unanswered (NA2, NA3, NA5, NA6, NA10, NA1c: the audit's side of each)",
+    "applied_on": "Ran `git checkout -q --detach 0a348cbde803af6ba5895dfbc38ae27afd7ca387`, then `git am -3` of the 14 patches in patches_r2/unanswered. All 14 applied cleanly, so no cherry-pick was needed. The worktree HEAD is ecf2ec9, and its tree is byte-identical to f5c496c (git diff is empty). Mapping from applied commit to original: 4e78179=7574823, 836fa2c=7bf4028, 8e77818=308f135, 4eebacd=032c6f7, 82deaf4=6051361, 6623fe6=e40b6e0, 1adfeda=9d6801b, ade15e4=16a4b22, b945cbb=7df60d5, 7e63d4b=7faf4ff, e5cdf8a=a5f3a11, de5aff5=f51f31e, 321602c=42de592, ecf2ec9=f5c496c. I committed nothing, pushed nothing, and left the worktree clean (my scratch test was removed).",
+    "verdicts": [
+     {
+      "commit": "7574823309b9c25c4dfd10aa236294ae379631ba",
+      "id": "NA2",
+      "verdict": "fix_needed",
+      "reasons": "The G8 refactor is right: never_answered_dates gave the same file_by, limit, early, legal, deadline and timely as the old inline code on 20,000 random cases across payer kinds, its 'last' matched states.windows' last day on 5,000 random NO_ANSWER items, and detection's tests are green. Two things still need fixing in the audit's side.\n\n(a) The plan fact was dropped, and this can hide recoverable money. Before this commit _cov_unanswered dated a line with `_windows(group, kind, **_rule_facts(plan=e.get('plan'), payer_name=e.get('payer')))`. never_answered_dates passes only the payer's name, so a plan that names its state is lost (codes.plan_state; EMA names plans '<plan> Medicaid of Ky'). Case: EMA line with payer group Anthem / BCBS, kind medicaid, primary payer 'ANTHEM MEDICAID', plan 'ANTHEM KENTUCKY MEDICAID', service 2026-01-05, first charge 2026-04-20, audit run on 2026-06-25. At base this is a gap to 2027-05-10. At head it is past_window dated 2026-04-05, so $90 is counted as lost although Kentucky's 365-day limit runs to 2027-01-05. G8 does not read the plan either, so the audit can no longer show detection's miss. Change: let never_answered_dates take the plan (a `plan` keyword passed with payer_name to filing_rule and appeal_rule, with file_by and limit built from that rule instead of the payer-only _filing call), and have _cov_unanswered pass plan=e.get('plan') as it did before. G8 can keep its payer-only call; its expired item then shows as a gap held as expired.\n\n(b) `reached` reads Production's line status (ema_lines.status_class), but G8 and C3f read each claim's newest status (ema_checks.claim_statuses, where the A/R wins a tie). Case, with real detection on the file, compact and image stores: Blue Cross claim 337, service 2026-01-05, charged 2026-01-07, Production says 'Rejected', the A/R of 2026-06-01 says 'Payment Pending'. On 2026-06-10 G8 lists NO_ANSWER in work_now with last day 2028-04-05, while the audit counts the line past its window on 2026-04-05 (base listed it). In the reverse case (Production 'Payment Pending', A/R 'Rejected') the REJECTED_PRE_PAYER item expired on 2026-04-05 but the audit keeps a gap to 2028-04-05. Change: read each EMA claim's newest class from claim_statuses (one call per audit, over the links of the lines this rule dates), falling back to status_class only where no newest status is known. Then reached = not every claim's class in {rejected, not_sent}.\n\nA prototype of both changes makes every case agree with detection and keeps all 146 tests of the group green.",
+      "checks_run": "Put 0a348cb's remitwatch/ under 7574823's tests: all 23 of its NA2 tests fail. Random equivalence check of the old G8 dating against never_answered_dates (20,000 cases). Random comparison of 'last' with states.windows (5,000 cases). My scratch tests (KY plan on the kind stores; Production and A/R disagreeing, side by side on file, compact and image) fail at head and at base where stated, and pass with the prototype. Full 42-file set at head on Python 3.13 / SQLite 3.53: green. The new file on Python 3.11.1 / SQLite 3.40.0: green."
+     },
+     {
+      "commit": "e40b6e0d16727648261b87cf600d0df5c19fbed3",
+      "id": "NA2",
+      "verdict": "accept",
+      "reasons": "Correct as written: a service is treated as having reached the payer unless every one of its EMA claims is rejected or not sent, so a claim with no status or a status word EMA's dictionary does not know counts as reached, which is how G8 lists it. Its test fails without the change. Once 7574823's status fix lands, this same rule should be applied to the claims' newest status classes rather than Production's.",
+      "checks_run": "Put 82deaf4's code under e40b6e0's test: 3 of 3 fail. Green at head on 3.13 and 3.11."
+     },
+     {
+      "commit": "9d6801bf01eb830f78cce32d3f911461368d7d6b",
+      "id": "NA2",
+      "verdict": "accept",
+      "reasons": "Correct: a bill is judged on time by its first send (a non-void 837 BHT date, or EMA's exports' submission date, merged across both sources) and its answer is due from the newest send, as P1 and P2 do. sends() makes one grouped pass per table. Residuals all overcount, so they show up as gaps rather than hiding money: any payer's send counts as proof of timely filing, where detection accepts only a send to the payer the claim now goes to; a void that is the newest send ends the claim in P2, but the audit keeps it a gap from the previous send; and lines keyed by 'link:', or bills whose first send predates the 837s and exports on file, are judged by what is on file.",
+      "checks_run": "Put 6623fe6's code under 9d6801b's test: 3 of 3 fail. Green at head."
+     },
+     {
+      "commit": "42de5928c23884371355eb437b1d29772e53609a",
+      "id": "NA2,NA3,NA5,NA6,NA10,NA1c",
+      "verdict": "accept",
+      "reasons": "Side-by-side tests with invented data and real detection, on the file and compact stores and the image reopened after detection. With 0a348cb's code, 39 of 45 fail. The 6 that pass are guards: a resend whose answer is overdue, and NA5 with the A/R naming the claim. None of them needs changing for the fixes asked above.",
+      "checks_run": "Ran them against 0a348cb's remitwatch/: 39 failed, 6 passed. Green at head on 3.13 (all three stores) and on 3.11 (the image store is skipped there)."
+     },
+     {
+      "commit": "7bf4028bb8336596d77e7f2891dafc750539a746",
+      "id": "NA3",
+      "verdict": "fix_needed",
+      "reasons": "The clocks match detection: sent_due gives the newest send + 30 days or the service date + svc_p95, judged against answers_through, as P1 and P2 do; g8_due gives the first charge + max(30, charge_p95), judged against Production's as_of, as G8 does. The waiting note row and the renaming of no-item gaps to feed_behind are sound.\n\nThe gap: the waiting branch also counts a claim EMA shows rejected before the payer as 'billed and not yet due an answer'. Detection never waits on a rejected claim: P1 lists it at once, C3f lists it at once, and G8 leaves it to them. Case: EMA line, Blue Cross 99213 $150, service 2026-05-28, charged 2026-05-30, status_class rejected, no 837, Production as_of 2026-06-09. On 2026-06-10, with no item, head counts waiting_n=1; it should be a gap dated by the limit, 2026-08-26.\n\nChange: the waiting branch should skip a line whose EMA claims are all rejected (for example add `and not e['status'] <= {'rejected'}`, read from the newest status classes per 7574823's fix). not_sent claims should keep waiting, because P1 waits for an unsent claim against the exports' day. The prototype gives a gap dated 2026-08-26 and keeps the NA2 and NA3 tests green.\n\nResiduals the builder named (the longer wait for paper payers, stakes.answer_wait; feed_date versus the raw newest_835 only changing the gap's holding name; a payer whose own remittances stop, NA4) are acceptable.",
+      "checks_run": "Put 4e78179's code under 836fa2c's tests: 12 of 12 fail. My rejected-claim test fails at head on all three stores and passes with the one-line prototype. Green at head on 3.13 and 3.11."
+     },
+     {
+      "commit": "a5f3a1194d601b493a4ff789eb1b146bf17fa1fa",
+      "id": "NA3",
+      "verdict": "accept",
+      "reasons": "Test only. It covers the cases where no feed can show an answer, and checks that a line whose item RemitWatch set aside or expired keeps that item's holding and id. Invented data, all three stores.",
+      "checks_run": "Green at head on 3.13 and 3.11."
+     },
+     {
+      "commit": "308f13585778ae7a23deede085465bed29f93ffb",
+      "id": "NA5",
+      "verdict": "accept",
+      "reasons": "Correct: a CLAIM_SIGNALS item is now filed under its bill and also under 'link:<ema_link>', and the set removes the duplicate when the two are the same. Only the never-answered kind reads idx['bill'], and a denial item holds no never-answered line. This matches how EMA-only items were already filed by their link. Residual (the reproducer's fix_risk): an item matched to the wrong EMA claim would hold that claim's lines.",
+      "checks_run": "Put 836fa2c's code under 8e77818's tests: 3 of 6 fail; the 3 that pass are the guard. Side-by-side NA5 test with no A/R row fails at base. Green at head."
+     },
+     {
+      "commit": "7faf4ffadb829e559071caa35f93899a376ea7ba",
+      "id": "NA5",
+      "verdict": "accept",
+      "reasons": "Test only: a claim item holds the lines of its bill that it does not name, and filing it under its EMA claim as well never lists a line twice.",
+      "checks_run": "Green at head on 3.13 and 3.11."
+     },
+     {
+      "commit": "032c6f741cff4aa1c47c3cd59c5a3eefde28babd",
+      "id": "NA6",
+      "verdict": "fix_needed",
+      "reasons": "The 2% charge test, the part test, one copy per answered line, and the copy dollars at the open balance are all right. The problem is EMA's side of the rule: it treats the other claim as answered using line_answered_sql, which counts any answer, including a lone reason row or an adjustment with nothing paid or allowed. That is broader than G8's own rule (_paid_on_another_claim requires the same payer group to have paid) and P1/P2's (paid under another bill).\n\nCase, with real detection on the file, compact and image stores: Blue Cross denied the visit on EMA claim 361 in EMA only (a $0 row under its check and a CO-50 reason row, its $150 left open, no 835). EMA claim 362 has the same patient, day, 99213 and $150, was charged 2026-04-02, and was never answered. On 2026-06-10 G8 lists 362 as NO_ANSWER in work_now. The audit at head counts 362 apart as a copy ($150, 'a balance to take off in EMA, not money to recover') and has no line for the service at all; at base it was listed. With 361's $150 written off as a non-contractual adjustment, 362 is again a copy while G8 lists it. The open claim may be the live rebill of the denied one, so calling it 'not money' hides it, and wherever G8 does not run (a stale Production, for example) it is on no list and in no gap.\n\nChange: on EMA's side, the other claim is the answered service only when its payer paid or allowed it there (ins_paid > 0, an allowed amount, or a contractual write-down). A claim EMA shows answered with nothing paid or allowed is neither the answered service nor an open line. The 835 side, as f51f31e built it, stays. Optional guard: run the copy test after the item lookup so a line an item lists stays listed.\n\nA paid-only prototype keeps all 24 NA6 tests green and lists 362 by G8's item.",
+      "checks_run": "Put 8e77818's code under 4eebacd's tests: 6 of 6 fail. My side-by-side test (the visit denied in EMA on 361, with the balance left open or written off) fails at head on all three stores and passes with the prototype. Green at head."
+     },
+     {
+      "commit": "16a4b228a77887197f7351941e1c3b9f386574cf",
+      "id": "NA6",
+      "verdict": "accept",
+      "reasons": "Test only: a copy is counted at its open balance, and a bill holding one copy of two claims stays a gap of one usual payment.",
+      "checks_run": "Green at head on 3.13 and 3.11."
+     },
+     {
+      "commit": "f51f31ed7c6150204e3d9b9354b39ba3c53dbbb6",
+      "id": "NA6",
+      "verdict": "accept",
+      "reasons": "Correct: the other claim can now be answered in an 835 that EMA never posted, using its own bill, day and code, a first-payer status (1, 19 or 4) and the same payer (_same_payer). G8 skips such a claim by its 835 patient-day-code test, and _cov_denials counts an 835 denial, so the service's money is counted once. Each answered line still takes only one copy. Residual (named by the builder): a visit billed again under a bill no EMA claim carries is not read, so it stays a gap.",
+      "checks_run": "Put e5cdf8a's code under de5aff5's tests: 3 of 6 fail; the 3 that pass are the guard. Green at head."
+     },
+     {
+      "commit": "f5c496c4e9b752013ef850d170ef24eb9982b561",
+      "id": "NA6",
+      "verdict": "accept",
+      "reasons": "Side-by-side test only: a copy of a visit an 835 answered (which EMA never posted) is counted once, as money to post listed by REMIT_NOT_POSTED, with the copy counted apart.",
+      "checks_run": "Fails against 0a348cb's code on all three stores. Green at head."
+     },
+     {
+      "commit": "6051361aa8dfe4259cb41aa59998750b9ae5b27c",
+      "id": "NA10",
+      "verdict": "accept",
+      "reasons": "Correct: LINE_DAY_SQL is exactly detection's load expression. It now dates temp.sc_svc, never-posted's line read and PARTIAL_LINES_SQL, with the claims aliased cl. A service period of several days stays undated, as in detection, and there is no import cycle (archive imports only the standard library at its top). As a check, a period-dated CO-209 line now behaves exactly like its DTM*472-dated control. Merge note: _usual_rates, COST_SHARE_209_SQL, SHORT_PAY_SQL and _denial_cases still read l.service_date (other groups' rules) and should move to LINE_DAY_SQL together.",
+      "checks_run": "Put 4eebacd's code under 82deaf4's tests: 9 of 12 fail; the 3 that pass are the guard for a period of several days. Side-by-side NA10 test fails at base. My CO-209 comparison: base counted the line as a never-answered gap, head counts it like its dated control. Green at head on 3.13 and 3.11."
+     },
+     {
+      "commit": "7df60d59cdb0a305d116bad3d153db895951ed8a",
+      "id": "NA1c",
+      "verdict": "accept",
+      "reasons": "Correct, and the same reading as _cov_denials and _cov_auto_writeoffs: EMA's payer group is checked against the 835's visits billed with modifier 25 (_Facts.visits_25). A visit with another modifier or none, another payer, another day or another bill leaves the G2211 a gap, and the claim's other lines are untouched. Nit: the skip is silent (no note row), as the denial and write-off rules' skips are.",
+      "checks_run": "Put ade15e4's code under b945cbb's tests: the 3 modifier-25 cases fail; the other 15 parametrized cases are guards and pass. Side-by-side NA1c test fails at base. Green at head."
+     }
+    ],
+    "notes": "Tests run:\n- Python 3.13 / SQLite 3.53, at head, the required command over 42 files: every file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION; every file naming a changed ema_checks function; test_ema_checks.py, test_cloud.py, test_runlog.py, test_docs.py; and the new file. Result: 3185 passed, 1 skipped.\n- Python 3.11.1 / SQLite 3.40.0 (scratchpad venv311), the new file: 116 passed, 58 skipped (image).\n- Same environment, test_audit_money_rules, test_audit_holdings, test_audit_holdings_ema, test_selfcheck, test_money_table, test_ema_checks, test_gap_one_claim, test_fx_windows and test_docs: 908 passed, 263 skipped, 2 failed. Both failures are Vercel tidy-run tests that call Connection.serialize, which this build lacks; they are already listed in plans/progress/money-gaps/main_92ec068_py311_failures.txt.\n- Not run: Python 3.12 / SQLite 3.45 (no venv with the pinned libraries here).\n\nEach code commit's tests fail without its code. I checked this at each commit by putting its parent's remitwatch/ under its own tests. Guards pass, as they should.\n\nOther checks:\n- SQL: nothing newer than 3.40, and no outer table inside a subquery's ORDER BY. copies() makes one pass through an indexed temp table. sends() makes one grouped pass per table. facts.answers lookups use the indexed temp.sc_svc.\n- Exceptions: no new except blocks.\n- Data: invented data only, and no em dashes in the diff.\n\nFour fixes are asked for:\n- 7574823: plan facts, and the claim's newest status.\n- 7bf4028: a rejected claim never waits.\n- 032c6f7: on EMA's side, only a claim the payer paid or allowed makes the open one a copy.\n\nCases and prototype:\n- My cases, written as tests of the behaviour the fixes should give: /tmp/claude-0/s/930212557688/scratchpad/na_review/test_scratch_review_na.py (copy it under tests/ to run). All 18 fail at head and all 18 pass with the prototype.\n- The prototype, review only: /tmp/claude-0/s/930212557688/scratchpad/na_review/review_fix_prototype.diff. In a real fix, call claim_statuses only for the links of lines that pass the rule's first filters, not for every 2025+ link. With all four prototype changes applied, the group's 146 tests plus the holdings files pass (454).\n\nDesign note: the audit now dates and waits by detection's own helpers (never_answered_dates, g8_due, sent_due, answers_through, freshness). The catalog sanctioned this ('one helper for both'), but it means a dating mistake in G8 can no longer show up as a gap. The plan case is an example. So the audit should keep every fact it read before.\n\nMerge notes:\n- AUDIT_VERSION is not bumped, although NA2, NA3 and NA10 add lines.\n- The new holding name 'feed_behind' appears in gaps_by_holding and in Ask, but a line's Results row still says 'No item works this line'.\n- _usual_rates, COST_SHARE_209_SQL, SHORT_PAY_SQL and _denial_cases still read l.service_date."
+   }
+  },
+  {
+   "label": "review:unposted",
+   "value": {
+    "group": "unposted",
+    "applied_on": "I ran `git checkout -q --detach 0a348cbde803af6ba5895dfbc38ae27afd7ca387`, then `git am -3` on the nine patches in patches_r2/unposted. All nine applied cleanly: no conflicts, no cherry-pick needed. The result has the same tree as c50ce2f (`git diff c50ce2f HEAD` is empty).\n\nApplied hashes:\n- 6680d89 = b0c1a43 (NP7)\n- 6750b09 = 9faef13 (NP12)\n- 9c989a6 = c6bc009 (NP-L)\n- e7bbbcc = 2997f18 (NP8 (3))\n- 485cd18 = cfbafd9 (NP8 (4))\n- daad178 = 35ecae3 (NP6b)\n- 3ec829f = d2695c1 (NP11)\n- 031dfb6 = af69a62 (NP8 (3) review)\n- 2e107d4 = c50ce2f (NP6b test wording)\n\nThe final head is 2e107d4. The worktree is unchanged and clean. Every experiment ran in copies under /tmp/claude-0/s/930212557688/scratchpad/rv_np_u7. Nothing was committed or pushed.",
+    "verdicts": [
+     {
+      "commit": "b0c1a432184d51ae50ddd5298c080a25bc2cf22f",
+      "id": "NP7",
+      "verdict": "fix_needed",
+      "reasons": "The commit is right in the catalog's case and in its guards:\n- An old 835 under a reused number leaves the check and stays counted unchecked. This covers another payer's 835, and the same payer's across a year end, when it was paid before Production's first posting and no EMA check names it.\n- One payer's check split over two 835s is still summed. The same-day rule keeps a part paid before the span.\n- One payer's over-posting no longer pays another payer's check of the same number.\n\nIt now hides money that the base counted.\n\nProbe P2c uses invented names, in /tmp/claude-0/s/930212557688/scratchpad/rv_np_u7/probe_np.py:\n- BLUE CROSS TEST paid claim 11 $100 and OTHERPLAN HEALTH paid claim 12 $70, under one paper number. Both payments fall inside the span (18 and 26 Mar).\n- EMA posted the $100 on claim 11 under the number, with EMA's payer 'Blue Cross Test Medicare Advantage'. That payer's family is 'anthem|ma'; the 835's payer is '=anthem / bcbs'.\n- Real names split the same way: HUMANA vs 'Humana Gold Plus' (P2b), AETNA vs 'Aetna Medicare Advantage'.\n- ema_ledger._marks finds no 835 in EMA's group, so it gives EMA's check the newest 835 of that number, which is OTHERPLAN's.\n- _whole_checks now trusts that trace_key first. OTHERPLAN's check (paid $70) then holds EMA's $100 and counts as 'full'.\n- Result: claim 18's $70 was never posted, yet it goes to the posted-elsewhere row (moved_cents 7000) and no gap is counted. (This is P2b's numbering; in P2c the line is claim 12.)\n- On base 0a348cb the same world gives a $70 gap (posted_short).\n- C4 misses this money too (over_cents 3000). The audit has lost a case only it caught.\n- P2, P2b and P2c give the same result on the file, compact and image stores, and on 3.11 and 3.12. The control, where EMA's payer is in the posted 835's group, is right.\n\nWhat to change, in _whole_checks:\n- Find the case: an EMA check under a number names a payer whose family, family(name, group), is none of the families of the checks that number keeps, and the number keeps two or more. The number can come from the check, its trace_key or its pair.\n- In that case the ledger chose between the payers' 835s by date alone. Judge that number's checks as one: key it (number, '*'), sum every member, and put all of EMA's money for the number on it, as before NP7.\n- Keep the payer split everywhere else.\n\nI tried this in a scratch copy (/tmp/claude-0/s/930212557688/scratchpad/rv_np_u7/fix_np7_np12_np8_4_idea.diff):\n- P2, P2b and P2c count the $70 again.\n- All 244 cases of tests/test_audit_unposted_more.py pass. That includes test_np7_emas_check_the_ledger_matched_to_another_payers_835_is_that_payers, where EMA's payer is one of the number's payers.\n- These also pass: tests/test_audit_money_rules.py, test_money_review_fixes.py, test_money_review_fixes2.py, test_money_table.py, test_audit_holdings*.py and test_selfcheck.py.\n\nAdd P2c as a test on the three stores.",
+      "checks_run": "- Break check: this commit's tests against its parent's selfcheck.py, in a copy. 27 of 39 cases fail; the 12 guard cases pass.\n- Probes P2 (mismatch and control), P2b, P2c and P5 on the file, compact and image stores, head against base. P5 is one payer using a number twice in the span, with the older or the newer posted; it is right.\n- Read ema_ledger._marks and ema_reports.payer_group_of on real-shaped and invented names.\n- The catalog's NP7 pin turns round at the head, and its control holds.\n- Suites: see notes."
+     },
+     {
+      "commit": "9faef13d86c9f92d070ac11339f317c8c91f4466",
+      "id": "NP12",
+      "verdict": "fix_needed",
+      "reasons": "The commit is right for a check whose payments all have a trusted link:\n- $40 short on a $10,000 check stays money to post.\n- 80 cents is rounding.\n- Only what EMA posted over on the check's other bills moves.\n- K8 explains the payment's own fee.\n\nFor a check with no trusted link, it now counts money that never arrived.\n\nProbe P1:\n- big_check with a $40 vendor fee: PLB CS 'PROCESSING FEE', naming no claim.\n- EMA posted the deposit, so claim 200 is $40 short.\n- One bill of the check (219) has its link in conflict; a facility claim does the same. The payment is therefore not 'linked' and no K8 reading runs.\n- The head counts a $40 posted_short gap on claim 200. C4 lists nothing.\n- The base put the $40 in the posted-elsewhere note.\n- Same result on the three stores and on 3.11 and 3.12.\n\nA fee above 0.5% of such a check was already a gap. NP12 makes every fee above $1 one. The commit message says the cap is 'less what its claims explain, such as the payment's own fee', but for an unlinked payment nothing reads the fee.\n\nWhat to change, in _whole_checks, beside _own_recoveries:\n- Read the unlinked short payments' own fees with ema_checks._trace_fees (PLB CS or AH naming no claim).\n- When what the check is short by, less those recoveries, is no more than the fees plus DIFF_MIN, set its cap to 0 (explained). This is how K8 reads a fee: 'a shortfall no larger than the payment's own fee is the fee'.\n- A check EMA never posted is unchanged.\n\nThe scratch version in the same diff gives explained_cents 4000 and no gap in P1, and the tests listed under NP7 still pass.\n\nAdd P1 as a test.",
+      "checks_run": "- Break check: 9 of 18 cases fail; the 9 guard cases pass.\n- Probe P1 on the three stores, head against base, on 3.13, 3.12 and 3.11.\n- The catalog's NP12 pin turns round, and its cause pin holds.\n- Suites: see notes."
+     },
+     {
+      "commit": "c6bc0097857e78a774397f65d1b95088c73bb38e",
+      "id": "NP-L",
+      "verdict": "accept",
+      "reasons": "Right by the money in both directions.\n\nA line of money to post is now listed, held or named only by an item of the posting kind:\n- the payment's own REMIT_NOT_POSTED item, found through idx['payment'] by the line's tks;\n- or a REMIT_NOT_POSTED item on the service.\n\nWhat changes:\n- An item of another kind no longer counts the line as listed. The task's case is an underpayment item in Work now on the same service as the unposted payment.\n- An item RemitWatch set aside (expired, done, can't check) is no longer the item the gap names.\n- No money leaves the count. Lines only move from listed to gap, or lose a wrong name.\n- A person's decision on any item of the service still holds the money, as tests/test_money_review_fixes2.py's two-kinds-on-one-service test requires. No decision is overridden.\n- Only the era_payment_not_posted branch of the shared _line_entries changed. Every other kind reads as before (the pure test checks this).\n- Every reader (_line_held, the gaps' _held_as, _money_rows through _holders) gets lines that carry their tks.\n\nNotes:\n- REMIT_NOT_POSTED items carry no code, so POSTING_SIGNALS on the service only matters for an item that has one.\n- As before, a person's decision on an item of another kind also holds a payment that came later (for example, a denial they let go). This commit keeps that reading of rule 2.",
+      "checks_run": "- Break check: 28 of 34 cases fail; 6 guard cases pass.\n- Read every caller of _line_entries and _holders.\n- Both catalog CAVEAT pins turn round at the head; test_np8_1 and the NP1 control still hold.\n- Suites: see notes."
+     },
+     {
+      "commit": "2997f1856e6ac2a3cb1f1e228e312463372d435b",
+      "id": "NP8 (3)",
+      "verdict": "accept",
+      "reasons": "It matches C4's informational test:\n- BPR04 'NON' (in any case) or a $0 deposit funds nothing, unless a recovery PLB of OFFSET_PLB took money.\n- A negative deposit moved money.\n\nWhat that gives:\n- Another payer group's NON copy beside the funded twin is no money to post; C4 counts it informational.\n- The same payer's copy under its own number is no longer counted as paid twice.\n- A WO or 72 keeps the remittance funded and listed.\n- A NON remittance that reports a deposit is informational.\n- An unmatched informational remittance leaves every bill's comparison, so a reversal on it no longer hides another bill's short posting.\n- What it could stop counting is the catalog's named risk: a recovery under a reason outside OFFSET_PLB, which C4 does not see either.\n\nNotes:\n1. The audit needs the recovery to take money (more than $0); C4's offset_sql reads the reason alone. C4 may list a NON remittance with a WO of $0 or less that the audit counts as nothing. This is a detection-side question.\n2. Only informational remittances whose claims total more than $0 enter `info`. Probe P3, a NON copy that reports only a reversal, still hides a bill's short posting. It needs an unbalanced 835, though: a balanced one carries a negative PLB (FB), which C4 reads as funded. So it is not a finding.\n3. The doc sentence says such a remittance is 'no part of any bill's comparison'. One that EMA posted a check under (matched) stays its bill's by design, as test_np8_3_a_remittance_that_moved_no_money_ema_posted_a_check_under_stays_the_bills shows. The sentence should say so.\n4. When the ledger's tie-break gives EMA's check to the payer's own NON copy, the copy counts as 'matched'. The row then still shows paid_twice_cents 9000 (P8). See af69a62.",
+      "checks_run": "- Break check: 21 of 42 cases fail; 21 guard cases pass.\n- Probes P3 and P8, head against base.\n- The catalog's NP8 (3) pin turns round. Its control 'the same payer group's copy is paid twice' changes on purpose, as the builder says. The WO control and the no-twin control hold.\n- Suites: see notes."
+     },
+     {
+      "commit": "af69a6211662b7c3f462d657b565dadf578e35ab",
+      "id": "NP8 (3)",
+      "verdict": "fix_needed",
+      "reasons": "Right when the ledger gives EMA's check to the funded 835, which is the case its test pins (it asserts that trace_key).\n\nWhy the other case happens about half the time:\n- Transaction keys come from the 835 file's hash (x12_835: sha256[:16]).\n- When the payer's NON copy and its funded 835 share number, payer group and day, ema_ledger._marks breaks the tie by the lower key.\n- So EMA's check goes to the copy about half the time.\n\nProbe P7 is the commit's own world with the copy written first:\n- The copy counts as 'matched', so it is not in `info` and stays a member of the check (paid $230, posted $150).\n- Claim 192's $50, which EMA posted on claim 191, is again a check_not_posted gap of $50.\n- Same at head and base, on the three stores, on 3.11 and 3.12.\n\nProbe P8 is the same payer's copy of the very payment under its own number, matched first. It leaves paid_twice_cents 9000 on the row: a possible refund that is not owed.\n\nWhat to change:\n- Take an informational remittance (NON or $0, no recovery) that EMA's check was matched to, sitting beside a funded 835 with the same number and payer group. Treat it as that 835's copy.\n- Put it in `info`, so it is out of every bill's comparison. That clears P8's paid-twice.\n- Keep it out of the check judged whole. That fixes P7.\n\nA smaller step is enough for P7: pass every informational remittance EMA's check was matched to into _whole_checks' skip set, i.e. `info | matched informational`. The scratch diff is /tmp/claude-0/s/930212557688/scratchpad/rv_np_u7/fix_np8_3_review_idea.diff. With it:\n- P7 moves the $50 to the posted-elsewhere row, with no gap, on 3.13 and 3.12.\n- All 244 cases pass, including test_np8_3_a_remittance_that_moved_no_money_ema_posted_a_check_under_stays_the_bills. A NON remittance with no funded twin under its number is in no wanted check, so it is unaffected.\n- tests/test_audit_money_rules.py and test_money_review_fixes2.py pass (585).\n\nAdd P7 and P8 as tests.",
+      "checks_run": "- Break check: its test fails in 3 of 3 cases on its parent.\n- Probes P7 and P8 on the three stores, head against base.\n- The scratch skip-set change run against the whole test file and the two audit files above.\n- Suites: see notes."
+     },
+     {
+      "commit": "cfbafd9f0a1a72da0446bb310a51fb051e41bb48",
+      "id": "NP8 (4)",
+      "verdict": "accept",
+      "reasons": "Right by the money, and conservative.\n\nHow a takeback is named when its reference holds no claim id:\n- The whole reference, or one word of it of six characters or more, must be that payer's own claim number (CLP07, any case).\n- The payer is matched by id, else by name.\n- The number must be on exactly one claim id.\n- A number on two claims (even of one bill), two words naming two claims, or another payer's number names nothing. The money then stays counted.\n- This follows detect._plb_names. It is stricter where a word with a shared number stands beside one that names a claim.\n\nOn a bill EMA has no line for:\n- A takeback now takes first from what the checks EMA posted paid the bill, then from the smallest services.\n- That is how _place_bill's comparison places a shortfall on a bill with lines. I checked the $50 and $120 cases by hand.\n\nSQL: one scan of claims through a temp table's key, since no index holds payer_claim_control_number in either store. Safe on SQLite 3.40.\n\nNotes:\n1. Probe P9 is narrow:\n   - A payment made before Production's first posting is taken back in the span by a WO naming the claim, then paid again by a check EMA never posted, on a bill EMA has no line for.\n   - The head drops the $100 paid again from the audit. C4 still lists it; the base counted it, listed.\n   - P9b shows the comparison of a bill EMA has lines for already does the same at the base. This commit only makes the two paths agree.\n   - Follow-up for both paths: take a takeback first from what the payers paid the bill outside the counted window too. Scratch: when there is a takeback, room = min(sum(put), sum(all) - takeback). It passes P9 and the 54 NP8 (4) cases.\n2. The nolines note keeps what the posted checks paid the bill, even when a takeback took from it.",
+      "checks_run": "- Break check: 27 of 54 cases fail; 27 guard cases pass.\n- Query plan of the new query on a compact store.\n- Probes P9 and P9b, head against base.\n- Both catalog NP8 (4) pins turn round. The linked one no longer shows explained_cents, as the builder says.\n- Suites: see notes."
+     },
+     {
+      "commit": "35ecae3eff918ffbae75e670456fdc537781ce18",
+      "id": "NP6b",
+      "verdict": "accept",
+      "reasons": "Right by rule 3.\n\nWhat the commit does:\n- A claim is uncovered when Production cannot show it. That is C4's _remit_covered read claim by claim: statement dates first (as _claim_dates_of reads them), a service box reported at least 21 days after the payment, or the payment in a posted-date box.\n- An uncovered claim of a check EMA never posted is counted unchecked, once per payment and never below $0.\n- It is left out of its bill's comparison.\n- A covered claim of the same check stays a line.\n- A posted-date box covers the payment whatever its service date.\n- A store with EMA's checks and no Production file is judged as before.\n- The task's 'service before Production's first service date' is the first test.\n- The new query scans claims once through the temp table's key, and reads lines by ix_lines_claim on the compact store.\n\nNotes:\n1. The Results page words the unchecked figure 'too recent or too old to check' (static/results.js:697). That figure now also holds payments for services the report does not cover. The email's words fit.\n2. A claim with no service date at all reads as not covered. C4 skips such a claim's dates.\n3. The builder's operational note stands: 2025 services paid after Production 2025's as-of become unchecked until Production 2025 is exported again.",
+      "checks_run": "- Break check: 24 of 33 cases fail; 9 guard cases pass.\n- Query plan on a compact store.\n- The catalog's NP6b pin turns round. The NP6 pin (detection side) is unchanged.\n- Suites: see notes."
+     },
+     {
+      "commit": "c50ce2f5bacec74cfe91c4db0183b3121c1c70a3",
+      "id": "NP6b",
+      "verdict": "accept",
+      "reasons": "It only rewords the test file's summary of NP6b. No test changed, and the words are plain.",
+      "checks_run": "- Read the commit with git show.\n- The test file passes at the head."
+     },
+     {
+      "commit": "d2695c1aa529b3c37ebc140b8356790ba505afaa",
+      "id": "NP11",
+      "verdict": "accept",
+      "reasons": "Right by the money and by C4's own reading.\n\nThe new reading runs only for short payments with no trusted link and a recovery PLB that took money. For those, the cap subtracts K8's offset_self (ema_checks._claims_unposted through _own_offsets). That amount is:\n- matched to $1, or named by the payment's own claim;\n- never more than the payer kept;\n- dropped once the payer answers the bill again.\n\nLinked payments were already netted.\n\nResults:\n- The P4 $20 is explained. It is no longer a gap held by a done item.\n- A never-posted P4 payment is $90 to post, as C4 lists it.\n- A recovery that does not match, or a newer answer, leaves the money counted.\n- Done items still hold nothing.\n- An sqlite3.Error from the new reading is caught and logged through _caught (runlog.caught).\n\nThis is the task's 'recovery in the same remittance' case.",
+      "checks_run": "- Break check: 9 of 21 cases fail; 12 guard cases pass.\n- The catalog's P4 conflict pin turns round, and both refuted P4 pins hold.\n- Suites: see notes."
+     }
+    ],
+    "notes": "Summary: 3 fix_needed, 6 accept.\n- fix_needed: NP7 (b0c1a43), NP12 (9faef13), NP8 (3) review (af69a62).\n- accept: NP-L, NP8 (3) (2997f18), NP8 (4), NP6b (both commits), NP11.\n\nEach fix_needed has a probe that fails at the head and a scratch change that makes it pass with every case of the commits' test file still passing.\n- Probes: /tmp/claude-0/s/930212557688/scratchpad/rv_np_u7/probe_np.py. To run it, copy it under tests/ as test_scratch_*.py; it imports tests/test_audit_unposted_more.py's helpers.\n  - P1: NP12, a fee on an unlinked check.\n  - P2, P2b, P2c: NP7, EMA's payer in neither 835's family.\n  - P7, P8: NP8 (3) review, the ledger's tie-break.\n  - P3, P5, P9, P9b: probed and described under their commits.\n- Scratch changes:\n  - /tmp/claude-0/s/930212557688/scratchpad/rv_np_u7/fix_np7_np12_np8_4_idea.diff. Passes tests/test_audit_unposted_more.py, test_audit_money_rules.py, test_money_review_fixes.py, test_money_review_fixes2.py, test_money_table.py, test_audit_holdings.py, test_audit_holdings_ema.py and test_selfcheck.py.\n  - /tmp/claude-0/s/930212557688/scratchpad/rv_np_u7/fix_np8_3_review_idea.diff. Passes the commits' file, test_audit_money_rules.py and test_money_review_fixes2.py.\n\nSuites on the final head. The files were tests/test_audit_unposted_more.py, the 20 other files that name self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION, and tests/test_docs.py: 2238 tests in all.\n- Python 3.13 / SQLite 3.53: 2237 passed, 1 skipped.\n- Python 3.11.1 / SQLite 3.40.0, own venv with requirements-dev.txt: 1640 passed, 448 skipped, 62 failed, 88 errors. All 150 failures are listed in plans/progress/money-gaps/main_92ec068_py311_failures.txt, and every one is 'Connection has no attribute serialize'. None is in test_audit_unposted_more.py.\n- Python 3.12.3 / SQLite 3.45.1, own venv with requirements-dev.txt. The machine was very loaded (other agents), so I split this run in two processes:\n  - tests 1 to 1396 (through test_money_review_fixes.py): no failure;\n  - test_money_review_fixes.py through test_docs.py: 916 passed, 1 skipped.\n\nBreak checks: each commit's new tests, run against its parent's selfcheck.py in a copy, reproduce the builder's counts.\n- NP7: 27 of 39 fail.\n- NP12: 9 of 18 fail.\n- NP-L: 28 of 34 fail.\n- NP8 (3): 21 of 42 fail.\n- NP8 (4): 27 of 54 fail.\n- NP6b: 24 of 33 fail.\n- NP11: 9 of 21 fail.\n- NP8 (3) review: 3 of 3 fail.\n\nCatalog pins: I copied the kind's pins (scenarios/unposted_scenarios.py) as a scratch test. On the base, all 39 file-store pins pass. On the head, exactly the 10 pins of this group's ids turn round. Every other id's pin and every control is unchanged.\n\nRules checks, all met:\n- SQL: no function newer than SQLite 3.40, and no ORDER BY in a subquery.\n- The new queries scan claims, plb or transactions once with the temp tables' keys, checked with EXPLAIN QUERY PLAN on a compact store. There is no per-line lookup on an unindexed column.\n- Every caught sqlite3.Error goes through _caught.\n- Tests use invented data only, on the file, compact and image stores.\n- No non-ASCII character was added.\n\nFor the merge:\n- NP7, NP12 and NP8 (3) add lines, and NP-L moves lines from listed to gap. Extend NEW_RULES_WORDS['4'] at the merge; plans/progress/money-gaps.md says version 4 is not on main yet.\n- The builder's notes stand on two merge collisions: NP-L's _line_entries with the takebacks and holdings groups, and NP6b with NA10's LINE_DAY_SQL.\n\nFor detection:\n- C4's offset_sql reads an OFFSET_PLB reason whatever its amount.\n- detect._plb_names matches payer claim numbers in exact case.\n- In P2, C4 misses the never-posted $70 too: the NP2 (c) mechanism."
+   }
+  },
+  {
+   "label": "after-review:unanswered",
+   "value": {
+    "group": "unanswered",
+    "head_commit": "236760abfc6b81d7c3e204c6fdf3e6f54c5cb14e",
+    "items": [
+     {
+      "id": "NA2",
+      "status": "built",
+      "commits": [
+       "f8626aeaf61da4fd2542b75d26924f0e27555af7",
+       "194485a23ba82c5d7001b6da8019c34afef95047",
+       "7c5b3f62224c19995d72f190fa579881b391991f"
+      ],
+      "tests": [
+       "tests/test_audit_unanswered_more.py::test_NA2_the_helper_dates_a_claim_by_its_plans_limit_where_the_payers_name_says_no_state",
+       "tests/test_audit_unanswered_more.py::test_NA2_a_line_of_a_plan_whose_name_gives_its_state_is_dated_by_that_plans_limit[file|compact|image]",
+       "tests/test_audit_unanswered_more.py::test_NA2_each_claim_of_a_line_counts_by_its_newest_status_else_by_productions[file|compact|image]",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA2_a_line_is_dated_by_its_claims_newest_status_as_detection_routes_the_claim[file|compact|image, Production Rejected/A-R Payment Pending and the reverse]"
+      ],
+      "break_checks": [
+       "The audit passes no plan to never_answered_dates: the plan line test fails on file, compact and image.",
+       "The helper looks the first-filing limit up by the payer's name only: the helper test and the plan line test fail (3 stores).",
+       "The helper looks the appeal window up by the payer's name only: the helper test and the plan line test fail.",
+       "reached read from Production's classes only (e['status']): the newest-status unit test (3 stores) and the side-by-side test (both directions, 3 stores) fail.",
+       "No fallback to a line's own Production class where nothing names its claim's status (read as 'none'): test_NA2_a_claim_rejected_before_the_payer_is_dated_by_the_limit, test_NA2_a_service_one_of_whose_claims_ema_shows_with_no_status... and the newest-status unit test fail.",
+       "The prototype's whole-key fallback (Production's classes for every claim of a line when one claim's status is unknown): the newest-status unit test fails.",
+       "Each break restored and checked with cmp. The reviewer's 18 cases (copied under tests/ and then deleted) fail at f5c496c and pass at 07d8eb2."
+      ],
+      "adds_lines": true,
+      "doc_sentence": "A claim no payer answered is dated the same way RemitWatch dates its item. Its plan's limits count as well as its payer's, because a plan's name can say its state. Each of its EMA claims counts by its newest status, the A/R's where it is as new as Production's. A claim that never reached the payer ends with the first-filing limit.",
+      "notes": "(a) Plan. ema_checks.never_answered_dates now takes a `plan` keyword. Both window rules are looked up by {payer_name, plan}, using only the facts given. file_by and limit come from that one filing rule; the payer-only _filing call is no longer used there. selfcheck._cov_unanswered passes plan=e.get('plan'), as the audit did before 7574823. G8 passes no plan, so its dates are unchanged: its helper test and the detection tests are green. An item G8 ends early by the payer's 90 days now shows as a gap held as expired, never as money lost. Not built: making G8 read EMA's plan. That is a detection change, and states.windows dates an item by the item's own facts, so the finding would have to carry the plan too. (b) Newest status. The new _Facts.claim_classes makes one ema_checks.claim_statuses(links=...) call per audit. It covers only the claims of the lines that pass the rule's first filters, not every 2025+ link. Each line is then matched to its own Production class through ema_lines' primary key (temp.sc_nastat). A claim counts by its newest status (the A/R first on a tie), else by its own line's class. The fallback is per claim, not the key's whole set. reached = not every class in {rejected, not_sent}. Residuals: (1) claim_statuses by link reads the A/R and Production only. C3f also reads a claim id's status in the claim-status export; G8 does not. (2) The first filter (paid, settled, void, gave_up) still reads Production's classes. This was not asked, and G8 does not filter on paid or settled. So a claim the A/R calls voided while Production calls it pending is still dated as reached, as at base. (3) The line record's 'reason' still lists Production's classes."
+     },
+     {
+      "id": "NA3",
+      "status": "built",
+      "commits": [
+       "926c20fdabbe013a0391c5658672aeb2725e23b9",
+       "7c5b3f62224c19995d72f190fa579881b391991f"
+      ],
+      "tests": [
+       "tests/test_audit_unanswered_more.py::test_NA3_a_claim_ema_shows_rejected_waits_for_no_answer[file|compact|image]",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA3_a_claim_ema_shows_rejected_waits_for_no_answer[file|compact|image, 2026-06-10 and 2026-06-20]"
+      ],
+      "break_checks": [
+       "A rejected line waits again: the unit test and the Jun 20 side-by-side fail (3 stores each).",
+       "A rejected line is named feed_behind: the unit test and the Jun 20 side-by-side fail.",
+       "A claim never sent also waits for nothing: the unit test fails (its not-sent guard).",
+       "Rejected is read from Production's classes: the unit test fails (the A/R's newer Rejected over Production's pending).",
+       "Each break restored and checked with cmp."
+      ],
+      "adds_lines": true,
+      "doc_sentence": "A claim EMA shows rejected before the payer waits for no answer. Until an item lists it, its money is a gap dated by the first-filing limit, never counted as not yet due.",
+      "notes": "In _cov_unanswered, a line is treated as rejected when every one of its claims is rejected, read from the newest classes of the NA2 fix. Such a line is never counted apart as waiting, and its 'behind' flag is False. Its gap is held as no_item or by its item, never as feed_behind, because no answer is awaited. Claims EMA shows as never sent keep waiting, as the review asked. A service whose rejected claim went out again on another EMA claim also keeps waiting (tested). The side-by-side case is NA7's. EMA's A/R and Production give a Rejected status three weeks old; C3f no longer lists it and G8 never does. At head the line was counted apart as waiting, on no list and in no gap. Now it is a gap with no item, dated by the limit (Aug 26). On day 11 C3f lists the claim and the line is listed by that item; this guard is green at head too. The test does not pin NA7: if detection later lists the old status, the line listed by that item also passes. The docstring of _cov_unanswered says the same."
+     },
+     {
+      "id": "NA6",
+      "status": "built",
+      "commits": [
+       "07d8eb23cae90621ad33b494b8130fdf4bf70238",
+       "236760abfc6b81d7c3e204c6fdf3e6f54c5cb14e",
+       "7c5b3f62224c19995d72f190fa579881b391991f"
+      ],
+      "tests": [
+       "tests/test_audit_unanswered_more.py::test_NA6_a_claim_its_payer_answered_in_ema_with_nothing_paid_leaves_its_copy_a_line[file|compact|image]",
+       "tests/test_audit_unanswered_more.py::test_NA6_guard_a_claim_whose_answer_with_nothing_paid_an_835_shows_is_the_answered_service[file|compact|image]",
+       "tests/test_audit_unanswered_more.py::test_NA6_a_payment_ema_shows_taken_back_on_the_other_claim_leaves_its_copy_a_line[file|compact|image]",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA6_a_visit_denied_in_ema_alone_leaves_its_other_claim_listed_by_g8[file|compact|image, reason and written_off]",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA6_a_payment_ema_shows_taken_back_leaves_its_other_claim_listed_by_g8[file|compact|image]",
+       "tests/test_audit_unanswered_more.py::test_side_by_side_NA6_guard_a_visit_denied_in_an_835_is_counted_once_by_its_denial[file|compact|image]"
+      ],
+      "break_checks": [
+       "Any answer EMA shows counts as the answered service again: the unit test and the EMA-only denial side-by-side fail (3 stores).",
+       "A claim answered in EMA with nothing paid is read as an open line: the unit test fails (claims 370, 371 and 372: the answered claim takes the paid claim's copy).",
+       "No 835 read for a claim EMA shows answered (the reviewer's prototype order): the 835-denial guard fails, both the unit test and the side-by-side.",
+       "An allowed amount taken as payment: the unit test (the deductible case) and both takeback tests fail.",
+       "A contractual write-down taken as payment: the unit test and both takeback tests fail.",
+       "Both takeback tests fail with 926c20f's selfcheck.py, before the NA6 fix. Each break restored and checked with cmp."
+      ],
+      "adds_lines": true,
+      "doc_sentence": "A line is counted apart as a copy only where its payer paid the same service on another of EMA's claims, or answered it in an 835. A claim denied in EMA alone, or whose payment was taken back, leaves the other claim's money on the table.",
+      "notes": "I built this narrower than the review's wording, on purpose, and tested the reasons. On EMA's side, the other claim is the answered service only where its line's insurance money is above $0 (ins_paid > 0). That is how G8 reads it (_paid_on_another_claim: money paid on another of EMA's claims) and how P1 and P2 read it (a payment that still stands under another bill). An allowed amount or a contractual write-down with nothing paid is not taken as payment, for two reasons. (1) G8 lists the open claim beside such a claim, so the audit would count apart a line G8 works: the same disagreement as the denial case. (2) EMA keeps the allowed amount and the write-down after the payment is taken back. The side-by-side takeback test runs the real ledger and detection: claim 373 ends with ins_paid 0, allowed 8000 and contractual 7000, and G8 lists claim 374. The broader rule would count 374 apart while G8 works it, and the audit's takeback rule reads 835 takebacks only, so that money would be on no line. The cost: a copy beside a claim allowed to the patient's deductible stays a line, as G8 lists it (pinned in the unit test). The 835 side built in f51f31e stays. It is now also read for a claim EMA shows answered with nothing paid. A denial an 835 shows, whether EMA posted it or not, still makes its claim the answered service. So the visit is counted once, by the denial rule, and the other claim is a copy. The reviewer's paid-only prototype skipped such claims before reading the 835, which made that copy a gap beside the counted denial. Guard tests cover this, unit and side by side. A claim answered in EMA alone with nothing paid is now neither the answered service nor an open line, so it cannot take a paid claim's copy away from the real open claim (tested). The optional guard (running the copy test after the item lookup) is not built. A claim item holds every never-answered line of its bill (NA5), and G8 prices every line of a claim it lists. So a copy on a bill with another unanswered line would be counted as listed money although its service was paid on another claim. Where detection lists a copy, the audit counts it apart with its dollars rather than follow it. Residual: the same-group test compares the two claims' payer groups (EMA's claim payer group), where G8 compares the paying payer's group. A second payer's payment on the other claim could still make a copy where G8 lists the claim."
+     }
+    ],
+    "test_runs": [
+     "Python 3.13.18 / SQLite 3.53.1 (python3; fastapi 0.165.2 and starlette 1.10.0, as pinned), step 5's 32 files at HEAD 236760a in 4 shards. The files: every test file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION; tests/test_docs.py; every file naming never_answered_dates, unanswered_claims, g8_due, sent_due or claim_statuses; tests/test_ema_checks.py, tests/test_cloud.py and tests/test_runlog.py. Result: 2664 passed, 1 skipped (the private-word scan: REMITWATCH_PRIVATE_WORDS not set).",
+     "Python 3.12.3 / SQLite 3.45.1 (/root/rw-envs/py312, pinned libraries), 11 files at HEAD: test_audit_unanswered_more, test_audit_money_rules, test_selfcheck, test_audit_holdings, test_audit_holdings_ema, test_ema_checks, test_money_table, test_gap_one_claim, test_fx_windows, test_payer_windows, test_docs. Result: 1400 passed, 1 skipped.",
+     "Python 3.11.1 / SQLite 3.40.0 (/root/rw-envs/py311, pinned libraries), the same 11 files at HEAD: 1074 passed, 325 skipped (image store), 2 failed. The two failures are test_audit_money_rules::test_on_vercel_the_tidy_run_counts_them_and_the_copy_carries_them and test_money_table::test_on_vercel_the_tidy_run_audits_the_copy_carries_the_table_and_the_report_waits_for_it. Both fail because that build has no Connection.serialize, and both are listed in plans/progress/money-gaps/main_92ec068_py311_failures.txt.",
+     "Before each commit: tests/test_audit_unanswered_more.py on Python 3.13, green (189 tests at HEAD).",
+     "The reviewer's 18 cases (test_scratch_review_na.py, copied under tests/ and then deleted, never committed): all 18 fail at f5c496c and pass at 07d8eb2."
+    ],
+    "notes": "All three fix_needed verdicts are mended with six new commits on top of f5c496c, without rewriting history. NA2: f8626ae (the plan's limits) and 194485a (each claim's newest status). NA3: 926c20f (a rejected claim never waits). NA6: 07d8eb2 (EMA's side needs money paid) and 236760a (takeback tests with detection). 7c5b3f6 changes no figure: the comments now name the items instead of the reviewed commits' hashes, and claim_classes' temporary table is renamed sc_nastat. The conservation check's sc_cls lives on the ledger connection, so nothing clashed. Accepted commits are left as they are. AUDIT_VERSION and NEW_RULES_WORDS are unchanged; each fix can count lines the branch did not, so adds_lines is set. Not acted on, being outside these verdicts (the reviewer's merge notes): bumping AUDIT_VERSION; the feed_behind holding's Results row still says 'No item works this line'; _usual_rates, COST_SHARE_209_SQL, SHORT_PAY_SQL and _denial_cases still read l.service_date. Scratch tests tests/test_scratch_review_na.py and tests/test_scratch_g2_explore.py were deleted and never committed; tests/test_scratch_isolation.py is a tracked file of main. Patches: /tmp/claude-0/s/930212557688/scratchpad/patches_r2/unanswered/ (0001 to 0020)."
+   }
+  },
+  {
+   "label": "re-review:unanswered",
+   "value": {
+    "group": "unanswered (NA2, NA3, NA5, NA6, NA10, NA1c: the audit's side of each), second review of the builder's answers",
+    "applied_on": "Checked out 0a348cbde803af6ba5895dfbc38ae27afd7ca387 detached, then ran git am -3 on all 20 patches in patches_r2/unanswered. They applied cleanly, so no cherry-pick was needed. Local head is 212e2bb (= 236760a). Local to original: 3959f99=7574823, 993d7cb=7bf4028, d7e7b69=308f135, 7df4b11=032c6f7, 0d3a33d=6051361, 9ac2597=e40b6e0, 8b0190c=9d6801b, b6ac79b=16a4b22, 719fe8c=7df60d5, 7640aef=7faf4ff, 02c4d89=a5f3a11, e9e9dc0=f51f31e, 496cad5=42de592, ca04d79=f5c496c, 9b5c294=f8626ae, 8ec5583=194485a, b536d59=926c20f, 72b2b6b=07d8eb2, e403336=7c5b3f6, 212e2bb=236760a. Nothing committed or pushed. No other checkout changed. Break checks and prototypes ran on git-archive copies in the scratchpad.",
+    "verdicts": [
+     {
+      "commit": "7574823309b9c25c4dfd10aa236294ae379631ba",
+      "id": "NA2",
+      "verdict": "accept",
+      "reasons": "Both points from the first review are answered. (a) The plan is fixed by f8626ae. (b) The newest status is fixed by 194485a. The G8 refactor is still as the first review checked it: f8626ae's plan defaults to None and G8 passes none, so G8's dates do not change. The `reached` reading this commit started has one more case wrong: a Rejected or not-sent status that is older than the bill's newest send. That is asked once, under 194485a.",
+      "checks_run": "git am -3 clean. Tests at head on Python 3.13/SQLite 3.53 with the review's command: the 30 required files (self_audit/_cov_/short_payments/SHORT_PAY/AUDIT_VERSION, the files naming never_answered_dates/g8_due/sent_due/unanswered_claims/_filing/claim_statuses, test_docs, test_ema_checks, test_cloud, test_runlog) plus test_fx_837 and test_gap_one_claim: 2665 tests, all passed, 1 skipped. The first run hit the tool's 30-minute limit after 1488 tests with none failed; the rest ran in four parts: 345, 344, 359 and 164 passed. tests/test_audit_unanswered_more.py: 189 passed on 3.12/SQLite 3.45.1; 127 passed and 62 skipped (image) on 3.11.1/SQLite 3.40.0; 230 passed and 1 skipped with test_docs on the pinned venv. Ran probes against base 0a348cb as well."
+     },
+     {
+      "commit": "7bf4028bb8336596d77e7f2891dafc750539a746",
+      "id": "NA3",
+      "verdict": "accept",
+      "reasons": "The first review's case is answered by 926c20f: a claim EMA shows rejected was being counted apart as waiting. That fix is tested on three stores and side by side. The clocks (sent_due, g8_due against answers_through and Production's as_of), the waiting note row and the feed_behind holding are as the first review checked them.",
+      "checks_run": "Its tests pass at head on 3.13, 3.12, 3.11 (image skipped) and pinned. Re-read the clocks against P1/P2 and G8."
+     },
+     {
+      "commit": "308f13585778ae7a23deede085465bed29f93ffb",
+      "id": "NA5",
+      "verdict": "accept",
+      "reasons": "Unchanged since the first review. A CLAIM_SIGNALS item is filed under its bill and under link:<EMA claim>. Still right at head.",
+      "checks_run": "NA5 unit and side-by-side tests pass on file, compact and image."
+     },
+     {
+      "commit": "032c6f741cff4aa1c47c3cd59c5a3eefde28babd",
+      "id": "NA6",
+      "verdict": "accept",
+      "reasons": "The first review's case is answered by 07d8eb2, along with the takeback case: a visit denied in EMA alone made its other claim a copy while G8 lists that claim. The 2% charge test, the part test, one copy per answered line and the copy dollars at the open balance are still right. One hole of the same kind remains in the copy rule this commit made: another payer's money on the other claim is taken as its own payer's, and a line EMA shows settled is read as unanswered. That is asked once, under 07d8eb2, with cases.",
+      "checks_run": "NA6 tests pass at head on three stores. Probes with real detection against head and base (see 07d8eb2)."
+     },
+     {
+      "commit": "6051361aa8dfe4259cb41aa59998750b9ae5b27c",
+      "id": "NA10",
+      "verdict": "accept",
+      "reasons": "Unchanged. LINE_DAY_SQL dates sc_svc, never posted's line read and PARTIAL_LINES_SQL. Still right at head.",
+      "checks_run": "NA10 tests pass, including on SQLite 3.40 (py3.11.1)."
+     },
+     {
+      "commit": "e40b6e0d16727648261b87cf600d0df5c19fbed3",
+      "id": "NA2",
+      "verdict": "accept",
+      "reasons": "Still right with 194485a on top. A claim with no status, or with a word EMA's dictionary does not know, counts as reached. It is now read by the newest class ('none' when nothing names one), the way G8 lists it.",
+      "checks_run": "Its test passes on file, compact and image."
+     },
+     {
+      "commit": "9d6801bf01eb830f78cce32d3f911461368d7d6b",
+      "id": "NA2",
+      "verdict": "accept",
+      "reasons": "Unchanged and right. Its sends() (the bill's first and newest send, from 837s and EMA's submission dates) is the day the change asked under 194485a should compare a status against.",
+      "checks_run": "Its tests pass at head."
+     },
+     {
+      "commit": "16a4b228a77887197f7351941e1c3b9f386574cf",
+      "id": "NA6",
+      "verdict": "accept",
+      "reasons": "Test only. Still passes.",
+      "checks_run": "Passes on three stores at head."
+     },
+     {
+      "commit": "7df60d59cdb0a305d116bad3d153db895951ed8a",
+      "id": "NA1c",
+      "verdict": "accept",
+      "reasons": "Unchanged. The G2211 skip beside a visit billed with modifier 25 by the same payer group is still right.",
+      "checks_run": "NA1c unit and side-by-side tests pass."
+     },
+     {
+      "commit": "7faf4ffadb829e559071caa35f93899a376ea7ba",
+      "id": "NA5",
+      "verdict": "accept",
+      "reasons": "Test only. Still passes.",
+      "checks_run": "Passes on three stores."
+     },
+     {
+      "commit": "a5f3a1194d601b493a4ff789eb1b146bf17fa1fa",
+      "id": "NA3",
+      "verdict": "accept",
+      "reasons": "Test only. Still passes.",
+      "checks_run": "Passes on three stores."
+     },
+     {
+      "commit": "f51f31ed7c6150204e3d9b9354b39ba3c53dbbb6",
+      "id": "NA6",
+      "verdict": "accept",
+      "reasons": "Unchanged and right. With 07d8eb2, the 835 answer is now also read for a claim EMA shows answered with nothing paid. A denial shown in an 835 still makes the other claim a copy, so the service is counted once, by the denial rule. The guard tests pass.",
+      "checks_run": "Unit and side-by-side NA6 tests pass."
+     },
+     {
+      "commit": "42de5928c23884371355eb437b1d29772e53609a",
+      "id": "NA2,NA3,NA5,NA6,NA10,NA1c",
+      "verdict": "accept",
+      "reasons": "Test only. Side by side with real detection on file, compact and image. Still passes at head.",
+      "checks_run": "All 45 side-by-side cases in the file pass on 3.13, 3.12 and pinned; 3.11 skips the image cases."
+     },
+     {
+      "commit": "f5c496c4e9b752013ef850d170ef24eb9982b561",
+      "id": "NA6",
+      "verdict": "accept",
+      "reasons": "Test only. Still passes.",
+      "checks_run": "Passes on three stores."
+     },
+     {
+      "commit": "f8626aeaf61da4fd2542b75d26924f0e27555af7",
+      "id": "NA2",
+      "verdict": "accept",
+      "reasons": "Right. never_answered_dates takes the plan and looks up both windows by the payer's name and the plan (only those known). _facts reads the state from the plan first, the same facts _windows/_rule_facts passed at base. appeal_rule binds plan to its own parameter and gets the same state. file_by and its words come from that one filing rule, identical to _filing when no plan is given, so G8 (which passes no plan) is unchanged. The review's case is fixed: Anthem Kentucky Medicaid, service 2026-01-05, charged 2026-04-20, is now a gap to 2027-05-10 instead of past its window on 2026-04-05. Note for the owner, not a blocker: the plan can also date a line earlier than detection, where the plan's rule is shorter. Example: a Medicaid plan EMA names '... of Indiana', beside a payer name with no state, gets Indiana's 90 days (last day 2026-07-04 for that same service and charge date), while G8 and P1/P2 (payer's name only) give Medicaid's 365 (2027-04-05). Between those dates the audit counts the line past its window while the item is still worked. Base read the plan too, so this is not new. The lasting fix is for detection to pass EMA's plan, on both sides together.",
+      "checks_run": "Broke the helper so it ignores the plan, and the audit so it passes none: 4 tests fail (the helper test, and the plan line on file, compact and image); restored. Compared never_answered_dates with and without plans for FEP (same last day: the legal day 2028-04-05) and for an Indiana-named Medicaid plan (earlier)."
+     },
+     {
+      "commit": "194485a23ba82c5d7001b6da8019c34afef95047",
+      "id": "NA2",
+      "verdict": "fix_needed",
+      "reasons": "What is right: each claim is read by its newest status (claim_statuses by link, as G8 routes it), with Production's line class only where nothing names one. It is one read per audit through ema_lines' key, which the compact store keeps too. Both of the first review's directions now agree with detection. What is still wrong: a Rejected or not-sent status counts even when the bill went out again after it. P2 applies EMA's report status only when it is newer than the claim's newest send (detect.py run_837_open_claims: `if st and str(st.get('as_of'))[:10] > cd['sent']`, where cd['sent'] is the newest send). P1 sets rejected = False when the 837s show the claim sent again after the export called it rejected (detect.py, near line 10065). So the audit counts as lost a claim detection still works. CASE (invented data, real detection, file, compact and image): Anthem claim ZZ00T0395C001, 99213 $150, service 2026-01-05, charged 2026-01-06 with Production status 'Rejected' (that Production's as_of is 2026-01-20), first 837 on 2026-01-08. An A/R as of 2026-01-25 also says Rejected. The replacement ZZ00T0395C002 (frequency 7) went out on 2026-02-01. A later Production (as_of 2026-06-01) holds only other claims. No answer. Today is 2026-06-10. Detection: P2 lists NO_ANSWER for C002 in work_now, last day 2028-04-05. Head's audit: ZZ00T0395|2026-01-05|99213 is past_window on 2026-04-05, and its record even names that work_now finding. Base 0a348cb listed it by that item. CONTROL, without the Feb 1 send: C3f's REJECTED_PRE_PAYER expired on 2026-04-05 and the audit's line is past its window that day. That is right; keep it as a guard. CHANGE: _Facts.claim_classes returns each class with the day of the status it came from (claim_statuses' as_of; for the fallback, the line's ema_lines.as_of). In _cov_unanswered, read the bill's sends (facts.sends().get(key[0])) before reading the classes. Where a send is on file, count a 'rejected' or 'not_sent' class only when its day is after the newest send (sent[1]). An older status counts as a claim that went out: reached, not rejected, and it waits by sent_due the way P2 holds it on its waiting view. With no send on file (a claim EMA alone knows), nothing changes. 926c20f's `rejected` reads the same set, so it follows; update the docstring wording 'by each claim's newest status' to match. TESTS: the case above side by side (the line listed to 2028-04-05) with its control, and a unit test where the resend is recent (sent 2026-05-28 after an old Rejected: the line waits, counted apart, not a gap). A prototype of this change lists the line by NO_ANSWER to 2028-04-05 on all three stores, keeps the control past its window, and keeps all 189 tests in tests/test_audit_unanswered_more.py green.",
+      "checks_run": "Broke it by ignoring the newest status (Production's class only): 12 tests fail (unit tests on 3 stores, and the side-by-side in both directions on 3 stores); restored. Probe test_probe_NA2_rejected_status_older_than_the_newest_send on file, compact and image at head (past_window) and at base (listed). Prototype (/tmp/claude-0/s/930212557688/scratchpad/proto_selfcheck.diff, second hunk) run against the full group file plus probes: 207 passed."
+     },
+     {
+      "commit": "926c20fdabbe013a0391c5658672aeb2725e23b9",
+      "id": "NA3",
+      "verdict": "accept",
+      "reasons": "Right. A line every one of whose claims is rejected (newest class) never waits and is never named feed_behind. A not-sent claim keeps waiting, as P1 waits for an unsent claim. The review's case: a claim rejected on 2026-05-30 with no item is a gap dated 2026-08-26 on 2026-06-10; side by side, C3f's item lists it on 06-10 and it is a gap on 06-20. It cannot hide money: it only turns waiting into a gap. It reads 194485a's class set, so the change asked there carries over without a change here. Today, a claim sent again after its rejection is a gap at once (or past its window after the limit) while P2 holds it on its waiting view. After that change it waits.",
+      "checks_run": "Broke it by removing the `not rejected` test from the waiting branch and the behind flag: 6 tests fail (unit test on 3 stores; side-by-side on 2026-06-20 on 3 stores); restored."
+     },
+     {
+      "commit": "07d8eb23cae90621ad33b494b8130fdf4bf70238",
+      "id": "NA6",
+      "verdict": "fix_needed",
+      "reasons": "What is right, on the review's cases: a claim answered in EMA alone with nothing paid, or whose payment was taken back, no longer makes the open claim a copy, and an 835 answer still does. The builder named the remaining gap as a residual. It hides money the worklist works, and by the builder's own standard (never count apart a line G8 works) it needs the fix. (a) EMA's side reads ema_lines.ins_paid, which is money from any payer, but compares the group of the claim's first payer (ema_lines.payer_group). G8 reads who paid: _paid_on_another_claim sums ema_line_payments.ins_paid by the paying payer's group, with _same_payer. CASE (invented data, real detection, file, compact and image): EMA claim 381, Blue Cross first and Testcare second, 99213 $150 on 2026-03-02. Blue Cross posted $0 with CO-50 on 2026-03-31. Testcare paid $20 on 2026-04-20, so ema_lines.ins_paid is 2000 and payer_group is Anthem / BCBS. EMA claim 382 has the same patient, date, code and charge, was charged 2026-04-02 and never answered. On 2026-06-10 G8 lists 382 as NO_ANSWER in work_now. The audit counts it apart as a copy ($150, 'a balance to take off in EMA, not money to recover') and has no line for it. Base listed it by that item. A claim the first payer denied and that was sent again is live money. (b) The other direction: EMA claim 383, where Blue Cross allowed $80 to the deductible (PR-1), $70 was written down and the patient paid $80. EMA shows the line settled: balance 0, contractual 7000, pat_paid_joined 8000, ins_paid 0. Claim 384, the same visit, was never answered. Detection lists nothing for 384, because its one answered rule (_ema_by_patient with settled_line_sql) reads 383 as settled. The audit counts 384 as a gap of $80 with no item. CHANGE, in _Facts.copies, EMA's side only (the 835 side stays): the other claim is the answered service where either (1) a payment by a payer of its own group still stands on the line, meaning SUM(ema_line_payments.ins_paid) by payer_group > 0 with _same_payer(payer_group, the line's payer_group), read once through the payments' key (link, svc, cpt) for the sc_dup lines that carry insurance money; or (2) EMA shows the line settled: balance <= 0, charges > 0, a contractual write-down, no non-contractual write-off, and insurance or patient money on it (the reading of detect.settled_line_sql). Where no payment row is on file for a line, keep using its ins_paid as now, because the rule tests' builders write ema_lines only. TESTS: both cases side by side on three stores. A prototype of this change gives (a) listed by G8's item with copy_n 0 and (b) a copy. It keeps 366/367 (allowed to the deductible, balance still open) a line as G8 lists it, and keeps all 45 NA6 tests and the file's 189 green.",
+      "checks_run": "Reverted its code (any EMA answer read as the answered service, no skip): 15 tests fail (unit tests with nothing paid and with the takeback; side-by-side EMA-only denial and takeback; 3 stores each); restored. Probes test_probe_NA6_secondary_paid_on_the_other_claim[denied|deductible] and test_probe_NA6_patient_paid_the_deductible_on_the_other_claim on file, compact and image, at head and at base. Prototype (/tmp/claude-0/s/930212557688/scratchpad/proto_selfcheck.diff, first hunk) run against the full group file plus probes: 207 passed."
+     },
+     {
+      "commit": "7c5b3f62224c19995d72f190fa579881b391991f",
+      "id": "NA2,NA3,NA6",
+      "verdict": "accept",
+      "reasons": "Comments now name the item ids instead of commit hashes. The status read's temp table is renamed sc_nastat; the conservation check's sc_cls lives on the ledger's connection, and sc_nastat is used nowhere else. No behaviour change.",
+      "checks_run": "grep for sc_cls and sc_nastat; the group's tests pass."
+     },
+     {
+      "commit": "236760abfc6b81d7c3e204c6fdf3e6f54c5cb14e",
+      "id": "NA6",
+      "verdict": "accept",
+      "reasons": "Test only. The side-by-side takeback test (real ledger: ins_paid 0, allowed 8000, contractual 7000 after the takeback; G8 lists 374) uses invented data on three stores. It fails with 07d8eb2's code reverted.",
+      "checks_run": "Failed under the revert of 07d8eb2's code; passes at head on file, compact and image."
+     }
+    ],
+    "notes": "Two fixes are needed. Both are cases where head counts money that detection still lists as lost or as not money, and both are regressions against base 0a348cb:\n1. 194485a (NA2): a Rejected or not-sent status older than the bill's newest send still dates the line by the limit, while P2 lists the resend to 2028.\n2. 07d8eb2 (NA6): another payer's money on the other EMA claim makes the open claim a copy while G8 lists it. In reverse, a line EMA shows settled by the patient's deductible payment leaves its copy a gap that detection does not list.\nThe cases and exact changes are in each verdict. Prototypes of both changes (/tmp/claude-0/s/930212557688/scratchpad/proto_selfcheck.diff, against head's selfcheck.py) keep all 189 tests of tests/test_audit_unanswered_more.py green. The probe tests are at /tmp/claude-0/s/930212557688/scratchpad/test_scratch_na_review2.py; they are not committed, and to run them, copy the file under tests/. They use invented data and real detection on file, compact and image.\n\nTest runs at head 212e2bb: all 2665 tests of the required set passed on 3.13/SQLite 3.53. The first run hit the tool's time limit at test 1488 with none failed; the rest ran in four parts. The group file also passed on 3.12/SQLite 3.45.1 (189), on 3.11.1/SQLite 3.40.0 (127 passed, 62 image tests skipped) and in the pinned venv with test_docs (230 passed, 1 skipped). New SQL is plain (no newer functions, no outer table in a subquery's ORDER BY). Lookups go through ema_lines' and ema_ar's keys, which the compact store keeps. No except blocks were added. No em dashes, and no identifier-shaped numbers in added lines.\n\nResiduals, not blockers:\n- From f8626ae: the plan can date a line earlier than detection. For an Indiana-named Medicaid plan the last day is 2026-07-04, while G8, P1 and P2 (payer's name only) run to 2027-04-05. Base read the plan too; the lasting fix is for detection to pass EMA's plan.\n- The first filter still reads Production's classes (builder's residual 2). From reading the code only, not probed: a line Production calls Resolved/Other with no answer (gave_up) is dropped while G8 lists it on the A/R's newer pending status.\n- claim_statuses by link does not read the claim-status export, which C3f reads.\n- Lines keyed 'link:<n>' whose 837 went out are judged by their first charge."
+   }
+  },
+  {
+   "label": "after-review:unposted",
+   "value": {
+    "group": "unposted",
+    "head_commit": "03fecc0a913edbd68a247a047fdb2d4c54483e9c",
+    "items": [
+     {
+      "id": "NP7",
+      "status": "built",
+      "commits": [
+       "9c3d9a4b91a68424b73ab32a4cad8cacd38c62a1"
+      ],
+      "tests": [
+       "tests/test_audit_unposted_more.py::test_np7_a_number_two_payers_used_whose_ema_check_names_neither_keeps_the_money_never_posted (the_companys_ma_plan is the review's P2c, another_group is P2, plus a control where EMA names the 835's own group; file, compact and image stores)",
+       "tests/test_audit_unposted_more.py::test_np7_emas_check_naming_neither_payer_of_a_number_makes_the_number_one_check (EMA's check reaches the number by the ledger's loose match, by C1's pair under another number, or by the number alone; three stores)",
+       "tests/test_audit_unposted_more.py::test_np7_a_number_one_payer_used_keeps_its_payer_group_whatever_group_emas_check_names (guard; three stores)"
+      ],
+      "break_checks": [
+       "Never merge: 15 fail (the review's world with the plan and with another group, and every case of the one-check test)",
+       "Merge a number only one payer group used: 3 fail (the one-payer guard)",
+       "Leave the keys unchanged after merging: 9 fail (the one-check test)",
+       "Find the number without the ledger's match: 3 fail (one-check test, loose trace_key case)",
+       "Find the number without C1's pair: 3 fail (one-check test, pair case)",
+       "Reverse the group test: 24 fail (existing NP7 guards included)",
+       "Each break restored; cmp against the fixed file shows the same bytes"
+      ],
+      "adds_lines": true,
+      "doc_sentence": "When two payer groups' 835s carry one check number and EMA's check under it names a payer group neither 835 has (say the company on the 835 and its Medicare Advantage plan in EMA), the audit judges that number's 835s as one check with all of EMA's money under it. The ledger chose between them by date alone, so whose check EMA posted cannot be told.",
+      "notes": "Built as the reviewer proposed. EMA's checks are now read once, for both the merge and the money under each check. The fallback to the payer's own group needed no change: a merged number keeps one check, and the rule that gives EMA's money to the number's only check finds it. Not built, for the reviewer to decide: EMA's payer group can match one of the number's groups by company (ema_checks._family) but not by exact name, so the ledger again chose by date. In that case the ledger's match still decides, and test_np7_emas_check_the_ledger_matched_to_another_payers_835_is_that_payers pins this (the review kept it). I worked that test's world by hand. If EMA posted the $60 on the first payer's claim, trusting the match shows $30 to post when $90 of the number's money is not in EMA. A merge would show $90, but it would change that pinned test. C4 misses the P2c money too (detection's NP2 (c))."
+     },
+     {
+      "id": "NP12",
+      "status": "built",
+      "commits": [
+       "4d64cf55bd22198ba4461e940280f346af4ea7a9"
+      ],
+      "tests": [
+       "tests/test_audit_unposted_more.py::test_np12_a_fee_explains_what_a_big_check_with_no_trusted_link_is_short_by (the_fee is the review's P1: $40 explained, no gap, nothing moved; a_smaller_fee: a $10 fee explains none of the $40, which stays a gap; three stores)",
+       "tests/test_audit_unposted_more.py::test_np12_the_fee_of_a_payment_with_no_trusted_link_never_explains_what_a_linked_one_is_missing (guard: one check split over a linked payment and an unlinked one with a $40 fee, where EMA posted the linked payment $40 short or put it on the other claim; three stores)"
+      ],
+      "break_checks": [
+       "Read no fee: 3 fail (P1)",
+       "Set the fee against the whole shortfall instead of only the part the linked payments do not explain (the review's scratch rule): 6 fail (split-check guard)",
+       "Drop the limit of the fees plus $1: 3 fail (smaller fee)",
+       "Drop the $0 floor on the part left for the fee: 3 fail (guard where EMA posted the linked payment on the other claim, because the cap rose above the shortfall)",
+       "Each break restored; cmp shows the same bytes"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "For a check with no claim link the audit trusts, the shortfall beyond what its linked payments are missing is read as C4 reads a fee. If it is no larger than its payments' own fees (a PLB CS or AH naming no claim) plus $1, it is those fees: money the vendor kept, counted as explained and never as money to post. A larger shortfall is not the fee and stays whole.",
+      "notes": "This refines the reviewer's scratch rule. The fees explain only what the check is short by beyond what C4's claim-by-claim reading finds missing from the check's linked payments. That way a linked payment's missing money is never taken for another payment's fee, and the cap never exceeds the shortfall. When every payment is unlinked, as in the review's P1, the two rules agree. The rule is all or nothing, as K8 reads a fee. It only explains money, so it adds no line. A fee read that fails is logged through _caught (step whole_check_fee), and the check is then read with no fee."
+     },
+     {
+      "id": "NP8 (3)",
+      "status": "built",
+      "commits": [
+       "08a0b96af949e6c464f5fe44e598856a00ed7ab7",
+       "03fecc0a913edbd68a247a047fdb2d4c54483e9c"
+      ],
+      "tests": [
+       "tests/test_audit_unposted_more.py::test_np8_3_a_copy_the_ledger_gave_emas_check_is_no_part_of_the_check_judged_whole (the review's P7: no gap, the $50 moved; three stores)",
+       "tests/test_audit_unposted_more.py::test_np8_3_the_same_payers_copy_of_a_payment_the_ledger_matched_is_never_paid_twice (the review's P8, now also asserting no paid_twice_cents; three stores)",
+       "tests/test_audit_unposted_more.py::test_np8_3_a_check_posted_short_whose_copy_the_ledger_matched_keeps_the_money_to_post (EMA posted the funded check short: the $50 stays to post as posted_short; three stores)",
+       "tests/test_audit_unposted_more.py::test_np8_3_a_remittance_a_recovery_took_the_money_of_is_never_a_copy (guard; three stores)",
+       "tests/test_audit_unposted_more.py::test_np8_3_a_remittance_that_moved_no_money_is_a_copy_only_beside_its_own_payers_check_of_that_time (guards: another payer group's payment under the number, and the same payer's payment 38 days apart; three stores)"
+      ],
+      "break_checks": [
+       "Parent commit's selfcheck.py: 9 fail (P7, P8 and the posted-short case); the guards pass",
+       "Find no copy: 9 fail",
+       "Leave the funded twin unmatched: 3 fail (posted short read as check_not_posted)",
+       "Leave the copy out of info: 6 fail (P7, P8)",
+       "Drop the payer-group test: 3 fail (another payer group)",
+       "Drop the month window: 3 fail (38 days apart)",
+       "Let a remittance a recovery took money from be a copy: 3 fail",
+       "Let any matched remittance be a copy: 57 fail (NP7 and NP8 (3) tests)",
+       "Each break restored; cmp shows the same bytes"
+      ],
+      "adds_lines": true,
+      "doc_sentence": "When two 835s share a check number, a payer group and a day, the ledger's tie-break takes the lower transaction key, so it can match EMA's check to a 'NON' or $0 remittance. If a funded remittance of the same number and payer group was paid within a month of it, the 'NON' or $0 one is that check's copy: it is no bill's money and no part of any check, and the funded remittance is the check EMA posted.",
+      "notes": "Built the reviewer's full suggestion, not only the smaller step. A copy (new helper _non_copies) meets all of these: the ledger matched EMA's check to it; it is 'NON' or has a $0 deposit; no recovery took money from it; and beside it is a funded remittance (deposit above $0, not 'NON', not superseded) with the same check_key and payer family, within ema_checks.COPY_DAYS (31). The copy goes into info, which takes it out of every bill's comparison (clearing P8's paid twice) and out of the check judged whole (fixing P7). Its funded twin is treated as matched. So money EMA left short on the twin reads 'posted short', not 'check not posted', and a twin paid before Production's first posting or after the cut is checked instead of counted unchecked. That last part can count a line the branch does not count today, hence adds_lines. Queries: the matched keys are joined to transactions through a temp table's key, and transactions are scanned once more only when a candidate exists (checked with EXPLAIN QUERY PLAN on a compact store). For detection: ema_ledger._marks' tie-break could prefer a funded 835 to a 'NON' or $0 one. C4 skips the funded twin as another payment of the trace and judges the copy (P7: over by $70), so money EMA leaves short on such a twin is on no list. The second commit only updates _bill_postings' docstring."
+     }
+    ],
+    "test_runs": [
+     "Python 3.13.18 / SQLite 3.53.1 at 03fecc0, step 5's files (the 21 that name self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION, plus tests/test_docs.py), run as three parallel groups because the machine was loaded: 581 + 946 + 761 = 2288 passed, 1 skipped (test_docs.py's private-word scan: REMITWATCH_PRIVATE_WORDS not set). No failures.",
+     "Python 3.12.3 / SQLite 3.45.1 (the reviewer's venv with requirements-dev.txt): tests/test_audit_unposted_more.py, 295 passed, run at 08a0b96 (03fecc0 changes only a docstring).",
+     "Python 3.11.1 / SQLite 3.40.0 (the reviewer's venv): tests/test_audit_unposted_more.py, 197 passed, 98 skipped (the image store: this build has no Connection.serialize).",
+     "The review's probes at the head, copied under tests/ as a scratch file (now deleted, never committed): P1, P2 (mismatch and control), P2b, P2c, P5, P7 and P8 pass on the file, compact and image stores. P3, P9 and P9b still fail, as the review described them under accepted commits."
+    ],
+    "notes": "All three fix_needed verdicts are fixed with new commits; the accepted commits are untouched. The changes stay in _whole_checks, _cov_unposted, _bill_postings' docstring and one new helper, _non_copies; no file outside selfcheck.py and tests/test_audit_unposted_more.py changed. For the merge: NP7 and NP8 (3) can count lines the branch does not count today, so NEW_RULES_WORDS['4'] needs extending; NP12 only explains money. Not done, because they are outside this round's verdicts: P9/P9b (the reviewer's follow-up under the accepted NP8 (4)) and P3 (the reviewer said it is not a finding). Open for the reviewer: (1) the NP7 case where EMA's payer group matches one of the number's groups only by company, which test_np7_emas_check_the_ledger_matched_to_another_payers_835_is_that_payers pins; (2) on detection's side, the ledger's tie-break between a funded 835 and a 'NON' copy. Patches (the group's 9 commits and the 4 new ones) are in /tmp/claude-0/s/930212557688/scratchpad/patches_r2/unposted/. Worktree /home/user/Billing-Optimizer/.claude/worktrees/g2-unposted is clean. My scratch files are removed."
+   }
+  },
+  {
+   "label": "re-review:unposted",
+   "value": {
+    "group": "unposted",
+    "applied_on": "In my worktree: `git checkout --detach 0a348cbde803af6ba5895dfbc38ae27afd7ca387`, then `git am -3` of the 13 patches in patches_r2/unposted. All applied cleanly, so no cherry-pick was needed. The resulting tree is byte-identical to 03fecc0a913edbd68a247a047fdb2d4c54483e9c (`git diff 03fecc0 HEAD` is empty).\n\nLocal hashes, in order:\n- 63ef792 = b0c1a43\n- 5e805e1 = 9faef13\n- 1c31ea0 = c6bc009\n- 79a2e82 = 2997f18\n- 830ca5b = cfbafd9\n- ad7eddc = 35ecae3\n- d6acbc4 = d2695c1\n- ce0cb8f = af69a62\n- ada060b = c50ce2f\n- b9b271c = 9c3d9a4\n- 0f628ed = 4d64cf5\n- f300348 = 08a0b96\n- 464bf91 = 03fecc0\n\nNothing was pushed and no other checkout was touched. The worktree is clean. Every break, probe and candidate fix ran in `git archive` copies under /tmp/claude-0/s/930212557688/scratchpad/rv2_np_u8/.",
+    "verdicts": [
+     {
+      "commit": "b0c1a432184d51ae50ddd5298c080a25bc2cf22f",
+      "id": "NP7",
+      "verdict": "fix_needed",
+      "reasons": "Right in these cases:\n- The catalog's own case.\n- The first review's P2, P2b and P2c, once 9c3d9a4 is applied.\n- The guards: a split check is still summed, a same-day split before the span is one check, and one payer's over-posting never pays another payer's check.\n\nTwo invented worlds still hide money that base 0a348cb counted. Both show it on the file, compact and image stores (3.13).\n\n(1) Q1, the fix belongs in 9c3d9a4:\n- The 835 names 'TESTCARE HEALTH MEDICARE ADVANTAGE' (also tried with SMALLCO names). Its group is 'Testcare Health Medicare Advantage'.\n- EMA posted the $100 naming 'Testcare Medicare Advantage'. That is the same family (testcare|ma) but another exact group.\n- OTHERPLAN HEALTH paid claim 28 $70 under the same paper number 8 days later. EMA never posted it.\n- The ledger finds no 835 of EMA's exact group, so it gives EMA's check the newest 835 (OTHERPLAN's). The merge does not fire. _whole_checks trusts that trace_key, so OTHERPLAN's check reads full (paid $70, posted $100).\n- Result: the $70 goes to the posted-elsewhere row (moved 7000), with no gap.\n- Base shows a $70 posted_short gap. C4 misses it too (over_cents 3000).\n\n(2) R, the lo filter:\n- BLUE CROSS TEST paid claim 701 $100 under PAPER0881 on 5 Mar 2026. That is before Production's first posting (8 Mar). EMA posted it on 9 Mar, inside the span.\n- It used PAPER0881 again on 1 Apr for claim 702, $70. EMA posted $30 of it.\n- ema_checks keeps one row per check and payer ($130), and the ledger gives that row the newest 835.\n- The lo filter leaves the 5 Mar 835 out, but its $100 of EMA money stays. The check reads $60 over, and claim 702's $40 goes to the posted-elsewhere row.\n- Base shows a $40 posted_short gap. C4: over_cents 6000.\n- This is narrow: it needs one payer to reuse a number within weeks of Production's start.\n\nWhat to change:\n- (1): see 9c3d9a4.\n- (2): in the lo filter, keep a check's earlier 835s when EMA's first posting under its number (MIN(first_posted) of the number's ema_checks rows) is more than 3 days before the earliest 835 that stays. Such a posting is an older payment's, made inside the span.\n- Add R as a test on the three stores: gaps == [gap(702, 4000, 'posted_short')] and unchecked_cents 10000.\n\nI tried both changes in a scratch copy (/tmp/claude-0/s/930212557688/scratchpad/rv2_np_u8/fix_np7_q1_r_idea.diff):\n- Q1, Q1c and R pass.\n- tests/test_audit_unposted_more.py passes, except the pinned test that 9c3d9a4 must turn round.\n- test_audit_money_rules, test_money_review_fixes, test_money_review_fixes2, test_audit_holdings, test_audit_holdings_ema and test_guard_unposted_claims pass (962).",
+      "checks_run": "- Read the catalog entries for NP7 and NP2, reproduce_era_payment_not_posted.json, and _whole_checks with ema_ledger._marks (the ledger's pick prefers an 835 of the same exact group, then the newest date, then the lower key).\n- Probes Q1, Q1b and Q1c: /tmp/claude-0/s/930212557688/scratchpad/rv2_np_u8/test_scratch_rv2_np.py.\n- Probe R: /tmp/claude-0/s/930212557688/scratchpad/rv2_np_u8/test_scratch_rv2_np_r.py.\n- Both probes run at head and at base, on the three stores.\n- The first review's probes P2, P2b, P2c and P5 pass at head.\n- The candidate fix was run in a scratch copy (see reasons)."
+     },
+     {
+      "commit": "9faef13d86c9f92d070ac11339f317c8c91f4466",
+      "id": "NP12",
+      "verdict": "accept",
+      "reasons": "Accepted together with 4d64cf5, which closes the first review's P1 (no gap, explained 4000, on three stores).\n\nWhat it does:\n- A check counts as posted in full only within $1, or over.\n- $40 short on a $10,000 check stays money to post.\n- 80 cents short is rounding.\n- Only what EMA posted over the 835 on the check's other bills moves to the posted-elsewhere row.\n\nBy reading, it can only over-count, never hide money. One example: a check with claim-level interest over $1 that EMA did not post, beside a posting to move, keeps up to that interest as money to post instead of moving it.",
+      "checks_run": "- Its 18 cases pass on 3.13, 3.12 and 3.11. On 3.11 the image-store cases skip, as expected.\n- The first review's P1 passes at head.\n- Read the K8 fee rule in ema_checks._claims_unposted."
+     },
+     {
+      "commit": "c6bc0097857e78a774397f65d1b95088c73bb38e",
+      "id": "NP-L",
+      "verdict": "accept",
+      "reasons": "Still right, as the first review found:\n- Money to post is listed or named only by a REMIT_NOT_POSTED item: the payment's own, or one on the same service.\n- A person's decision on the service still holds the money.\n- Only the era_payment_not_posted branch of _line_entries changed, and idx['payment'] holds REMIT_NOT_POSTED items only.\n- No later commit touches it.",
+      "checks_run": "- Reverted its code on the final head and kept its tests: 28 of 34 NP-L cases fail.\n- All of them pass at head."
+     },
+     {
+      "commit": "2997f1856e6ac2a3cb1f1e228e312463372d435b",
+      "id": "NP8 (3)",
+      "verdict": "accept",
+      "reasons": "Still right, and its cases pass at head.\n- The first review's note 4 (P8: 'paid twice' on the same payer's copy that the ledger matched) is fixed by 08a0b96.\n- A NON remittance that EMA posted a check under stays its bill's. The test test_np8_3_a_remittance_that_moved_no_money_ema_posted_a_check_under_stays_the_bills pins this.\n\nLeft for the owner, as the builder said: money a payer reported on an informational remittance with no funded twin (C4's 'payment never arrived') is counted on no row of the audit. C4 still lists it.",
+      "checks_run": "- Its 42 cases pass on 3.13 and 3.12, and on 3.11 apart from the image-store skips.\n- P3 behaves as the first review said: it needs an unbalanced 835, and base does the same."
+     },
+     {
+      "commit": "cfbafd9f0a1a72da0446bb310a51fb051e41bb48",
+      "id": "NP8 (4)",
+      "verdict": "accept",
+      "reasons": "Still right and conservative:\n- A takeback names a claim through the payer's claim number only when that number is on exactly one claim of that payer.\n- On a bill with no EMA lines, a takeback first takes what the posted checks paid the bill.\n- The scan of the claims runs once through a temp table's key.\n\nFollow-up already noted by the first review (P9): a payment made before the span is taken back in the span, then paid again by a check EMA never posted, on a bill with no EMA line. Head drops that $100 from the audit. C4 still lists it, so it is not off the lists. Base already does the same on a bill with EMA lines (P9b). The fix belongs on both paths.",
+      "checks_run": "- On the final head, disabled _claims_by_number and the takeback on bills with no EMA lines: 27 of 54 NP8 (4) cases fail.\n- All pass at head.\n- P9 and P9b behave at head as the first review said."
+     },
+     {
+      "commit": "35ecae3eff918ffbae75e670456fdc537781ce18",
+      "id": "NP6b",
+      "verdict": "accept",
+      "reasons": "Still right by rule 3:\n- A claim Production cannot show is counted unchecked, once per payment, using C4's own _remit_covered, claim by claim.\n- That claim is left out of its bill's comparison.\n- A covered claim of the same payment stays a line.\n\nThe new query scans the claims once and reads the lines through ix_lines_claim on the compact store (EXPLAIN QUERY PLAN checked).\n\nThe first review's notes still stand: the Results page wording, a claim with no service date read as not covered, and Production 2025 needing a new export.",
+      "checks_run": "- On the final head, emptied the blind set: 24 of 33 NP6b cases fail.\n- All pass at head on three Python versions.\n- Checked the query plans on the file and compact stores."
+     },
+     {
+      "commit": "d2695c1aa529b3c37ebc140b8356790ba505afaa",
+      "id": "NP11",
+      "verdict": "accept",
+      "reasons": "Still right:\n- The payer's own recovery on the same remittance is read only through C4's _claims_unposted (offset_self), and only for short, unlinked payments that have a recovery PLB.\n- That keeps C4's limits: amounts matched within $1, never more than the payer kept, and none once the payer answers again.\n- An sqlite3.Error is logged through _caught.",
+      "checks_run": "- On the final head, emptied _own_recoveries: 9 of 21 NP11 cases fail.\n- All pass at head."
+     },
+     {
+      "commit": "af69a6211662b7c3f462d657b565dadf578e35ab",
+      "id": "NP8 (3), review",
+      "verdict": "accept",
+      "reasons": "The first review's fix_needed (P7: the ledger's tie-break gave EMA's check to the NON copy) is now closed by 08a0b96.\n- P7 moves the $50 with no gap, on all three stores.\n- Its own tests pass.\n- Passing `info` into _whole_checks is right: a remittance that moved no money is part of no check.",
+      "checks_run": "- The first review's P7 passes at head on three stores.\n- Its cases pass on three Python versions."
+     },
+     {
+      "commit": "c50ce2f5bacec74cfe91c4db0183b3121c1c70a3",
+      "id": "NP6b",
+      "verdict": "accept",
+      "reasons": "It only rewords the test file's summary of NP6b, in plain words. No test changed.",
+      "checks_run": "Read the diff."
+     },
+     {
+      "commit": "9c3d9a4b91a68424b73ab32a4cad8cacd38c62a1",
+      "id": "NP7, review",
+      "verdict": "fix_needed",
+      "reasons": "Right for P2, P2b and P2c: the money is kept on three stores.\n\nBut the merge condition is too narrow. The ledger also chooses by date alone when EMA names one of the number's payers under another exact group of the same family. That is Q1:\n- The 835 says 'TESTCARE HEALTH MEDICARE ADVANTAGE'; EMA says 'Testcare Medicare Advantage' (also tried with SMALLCO names).\n- OTHERPLAN's never-posted $70 goes to the posted-elsewhere row at head (moved 7000). Base shows a $70 posted_short gap.\n\nWhy merging is safe in that case: a trace_key on an 835 whose family differs from EMA's can only come from that date-only choice. The ledger takes an 835 of EMA's exact group first, and one exact group is always one family.\n\nWhat to change, in the merge loop:\n- Keep fam_of (each 835's family) beside num_of.\n- t = the trace_key, else the pair_trace, found in num_of.\n- n = num_of[t] if t else check_key(chk).\n- f = family(name, group).\n- Merge n when len(fams[n]) > 1 and (f not in fams[n] or (t is not None and fam_of[t] != f)).\n\nTests:\n- Turn round test_np7_emas_check_the_ledger_matched_to_another_payers_835_is_that_payers so it expects {('PAPER0959', '*'): (15000, 6000)}. Its world can only come from a date-only choice, and the builder's own hand count shows that trusting the match hides $60 there.\n- Add Q1 on the three stores: the review's test builder with the first 835's payer 'TESTCARE HEALTH MEDICARE ADVANTAGE' and EMA's 'Testcare Medicare Advantage'. Assert the ledger's trace_key is OTHERPLAN's 835, gaps == [gap(<OTHERPLAN's claim>, 7000, 'posted_short')], and nothing moved.\n\nWith this change, Q1 and Q1c pass, and nothing else fails (same scratch diff and runs as listed under b0c1a43).",
+      "checks_run": "- Reverted its code on the final head and kept its tests: 15 of 21 new cases fail, as the builder claimed. The 6 control and one-payer guard cases pass.\n- Probe Q1 (SMALLCO names) and Q1c (TESTCARE names) fail at head and pass at base and with the candidate fix, on the three stores.\n- The candidate fix passes tests/test_audit_unposted_more.py, except the pinned test above, plus 962 cases in six other audit files."
+     },
+     {
+      "commit": "4d64cf55bd22198ba4461e940280f346af4ea7a9",
+      "id": "NP12, review",
+      "verdict": "accept",
+      "reasons": "P1 shows explained 4000 and no gap on three stores.\n\nHow the fee is read:\n- It explains only what the check is short by beyond its linked payments' K8 shortfall.\n- It is all or nothing, within the fees plus $1, the same way K8 reads a fee.\n- So a linked payment's missing money is never taken for another payment's fee.\n- A fee read that fails is logged through _caught (whole_check_fee).\n\nWhere it is wrong, it over-counts and never hides money. In the guard's posted_short world (a split check where EMA put the unlinked payment's fee shortfall on the linked claim), it keeps $40 to post that never arrived as cash. It also over-counts when the shortfall is larger than the fee, as K8 does.",
+      "checks_run": "- Reverted its code on the final head and kept its tests: 3 of 12 cases fail (the fee case). The smaller-fee case and the guard pass.\n- The first review's P1 passes at head.\n- Worked the guard and mixed worlds by hand."
+     },
+     {
+      "commit": "08a0b96af949e6c464f5fe44e598856a00ed7ab7",
+      "id": "NP8 (3), review",
+      "verdict": "accept",
+      "reasons": "P7 and P8 pass on three stores, including the paid-twice note.\n\nProbe Q2 has the copy paid 5 days after its funded twin, so the ledger takes the newest 835:\n- Posted in full: $50 moved, no gap, no paid twice.\n- Posted $50 short: a $50 posted_short gap. Base gives a check_not_posted gap and paid twice.\n\nWhy treating the twin as matched is right: it is what the ledger's tie-break picks about half the time anyway, so results no longer depend on the 835 file's hash.\n\nQueries are fine: the matched keys join transactions through a temp table's key, and one scan of the funded transactions runs only when there is a candidate.\n\nNarrow leftover, by reading only: if the copy was matched loosely (EMA's number spelt apart), its EMA money reaches no check once the copy is skipped. A posting to move on the twin can then read as money to post. That is an over-count, the same as before this commit.",
+      "checks_run": "- Reverted its code on the final head and kept its tests: 9 of 18 cases fail. The guards pass.\n- Probe Q2 (test_scratch_rv2_np.py) passes at head and fails at base.\n- The first review's P7 and P8 pass at head."
+     },
+     {
+      "commit": "03fecc0a913edbd68a247a047fdb2d4c54483e9c",
+      "id": "NP8 (3), review",
+      "verdict": "accept",
+      "reasons": "Docstring only. It now names the copies the comparison leaves out. Plain words, no em dashes.",
+      "checks_run": "Read the diff."
+     }
+    ],
+    "notes": "Tests on the final head (tree identical to 03fecc0). Files: test_audit_unposted_more.py, every file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION (21 files), test_docs.py, and on 3.13 also test_guard_unposted_claims.py. ANTHROPIC_BASE_URL and the SRFAX_, DROPBOX_, TRIZETTO_, SMTP_, MODMED_ and REMITWATCH_ variables were unset.\n- Python 3.13.18 with SQLite 3.53.1: 2310 passed, 1 skipped. The skip is the private-words docs test, because REMITWATCH_PRIVATE_WORDS is not set here.\n- Python 3.12.3 with SQLite 3.45.1, in a venv with exactly the requirements-dev pins: 2288 passed, 1 skipped.\n- Python 3.11.1 with SQLite 3.40.0, same pins: 1674 passed, 465 skipped (image stores), 62 failed, 88 errors. All 150 failures and errors are listed in plans/progress/money-gaps/main_92ec068_py311_failures.txt, and the two I read are Connection.serialize being missing on that build. No new 3.11 failure.\n- No em dashes in the diff or the commit messages. Every caught exception goes through _caught. No ORDER BY inside a subquery. Every new query reads by key or makes one scan (EXPLAIN QUERY PLAN checked on the file and compact stores). Test data is invented.\n- Nit: _whole_checks' docstring has a line of about 147 characters (the 'Returns' sentence).\n\nSecond-review files, all under /tmp/claude-0/s/930212557688/scratchpad/rv2_np_u8/:\n- test_scratch_rv2_np.py: probes Q1, Q1b, Q1c and Q2.\n- test_scratch_rv2_np_r.py: probe R.\n- fix_np7_q1_r_idea.diff: the candidate NP7 fix.\n- runs/: all run logs.\n\nThe first review's probes, at head: P1, P2, P2b, P2c, P5, P7 and P8 pass. P3 and P9/P9b behave as that review said.\n\nOpen points for the builder and the owner (none blocks the accepted commits):\n1. NP7 Q1 and R: the fix_needed above.\n2. P9: a takeback of a payment made before the span. On both comparison paths it drops money C4 still lists.\n3. A payer's informational remittance with no funded twin is counted on no row. It is money to ask the payer for, and the owner should decide whether it becomes its own kind.\n4. NP12 and its review can over-count, but never hide, in two cases: claim-level interest beside a posting to move, and a fee shortfall that EMA posted on a linked claim of a split check."
+   }
+  }
+ ]
+}
