@@ -66,7 +66,9 @@ const LOW_CHANCE = 0.35, HIGH_CHANCE = 0.75;
 const OWNER_FILT = {owner:'only', state:'work_now,waiting', status:'all', deadline:'', sort:'value'};
 const OWNER_TIP = "Contract questions for the owner: a payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees. The owner settles each once with the payer or the vendor; no biller appeals them, so they are in none of the counts beside this.";
 // the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8)
-function byPayerView(f){ return f.kind === 'chase' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
+// the views a biller works one payer at a time: the claims to chase, and the follow-ups (due on the Waiting list, or in Work
+// now under the kind Follow up with the payer, insights.WORK_TYPES follow)
+function byPayerView(f){ return f.kind === 'chase' || f.kind === 'follow' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
 const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s write-off policy'],
   ['st_expired','Expired','past every window'], ['cant_check','Can\'t be checked','the money reaches no source we read']];
 const QUIET_STATE = {done:'done', accepted:'accepted', st_expired:'expired', cant_check:'cant_check'};

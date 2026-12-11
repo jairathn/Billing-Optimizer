@@ -91,6 +91,8 @@ const checks = {
   // nobody worked these: their rows and kinds say what is due, never that someone worked them
   nobody: Object.keys(NOBODY).every(k => out[k].due && !/worked/i.test(out[k].due.l1 + ' ' + out[k].due.l2)
     && [label('follow'), label('check'), label('chase')].includes(out[k].kind) && !/work done|worked/i.test(out[k].kind)),
+  // the follow-ups are worked one payer at a time, as the claims to chase are: their list groups by payer
+  by_payer: ctx.byPayerView({ kind: 'follow' }) && ctx.byPayerView({ kind: 'chase' }) && !ctx.byPayerView({ kind: 'check' }),
   // today.js's kindFor reads the same table
   kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'follow' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
     && ctx.kindFor(BRIEF, cases.bill_open) === 'bill' && ctx.kindFor(BRIEF, cases.chase_again) === 'chase'
