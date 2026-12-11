@@ -133,6 +133,13 @@ LATE_DISPUTE_NEXT = ("Do not send a corrected claim: the payer's limit for one h
                      "window to dispute closes: ask it to reprocess the claim as billed where the note supports it.")
 LATE_FIX_NEXT = ("Do not appeal: the payer's window to appeal has passed. Send a corrected claim before its corrected-claim limit, only "
                  "with what the claim can change (the item says what); if a corrected claim changes nothing, let it go.")
+# a late dispute whose line went out wrong in a way the item's own facts name (named_change): the dispute asks for that change
+LATE_79_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the operative note before "
+                "its window to dispute closes: ask it to reprocess the line with modifier 79 added, as on the paid line of the same claim "
+                "that carries it; let it go if the note shows the line was part of the earlier surgery's own care.")
+LATE_25_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the visit note before its "
+                "window to dispute closes: ask it to reprocess the visit with modifier 25 in place of 57 (the day's procedures have a 0- or "
+                "10-day global period, so 57 does not apply); let it go if the note shows no separate evaluation.")
 AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit note: it paid its other lines denied the same way as "
                   "billed (the item names them). Do not send a corrected claim changing the modifier.")
 GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim; let it "
@@ -161,7 +168,8 @@ def next_step(f: dict) -> str | None:
     if late_fix(f):
         return LATE_FIX_NEXT
     if late_dispute(f):
-        return LATE_DISPUTE_NEXT
+        chg = named_change(f)
+        return (LATE_79_NEXT if chg["add"] == "79" else LATE_25_NEXT) if chg else LATE_DISPUTE_NEXT
     if as_billed(f):
         return AS_BILLED_NEXT
     from .states import _ev
@@ -358,6 +366,30 @@ def late_fix(f: dict) -> bool:
             and work_type(f.get("signal"), f.get("actionable"), f.get("carc")) in LATE_FIX_FROM)
 
 
+def named_change(f: dict) -> dict | None:
+    """The change to the line the item's own facts name, where the rules know how it went out wrong: modifier 79 left off a
+    line denied inside another surgery's global period while a paid line of the same claim and day carries it
+    (detect.global_79_twin: {'add': '79', 'twin', 'remark'}), or modifier 57 on a visit whose same-day procedures all have a
+    0- or 10-day global period, where 25 is the modifier (EM_BUNDLED_MOD57_MINOR, or a modifier denial whose evidence names
+    such a day: {'add': '25', 'replaces': '57', 'same'}). None where only the note can say. A dispute past the payer's
+    corrected-claim limit asks for that change, never for the line as billed, which is what the payer denied (review of 11
+    Dec 2026)."""
+    from .codes import GLOBAL_DAYS
+    from .states import _ev
+    sig = f.get("signal") or ""
+    ev = _ev(f)
+    g79 = ev.get("global_79")
+    if sig == "DENIED_MISSING_MODIFIER" and isinstance(g79, dict) and g79.get("code"):
+        return {"add": "79", "twin": str(g79["code"]), "remark": g79.get("remark")}
+    mods = {m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip()}
+    same = [str(c) for c in (ev.get("same_day_codes") or []) if c]
+    # story._corrected_change's reading of the day: a procedure with no global period counts as none
+    minor = bool(same) and all((GLOBAL_DAYS.get(c) or 0) in (0, 10) for c in same)
+    if sig == "EM_BUNDLED_MOD57_MINOR" or (sig == "DENIED_MISSING_MODIFIER" and "57" in mods and minor):
+        return {"add": "25", "replaces": "57", "same": [c for c in same if GLOBAL_DAYS.get(c) in (0, 10)] or same}
+    return None
+
+
 def late_dispute(f: dict) -> bool:
     """A corrected claim's denial open only under its payer's later window to dispute the answer (states' open_late with the
     late window 'appeal', as the analysis stored it: past the payer's corrected-claim limit). Its packet is a dispute of the
@@ -445,6 +477,37 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             ask = (f"Requested action: reprocess CPT {billed} as billed at the expected allowed amount of {money(f.get('expected_cents'))} "
                    f"(versus {money(f.get('allowed_cents'))} allowed), with the member's cost share and the plan's payment recalculated on it.")
         attachments += ["Complete progress note for the date of service, signed", "Any orders, results, outside records and prescriptions referenced in the note", "AMA CPT E/M MDM table (2021 guidelines) with the applicable rows highlighted"]
+    elif late_dispute(f) and named_change(f):
+        # a corrected claim's denial past the payer's corrected-claim limit whose line went out wrong in a way its own facts
+        # name (named_change): the dispute asks for that change, never for the line as billed, which is what the plan denied
+        chg = named_change(f)
+        mods = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
+        billed = f"{code}-{mods}" if code and mods else code
+        subject = f"Claim payment dispute: {billed or 'claim'} denied ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})".replace(" )", ")")
+        said = (f"{'CPT ' + billed if billed else 'The line'} on the date of service above was denied with reason code {f.get('carc')}: "
+                f"{CARC.get(f.get('carc') or '', '')}" + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}"
+                                                           if f.get("rarc") else "") + ".")
+        note = ("\n\n" + "\n".join("  " + p for p in clinical)) if clinical else ""
+        if chg["add"] == "79":
+            why = (f"CPT {code} was unrelated to the earlier surgery whose global period the date of service falls in, as the attached "
+                   "operative note documents" + (":" + note if note else ": [describe the site or problem it treated, and why it was not "
+                                                                        "part of the earlier surgery's care]."))
+            body = "\n".join([said, "", why, "", f"CPT {chg['twin']}-79 on the same claim, for the same date of service, says the same, and "
+                              f"the plan paid it. Modifier 79 was left off CPT {code}.", "",
+                              f"We ask that CPT {code} be reprocessed with modifier 79 and paid."])
+            ask = f"Requested action: reprocess CPT {code} with modifier 79 and pay the allowed amount of {money(f.get('expected_cents'))}."
+            attachments += ["Operative note for the date of service, signed"]
+        else:
+            same_day = ", ".join(chg.get("same") or []) or "the same-day procedure"
+            why = (f"The visit, CPT {code}, was a significant, separately identifiable evaluation beyond the pre-procedure work of the "
+                   f"same-day {same_day}, as the attached note documents" + (":" + note if note else ": [describe the separate problem "
+                                                                                      "evaluated and managed]."))
+            body = "\n".join([said, "", why, "", f"Those procedures have a 0- or 10-day global period, so the visit takes modifier 25. "
+                              "Modifier 57, which the claim carried, applies to the decision for a major surgery only.", "",
+                              f"We ask that CPT {code} be reprocessed with modifier 25 in place of 57 and paid."])
+            ask = (f"Requested action: reprocess CPT {code} with modifier 25 in place of 57 and pay the allowed amount of "
+                   f"{money(f.get('expected_cents'))}.")
+            attachments += ["Complete progress note for the date of service, signed", "Procedure note for the same-day procedure"]
     elif late_dispute(f) or as_billed(f):
         # a corrected claim's denial past the payer's corrected-claim limit, open only under its window to dispute the answer
         # (states' open_late, late window 'appeal'), or a modifier denial the payer paid as billed on its other lines

@@ -326,3 +326,37 @@ def test_the_fax_from_the_panel_holds_an_appeal_past_its_window_as_a_corrected_c
     r = _send(_send_site(w, host, tmp_path, monkeypatch, LATE_FIX), f["finding_id"])
     assert (r["status"], r["kind"], r["code"]) == ("held", "fix", "not_appealable"), r
     assert r["reason"] == "This one is corrected in EMA and sent again as a claim, not appealed.", r
+
+
+def _minor_day(w: World) -> None:
+    """The plan's usual rates; then one claim: a Mohs stage (a 0-day global period) paid, and the visit of the same day billed
+    with modifier 57, denied CO-97 as bundled into it, answered Apr 6."""
+    w.remit(usual("99215", "260.00", "150.00", 100, dos="20260202") + usual("17311", "650.00", "500.00", 200, dos="20260202"),
+            "20260216", **PLAN)
+    lines = (sv("17311", "650.00", "500.00", 1, "CAS*CO*45*150.00~", DOS, allowed="500.00")
+             + sv("99215", "260.00", "0.00", 1, "CAS*CO*97*260.00~", DOS, mods="57"))
+    w.remit([clm(VISIT, "1", "910.00", "500.00", lines, who=who(900), payer_ctl="UH900A", dos=DOS)], "20260406", **PLAN)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_past_the_limit_a_57_on_a_minor_surgery_day_is_disputed_with_25_never_as_billed(tmp_path, kind):
+    """A visit billed with 57 beside only a 0-day procedure, denied as bundled: 57 (the decision for a major surgery) does not
+    apply to that day, 25 does. Past the plan's corrected-claim limit the dispute asks for the visit with 25 in place of 57,
+    where the note shows a separate evaluation; never for the visit as billed, with the 57 the rules know is wrong."""
+    w = World(tmp_path, kind)
+    _minor_day(w)
+    w.run(today=LATE)
+    f = _item(w, "EM_BUNDLED_MOD57_MINOR")
+    assert (f["state_rule"], f["late_kind"]) == ("open_late", "appeal"), f["state_basis"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+    words = " ".join([nxt["action"]] + list(nxt["steps"]))
+    assert nxt["route"] == "appeal" and nxt["action"].startswith("Do not send a corrected claim"), nxt["action"]
+    assert "Dispute it with UHC Medicare Advantage: ask UHC Medicare Advantage to reprocess 99215 with modifier 25 in place of 57" \
+        in nxt["action"], nxt["action"]
+    assert "as billed" not in words, words
+    from remitwatch import appeals
+    g = dict(f, evidence=json.loads(f["evidence"]))
+    assert appeals.next_step(g) == appeals.LATE_25_NEXT, appeals.next_step(g)
+    p = appeals.build_packet({"finding": g, "remit": {}, "claim": {}, "lines": []})
+    assert "billed correctly" not in p["letter"] and "reprocess CPT 99215 with modifier 25 in place of 57" in p["letter"], p["letter"]
+    w.store.close()

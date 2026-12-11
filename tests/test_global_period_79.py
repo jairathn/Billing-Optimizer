@@ -207,3 +207,62 @@ def test_the_packets_correction_adds_the_79(tmp_path, payer, words):
         todo = appeals.next_step(row)
         assert todo == (appeals.MEDICARE_NEXT["reopening"] if payer is MEDICARE else appeals.GLOBAL_79_NEXT), todo
     w.store.close()
+
+
+LATE = "2026-07-15"           # past the plan's corrected-claim limit (Jun 8, 2026), inside its 12 months to dispute (Apr 14, 2027)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_past_the_corrected_claim_limit_the_dispute_asks_for_the_79_never_the_line_as_billed(tmp_path, kind):
+    """At a plan whose window to dispute outlasts its corrected-claim limit, once that limit passed the line lacking the 79
+    is disputed: the dispute asks the plan to reprocess the line with 79 added, as the paid line carries it, with the
+    operative note. Never "as billed": as billed, without 79, is what the plan denied."""
+    w = World(tmp_path, kind)
+    _graft_days(w, PLAN)
+    w.run(today=LATE)
+    f = _item(w)
+    assert (f["signal"], f["state_rule"], f["late_kind"]) == ("DENIED_MISSING_MODIFIER", "open_late", "appeal"), f["state_basis"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+    words = _words(nxt)
+    assert nxt["route"] == "appeal", nxt["route"]
+    assert nxt["action"].startswith("Do not send a corrected claim: UHC Medicare Advantage's limit for one passed on Jun 8, 2026"), nxt["action"]
+    assert ("Dispute it with UHC Medicare Advantage: ask UHC Medicare Advantage to reprocess 15002 with modifier 79 added, as "
+            "15220-79 on the same claim, which it paid") in nxt["action"], nxt["action"]
+    assert "as billed" not in words and "the modifier the remark names" not in words, words
+    assert "part of that surgery's own care" in words and "let it go" in words, words
+    assert nxt["needs"] == ["the operative note showing 15002 was unrelated to the earlier surgery"], nxt["needs"]
+    assert nxt["expected_cents"] == f["shortfall_cents"]
+    w.store.close()
+
+
+def test_past_the_corrected_claim_limit_the_packet_and_the_drawers_step_ask_for_the_79(tmp_path):
+    """The dispute's packet asks for the line with 79 and names the paid line that carries it; it never says the claim was
+    billed correctly. The drawer's and the export's "What to do" say the same."""
+    from remitwatch import appeals
+    w = World(tmp_path, "file")
+    _graft_days(w, PLAN)
+    w.run(today=LATE)
+    f = dict(_item(w))
+    f["evidence"] = json.loads(f["evidence"])
+    p = appeals.build_packet({"finding": f, "remit": {}, "claim": {}, "lines": []})
+    assert p["corrected_claim_instructions"] is None, p["corrected_claim_instructions"]
+    assert "billed correctly" not in p["letter"] and "reprocessed as billed" not in p["letter"], p["letter"]
+    assert "CPT 15220-79 on the same claim" in p["letter"] and "reprocess CPT 15002 with modifier 79" in p["letter"], p["letter"]
+    assert appeals.next_step(f) == appeals.LATE_79_NEXT, appeals.next_step(f)
+    w.store.close()
+
+
+def test_the_dashboards_copy_gives_the_same_dispute_for_the_79(tmp_path):
+    """The serverless dashboard's copy keeps the item's evidence and its stored state: the same dispute asking for the 79."""
+    from tests.test_story import dashboard_copy
+    w = World(tmp_path, "file")
+    _graft_days(w, PLAN)
+    w.run(today=LATE)
+    f = _item(w)
+    server = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+    copy = dashboard_copy(w.store, tmp_path)
+    there = story.next_step(copy.conn, f["finding_id"], today=LATE)
+    assert (there["route"], there["action"]) == (server["route"], server["action"]), there["action"]
+    assert "reprocess 15002 with modifier 79 added" in there["action"] and "as billed" not in there["action"], there["action"]
+    copy.close()
+    w.store.close()

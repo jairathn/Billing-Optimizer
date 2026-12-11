@@ -2375,6 +2375,24 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
         # 'appeal'; the judge read of 11 Dec 2026): the claim as billed where the note supports it, else the change the dispute
         # has to carry, which the payer may refuse that late
         payer = f.get("payer_group") or "the payer"
+        from . import appeals
+        chg = appeals.named_change(f)
+        if chg and chg["add"] == "79":
+            # the 79 a paid line of the same claim carries, left off this one (detect.global_79_twin): as billed, without it, is
+            # what the payer denied (review of 11 Dec 2026)
+            said = _carcs(fx) + (f" with {chg['remark']}" if chg.get("remark") else "")
+            return ([f"the operative note showing {code} was unrelated to the earlier surgery"],
+                    f"ask {payer} to reprocess {code} with modifier 79 added, as {chg['twin']}-79 on the same claim, which it paid: {code} "
+                    f"was denied as inside another surgery's global period ({said}), and 79 says it was unrelated to that surgery. If "
+                    f"the note shows {code} was part of that surgery's own care, or {payer} takes no change past its corrected-claim "
+                    "limit, let it go.")
+        if chg:
+            # modifier 57 on a day whose procedures all have a 0- or 10-day global period: 25 is the modifier there
+            return ([note + " showing a significant, separately identifiable evaluation"],
+                    f"ask {payer} to reprocess {code} with modifier 25 in place of 57: the same-day procedures "
+                    f"({', '.join(chg.get('same') or []) or 'of that day'}) have a 0- or 10-day global period, so 57, the decision for a "
+                    f"major surgery, does not apply. If the note shows no evaluation beyond the procedures' own, or {payer} takes no "
+                    "change past its corrected-claim limit, let it go.")
         mods_ = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
         billed = f"{code}-{mods_}" if mods_ else code
         return ([note], f"where the note supports {billed} as billed, ask {payer} to reprocess the claim as billed. If the note shows the "

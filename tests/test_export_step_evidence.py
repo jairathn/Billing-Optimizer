@@ -49,3 +49,15 @@ def test_a_line_lacking_the_79_its_paid_twin_carries_gets_the_79_in_the_export(h
     c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
     assert _export(c, DAY) == [("15002", LABELS["fix"], appeals.GLOBAL_79_NEXT)]
 
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_past_the_corrected_claim_limit_the_export_disputes_for_the_79(host, tmp_path, monkeypatch):
+    """The same line once the plan's corrected-claim limit has passed: the export's dispute asks for the 79, never for the
+    line as billed."""
+    from tests.test_global_period_79 import DAY, LATE, PLAN, _graft_days
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _graft_days(w, PLAN)
+    w.run(today=LATE)
+    c = _send_site(w, host, tmp_path, monkeypatch, LATE)
+    assert _export(c, DAY) == [("15002", LABELS["note"], appeals.LATE_79_NEXT)]
