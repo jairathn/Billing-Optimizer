@@ -60,4 +60,5 @@ def test_past_the_corrected_claim_limit_the_export_disputes_for_the_79(host, tmp
     _graft_days(w, PLAN)
     w.run(today=LATE)
     c = _send_site(w, host, tmp_path, monkeypatch, LATE)
-    assert _export(c, DAY) == [("15002", LABELS["note"], appeals.LATE_79_NEXT)]
+    # (the plan's corrected-claim limit is not confirmed for this practice, and the words say so)
+    assert _export(c, DAY) == [("15002", LABELS["note"], appeals.LATE_79_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT)]

@@ -133,6 +133,10 @@ LATE_DISPUTE_NEXT = ("Do not send a corrected claim: the payer's limit for one h
                      "window to dispute closes: ask it to reprocess the claim as billed where the note supports it.")
 LATE_FIX_NEXT = ("Do not appeal: the payer's window to appeal has passed. Send a corrected claim before its corrected-claim limit, only "
                  "with what the claim can change (the item says what); if a corrected claim changes nothing, let it go.")
+# a late dispute whose corrected-claim limit RemitWatch only estimates (limit_unconfirmed): what to check before giving up on a
+# corrected claim
+UNCONFIRMED_LIMIT_NEXT = ("The corrected-claim limit used here is not confirmed for this practice: check the participation agreement "
+                          "first, and if it allows a corrected claim later, send one instead.")
 # a late dispute whose line went out wrong in a way the item's own facts name (named_change): the dispute asks for that change
 LATE_79_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the operative note before "
                 "its window to dispute closes: ask it to reprocess the line with modifier 79 added, as on the paid line of the same claim "
@@ -169,7 +173,8 @@ def next_step(f: dict) -> str | None:
         return LATE_FIX_NEXT
     if late_dispute(f):
         chg = named_change(f)
-        return (LATE_79_NEXT if chg["add"] == "79" else LATE_25_NEXT) if chg else LATE_DISPUTE_NEXT
+        text = (LATE_79_NEXT if chg["add"] == "79" else LATE_25_NEXT) if chg else LATE_DISPUTE_NEXT
+        return f"{text} {UNCONFIRMED_LIMIT_NEXT}" if limit_unconfirmed(f) else text
     if as_billed(f):
         return AS_BILLED_NEXT
     from .states import _ev
@@ -388,6 +393,14 @@ def named_change(f: dict) -> dict | None:
     if sig == "EM_BUNDLED_MOD57_MINOR" or (sig == "DENIED_MISSING_MODIFIER" and "57" in mods and minor):
         return {"add": "25", "replaces": "57", "same": [c for c in same if GLOBAL_DAYS.get(c) in (0, 10)] or same}
     return None
+
+
+def limit_unconfirmed(f: dict) -> bool:
+    """The corrected-claim limit an item is dated by is one RemitWatch estimates, not one the payer's own manual sets (its
+    deadline basis marks that limit "(not confirmed ...)", before what it says of a later window to dispute: detect._dated).
+    A late dispute past such a limit says so, with what to check, instead of saying flatly that the limit passed (review of
+    11 Dec 2026: a guide's example of an agreement's 90 days, not this practice's agreement)."""
+    return "not confirmed" in str(f.get("deadline_basis") or "").split(". After that, a dispute")[0]
 
 
 def late_dispute(f: dict) -> bool:

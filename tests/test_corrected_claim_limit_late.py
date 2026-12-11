@@ -220,7 +220,9 @@ def test_the_worklist_export_dates_a_late_dispute_by_its_dispute_window(host, tm
     w.run(today=LATE_DISPUTE)
     c = _send_site(w, host, tmp_path, monkeypatch, LATE_DISPUTE)
     table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if r["Claim ID"] == DISPUTED]
-    assert [(r["File by"], r["What to do"]) for r in table] == [("2027-04-06", appeals.LATE_DISPUTE_NEXT)], table
+    # (the plan's corrected-claim limit is not confirmed for this practice, and the words say so)
+    assert [(r["File by"], r["What to do"]) for r in table] == [
+        ("2027-04-06", appeals.LATE_DISPUTE_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT)], table
 
 
 @pytest.mark.parametrize("kind", KINDS)

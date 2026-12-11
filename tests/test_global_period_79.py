@@ -248,7 +248,8 @@ def test_past_the_corrected_claim_limit_the_packet_and_the_drawers_step_ask_for_
     assert p["corrected_claim_instructions"] is None, p["corrected_claim_instructions"]
     assert "billed correctly" not in p["letter"] and "reprocessed as billed" not in p["letter"], p["letter"]
     assert "CPT 15220-79 on the same claim" in p["letter"] and "reprocess CPT 15002 with modifier 79" in p["letter"], p["letter"]
-    assert appeals.next_step(f) == appeals.LATE_79_NEXT, appeals.next_step(f)
+    # (the plan's corrected-claim limit is not confirmed for this practice, and the words say so)
+    assert appeals.next_step(f) == appeals.LATE_79_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, appeals.next_step(f)
     w.store.close()
 
 

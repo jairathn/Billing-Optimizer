@@ -1596,8 +1596,12 @@ def _late_words(st: dict, f: dict | None = None) -> str:
         return (f"Do not appeal: {_poss(f.get('payer_group') or 'the payer')} window to appeal closed on {day(own)}. A corrected claim can "
                 f"still go until {day(late['date'])} ({_short(late['basis'], 160)}).")
     if f is not None and late.get("process") == "appeal" and S.legal_route(f):
-        return (f"Do not send a corrected claim: {_poss(f.get('payer_group') or 'the payer')} limit for one passed on {day(own)}. Its "
-                f"window to dispute the answer is open until {day(late['date'])} ({_short(late['basis'], 160)}).")
+        from . import appeals
+        # a limit RemitWatch only estimates is said so, with what to check (appeals.limit_unconfirmed)
+        hedge = (" (an estimate, not confirmed for this practice: if the participation agreement allows a corrected claim later, send "
+                 "one instead)") if appeals.limit_unconfirmed(f) else ""
+        return (f"Do not send a corrected claim: {_poss(f.get('payer_group') or 'the payer')} limit for one passed on {day(own)}{hedge}. "
+                f"Its window to dispute the answer is open until {day(late['date'])} ({_short(late['basis'], 160)}).")
     return f"Its own deadline passed on {day(own)}; {late['what']} is open until {day(late['date'])} ({_short(late['basis'], 120)})."
 
 

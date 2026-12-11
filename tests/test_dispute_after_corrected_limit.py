@@ -77,8 +77,11 @@ def test_past_the_corrected_claim_limit_a_modifier_denial_is_disputed_never_corr
     nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
     words = " ".join([nxt["action"]] + list(nxt["steps"]))
     assert nxt["route"] == "appeal", nxt["route"]
-    assert nxt["action"].startswith("Do not send a corrected claim: UHC Medicare Advantage's limit for one passed on May 31, 2026. Its "
-                                    "window to dispute the answer is open until Apr 6, 2027"), nxt["action"]
+    # the plan's corrected-claim limit is the guide's example of an agreement's limit, not confirmed for this practice: the step
+    # says so, and what to do if the agreement allows a corrected claim later
+    assert nxt["action"].startswith("Do not send a corrected claim: UHC Medicare Advantage's limit for one passed on May 31, 2026 (an "
+                                    "estimate, not confirmed for this practice: if the participation agreement allows a corrected claim "
+                                    "later, send one instead). Its window to dispute the answer is open until Apr 6, 2027"), nxt["action"]
     assert "Dispute it with UHC Medicare Advantage" in nxt["action"] and "99215-57" in nxt["action"], nxt["action"]
     assert "frequency 7" not in words and "send it now" not in words and "safe date passed" not in words, words
     assert "build_packet" in nxt["buttons"], nxt["buttons"]
@@ -356,7 +359,33 @@ def test_past_the_limit_a_57_on_a_minor_surgery_day_is_disputed_with_25_never_as
     assert "as billed" not in words, words
     from remitwatch import appeals
     g = dict(f, evidence=json.loads(f["evidence"]))
-    assert appeals.next_step(g) == appeals.LATE_25_NEXT, appeals.next_step(g)
+    # the plan's corrected-claim limit is not confirmed for this practice: the export's words say so too
+    assert appeals.next_step(g) == appeals.LATE_25_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, appeals.next_step(g)
     p = appeals.build_packet({"finding": g, "remit": {}, "claim": {}, "lines": []})
     assert "billed correctly" not in p["letter"] and "reprocess CPT 99215 with modifier 25 in place of 57" in p["letter"], p["letter"]
     w.store.close()
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_the_late_dispute_says_whether_the_corrected_claim_limit_is_confirmed(confirmed):
+    """A corrected-claim limit the payer's own manual sets is said flatly; one RemitWatch only estimates (a guide's example of
+    an agreement's limit) is said as not confirmed, with what to do if the agreement allows a corrected claim later. The
+    export's words say the same."""
+    from remitwatch import appeals
+    route = {"process": "appeal", "date": "2027-04-06", "own_limit": None, "basis": "Testcare: a dispute within 12 months of the EOB"}
+    limit = "Testcare: a corrected claim within 90 days of the date of service" + ("" if confirmed else
+                                                                                  " (not confirmed against the payer's current manual)")
+    f = {"signal": "DENIED_MISSING_MODIFIER", "actionable": "correct_and_resubmit", "payer_group": "Testcare Health", "payer_kind": "commercial",
+         "carc": "16", "state_rule": "open_late", "late_kind": "appeal", "legal_deadline": "2027-04-06", "evidence": {"legal_route": route},
+         "deadline_basis": limit + ". After that, a dispute of the payer's answer stays open until 2027-04-06: Testcare: a dispute within "
+                                   "12 months of the EOB (not confirmed against the payer's current manual)"}
+    st = {"late_window": {"process": "appeal", "date": "2027-04-06", "basis": route["basis"], "what": "the payer's dispute window"},
+          "deadline": "2026-05-31", "legal_deadline": None}
+    words = story._late_words(st, f)
+    if confirmed:
+        assert words.startswith("Do not send a corrected claim: Testcare Health's limit for one passed on May 31, 2026. Its window"), words
+        assert "not confirmed" not in words and appeals.next_step(f) == appeals.LATE_DISPUTE_NEXT, words
+    else:
+        assert words.startswith("Do not send a corrected claim: Testcare Health's limit for one passed on May 31, 2026 (an estimate, not "
+                                "confirmed for this practice: if the participation agreement allows a corrected claim later"), words
+        assert appeals.next_step(f) == appeals.LATE_DISPUTE_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, appeals.next_step(f)
