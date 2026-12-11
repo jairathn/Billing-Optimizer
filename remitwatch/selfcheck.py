@@ -6014,8 +6014,9 @@ class _Facts:
         newer winning: rarely_paid.decision_for), for reasons that pattern's evidence named: detection deletes such an item
         (fold_payer_policy), so the owner's decision holds the line. The evidence is what the owner's policy page shows
         with the pattern (meta rarely_paid:why: the reasons on its unpaid lines, the 835s' and EMA's), and every reason of
-        the line must be among them. A date outside the period, another payer group's code, a reason the evidence never
-        named, or no evidence on file: not held (counted)."""
+        the line must be among them: those of the line's own pattern, and those of the pair at every date only when the
+        decision that applies is that row's (the owner accepted it as its evidence showed it). A date outside the period,
+        another payer group's code, a reason the evidence never named, or no evidence on file: not held (counted)."""
         rs = {str(c).strip().upper() for c in carcs or () if c}
         if not rs or not group or not code or not any(v.get("decision") == "accept" for v in self.payer_policy.values()):
             return False
@@ -6024,7 +6025,10 @@ class _Facts:
         dec = rp.decision_for(self.payer_policy, key)
         if not dec or dec.get("decision") != "accept":
             return False
-        return rs <= (self._named_reasons(key) | self._named_reasons(rp.whole_key(key)))
+        named = self._named_reasons(key)
+        if dec.get("from_key") and dec["from_key"] != key:
+            named = named | self._named_reasons(dec["from_key"])
+        return rs <= named
 
     def _named_reasons(self, key: str | None) -> set:
         """The reason codes (CO-96 is '96') a payer-policy pattern's evidence named on its unpaid lines, read once per audit."""
@@ -6217,7 +6221,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
     excluded = ",".join(f"'{c}'" for c in sorted(ROUTINE_CARCS | EXCLUDED_DENIAL_CARCS))
     conn.execute("DROP TABLE IF EXISTS temp.sc_den")
     conn.execute(f"""CREATE TEMP TABLE sc_den AS SELECT a.line_key AS line_key, MAX(a.reason_code) AS carc,
-                            MAX(a.reason_code = '29') AS timely
+                            MAX(a.reason_code = '29') AS timely, GROUP_CONCAT(DISTINCT a.reason_code) AS carcs
                      FROM adjustments a WHERE a.line_key IS NOT NULL AND a.group_code IN ('CO','OA','PI') AND a.amount_cents > 0
                        AND a.reason_code NOT IN ({excluded}) GROUP BY a.line_key""")
     conn.execute("CREATE INDEX temp.ix_sc_den ON sc_den(line_key)")
@@ -6225,17 +6229,20 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
     # takes them
     conn.execute("DROP TABLE IF EXISTS temp.sc_cden")
     conn.execute(f"""CREATE TEMP TABLE sc_cden AS SELECT a.claim_key AS claim_key, MAX(a.reason_code) AS carc,
-                            MAX(a.reason_code = '29') AS timely
+                            MAX(a.reason_code = '29') AS timely, GROUP_CONCAT(DISTINCT a.reason_code) AS carcs
                      FROM adjustments a WHERE a.line_key IS NULL AND a.claim_key IS NOT NULL AND a.group_code IN ('CO','OA','PI')
                        AND a.amount_cents > 0 AND a.reason_code NOT IN ({excluded}) GROUP BY a.claim_key""")
     conn.execute("CREATE INDEX temp.ix_sc_cden ON sc_cden(claim_key)")
     latest: dict[tuple, tuple] = {}
     later: dict[tuple, tuple] = {}
     units: dict[tuple, list] = defaultdict(list)     # (service, answer day, claim): [(charge, reason)] of each line it denied
+    # (service, answer day, claim): every reason of the lines that answer denied (the line's own, else its claim's), as the
+    # owner's payer-policy decision reads a line: every one must be among those its evidence named (_Facts.policy_holds)
+    said: dict[tuple, set] = defaultdict(set)
     try:
-        for b, svc, code, paid_on, payer, cfi, carc, charge, pcn, plan, pid, timely, mods, st, ck in conn.execute(
+        for b, svc, code, paid_on, payer, cfi, carc, charge, pcn, plan, pid, timely, mods, st, ck, carcs in conn.execute(
                 f"""SELECT s.bill, s.svc, s.code, s.paid_on, s.payer, s.cfi, COALESCE(d.carc, cd.carc), s.charge, s.pcn, s.plan,
-                           s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck
+                           s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck, COALESCE(d.carcs, cd.carcs)
                     FROM temp.sc_svc s LEFT JOIN temp.sc_den d ON d.line_key = s.line_key
                     LEFT JOIN temp.sc_cden cd ON cd.claim_key = s.ck AND d.line_key IS NULL
                     WHERE s.st IN ({','.join("'" + x + "'" for x in FIRST_ANSWER + LATER_ANSWER)}) AND s.paid = 0 AND s.charge > 0
@@ -6243,6 +6250,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
             key = (b, str(svc)[:10], code)
             if not b or is_facility(pcn):
                 continue
+            said[(key, str(paid_on), ck)].update(x for x in str(carcs or carc or "").split(",") if x)
             row = (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck)
             if st in LATER_ANSWER:
                 if key not in later or str(paid_on) > str(later[key][0]):
@@ -6321,7 +6329,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
             ln["g2211"] = g2211_who({"payer_group": grp, "payer_name": payer, "payer_id": pid})
         ln = _line_held(idx, ln)
         if ln["held"] is None and (facts.accepted(grp, key[2], _first_mod(mods), carc)
-                                   or facts.policy_holds(grp, key[2], key[1], (carc,))):
+                                   or facts.policy_holds(grp, key[2], key[1], said.get((key, str(paid_on), ck)) or (carc,))):
             ln["held"] = "reason"               # a pattern the owner's write-off or payer policy accepts: the owner decided
         if timely and deadline >= facts.today:
             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
@@ -6330,7 +6338,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
         ln = facts.dated(ln)
         if ln:
             out.append(ln)
-    return out + _second_denials(facts, idx, later, set(latest))
+    return out + _second_denials(facts, idx, later, set(latest), said)
 
 
 def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
@@ -6346,15 +6354,16 @@ def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
     return out
 
 
-def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) -> list[dict]:
+def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, said: dict | None = None) -> list[dict]:
     """A second payer's denial of the share the first payer left it (its newest answer pays nothing with a denial reason:
     CO-16, information missing, for one): money to collect from that payer, worth the patient's share the first payer's
     newest answer moved (PR 1-3) less what any later payer paid (in an 835, or EMA's insurance money beyond the first
     payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
     (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. The owner's acceptance
-    of the second payer's policy for the code, for the reasons its evidence named, holds it (_Facts.policy_holds)."""
+    of the second payer's policy for the code holds it when its evidence named every reason of the lines that answer
+    denied (`said`: {(service, answer day, claim): reasons}; _Facts.policy_holds)."""
     out = []
-    for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, _ck) in later.items():
+    for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in later.items():
         if key in first_denied:
             continue
         e = facts.ema.get(key) or {}
@@ -6381,7 +6390,7 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) ->
             continue
         ln = _line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
                               "month": key[1][:7], "cents": cents, "deadline": deadline})
-        if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (carc,)):
+        if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (said or {}).get((key, str(paid_on), ck)) or (carc,)):
             ln["held"] = "reason"               # the owner accepted the second payer's policy for the code: the owner decided
         ln = facts.dated(ln)
         if ln:

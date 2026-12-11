@@ -209,6 +209,52 @@ def test_the_newer_of_the_owners_two_decisions_for_the_pair_decides(kind):
     assert got["held"] == [(k26, CAT, 15000)] and got["gap"] == [(k25, CAT, 15000)]
 
 
+def test_a_remittance_denial_is_held_only_when_the_evidence_named_every_reason_of_its_line(kind):
+    """Every reason of a line must be among those the pattern's evidence named, for the remittances' denials as for EMA's
+    write-offs: Blue Cross denied 77600 on bill 615 with CO-96 and CO-16 on the line, as the second payer on bill 616
+    (Testcare first, $150 on the deductible) with the same two reasons, and on bill 617 with both at the claim's level (the
+    line has no reason of its own). With CO-96 alone named, all three count; once the evidence names CO-16 too, all three
+    are held."""
+    c = kind.conn
+    usual(c, code="77600", paid=150, charge=400, **BC)
+    remit(c, POSTED, "ZZ00T0615C001", [("77600", 400, 0, [("CO", "96", 300), ("CO", "16", 100)], "2026-03-02")], **BC)
+    remit(c, "2026-03-20", "ZZ00T0616C001", [("77600", 400, 100, [("CO", "45", 150), ("PR", "1", 150)], "2026-03-02")])
+    remit(c, POSTED, "ZZ00T0616C001", [("77600", 400, 0, [("CO", "96", 100), ("CO", "16", 50)], "2026-03-02")], status="2", **BC)
+    lk = remit(c, POSTED, "ZZ00T0617C001", [("77600", 400, 0, [], "2026-03-02")], **BC)[0]
+    tk, ck = c.execute("SELECT transaction_key, claim_key FROM lines WHERE line_key = ?", (lk,)).fetchone()
+    for carc, dollars in (("96", 300), ("16", 100)):
+        c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
+                     VALUES (?, ?, NULL, 'claim', 'CO', ?, ?)""", (tk, ck, carc, dollars * 100))
+    c.commit()
+    want = [(f"ZZ00T{n:04d}|2026-03-02|77600", "denial_in_window", 15000) for n in (615, 616, 617)]
+    decide(kind.conn, PERIOD)
+    evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ())})
+    got = lines_of(kind, categories=("denial_in_window",))
+    assert got["gap"] == want and not got["held"]
+    evidence(kind.conn, {PERIOD: ((("CO-96", 6), ("CO-16", 2)), ())})
+    got = lines_of(kind, categories=("denial_in_window",))
+    assert got["held"] == want and not got["gap"]
+
+
+def test_a_payer_policy_holds_by_the_evidence_of_the_pattern_whose_decision_applies(kind):
+    """The evidence names reasons pattern by pattern: the 2026 period's named CO-96 only, the pair at every date's (an
+    earlier run's) CO-16 too. Accepted on the 2026 period's row alone, whose evidence never named CO-16, the pattern holds the
+    2026 write-off for CO-96 and counts the one for CO-16; once the newer decision is the pair's at every date (the row whose
+    evidence named CO-16), both are held."""
+    c = kind.conn
+    usual(c, code="77600", paid=150, charge=400, **BC)
+    written_off(c, 641, reasons=(("CO", "16", "info"),))
+    written_off(c, 642)
+    k16, k96 = "ZZ00T0641|2026-03-02|77600", "ZZ00T0642|2026-03-02|77600"
+    evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ()), WHOLE: ((("CO-96", 9), ("CO-16", 3)), ())})
+    decide(kind.conn, PERIOD)
+    got = lines_of(kind)
+    assert got["held"] == [(k96, CAT, 15000)] and got["gap"] == [(k16, CAT, 15000)]
+    decide(kind.conn, WHOLE, at="2026-04-02T15:00:00+00:00")
+    got = lines_of(kind)
+    assert got["held"] == [(k16, CAT, 15000), (k96, CAT, 15000)] and not got["gap"]
+
+
 # ------------------------------------------------------------------------------------------------ the worlds, end to end
 P = F.PAYERS
 MC = "MEDICARE PART B TEST"
