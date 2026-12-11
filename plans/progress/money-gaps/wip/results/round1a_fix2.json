@@ -1,0 +1,278 @@
+{
+ "script": "round1a_fix2.js (the session's own: the fourth round of the takeback group, and the review of the Work rows fix p-rows)",
+ "run": "wf_3bb196fb-c55",
+ "finished": "2026-12-11T11:3xZ",
+ "agents": 3,
+ "result": [
+  {
+   "label": "review:p-rows",
+   "value": {
+    "group": "p-rows: states.WORK_AGAIN, the kind of work of an item back in Work now after its work (5369cba, 36cb18e, 5335f19)",
+    "applied_on": "p-rows at 5335f19, checked out detached in a fresh worktree. Base for comparisons: 0a348cbde803af6ba5895dfbc38ae27afd7ca387, extracted with git archive into /tmp/claude-0/s/930212557688/scratchpad/review_prows/old_repo. No other checkout was touched, nothing was committed, and the worktree is clean.",
+    "verdicts": [
+     {
+      "commit": "5369cba",
+      "id": "5369cba",
+      "verdict": "fix_needed",
+      "reasons": "The aim is right, and the lists agree with each other. insights.work_type, kind_sql, the Worklist's kind counts and filters, Today's work, the batches, the CSV and Ask all read the stored rule the same way on the server's store and on the dashboard copy. findings is copied whole; a copy without state_rule falls back to the signal everywhere, rows included. The SQL runs on SQLite 3.40. Every WORK_AGAIN rule is only ever given with work_now (states.py, settled.py, hindsight.py, mistakes.py; work_stale is no longer given; stored_person is the story's own and never stored).\n\nThere are five defects. Each one fails in /tmp/claude-0/s/930212557688/scratchpad/review_prows/test_review_p_rows.py on p-rows and passes on 0a348cb.\n\n(1) The panel's fax box follows the rule's kind, but the server keeps the signal's (appeals_send since 36cb18e).\n- faxes.js:240-245 drops 'Send the appeal again' for an appeal whose every fax failed, once its follow-up day passed: status Sent, follow_up_due, appeal_block 'call'. SENT_BLOCKS (faxes.js:41) lists 'call' for exactly this case, and POST /api/appeals/send still sends it.\n- It also drops 'Appeal by fax' for an open item hindsight put back whose route is still an appeal or a rate request. A rate request's next step offers no fax, so the panel is left with no way to fax it.\n- xpFaxPreview (features.js:1106: 'Build the packet first' for a rate letter), build_packet (features.js:964) and index.html:648 read kindFor too.\n- Change: give every fax path the signal's kind (kindFor without the work_again branch), as appeals_send does.\n\n(2) hindsight's two rules disagree with route_of, the one place the route is decided.\n- In a full run (test_probe_trace_run.py, built from tests/test_trace_net.py, on the file and compact stores), a CO-50 denial put back after the wait (touched_unsettled), or answered after the activity (touched_answered), has route appeal, appeal_ok true, appeal_block NULL and BULK_RULE true. Its next step says 'Appeal to Anthem / BCBS: ...', while its row says 'Follow up on work done' or 'Check first'.\n- It was on 'Appeal everything appealable'. Now it is neither on that list nor on its Left out line.\n- POST /api/appeals/send with bulk true still faxes it, because api.py:6482 re-checks only BULK_RULE. So an item the lists call follow or check is appealed in bulk from a page drawn before the run.\n- Change: route touched_unsettled and touched_answered in route_of ('decide' fits RULE_BACK's own words, 'Check it before working it'). ROUTE_BLOCKS then blocks them, and the story, the panel, the Left out line and BULK_RULE agree. Or leave them out of WORK_AGAIN. Either way, make the send-time bulk check hold any WORK_AGAIN rule where the column exists (COALESCE(state_rule,'') NOT IN ...), with a test.\n\n(3) _appealable_cond (api.py:5727) also hides follow/check items from the bulk view's Left out line.\n- A rate item EMA shows settled was 'Left out: 1 item (settled in EMA 1)'. Now it is named nowhere.\n- 'likely paid' (check_first) can no longer appear at all.\n- Change: build the Left out rows from the signal's kinds (kind_sql(k) with no cols), and name WORK_AGAIN items with a reason of their own.\n\n(4) desk.js dueOf (563-566) says 'worked before' for every WORK_AGAIN rule. That is false where nobody at the practice did anything: check_first (the archive's likely payment, with no work or only Medicare's crossover: states.py 6857 and 7021), settled_in_ema, patient_paid_co, payment_never_arrived (6545), forwarded_late (6748), second_role_short (7260), and the archive's follow_up_due after a payer's reversal (6922). Shown by row_words_check.js.\n- Change: drop the words (the hover basis says what happened), or keep them only for rules that follow a person's work.\n\n(5) The same branch dates the row by its latest open day, not the day its counts use (states.last_day: our target while it is open).\n- An item whose target is in 5 days is listed under 'Closes in 7 days' and counted in 'Work what closes this week', but its row shows 'file by Jun 30, 2027', the payer's own limit. Before, it said 'Bill by Nov 29, in 5 days' (row_dates_check.js).\n- Change: use the day the other rows use.\n\nNot covered, though docs/OPERATIONS.md says every list and count says so:\n- Between runs, a waiting item whose follow-up day passed is on the Worklist's default view (state todo) under its first problem's kind. In test_probe_between_runs.py, a second payer billed Oct 1 with its follow-up on Nov 1 is listed under 'Bill the second payer' on both hosts. On Vercel this lasts until someone runs the analysis.\n- The same holds for a person's 'worked, waiting' report back on its day (person_reported_waiting, through api._fresh_state).\n- decided_no_appeal in Work now (route decide, appeal_block 'decided') still says 'Appeal by'.\n- Cover these (for example, give the waiting rules that come back as follow-ups the follow kind) or narrow the doc.",
+      "checks_run": "Read the diff and the code it touches: states.route_of and decide, and every place a WORK_AGAIN rule is given; api._filters, _state_expr/_fresh_state, _appealable_cond, BULK_RULE, appeals_send, appeals_appealable, _no_answer_summary, worklist_counts, _desk_kinds and the CSV; insights.work, batches and brief; today.js, desk.js, faxes.js, features.js and index.html; ask_items, ask_status; cloud.SERVING_TABLES.\n\nTests on the branch:\n- tests/test_work_again.py: 31 passed (3.13, SQLite 3.53).\n- With test_insights, test_ask_rates, test_hotfix2d and test_workable: 191 passed on 3.12/3.45 and on the pinned 3.13. On 3.11.1/SQLite 3.40.0, only the store-image tests fail (no Connection.serialize, the allowed ones).\n- node tests/calc_model_check.js and node tests/lab_review_check.js remitwatch/static: exit 0.\n- The 118 test files naming the task's names, run with its env -u command: every one passed except tests/test_hotfix2_pages.py::test_the_pages_act_on_the_item_they_show_once_and_say_what_they_saw[server-390]. That one failed on H11 ('active' None) at a load average near 23, and passes alone on p-rows and on 0a348cb.\n- The 10 other page test files that load desk.js and today.js: passed.\n\nReview probes, invented data only, in /tmp/claude-0/s/930212557688/scratchpad/review_prows/:\n- test_review_p_rows.py: 10 of 11 fail on p-rows; 9 of 11 pass on 0a348cb (the other 2 need the branch's kinds). The same on 3.11/3.40, 3.12 and pinned.\n- test_probe_trace_run.py (full runs), test_probe_bulk.py, test_probe_between_runs.py.\n- Node probes drawer_again_check.js, fax_preview_check.js, row_words_check.js and row_dates_check.js, each run on the new pages and the base pages."
+     },
+     {
+      "commit": "36cb18e",
+      "id": "36cb18e",
+      "verdict": "fix_needed",
+      "reasons": "(1) 'Chase claims the payer never answered' (api._no_answer_summary, through kind_sql('chase')) no longer counts every claim no payer answered.\n- A NO_ANSWER claim sent again per EMA and still unanswered (To do, follow_up_due) moves to 'Follow up on work done'. In test_the_chase_step_counts_a_never_answered_claim_worked_once and test_probe_between_runs.py, the step counts 1 of 2; on 0a348cb it counts 2.\n- That kind has no step of its own in Today's plan. Only 'closes this week' or the biggest batch can show it.\n- FORWARDED_TO_CARRIER under forwarded_late (the carrier never paid) leaves Chase too.\n- The commit message says 'Chase the payer' is again only the claims no payer ever answered; the code does not do that.\n- Change: keep the chase signals (NO_ANSWER, FORWARDED_TO_CARRIER) in 'chase' under the call rules that still mean no answer (follow_up_due, work_stale, forwarded_late, person_reported_follow_up, touched_unsettled). Do it in work_type, kind_sql and the brief's table for kindFor alike; the row can still say 'Follow up now'. Or give 'Follow up on work done' a Today step of its own whose count is its list.\n\n(2) The new kind's words claim prior work: the label 'Follow up on work done', and the how text 'Someone already worked this item (the claim sent again, an appeal, the second payer billed, a call)...'. These show on rows, in the export, in Ask's kind_of_work and on Today. For forwarded_late, payment_never_arrived, second_role_short, and the archive's follow_up_due after a payer's reversal, nobody at the practice did anything (row_words_check.js).\n- Change: reword the kind so it does not assert work (for example 'Follow up with the payer'), or map those rules elsewhere.\n\n(3) This commit put appeals_send back on the signal's kind for a person's own fax, but left the panel on the rule's kind. The panel no longer offers what the server takes: 5369cba item 1, whose fix belongs here too.",
+      "checks_run": "- tests/test_workable.py and tests/test_work_again.py: pass on 3.13, 3.12, pinned and 3.11.1/SQLite 3.40.\n- test_probe_between_runs.py on both hosts: the chase step counts 1 on p-rows, 2 on 0a348cb.\n- test_review_p_rows.py: the chase case and the worked-before case fail on p-rows and pass on 0a348cb.\n- row_words_check.js on the new pages and the base pages.\n- tests/test_api_review.py and tests/test_bulk_pause.py: 40 passed on 3.12. tests/test_fax.py and tests/test_desk.py on 3.11.1/SQLite 3.40: the only failure is the allowed store-image one.\n- The related-files suite and the node checks as for 5369cba."
+     },
+     {
+      "commit": "5335f19",
+      "id": "5335f19",
+      "verdict": "accept",
+      "reasons": "Correct and needed.\n- OWNER_OF is only read for denial causes (today.js:788, desk.js:690). Their kind is insights.work_type(signal, None), never 'follow', so the page's 'Billing' fallback is never reached by the new kind, and the table stays equal to Ask's ask_rates.WHO_FIXES (tests/test_ask_rates).\n- tests/test_insights pins the new order of kinds.\n- Both pass on Python 3.13/SQLite 3.53, 3.12/3.45, the pinned 3.13 and 3.11.1/SQLite 3.40.0.",
+      "checks_run": "- grep of OWNER_OF's uses and of insights.denial_causes.\n- tests/test_ask_rates.py and tests/test_insights.py in all four environments.\n- The related-files suite as for 5369cba."
+     }
+    ],
+    "notes": "The approach holds up: one table, read the same way by kind_sql, work_type, the counts, the export, the brief and the rows. Their own equivalence test (every row in exactly one kind, and each count equals its list) holds on both store kinds and on a copy without state_rule.\n\nWhat needs fixing, in order of risk:\n1. The bulk appeal. hindsight's two rules give follow/check items that BULK_RULE still accepts, so the server would fax one in bulk. The same items have also vanished from the bulk list and its Left out line.\n2. The panel's fax box. It no longer offers 'Send the appeal again' or a person's own fax that the server still takes.\n3. Today's never-answered step. It drops never-answered claims that were worked once.\n4. False words on the rows. The rows say 'worked before' and 'Follow up on work done' where nobody worked the item.\n5. The row's date. It is now the latest open day, not the day its counts use.\n\nGaps (not regressions):\n- The between-runs case: a follow-up due on a waiting item is still under its first problem's kind on both hosts, longest on Vercel.\n- decided_no_appeal in Work now still says 'Appeal by'.\n\nNits:\n- tests/test_work_again.py writes its brief to TMPDIR or /tmp instead of tmp_path.\n- desk.js byPayerView groups the follow-ups due by payer, but not the new 'follow' kind.\n\nTest running: the harness stopped my first four shard runs partway (exit 144). I finished the rest file by file with their own basetemp, so every file named was run to the end. The only failure was the hotfix2_pages H11 timing case under heavy machine load, which passes alone on both trees.\n\nAll probes and failing cases are in /tmp/claude-0/s/930212557688/scratchpad/review_prows/. Run the pytest ones from a checkout's root with: python3 -m pytest -q -p no:cacheprovider -p tests.conftest --rootdir=. &lt;file&gt;. The node ones take the static folder and brief.json."
+   }
+  },
+  {
+   "label": "fourth-fix:takebacks",
+   "value": {
+    "group": "takebacks",
+    "head_commit": "8d34e78819325919bf8fa69393408334c6adb79d",
+    "items": [
+     {
+      "id": "TB14",
+      "status": "built",
+      "commits": [
+       "f9bad101616c09b64be1737c2983a46ba73a267a Money on the table: a takeback filed under another code is paid again by its reprocessing written without SVC06 (TB14)",
+       "95a85c57a3f91b5141a7cf5df76f05220bf0db39 Money on the table: a test that the other service taken back is never settled by the joined one's payment again (TB14)"
+      ],
+      "tests": [
+       "tests/test_audit_more_takebacks.py::test_a_takeback_filed_under_another_code_and_paid_again_without_svc06_is_paid (file, compact, image; 11102's own charge $150 and $100). No line for: repaid in the same remittance, repaid May 15, whole claim, repaid at $30. A $50 line under 11103 for: unrepaid, the other service's own reprocessing, a repayment taken back again, another payer's $10 share since.",
+       "tests/test_audit_more_takebacks.py::test_a_mohs_stage_filed_under_the_first_stages_code_and_paid_again_without_svc06_is_paid (three stores, one answer or two). Repaid: no line. Not repaid: $100 under 17312.",
+       "tests/test_audit_more_takebacks.py::test_detection_and_the_audit_read_a_reprocessing_without_svc06_alike (World biopsy and Mohs, file and compact). Detection lists DOWNCODE_CHARGE work_now and DOWNCODE_SVC06 done, or CODE_CHANGED done, and no TAKEBACK. The audit counts no line.",
+       "tests/test_audit_more_takebacks.py::test_the_other_service_taken_back_is_never_settled_by_the_joined_ones_payment_again (three stores, both charges): $90 under 11102.",
+       "tests/test_audit_more_takebacks.py::test_a_repriced_payment_of_the_other_service_is_told_apart_by_its_charge (three stores): $50 under 11103.",
+       "tests/test_audit_more_takebacks.py::test_two_services_filed_under_another_code_and_taken_back_each_join_their_own (three stores): $50 under 11103 and $40 under 11104.",
+       "tests/test_audit_more_takebacks.py::test_an_answer_of_the_other_service_before_the_takeback_stays_that_services (three stores): $50 under 11103, and 11102's $90 goes to the denial rule."
+      ],
+      "break_checks": [
+       "a28be8e's selfcheck.py with the new tests: 31 of the first 70 new cases fail (the repaid family, Mohs on one answer, World x4). The $90 case fails x6 (a28be8e gives $50 under 11103).",
+       "Date condition (p[1] >= r[1]) dropped: test_an_answer_of_the_other_service_before_the_takeback... fails x3.",
+       ">= changed to > (same-day repayment): 25 fail.",
+       "Charge check dropped: test_a_repriced_payment_of_the_other_service... fails x3.",
+       "Check against the other service's earlier (charge, amount) dropped: own_service_reprocessed at equal charges fails x3.",
+       "Taking payer only dropped (every payer's rows of the code): second_payers_share_since fails x6.",
+       "setdefault changed to assignment: test_two_services_filed_under_another_code... fails x3.",
+       "Each break was restored from a copy and checked with cmp."
+      ],
+      "adds_lines": true,
+      "doc_sentence": "TB14 (its third review): beside a service of its own code, a takeback filed under another code joins that code's service alone. Its payer's answers of its own code dated on or after it join with it when they carry its billed charge and match no earlier payment of the other service (charge and amount). So a reprocessing's payment again, written without SVC06, pays the service again and never settles the other service's own takeback. When the two services' charges are equal, a repriced payment of the other service cannot be told from the joined one's. Status: built, f9bad10 and 95a85c5.",
+      "notes": "Reproduced at a28be8e: $50 gaps for the biopsy cases (same remittance, later, whole claim, repaid at $30) and a $100 gap for Mohs. In World, biopsy was $50 listed and Mohs a $100 gap. Built from the sketch's _one_service hunk, minus its check that the row is not the takeback itself: the takeback's own line is already set. The fix also counts a line a28be8e did not. When the whole claim is reversed and only the joined service is paid again, the result is now $90 under 11102 (the other service's own takeback), where a28be8e counted $50 under 11103. In World, detection reads both services as SVC01 11102 and lists no TAKEBACK there, because the $50 covers that SVC01. The audit's $90 is held by the DOWNCODE_CHARGE item in Work now. Named in the docstring, not built: with equal charges, a repriced payment of the other service joins the joined one, and the joined one repaid at exactly the other's amount stays the other's. Only the taking payer's answers move, as the reviewer asked. The second reviewer's tb14mohs two-answer coded-alike case fails at a28be8e and here alike; it is the shared detection miss."
+     },
+     {
+      "id": "takebacks-2",
+      "status": "built",
+      "commits": [
+       "ac748d5a212161acef02e6eafd768e49fcc6efda Money on the table: a reversal under another id and name of the payer's company takes the payment whose claim number it names (takebacks-2)",
+       "8ad8c92ba54b60a6cb8c3d56ed7d1c7cbbb73b41 Money on the table: a takeback is dated by the filing indicator of the payment it took back (takebacks-2)",
+       "8d34e78819325919bf8fa69393408334c6adb79d Money on the table: the takeback rule's docstring rewrapped, its words unchanged (takebacks-2)"
+      ],
+      "tests": [
+       "tests/test_audit_more_takebacks.py::test_a_reversal_under_another_id_and_name_of_the_company_takes_the_payment_whose_claim_number_it_names (three stores). UMR01 paid $90 with PC300B and WAUS1 reversed naming PC300B: $90 gap. No line for: PC300X, the reversal naming no number, neither naming one, Aetna, Anthem, a $50 reversal. Anthem Blue Cross (ANTHM) paid and Anthem (00660) reversed naming PC300B: $90. Naming PC300X: none.",
+       "tests/test_audit_more_takebacks.py::test_a_reversal_by_claim_number_within_the_company_takes_only_what_stands_before_it (three stores). No line when UMR paid after the reversal, UMR repaid, or UMR paid twice. When Wausau's own $30 payment comes first: $60.",
+       "tests/test_audit_more_takebacks.py::test_detection_and_the_audit_read_a_reversal_by_claim_number_within_the_company_alike (World, file and compact). Wausau for UMR with PC300B, and Anthem for Anthem Blue Cross: TAKEBACK work_now and $117.60 listed. PC300X and Aetna: nothing in either.",
+       "tests/test_audit_more_takebacks.py::test_a_takeback_is_dated_by_the_filing_indicator_of_the_payment_it_took (three stores, on Aug 1). Paid under 16 and reversed with none, 16 or CI: past its window, Jul 5. Paid with none and reversed under 16: Jul 5. No payment on file: gap, Oct 28.",
+       "tests/test_audit_more_takebacks.py::test_a_takeback_is_dated_by_the_payment_the_newest_takeback_took",
+       "tests/test_audit_more_takebacks.py::test_a_takeback_is_dated_by_a_payment_it_took_money_from",
+       "tests/test_audit_more_takebacks.py::test_a_takeback_of_two_payments_is_dated_by_the_newest_it_took",
+       "tests/test_audit_more_takebacks.py::test_a_takeback_with_no_filing_indicator_across_a_year_end_is_dated_by_the_plan_that_paid"
+      ],
+      "break_checks": [
+       "Claim number pairing removed: 13 fail (UMR/Wausau and Anthem $90 x3 stores, own_payment_first x3, World x4).",
+       "Claim number equality dropped: 8 fail (PC300X x2 x3 stores, World PC300X x2).",
+       "Amount check dropped: 3 fail (the $50 reversal).",
+       "Company check dropped: 8 fail (Aetna and Anthem x3, World Aetna x2).",
+       "Check that the reversal names a claim number dropped: 3 fail (neither names one).",
+       "Query reading NULL for the claim number: 13 fail.",
+       "LEDGER_COMPANIES mapping dropped: 8 fail.",
+       "Window: borrowing the payment's CLP06 removed: 12 fail.",
+       "Window: guard for a payment naming none dropped: 3 fail.",
+       "Window: newest takeback's payment replaced by the first takeback's: 6 fail.",
+       "Window: 'part > 0' dropped: 3 fail.",
+       "Window: first payment taken changed to the last: 3 fail.",
+       "Window: newest-first changed to oldest-first: 6 fail.",
+       "The restructured take loop was re-checked against the claim number breaks: still 13, 8, 3, 8 and 3 failures.",
+       "Each break was restored from a copy and checked with cmp."
+      ],
+      "adds_lines": true,
+      "doc_sentence": "Takebacks-2 (its third review): two payer ids under two names are two payers unless the reversal names the payment's own claim number (CLP07) within one payer company (detect.payer_company with LEDGER_COMPANIES: Wausau for UMR, Anthem for Anthem Blue Cross). In that case, once it has taken what its own payer's payments stand at, it takes that payment of its amount made before it, as detection's ledger pairs it. The line is dated, and names its payer group, by the filing indicator of the payment its newest takeback took, as detection's item on the paying line is. The takeback's own filing indicator is used only when that payment names none or the takeback took no payment on file. Status: built, ac748d5, 8ad8c92 and 8d34e78.",
+      "notes": "Reproduced at a28be8e: in World (Wausau for UMR, Anthem for Anthem Blue Cross), detection listed a TAKEBACK in Work now and the audit counted nothing. The remit-form case went from $90 to nothing. The window case was a $90 gap dated Oct 28 where the plan's window closed Jul 5. Built in _what_stands as asked, with _same_payer unchanged. The rule's one query reads the claim number by LEFT JOIN claims on s.ck, the claims primary key on both store kinds; it is plain SQL that runs on SQLite 3.40. Three departures from the sketch. (1) It pairs only a payment that paid the reversal's own amount, as detection does (paid_cents == amount). With the sketch, a $50 Wausau reversal of UMR's $90 gave a $50 gap where detection pairs nothing. Detection's other branch (left == amount) is left out: in the audit, a partial remainder comes only from its own looser own-payer step, where detection pairs nothing. (2) The company is read exactly as detection's company(): a missing payer name reads as 'Unknown', never as no company. (3) The claim number is compared as stored, with no upper-casing; the parser already strips it. The window goes one step beyond the reviewer's note: the line takes the CLP06 of the payment the newest takeback took whatever CLP06 the takeback names, not only when it names none. This is because detection emits the TAKEBACK with the paying line's claim (_emit_taken_back: claim=dict(p, payment_date=day)) and states.windows dates the item by that payer group. So a payment under 16 reversed under CI is now dated by 16. One test case pins this; removing that case and the condition gives the narrow rule. The payer name and plan stay the takeback's; UMR and Wausau share one window. Not built (outside the ask; the reviewer said to keep _same_payer as it is): the share moved, TB10, the TB9 recode, the answers since that set the price, and TB15 still tell payers apart by payer id, else name. So a new answer under the payment's own name after a reversal under the company's other name (UMR answering onto the deductible after Wausau's reversal) is not read as the taking payer's. In that case the audit would count a line where detection lists nothing."
+     }
+    ],
+    "test_runs": [
+     "python3 (Python 3.13, SQLite 3.53), with the given env -u command, test files from grep -l (21 files) plus tests/test_docs.py, run on the tree committed as 8d34e78:",
+     "tests/test_audit_more_takebacks.py and tests/test_audit_holdings.py: 1012 passed",
+     "tests/test_audit_money_rules.py, tests/test_selfcheck.py and tests/test_runlog.py: 686 passed",
+     "tests/test_ask_status.py, test_audit_holdings_ema.py, test_flags.py, test_fx_ema.py, test_hook_review.py, test_hooks.py, test_medicare_window_review.py, test_money_review_fixes.py, test_money_review_fixes2.py, test_money_review_fixes2_hosts.py, test_money_review_fixes2_words.py, test_money_review_fixes_hosts.py, test_money_review_fixes_privacy.py, test_money_table.py, test_recovered_review2.py, test_skin_subs.py and test_docs.py: 1027 passed, 1 skipped (test_docs: REMITWATCH_PRIVATE_WORDS not set)",
+     "tests/test_audit_more_takebacks.py on /root/rw-envs/py311 (Python 3.11.1, SQLite 3.40.0): 496 passed, 236 skipped (the image kind: no Connection.serialize)",
+     "tests/test_audit_more_takebacks.py on /root/rw-envs/py312 (Python 3.12.3, SQLite 3.45.1): 732 passed",
+     "tests/test_audit_more_takebacks.py on /root/rw-envs/pinned (the pinned requirements): 732 passed",
+     "Third reviewer's scratch tests at 8d34e78 (rv3_tbk_q9/t: tb14_repaid, tb14_charges, company, payer_names, window): all pass. Second reviewer's r2tests all pass except tb14mohs's two-answer coded-alike case, which fails at a28be8e too."
+    ],
+    "notes": "Both fix_needed verdicts (a28be8e TB14, 05a3fde takebacks-2) are answered with new commits on top of a28be8e; the accepted commits are left as they are. New commits: f9bad10 (TB14 fix), ac748d5 (claim number pairing within one company), 8ad8c92 (window by the payment's CLP06, the reviewer's pre-existing note), 95a85c5 (TB14 test only: the other service's $90 is no longer settled by the joined one's repayment), 8d34e78 (docstring rewrap only, same words). Only remitwatch/selfcheck.py and tests/test_audit_more_takebacks.py changed. No docs or plans edited, AUDIT_VERSION untouched, no tests skipped or weakened. One deliberate extension needs the reviewer's eye: the window takes the paying line's CLP06 even when the reversal names another CLP06, which matches detection's item and states.windows. Patches: /tmp/claude-0/s/930212557688/scratchpad/patches_r1/takebacks/ (20 files, 0a348cb..8d34e78). Scratch work: /tmp/claude-0/s/930212557688/scratchpad/agents/tbk/."
+   }
+  },
+  {
+   "label": "fourth-review:takebacks",
+   "value": {
+    "group": "takebacks (TB9, TB14, TB15, TB10, review findings takebacks-1, -2, -3, -5, -6); fourth review of the builder's answers f9bad10, ac748d5, 8ad8c92, 95a85c5, 8d34e78",
+    "applied_on": "Detached at 0a348cbde803af6ba5895dfbc38ae27afd7ca387 in my own worktree. git am -3 applied all 20 patches in patches_r1/takebacks cleanly, so no cherry-pick was needed. Applied hashes (original -> here): 17b7418->aa381c9, eb2fc57->21ddf51, b4afb7b->ac04cda, 1bb8854->e90b828, bbc3976->9109e49, 067a703->e185797, 3ccce0f->d7a1a1b, 4af2ed7->ba4e2fc, 45f01bd->41ee110, 3ca7b85->9d18ded, 2e37897->b940f0d, a0a62c3->f222d61, 01b5b39->99c34a1, 05a3fde->2206330, a28be8e->0629d9c, f9bad10->0793e9b, ac748d5->29f7a1e, 8ad8c92->562ebf4, 95a85c5->9432f72, 8d34e78->79422e8 (head). Nothing committed or pushed, and no other checkout touched. Break checks ran on git-archive copies in the scratchpad.",
+    "verdicts": [
+     {
+      "commit": "ac748d5a2121",
+      "id": "takebacks-2",
+      "verdict": "fix_needed",
+      "reasons": "The pairing itself is right and matches detection. A reversal under another payer id and name of the payer's company that names the payment's own claim number (CLP07) takes that payment, as detection's ledger does. World, file and compact: Wausau reversing for UMR and Anthem (00660) reversing for Anthem Blue Cross give TAKEBACK in Work now and $117.60 listed. PC300X and Aetna pair nothing. Reverting only its code fails 13 of its 47 new cases; they pass at head. The SQL is one LEFT JOIN on claims' primary key: fine on SQLite 3.40 and on the compact store.\n\nWhat is wrong: once a Wausau reversal has taken UMR's payment, the rule still reads the taking payer's later answers by the reversal's own payer key only. UMR's own new answer in a later remittance is therefore not the taker's: its share moved to the patient and its new denial are not read. The pairing turns cases with nothing owed into gaps (invented data):\n- Remit form, file, compact and image: UMR01 paid $90 on Mar 10 (PC300B). WAUS1 reversed $90 on May 1 naming PC300B. On May 20 UMR01 answered again $0 with PR-1 $90 (the deductible). Head: a $90 gap. Before this commit: no line. Right: no line (the patient's share, counted apart). The same with UMR paying $40 and PR-2 $50: head gives a $50 gap; right is none.\n- World, file and compact (UMR $117.60 May 20, Wausau reversal Jun 10, UMR's new answer Jun 20 in its own remittance). Deductible: detection lists nothing, the audit counts a $117.60 gap. Coinsurance ($57.60 paid, PR-2 $60): detection lists nothing, the audit counts a $60 gap. CO-50: detection lists DENIED_MEDICAL_NECESSITY in Work now and no TAKEBACK; the audit counts the $117.60 as taken back, where before this commit it was the denial's line (denial_in_window).\n- With the new answer in Wausau's own remittance, there is no line, as it should be.\n\nFix:\n- Have _what_stands also return the payer keys of the payments it took in its company step (by claim number, payer not _same_payer as the takeback's), limited to the taking payer's own takebacks.\n- In _cov_takebacks, read a row as the taking payer's when it matches the takeback's payer key or any of those keys, in the share moved (moved) and in TB10 (_redenied takes the list).\n\nA tested prototype is in /tmp/claude-0/s/930212557688/scratchpad/rv4/fix_sketch_takebacks2.diff (its hack of storing the keys in `took` should become a return value). With it, every case above comes out as detection reads it, and $90 / $117.60 stays when nothing follows. test_audit_more_takebacks.py and test_audit_holdings.py (1009 cases) pass, apart from the one window case changed on 8ad8c92, and so do test_audit_money_rules.py, test_selfcheck.py and test_money_review_fixes2.py (773). Add the cases as tests: remit form on the three stores, World on file and compact. Scratch tests: /tmp/claude-0/s/930212557688/scratchpad/rv4/t/test_r4_tb2.py (test_remit_umr_answers_again_after_wausau_reversal, test_world_umr_answers_again_after_wausau_reversal*).",
+      "checks_run": "Code reverted on a copy of head (company step removed): 13 of 47 new cases fail; restored, all pass. Remit-form and World scratch tests at head and at 0793e9b (before this commit). Prototype fix run against the builder's tests and the required audit files. Full required set at head passes."
+     },
+     {
+      "commit": "8ad8c92ba54b",
+      "id": "takebacks-2",
+      "verdict": "fix_needed",
+      "reasons": "It dates the line by the payment's filing indicator, but keeps the takeback's payer name, plan and payer id, and falls back to the takeback's filing indicator when the payment names none. Detection's TAKEBACK is the paying line's own claim (_emit_taken_back: claim=dict(p, payment_date=day)). states.windows dates it by that line's payer_group and payer_kind, and codes.rule_facts by its name, plan, id and filing indicator. The mix disagrees with the item in three cases (World with detection on file and compact, and remit form on the three stores):\n- A realistic case: UNITEDHEALTHCARE (87726) paid with CLP06 MC, and the same id reversed it under the name UNITED HEALTHCARE COMMUNITY PLAN. Detection: TAKEBACK in Work now, UnitedHealthcare Medicaid, 365 days. The audit on Nov 1: past its window (deadline Sep 8, 'United Healthcare Community Plan Medicaid', 90 days). This was already so before, but this commit's stated aim is to date the line as the item on the paying line.\n- A regression: AETNA (AETN1) paid with CLP06 16, and the same id reversed it naming no payer and no CLP06. Detection: TAKEBACK in Work now, Aetna Medicare Advantage. The audit at head: past its window as 'Unknown Medicare Advantage' (remit form on Aug 1: deadline Jul 5). At 29f7a1e it was a gap with a deadline of Oct 28.\n- The commit's own pinned case (None, '16'), past_window Jul 5: a payment naming no CLP06 reversed under 16. Detection's TAKEBACK is in Work now (Testcare Health, 180 days).\nIn each case the audit drops a workable takeback from the money on the table while the biller sees it in Work now.\n\nFix: when the newest takeback took a payment on file, take that payment's payer name, filing indicator (as stored, none included), plan and payer id for _group_kind, _appeal_end/_rule_facts and the group the line names. Use the takeback's own only when it took no payment on file. Keep `taker` (the takeback's _payer_key) for the rest of the rule. Change the (None, '16') case to ('gap', CI_END), and add the three cases as tests.\n\nThe prototype in /tmp/claude-0/s/930212557688/scratchpad/rv4/fix_sketch_takebacks2.diff does this. Every other window test passes with it (Medicare Advantage paid and reversed with none, 16 or CI; newest takeback; money taken; two payments; year end). Wausau then names 'UMR', as detection's item does, with the same 365-day window. Scratch tests: /tmp/claude-0/s/930212557688/scratchpad/rv4/t/test_r4_window.py and test_r4_tb2.py (test_world_window_by_cfi, test_world_window_of_a_nameless_reversal).",
+      "checks_run": "Window change removed on a copy of head: 12 of its 30 cases fail; restored, they pass. World and remit-form scratch tests at head and at 29f7a1e. Prototype fix against test_audit_more_takebacks.py and test_audit_holdings.py (only the pinned (None, '16') case flips, to detection's reading) and against test_audit_money_rules.py, test_selfcheck.py and test_money_review_fixes2.py (773 pass)."
+     },
+     {
+      "commit": "f9bad101616c",
+      "id": "TB14",
+      "verdict": "accept",
+      "reasons": "It answers the third review. The taking payer's answers of the takeback's own code, dated on or after the takeback, at its billed charge and matching no earlier payment of the other service (charge and amount), now join the service with the reversal.\n- No line: repaid in the same remittance, repaid later, whole claim, repaid at $30.\n- $50 still counted: unrepaid, the other service's own reprocessing, a repayment taken back again, another payer's share since.\n- Mohs on one answer, and World biopsy and Mohs, agree with detection: no TAKEBACK and no line.\nReverting only its code fails 37 of the 79 new TB14 cases (with 95a85c5's six). Dropping the date check, the (charge, amount) check or the taking-payer filter each fails its own test. The third reviewer's scratch tests pass at head.\n\nA residual, not blocking, worth naming in the docstring or fixing by pairing a later row with the takeback of its own amount first. Two services filed under the same other code with equal charges (11103 and 11104, both $100, both answered as 11102 beside 11102's own service), both reversed and paid again without SVC06. Every later row joins whichever takeback is read first, by the order of the reversal lines:\n- both repaid gives a $40 or $50 line where nothing is owed (World: listed by DOWNCODE_CHARGE; detection lists no TAKEBACK);\n- one repaid gives the wrong key and amount.\nAt a28be8e these cases counted $90 in all variants. With different charges every variant is right. Scratch test: /tmp/claude-0/s/930212557688/scratchpad/rv4/t/test_r4_tb14.py.",
+      "checks_run": "Code reverted to a28be8e's alone branch on a copy of head: 37 of 79 new cases fail. Sub-breaks: the (charge, amount) check fails 6, the taking-payer filter 6, the date 3. Restored and compared with cmp. Equal-charge scratch tests on the three stores and World at head and at a28be8e. Third reviewer's 84 scratch cases at head."
+     },
+     {
+      "commit": "95a85c57a3f9",
+      "id": "TB14",
+      "verdict": "accept",
+      "reasons": "Test only, invented data, file, compact and image. The whole claim is reversed and only the joined service is paid again, so $90 is owed under 11102. It fails 6 of 6 with f9bad10's code reverted (a28be8e gives $50 under 11103) and passes at head. Right by the money.",
+      "checks_run": "Run on the copy with f9bad10's code reverted (fails x6) and at head (passes)."
+     },
+     {
+      "commit": "8d34e7881932",
+      "id": "takebacks-2",
+      "verdict": "accept",
+      "reasons": "Docstring only: a word-by-word comparison of selfcheck.py before and after is identical (83610 words). A few rewrapped lines run to 121 to 124 characters despite the message's 120; there is no lint rule for it, so this is cosmetic only.",
+      "checks_run": "Compared the file's words before and after; no code change; required set passes at head."
+     },
+     {
+      "commit": "a28be8e33aa6",
+      "id": "TB14",
+      "verdict": "accept",
+      "reasons": "Accept together with f9bad10, which answers the third reviewer's fix_needed (a reprocessing's repayment written without SVC06 counted as taken back). Guards (1) and (2) still answer the second review's cases, and its tests still pass at head. The remaining equal-charge corner is noted on f9bad10.",
+      "checks_run": "Its tests pass at head (test_audit_more_takebacks.py 732 passed); compared with f9bad10's results on scratch cases."
+     },
+     {
+      "commit": "05a3fdecdd64",
+      "id": "takebacks-2",
+      "verdict": "accept",
+      "reasons": "Its own content is right and still passes. ac748d5 (pairing by claim number within the company) and 8ad8c92 (the window) answer the third reviewer's fix_needed on it. What is still wrong there is asked on those two commits.",
+      "checks_run": "Its tests pass at head (full required set)."
+     },
+     {
+      "commit": "01b5b3930f8c",
+      "id": "takebacks-2",
+      "verdict": "accept",
+      "reasons": "Still right and passes at head. The company reversal it left uncounted is now paired by ac748d5, whose own follow-up is asked there.",
+      "checks_run": "Required set at head."
+     },
+     {
+      "commit": "a0a62c303b72",
+      "id": "TB15, TB10",
+      "verdict": "accept",
+      "reasons": "Still right and passes. TB10's _redenied does not yet read a company-paired payment's payer as the taker (the CO-50 case on ac748d5); that is part of the fix asked on ac748d5, not a defect of this commit.",
+      "checks_run": "Required set at head; World CO-50 scratch case at head and before ac748d5."
+     },
+     {
+      "commit": "067a703d6ad7",
+      "id": "takebacks-2",
+      "verdict": "accept",
+      "reasons": "Still right and passes. The company reversal it stopped counting is paired again by ac748d5, which needs its own follow-up.",
+      "checks_run": "Required set at head."
+     },
+     {
+      "commit": "2e37897d2bf3",
+      "id": "TB9",
+      "verdict": "accept",
+      "reasons": "Test only, invented data, three stores; still passes at head.",
+      "checks_run": "Required set at head."
+     },
+     {
+      "commit": "3ca7b85ba176",
+      "id": "TB9",
+      "verdict": "accept",
+      "reasons": "Test only, invented data, three stores; still passes at head.",
+      "checks_run": "Required set at head."
+     },
+     {
+      "commit": "45f01bd21069",
+      "id": "takebacks-5",
+      "verdict": "accept",
+      "reasons": "Test only, three stores; still passes. _what_stands' restructure keeps the paper-money pool taken back by a later reversal.",
+      "checks_run": "Required set at head."
+     },
+     {
+      "commit": "4af2ed74ded6",
+      "id": "takebacks-5",
+      "verdict": "accept",
+      "reasons": "Still right and passes: money off the feed settles at 95% and money on the 835s at half. states.py is untouched. EMA-only lines (link:<n>) never enter: the rule starts from 835 rows and needs a bill.",
+      "checks_run": "Required set at head."
+     },
+     {
+      "commit": "3ccce0fb4568",
+      "id": "takebacks-3",
+      "verdict": "accept",
+      "reasons": "Still right and passes. A CARC 22 or 23 answer is money that came back, never the price; its SQL runs on SQLite 3.40.",
+      "checks_run": "Required set at head; test_audit_more_takebacks.py on Python 3.11.1/SQLite 3.40.0 and Python 3.12.3/SQLite 3.45.1."
+     },
+     {
+      "commit": "bbc39765c7c4",
+      "id": "takebacks-1",
+      "verdict": "accept",
+      "reasons": "Still right and passes: the usual amount covers every unit, and a repayment taken back again is no repayment. GROUPUSUAL is left unbuilt and named.",
+      "checks_run": "Required set at head."
+     },
+     {
+      "commit": "1bb8854e49af",
+      "id": "TB9",
+      "verdict": "accept",
+      "reasons": "A line with no code is never the replacing code. Still passes.",
+      "checks_run": "Required set at head."
+     },
+     {
+      "commit": "b4afb7ba9028",
+      "id": "takebacks-6",
+      "verdict": "accept",
+      "reasons": "A missing value never stops the audit. The new code also handles a missing name and CLP06 (_group_kind(None, ...), str(x or '')). Still passes.",
+      "checks_run": "Required set at head; nameless and no-CLP06 scratch cases ran without error."
+     },
+     {
+      "commit": "eb2fc57509d8",
+      "id": "TB14",
+      "verdict": "accept",
+      "reasons": "The join is right by the money. Together with a28be8e and f9bad10, the review cases pass; the residual is noted on f9bad10.",
+      "checks_run": "Required set at head."
+     },
+     {
+      "commit": "17b7418fd076",
+      "id": "TB9",
+      "verdict": "accept",
+      "reasons": "Still right and passes. The recode and the bill billed again count what came back, and only a first answer sets the price.",
+      "checks_run": "Required set at head."
+     }
+    ],
+    "notes": "Test runs at head (79422e8 = 8d34e78):\n- The 21 test files naming self_audit/_cov_/short_payments/SHORT_PAY/AUDIT_VERSION, plus tests/test_docs.py, with the task's command (REMITWATCH_* and the other listed variables unset), in four groups, on Python 3.13.18 with SQLite 3.53.1: 2725 passed, 1 skipped. The skip is test_docs' private-words scan, because REMITWATCH_PRIVATE_WORDS is unset.\n- test_audit_more_takebacks.py on Python 3.11.1 with SQLite 3.40.0: 496 passed, 236 skipped (the image kind: no serialize in that build).\n- The same file on Python 3.12.3 with SQLite 3.45.1: 732 passed.\n- The third reviewer's 84 scratch cases (rv3_tbk_q9/t) give their expected results at head.\n- Not run: a fresh pinned-requirements virtual environment, and the node checks (static/ is untouched).\n\nThe new SQL is one LEFT JOIN on claims.claim_key, the primary key on both store kinds. No new except blocks, no em dashes. The test data is invented; ids such as 00660 and 87726 are already used in the repository's tests.\n\nTwo answers need another round:\n- ac748d5: read the payer of a payment taken by claim number as the taker for the share moved and for TB10. Otherwise UMR's later answer onto the deductible or coinsurance after a Wausau reversal becomes a false gap ($117.60 or $60 in World, where detection lists nothing).\n- 8ad8c92: date and name the line by the whole identity of the payment the newest takeback took (name, CLP06 as stored, plan, id), as detection's item on the paying line. Cases: UnitedHealthcare Medicaid reversed under its community-plan name (365 days vs 90); a nameless reversal of an Aetna Medicare Advantage payment (a regression); and the commit's own pinned (None, '16') case.\n\nOne prototype covers both fixes: /tmp/claude-0/s/930212557688/scratchpad/rv4/fix_sketch_takebacks2.diff. It passes all of test_audit_more_takebacks.py and test_audit_holdings.py except that pinned window case, which flips to detection's reading, and it passes test_audit_money_rules.py, test_selfcheck.py and test_money_review_fixes2.py.\n\nMy scratch tests (never committed) are in /tmp/claude-0/s/930212557688/scratchpad/rv4/t/: test_r4_tb2.py, test_r4_window.py and test_r4_tb14.py. Run them from a tree with: python3 -m pytest --rootdir=/tmp/claude-0/s/930212557688/scratchpad/rv4/t <file>. The f9bad10 equal-charge residual is optional: name it, or pair by amount first."
+   }
+  }
+ ]
+}
