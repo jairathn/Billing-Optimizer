@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 03:04:25 +0000
+Subject: [PATCH 3/3] The new kind of work stays out of Ask's copy of "who
+ fixes it", and the kinds' list test names it
+
+today.js's OWNER_OF must equal Ask's copy (tests/test_ask_rates): the page
+already says Billing for any kind it does not name, so "follow" needs no
+entry. tests/test_insights pins the list of kinds: it now has "follow" after
+"chase".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/static/today.js | 2 +-
+ tests/test_insights.py     | 3 ++-
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index f57b060a3054f5b41fcd02d83c631bc97c84ce1e..4856fc6707840a38cf8336daee456618016481cf 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -5,7 +5,7 @@
+ 
+ const KIND_STYLE = {fix:'k-fix', auth:'k-auth', note:'k-note', rule:'k-rule', rate:'k-rate', chase:'k-chase', follow:'k-chase', check:'k-check', bill:'k-bill', post:'k-post'};
+ const STATUS_WORDS = {open:'To do', in_progress:'Started', appealed:'Sent', resolved:'Paid', lost:'Lost', dismissed:'Let go'};
+-const OWNER_OF = {fix:'Billing', auth:'Front desk', note:'Clinicians and coder', rule:'Billing', rate:'Billing', follow:'Billing', check:'Front desk and billing', bill:'Billing', post:'Payment posting'};
++const OWNER_OF = {fix:'Billing', auth:'Front desk', note:'Clinicians and coder', rule:'Billing', rate:'Billing', check:'Front desk and billing', bill:'Billing', post:'Payment posting'};
+ const GUIDE_KEY = 'rw:guide:v1';
+ 
+ function guideSeen(){ try { return localStorage.getItem(GUIDE_KEY) === '1'; } catch(e){ return false; } }
+diff --git a/tests/test_insights.py b/tests/test_insights.py
+index ca6d6686aa8ffb9237f3097b54c327ae582cc404..d3522ae616e3e04b4f10dfd250ed882a7deef844 100644
+--- a/tests/test_insights.py
++++ b/tests/test_insights.py
+@@ -39,7 +39,8 @@ def test_open_work_is_grouped_by_the_kind_of_work_and_what_falls_due(tmp_path):
+     assert causes["DENIED_MISSING_MODIFIER"]["n90"] == 3 and causes["DENIED_AUTH"]["work"] == "auth"
+     # "chase": claims EMA shows sent that no payer answered (detect.run_ema_open_claims)
+     # "bill" (a second payer nobody billed) and "post" (a payment EMA never posted) come from EMA's reports (push 2)
+-    assert [t["key"] for t in b["work_types"]] == ["fix", "auth", "note", "rule", "rate", "chase", "bill", "post", "check"]
++    # "follow": an item back in Work now after its work (states.WORK_AGAIN, the owner's 11 Dec 2026), never a signal's own kind
++    assert [t["key"] for t in b["work_types"]] == ["fix", "auth", "note", "rule", "rate", "chase", "follow", "bill", "post", "check"]
+     assert b["labels"]["DENIED_AUTH"]["label"] == "Denied: no authorization" and b["statuses"]["appealed"] == "Sent"
+     st.close()
+ 
+-- 
+2.43.0
+

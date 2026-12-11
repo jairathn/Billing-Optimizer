@@ -1,0 +1,80 @@
+--- remitwatch/selfcheck.py	2026-12-11 02:53:09.679555189 +0000
++++ /tmp/claude-0/s/930212557688/scratchpad/rv3_tbk_q9/trees/sketch/remitwatch/selfcheck.py	2026-12-11 03:15:54.511484982 +0000
+@@ -7538,15 +7538,16 @@
+     # payer's answer: _after_other_payer, the review's takebacks-3) and its charge (which answer a reversal undid:
+     # _standing, TB10 and TB15)
+     days: dict[tuple, list] = defaultdict(list)
+-    for b, svc, code, paid_on, paid, payer, cfi, plan, pid, st, tk, ck, pc, pr, n, lk, charge in conn.execute(
++    for b, svc, code, paid_on, paid, payer, cfi, plan, pid, st, tk, ck, pc, pr, n, lk, charge, icn in conn.execute(
+             """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.payer, s.cfi, s.plan, s.payer_id, s.st, s.tk, s.ck,
+-                      l.procedure_code, COALESCE(p.pr, 0), l.paid_units, s.line_key, s.charge
++                      l.procedure_code, COALESCE(p.pr, 0), l.paid_units, s.line_key, s.charge, cl.payer_claim_control_number
+                FROM temp.sc_svc s
+                JOIN (SELECT DISTINCT bill, svc FROM temp.sc_svc WHERE paid < 0) k ON k.bill = s.bill AND k.svc = s.svc
+                LEFT JOIN lines l ON l.line_key = s.line_key
+-               LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key"""):
++               LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
++               LEFT JOIN claims cl ON cl.claim_key = s.ck"""):
+         days[(b, str(svc)[:10])].append((code, str(paid_on), int(paid or 0), payer, cfi, plan, pid, st, tk, ck, svc, pc,
+-                                         int(pr or 0), float(n or 0), lk, int(charge or 0)))
++                                         int(pr or 0), float(n or 0), lk, int(charge or 0), str(icn or "").strip().upper()))
+     # the reasons of each of these answers (on its line, or at its claim's level for a line with none of its own): a second
+     # payer's share the first payer's denial left it nothing of (TB15), and a takeback its payer answered with a denial
+     # since (TB10)
+@@ -7708,7 +7709,9 @@
+     (trace finding T-I5), never another payer's payment, nor one made after it (the review's takebacks-2)."""
+     stand: dict = defaultdict(int)
+     pool = 0
+-    events = [(r[1], r[2], False, _payer_key(r[3], r[6])) for r in rows if r[2]]
++    # SKETCH (third review): each row's payer key, with its company and the payer's claim number (detection's pccn fallback)
++    events = [(r[1], r[2], False, (_payer_key(r[3], r[6]), _company_of(r[3], r[4]), r[16] if len(r) > 16 else ""))
++              for r in rows if r[2]]
+     if off_feed:
+         events.append((since, off_feed, True, None))
+     for _day, cents, posted_off_feed, g in sorted(events, key=lambda e: (e[0], e[1] > 0)):
+@@ -7719,7 +7722,14 @@
+         else:
+             took = 0
+             for who in sorted(stand):
+-                if took < -cents and _same_payer(g, who):
++                if took < -cents and _same_payer(g[0], who[0]):
++                    part = min(-cents - took, stand[who])
++                    stand[who] -= part
++                    took += part
++            # SKETCH: then a payment of its payer's company under another id and name that its reversal names by the payer's
++            # own claim number (detection's ledger: an administrator reversing under its former name)
++            for who in sorted(stand):
++                if took < -cents and not _same_payer(g[0], who[0]) and g[1] and g[1] == who[1] and g[2] and g[2] == who[2]:
+                     part = min(-cents - took, stand[who])
+                     stand[who] -= part
+                     took += part
+@@ -7727,6 +7737,15 @@
+     return sum(stand.values()), pool
+ 
+ 
++def _company_of(name: Any, cfi: Any) -> str:
++    """SKETCH: the payer company of a row (detect.payer_company with LEDGER_COMPANIES, as _plb_taken reads a reversal)."""
++    if not str(name or "").strip():
++        return ""
++    from .detect import LEDGER_COMPANIES, payer_company
++    co = payer_company(_group_kind(name, cfi)[0])
++    return LEDGER_COMPANIES.get(co, co)
++
++
+ def _payer_key(name: Any, payer_id: Any) -> tuple[str, str, str]:
+     """Who answered a row, for telling the payer that took a service's payment back from the others (_what_stands,
+     _cov_takebacks and every helper it calls): the payer id, the payer's group by its name alone, and its name as one word
+@@ -7950,6 +7969,13 @@
+             continue
+         if any(p[0] == r[0] and p[2] > 0 and p[1] < r[1] and _same_payer(who(p), who(r)) for p in rows):
+             alone[r[14]] = other        # its payer paid its own code before it, a service of its own: only it joins
++            # SKETCH (third review): with it, its payer's answers of its own code since it of its billed charge (the
++            # reprocessing's repayment written without SVC06, as its reversal was): the same service
++            own = {(abs(p[15]), p[2]) for p in rows if p[0] == r[0] and p[2] > 0 and p[1] < r[1] and _same_payer(who(p), who(r))}
++            for p in rows:
++                if p[0] == r[0] and p[14] != r[14] and p[1] >= r[1] and abs(p[15]) == abs(r[15]) \
++                        and (abs(p[15]), abs(p[2])) not in own and _same_payer(who(p), who(r)):
++                    alone.setdefault(p[14], other)
+             continue
+         into = r[11] if r[11] in (r[0], other) else other
+         moves[(r[0] if into == other else other, r[11])] = into

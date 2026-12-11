@@ -1,0 +1,275 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 02:41:58 +0000
+Subject: [PATCH 15/15] Money on the table: a takeback filed under another code
+ never merges two services of a day (TB14)
+
+A takeback that matched a payment under another code of the same SVC01 joined the two codes' rows, and that could merge
+two services of one day. 11102 paid $90 beside 11103 answered as 11102 and paid $50: the $50 taken back under 11102 was
+read as one service still paid $90, and nothing was counted while detection listed the takeback.
+
+Now, when the taking payer paid the takeback's own code before it (a service of its own), only that takeback joins the
+other code's service: the $50 is a line under 11103, and an item under 11102 holds it. When one answer, any payer's,
+holds two payments of the other code before it (two services coded alike: two Mohs stages both answered as 17311), the
+takeback is not joined: it stays under its own code, what it took counted, and the other code's items hold it too. Two
+payments of the other code on two answers are one service paid twice, as detection reads a duplicate returned: they are
+joined as before, so a duplicate returned is never counted as money.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            |  36 +++++--
+ tests/test_audit_more_takebacks.py | 160 ++++++++++++++++++++++++++++-
+ 2 files changed, 185 insertions(+), 11 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index c246bf34cf964506b6a8500f5c84c7efba5d0d52..7794dcbab7384195abf314b888daf3b35a2beed4 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7488,7 +7488,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     and date on the patient's other bills since its first payment (billed again on another bill: _rebilled_payments). A
+     payer that writes the billed code in SVC06 on some processings of a service and not on others files it under two
+     codes: a takeback that matches a payment of its payer under one other code of the same SVC01 exactly, with none of
+-    its own amount before it under its own code, joins that payment's service (TB14: _one_service). W is the
++    its own amount before it under its own code, joins that payment's service, and never merges two services of a day
++    (TB14: _one_service, its review). W is the
+     usual amount for the code paid of the payer that has paid the service as primary since the first takeback (or under
+     such a key) by a payment that stands (one its payer took back after it is no payment again: nothing of that
+     payer stands, and its own payments say the price; an answer processed after another payer's, CARC 22 or 23 by the
+@@ -7919,11 +7920,21 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+     SVC01, is a processing of that payment's service: the rows of the two codes that carry that SVC01 are one service,
+     under the SVC01's code when one of the two is it (else under the payment's). Two services of a day each paid under its
+     own code (a takeback that matches its own code's payment) are never joined, nor a takeback of another payer, nor one
+-    that matches no payment or several codes' payments. Returns the day's rows with their codes so joined (rows as
+-    _cov_takebacks reads them: code, paid on, paid, payer, filing indicator, plan, payer id, claim status, remittance,
+-    claim, date, SVC01, patient's share, units paid, line) and {code: the codes joined into it}."""
++    that matches no payment or several codes' payments. Nor does a join ever merge two services of a day (the review of
++    TB14): when its payer paid the takeback's own code before it, a service of its own (11102 paid beside 11103 answered
++    as 11102, and the 11103 payment taken back under 11102), only that takeback joins the other code's service (another
++    payer's answer under its code may be the same service written without SVC06); when one answer, any payer's, holds two
++    payments of the other code before it, two services coded alike (two Mohs stages both answered as 17311), the takeback
++    is not joined (weighed against both, it would be hidden): it stays its own code's, what it took counted, and the other
++    code's items hold it too. Two payments of the other code on two answers are one service paid twice, as detection's
++    once.correction_net reads a duplicate returned (by its answers): joined as before. Returns the day's rows with their
++    codes so joined (rows as _cov_takebacks reads them: code, paid on, paid, payer, filing indicator, plan, payer id,
++    claim status, remittance, claim, date, SVC01, patient's share, units paid, line) and {code: the codes whose items hold
++    its line too (the codes joined into it, and the code a takeback left unjoined matched)}."""
+     who = lambda r: _payer_key(r[3], r[6])       # noqa: E731
+     moves: dict[tuple, str] = {}
++    alone: dict[Any, str] = {}                  # a takeback's line -> the code whose service it joins alone
++    held: dict[str, set] = defaultdict(set)
+     for r in rows:
+         if r[2] >= 0 or r[0] is None or not r[11]:
+             continue
+@@ -7934,19 +7945,24 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+         if len(to) != 1:
+             continue
+         other = next(iter(to))
++        if max(Counter(p[9] for p in rows if p[0] == other and p[2] > 0 and p[1] < r[1]).values()) > 1:
++            held[r[0]].add(other)       # two services coded alike on one answer: left unjoined, held by their code's items
++            continue
++        if any(p[0] == r[0] and p[2] > 0 and p[1] < r[1] and _same_payer(who(p), who(r)) for p in rows):
++            alone[r[14]] = other        # its payer paid its own code before it, a service of its own: only it joins
++            continue
+         into = r[11] if r[11] in (r[0], other) else other
+         moves[(r[0] if into == other else other, r[11])] = into
+-    if not moves:
+-        return rows, {}
+-    merged: dict[str, set] = defaultdict(set)
++    if not moves and not alone:
++        return rows, held
+     out = []
+     for r in rows:
+-        into = moves.get((r[0], r[11]))
++        into = alone.get(r[14]) or moves.get((r[0], r[11]))
+         if into and into != r[0]:
+-            merged[into].add(r[0])
++            held[into].add(r[0])
+             r = (into,) + tuple(r[1:])
+         out.append(r)
+-    return out, merged
++    return out, held
+ 
+ 
+ # the answers that pay (a payer's first answer, or a second or third payer's share): a claim that replaced a code taken
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index ae85aab015e7a5c370c0c8a2b42574e6a9c57af9..7527ae844d829bc85c50c277e0deb790d4d74211 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -4,7 +4,8 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own
+ 
+ - TB9: paid again under another code on the same claim (the payer recoded it, or a corrected claim replaced the code),
+   or billed again on another bill of the same patient and paid there; a denial of that new bill holds the line.
+-- TB14: one service a payer filed under two codes (its SVC06 on some processings only) is one takeback.
++- TB14: one service a payer filed under two codes (its SVC06 on some processings only) is one takeback, and two
++  services of a day are never merged by it (its review).
+ - TB15: a second payer's share taken back after the first payer's standing denial (nothing paid, nothing on the patient)
+   was owed nothing: no takeback; the money is the first payer's denial.
+ - TB10: the payer that took a payment back answered the service again with a denial: the denial rule's line (its window,
+@@ -369,6 +370,163 @@ def test_a_takeback_of_one_service_under_two_codes_is_held_by_an_item_under_eith
+     assert takeback_rows(kind.conn) == [("listed", "ZZ00T0091|2026-03-02|17311", 20000, "F-svc06")]
+ 
+ 
++@pytest.mark.parametrize("answers", ["one", "two"])
++@pytest.mark.parametrize("held", [False, True])
++def test_a_takeback_of_one_of_two_services_under_one_svc01_is_that_services(kind, answers, held):
++    """The review of TB14 (i). On Mar 10 Testcare paid ZZ00T0361C001's 11102 $90, and 11103 answered as 11102 (SVC01 11102,
++    the billed code 11103 in SVC06) $50, on one answer or on two. On May 1 it reversed $50 under 11102 with no SVC06: the
++    11103 payment, by its amount. 11102's own $90, paid before the takeback, is a service of its own: only the takeback
++    joins 11103, never 11102's rows, so the $50 is on the table under 11103 (never settled by the other service's $90), and
++    an item under 11102 (detection names the paying line by its SVC01) holds it."""
++    c = kind.conn
++    first = line(c, "11102")
++    second = line(c, "11102", paid=50, charge=100)
++    keys = (remit(c, PAID_ON, "ZZ00T0361C001", [first, second]) if answers == "one"
++            else remit(c, PAID_ON, "ZZ00T0361C001", [first]) + remit(c, PAID_ON, "ZZ00T0361C001", [second]))
++    billed_as(c, keys[1], "11103")
++    remit(c, TAKEN_ON, "ZZ00T0361C001", [back(c, "11102", paid=50, charge=100)], status="22")
++    if held:
++        add_item(c, "F-one-of-two", signal="TAKEBACK", category="takeback", patient_control_number="ZZ00T0361C001",
++                 service_date=SVC_DAY, procedure_code="11102", payment_date=TAKEN_ON)
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == [("listed" if held else "gap", "ZZ00T0361|2026-03-02|11103", 5000,
++                                         "F-one-of-two" if held else None)]
++
++
++@pytest.mark.parametrize("answers", ["one", "two"])
++@pytest.mark.parametrize("billed", [False, True])
++def test_a_mohs_stage_answered_under_the_first_stages_code_and_taken_back_is_that_stages(kind, answers, billed):
++    """The review of TB14 (ii). Testcare paid ZZ00T0371C001's first Mohs stage, 17311, $200, and the second stage, 17312
++    answered as 17311 (SVC06 17312), $100, on one answer or two. On May 1 it took the $100 back under 17311, without SVC06
++    or with it. The $100 is the second stage's: a line under 17312, never settled by the first stage's $200."""
++    c = kind.conn
++    first = line(c, "17311", paid=200, charge=300)
++    second = line(c, "17311", paid=100, charge=150)
++    keys = (remit(c, PAID_ON, "ZZ00T0371C001", [first, second]) if answers == "one"
++            else remit(c, PAID_ON, "ZZ00T0371C001", [first]) + remit(c, PAID_ON, "ZZ00T0371C001", [second]))
++    billed_as(c, keys[1], "17312")
++    rev = remit(c, TAKEN_ON, "ZZ00T0371C001", [back(c, "17311", paid=100, charge=150)], status="22")[0]
++    if billed:
++        billed_as(c, rev, "17312")
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == [("gap", "ZZ00T0371|2026-03-02|17312", 10000, None)]
++
++
++@pytest.mark.parametrize("case,want", [
++    ("two_stages", 30000),                   # the two Mohs stages both answered as 17311 ($600, $300): the $300 taken
++    ("two_alike", 60000),                    # two first stages (two lesions), $600 each, one taken back
++    ("paid_twice", None),                    # 17311 paid $200 on two answers: one service paid twice, the duplicate returned
++])
++def test_a_takeback_matching_a_code_that_holds_two_payments(kind, case, want):
++    """The review of TB14 (iii). Testcare paid ZZ00T0381C001's 17311 twice before May 1, when it took back the amount of one
++    of those payments under 17311 with SVC06 17312. Two payments of 17311 on one answer are two services coded alike:
++    joined, the takeback would be weighed against both and hidden, so it stays under 17312, what it took counted (a
++    takeback of a payment no 835 on file carries). Two payments on two answers are one service paid twice, as detection
++    reads a duplicate returned (once.correction_net, by its answers): joined as before, nothing to collect."""
++    c = kind.conn
++    if case == "paid_twice":
++        remit(c, PAID_ON, "ZZ00T0381C001", [line(c, "17311", paid=200, charge=300)])
++        remit(c, "2026-03-20", "ZZ00T0381C001", [line(c, "17311", paid=200, charge=300)])
++        amount, charge = 200, 300
++    else:
++        amount, charge = (300, 450) if case == "two_stages" else (600, 900)
++        remit(c, PAID_ON, "ZZ00T0381C001", [line(c, "17311", paid=600, charge=900), line(c, "17311", paid=amount, charge=charge)])
++    billed_as(c, remit(c, TAKEN_ON, "ZZ00T0381C001", [back(c, "17311", paid=amount, charge=charge)], status="22")[0], "17312")
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == ([] if want is None else [("gap", "ZZ00T0381|2026-03-02|17312", want, None)])
++
++
++def test_a_takeback_matching_two_services_coded_alike_is_held_by_an_item_under_their_code(kind):
++    """The review of TB14 (iii) held: the two Mohs stages answered as 17311 on one answer, the $300 taken back under SVC06
++    17312. Detection's TAKEBACK names the paying line (17311): it holds the line under 17312."""
++    c = kind.conn
++    remit(c, PAID_ON, "ZZ00T0381C001", [line(c, "17311", paid=600, charge=900), line(c, "17311", paid=300, charge=450)])
++    billed_as(c, remit(c, TAKEN_ON, "ZZ00T0381C001", [back(c, "17311", paid=300, charge=450)], status="22")[0], "17312")
++    add_item(c, "F-coded-alike", signal="TAKEBACK", category="takeback", patient_control_number="ZZ00T0381C001",
++             service_date=SVC_DAY, procedure_code="17311", payment_date=TAKEN_ON)
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == [("listed", "ZZ00T0381|2026-03-02|17312", 30000, "F-coded-alike")]
++
++
++def test_two_services_coded_alike_on_a_second_payers_answer_are_never_joined(kind):
++    """The review of TB14 (iii), told by another payer's answer. Testcare paid the two Mohs stages of ZZ00T0382C001, both
++    answered as 17311, on two answers ($600 on Mar 10, $300 on Mar 12); Otherplan, the second payer, answered both on one
++    answer ($100 and $50, claim status 2). On May 1 Testcare took back $300 under 17311 with SVC06 17312. Otherplan's one
++    answer shows two services coded alike under 17311, whoever paid it: the takeback is not joined, and the $300 is on the
++    table under 17312."""
++    c = kind.conn
++    remit(c, PAID_ON, "ZZ00T0382C001", [line(c, "17311", paid=600, charge=900)])
++    remit(c, "2026-03-12", "ZZ00T0382C001", [line(c, "17311", paid=300, charge=450)])
++    remit(c, "2026-03-20", "ZZ00T0382C001", [line(c, "17311", paid=100, charge=900), line(c, "17311", paid=50, charge=450)],
++          status="2", **OTHER)
++    billed_as(c, remit(c, TAKEN_ON, "ZZ00T0382C001", [back(c, "17311", paid=300, charge=450)], status="22")[0], "17312")
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == [("gap", "ZZ00T0382|2026-03-02|17312", 30000, None)]
++
++
++def test_a_second_payers_share_under_the_takebacks_own_code_is_no_service_of_its_own(kind):
++    """The review of TB14 (i), another payer's answer under the takeback's code. Testcare answered ZZ00T0362C001's 11103 as
++    11102 (SVC06 11103) and paid $50 on Mar 10; Otherplan, the second payer, paid its $10 share on Mar 20 under 11102 with
++    no SVC06 (the same service, written without it). On May 1 Testcare took its $50 back under 11102, no SVC06. Only the
++    taking payer's own payment of 11102 would make it a service of its own: one service, joined under 11102, and the $40
++    taken beyond Otherplan's share that still stands is on the table."""
++    c = kind.conn
++    billed_as(c, remit(c, PAID_ON, "ZZ00T0362C001", [line(c, "11102", paid=50, charge=100)])[0], "11103")
++    remit(c, "2026-03-20", "ZZ00T0362C001", [line(c, "11102", paid=10, charge=100)], status="2", **OTHER)
++    remit(c, TAKEN_ON, "ZZ00T0362C001", [back(c, "11102", paid=50, charge=100)], status="22")
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == [("gap", "ZZ00T0362|2026-03-02|11102", 4000, None)]
++
++
++def _svc_line(code: str, charge: str, paid: str, billed: str = "") -> str:
++    """One service line of a remittance file answered as `code` (SVC01), the billed code in SVC06 when the payer wrote it."""
++    return (f"SVC*HC:{code}*{charge}*{paid}**1{'*HC:' + billed if billed else ''}~DTM*472*20260401~"
++            f"CAS*CO*45*{float(charge) - float(paid):.2f}~")
++
++
++@pytest.mark.parametrize("wkind", ["file", "compact"])
++@pytest.mark.parametrize("case", ["one_of_two", "two_stages", "paid_twice"])
++def test_detection_and_the_audit_read_a_takeback_filed_under_another_code_alike(tmp_path, wkind, case):
++    """The review of TB14, read by detection and by the audit from remittance files. (i) 11102 $90 and 11103 answered as
++    11102 $50 on one answer, the $50 taken back under 11102: detection lists a TAKEBACK (beside the code change), and the
++    audit lists $50 under 11103. (iii) the two Mohs stages answered as 17311 on one answer ($600, $300), the $300 taken back
++    with SVC06 17312: a TAKEBACK, and $300 listed under 17312. 17311 paid $200 on two answers and $200 taken back with
++    SVC06 17312: a duplicate returned, nothing listed by either."""
++    w = World(tmp_path, wkind)
++    bill = f"{WORLD_BILL}C017"
++    if case == "one_of_two":
++        w.remit(clean_visits(1, 25, "11102", "150.00", "90.00") + clean_visits(30, 25, "11103", "100.00", "50.00"), "20260301",
++                **TESTCARE)
++        w.remit([_answer_as(bill, "1", "250.00", "140.00", _svc_line("11102", "150.00", "90.00")
++                            + _svc_line("11102", "100.00", "50.00", "11103"), "12")], "20260520", **TESTCARE)
++        w.remit([_answer_as(bill, "22", "-100.00", "-50.00", _svc_line("11102", "-100.00", "-50.00"), "12")], "20260610", **TESTCARE)
++        want = ([("DOWNCODE_SVC06", "work_now"), ("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 5000)])
++    else:
++        w.remit(clean_visits(1, 25, "17311", "900.00", "600.00") + clean_visits(30, 25, "17312", "450.00", "300.00"), "20260301",
++                **TESTCARE)
++        if case == "two_stages":
++            w.remit([_answer_as(bill, "1", "1350.00", "900.00", _svc_line("17311", "900.00", "600.00")
++                                + _svc_line("17311", "450.00", "300.00"), "12")], "20260520", **TESTCARE)
++            charge, paid = "450.00", "300.00"
++            want = ([("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 30000)])
++        else:
++            for day, ctl in (("20260520", "PC1"), ("20260525", "PC2")):
++                w.remit([_answer_as(bill, "1", "300.00", "200.00", _svc_line("17311", "300.00", "200.00"), "12", ctl=ctl)], day,
++                        **TESTCARE)
++            charge, paid = "300.00", "200.00"
++            want = ([], [])
++        w.remit([_answer_as(bill, "22", f"-{charge}", f"-{paid}", _svc_line("17311", f"-{charge}", f"-{paid}", "17312"), "12")],
++                "20260610", **TESTCARE)
++    assert _both_read(w) == want
++    w.store.close()
++
++
+ # ============================================================ the review's takebacks-6: an answer with a value missing
+ @pytest.mark.parametrize("missing", ["filing_indicator", "payer_name"])
+ def test_two_answers_of_a_day_one_with_a_value_missing_never_stop_the_audit(kind, missing):
+-- 
+2.43.0
+
