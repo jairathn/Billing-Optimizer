@@ -327,9 +327,12 @@ A sweep of every listed item found items already worked or settled that the rule
 - An item back in Work now after its work is listed under the work due now, never under its first problem's kind (the
   owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, or a
   payer's answer to the work, is "Follow up on work done"; a billing note RemitWatch cannot read, EMA showing the line
-  settled or the patient paying what the payer put on the practice is "Check first". Every list, count, Today's plan and
-  the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was done on
-  hover and the last day to file beside it. "Chase the payer" stays the claims no payer ever answered.
+  settled or the patient paying what the payer put on the practice is "Check first". So is an item the trace put back on
+  Work now (something happened on its claim since it was listed, and its wait passed or a payer answered since): its next
+  step says what happened ("Check it before working it"), never the appeal of its first denial. Every list, count, Today's
+  plan and the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was
+  done on hover and the last day to file beside it. None of these is ever appealed in bulk. "Chase the payer" stays the
+  claims no payer ever answered.
 
 ### Skin substitutes (the label, and the owner's policy)
 
@@ -1125,7 +1128,9 @@ An item that cannot go is held, with why:
 - the remittances are more than two weeks behind (No appeal on old data, above): "Still unpaid in EMA: fax it anyway";
 - the letter still has blanks, the practice's details are missing, or this site is not the one that sends faxes.
 
-Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed.
+Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed. Nor is an item the lists
+call "Follow up" or "Check first" ever faxed in bulk, even from a list drawn before the newest analysis: its panel says
+what to do first.
 
 **Setting up the line (once).** The service is SRFax (srfax.com): HIPAA plans, a business associate agreement for healthcare accounts, sending and receiving by an API. Sign up for a plan with a fax number, sign its business associate agreement, then set in the host's settings and redeploy:
 

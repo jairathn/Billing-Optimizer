@@ -53,12 +53,13 @@ def world(kind, tmp_path, monkeypatch):
 
 
 def open_denial(store, ledger, tmp_path, extra=(), *, svc=SVC, denied_on="2026-03-28", posted=D(2026, 3, 31), as_of=D(2026, 5, 1),
-                aging=D(2026, 4, 25)):
+                aging=D(2026, 4, 25), reason="16"):
     """Claim 1 (EMA claim 1): a 99213 charged $150, denied by Blue Cross on Mar 28 (835 trace 1, paid $0, CO-16). EMA
     posted the $0 answer on Mar 31 and left the $150 open. A later charge on EMA claim 99 carries Production's as_of to
-    May 1. The A/R pairs claim 1 with EMA claim 1. (The keywords move the service, the denial and the reports' dates.)"""
+    May 1. The A/R pairs claim 1 with EMA claim 1. (The keywords move the service, the denial and the reports' dates, and
+    the denial's reason: CO-50, medical necessity, is an appeal with the visit note.)"""
     remit(store, trace=F.check_no(1), paid_on=denied_on,
-          claims=[{"pcn": F.claim_id(1), "lines": [(svc.isoformat(), "99213", 150, 0, [("CO", "16", 150)])]}])
+          claims=[{"pcn": F.claim_id(1), "lines": [(svc.isoformat(), "99213", 150, 0, [("CO", reason, 150)])]}])
     rows = [charge(F.link_no(1), svc=svc), pay(F.link_no(1), F.check_no(1), 0, svc=svc, posted=posted),
             charge(F.link_no(99), cpt="99212", patient=3, svc=D(2026, 3, 20), posted=as_of, status="Payment Pending")]
     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=150, current=0, aging=aging, svc=svc)]
@@ -181,6 +182,36 @@ def test_worked_then_denied_again_in_ema_is_work_now_with_that_answer_and_the_ne
     assert it["state_basis"] == ("Worked since the payer's answer of Mar 28, 2026 (a contractual adjustment of $20.00 (CO-45) posted in "
                                  "EMA on Apr 10, 2026), and Anthem / BCBS answered again on Apr 20, 2026 (CO-16): appeal at the next "
                                  "level, or send a corrected claim if the denial names something to fix.")
+
+
+@pytest.mark.parametrize("how", ["back", "answered"])
+def test_an_item_the_trace_put_back_is_checked_first_and_never_appealed_in_bulk(world, tmp_path, how):
+    """The review of 11 Dec 2026: a medical necessity denial (its own route an appeal with the visit note) that the trace put
+    back on Work now, after the wait (touched_unsettled) or on the payer's answer since the activity (touched_answered),
+    kept its appeal route: no appeal_block, on "Appeal everything appealable" and its bulk send, its next step "Appeal to
+    ...", while every list called it a check first. Its words say "Check it before working it": the route is a decision
+    (states.route_of), so the run blocks a bulk appeal (states.ROUTE_BLOCKS), and its next step says what happened."""
+    store, lg = world
+    if how == "back":
+        open_denial(store, lg, tmp_path, [worked()], reason="50")
+        run(store, today="2026-05-03")
+        today = "2026-06-03"
+    else:
+        open_denial(store, lg, tmp_path, [worked()] + ema_answer(D(2026, 4, 20), reason="50"), reason="50")
+        today = "2026-05-03"
+    run(store, today=today)
+    it = the_item(store)
+    assert (it["signal"], it["work_state"], it["state_rule"]) == (
+        "DENIED_MEDICAL_NECESSITY", "work_now", hindsight.RULE_BACK if how == "back" else hindsight.RULE_ANSWERED)
+    assert it["appeal_block"] == "check_first"
+    assert store.conn.execute(f"SELECT 1 FROM findings WHERE finding_id=? AND {api.BULK_RULE}", (it["finding_id"], today)).fetchone() is None
+    nxt = story.next_step(store.conn, it["finding_id"], today=today)
+    assert nxt["route"] == "decide" and nxt["appeal_ok"] is False, nxt
+    assert not {"build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
+    # the step is what the trace found ("Check it before working it"), never the appeal of the first denial
+    assert nxt["action"] == it["state_basis"], (nxt["action"], it["state_basis"])
+    from remitwatch import insights
+    assert insights.work_type(it["signal"], it["actionable"], it["carc"], it["state_rule"]) == "check"
 
 
 REST_CHECK = "555002016"         # the check of Blue Cross's answer of Apr 20 (denied_again's trace for CO-16)

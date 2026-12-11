@@ -834,6 +834,26 @@ def test_a_line_ema_shows_settled_or_the_archive_shows_likely_paid_goes_only_aft
     assert r["status"] == "sent" and len(site.line.sent) == 1, r
 
 
+@pytest.mark.parametrize("rule", ["touched_answered", "touched_unsettled", "follow_up_due", "note_unread"])
+def test_a_bulk_send_never_faxes_an_item_the_lists_call_a_follow_up_or_a_check(site, monkeypatch, rule):  # noqa: F811
+    """The review of 11 Dec 2026 (its first and worst defect): an item every list calls a follow-up or a check first
+    (states.WORK_AGAIN) was faxed by a bulk send, a ticked row on a page drawn before the run: the send re-checked only the
+    bulk rule, and hindsight's two rules left the item no appeal_block. The rate letter of the fax world, held under such a
+    rule with no block (hindsight's two, a follow-up, a check; tests/test_work_again.py sends every rule of the table on
+    both hosts), is never faxed in bulk; under no such rule the same letter goes."""
+    from remitwatch import states
+    assert rule in states.WORK_AGAIN
+    fid = _ready_to_fax(site, monkeypatch, status="open", work_state="work_now", appeal_block=None, state_rule=rule)
+    r = site.c.post("/api/appeals/send", json={"finding_id": fid, "bulk": True}, headers=XHR).json()
+    assert (r["status"], r.get("code")) == ("held", "left_out") and site.line.sent == {}, (rule, r)
+    conn = sqlite3.connect(site.db)
+    conn.execute("UPDATE findings SET state_rule='open' WHERE finding_id=?", (fid,))
+    conn.commit()
+    conn.close()
+    r = site.c.post("/api/appeals/send", json={"finding_id": fid, "bulk": True}, headers=XHR).json()
+    assert r["status"] == "sent" and len(site.line.sent) == 1, r
+
+
 def test_one_item_inside_the_payers_own_limit_is_sent_from_its_panel(site, monkeypatch):  # noqa: F811
     """Review C1 (high), orchestrator decision 2: an item past its safe date but inside the payer's own limit is appealed
     one at a time from its panel; the send held it as expired on the safe date alone. Past both dates it is held, and the

@@ -6384,6 +6384,23 @@ def _bulk_ready(cols: set[str]) -> bool:
     return {"work_state", "appeal_block"} <= cols
 
 
+# an item back in Work now after its work (states.WORK_AGAIN), by the kind of work due now: why a bulk appeal leaves it out
+AGAIN_WORDS = {"follow": "a follow-up with the payer is due on it first (its panel says what to ask)",
+               "check": "a person checks it first (its panel says what to check)"}
+
+
+def _bulk_rule(cols: set[str]) -> str:
+    """BULK_RULE on the copy at hand, and never an item back in Work now after its work (states.WORK_AGAIN: the lists call
+    it a follow-up or a check first, whatever its signal), where the copy keeps the state rule; a copy without it lists
+    every item by its signal, as every list there does. The rules are code's own names, written into the SQL; one '?'
+    (today), as BULK_RULE. The review of 11 Dec 2026: a page drawn before a run could fax such an item in bulk."""
+    if "state_rule" not in cols:
+        return BULK_RULE
+    from .states import WORK_AGAIN
+    names = ",".join("'" + r + "'" for r in sorted(WORK_AGAIN))
+    return f"{BULK_RULE} AND COALESCE(state_rule,'') NOT IN ({names})"
+
+
 def _left_out_reason(r: dict) -> str:
     """Why an open item an appeal letter would settle is not on the bulk list (LEFT_OUT): paid, waiting, credit,
     reprocessed, settled (EMA shows the line settled, or the patient paid it), likely paid (the archive), never payable
@@ -6477,11 +6494,14 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
         return held("no_remittance", NO_REMITTANCE_MESSAGE)
     if body.get("bulk"):
         # the bulk list's rule, read again on the item as it is now, and the item's own next step (unit B's rule and unit
-        # D's appeal_ok): a paid, settled, credited, reprocessed or waiting line is never appealed in bulk
+        # D's appeal_ok): a paid, settled, credited, reprocessed or waiting line is never appealed in bulk, nor one the lists
+        # call a follow-up or a check first (states.WORK_AGAIN), whatever its signal
         cols = _columns()
-        ok = _bulk_ready(cols) and one(f"SELECT 1 FROM findings WHERE finding_id=? AND {BULK_RULE}", (fid, _day(0))) is not None
+        ok = _bulk_ready(cols) and one(f"SELECT 1 FROM findings WHERE finding_id=? AND {_bulk_rule(cols)}", (fid, _day(0))) is not None
         if not ok:
-            why = BLOCK_WORDS.get(f.get("appeal_block") or "") or (
+            from .states import WORK_AGAIN
+            again_kind = WORK_AGAIN.get(str(f.get("state_rule") or "")) if "state_rule" in cols else None
+            why = BLOCK_WORDS.get(f.get("appeal_block") or "") or AGAIN_WORDS.get(again_kind or "") or (
                 "it is not an open item to work now inside its window" if _bulk_ready(cols) else "this site has not worked out the items' states yet")
             return held("left_out", f"Not sent in bulk: {why}.")
         fine, why = _appeal_ok_now(fid)

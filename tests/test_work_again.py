@@ -35,8 +35,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ---------------------------------------------------------------------------------------------------------- the table
 def test_the_table_names_what_route_of_names_for_each_rule():
-    """WORK_AGAIN is route_of's own word for these rules: a 'call' rule is a follow-up on work done, a 'decide' rule a check
-    first. A person's decision not to appeal (also given with Accepted) keeps its signal's kind."""
+    """WORK_AGAIN is route_of's own word for these rules: a 'call' rule is a follow-up, a 'decide' rule a check first. A
+    person's decision not to appeal (also given with Accepted) keeps its signal's kind."""
     item = {"item": {"signal": "DENIED_AUTH", "category": "denial"}}
     for rule in states.CALL_RULES:
         assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "call", rule
@@ -45,11 +45,35 @@ def test_the_table_names_what_route_of_names_for_each_rule():
         assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "decide", rule
         assert states.WORK_AGAIN.get(rule) == (None if rule == "decided_no_appeal" else "check"), rule
     from remitwatch import hindsight
-    assert states.WORK_AGAIN[hindsight.RULE_BACK] == "follow" and states.WORK_AGAIN[hindsight.RULE_ANSWERED] == "check"
+    # the trace's two Work now rules say "Check it before working it": a decision first, never their signal's appeal
+    assert {hindsight.RULE_BACK, hindsight.RULE_ANSWERED} <= set(states.DECIDE_RULES)
+    assert states.WORK_AGAIN[hindsight.RULE_BACK] == "check" and states.WORK_AGAIN[hindsight.RULE_ANSWERED] == "check"
     # never "chase": that kind is the claims no payer ever answered, and Today's step for them opens exactly that kind
     assert "chase" not in set(states.WORK_AGAIN.values())
     kinds = {t["key"] for t in insights.WORK_TYPES}
     assert set(states.WORK_AGAIN.values()) <= kinds
+
+
+# an appeal with the visit note, a rate letter, a coding-rule appeal, an authorization: their own routes are an appeal, a rate
+# request, an appeal and a decision
+OWN_ROUTES = [{"signal": "DENIED_MEDICAL_NECESSITY", "category": "denial", "actionable": "appeal", "carc": "50"},
+              {"signal": "UNDERPAID_VS_OWN_RATE", "category": "underpayment", "actionable": "appeal"},
+              {"signal": "PROCEDURE_BUNDLED", "category": "bundling", "actionable": "appeal", "carc": "97"},
+              {"signal": "DENIED_AUTH", "category": "denial", "actionable": "appeal", "carc": "197"}]
+
+
+@pytest.mark.parametrize("rule", sorted(states.WORK_AGAIN))
+def test_every_rule_the_lists_call_a_follow_up_or_a_check_takes_a_route_no_bulk_appeal_takes(rule):
+    """The review of 11 Dec 2026: hindsight's two Work now rules kept their signal's route (an appeal, a rate letter), so the
+    run gave them no appeal_block and "Appeal everything appealable" could fax an item every list calls a follow-up or a
+    check first. Every rule of the table takes the route its kind names ('call' for a follow-up, 'decide' for a check), and
+    that route is one a run blocks a bulk appeal by (states.ROUTE_BLOCKS), whatever the item's signal."""
+    want = {"follow": "call", "check": "decide"}[states.WORK_AGAIN[rule]]
+    for f in OWN_ROUTES:
+        assert states.route_of({"item": f}, {"work_state": "work_now", "rule": rule}) == want, (rule, f["signal"])
+    assert want in states.ROUTE_BLOCKS
+    # the same items under no such rule keep their own routes, appeals included (the case above is the rule's doing)
+    assert [states.route_of({"item": f}, {"work_state": "work_now", "rule": "open"}) for f in OWN_ROUTES] == ["appeal", "rate", "appeal", "decide"]
 
 
 @pytest.mark.parametrize("rule", sorted(states.WORK_AGAIN) + [None, "", "open", "open_late", "decided_no_appeal", "no_such_rule"])
@@ -119,21 +143,21 @@ def _pin_day(monkeypatch) -> None:
     monkeypatch.setattr(runtime, "_utc_now", lambda: dt.datetime.fromisoformat(TODAY + "T17:00:00+00:00"))
 
 
-@pytest.fixture(params=["server", "serverless"])
-def client(request, tmp_path, monkeypatch):
+def _site(host: str, tmp_path, monkeypatch, world):
+    """The API on `world`'s invented rows: the server's file store, or the serverless site's dashboard copy."""
     from fastapi.testclient import TestClient
 
     from remitwatch import api, cloud
-    if request.param == "server":
+    if host == "server":
         k = Kind("file", tmp_path)
-        _world(k.conn)
+        world(k.conn)
         path = str(tmp_path / "s.sqlite")
         k.store.close()
         monkeypatch.setattr(api, "DB_PATH", path)
     else:
         from remitwatch.state import LocalState
         k = Kind("compact", tmp_path)
-        _world(k.conn)
+        world(k.conn)
         root = tmp_path / "state"
         cloud.save_serving(LocalState(str(root)), k.conn)
         k.store.close()
@@ -143,6 +167,43 @@ def client(request, tmp_path, monkeypatch):
     _pin_day(monkeypatch)
     monkeypatch.setattr(api, "SHOW_PHI", False)
     return TestClient(api.app)
+
+
+@pytest.fixture(params=["server", "serverless"])
+def client(request, tmp_path, monkeypatch):
+    return _site(request.param, tmp_path, monkeypatch, _world)
+
+
+XHR = {"X-Requested-With": "remitwatch"}
+
+
+def _again_world(conn) -> None:
+    """A rate letter the bulk rule would take (open, Work now, nothing blocking, inside its window) under each rule the
+    lists call a follow-up or a check first, as a store analysed before its block was given holds it (or a person's
+    decision that gave none), and the same letter under no such rule."""
+    for i, rule in enumerate(["open"] + sorted(states.WORK_AGAIN)):
+        add_item(conn, f"F-again-{i:02d}", signal="UNDERPAID_VS_OWN_RATE", category="underpayment", actionable="appeal", carc="45",
+                 state_rule=rule, appeal_block=None, appeal_deadline="2027-03-01", shortfall_cents=1000 + i,
+                 claim_key=f"CK-again-{i:02d}", patient_control_number=f"ZZ00T{i:04d}C001")
+
+
+@pytest.fixture(params=["server", "serverless"])
+def again_site(request, tmp_path, monkeypatch):
+    return _site(request.param, tmp_path, monkeypatch, _again_world)
+
+
+def test_an_item_the_lists_call_a_follow_up_or_a_check_is_never_appealed_in_bulk(again_site):
+    """The review of 11 Dec 2026 (its first and worst defect): a bulk send re-checked only the bulk rule, so a ticked row on a
+    page drawn before a run could fax an item every list now calls a follow-up or a check first. The send refuses every
+    rule of states.WORK_AGAIN where the copy keeps the rule, on both hosts, with why; the bulk list never offers them."""
+    from remitwatch import api
+    rules = ["open"] + sorted(states.WORK_AGAIN)
+    for i, rule in enumerate(rules[1:], start=1):
+        r = again_site.post("/api/appeals/send", json={"finding_id": f"F-again-{i:02d}", "bulk": True}, headers=XHR).json()
+        assert (r["status"], r["code"]) == ("held", "left_out"), (rule, r)
+        assert r["reason"] == f"Not sent in bulk: {api.AGAIN_WORDS[states.WORK_AGAIN[rule]]}.", (rule, r)
+    listed = {i["finding_id"] for i in again_site.get("/api/appeals/appealable").json()["items"]}
+    assert listed == {"F-again-00"}
 
 
 def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_now(client):
