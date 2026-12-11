@@ -4,10 +4,11 @@ now items against every raw row of a copy of the practice's data, and a skeptic 
 a rate the rules got wrong, with the rule that now gives the judge's answer, and cases where the same rule must leave a
 real shortfall listed:
 
-  R1  a PA or NP a Medicare Advantage plan paid its full rate, then the PA/NP 85 percent on every line from a date on:
-      the plan's own pricing for the clinician now (Medicare's rule for PAs and NPs), never a short payment on each line
-      since. Guards: the same lines on a commercial plan, a clinician the plan paid in full again since, and 85 percent
-      here and there among full payments (the owner's rule of 24 Nov 2026: short) stay listed.
+  R1  a PA or NP a Medicare Advantage plan paid its full rate, then the PA/NP 85 percent on every line from a date on, on
+      more than one remittance: the plan's own pricing for the clinician now (Medicare's rule for PAs and NPs), never a
+      short payment on each line since. Guards: the same lines on a commercial plan, a clinician the plan paid in full
+      again since, one remittance's batch of visits at 85 percent, and 85 percent here and there among full payments (the
+      owner's rule of 24 Nov 2026: short) stay listed.
   R2  a PA or NP a plan pays one share of its rate on every line of every code (here 80 percent, a share the plan pays
       another of its NPs too: probably its second PA/NP rate), though for one code the plan's commonest PA/NP amount is
       its 85 percent one: a line at the clinician's share is no biller's appeal against that amount. By the owner's rule
@@ -85,8 +86,9 @@ MOVED = ["CB0003001C017", "CB0003002C017", "CB0003011C017", "CB0003012C017", "CB
 
 
 def _moved_world(tmp_path, kind: str, cfi: str = "16", back_in_full: bool = False, grouped: bool = False) -> World:
-    """The plan paid the PA its full rate on 24 visits through spring, then 85 percent on every visit from June 1:
-    two 99213, two 99214 and a 99205 (each code's 85 percent amount on too few lines to be a routine amount of the plan's).
+    """The plan paid the PA its full rate on 24 visits through spring, then 85 percent on every visit from June 1, on two
+    remittances: two 99213, two 99214 and a 99205 (each code's 85 percent amount on too few lines to be a routine amount of
+    the plan's).
     With `back_in_full`, a 99213 of June 20 is paid in full again: the plan's pricing of the PA did not stay at 85.
     With `grouped`, an NP the plan pays 85 percent on every visit (ten 99213) makes the PA's 99213 amount one the plan
     pays routinely, and physicians' visits paid in full in July leave the PA's two no reason of their own: they reach the
@@ -98,8 +100,8 @@ def _moved_world(tmp_path, kind: str, cfi: str = "16", back_in_full: bool = Fals
     if grouped:
         w.remit(_pa(2200, 10, "99213", 0.85, "20260304", cfi, NP3, NP3_PROV)
                 + clean(1900, 5, "99213", RATE["99213"][0], RATE["99213"][1], cfi=cfi, dos="20260701"), "20260715", **PLAN)
-    later = (_pa(3001, 2, "99213", 0.85, "20260601", cfi) + _pa(3011, 2, "99214", 0.85, "20260603", cfi)
-             + _pa(3021, 1, "99205", 0.85, "20260605", cfi))
+    w.remit(_pa(3001, 2, "99213", 0.85, "20260601", cfi) + _pa(3011, 2, "99214", 0.85, "20260603", cfi), "20260620", **PLAN)
+    later = _pa(3021, 1, "99205", 0.85, "20260605", cfi)
     if back_in_full:
         later += _pa(3031, 1, "99213", 1, "20260620", cfi)
     w.remit(later, "20260705", **PLAN)
@@ -133,6 +135,22 @@ def test_r1_control_a_pa_paid_in_full_again_since_stays_listed(tmp_path, kind):
     w = _moved_world(tmp_path, kind, back_in_full=True)
     w.run(today="2026-08-01")
     assert sorted(_short(w)) == MOVED, _short(w)
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", ["file", "compact"])
+def test_r1_control_one_remittances_batch_at_85_percent_stays_listed(tmp_path, kind):
+    """The plan paid the PA in full on 24 visits, then one remittance paid five visits of one day at 85 percent: the newest
+    run of lines, but one batch, no sign the plan kept paying her so. The owner's rule of 24 Nov 2026 holds: a clinician
+    paid in full is short when paid 85 percent, so all five stay listed (the review of 11 Dec 2026: they left the list with
+    no item until a later full payment broke the run)."""
+    w = World(tmp_path, kind)
+    _typed(w, (PA, PA_PROV))
+    _physicians(w, "16")
+    w.remit(_pa(2000, 12, "99213", 1, "20260302", "16") + _pa(2100, 12, "99214", 1, "20260303", "16"), "20260401", **PLAN)
+    w.remit(_pa(3001, 3, "99213", 0.85, "20260601", "16") + _pa(3011, 2, "99214", 0.85, "20260601", "16"), "20260705", **PLAN)
+    w.run(today="2026-08-01")
+    assert sorted(_short(w)) == ["CB0003001C017", "CB0003002C017", "CB0003003C017", "CB0003011C017", "CB0003012C017"], _short(w)
     w.store.close()
 
 

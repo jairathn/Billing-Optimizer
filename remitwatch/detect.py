@@ -3247,8 +3247,9 @@ class Detector:
         (the lines the payer's rate is read on, a professional service each, against its code's full rate where that
         rate was read on other clinicians' lines), the lines paid one share of the full rate, within $1 each. The share
         is the newest line's: the PA/NP 85 percent where that line is at it within $1, none where it is the full rate.
-        {(rate base, NPI): {'q', 'n', 'since', 'keys'}} for a clinician with SECOND_RATE_MIN_LINES lines or more in the
-        run; a line of another level ends it (the payer changed what it pays the clinician there, or paid one line apart)."""
+        {(rate base, NPI): {'q', 'n', 'since', 'keys', 'days', 'remits'}} for a clinician with SECOND_RATE_MIN_LINES lines
+        or more in the run ('days' and 'remits': how many dates of service and remittances the run spans); a line of another
+        level ends it (the payer changed what it pays the clinician there, or paid one line apart)."""
         by: dict[tuple, list] = defaultdict(list)
         for i, l in enumerate(self.lines):
             per, npi = per_of[i], l.get("rendering_provider_npi")
@@ -3257,13 +3258,13 @@ class Detector:
             r = self.yard.get((self._rate_group(l), l["year"], l["procedure_code"], l["pos_class"], RATE_COMPONENTS[comp_of[i]]))
             if not r or r.get("pa_read") or r["share"] < FULL_SHARE or not r.get("mode"):
                 continue
-            by[(self._base(l), npi)].append((l.get("service_date") or "", l["line_key"], per, r["mode"]))
+            by[(self._base(l), npi)].append((l.get("service_date") or "", l["line_key"], per, r["mode"], l.get("payment_date") or ""))
         out: dict[tuple, dict] = {}
         for k, rows in by.items():
             if len(rows) < SECOND_RATE_MIN_LINES:
                 continue
             rows.sort()
-            _d, _lk, per, mode = rows[-1]
+            _d, _lk, per, mode, _p = rows[-1]
             if abs(per - round(mode * NP_TIER)) <= 100:
                 q = NP_TIER
             elif abs(per / mode - 1) <= SAME_BAND:
@@ -3271,12 +3272,13 @@ class Detector:
             else:
                 q = per / mode
             run = []
-            for d, lk, per, mode in reversed(rows):
+            for d, lk, per, mode, paid_on in reversed(rows):
                 if abs(per - round(mode * q)) > 100:
                     break
-                run.append((d, lk))
+                run.append((d, lk, paid_on))
             if len(run) >= SECOND_RATE_MIN_LINES:
-                out[k] = {"q": q, "n": len(run), "since": run[-1][0], "keys": {lk for _d, lk in run}}
+                out[k] = {"q": q, "n": len(run), "since": run[-1][0], "keys": {lk for _d, lk, _p in run},
+                          "days": len({d for d, _lk, _p in run}), "remits": len({p for _d, _lk, p in run if p})}
         return out
 
     def _own_level_of(self, l, r: dict | None) -> str | None:
@@ -3285,7 +3287,10 @@ class Detector:
         full rate; this line one of them), and what that makes it:
         - 'tier': the PA/NP 85 percent on a Medicare Advantage plan, which pays PAs and NPs as Medicare does. The plan's
           pricing of the clinician now (it may have paid the clinician in full before), never a short payment (the check
-          of 11 Dec 2026). A commercial plan's PA/NP rate is its contract's: its 85 percent stays short as before;
+          of 11 Dec 2026), where the run spans two remittances and two dates of service or more: one remittance's batch
+          (five visits of one day) is no sign the plan kept paying it, and 85 percent here and there among full payments
+          is short (the review of 11 Dec 2026). A commercial plan's PA/NP rate is its contract's: its 85 percent stays
+          short as before;
         - 'level': another share below the payer's rate (not 85 percent, not a multiple-procedure half): a level of the
           clinician's own, which the owner's rule of 24 Nov 2026 lists once per payer and clinician (PROVIDER_RATE_GAP)
           with its dollars, never as one appeal per line (the plan may pay its PAs and NPs at a second level: the owner
@@ -3304,7 +3309,8 @@ class Detector:
             return None
         q = lvl["q"]
         if q == NP_TIER:
-            return "tier" if self._rate_kind(l) == "medicare_advantage" else None
+            seen = lvl.get("remits", 0) >= 2 and lvl.get("days", 0) >= 2
+            return "tier" if self._rate_kind(l) == "medicare_advantage" and seen else None
         if q >= 1 - SAME_BAND or in_band(q, NP_BAND) or in_band(q, HALF_BAND):
             return None
         return "level"
