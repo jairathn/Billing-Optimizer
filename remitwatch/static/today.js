@@ -64,13 +64,21 @@ async function goWorkFirst(filt, label){
   openDetail(ids[0], {walk: true});
 }
 // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
-// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); a whole claim denied by its action and reason
+// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); else by its signal (signalKindFor)
 function kindFor(b, r){
   const again = ((b && b.work_again) || {})[r.state_rule];
   if(again) return again;
+  return signalKindFor(b, r);
+}
+// the kind its signal names, whatever its state says is due now (insights.work_type with no state rule): a whole claim
+// denied by its action and reason. A person's own appeal by fax goes by it, as the server's send does (api.appeals_send):
+// the item's panel offers its fax, its packet and its letter's preview by it, so an appeal sent again after every fax
+// failed, or a letter a person sends after checking the item, is never refused by the page while the server takes it
+// (the review of 11 Dec 2026). The lists, the counts and a bulk send go by kindFor.
+function signalKindFor(b, r){
   if(r.signal === 'CLAIM_DENIED_UNPAID'){
     if(r.actionable === 'correct_and_resubmit') return 'fix';
-    const ck = b.claim_kinds || {};
+    const ck = (b && b.claim_kinds) || {};
     return Object.keys(ck).find(k => (ck[k]||[]).includes(String(r.carc||''))) || 'check';
   }
   const lb = labelOf(b, r.signal);

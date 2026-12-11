@@ -2,7 +2,7 @@
    appealable", the Faxes page (the payers' numbers, what went out, what came in, the follow-ups due), the item's faxes
    in its panel, and the suggested templates on Bigger wins (remitwatch.lessons).
    Loaded after features.js and uses the helpers of index.html and features.js ($, api, post, esc, money, money2, state,
-   render, openDetail, kindFor, pl). */
+   render, openDetail, signalKindFor, pl). */
 
 const FAX_KINDS = new Set(['note','rule','rate']);
 // a stored moment's day where the practice is (today.js practiceDate), as the server says it; as written without it
@@ -237,7 +237,9 @@ async function appealEverything(opts){
 
 // ---------------------------------------------------------------- the item's panel
 function faxDrawerHtml(f, r){
-  const kind = state.brief ? kindFor(state.brief, f) : '';
+  // a person's own fax goes by the kind its signal names, as the server's send does, whatever the lists call it now (an
+  // appeal sent again once its follow-up came due; an item a person sends after checking it): today.js signalKindFor
+  const kind = state.brief ? signalKindFor(state.brief, f) : '';
   const list = r.faxes || [], line = !!(state.meta && state.meta.fax);
   const outs = list.filter(x => x.direction !== 'in');
   // an appeal whose every try failed (a busy line, a number replaced since) can be sent again, to the number saved now

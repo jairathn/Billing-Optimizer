@@ -822,6 +822,17 @@ def test_send_again_still_goes_when_it_waits_only_on_its_own_failed_fax(site, mo
     assert r["status"] == "sent" and len(site.line.sent) == 1, r
 
 
+def test_send_again_still_goes_once_its_follow_up_came_due(site, monkeypatch):  # noqa: F811
+    """The review of 11 Dec 2026: once the follow-up day of an appeal whose every fax failed has passed, the run gives it
+    follow_up_due with the 'call' block, and the lists call it a follow-up. A person's own second try still goes (it is
+    sent by its signal's kind): the panel offers it too (tests/fax_kind_check.js)."""
+    fid = _ready_to_fax(site, monkeypatch, status="appealed", appealed_at="2026-10-01T10:00:00+00:00", work_state="work_now",
+                        appeal_block="call", state_rule="follow_up_due", follow_up_on="2026-11-01")
+    _failed_try(site.db, fid)
+    r = site.c.post("/api/appeals/send", json={"finding_id": fid}, headers=XHR).json()
+    assert r["status"] == "sent" and len(site.line.sent) == 1, r
+
+
 @pytest.mark.parametrize("block", ["settled_in_ema", "likely_paid"])
 def test_a_line_ema_shows_settled_or_the_archive_shows_likely_paid_goes_only_after_a_person_checked(site, monkeypatch, block):  # noqa: F811
     """Review C1 (medium): the one-item send held only paid, credit, reprocessed and waiting; a line EMA shows settled, or
