@@ -215,6 +215,45 @@ def test_n1_controls_money_the_payer_may_still_owe_stays_listed(world, tmp_path,
         assert (bal["basis"], bal["patient_paid_cents"], bal["patient_adjusted_cents"]) == ("patient_side", 4000, 17240), bal
 
 
+def test_n1_a_patient_who_paid_more_than_the_charge_is_a_credit_to_check_never_closed_with_it(world, tmp_path, monkeypatch):
+    """The review of 11 Dec 2026 (F6): the patient paid $120.00 and $110.00 of the $212.40 charge, and $4.40 was taken off
+    their balance: $22.00 more than the charge, a credit the patient may be owed. The payer owes nothing (as in the judges'
+    case), but closing the claim as settled named that credit in one proof row only, on no list. It is Work now as a check
+    of the patient's account at $0 from the payer, in the list and the drawer alike: refund the $22.00 or apply it to
+    another balance, then mark it Done. Never "chase the payer", never an appeal or a packet, never let go. The dashboard's
+    copy, which keeps no patient keys, shows the state the run saved."""
+    import sqlite3
+
+    from remitwatch import insights, states, story
+    from tests.test_ema_checks import serving_copy
+    store, lg = world
+    cid = n1_world(store, lg, tmp_path, n=46, paid=(120.00, 110.00))
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "patient_side_credit", 0), \
+        (r["state_rule"], r["state_basis"])
+    b = r["state_basis"]
+    assert "$22.00 more than the charge" in b and "refund" in b and "no payer answered" in b, b
+    assert states.WORK_AGAIN.get(r["state_rule"]) == "check", states.WORK_AGAIN.get(r["state_rule"])
+    store.conn.row_factory = None
+    out = story.explain(store.conn, r["finding_id"], today=TODAY_N1)
+    nxt = out["next_step"]
+    assert nxt["route"] == "decide" and nxt["action"].startswith("Refund or apply the patient's credit of $22.00"), nxt["action"]
+    assert nxt["expected_cents"] == r["shortfall_cents"] == 0, (nxt["expected_cents"], nxt["expected_basis"])
+    assert "mark_done" in nxt["buttons"] and not {"let_go", "build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
+    assert "Chase" not in nxt["action"] and not nxt["appeal_ok"], nxt
+    bal = out["story"]["balance"]
+    assert (bal["basis"], bal["open_cents"], bal["reconciles"]) == ("patient_side", -2200, True), bal
+    path = tmp_path / "serving.sqlite"
+    serving_copy(store, path, monkeypatch)
+    copy = sqlite3.connect(str(path))
+    try:
+        got = story.explain(copy, r["finding_id"], today=TODAY_N1)
+    finally:
+        copy.close()
+    assert (got["state"]["work_state"], got["state"]["rule"]) == ("work_now", "patient_side_credit"), got["state"]
+
+
 def test_n1_the_summaries_keep_the_patients_own_postings_no_single_claim_line_takes(world, tmp_path):
     """What the ledger's summaries keep (ema_patient_side): the patient's own postings with no claim link of a day and code
     that none of the patient's claim lines has, when a charge is posted there (99214: kept, claim_lines 0), or that two of

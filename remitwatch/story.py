@@ -2460,7 +2460,9 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
               S.CORRECTED_REST: "the payer's rate for this service less what it allowed on the corrected claim it paid short",
               "patient_open": "what the payer put on the patient when it reprocessed the claim, at most what EMA shows still open",
               S.PREOP_SIZE: "nothing: pre-op care inside the surgery's global package (the visit's rate only if the note shows a "
-                            "separate new problem, on a corrected claim with 25)"}
+                            "separate new problem, on a corrected claim with 25)",
+              S.PATIENT_CREDIT_SIZE: "nothing from the payer: the patient paid the claim, and more than its charge (the credit is the "
+                                     "patient's to refund or apply)"}
 
 
 def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: dict, today: str | None) -> dict:
@@ -3866,6 +3868,21 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
     if rule == "check_first":
         a, s_, w = _check_first_step(f, fx, st)
         return a, s_, w, check
+    if rule == S.PATIENT_SIDE_CREDIT_RULE:
+        # no payer answered the claim and the patient paid more than its charge on EMA's patient side (the review of 11 Dec
+        # 2026, F6): the patient's credit is the work, never the payer
+        ps = S.paid_on_patient_side(fx)
+        credit = usd(ps["credit"]) if ps else ""
+        # (the dashboard's copy keeps no patient keys, COPY_BLIND_RULES: there the words the run stored say what it found)
+        said = ((f"the patient paid {usd(ps['paid'])} of the {usd(ps['charge'])} charge"
+                 + (f" and {usd(ps['adjusted'])} was taken off their balance" if ps["adjusted"] else "")
+                 + ", on EMA's patient side with no claim; no payer owes this claim") if ps else _lower(st.get("state_basis") or ""))
+        return (f"Refund or apply the patient's credit{' of ' + credit if ps else ''}: {said}.",
+                [f"Open the patient's account in EMA and find the {credit + ' credit' if ps else 'credit'} on this visit.",
+                 "Refund it to the patient, or apply it to another balance of theirs as the practice's policy says.",
+                 "Then mark this item Done. Do not ask the payer for this claim: a payment from it now would be owed back to the "
+                 "patient too."],
+                "Patient accounts", ["open_in_ema", "copy_instructions", "log_outcome", "mark_done"])
     if rule == S.PREOP_RULE:
         # a visit with 57 on a surgery the same clinician planned before (stakes.preop_of): the note decides, nothing else
         from . import stakes

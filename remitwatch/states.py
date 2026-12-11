@@ -189,13 +189,19 @@ CORRECTED_SLACK_CENTS = 100
 # sizes that are what is left of the item's money whatever its state: the save stores them as the item's shortfall and
 # keeps its expected amount (the payer's rate for it), so the item's panel works the same rest out again from that rate
 # (detect._set_states)
-RATE_KEPT_SIZES = frozenset({CORRECTED_REST, "preop"})
+RATE_KEPT_SIZES = frozenset({CORRECTED_REST, "preop", "patient_credit"})
 # state rules the dashboard's copy cannot decide again: it keeps no keyed name to tie another claim's answer to the
 # patient (ema_reports.KEY_COLUMNS, no key salt), so its panel shows the state the run stored (story._state_of)
 # a claim no payer answered that EMA holds only on the patient's side, paid by the patient (paid_on_patient_side, the list fix
 # of 11 Dec 2026): found by the patient's keys alone
 PATIENT_SIDE_RULE = "patient_paid_no_claim"
-COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE, PATIENT_SIDE_RULE})
+# the same, where the patient paid more than the charge there: no payer owes it, and the patient may be owed the difference
+# back. Work now as a check of the patient's account (refund or apply the credit), sized at $0 from the payer, the payer's
+# rate kept as its expected amount (RATE_KEPT_SIZES): never closed with the credit named in one proof row only (the review
+# of 11 Dec 2026, F6)
+PATIENT_SIDE_CREDIT_RULE = "patient_side_credit"
+PATIENT_CREDIT_SIZE = "patient_credit"
+COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE, PATIENT_SIDE_RULE, PATIENT_SIDE_CREDIT_RULE})
 # The Work now rules whose work is a call (route_of's 'call' route: the work was done and nothing came, or a payer answered
 # it) and those a person decides first ('decide': EMA shows it settled, a note RemitWatch cannot read, the patient paid what
 # the payer put on the practice)
@@ -203,7 +209,7 @@ CALL_RULES = ("work_answered", "work_stale", "follow_up_due", "forwarded_late", 
               "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
               "new_claim_denied_in_ema", CORRECTED_SHORT_RULE)
 DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid",
-                "preop_visit")
+                "preop_visit", "patient_side_credit")
 # a visit with 57 on a surgery the same clinician planned at an earlier biopsy or surgery (stakes.preop_of): pre-op care the
 # payer owes nothing for unless the note shows a separate new problem, which the rules cannot read (the judges' read of 11 Dec
 # 2026). Work now as a check of the note, sized at $0, the visit's rate kept as its expected amount (RATE_KEPT_SIZES)
@@ -3850,7 +3856,7 @@ CONTRACTUAL_CARCS = frozenset({"45", "253", "144", "59", "131", "94", "237", "2"
 COB_CARCS = frozenset({"22"})
 CHECK_HINTS = ("Possibly paid", "Processed on claim", "Partly paid")
 # work-now rules whose next step is a check before anything else: never a packet, a fax or a bulk appeal
-CHECK_RULES = ("check_first", "settled_in_ema", "note_says_paid", "preop_visit")
+CHECK_RULES = ("check_first", "settled_in_ema", "note_says_paid", "preop_visit", "patient_side_credit")
 # what an item whose billing note says the payer paid says (the note reader, the owner's decision of 2 Dec 2026)
 NOTE_PAID_WORDS = "A note says it was paid; EMA does not show the payment yet: check EMA"
 # appeal_block for a work-now item whose next step is not an appeal (unit B's bulk SQL reads appeal_block IS NULL): its
@@ -5039,7 +5045,9 @@ def paid_on_patient_side(fx: dict) -> dict | None:
     settled_in_ema's claim no payer answered whose EMA line the patient closed, read where EMA holds no claim for the visit:
     the practice holds the money, and a payment from the payer now would go back to the patient. Less than that leaves the
     payer's share unanswered: the claim is chased as never answered. Under the owner's switch patient_paid_settles, never
-    for a Medicaid plan's member (_patient_paid_may_settle). {'text', 'rows', 'proof'}, else None."""
+    for a Medicaid plan's member (_patient_paid_may_settle). {'text', 'rows', 'proof', 'credit' (what the patient's money
+    there comes to beyond the charge: _decide lists it as a check of the patient's account), 'paid', 'charge', 'adjusted',
+    'what'}, else None."""
     f = fx["item"]
     side = fx.get("patient_side") or []
     if not side or f.get("signal") not in CLAIM_SIGNALS or f.get("carc") or own_rows(fx) or fx["ema"]["lines"]:
@@ -5075,7 +5083,9 @@ def paid_on_patient_side(fx: dict) -> dict | None:
             f"{usd(ch)} charge" + (f" and {usd(pa)} was taken off their balance" if pa else "") + ", nothing open; no payer answered "
             "this claim, and a payment from the payer now would go back to the patient")
     proof = {"rule": PATIENT_SIDE_RULE, "cents": 0, "date": None, "payer": None, "source": "production", "text": text}
-    return {"text": text, "rows": rows, "proof": proof}
+    # what the patient paid, and had taken off, beyond the charge: a credit the patient may be owed back (F6)
+    credit = max(0, pp + pa - ch)
+    return {"text": text, "rows": rows, "proof": proof, "credit": credit, "paid": pp, "charge": ch, "adjusted": pa, "what": what}
 
 
 def settled_in_ema(fx: dict) -> dict | None:
@@ -6992,6 +7002,17 @@ def _decide(fx: dict, today: str) -> dict:
     # a claim no payer answered that EMA holds only on the patient's side, with no claim, and the patient paid it (the list
     # fix of 11 Dec 2026): settled by the patient, as the claim whose EMA line the patient closed is just below
     ps = paid_on_patient_side(fx) if short is None else None
+    if ps and ps["credit"] > 100:
+        # the patient paid more than the charge there: no payer owes the claim, and the patient may be owed the difference
+        # back. A check of the patient's account (refund or apply the credit), at $0 from the payer, never closed with the
+        # credit in one proof row only (the review of 11 Dec 2026, F6)
+        _size(res, 0, PATIENT_CREDIT_SIZE)
+        # (a basis is cut at 300 characters: the step first, then what EMA holds)
+        text = (f"The patient paid {usd(ps['credit'])} more than the charge: refund it or apply it to another balance. EMA holds "
+                f"{ps['what']} on the patient's side only, with no claim: payments {usd(ps['paid'])}"
+                + (f" and {usd(ps['adjusted'])} taken off" if ps["adjusted"] else "")
+                + f", against the {usd(ps['charge'])} charge; no payer answered this claim, and none owes it")
+        return put("work_now", PATIENT_SIDE_CREDIT_RULE, text, ps["rows"])
     if ps:
         res["proof"], res["appeal_block"] = ps["proof"], "paid"
         return put("done", PATIENT_SIDE_RULE, ps["text"], ps["rows"])

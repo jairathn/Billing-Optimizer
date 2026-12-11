@@ -182,7 +182,10 @@ patient. Its proof is EMA's patient postings for each service, reconciled to the
 The patient is the one the claim's 837 names, by name and birth date; by name alone only when that name is one patient that
 day and code. A patient who paid less than the payer would pay, money still open there, or a service EMA holds nowhere
 keeps the claim listed. So does a Medicaid plan's member, and the owner's switch patient_paid_settles turns the rule off.
-The dashboard's copy keeps no patient keys, so it shows the state the analysis saved.
+When the patient paid more than the charge there, no payer owes the claim, but the patient may be owed the difference: the
+item is on Work now as a check of the patient's account, at $0 from the payer (rule patient_side_credit). Its step says to
+refund the credit or apply it to another balance, then mark it Done; never to ask the payer. The dashboard's copy keeps no
+patient keys, so it shows the state the analysis saved.
 
 A claim sent to a Medicaid plan after another payer answered (Dec 11, 2026). A Medicaid plan as the second or later payer
 usually pays up to its own rate less what the payers before it paid, service by service, and its member cannot be billed
