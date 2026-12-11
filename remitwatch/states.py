@@ -5928,6 +5928,14 @@ def no_appeal_step(f: dict) -> str | None:
             "ordinary claim denial") if r.get("no_appeal") else None
 
 
+def paid_as_billed(f: dict) -> dict | None:
+    """A modifier denial detection gives a dispute because its payer paid its other lines denied the same way as billed
+    (detect.Detector.paid_as_billed, evidence 'paid_as_billed'): that record, else None. Its route is the appeal asking for
+    the line as billed, never the corrected claim its signal names (the judge read of 11 Dec 2026)."""
+    pab = _ev(f).get("paid_as_billed")
+    return pab if f.get("actionable") == "appeal" and isinstance(pab, dict) and pab.get("n") else None
+
+
 def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
     """The kind of work the item takes, from its state and facts: appeal, corrected, call, post, bill_patient,
     bill_secondary, refund, contract, policy, fees, eob_first, cob, rate, repricing, decide, wait, nothing. The one place it is
@@ -6002,7 +6010,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
     if sig in ("DENIED_NONCOVERED", "DENIED_OTHER", "CODE_CHANGED", "CLAIM_DENIED_UNPAID", "DENIED_MISSING_PRIMARY", "DENIED_PROVIDER",
                "DENIED_ENROLLMENT"):
         return "decide"
-    if f.get("actionable") == "correct_and_resubmit" or sig == "DENIED_MISSING_MODIFIER":
+    if f.get("actionable") == "correct_and_resubmit" or (sig == "DENIED_MISSING_MODIFIER" and not paid_as_billed(f)):
         return "corrected"
     if sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS", "SECOND_RATE") or (cat in SHORT and not sig.startswith("DOWNCODE")):
         return "rate"

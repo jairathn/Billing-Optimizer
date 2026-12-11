@@ -205,8 +205,17 @@ LATE_DISPUTE_TO = "note"
 LATE_DISPUTE_NOT = ("EMA_DENIED", "REJECTED_PRE_PAYER", "NOT_SENT")
 
 
+# A modifier denial detection gives a dispute (actionable 'appeal': its payer paid its other lines denied the same way as
+# billed, detect.Detector.paid_as_billed) is worked by a dispute with the visit note, never the corrected claim its signal
+# names (the judge read of 11 Dec 2026). today.js signalKindFor reads the same rule.
+AS_BILLED_SIGNALS = ("DENIED_MISSING_MODIFIER",)
+AS_BILLED_KIND = "note"
+
+
 def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
     """The kind its signal's problem takes (work_type with no state rule)."""
+    if signal in AS_BILLED_SIGNALS and actionable == "appeal":
+        return AS_BILLED_KIND
     if signal in CLAIM_DENIALS:
         if actionable == "correct_and_resubmit":
             return "fix"
@@ -313,7 +322,17 @@ def _signal_kind_sql(kind: str) -> tuple[str, list]:
         known = sorted(WORK_SIGNALS)
         parts.append(f"(COALESCE(signal,'') NOT IN ({','.join('?' * len(known))}) AND {fallback})")
         params += known
-    return ("(" + " OR ".join(parts) + ")") if parts else "0", params
+    # a modifier denial detection gives a dispute is of the dispute's kind, never its signal's (_signal_kind)
+    asb = sorted(AS_BILLED_SIGNALS)
+    as_billed = f"(COALESCE(signal,'') IN ({','.join('?' * len(asb))}) AND COALESCE(actionable,'') = 'appeal')"
+    if kind == AS_BILLED_KIND:
+        parts.append(as_billed)
+        params += asb
+    out = ("(" + " OR ".join(parts) + ")") if parts else "0"
+    if kind != AS_BILLED_KIND and any(SIGNAL_WORK.get(sg) == kind for sg in asb):
+        out = f"({out} AND NOT {as_billed})"
+        params += asb
+    return out, params
 
 
 def utc_today() -> str:

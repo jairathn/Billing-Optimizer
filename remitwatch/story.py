@@ -2180,6 +2180,11 @@ def _corrected_change(f: dict, fx: dict) -> str:
     if sig == "EM_BUNDLED_MOD57_MINOR" or (sig == "DENIED_MISSING_MODIFIER" and "57" in mods and minor):
         return (f"Change modifier 57 to 25 on {code} when the note shows a separate evaluation: the same-day procedures "
                 f"({', '.join(same)}) have a 0- or 10-day global period, so 57 does not apply{tail_}; repeat every other line unchanged")
+    if sig == "DENIED_MISSING_MODIFIER" and S.paid_as_billed(f):
+        # past its window to dispute, inside a later corrected-claim limit: a corrected claim changes only the claim
+        return (f"{f.get('payer_group') or 'The payer'} paid its other lines denied this way as billed, but its window to dispute has "
+                f"closed, and a corrected claim can change only the claim. If the note shows the modifier on {code} was wrong, correct "
+                f"it{tail_}; if it was right, let it go")
     if sig == "DENIED_MISSING_MODIFIER":
         return f"Add or correct the modifier on {code} that the remark names ({_rarc_words(f.get('rarc')) or 'see the remittance'}){tail_}"
     if sig == "DENIED_CODING":
@@ -2308,6 +2313,18 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
     paid_like = (f" {f.get('payer_group') or 'The payer'} paid {code} for this patient on {like['n']} other "
                  f"{'date' if like['n'] == 1 else 'dates'} ({', '.join(day(d) for d in like['dates'])}" + (", ..." if like["n"] > 4 else "")
                  + ") with nothing different: ask it to pay this one the same way." if like else "")
+    pab = S.paid_as_billed(f)
+    if pab:
+        # a modifier denial its payer paid as billed on its other lines (detect.Detector.paid_as_billed): the request for this
+        # line as billed, naming that record, never a corrected claim changing a modifier the payer took (the judge read of 11
+        # Dec 2026)
+        n = int(pab["n"])
+        mods_ = ",".join(pab.get("modifiers") or ())
+        reason = _carcs(fx) + (f" with {pab['rarc']}" if pab.get("rarc") else "")
+        return ([note], f"it paid as billed {n} other {'line' if n == 1 else 'lines'} of {_codes_words(pab.get('codes') or [code])} with "
+                        f"modifier {mods_} that it had first denied the same way ({reason}), with the modifier unchanged and no corrected "
+                        f"claim (the newest on {day(pab.get('last'))}). One request can list every denial like this one still open. Do not "
+                        f"send a corrected claim changing the modifier: {f.get('payer_group') or 'the payer'} took it as billed.")
     if f.get("actionable") == "correct_and_resubmit":
         # a corrected claim's denial disputed once its payer's corrected-claim limit has passed (states.legal_route, process
         # 'appeal'; the judge read of 11 Dec 2026): the claim as billed where the note supports it, else the change the dispute
@@ -2797,6 +2814,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         cut = S.sentence_end(argument, semicolon=False)
         first_sentence = [argument[:cut], argument[cut + 2:]] if cut is not None else [argument]
         action = f"Appeal to {grp}: {first_sentence[0].rstrip('.')}."
+        if S.paid_as_billed(f):
+            mods_ = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
+            billed = f"{f.get('procedure_code')}-{mods_}" if mods_ else f.get("procedure_code")
+            action = f"Ask {grp} to reprocess {billed} as billed, with the visit note: {first_sentence[0].rstrip('.')}."
         if f.get("payer_kind") == "medicare":
             action += " Medicare contractors take no faxed redeterminations: file it on the contractor's portal or by mail."
         if late and late.get("process") == "appeal":

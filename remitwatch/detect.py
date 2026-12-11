@@ -191,6 +191,9 @@ CONTRACT_REMARKS = {"N381"}         # "consult our contractual agreement": a CO-
 PAIR_ORDER_MIN, PAIR_ORDER_SHARE = 5, 0.8   # a payer's own ranking of two procedures: claims needed, share ranked first
 IGNORE_CARCS = {"45", "253", "144", "23", "94", "187", "59", "131", "237", "A2", "P1", "W1", "3", "2", "1"}
 MODIFIER_RARCS = {"N822", "N823", "N519", "M78", "N793"}
+# a modifier denial the payer's own record pays as billed (Detector.paid_as_billed): at least this many of its other lines
+# of the same kind paid as billed after the same denial, and more than were paid only once corrected
+PAID_AS_BILLED_MIN = 3
 CODING_RARCS = {"M20", "M51", "N56", "M53"}
 LEVEL_RARCS = {"M25", "N657", "N610", "M85", "N22"}     # level-of-service remarks; only meaningful on visit codes
 PRICING_MODIFIERS = {"26", "TC", "50", "52", "53", "54", "55", "56", "62", "66", "80", "81", "82", "AS", "22", "51", "73", "74", "FY", "GY"}
@@ -515,6 +518,13 @@ CREATE TABLE IF NOT EXISTS swing_moves (
 
 def _fid(*parts) -> str:
     return hashlib.sha256("|".join(str(p) for p in parts).encode()).hexdigest()[:24]
+
+
+def _code_family(code: str | None) -> str:
+    """A code's family where it has levels (an office visit's 99211 to 99215, fees.family_of), else the code itself: a
+    payer's rule about a modifier on a visit holds for every level of the visit."""
+    fam = family_of(code)
+    return fam[0] if fam else str(code or "")
 
 
 def _one_per_export(ids: list, id_src: dict) -> list:
@@ -4634,6 +4644,79 @@ class Detector:
         them, else 1."""
         return abs(l.get("original_units") or 0) or abs(l.get("paid_units") or 0) or self._units_from_bill(l) or 1
 
+    def paid_as_billed(self, l: dict, top: str | None, rarcs) -> dict | None:
+        """The payer's own record for a modifier denial (CO-16 with N822 and the like): its other lines of the same code
+        family with the same modifiers that it denied with the same reason and remark, then paid on a later answer as billed
+        (the modifiers unchanged, not a replacement claim), against those it paid only once corrected (a replacement claim, or
+        other modifiers). {'n': paid as billed, 'corrected', 'last': the newest such payment's date, 'codes', 'modifiers',
+        'carc', 'rarc'} where at least PAID_AS_BILLED_MIN were paid as billed and more than were corrected; else None. Such a
+        denial is the payer's own error, which it reverses when asked (the judge read of 11 Dec 2026: a plan paid most of its
+        surgery-day visits with modifier 57 denied CO-16 N822 as billed): it is worked by a dispute asking for the line as
+        billed, never a corrected claim changing the modifier. Not for Medicare Part B, whose clerical fixes have their own
+        routes, nor for a payer that takes no appeal of a claim denial (Kentucky Medicaid)."""
+        if l.get("payer_kind") == "medicare" or not top:
+            return None
+        mods = frozenset(m for m in (l.get("modifiers_list") or ()) if m)
+        rems = sorted(set(rarcs or ()) & MODIFIER_RARCS)
+        if not mods or not rems:
+            return None
+        if appeal_rule(l.get("payer_group"), l.get("payer_kind"), **rule_facts(l, carc=top)).get("no_appeal"):
+            return None
+        idx = self._paid_as_billed_index()
+        fam = _code_family(l.get("procedure_code"))
+        billed, fixed, last, codes, rarc, seen = 0, 0, "", set(), None, set()
+        for r in rems:
+            for lk, as_billed, when, code in idx.get((l.get("payer_group"), fam, mods, top, r), ()):
+                if lk == l["line_key"] or lk in seen:
+                    continue
+                seen.add(lk)
+                if as_billed:
+                    billed, last, rarc = billed + 1, max(last, when), rarc or r
+                    codes.add(code)
+                else:
+                    fixed += 1
+        if billed < PAID_AS_BILLED_MIN or billed <= fixed:
+            return None
+        return {"n": billed, "corrected": fixed, "last": last, "codes": sorted(codes), "modifiers": sorted(mods), "carc": top,
+                "rarc": rarc}
+
+    def _paid_as_billed_index(self) -> dict:
+        """paid_as_billed's record, built once a run: {(payer group, code family, modifiers, reason, remark): [(line, paid as
+        billed, the payment's date, code)]} for every line a payer denied with a modifier remark and paid later, by the
+        first payment of the same bill, code and date that still stands from the same payer."""
+        got = self.__dict__.get("_pab_index")
+        if got is not None:
+            return got
+        # the payer's answers to a replacement claim (CLP09 6 or 7), by claim id and payment date: a payment on one is the
+        # claim corrected, not paid as billed
+        replaced = {(r[0], r[1]) for r in self.conn.execute(
+            """SELECT cl.patient_control_number, t.payment_date FROM claims cl JOIN transactions t ON t.transaction_key = cl.transaction_key
+               WHERE t.superseded = 0 AND TRIM(COALESCE(cl.claim_frequency_code, '')) IN ('6', '7')""")}
+        idx: dict[tuple, list] = defaultdict(list)
+        for x in self.lines:
+            if (x.get("paid_cents") or 0) or not x.get("service_date") or x.get("claim_status_code") == "22":
+                continue
+            rems = set(self.rem.get(x["line_key"]) or ()) & MODIFIER_RARCS
+            mods = frozenset(m for m in (x.get("modifiers_list") or ()) if m)
+            if not rems or not mods:
+                continue
+            _adj, top_x, _pr, _carcs = self._line_carcs(x)
+            if not top_x:
+                continue
+            when = x.get("payment_date") or x.get("txn_payment_date") or ""
+            me = x.get("payer_id") or x.get("payer_name")
+            pays = [e for e in self.paid_events.get((bill_of(x["patient_control_number"]), x["procedure_code"], x["service_date"]), ())
+                    if e[0] and e[0] > when and e[6] == me and e[3] in ("1", "19")]
+            if not pays:
+                continue
+            first = min(pays)
+            as_billed = frozenset(m for m in (json.loads(first[9]) if first[9] else ()) if m) == mods and (first[4], first[0]) not in replaced
+            for r in rems:
+                idx[(x["payer_group"], _code_family(x["procedure_code"]), mods, top_x, r)].append(
+                    (x["line_key"], as_billed, first[0], x["procedure_code"]))
+        self.__dict__["_pab_index"] = idx
+        return idx
+
     def paid_units_of(self, l) -> float:
         """The units a payment pays: SVC05, else (empty or 0) the units billed where the line's adjustments account for its
         whole charge, else 1."""
@@ -7113,7 +7196,15 @@ class Detector:
                     self._emit = emit
                     continue
                 if top in INFO_CARCS:
-                    if any(r in MODIFIER_RARCS for r in rarcs):
+                    pab = self.paid_as_billed(l, top, rarcs) if any(r in MODIFIER_RARCS for r in rarcs) else None
+                    if pab:
+                        # the payer's own record: it paid its other lines denied this way as billed, the modifiers unchanged
+                        # (paid_as_billed): a dispute asking for this one as billed, never a corrected claim changing a modifier
+                        # the payer took as it was (the judge read of 11 Dec 2026)
+                        self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "appeal",
+                                   f"{code}-{','.join(mods)} denied ({rarc}), which {l['payer_group']} paid as billed on {pab['n']} other lines",
+                                   l, exp, exp, top, rarc, {"basis": basis, "paid_as_billed": pab})
+                    elif any(r in MODIFIER_RARCS for r in rarcs):
                         self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit", f"{code} denied: missing/invalid modifier ({rarc})", l, exp, exp, top, rarc, {"basis": basis})
                     elif any(r in CODING_RARCS for r in rarcs):
                         self._emit("DENIED_CODING", "denial", "high", "correct_and_resubmit", f"{code} denied: coding error ({rarc})", l, exp, exp, top, rarc, {"basis": basis})

@@ -131,6 +131,15 @@ MEDICARE_NEXT = {
 
 LATE_DISPUTE_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the note before its "
                      "window to dispute closes: ask it to reprocess the claim as billed where the note supports it.")
+AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit note: it paid its other lines denied the same way as "
+                  "billed (the item names them). Do not send a corrected claim changing the modifier.")
+
+
+def as_billed(f: dict) -> dict | None:
+    """A modifier denial detection gives a dispute because its payer paid its other lines denied the same way as billed
+    (states.paid_as_billed): that record, else None."""
+    from .states import paid_as_billed
+    return paid_as_billed(f)
 
 
 def next_step(f: dict) -> str | None:
@@ -142,6 +151,8 @@ def next_step(f: dict) -> str | None:
         return None
     if late_dispute(f):
         return LATE_DISPUTE_NEXT
+    if as_billed(f):
+        return AS_BILLED_NEXT
     if f.get("payer_kind") == "medicare" and f.get("actionable") == "correct_and_resubmit":
         return MEDICARE_NEXT[_medicare_route(f)]
     return None
@@ -409,9 +420,11 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             ask = (f"Requested action: reprocess CPT {billed} as billed at the expected allowed amount of {money(f.get('expected_cents'))} "
                    f"(versus {money(f.get('allowed_cents'))} allowed), with the member's cost share and the plan's payment recalculated on it.")
         attachments += ["Complete progress note for the date of service, signed", "Any orders, results, outside records and prescriptions referenced in the note", "AMA CPT E/M MDM table (2021 guidelines) with the applicable rows highlighted"]
-    elif late_dispute(f):
+    elif late_dispute(f) or as_billed(f):
         # a corrected claim's denial past the payer's corrected-claim limit, open only under its window to dispute the answer
-        # (states' open_late, late window 'appeal'): a dispute of the answer as billed, never the corrected claim
+        # (states' open_late, late window 'appeal'), or a modifier denial the payer paid as billed on its other lines
+        # (states.paid_as_billed): a dispute of the answer as billed, never the corrected claim
+        pab = as_billed(f)
         mods = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
         billed = f"{code}-{mods}" if code and mods else code
         subject = f"Claim payment dispute: {billed or 'claim'} denied ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})".replace(" )", ")")
@@ -423,6 +436,10 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             ("The claim was billed correctly, as the attached record documents:\n\n" + "\n".join("  " + p for p in clinical)) if clinical else
             "The claim was billed correctly, as the attached record documents: [describe what the note shows that supports the code and "
             "its modifiers as billed].",
+            *(["", f"The plan has paid as billed {pab['n']} other {'line' if int(pab['n']) == 1 else 'lines'} of CPT "
+                   f"{', '.join(pab.get('codes') or [code])} with modifier {','.join(pab.get('modifiers') or [])} that it first denied "
+                   f"for the same reason, with the modifier unchanged and no corrected claim, most recently on {pab.get('last')}."]
+              if pab else []),
             "",
             "We ask that the line be reprocessed as billed and paid.",
         ])

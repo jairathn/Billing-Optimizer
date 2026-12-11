@@ -78,6 +78,8 @@ function kindFor(b, r){
   return k;
 }
 function signalKindFor(b, r){
+  // a modifier denial detection gives a dispute (its payer paid others like it as billed: insights.AS_BILLED_SIGNALS)
+  if(r.signal === 'DENIED_MISSING_MODIFIER' && r.actionable === 'appeal') return 'note';
   if(r.signal === 'CLAIM_DENIED_UNPAID'){
     if(r.actionable === 'correct_and_resubmit') return 'fix';
     const ck = b.claim_kinds || {};
