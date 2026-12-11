@@ -221,3 +221,44 @@ def test_past_its_window_to_dispute_inside_a_later_corrected_claim_limit_it_is_c
     assert "its window to dispute has closed, and a corrected claim can change only the claim" in nxt["action"], nxt["action"]
     assert "If the note shows the modifier on 99215 was wrong, correct it" in nxt["action"] and "if it was right, let it go" in nxt["action"]
     w.store.close()
+
+
+def _minor_claim(pcn: str, n: int, dos: str, visit: str, ctl: str) -> str:
+    """A Mohs stage (a 0-day global period) and an intermediate repair (10 days) paid, and the visit line given: no
+    procedure of the day has a 90-day global period."""
+    lines = (sv("17313", "700.00", "520.00", 1, "CAS*CO*45*180.00~", dos, allowed="520.00")
+             + sv("12034", "500.00", "175.00", 1, "CAS*CO*45*150.00~CAS*CO*59*175.00~", dos, allowed="175.00", mods="51") + visit)
+    return clm(pcn, "1", "1460.00", "695.00", lines, who=who(n), payer_ctl=ctl, dos=dos)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_57_beside_only_minor_procedures_never_borrows_the_payers_record_of_major_surgery_days(tmp_path, kind):
+    """The plan paid its earlier visits with 57 as billed on major surgery days (a flap, 90 days). A visit billed with 57 on
+    a day whose procedures all have a 0- or 10-day global period is no such visit: 57 (the decision for a major surgery)
+    does not apply there, 25 does. It is the corrected claim changing 57 to 25, naming the day's procedures, never a
+    request to reprocess 57 as billed, and no bulk appeal takes it."""
+    w = World(tmp_path, kind)
+    _rates(w)
+    _earlier(w)
+    w.remit([_minor_claim(VISIT, 900, DOS, _denied_visit(DOS), "UH900A")], "20260406", **PLAN)
+    w.run(today=TODAY)
+    f = _item(w)
+    ev = json.loads(f["evidence"])
+    assert f["actionable"] == "correct_and_resubmit" and "paid_as_billed" not in ev, (f["actionable"], ev.get("paid_as_billed"))
+    assert ev.get("same_day_codes") == ["12034", "17313"], ev
+    assert _kind(f) == "fix"
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
+    words = " ".join([nxt["action"]] + list(nxt["steps"]))
+    assert nxt["route"] == "corrected" and nxt["action"].startswith("Change modifier 57 to 25 on 99215 when the note shows a separate "
+                                                                   "evaluation: the same-day procedures (12034, 17313)"), nxt["action"]
+    assert "as billed" not in words, words
+    # past the plan's corrected-claim limit (May 31, 2026), inside its window to dispute: the dispute asks for 25 in
+    # place of 57, never for 57 as billed
+    w.run(run_id="r2", today="2026-07-15")
+    f = _item(w)
+    assert (f["state_rule"], f["late_kind"]) == ("open_late", "appeal"), f["state_basis"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today="2026-07-15")
+    assert "ask UHC Medicare Advantage to reprocess 99215 with modifier 25 in place of 57: the same-day procedures (12034, "\
+        "17313)" in nxt["action"], nxt["action"]
+    assert "as billed" not in " ".join([nxt["action"]] + list(nxt["steps"])), nxt["steps"]
+    w.store.close()

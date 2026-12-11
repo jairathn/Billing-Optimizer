@@ -4739,6 +4739,17 @@ class Detector:
             out[ck] = [x for other in others for x in self.lines_by_claim.get(other, ())]
         return out
 
+    def minor_surgery_day(self, l: dict) -> list[str]:
+        """The procedures with a 0- or 10-day global period on the line's claim (codes.GLOBAL_DAYS), where it has such procedures
+        and none with a 90-day period, as em_bundle reads a visit's day: modifier 57, the decision for a major surgery, does not
+        apply to such a day and 25 does. [] for a day with a major surgery, or with no procedure that has a global period."""
+        codes = sorted({o.get("procedure_code") for o in self.lines_by_claim.get(l["claim_key"], ())
+                        if o["line_key"] != l["line_key"] and o.get("procedure_code")})
+        days = [GLOBAL_DAYS.get(c) for c in codes]
+        if 90 in days:
+            return []
+        return [c for c in codes if GLOBAL_DAYS.get(c) in (0, 10)]
+
     def paid_as_billed(self, l: dict, top: str | None, rarcs) -> dict | None:
         """The payer's own record for a modifier denial (CO-16 with N822 and the like): its other lines of the same code
         family with the same modifiers that it denied with the same reason and remark, then paid on a later answer as billed
@@ -4754,6 +4765,10 @@ class Detector:
         mods = frozenset(m for m in (l.get("modifiers_list") or ()) if m)
         rems = sorted(set(rarcs or ()) & MODIFIER_RARCS)
         if not mods or not rems:
+            return None
+        if "57" in mods and self.minor_surgery_day(l):
+            # 57 is the decision for a major surgery: on a day whose procedures all have a 0- or 10-day global period it
+            # is wrong and 25 is right, whatever the payer did with 57 on its major surgery days (review of 11 Dec 2026)
             return None
         if appeal_rule(l.get("payer_group"), l.get("payer_kind"), **rule_facts(l, carc=top)).get("no_appeal"):
             return None
@@ -7312,7 +7327,11 @@ class Detector:
                                    f"{code}-{','.join(mods)} denied ({rarc}), which {l['payer_group']} paid as billed on {pab['n']} other lines",
                                    l, exp, exp, top, rarc, {"basis": basis, "paid_as_billed": pab})
                     elif any(r in MODIFIER_RARCS for r in rarcs):
-                        self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit", f"{code} denied: missing/invalid modifier ({rarc})", l, exp, exp, top, rarc, {"basis": basis})
+                        # a 57 on a day of 0- and 10-day procedures: the day's procedures, so the step says 25 in place of 57
+                        # (story._corrected_change, appeals.named_change)
+                        minor = self.minor_surgery_day(l) if "57" in mods else []
+                        self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit", f"{code} denied: missing/invalid modifier ({rarc})", l, exp, exp, top, rarc,
+                                   {"basis": basis, **({"same_day_codes": minor} if minor else {})})
                     elif any(r in CODING_RARCS for r in rarcs):
                         self._emit("DENIED_CODING", "denial", "high", "correct_and_resubmit", f"{code} denied: coding error ({rarc})", l, exp, exp, top, rarc, {"basis": basis})
                     else:
