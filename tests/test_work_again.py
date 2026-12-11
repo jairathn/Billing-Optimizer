@@ -173,11 +173,13 @@ def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_no
 def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
     """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
     tables: a second payer billed since says Follow up on work done and Follow up now, the state's words on hover; a note EMA
-    holds says Check first; the same kinds with nothing done keep their first problem's kind and date."""
+    holds says Check first; the same kinds with nothing done keep their first problem's kind and date; a denial only EMA
+    shows goes by its reason, as on the server (a missing referral: Get the authorization)."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    brief = {"today": TODAY, "work_types": insights.WORK_TYPES, "claim_kinds": {}, "work_again": states.WORK_AGAIN,
+    brief = {"today": TODAY, "work_types": insights.WORK_TYPES, "work_again": states.WORK_AGAIN,
+             "claim_kinds": {k: sorted(v) for k, v in insights.CLAIM_KIND_CARCS.items()},
              "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
                         for k, v in insights.SIGNAL_LABELS.items()}}
     path = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"worked_row_brief_{os.getpid()}.json")

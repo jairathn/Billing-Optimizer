@@ -6217,9 +6217,12 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "call"
     if sig in ("REJECTED_PRE_PAYER", "NOT_SENT"):
         return "corrected"
-    if sig == "EMA_DENIED":
-        return "eob_first"
     carc = str(f.get("carc") or "")
+    if sig == "EMA_DENIED":
+        # the reason EMA posted names a missing authorization or referral: its fix is finding one, or one after the fact, and
+        # the payer's EOB adds nothing to that (the judge's reads of 11 Dec 2026: a VA referral denial told to get the EOB
+        # and appeal with the record). Any other reason is read on the EOB first
+        return "decide" if carc in AUTH_CARCS else "eob_first"
     if carc in COB_CARCS:
         return "cob"
     o = fx.get("outcome") or {}

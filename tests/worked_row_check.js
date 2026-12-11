@@ -29,6 +29,9 @@ const cases = {
   sent: row({ finding_id: 'w5', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, status: 'appealed',
               appealed_at: '2026-11-02T15:00:00+00:00' }),
   closed_window: row({ finding_id: 'w6', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, appeal_deadline: '2026-10-01' }),
+  // a denial only EMA shows is a whole claim denied: its kind goes by its reason (the brief's claim_kinds), as on the server
+  ema_referral: row({ finding_id: 'w7', signal: 'EMA_DENIED', actionable: 'appeal', carc: '288', state_rule: 'open' }),
+  ema_note: row({ finding_id: 'w8', signal: 'EMA_DENIED', actionable: 'appeal', carc: '50', state_rule: 'open' }),
 };
 const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
@@ -48,6 +51,9 @@ const checks = {
   // today.js's kindFor reads the same table
   kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'follow' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
     && ctx.kindFor(BRIEF, cases.bill_open) === 'bill',
+  // a missing referral only EMA shows is getting the authorization; a medical-necessity one is an appeal with the note
+  ema_referral: out.ema_referral.kind === label('auth') && ctx.kindFor(BRIEF, cases.ema_referral) === 'auth',
+  ema_note: out.ema_note.kind === label('note') && ctx.kindFor(BRIEF, cases.ema_note) === 'note',
 };
 console.log(JSON.stringify({ out, checks }));
 process.exit(Object.values(checks).every(Boolean) ? 0 : 1);

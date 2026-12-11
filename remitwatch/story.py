@@ -4010,14 +4010,32 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
                  (" A Medicaid member cannot be billed." if f.get("payer_kind") == "medicaid" else
                   " Do not bill the patient unless the payer's answer is final and the patient agreed in writing beforehand.")]
         words = f"{f['carc_group']}-{carc}" if f.get("carc_group") else _reason_words(fx)
+        lead = "find the authorization or referral"
+        if f.get("payer_kind") == "va":
+            # the VA's community care: the referral is the VA's own, in its referral portal, and a missing one comes from the VA
+            # medical center's community care office; the veteran is not billed (the judge's reads of 11 Dec 2026)
+            codes = sorted({str(x[0]) for x in S._ev(f).get("lines") or [] if isinstance(x, list) and x and x[0]})
+            every = f"every line it denied ({', '.join(codes)})" if len(codes) > 1 else "the line"
+            lead = "find the veteran's VA referral"
+            steps = ["Look up the veteran's referral for the date of service in the VA's referral portal (HealthShare Referral "
+                     "Manager) and in EMA.",
+                     f"Found: send {grp} a reconsideration, or a corrected claim (frequency 7), for {every} with the referral number.",
+                     "Not found: ask the VA medical center's community care office for a referral that covers the date of service.",
+                     "No referral comes, or the window has closed: Let go with that reason, and tell the front desk which service "
+                     "needs it. Do not bill the veteran."]
+        if f.get("signal") == "EMA_DENIED":
+            # no remittance reached RemitWatch, but EMA's posting names the reason: the EOB adds nothing to this fix
+            thing = "referral" if carc in ("288", "243") else "authorization"
+            steps.insert(0, f"No EOB is needed first: EMA's posting of {_poss(grp)} answer gives the reason, and a missing {thing} is "
+                            "fixed by finding one, not by an appeal of the record.")
         if rule == S.RESEND_UNCHANGED_RULE:
             # the claim was sent again unchanged and not answered by its day (states.resend_unchanged): no call fixes it
             sent = day((st.get("work") or {}).get("date"))
             steps.insert(0, f"Do not call {grp} about the claim sent again on {sent}: it went as an original again with the same lines and "
                             f"no authorization number, so {grp} will deny it again unless the referral or authorization was put on file "
                             f"with it before it went (check {_poss(grp)} portal). Send the corrected claim (frequency 7) with the number.")
-        return (f"{grp} denied it because {what} ({words}): find the authorization or referral for {day(f.get('service_date'))}, or get one after "
-                "the fact.", steps, "Referral coordinator, then the biller", std + ["mark_sent"])
+        return (f"{grp} denied it because {what} ({words}): {lead} for {day(f.get('service_date'))}, or get one after the fact.", steps,
+                "Referral coordinator, then the biller", std + ["mark_sent"])
     if sig == "DENIED_NONCOVERED":
         steps = ["Check the member's benefits for the service on the date (portal or call).",
                  "Covered after all, or another plan is primary: send it to the right payer, or appeal with the coverage rule.",

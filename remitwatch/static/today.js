@@ -64,11 +64,12 @@ async function goWorkFirst(filt, label){
   openDetail(ids[0], {walk: true});
 }
 // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
-// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); a whole claim denied by its action and reason
+// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); a whole claim denied, and a denial
+// only EMA shows, by its action and reason (insights.CLAIM_DENIALS)
 function kindFor(b, r){
   const again = ((b && b.work_again) || {})[r.state_rule];
   if(again) return again;
-  if(r.signal === 'CLAIM_DENIED_UNPAID'){
+  if(r.signal === 'CLAIM_DENIED_UNPAID' || r.signal === 'EMA_DENIED'){
     if(r.actionable === 'correct_and_resubmit') return 'fix';
     const ck = b.claim_kinds || {};
     return Object.keys(ck).find(k => (ck[k]||[]).includes(String(r.carc||''))) || 'check';

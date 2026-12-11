@@ -384,6 +384,13 @@ A sweep of every listed item found items already worked or settled that the rule
   call, and to check the payer's portal first for a referral put on file before the claim went again (the 837s do not
   carry the referral number). A corrected claim, a changed line or an authorization number on the claim sent again keeps
   the follow-up. The serverless site's drawer shows the state the analysis stored: its copy keeps no authorization number.
+- A denial only EMA shows (no remittance on file) whose reason names a missing authorization or referral (197, 198, 15,
+  39, 62, 243, 288) is worked by finding the authorization or referral, or getting one after the fact. Its step never
+  starts with getting the EOB: EMA's posting already gives the reason, and an appeal of the record does not fix a missing
+  referral (the judge's reads of 11 Dec 2026). It is listed as "Get the authorization", and no bulk appeal takes it. For
+  VA community care the step names the VA's referral portal (HealthShare Referral Manager) and the VA medical center's
+  community care office, lists every line the VA denied, and says not to bill the veteran. A denial only EMA shows for
+  any other reason still starts with the payer's EOB.
 - An EMA claim action that asks the payer to reprocess or adjust the claim ("Adjustment Request"), with no date of its
   own, is no follow-up once every window has closed when the payer's reprocessing is the item's own answer (its remittance
   says the payer received the claim again after an earlier answer of the service) and the action's own follow-up date in
