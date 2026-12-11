@@ -1,0 +1,43 @@
+--- head/remitwatch/selfcheck.py	2026-12-11 12:45:55.000000000 +0000
++++ fixAF/remitwatch/selfcheck.py	2026-12-11 13:34:15.637895895 +0000
+@@ -7599,7 +7599,10 @@
+     for (b, day), rows in days.items():
+         for code in {r[0] for r in rows if r[2] < 0 and r[0] is not None}:
+             d = per[(b, day, code)]
+-            for new, paid_rows in _replaced_payments(rows, code, d["first"], _payer_key(d["who"][0], d["who"][3])):
++            taker = _payer_key(d["who"][0], d["who"][3])     # SKETCH (fifth review): the takers, as below
++            takers = [taker] + [_payer_key(p[3], p[6]) for t, p in _what_stands(d["rows"])[3]
++                                if _same_payer(_payer_key(t[3], t[6]), taker)]
++            for new, paid_rows in _replaced_payments(rows, code, d["first"], takers):
+                 d["also"].add((b, day, new))
+                 for r in paid_rows:
+                     d["elsewhere"] += r[2]
+@@ -7636,8 +7639,9 @@
+         # name, whatever filing indicator the takeback names (_same_payer, as _what_stands). An answer processed after
+         # another payer's (a supplement answering with claim status 1) pays a second payer's share: its usual amount, the
+         # size of a coinsurance, is never the price, and what it paid still came back (the review's takebacks-3)
++        gone = d["taken_by"] + [(_payer_key(q[3], q[6]), t[1]) for t, q in by_number]     # SKETCH (fifth review)
+         stands = [p for p in d["firsts"] if p[4:] not in after and p[0] >= max(
+-                  [d["first"]] + [day for who, day in d["taken_by"] if _same_payer(who, _payer_key(p[1], d["pid_of"].get(p[4])))])]
++                  [d["first"]] + [day for who, day in gone if _same_payer(who, _payer_key(p[1], d["pid_of"].get(p[4])))])]
+         again = max(stands + [p for p in d["again"] if p[4:] not in after], default=None, key=_newest_first)
+         usual_again = facts.usual.get((_group_kind(again[1], again[2])[0], again[3])) if again else None
+         if usual_again:
+@@ -8097,7 +8101,7 @@
+     for r in rows:
+         claims[r[9]].append(r)
+     paid_by = [ck for ck, rs in claims.items()
+-               if any(r[0] == code and r[2] > 0 and r[1] < first and _same_payer(who(r), taker) for r in rs)]
++               if any(r[0] == code and r[2] > 0 and r[1] < first and _of_payers(r, taker) for r in rs)]
+     # the remittances that took `code` back: one remittance is one payer's (its claims carry its payer name and id), so
+     # the check of each new claim's payer below keeps a recode to the taking payer's own
+     reversals = {r[8] for r in rows if r[0] == code and r[2] < 0}
+@@ -8108,7 +8112,7 @@
+         at0 = max(r[1] for r in claims[ck0])
+         others = had - {code}
+         for ck, rs in claims.items():
+-            if ck in seen or ck in paid_by or rs[0][7] not in PAID_ANSWERS or not _same_payer(who(rs[0]), taker) \
++            if ck in seen or ck in paid_by or rs[0][7] not in PAID_ANSWERS or not _of_payers(rs[0], taker) \
+                     or not any(r[2] > 0 for r in rs):
+                 continue
+             now = {r[0] for r in rs}

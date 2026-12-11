@@ -1,0 +1,29 @@
+--- remitwatch/selfcheck.py	2026-12-11 11:17:56.000000000 +0000
++++ remitwatch/selfcheck.py	2026-12-11 11:52:21.419974987 +0000
+@@ -6260,19 +6260,20 @@
+         if not self.has_835:
+             return
+         rows: dict[tuple, list] = defaultdict(list)
+-        for b, svc, code, day, cents, ck, payer, cfi in self.conn.execute(
+-                """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.ck, s.payer, s.cfi FROM temp.sc_svc s
++        for b, svc, code, day, cents, ck, payer, cfi, pcn in self.conn.execute(
++                """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.ck, s.payer, s.cfi, s.pcn FROM temp.sc_svc s
+                    JOIN (SELECT bill, svc, code FROM temp.sc_svc WHERE paid < 0 GROUP BY bill, svc, code) k
+                      ON k.bill = s.bill AND k.svc = s.svc AND k.code = s.code
+                    WHERE s.paid <> 0"""):
+             if b:
+-                rows[(b, str(svc)[:10], code)].append((str(day or ""), int(cents), ck, payer, cfi))
++                rows[(b, str(svc)[:10], code)].append((str(day or ""), int(cents), ck, payer, cfi, pcn))
+         for key, xs in rows.items():
+             voided = True
+-            for day, _cents, _ck, payer, cfi in (x for x in xs if x[1] < 0):
+-                # the payment this takeback took back: its payer's newest payment of the service on or before it
++            for day, _cents, _ck, payer, cfi, pcn in (x for x in xs if x[1] < 0):
++                # the payment this takeback took back: its payer's payment of the service on or before it, under the
++                # takeback's own claim id first (detection pairs a reversal so), else the newest
+                 p = max((x for x in xs if x[1] > 0 and x[0] <= day and _one_payer(x[3], x[4], payer, cfi)),
+-                        key=lambda x: (x[0], str(x[2])), default=None)
++                        key=lambda x: (x[5] == pcn, x[0], str(x[2])), default=None)
+                 me = next((c for c in self.claims_of(key[0]) if c[0] == p[2]), None) if p else None
+                 if not (me and self.void_of(key, me[1], p[0], _group_kind(p[3], p[4])[0], me[8])):
+                     voided = False

@@ -1,0 +1,92 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index c9c434b..892e366 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7323,13 +7323,55 @@ def _b6_table(conn: sqlite3.Connection) -> None:
+     conn.execute("CREATE INDEX temp.ix_sc_b6 ON sc_b6(line_key)")
+ 
+ 
+-def _made_up_since(facts: _Facts, key: tuple, grp: str, paid_on: str, exp: int, short: int) -> bool:
+-    """Whether the payer that paid a service short made it up since, read from its later answers (states: paid_later_835,
+-    on its own): what it paid after the short answer (a reversal takes its payment back) reaches 95% of the shortfall, or
+-    its newest later payment allowed 99% of what the service is worth. Another payer's money, or a second payer's answer,
+-    never makes up the first payer's shortfall."""
++def _mod_set(v: Any) -> frozenset:
++    """A line's modifiers as a set ('["59"]' -> {'59'}; none, '[]' or '' -> empty)."""
++    return frozenset(x for x in re.split(r"[^A-Z0-9]+", str(v or "").upper()) if x)
++
++
++def _own_answers(conn: sqlite3.Connection, line_key: str | None, later: list[tuple]) -> list[tuple]:
++    """The later answers of a short line's service that answer that line itself (states.paid_proof's same_line, without
++    the claim file's units): all of them where its claim bills the code once that day; else those that carry its line
++    control number (REF*6R) on its claim id, or, with no number to compare (none on either, or another claim id's: a
++    resubmission numbers its lines anew), its modifiers when no other line of the code on its claim carries them. A later
++    answer of another lesion or specimen of the code is that line's money, never this one's; one that cannot be told
++    apart never makes it up (the money stays on the table, as the states keep the item)."""
++    if not line_key or not later:
++        return later
++    me = conn.execute("""SELECT claim_key, service_date, procedure_code, line_control_number, patient_control_number, modifiers
++                         FROM lines WHERE line_key = ?""", (line_key,)).fetchone()
++    if not me:
++        return later
++    ck, svc, code, lcn, pcn, mods = me
++    others = [m for lk, m in conn.execute("""SELECT line_key, modifiers FROM lines WHERE claim_key = ? AND service_date = ?
++                                               AND ? IN (procedure_code, original_procedure_code) AND COALESCE(charge_cents, 0) <> 0""",
++                                            (ck, svc, code)) if lk != line_key]
++    if not others:
++        return later
++    mine = _mod_set(mods)
++    told = all(_mod_set(m) != mine for m in others)
++    out = []
++    for a in later:
++        r = conn.execute("SELECT line_control_number, patient_control_number, modifiers FROM lines WHERE line_key = ?",
++                         (a[6],)).fetchone()
++        if not r:
++            continue
++        if lcn and r[0] and r[1] == pcn:
++            if r[0] == lcn:
++                out.append(a)               # its own number on its own claim id
++        elif told and _mod_set(r[2]) == mine:
++            out.append(a)                   # no number to compare: its modifiers, which no other line of the code shares
++    return out
++
++
++def _made_up_since(facts: _Facts, key: tuple, grp: str, paid_on: str, exp: int, short: int, line_key: str | None = None) -> bool:
++    """Whether the payer that paid a service short made it up since, read from its later answers to the short line itself
++    (_own_answers; states: paid_later_835, on its own): what it paid after the short answer (a reversal takes its payment
++    back) reaches 95% of the shortfall, or its newest later payment allowed 99% of what the service is worth. Another
++    payer's money, a second payer's answer, or the payment of another line of the code (a second lesion paid later) never
++    makes up the first payer's shortfall."""
+     later = [a for a in facts.answers(key) if str(a[0] or "") > str(paid_on or "") and a[2] not in LATER_ANSWER
+              and _group_kind(a[3], a[4])[0] == grp]
++    later = _own_answers(facts.conn, line_key, later)
+     if not later:
+         return False
+     if sum(int(a[1] or 0) for a in later) >= max(1, int(0.95 * short)):
+@@ -7410,7 +7452,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+         exp = min(rate, int(charge)) if charge and charge > 0 else rate
+         if exp - allowed <= max(200, int(rate * 0.03)) or cnt.get(allowed, 0) >= 0.10 * n or _a_cut(allowed, (rate, exp), code, mppr):
+             continue
+-        short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate))
++        short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, lk))
+     del usual, splits
+     if not short:
+         return []
+@@ -7429,7 +7471,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                     if (k, code, yr) in want:
+                         own[(k, code, yr)][allowed] += 1
+     out = []
+-    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate in short:
++    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, lk in short:
+         rate = base_rate
+         for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
+             got = _plan_rate(own.get((k, code, str(svc)[:4])))
+@@ -7442,7 +7484,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+             continue                            # its own plan's rate, or a cut of it: no short payment
+         grp, kind = _group_kind(name, cfi)
+         key = (bill_of(pcn), str(svc)[:10], code)
+-        if _made_up_since(facts, key, grp, paid_on, exp, gap):
++        if _made_up_since(facts, key, grp, paid_on, exp, gap, lk):
+             continue                            # the same payer made it up since (states: paid_later_835)
+         e = facts.ema.get(key)
+         if (e and not e["several"] and e["balance"] <= 0 and e["charges"] == int(charge)

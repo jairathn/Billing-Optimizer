@@ -1,0 +1,178 @@
+{
+ "script": "prows-fix (scratch/workflows/prows-fix-wf_c3a359b2-3fc.js): the answer to the review of the Work rows fix, in worktree l-prows (branch list/prows, base 074e68c)",
+ "run": "wf_c3a359b2-3fc",
+ "note": "Stopped at the pause of 11 Dec, 14:28, after the first review (verdict fix: one medium, the export's and Ask's step; five lows). Its answer had just started and was stopped: nothing of it was written.",
+ "agents_finished": 2,
+ "stopped_before_finishing": [
+  "after-review:prows"
+ ],
+ "result": [
+  {
+   "label": "fix:prows",
+   "value": {
+    "commits": [
+     {
+      "sha": "9bdb97c",
+      "subject": "An item the lists call a follow-up or a check first is never faxed in bulk",
+      "answers": [
+       "Defect 1. states.route_of now routes hindsight's touched_unsettled and touched_answered to 'decide' (added to DECIDE_RULES, so WORK_AGAIN gives both 'check'). A run therefore gives them the ROUTE_BLOCKS block check_first, the story's appeal_ok is false, the panel offers no appeal, and they are off BULK_RULE.",
+       "api.appeals_send's bulk branch now checks api._bulk_rule (BULK_RULE plus COALESCE(state_rule,'') NOT IN WORK_AGAIN where the column exists) and says why (AGAIN_WORDS).",
+       "story._decide_choices gives the trace's two rules a named step: the action is the state basis ('Check it before working it'), then the item's own work, with no packet or fax buttons.",
+       "Tests: test_work_again (every rule's route blocks a bulk appeal; a bulk send under every WORK_AGAIN rule is held on both hosts), test_trace_net (a full CO-50 run on the file and compact stores), test_api_review (the fax world)."
+      ]
+     },
+     {
+      "sha": "ac0e4c5",
+      "subject": "\"Appeal everything appealable\" names every letter it leaves out, a follow-up or a check first among them",
+      "answers": [
+       "Defect 2. api._appealable_cond goes back to the kind the signal names. The bulk list and its Left out rows use _bulk_rule, and _left_out_reason names WORK_AGAIN items 'follow-up due' or 'check first'. A more specific block keeps its own reason (settled in EMA, likely paid).",
+       "Tests on both hosts in test_work_again, plus the review's fax-world cases in test_api_review."
+      ]
+     },
+     {
+      "sha": "7dbde7c",
+      "subject": "The item's panel offers a person's own fax by the appeal it is about, as the server sends it",
+      "answers": [
+       "Defect 3. New today.js signalKindFor (kindFor uses it for every item not under a WORK_AGAIN rule). faxDrawerHtml, xpFaxPreview, the build_packet action and index.html's note fold now read the signal's kind, as appeals_send does.",
+       "Tests: tests/fax_kind_check.js run by test_fax (Send the appeal again once its follow-up is due, Appeal by fax for a trace item with no block, a rate letter's preview, a block still deciding), source pins for the packet button and the note fold, and test_api_review (the server sends that appeal again). test_ema_pages' stand-in for a faxes.js-only context now names signalKindFor."
+      ]
+     },
+     {
+      "sha": "79693ee",
+      "subject": "\"Chase claims the payer never answered\" counts every such claim again, worked once or not",
+      "answers": [
+       "Defect 4. New states.STILL_UNANSWERED (work_stale, follow_up_due, forwarded_late, person_reported_follow_up). A chase-signal claim (NO_ANSWER, FORWARDED_TO_CARRIER) stays 'chase' under those rules in insights.work_type, insights.kind_sql and the brief's new still_unanswered, which today.js kindFor reads. The row still says 'Follow up now'.",
+       "Tests: the both-hosts chase step (3 of 3, was 1 of 3), the kind/list equivalence with FORWARDED_TO_CARRIER added, and the row check."
+      ]
+     },
+     {
+      "sha": "a73ce94",
+      "subject": "The follow-up kind and its rows no longer say an item was worked when nobody worked it",
+      "answers": [
+       "Defect 5. The kind is now 'Follow up with the payer', with new short and how texts that never assert work. desk.js dueOf drops 'worked before'. OPERATIONS.md is updated.",
+       "Tests: the kind's words are checked, and worked_row_check.js gets the review's five rows nobody worked."
+      ]
+     },
+     {
+      "sha": "bbe432f",
+      "subject": "A row back in Work now is dated by the day its counts use, not the latest day still open",
+      "answers": [
+       "Defect 6. New desk.js rowDay, the same rule as states.last_day and the generic row. Example rows: 'file by Nov 29, in 5 days', 'file by Jun 30, 2027, last chance', 'window closed Oct 1' (marked closed).",
+       "Tests: worked_row_check.js covers the review's row, a later window, and the same day as the item's row under no such rule."
+      ]
+     },
+     {
+      "sha": "3433596",
+      "subject": "A decision not to appeal that a person must confirm says \"Decide by\" on its row, not \"Appeal by\"",
+      "answers": [
+       "Gap: decided_no_appeal in Work now now says 'Decide by' (desk.js dueOf); OPERATIONS.md says so."
+      ]
+     },
+     {
+      "sha": "129fbe4",
+      "subject": "The list of follow-ups with the payer groups by payer, as the claims to chase do",
+      "answers": [
+       "Nit: desk.js byPayerView now includes kind 'follow'."
+      ]
+     },
+     {
+      "sha": "c232c8a",
+      "subject": "The rows' test writes its brief in its own folder, never the machine's shared one",
+      "answers": [
+       "Nit: test_work_again writes its brief to tmp_path. The old version fails when TMPDIR names no folder."
+      ]
+     },
+     {
+      "sha": "822efcc",
+      "subject": "The operations guide says how long a follow-up due between two analyses keeps its first kind",
+      "answers": [
+       "Gaps: between two analyses, a waiting item whose follow-up day came, and a person's 'worked, waiting' report on its day. The doc is narrowed to say exactly what happens and for how long on each host. The code is not changed (see not_done)."
+      ]
+     },
+     {
+      "sha": "99f013f",
+      "subject": "The Worklist's code says once why the follow-ups group by payer and which day their rows name",
+      "answers": [
+       "Comments only in desk.js: a duplicated comment from 129fbe4 is removed, and the row comment is reworded. No behavior change."
+      ]
+     }
+    ],
+    "not_done": [
+     {
+      "item": "Between runs, a waiting item whose follow-up day passed (and a person's 'Already worked, waiting' report on its day) still shows under its first problem's kind on the lists and counts until the next analysis",
+      "why": "This is not small. Giving waiting rules the kind they come back as would change the kind of every waiting item on every list, count, batch, Today figure, export and Ask answer. It would need a per-rule table that matches what each waiting rule becomes when due, including the chase exception. The report case would need work_type and kind_sql (and every count) to read item_reports. I narrowed docs/OPERATIONS.md instead (822efcc). The row's date cell already says 'Follow up <day>, due now' for such items. On the server the analysis runs when new files come in or a person changes an item; on Vercel only when someone presses 'Run the analysis now'."
+     },
+     {
+      "item": "The command line's send-appeals (cli.cmd_send_appeals) sends each listed item without bulk:true, so it skips the send-time bulk re-check (_bulk_rule and appeal_ok)",
+      "why": "This predates the p-rows commits. Its list now leaves out every WORK_AGAIN item (_bulk_rule), but an item whose state changes between the list and its send is not re-checked. Passing bulk:true would change behavior that tests/test_notes_bodies_cli.py (mr-12) pins (an item held as note_check would be held as left_out). This needs a decision, so I left it."
+     },
+     {
+      "item": "The note-preparation queues (prepare-appeals, _note_batch_since, the uploads-needed list) still pick 'note' items by the lists' kind",
+      "why": "5369cba chose this on purpose: preparing packets in bulk for items a person must check first is premature. The review did not flag it. A person can still build the packet from the panel's letter row and note fold."
+     },
+     {
+      "item": "tests/test_panel.py::test_the_panel_works_without_a_browser_box_from_the_keyboard_and_at_once (all 4 parameters) fails",
+      "why": "It is not from this work. It fails the same way at HEAD, at 074e68c and at 0a348cb (before the p-rows commits): in the Playwright run, Let go leaves the panel on the same item. I did not investigate it."
+     },
+     {
+      "item": "The whole suite, and a separate fresh 3.13 pinned venv",
+      "why": "The task said not to run the whole suite on the shared machine. The system Python 3.13 here already carries the pinned fastapi 0.165.2 and starlette 1.10.0, so it stood in for the pinned environment. 3.12 ran in a fresh venv built from requirements-dev.txt, and 3.11.1 in the existing scratch venv with the pinned libraries."
+     }
+    ],
+    "tests_run": "All test runs used the task's env -u command (pytest -q -p no:cacheprovider -o tmp_path_retention_policy=failed, with --basetemp in my scratch folder).\n\nPython 3.13.18 / SQLite 3.53.1, system Python with the pinned fastapi and starlette:\n- After commit 1: test_work_again, test_trace_net, test_api_review, test_bulk_pause, test_fax, test_routes, test_routes_review, test_rv_e4_review_older_put_back, test_rv_e4_undo_work, test_rv_g1_undo, test_hotfix2d: 460 passed.\n- Commit-1 snapshot: test_states, test_story, test_ema_wiring, test_ema_pages, test_rv_b_states, test_insights, test_workable, test_decisions_review, test_hotfix2c, test_note_reader, test_taken_back_states: 526 passed.\n- After commit 2: test_flags, test_service_split, test_bulk_pause, test_no_fax_route, test_day_ranking, test_fx_ema, test_ask_items: 407 passed.\n- After commit 3: test_fax, test_bulk_pause, test_docs, test_ema_pages, test_routes_review, test_rv_g2_call_denied, test_rv_g3_asked_is_work: 245 passed, 1 skipped (pre-existing: REMITWATCH_PRIVATE_WORDS is not set).\n- After commit 4: test_insights, test_workable, test_ask_items, test_ask_rates, test_desk, test_hotfix2d: 256 passed.\n- After commit 5: test_style, test_docs, test_insights, test_ask_items, test_ask_rates: 201 passed, 1 skipped.\n- After commit 6: test_desk, test_merge_last_day, test_merge_skin_rows, test_skin_label, test_skin_subs, test_work_again: 388 passed.\n- After the Decide-by gap fix: test_desk and test_note_reader, 94 passed. After the doc change: test_docs, 41 passed, 1 skipped.\n- Final HEAD snapshot, 24 page, kind and Ask files: test_ema_pages, test_ema_pages2, test_hotfix2_pages, test_flags_pages, test_ui_pages, test_parity, test_shell, test_practice_day, test_owner_work, test_credit_posted_off, test_ask_pages, test_ask_status, test_ask_collections, test_ask_money, test_chat, test_panel, test_one_definition, test_hotfix2, test_decisions_review, test_status_and_sends, test_fx_people, test_listed_by_mistake, test_routes, test_hook_review. Result: 1124 passed, 4 failed. All 4 are the test_panel Playwright test, which fails the same way at 074e68c and 0a348cb.\n\nPython 3.12.3 / SQLite 3.45.1, fresh venv from requirements-dev.txt (/tmp/claude-0/s/930212557688/scratchpad/lprows/venv312): test_work_again, test_trace_net, the new test_api_review and test_fax cases, and test_insights: 129 passed.\n\nPython 3.11.1 / SQLite 3.40.0, pinned libraries (/tmp/claude-0/s/930212557688/scratchpad/venv311):\n- test_work_again, test_trace_net, the new test_api_review and test_fax cases: 120 passed.\n- test_workable, test_insights, test_bulk_pause: 42 passed.\n\nNode:\n- node tests/calc_model_check.js and node tests/lab_review_check.js remitwatch/static: exit 0 after the page commits.\n- tests/worked_row_check.js and the new tests/fax_kind_check.js run through their pytest runners.\n\nThe review's own probes on HEAD:\n- test_review_p_rows.py: 11 of 11 pass (10 failed at the start).\n- test_probe_trace_run, test_probe_bulk and test_probe_between_runs print the intended behavior. In the between-runs probe the chase step is now 2; the waiting item still under 'bill' is the documented gap.\n\nBreak checks: each fix's code was undone with its tests kept, the new tests failed for the reason the review named, and the code was restored, checked with git diff:\n- fix 1: 13 cases failed (the bulk send passed every gate; the trace item had no block).\n- fix 2: 5 cases failed (the items were in neither list).\n- fix 3: the node check failed on exactly again_due, open_touched and rate_letters.\n- fix 4: the chase step counted 1 of 3, and the row said follow.\n- fix 5: the label, 'worked before' and the nobody-worked rows failed.\n- fix 6: the date cases failed.\n- The Decide-by gap and the by-payer nit were checked the same way, and the tmp_path nit fails when TMPDIR names no folder.",
+    "notes": "Worktree: /home/user/Billing-Optimizer/.claude/worktrees/l-prows, branch list/prows. 11 commits on top of 074e68c; the tree is clean and nothing was pushed.\n\nDesign choice: I routed both hindsight rules to 'decide', so touched_unsettled's kind moves from 'follow' to 'check'. Both rules' words say \"Check it before working it\", and this keeps the table's invariant (a 'call' route is follow, a 'decide' route is check, and every WORK_AGAIN route is in ROUTE_BLOCKS). It is pinned by test_every_rule_the_lists_call_a_follow_up_or_a_check_takes_a_route_no_bulk_appeal_takes.\n\nBecause touched_unsettled is now a decision, it is not in STILL_UNANSWERED (the review had listed it there). A never-answered claim with EMA activity since is now \"Check first\".\n\nFor those two rules the panel's next step is the state basis itself (hindsight's own words). For touched_answered that text begins \"Worked since ...\".\n\nstates.py and story.py are among detect.RULE_FILES, so the deploy re-analyses once and stored trace items get their check_first block. Until then, the send-time WORK_AGAIN refusal covers stale stored states.\n\nAfter a fresh run, a trace item's panel offers no fax: its block is check_first, as for every decide-route item. The panel's own-fax paths still go by the signal (fix 3) where no block stands.\n\nThe review's probes and full text are in /tmp/claude-0/s/930212557688/scratchpad/review_prows/ and /tmp/claude-0/s/930212557688/scratchpad/listfix/prows_review.json. Each fix's undone code patch, kept for the break checks, is at /tmp/claude-0/s/930212557688/scratchpad/lprows/fixN_code.patch. The final broad run's log is /tmp/claude-0/s/930212557688/scratchpad/lprows/snap2_run.log."
+   }
+  },
+  {
+   "label": "review:prows",
+   "value": {
+    "verdict": "fix",
+    "findings": [
+     {
+      "id": "export-and-ask-step",
+      "severity": "medium",
+      "commit": "074e68c (from 5369cba); guide text added in 9bdb97c",
+      "summary": "The six named defects are fixed, but the p-rows work still misses one place: the export's step. The worklist export's \"What to do\" column (api._worklist_csv: appeals.next_step(r) or SIGNAL_LABELS' next step) and Ask's item record (ask_items._base \"what_to_do\": SIGNAL_LABELS[signal][1]) give the item's first problem's step. Its \"Kind of work\" / \"kind_of_work\" give the rule's kind. So for every item under a follow-up or a check first (states.WORK_AGAIN), the export tells a biller to redo the first work. This was already there at 074e68c and was not introduced by these eleven commits. But the guide text added in 9bdb97c says the trace's item's step is \"never the appeal of its first denial\" and that \"the export\" says so. The states.WORK_AGAIN comment says every export says what is due now. Change: for a WORK_AGAIN kind, write the kind's own words or the state basis in both the export and Ask's record, with a test on both hosts.",
+      "scenario": "Invented rows on both hosts; probe /tmp/claude-0/s/930212557688/scratchpad/skeptic_prows_r3/probes/test_probe_export_step_fails.py fails 2 of 2 on 99f013f. (1) A second payer billed by a person on Oct 1, 2026, state_rule follow_up_due: the export row reads Kind of work \"Follow up with the payer\", What to do \"Send the claim to the second payer with the first payer's remittance.\" That is the owner's complaint, now in the export. (2) A CO-50 medical necessity denial the trace put back (touched_unsettled, appeal_block check_first): Kind of work \"Check first\", What to do \"Appeal with the visit note and the coverage criteria it meets.\" Ask's item record has the same what_to_do beside its kind_of_work."
+     },
+     {
+      "id": "between-runs-kind",
+      "severity": "low",
+      "commit": "822efcc",
+      "summary": "The between-runs gap is not fixed; it is documented, with a sound reason (the kind of every waiting item would change on every list, count, batch and Today figure). The guide's words match the behavior. Between analyses, an item waiting on the payer whose follow-up day has come is on the default view under its first problem's kind. On Vercel that lasts until someone presses Run the analysis now. A person's 'worked, waiting' report on its day behaves the same.",
+      "scenario": "Earlier review's test_probe_between_runs.py on HEAD, both hosts. A second payer billed Oct 1 (work_waiting, follow-up Nov 1), viewed on Nov 24 before any analysis: todo counts {bill: 1, chase: 2}; it is listed under \"Bill the second payer\" and its row says \"Follow up Nov 1, due now\". The never-answered step now counts 2 (defect 4 fixed)."
+     },
+     {
+      "id": "fax-box-before-reanalysis",
+      "severity": "low",
+      "commit": "7dbde7c, 9bdb97c",
+      "summary": "On a store analysed before 9bdb97c, an item the trace put back keeps appeal_block NULL until the next analysis. Its panel's next step (decided again with the new rules, on the store and on the dashboard copy) says check first. The fax box reads the stored block and still offers \"Appeal by fax\"; tests/fax_kind_check.js open_touched asserts this on purpose. It is only a person's own fax, never a bulk one (_bulk_rule reads the stored rule). The server re-analyses on its next cycle (DETECT_VERSION hashes states.py); Vercel waits for Run the analysis now.",
+      "scenario": "A store saved by 074e68c holds a DENIED_MEDICAL_NECESSITY item with state_rule touched_unsettled and appeal_block NULL. HEAD is deployed to Vercel and nobody has run the analysis yet. Its panel shows \"Nothing settled it by ... Check it before working it\" above an \"Appeal by fax\" button, which faxes the appeal without the check."
+     },
+     {
+      "id": "trace-item-after-check",
+      "severity": "low",
+      "commit": "9bdb97c",
+      "summary": "After a run, a trace item's step ends \"if not, appeal it\" (or \"work the payer's new answer as the step says\"). With route 'decide' and the check_first block, the panel offers no packet, fax or Mark sent button, as for note_unread. The appeal then goes by hand (Appeal letter, the builder fold, the status menu's Sent), including hindsight's near-deadline case (\"Its deadline of ... is too near to wait for an answer\"). The step's 'then' also falls back to \"work it\" for routes its table lacks (bill_secondary, bill_patient, post). For example, a second payer the trace saw billed (next_payer_billed) and that nobody answered reads \"if not, work it\" under \"Check first\".",
+      "scenario": "tests/test_trace_net.py's world, a CO-50 denial with an EMA contractual adjustment after it, run on Jun 3, 2026. next_step gives route decide, appeal_ok false, and buttons open_in_ema, copy_instructions, log_outcome, let_go. The fax box is hidden by check_first. With its deadline inside 14 days, the item can no longer be appealed in one click from anywhere once a person has checked it."
+     },
+     {
+      "id": "guide-words-answered",
+      "severity": "low",
+      "commit": "9bdb97c",
+      "summary": "docs/OPERATIONS.md says the next step of an item the trace put back says what happened (\"Check it before working it\"). That is true for touched_unsettled. touched_answered's words (hindsight RULE_ANSWERED) begin \"Worked since ...\" and end with the new answer's next step, without those words; its steps do say to check first.",
+      "scenario": "tests/test_trace_net.py answered case: the panel's action reads \"Worked since the payer's answer of Mar 28, 2026 (a contractual adjustment of $20.00 (CO-45) ...\" and ends with the new answer's step, with no \"Check it before working it\"."
+     },
+     {
+      "id": "ema-denied-row-kind",
+      "severity": "low",
+      "commit": "pre-existing (present at 0a348cb)",
+      "summary": "today.js signalKindFor (and so kindFor) treats only CLAIM_DENIED_UNPAID as a whole-claim denial. insights.CLAIM_DENIALS also includes EMA_DENIED. So an EMA_DENIED row's kind on the page differs from the server's count and list. This was already there before p-rows. The new signalKindFor carries it into the panel's fax paths, where appeals_send holds EMA_DENIED anyway (no_remittance).",
+      "scenario": "Exhaustive probe kind_parity.js (55,510 cases of signal, action, code and rule): only the 910 EMA_DENIED cases differ. Example: EMA_DENIED with CO-50 is counted and listed under \"Appeal with the visit note\" by the server, but its row shows a \"Check first\" badge and says \"Decide by\"."
+     }
+    ],
+    "tests_run": "Break checks: for each fix commit, its own new tests on that commit with only its code reverted (copies in /tmp/claude-0/s/930212557688/scratchpad/skeptic_prows_r3/brk_*). 9bdb97c: 12 fail (the trace's two rules' routes, the send gate on both hosts, the full run on file and compact, the fax world for all 4 rules). ac0e4c5: 5 fail. 7dbde7c: the panel test fails. 79693ee: the chase step on both hosts and the rule tests fail. a73ce94: the label test and the rows' bill_again and nobody checks fail. bbe432f: 5 date checks fail. 3433596: decided fails. 129fbe4: by_payer fails. Earlier review's probes on HEAD: test_review_p_rows.py 11 passed. test_probe_trace_run.py: route decide, check_first, not on the bulk rule, file and compact. test_probe_bulk.py: bulk send held, the item named on the Left out line. test_probe_between_runs.py: chase step 2, the waiting second payer still under bill (documented). The node probes drawer_again, fax_preview, row_words and row_dates show the fixed behavior. Test files (run with the task's env -u command, own basetemp): Python 3.13/SQLite 3.53, 20 files (test_work_again, test_api_review, test_fax, test_trace_net, test_ema_pages, test_insights, test_ask_rates, test_workable, test_desk, test_hotfix2d, test_bulk_pause, test_docs, test_style, test_rv_e4_review_older_put_back, test_rv_e4_undo_work, test_rv_g1_undo, test_merge_last_day, test_merge_skin_rows, test_skin_subs, test_ask_items): 887 passed, 1 skipped. Python 3.13, 21 more related files (test_states, test_note_reader, test_hotfix2_pages, test_ema_pages2, test_listed_by_mistake, test_worked_again, test_status_and_sends, test_one_definition, test_this_week, test_routes, test_routes_review, test_flags, test_hotfix2, test_hotfix2c, test_ui_pages, test_no_fax_route, test_billed_second_payer_closes_or_stays_listed, test_decisions_review, test_ask_status, test_parity, test_guard_a_settled): 921 passed. Python 3.12.3/SQLite 3.45.1, the 10 changed and closest files: 420 passed. Python 3.11.1/SQLite 3.40.0, the same 10: 418 passed, 2 failed (test_api_review move-from-Vercel and test_fax serverless appeal: no Connection.serialize, the allowed store-image failures). Pinned venv (requirements-dev): test_work_again, test_api_review, test_fax, test_trace_net, test_ema_pages: 285 passed. Node: calc_model_check.js, lab_review_check.js, fax_kind_check.js, worked_row_check.js, one_payer_row_check.js, who_cell_check.js, skin_late_row_check.js all exit 0. Own probes (invented data, /tmp/claude-0/s/930212557688/scratchpad/skeptic_prows_r3/probes/). sql_parity.py: kind_sql against work_type on 63,440 rows with and without state_rule, on SQLite 3.53 and 3.40; every row in exactly one kind, all agree. kind_parity.js: today.js kindFor against work_type on 55,510 cases; only the pre-existing EMA_DENIED cases differ. test_probe_lists_agree.py, on the server, the serverless copy and a copy without state_rule, on 3.13 and 3.11/3.40: each kind's count equals its list under three filters; the export's kind, Ask's kind, the brief's kinds, the chase step and the batches agree. row_dates_matrix.js: in 686 date combinations a follow-up row names the same day and closed flag as the plain row. test_probe_copy_panel.py: the trace's items on the store and the serverless copy (file and compact) show route decide, appeal_ok false, no fax button, not on the bulk rule. test_probe_export_step_fails.py fails on both hosts (finding export-and-ask-step). A scan of the 637 added lines found no em dashes or jargon. Nothing was committed, and the worktree is clean at 99f013f."
+   }
+  }
+ ]
+}

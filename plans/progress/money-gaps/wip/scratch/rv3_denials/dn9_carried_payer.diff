@@ -1,0 +1,31 @@
+--- remitwatch/settled.py	2026-12-11 11:17:56.000000000 +0000
++++ remitwatch/settled.py	2026-12-11 11:55:05.079143090 +0000
+@@ -340,15 +340,26 @@
+     f = fx["item"]
+     day = str(f.get("payment_date") or "")[:10]
+     line = bool(f.get("line_key"))
++    rows = (fx.get("r835") or {}).get("rows") or []
++    # one payer as detection groups a bill's whole-claim denials (run_claim_rules: the remittance's payer id, else its
++    # name), read from the item's own answer; its payer group where that answer is not on file
++    who = lambda x: x.get("payer_id") or x.get("payer")      # noqa: E731
++    own = {who(x) for x in rows if f.get("claim_key") and x.get("claim_key") == f.get("claim_key") and who(x)}
++    # a line's item whose line a primary answer denied (claim status 1 or 19, no allowed amount, nothing on the patient)
++    # carries a whole-claim denial of its service by any payer: detection's settled() reads it as 'denied again as a line',
++    # whoever sent it (the visit billed to the right payer after a coordination denial, and denied there as a whole claim)
++    me = next((x for x in rows if line and x.get("line_key") == f.get("line_key")), None)
++    as_line = me is not None and me.get("status") in ("1", "19") and not (me.get("allowed") or 0) > 0 \
++        and not any(g == "PR" for g, _c, _a in me.get("adj") or [])
+     apart = ""
+     if not line and (f.get("notes") or f.get("appealed_at")):
+         # a person worked this whole claim's item: a denial after their newest change of its status is listed apart
+         apart = max((S._pday(e.get("at")) for e in (fx.get("rw") or {}).get("events") or [] if e.get("kind") == "manual"),
+                     default="")
+-    for x in (fx.get("r835") or {}).get("rows") or []:
++    for x in rows:
+         d = str(x.get("date") or "")[:10]
+         if x.get("status") == "4" and d > day and (x.get("line_key") or not line) and not (apart and d > apart) \
+-                and S._same_payer(S.row_group(x)[0], f.get("payer_group")):
++                and (as_line or (who(x) in own if own else S._same_payer(S.row_group(x)[0], f.get("payer_group")))):
+             day = d
+     return day
+ 

@@ -39,3 +39,19 @@ Run them with `python3 -I -B`.
    another meaning; write it in `other_meanings.txt` (one a line, a tab, then why; three on 10 Dec) and run
    `words_small.py` again, until main passes (285 words on 10 Dec). Then run all of tests/test_docs.py on the branch with
    the same setting (about 4 minutes; 42 passed on 10 Dec). shard.sh unsets REMITWATCH_ variables: run this test on its own.
+
+## The checks before every push (added 11 Dec)
+
+`check_push.sh` runs the checks of the progress file's step 2a in one go, after `git add` (files by name): the scan of
+main and the branch and their compare, the core words, the server's host and the practice's payer names in the lines the
+branch adds, em dashes, then `ids_check.py` and `taskvals_check.py` (when `RW_TASKS` names the judge read's private task
+files), and tests/test_docs.py with the private list. Settings: `RW_PRIV`, `RW_MAIN` (a worktree of main at 92ec0681).
+- `ids_check.py` reads a diff: a capitalized word fewer than five of main's files use is looked up in `names.txt`, and
+  every run of five or more letters and digits in `ids_*.txt`; it prints counts and masked shapes only. A store id it
+  finds is checked by hand (on 11 Dec every match was a common English word that main's own files use). Long digit runs
+  it counts are checked against the practice's data too: on 11 Dec they were commit hashes made only of digits, the
+  session's scratch path, invented dates and invented numbers that the data does not hold.
+- `taskvals_check.py` looks for the judge read's real amounts (an amount with cents other than .00 that main never
+  holds) in a diff or in files. On 11 Dec two list-fix reviews found that builders had copied a few of them, with code
+  combinations and day offsets, into early test commits that later commits replaced; the saved list patches held 5 of
+  them. Every list branch is folded into clean commits before it is merged, and the saved patches are made again.

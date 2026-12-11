@@ -1,0 +1,33 @@
+--- remitwatch/archive_rules.py	2026-12-11 11:24:56.446529593 +0000
++++ /tmp/claude-0/s/930212557688/scratchpad/rv3det_k2/trees/proto/remitwatch/archive_rules.py	2026-12-11 11:46:16.975686241 +0000
+@@ -2272,13 +2272,14 @@
+         if any(_same_payer(x, a) and x.line_key != a.line_key and x.status != REVERSAL_STATUS and _after(x, a)
+                and _attribute(a, x, gm) != "other" for x in ans):
+             continue                    # the payer answered again since: its newest answer counts
+-        sec = [x for x in ans if not _same_payer(x, a) and x.status in SECONDARY_STATUSES and x.standing > 0 and _after(x, a)
+-               and _attribute(a, x, gm) != "other"]
++        sec = [x for x in ans if not _same_payer(x, a) and (x.status in SECONDARY_STATUSES
++                                                            or (x.status in PRIMARY_STATUSES and _after_other_payer(x)))
++               and x.standing > 0 and _after(x, a) and _attribute(a, x, gm) != "other"]
+         if not sec:
+             continue
+         first_sec = min((x.paid_on or "") for x in sec)
+-        if any(x.line_key != a.line_key and (x.paid or 0) > 0 and x.status in PRIMARY_STATUSES and (x.paid_on or "") <= first_sec
+-               for x in ans):
++        if any(x.line_key != a.line_key and (x.paid or 0) > 0 and x.status in PRIMARY_STATUSES and not _after_other_payer(x)
++               and (x.paid_on or "") <= first_sec for x in ans):
+             continue                    # a primary payment is on file (standing: rules 1 to 3; taken back: the secondary
+             #                             paid on the answer that was taken back)
+         exp = f.get("expected_cents") or 0
+--- remitwatch/detect.py	2026-12-11 11:24:57.553380556 +0000
++++ /tmp/claude-0/s/930212557688/scratchpad/rv3det_k2/trees/proto/remitwatch/detect.py	2026-12-11 11:46:17.004308411 +0000
+@@ -4740,7 +4740,8 @@
+         if exp and l.get("payer_kind") == "medicare":
+             payer = l.get("payer_id") or l.get("payer_name")
+             events = [e for e in self.paid_events.get(key, ()) if (e[2] or 0) > 0 and pays_part(event_part(e), part)]
+-            other = [e for e in events if e[6] != payer and e[3] in ("2", "3", "20", "21")]
++            other = [e for e in events if e[6] != payer and (e[3] in ("2", "3", "20", "21")
++                                                             or (e[3] in ("1", "19") and self._after_other_payer(self._line_of(e[8]) or {"line_key": e[8]})))]
+             # Medicare paid the service again since (its own payment stands): the item is closed by that payment, and what came
+             # back after the denial is both shares, its own and the coinsurance the other payer paid on it: the whole worth
+             again = any(e[6] == payer and e[3] in ("1", "19") for e in events)
