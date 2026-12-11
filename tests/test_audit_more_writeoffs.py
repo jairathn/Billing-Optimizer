@@ -470,20 +470,22 @@ def test_medicaids_denial_counts_when_medicaid_is_not_the_second_payer_on_file(k
 
 # ============================================================================== AW9a: the bill of the 835 EMA posted on the line
 def posted(c, link: int, trace_key: str | None, *, svc: str = "2026-03-02", code: str = "11102", day: str = POSTED,
-           patient: str = "Testpatient, Alpha", check: str = "880000001") -> None:
-    """EMA's posting of a check on its line ($0: a denial), the check the ledger matched exactly to the 835 payment
-    `trace_key` (None: a check no 835 carries), with EMA's patient keyed as EMA keys it."""
+           patient: str = "Testpatient, Alpha", check: str = "880000001", payer: str = BC_EMA) -> None:
+    """EMA's posting of a check on its line ($0: a denial) under a payer, the check the ledger matched exactly to the 835
+    payment `trace_key` (None: a check no 835 carries), with EMA's patient keyed as EMA keys it."""
     c.execute("""INSERT OR REPLACE INTO ema_line_payments (link, svc, cpt, check_no, posted, payer, role, ins_paid, rows, in_835,
                  trace_key, name_key) VALUES (?, ?, ?, ?, ?, ?, 'primary', 0, 1, ?, ?, ?)""",
-              (link, svc, code, check, day, BC_EMA, int(trace_key is not None), trace_key, er.name_key(er.stored_salt(c), patient)))
+              (link, svc, code, check, day, payer, int(trace_key is not None), trace_key, er.name_key(er.stored_salt(c), patient)))
     c.commit()
 
 
 def answered(c, bill: int, *, svc: str = "2026-03-02", code: str = "11102", last: str = "TESTPATIENT", first: str = "ALPHA",
-             day: str = POSTED, corrected: tuple | None = None) -> str:
-    """Blue Cross's 835 denial (CO-97) of a line of claim ZZ00T<bill>C001 for this patient (and the name the payer corrected
-    it to, NM1*74, last and first). Returns its payment's key."""
-    lk = remit(c, day, f"ZZ00T{bill:04d}C001", [(code, 200, 0, [("CO", "97", 200)], svc)], **BC)[0]
+             day: str = POSTED, corrected: tuple | None = None, charge: float = 200, payer: dict | None = None,
+             status: str = "1") -> str:
+    """A payer's 835 denial (CO-97; Blue Cross unless another is given; as the first payer unless a claim status says
+    otherwise) of a line of claim ZZ00T<bill>C001 for this patient (and the name the payer corrected it to, NM1*74, last
+    and first). Returns its payment's key."""
+    lk = remit(c, day, f"ZZ00T{bill:04d}C001", [(code, charge, 0, [("CO", "97", charge)], svc)], status=status, **(payer or BC))[0]
     c.execute("""UPDATE claims SET patient_last = ?, patient_first = ?, corrected_patient_last = ?, corrected_patient_first = ?
                  WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)""", (last, first, *(corrected or (None, None)), lk))
     c.commit()
@@ -556,3 +558,78 @@ def test_a_line_whose_ar_names_another_claim_id_than_the_835_is_held_by_that_835
     mine = [(lst, x["finding_id"]) for lst in ("gap", "listed") for x in sc.audit_lists(kstore.conn, lst, limit=10_000)
             if x["category"] == CAT and x["key"] == "ZZ00T0001|2026-03-02|11102"]
     assert mine == ([("listed", f[0]["finding_id"])] if same_patient else [("gap", None)])
+
+
+# ============================================================================== AW2: the window runs from the payer's remittance
+MCP = dict(payer=MC, payer_id="MC001")
+
+
+def test_an_automatic_write_off_is_dated_by_the_835_ema_posted_it_from(kind):
+    """Medicare's 835 of Jan 5 denied 17003 (CO-97); EMA posted it on Jan 25 (a 20-day lag) and wrote the denial off. The
+    payer's window runs from its remittance, as detection dates its item: Medicare's 120 days from the 835 (May 10), never from
+    EMA's posting (May 30), when the check EMA posted that day is matched exactly to an 835 that answered the service: the
+    line's own (bill 701), or the same patient's under the bill of another claim id (bill 704). EMA's posting dates the line
+    when the 835 matched to the check has no line of the service (bill 702), when EMA's check is one no 835 carries (bill
+    703), when the 835's line is another patient's (bill 705), or when EMA posted the check on another day than the first
+    denial (bill 706). Of two 835s of the payer that denied EMA posted that day (bill 707: Jan 5, then Jan 12 again), the
+    newer dates it, as the denial rule dates a service by its newest answer; a supplement's 835 of Jan 20 posted beside
+    Medicare's of Jan 5 (bill 708, Medicare's denial) never dates it. Where no reason names the payer that denied (bill
+    709), the 835 EMA posted that day dates it. On May 20 the lines dated by the 835 of Jan 5 are past their window, the
+    others still counted."""
+    c = kind.conn
+    usual(c, code="17003", paid=6, charge=30, **MCP)
+    tk = {701: answered(c, 701, svc="2025-12-15", code="17003", charge=30, day="2026-01-05", payer=MCP),
+          702: answered(c, 712, svc="2025-12-15", code="17000", charge=30, day="2026-01-05", payer=MCP),
+          704: answered(c, 714, svc="2025-12-15", code="17003", charge=30, day="2026-01-05", payer=MCP),
+          705: answered(c, 715, svc="2025-12-15", code="17003", charge=30, day="2026-01-05", payer=MCP, last="SAMPLE", first="BRAVO"),
+          706: answered(c, 706, svc="2025-12-15", code="17003", charge=30, day="2026-01-05", payer=MCP)}
+    sup = dict(payer="SUPPLEMENT TEST PLAN", payer_id="SP001")
+    tk[709] = answered(c, 709, svc="2025-12-15", code="17003", charge=30, day="2026-01-05", payer=MCP)
+    for n in range(701, 710):
+        written_off(c, n, svc="2025-12-15", code="17003", group="Medicare (other)", kind="medicare", payer=MC_EMA, charges=3000,
+                    written=3000, posted="2026-01-25", reasons=(("CO", "97", "bundling", "" if n == 709 else MC_EMA, 3000, "2026-01-25"),))
+        if n not in (707, 708):
+            posted(c, n, tk.get(n), svc="2025-12-15", code="17003", day="2026-01-26" if n == 706 else "2026-01-25", payer=MC_EMA)
+    for n, day, check, who, status, by in ((707, "2026-01-12", "880000002", MCP, "1", MC_EMA),
+                                           (707, "2026-01-05", "880000003", MCP, "1", MC_EMA),
+                                           (708, "2026-01-05", "880000004", MCP, "1", MC_EMA),
+                                           (708, "2026-01-20", "880000005", sup, "2", "Supplement Test Plan")):
+        posted(c, n, answered(c, n, svc="2025-12-15", code="17003", charge=30, day=day, payer=who, status=status), svc="2025-12-15",
+               code="17003", day="2026-01-25", check=check, payer=by)
+    key = {n: f"ZZ00T{n:04d}|2025-12-15|17003" for n in range(701, 710)}
+    day = {701: "2026-05-10", 704: "2026-05-10", 707: "2026-05-17", 708: "2026-05-10", 709: "2026-05-10"}
+    assert rows_of(kind) == sorted((key[n], 600, "Medicare (other)", day.get(n, "2026-05-30")) for n in range(701, 710))
+    assert [k for k, *_r in rows_of(kind, "2026-05-20")] == [key[n] for n in (702, 703, 705, 706)]
+
+
+def test_a_line_the_835_denied_is_past_its_window_when_detection_lets_its_item_expire(kstore, ledger, tmp_path):
+    """The real run: Medicare's 835 of Jan 5 denied 17003 CO-97; EMA posted it on Jan 25 and wrote it off. On May 3 the line
+    is listed, dated as detection dates its item (May 10); on May 20 detection's item has expired and the line is past its
+    window, never a gap with an expired item."""
+    svc = D(2025, 12, 15)
+    s = svc.isoformat()
+    history(kstore, {"17000": (120, 65), "17003": (30, 6), "99213": (150, 90)}, payer=MC, svc="2025-11-03", paid_on="2025-11-20")
+    remit_835(kstore, trace=F.check_no(1), paid_on="2026-01-05", payer=MC,
+              claims=[{"pcn": F.claim_id(1), "lines": [(s, "17000", 120, 65, [("CO", "45", 55)]),
+                                                       (s, "17003", 30, 0, [("CO", "97", 30)])]}])
+    mp, post = P["medicare"], D(2026, 1, 25)
+    rows = [charge(F.link_no(1), cpt="17000", amount=120, svc=svc, primary=mp),
+            charge(F.link_no(1), cpt="17003", amount=30, svc=svc, primary=mp),
+            pay(F.link_no(1), F.check_no(1), 65, cpt="17000", svc=svc, posted=post, payer=mp, primary=mp),
+            adj(F.link_no(1), "CO-45", 55, cpt="17000", svc=svc, posted=post, contractual=True, payer=mp, primary=mp),
+            pay(F.link_no(1), F.check_no(1), 0, cpt="17003", svc=svc, posted=post, payer=mp, primary=mp),
+            adj(F.link_no(1), "CO-97", 30, cpt="17003", svc=svc, posted=post, payer=mp, primary=mp),
+            later_charge(posted=D(2026, 5, 20), svc=D(2026, 5, 10))]
+    load(kstore, ledger, tmp_path, rows)
+    run(kstore, today=TODAY)
+    f = [x for x in items(kstore) if x["procedure_code"] == "17003"]
+    assert [(x["work_state"], x["appeal_deadline"]) for x in f] == [("work_now", "2026-05-10")]
+    sc.self_audit(kstore.conn, today=TODAY, force=True, why="world")
+    mine = lambda lst: [(x["category"], x["deadline"]) for x in sc.audit_lists(kstore.conn, lst, limit=10_000)  # noqa: E731
+                        if x["key"].endswith("|2025-12-15|17003")]
+    assert mine("listed") == [(CAT, "2026-05-10")] and not mine("gap")
+    run(kstore, today="2026-05-20")
+    assert [x["state_rule"] for x in items(kstore) if x["procedure_code"] == "17003"] == ["expired"]
+    sc.self_audit(kstore.conn, today="2026-05-20", force=True, why="world")
+    assert not mine("gap") and not mine("listed")
+    assert [x for x in mine("past_window")] == [(CAT, "2026-05-10")]

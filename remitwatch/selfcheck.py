@@ -6008,7 +6008,8 @@ class _Facts:
         """The 835 lines EMA posted on each of these EMA lines (the audit's service keys): of the payments EMA posted on a
         line, those whose check the ledger matched to an 835 payment exactly (ema_line_payments.trace_key), and on that
         payment the lines of the same date of service and code (the code billed), as {key: [(bill, the 835's payment
-        date, the day EMA posted it, same)]}. `same`: the 835's line is the service's own (its bill is the line's), or
+        date, the day EMA posted it, same, the payer EMA posted it under)]}. `same`: the 835's line is the service's own
+        (its bill is the line's), or
         its claim names the same patient as EMA's line (its name or its corrected name, keyed as EMA keys a name):
         another patient's line on the same check never is. One join of these lines' postings (ema_line_payments' own
         key) and one pass over the 835 lines of their payments (temp.sc_svc); a claim's patient is read (its own key)
@@ -6024,16 +6025,16 @@ class _Facts:
                 want[(int(link), key[1], key[2])] = key
         if not want:
             return out
-        posts: dict[tuple, set] = defaultdict(set)      # key: {(the 835 payment, the day EMA posted it, EMA's patient)}
+        posts: dict[tuple, set] = defaultdict(set)      # key: {(the 835 payment, the day EMA posted it, EMA's patient, payer)}
         conn.execute("DROP TABLE IF EXISTS temp.sc_wo_lines")
         conn.execute("CREATE TEMP TABLE sc_wo_lines (link INTEGER, svc TEXT, cpt TEXT, PRIMARY KEY (link, svc, cpt))")
         try:
             conn.executemany("INSERT OR IGNORE INTO temp.sc_wo_lines VALUES (?, ?, ?)", sorted(want))
-            for link, svc, cpt, tk, day, nk in conn.execute(
-                    """SELECT x.link, x.svc, x.cpt, y.trace_key, y.posted, y.name_key FROM temp.sc_wo_lines x
+            for link, svc, cpt, tk, day, nk, payer in conn.execute(
+                    """SELECT x.link, x.svc, x.cpt, y.trace_key, y.posted, y.name_key, y.payer FROM temp.sc_wo_lines x
                        JOIN ema_line_payments y ON y.link = x.link AND y.svc = x.svc AND y.cpt = x.cpt
                        WHERE COALESCE(y.trace_key, '') <> ''"""):
-                posts[want[(int(link), svc, cpt)]].add((str(tk), str(day or "")[:10], nk))
+                posts[want[(int(link), svc, cpt)]].add((str(tk), str(day or "")[:10], nk, str(payer or "")))
         finally:
             conn.execute("DROP TABLE IF EXISTS temp.sc_wo_lines")
         if not posts:
@@ -6043,7 +6044,7 @@ class _Facts:
         conn.execute("CREATE TEMP TABLE sc_wo_traces (tk TEXT, svc TEXT, code TEXT, PRIMARY KEY (tk, svc, code))")
         try:
             conn.executemany("INSERT OR IGNORE INTO temp.sc_wo_traces VALUES (?, ?, ?)",
-                             sorted({(tk, k[1], k[2]) for k, ps in posts.items() for tk, _d, _n in ps}))
+                             sorted({(tk, k[1], k[2]) for k, ps in posts.items() for tk, _d, _n, _py in ps}))
             for tk, svc, code, b, paid_on, ck in conn.execute(
                     """SELECT tk, SUBSTR(svc, 1, 10), code, bill, paid_on, ck FROM temp.sc_svc
                        WHERE (tk, SUBSTR(svc, 1, 10), code) IN (SELECT tk, svc, code FROM temp.sc_wo_traces)"""):
@@ -6054,14 +6055,14 @@ class _Facts:
         salt, names = None, {}
         for key, ps in posts.items():
             got = set()
-            for tk, day, nk in ps:
+            for tk, day, nk, payer in ps:
                 for b, paid_on, ck in found.get((tk, key[1], key[2]), ()):
                     if b != key[0] and nk is not None and ck not in names:
                         if salt is None:
                             from .ema_reports import stored_salt
                             salt = stored_salt(conn) or b""
                         names[ck] = self._patient_keys(ck, salt)
-                    got.add((b, paid_on, day, b == key[0] or (nk is not None and nk in names.get(ck, ()))))
+                    got.add((b, paid_on, day, b == key[0] or (nk is not None and nk in names.get(ck, ())), payer))
             if got:
                 out[key] = sorted(got)
         return out
@@ -6497,18 +6498,21 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     _Facts.first_mod), as is a code the owner accepted as the payer's policy for that date of service when the pattern's
     evidence named every reason of the line (_Facts.policy_holds). G2211 and the post-op visit are read as the denial
     rule reads them (no money beside a visit with modifier 25, or for 99024; the owner's G2211 question holds its payer's
-    G2211). Dated by the payer's window from that day: a line past it is counted past its window. The payer is the one
-    that denied, whose name EMA posted the first denial's reasons under (_Facts.denier), never EMA's primary payer when
-    that is another payer group: its window, its usual payment and its rules size and date the line. When that payer is
-    Medicaid as the second payer on file, it owes nothing beyond its own rate (the answer key's R3, as detection's C5
-    reads it): the line counts only where Medicaid's usual payment is above what came in. Its reasons are
-    read as the denial rule reads them (CO-42 and B6 are routine: a line with only routine reasons is no denial); what
-    the payer allowed onto the patient's share (the 835's PR 1-3 of its answers, or what EMA's allowed amount leaves
-    beyond the insurance money) is the patient's, never the payer's: with what came in it settles the line at 80% of the
-    usual amount, and an open line is worth what both leave; and a line whose charge EMA reversed (a claim voided: net
-    charges at or below zero after a charge posting) is no money. When EMA's A/R names another claim id than the 835 whose
-    check EMA posted on the line (_Facts.posted_835: the same date, code and patient), that bill's items of the service
-    hold the line when nothing holds its own key, as they hold the 835's own line."""
+    G2211). Dated by the payer's window from its remittance, as detection dates the 835's item: the 835's payment date
+    when the check EMA posted on that day under the payer that denied is matched exactly to an 835 that answered the
+    service (the line's own, or the same patient's under another bill: _Facts.posted_835; the newest of two), else that
+    day; a line past it is counted past its window. The
+    payer is the one that denied, whose name EMA posted the first denial's reasons under (_Facts.denier), never EMA's
+    primary payer when that is another payer group: its window, its usual payment and its rules size and date the line.
+    When that payer is Medicaid as the second payer on file, it owes nothing beyond its own rate (the answer key's R3,
+    as detection's C5 reads it): the line counts only where Medicaid's usual payment is above what came in. Its reasons
+    are read as the denial rule reads them (CO-42 and B6 are routine: a line with only routine reasons is no denial);
+    what the payer allowed onto the patient's share (the 835's PR 1-3 of its answers, or what EMA's allowed amount
+    leaves beyond the insurance money) is the patient's, never the payer's: with what came in it settles the line at 80%
+    of the usual amount, and an open line is worth what both leave; and a line whose charge EMA reversed (a claim
+    voided: net charges at or below zero after a charge posting) is no money. When EMA's A/R names another claim id than
+    the 835 whose check EMA posted on the line (_Facts.posted_835: the same date, code and patient), that bill's items
+    of the service hold the line when nothing holds its own key, as they hold the 835's own line."""
     from .ema_checks import _same_payer
 
     def reached(e: dict) -> bool:
@@ -6556,7 +6560,15 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
                 or (e["last_paid"] and e["last_paid"] > e["den_first"])):
             continue
         top = sorted(codes)
-        deadline = _appeal_end(grp, kind, e["den_first"], key[1], **_rule_facts(
+        # the payer's window runs from its remittance, as detection dates the 835's item, never from the day EMA posted it:
+        # the 835's payment date when the check EMA posted on the day of the first denial, under the payer that denied (any
+        # payer's when no reason names one), is matched exactly to an 835 that answered the service (its own line, or the
+        # same patient's under another bill), the newest of two such answers as the denial rule dates a service; another
+        # payer's 835 posted that day (a supplement's crossover) never dates it; EMA's posting otherwise
+        answered = max((p for _b, p, d, same, py in posted.get(key, ())
+                        if same and p and d == e["den_first"] and (not by or py.strip().upper() == str(by).strip().upper())),
+                       default=None) or e["den_first"]
+        deadline = _appeal_end(grp, kind, answered, key[1], **_rule_facts(
             plan=plan, payer_name=payer, carc=top[0] if len(top) == 1 else None, paid=e["ins_paid"] > 0))
         if not deadline or amount <= 0:
             continue
@@ -6579,7 +6591,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
             who = g2211_who({"payer_group": grp, "payer_name": payer})
         # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
         # patient's line on the same check
-        alt = sorted({f"{b}|{key[1]}|{key[2]}" for b, _p, _d, same in posted.get(key, ()) if same and b != key[0]})
+        alt = sorted({f"{b}|{key[1]}|{key[2]}" for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
         hold = {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}
         if alt:
             hold["alt"] = alt
