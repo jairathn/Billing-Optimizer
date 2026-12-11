@@ -515,7 +515,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             why = (f"The visit, CPT {code}, was a significant, separately identifiable evaluation beyond the pre-procedure work of the "
                    f"same-day {same_day}, as the attached note documents" + (":" + note if note else ": [describe the separate problem "
                                                                                       "evaluated and managed]."))
-            body = "\n".join([said, "", why, "", f"Those procedures have a 0- or 10-day global period, so the visit takes modifier 25. "
+            body = "\n".join([said, "", why, "", "Those procedures have a 0- or 10-day global period, so the visit takes modifier 25. "
                               "Modifier 57, which the claim carried, applies to the decision for a major surgery only.", "",
                               f"We ask that CPT {code} be reprocessed with modifier 25 in place of 57 and paid."])
             ask = (f"Requested action: reprocess CPT {code} with modifier 25 in place of 57 and pay the allowed amount of "
