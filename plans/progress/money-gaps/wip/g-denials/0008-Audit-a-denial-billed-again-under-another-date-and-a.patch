@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 03:41:53 +0000
-Subject: [PATCH 08/11] Audit: a denial billed again under another date and
+Subject: [PATCH 08/13] Audit: a denial billed again under another date and
  answered there is that date's money (DN5)
 
 The self-audit read a denial as billed again under another date only when the

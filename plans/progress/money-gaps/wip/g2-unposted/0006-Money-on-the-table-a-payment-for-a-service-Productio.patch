@@ -1,3 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:19:26 +0000
+Subject: [PATCH 6/9] Money on the table: a payment for a service Production
+ cannot show is counted unchecked (NP6b)
+
+The audit counted a check EMA never posted as money to post whenever the payment
+fell inside the span of EMA's checks, even for a service EMA's Production report
+does not hold: a service before or after the report's service dates, or one
+whose report was made before EMA could have posted the check. Detection (C4)
+stays silent on such a payment, since the report cannot show EMA's lines for it;
+the audit counted a gap no item holds, for money EMA may well have posted.
+
+Now each claim of such a check is read as C4 reads a payment
+(ema_checks._remit_covered), claim by claim: it is checked when its service
+dates (its statement dates, else its lines' first and last) are in a current
+service-date box reported at least 21 days after the payment, or when the
+posted-date boxes cover the payment. Any other claim's money is counted with
+the payments that could not be checked (the not_posted row's unchecked figures),
+once per payment, and is left out of its bill's comparison. A store with EMA's
+checks and no Production file on file is judged as before.
+
+Tests: tests/test_audit_unposted_more.py, on the file store, the compact store
+and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py           |  71 +++++++++++++--
+ tests/test_audit_unposted_more.py | 143 ++++++++++++++++++++++++++++++
+ 2 files changed, 207 insertions(+), 7 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 674c8ecac1b460670101c017bcd14ed0cb318945..3de6367e548812f1e0425d9352ae4f6881f4967c 100644
 --- a/remitwatch/selfcheck.py
@@ -145,7 +177,7 @@ index 674c8ecac1b460670101c017bcd14ed0cb318945..3de6367e548812f1e0425d9352ae4f68
              s = d["svc"].setdefault((str(svc)[:10], code or ""), {"net": 0, "all": 0, "np": 0, "ck": 0, "by": Counter(),
                                                                      "pays": defaultdict(list), "tks": set(),
 diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
-index 64b09511c6b4112d82e28dff111405c5fc963745..c57e37a1c3b3de789dc995fa1cd2a84e39c57402 100644
+index 64b09511c6b4112d82e28dff111405c5fc963745..7f050b86da8728b82f21d018058eb24bba163926 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
 @@ -17,6 +17,9 @@ each fixed in the audit's own rule (never detection's code):
@@ -158,7 +190,7 @@ index 64b09511c6b4112d82e28dff111405c5fc963745..c57e37a1c3b3de789dc995fa1cd2a84e
  
  Each scenario builds a store with the builders of tests/test_guard_unposted_claims.py (835s written straight into the
  store, EMA's Production and A/R reports read by the real readers and the ledger), runs the real detection, then the weekly
-@@ -813,3 +816,96 @@ def test_np8_4_on_a_bill_with_no_ema_lines_a_takeback_leaves_the_largest_service
+@@ -813,3 +816,143 @@ def test_np8_4_on_a_bill_with_no_ema_lines_a_takeback_leaves_the_largest_service
          return out
      o = one_run(world, monkeypatch, build)
      assert to_post_of(o, 88) == [(lk(88), 9000)], (held(o), o["row"])
@@ -194,6 +226,46 @@ index 64b09511c6b4112d82e28dff111405c5fc963745..c57e37a1c3b3de789dc995fa1cd2a84e
 +    assert unchecked(o) == (1, 8500), o["row"]
 +
 +
++def test_np6b_two_claims_of_one_payment_outside_the_box_are_one_payment_unchecked(world, monkeypatch):
++    """Claims 25 and 28 of one check, both of services before the box: one payment, $85 and $40, could not be checked."""
++    def build(s, rows, pcns):
++        return {"pay": G.remit(s, trace="880000025", paid_on="2026-03-20",
++                               claims=[{"pcn": F.claim_id(25), "lines": [G.ln("99213", 150, 85, [("CO", "45", 65)], svc="2026-02-15")]},
++                                       {"pcn": F.claim_id(28), "lines": [G.ln("99212", 120, 40, [("CO", "45", 80)], svc="2026-02-16")]}])}
++    o = one_run(world, monkeypatch, build)
++    assert o["gaps"] == [] and o["lines"] == [] and unchecked(o) == (1, 12500), (o["lines"], o["row"])
++
++
++def test_np6b_a_claims_statement_dates_decide_as_c4_reads_them(world, monkeypatch):
++    """Claim 29's line is of 2 Mar (inside the box), but the claim's statement starts on 15 Feb, before it: C4 reads the
++    claim's statement dates first, so the report cannot show it, and neither can the audit."""
++    def build(s, rows, pcns):
++        tk = G.remit(s, trace="880000029", paid_on="2026-03-20",
++                     claims=[{"pcn": F.claim_id(29), "lines": [G.ln("99213", 150, 85, [("CO", "45", 65)])]}])
++        s.conn.execute("UPDATE claims SET statement_from = '2026-02-15' WHERE transaction_key = ?", (tk,))
++        s.conn.commit()
++        rows += [G.charge(F.link_no(29), status="Payment Pending")]
++        pcns += [29]
++        return {"pay": tk}
++    o = one_run(world, monkeypatch, build)
++    assert o["items"] == [] and o["gaps"] == [] and o["lines"] == [] and unchecked(o) == (1, 8500), (o["lines"], o["row"])
++
++
++def test_np6b_a_takeback_outside_the_box_is_never_counted_as_money_unchecked(world, monkeypatch):
++    """The check EMA never posted took claim 25's $85 back (a reversal of a service before the box) and paid claim 27 (2 Mar)
++    $100: no dollars below zero are counted as a payment that could not be checked, and bill 25 has no line."""
++    def build(s, rows, pcns):
++        out = {"pay": G.remit(s, trace="880000025", paid_on="2026-03-20",
++                              claims=[{"pcn": F.claim_id(25), "status": "22",
++                                       "lines": [G.ln("99213", -150, -85, [("CO", "45", -65)], svc="2026-02-15")]},
++                                      {"pcn": F.claim_id(27), "lines": [G.ln("99213", 150, 100, [("CO", "45", 50)])]}])}
++        rows += [G.charge(F.link_no(27), status="Payment Pending")]
++        pcns += [27]
++        return out
++    o = one_run(world, monkeypatch, build)
++    assert not unchecked(o)[0] and not to_post_of(o, 25), (o["row"], held(o))
++
++
 +def test_np6b_money_the_claim_was_paid_above_its_line_is_counted_unchecked_too(world, monkeypatch):
 +    """The claim was paid $90, $85 on its line and $5 at the claim's level (interest): all of it is unchecked, never a line
 +    under no code."""
@@ -223,28 +295,34 @@ index 64b09511c6b4112d82e28dff111405c5fc963745..c57e37a1c3b3de789dc995fa1cd2a84e
 +
 +
 +def test_np6b_a_posted_date_box_covers_the_payment_whatever_its_service_date(world, monkeypatch):
-+    """Production filtered by posted date (its first posting more than 45 days after its first service) holds every posting
-+    of its posted dates: the $85 paid on 20 Mar is checked, and EMA never posted it."""
-+    def build(s, rows, pcns):
-+        out = outside_the_box(s, rows, pcns)
-+        rows += [G.charge(F.link_no(26), svc=D(2025, 11, 3), posted=D(2026, 3, 2))]
-+        return out
-+    o = one_run(world, monkeypatch, build)
++    """Beside the frame's file (by service date), a second Production file filtered by posted date (10 Mar to 30 Apr; its
++    first posting more than 45 days after its first service) holds every posting of those days: the $85 paid on 20 Mar for
++    a service before the first file's box is checked, and EMA never posted it (C4 lists it)."""
++    w = world
++    rows, pcns = [], []
++    outside_the_box(w.s, rows, pcns)
++    frame(w.s, rows, pcns)
++    G.load(w.s, w.lg, w.tmp, rows, G.pairs(*sorted(set(pcns))))
++    G.load(w.s, w.lg, w.tmp, [G.charge(F.link_no(26), svc=D(2025, 11, 3), posted=D(2026, 3, 10)),
++                              G.charge(F.link_no(36), svc=D(2025, 12, 3), posted=D(2026, 4, 30))])
++    G.run(w.s, today=TODAY)
++    o = observe(w, TODAY, monkeypatch)
 +    from remitwatch import ema_reports as er
-+    assert [b["scope"] for b in er.coverage(world.s.conn)["production"]] == ["posted"]
-+    assert [(k, c) for k, c, _h in held(o)] == [(lk(25, svc="2026-02-15"), 8500)] and not unchecked(o)[0], (held(o), o["row"])
++    assert sorted(b["scope"] for b in er.coverage(w.s.conn)["production"]) == ["posted", "service"]
++    assert held(o) == [(lk(25, svc="2026-02-15"), 8500, "listed")] and not unchecked(o)[0], (held(o), o["row"])
 +
 +
 +def test_np6b_a_box_reported_too_soon_after_the_payment_cannot_show_it(world, monkeypatch):
-+    """Two Production files: one of 2025 services (as of 30 Jun 2025) and the frame's of 2026. A check of 20 Mar 2026 EMA
-+    never posted paid a service of 2 Jun 2025: the 2025 file's box holds that day, but it was reported long before EMA could
-+    have posted the check (C4 asks for an as-of at least 21 days after the payment): unchecked."""
++    """Two Production files: one of 2025 services (2 Jun to 30 Jun, as of 30 Jun 2025) and the frame's of 2026. A check of
++    20 Mar 2026 EMA never posted paid a service of 10 Jun 2025: the 2025 file's box holds that day, but it was reported long
++    before EMA could have posted the check (C4 asks for an as-of at least 21 days after the payment): unchecked."""
 +    w = world
 +    rows, pcns = [], []
 +    G.remit(w.s, trace="880000040", paid_on="2025-06-20",
 +            claims=[{"pcn": F.claim_id(40), "lines": [G.ln("99212", 90, 50, [("CO", "45", 40)], svc="2025-06-02")]}])
 +    old = [G.charge(F.link_no(40), cpt="99212", amount=90, svc=D(2025, 6, 2)),
-+           G.pay(F.link_no(40), "880000040", 50, cpt="99212", svc=D(2025, 6, 2), posted=D(2025, 6, 30))]
++           G.pay(F.link_no(40), "880000040", 50, cpt="99212", svc=D(2025, 6, 2), posted=D(2025, 6, 30)),
++           G.charge(F.link_no(42), cpt="99212", amount=90, svc=D(2025, 6, 30))]
 +    G.load(w.s, w.lg, w.tmp, old, G.pairs(40))
 +    G.remit(w.s, trace="880000041", paid_on="2026-03-20",
 +            claims=[{"pcn": F.claim_id(41), "lines": [G.ln("99213", 150, 85, [("CO", "45", 65)], svc="2025-06-10")]}])
@@ -253,5 +331,9 @@ index 64b09511c6b4112d82e28dff111405c5fc963745..c57e37a1c3b3de789dc995fa1cd2a84e
 +    G.run(w.s, today=TODAY)
 +    o = observe(w, TODAY, monkeypatch)
 +    from remitwatch import ema_reports as er
-+    assert sorted(b["as_of"] for b in er.coverage(w.s.conn)["production"]) == ["2025-06-30", "2026-05-01"]
++    assert sorted((b["svc_lo"], b["svc_hi"], b["as_of"]) for b in er.coverage(w.s.conn)["production"]) == [
++        ("2025-06-02", "2025-06-30", "2025-06-30"), ("2026-03-02", "2026-03-20", "2026-05-01")]
 +    assert o["gaps"] == [] and o["lines"] == [] and unchecked(o) == (1, 8500), (o["lines"], o["row"])
+-- 
+2.43.0
+

@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:44:53 +0000
+Subject: [PATCH 20/20] Money on the table: the takeback rule's docstring
+ rewrapped, its words unchanged (takebacks-2)
+
+The takebacks-2 commits left short, broken lines in _cov_takebacks's docstring. The words are the same; only the line
+breaks move, so it reads in whole lines of at most 120 characters. No rule changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py | 37 ++++++++++++++++++-------------------
+ 1 file changed, 18 insertions(+), 19 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 6f615486f055f62b3a0a3612e04782af282b05ff..23000348a8cb21fd5c42fb2296f3d6c3f77e6e2f 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7516,25 +7516,24 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     an answer that stands and denies the service, is the denial rule's line when that rule counted it sized by a usual
+     amount (its window, its reading of EMA, the denial's items; detection makes no TAKEBACK beside the new answer), and
+     one answered again onto the patient (PR-204, PR-96) is the patient's, counted apart (TB10: _redenied). Else worth
+-    what was taken, up to W less
+-    N and that share, dated by the window of the payer that took it back from the newest takeback (a line past it is
+-    counted past its window), under the filing indicator of the payment that takeback took (detection's item sits on
+-    the paying line, and the states date it by that line's plan: a Medicare Advantage payment reversed with no filing
+-    indicator, or another, is worked inside the plan's window; the takeback's own when that payment names none or it
+-    took none on file: the third review of takebacks-2), and held by the items of the service's own key and of the keys
+-    it was paid again, billed again or filed under ('also': a listed denial of the bill it was billed again on is the
+-    work on it). Read from the run's 835 table, and the adjustments of the answers that can set the price in one pass
+-    (_after_other_payer). The recoupments a payer takes from whole payments (PLB WO, FB, J1) are counted in the account
+-    of the payments' own adjustments (_cov_fees), not judged claim by claim here: that needs detection's ledger of what
+-    each took (ledger_taken). In every part of the rule (what stands, the share moved, the recode, TB10, TB14 and TB15)
+-    a payer's rows are told from another's by payer id, else name (_payer_key, _same_payer: two ids under one name are
+-    one payer),
+-    never by the filing indicator, as detection's ledger pairs a reversal with a payment: a reversal that names none, or
+-    another, is still its payer's (the review of takebacks-2). Two ids under two names are two payers, unless the
+-    reversal names the payment's own claim number within one payer company: once it has taken what its own payer's
+-    payments stand at, it takes that payment of its amount made before it, as detection's ledger pairs it (Wausau for
+-    UMR: _what_stands, the third review of takebacks-2). The filing indicator's payer group sets only the usual amount,
+-    the window and the group the line names (the window and the group by the payment the newest takeback took)."""
++    what was taken, up to W less N and that share, dated by the window of the payer that took it back from the newest
++    takeback (a line past it is counted past its window), under the filing indicator of the payment that takeback took
++    (detection's item sits on the paying line, and the states date it by that line's plan: a Medicare Advantage payment
++    reversed with no filing indicator, or another, is worked inside the plan's window; the takeback's own when that
++    payment names none or it took none on file: the third review of takebacks-2), and held by the items of the
++    service's own key and of the keys it was paid again, billed again or filed under ('also': a listed denial of the bill
++    it was billed again on is the work on it). Read from the run's 835 table, and the adjustments of the answers that
++    can set the price in one pass (_after_other_payer). The recoupments a payer takes from whole payments (PLB WO, FB,
++    J1) are counted in the account of the payments' own adjustments (_cov_fees), not judged claim by claim here: that
++    needs detection's ledger of what each took (ledger_taken). In every part of the rule (what stands, the share moved,
++    the recode, TB10, TB14 and TB15) a payer's rows are told from another's by payer id, else name (_payer_key,
++    _same_payer: two ids under one name are one payer), never by the filing indicator, as detection's ledger pairs a
++    reversal with a payment: a reversal that names none, or another, is still its payer's (the review of takebacks-2).
++    Two ids under two names are two payers, unless the reversal names the payment's own claim number within one payer
++    company: once it has taken what its own payer's payments stand at, it takes that payment of its amount made before
++    it, as detection's ledger pairs it (Wausau for UMR: _what_stands, the third review of takebacks-2). The filing
++    indicator's payer group sets only the usual amount, the window and the group the line names (the window and the
++    group by the payment the newest takeback took)."""
+     if not facts.has_835:
+         return []
+     conn = facts.conn
+-- 
+2.43.0
+

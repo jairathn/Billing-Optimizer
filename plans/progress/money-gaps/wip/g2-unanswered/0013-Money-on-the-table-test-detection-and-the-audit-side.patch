@@ -1,0 +1,441 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:04:59 +0000
+Subject: [PATCH 13/14] Money on the table: test detection and the audit side
+ by side for money never answered (NA2, NA3, NA5, NA6, NA10, NA1c)
+
+The reproductions of the never-answered catalog are now tests of the fixed
+behaviour: each world runs the real detection, then the weekly self-audit,
+on the file store, the compact store and its image opened again after
+detection, and checks that the two agree on the same money. A line never
+answered ends with the item detection dates for it (Medicare's year, a
+claim first charged late, a rejected claim, a payer whose limit is not
+known), and a claim charged on time stays listed to its item's last day
+(NA2). A claim sent again, or first sent late, waits as detection waits or
+is past its window; a claim due after Production's last day is a gap the
+feeds cannot check until detection lists it; a claim EMA alone knows waits
+G8's time from its charge (NA3). The 837 claim's item lists its EMA claim's
+line with or without an A/R row (NA5). A copy of a visit its payer answered
+is counted apart, and one of another charge stays a gap (NA6). A payment
+dated by its service period is read on that day, and is money to post
+(NA10). A G2211 beside a visit billed with modifier 25 is on no list
+(NA1c). On the code before these fixes twelve of the fourteen fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_unanswered_more.py | 382 +++++++++++++++++++++++++++-
+ 1 file changed, 379 insertions(+), 3 deletions(-)
+
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index d03c5e06ef203f90a9cba578d7fa196d1bf0874f..b56031251470a95ae9d7ca7a90b43793b4c7d635 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -4,11 +4,16 @@ plans/progress/money-gaps.md): the weekly self-audit's rule for money never answ
+ line, waits for its answer, finds the item that lists it and reads its 835 lines as detection does, so that a line the
+ worklist rightly leaves alone is never a gap, and a line no item works always is.
+ 
+-Invented data only: made-up claim ids (ZZ00T...), payers and amounts (tests/test_selfcheck.py's builders). Every rule test
+-runs on the server's file store, the compact store of the serverless host and that store's image opened again.
++Invented data only: made-up claim ids (ZZ00T...), payers and amounts (tests/test_selfcheck.py's builders; for the worlds
++detection runs on, tests/ema_fixtures.py and tests/test_ema_wiring.py's). Every rule test runs on the server's file store,
++the compact store of the serverless host and that store's image opened again; the last part runs the real detection
++first and checks that the audit and detection agree on the same money.
+ """
+ from __future__ import annotations
+ 
++import datetime as dt
++import itertools
++import json
+ import os
+ import sys
+ 
+@@ -17,9 +22,15 @@ import pytest
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch import ema_checks as ec  # noqa: E402
++from remitwatch import ema_ledger as el  # noqa: E402
++from remitwatch import ema_reports as er  # noqa: E402
+ from remitwatch import selfcheck as sc  # noqa: E402
++from remitwatch.detect import Detector, ensure_schema  # noqa: E402
++from remitwatch.store import Store  # noqa: E402
++from tests import ema_fixtures as F  # noqa: E402
++from tests import test_ema_wiring as wiring  # noqa: E402
+ from tests.test_audit_money_rules import OTHER, _env, audit, ema_check, gaps, kind, sent, usual  # noqa: E402,F401
+-from tests.test_selfcheck import add_item, ema_line, remit  # noqa: E402
++from tests.test_selfcheck import CAN_SERIALIZE, add_item, ema_line, remit  # noqa: E402
+ 
+ # the invented payers as EMA names them on its lines (payer group, kind, primary payer), and their 835 names for the usual
+ # payment (remit's payer and payer id)
+@@ -713,3 +724,368 @@ def test_NA1c_a_g2211_never_answered_beside_a_visit_billed_with_modifier_25_is_n
+     assert gap or where(kind.conn, f"ZZ00T0341|{g2211_day}|G2211") is None     # no money: on no list, past its window or not
+     assert [(g["category"], g["cents"]) for g in gaps(kind.conn) if g["key"] == "ZZ00T0341|2026-03-02|11102"] == [
+         ("unanswered_in_filing_limit", 9000)]
++
++
++# ============================================================================== detection and the audit side by side
++# The reproductions of plans/progress/money-gaps/scenarios/unanswered_scenarios.py, turned into tests of the fixed behaviour:
++# each world runs the real detection (Detector.run: every item, its state and its date come from the code), then the weekly
++# self-audit, on the server's file store, the serverless compact store and that store's image saved after detection and
++# opened again for the audit (the serverless host's next invocation). The audit and detection must agree on the same money.
++D = dt.date
++P = F.PAYERS
++CAT = "unanswered_in_filing_limit"
++CLAIM_SIGNALS = ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT")
++_RUN = itertools.count(1)
++
++
++class World:
++    """One invented world: a store of one kind, EMA's posting ledger and a folder for the report files."""
++
++    def __init__(self, kind: str, tmp_path):
++        self.kind, self.d = kind, tmp_path
++        self.s = Store(str(tmp_path / "s.sqlite")) if kind == "file" else Store(":memory:", compact=True)
++        er.ensure_schema(self.s.conn)
++        self.s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", ("ab" * 32,))
++        self.s.conn.commit()
++        self.lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
++
++    def load(self, rows, ar=None):
++        wiring.load(self.s, self.lg, self.d, rows, ar)
++
++    def run(self, today: str) -> None:
++        det = Detector(self.s, run_id=f"r{next(_RUN)}", today=today)
++        det.run()
++        assert det.ema_errors == [], det.ema_errors
++        if self.kind == "image":
++            data = self.s.to_bytes()
++            self.s.close()
++            self.s = Store.from_bytes(data)
++            ensure_schema(self.s.conn)
++
++    def close(self):
++        self.lg.close()
++        self.s.close()
++
++
++@pytest.fixture(params=["file", "compact", "image"])
++def w(request, tmp_path, monkeypatch):
++    if request.param == "image" and not CAN_SERIALIZE:
++        pytest.skip("this SQLite build cannot serialize a store image")
++    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
++    for k in ("REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES", "VERCEL_ENV", "ANTHROPIC_BASE_URL"):
++        monkeypatch.delenv(k, raising=False)
++    ec._LAST_POST.clear()
++    x = World(request.param, tmp_path)
++    yield x
++    x.close()
++
++
++def observe(w: World, today: str) -> dict:
++    """The weekly self-audit run on the world, read back: its lines of every list with the item each names, the never-answered
++    row's figures, the gaps' holdings, the items detection made (with the last day each is worked) and the waiting view."""
++    a = sc.self_audit(w.s.conn, today=today, force=True)
++    c = w.s.conn
++    aid = c.execute("SELECT audit_id FROM selfcheck_audits ORDER BY today DESC, at DESC LIMIT 1").fetchone()[0]
++    lines = [dict(zip(("list", "key", "category", "cents", "deadline", "finding_id", "signal", "work_state"), r)) for r in c.execute(
++        """SELECT i.list, i.key, i.category, i.cents, i.deadline, i.finding_id, f.signal, f.work_state
++           FROM selfcheck_audit_items i LEFT JOIN findings f ON f.finding_id = i.finding_id WHERE i.audit_id = ?""", (aid,))]
++    items = [dict(zip(("finding_id", "signal", "pcn", "ema_link", "work_state", "deadline", "legal"), r)) for r in c.execute(
++        """SELECT finding_id, signal, patient_control_number, ema_link, work_state, appeal_deadline, legal_deadline
++           FROM findings WHERE COALESCE(stale, 0) = 0 ORDER BY finding_id""")]
++    r = c.execute("SELECT value FROM meta WHERE key = 'feed:waiting_837'").fetchone()
++    waiting = {x[0]: x for x in (json.loads(r[0]).get("claims") or [])} if r and r[0] else {}
++    return {"lines": lines, "items": items, "row": a["rows"]["never_answered"], "holding": holding(a), "waiting": waiting}
++
++
++def line(o: dict, key: str, category: str = CAT) -> dict | None:
++    got = [x for x in o["lines"] if x["key"] == key and x["category"] == category]
++    assert len(got) <= 1, got
++    return got[0] if got else None
++
++
++def claim_items(o: dict) -> list[dict]:
++    return [it for it in o["items"] if it["signal"] in CLAIM_SIGNALS]
++
++
++def last_day(it: dict) -> str:
++    """The last day an item is worked: the later of its date and the payer's own last day (states.windows)."""
++    return max(d for d in (it["deadline"], it["legal"]) if d)
++
++
++def other_activity(posted_last, payer=P["bcbs"], base=900, n=4, svc=D(2026, 4, 1), cpt="99213", paid=80, patient=1):
++    """Paid lines of other EMA claims of one payer, posted `posted_last`: Production's as_of and the group's newest posting."""
++    rows = []
++    for k in range(n):
++        lk = F.link_no(base + k)
++        rows.append(wiring.charge(lk, cpt=cpt, amount=150, patient=patient, svc=svc, posted=svc + dt.timedelta(days=2),
++                                  payer=payer, primary=payer, status="Resolved/Paid"))
++        rows.append(wiring.pay(lk, F.check_no(base), paid, cpt=cpt, patient=patient, svc=svc, posted=posted_last, payer=payer,
++                               primary=payer, allowed=paid, status="Resolved/Paid"))
++    return rows
++
++
++def usual_835(s, code: str, paid: float, charge_: float, *, base: int, n: int = 4, payer: str = "BLUE CROSS TEST",
++              svc: str = "2026-01-12", paid_on: str = "2026-02-05") -> None:
++    """The payer's usual amount for a code in the audit's eyes: n paid one-unit 835 lines on bills of their own."""
++    for i in range(n):
++        wiring.remit(s, trace=F.check_no(base + i), paid_on=paid_on, payer=payer,
++                     claims=[{"pcn": F.claim_id(base + i), "lines": [(svc, code, charge_, paid, [("CO", "45", charge_ - paid)])]}])
++
++
++def one_claim(n: int, svc, posted, *, status="Payment Pending", ar=True, payer=None, **kw) -> tuple[list, list]:
++    """EMA claim n: one 99213 $150 on `svc` charged on `posted`, and its A/R row (its claim id) unless ar is False: (rows, A/R
++    rows) for one load (a later load's Production report would replace an earlier one's)."""
++    lk = F.link_no(n)
++    who = dict(payer=payer, primary=payer) if payer else {}
++    rows = [wiring.charge(lk, cpt="99213", amount=150, svc=svc, posted=posted, status=status, **who)]
++    return rows, ([F.ar_row(claim=F.claim_id(n), link=lk, status=status, current=150, aging=D(2026, 6, 1), svc=svc, **kw)] if ar else [])
++
++
++def test_side_by_side_NA2_each_line_never_answered_ends_with_its_item(w):
++    """Four claims no payer answered, each past the last day detection's item for it is worked on Jun 25, 2026: Medicare's
++    year from a service of Apr 1, 2025 (its item ends Apr 1, 2026); Blue Cross's 90 days from a service of Jan 5, 2026 for a
++    claim first charged on Apr 20 (Apr 5); a claim EMA's A/R calls Rejected (REJECTED_PRE_PAYER, Apr 5); a payer whose limit
++    is not known, charged after the shortest common limit (Jun 2, 2026). Each item has expired, and the audit counts each
++    line past its window on that same day, never a gap. Before: each was a gap held as expired until 2026-08 to 2028-04."""
++    s = w.s
++    med, small = P["medicare"], P["commercial"]
++    usual_835(s, "99213", 80, 150, base=840, payer="MEDICARE TEST REGION", svc="2025-03-03", paid_on="2025-03-20")
++    usual_835(s, "99213", 80, 150, base=850)
++    usual_835(s, "99213", 80, 150, base=865, payer="TESTCARE HEALTH", svc="2025-05-05", paid_on="2025-05-20")
++    rows, ar = [], []
++    for got in (one_claim(302, D(2025, 4, 1), D(2025, 4, 3), ar=False, payer=med), one_claim(322, D(2026, 1, 5), D(2026, 4, 20), ar=False),
++                one_claim(331, D(2026, 1, 5), D(2026, 1, 7), status="Rejected"),
++                one_claim(332, D(2025, 6, 2), D(2025, 9, 15), ar=False, payer=small)):
++        rows, ar = rows + got[0], ar + got[1]
++    rows += other_activity(D(2026, 6, 20), payer=med, base=910) + other_activity(D(2026, 6, 20), base=920)
++    rows += other_activity(D(2026, 6, 20), payer=small, base=1065)
++    w.load(rows, ar)
++    w.run("2026-06-25")
++    o = observe(w, "2026-06-25")
++    for key, n, signal, day in (("link:90000302|2025-04-01|99213", 302, "NO_ANSWER", "2026-04-01"),
++                                ("link:90000322|2026-01-05|99213", 322, "NO_ANSWER", "2026-04-05"),
++                                ("ZZ00T0331|2026-01-05|99213", 331, "REJECTED_PRE_PAYER", "2026-04-05"),
++                                ("link:90000332|2025-06-02|99213", 332, "NO_ANSWER", "2026-06-02")):
++        it = [x for x in claim_items(o) if x["ema_link"] == F.link_no(n)]
++        assert [(x["signal"], x["work_state"], last_day(x)) for x in it] == [(signal, "expired", day)], (key, it)
++        ln = line(o, key)
++        assert (ln["list"], ln["deadline"], ln["cents"]) == ("past_window", day, 8000), ln
++    assert o["row"]["gap_n"] == 0
++
++
++def test_side_by_side_NA2_a_claim_charged_on_time_is_listed_to_the_last_day_its_item_is_worked(w):
++    """Blue Cross claim 335 (service Jan 5, 2026), charged on time and never answered: on Jun 10, past its first-filing limit,
++    G8 lists it, its date running the payer's appeal window past that limit. The audit's line is listed by that item, dated
++    the last day the item is worked."""
++    usual_835(w.s, "99213", 80, 150, base=980)
++    rows, ar = one_claim(335, D(2026, 1, 5), D(2026, 1, 7))
++    w.load(rows + other_activity(D(2026, 6, 1), base=1080), ar)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    ln = line(o, "ZZ00T0335|2026-01-05|99213")
++    it = [x for x in claim_items(o) if x["finding_id"] == ln["finding_id"]]
++    assert (ln["list"], ln["signal"]) == ("listed", "NO_ANSWER")
++    assert ln["deadline"] == last_day(it[0]) == "2028-04-05" and it[0]["deadline"] == "2028-04-04"
++
++
++def _sent_again(w: World, n: int, second: str | None, *, first: str = "20260108") -> None:
++    """Anthem claim ZZ00T0<n>C001 (service Jan 5, 2026, charged Jan 6) sent on `first`, and its replacement C002 (frequency 7)
++    sent on `second`; never answered. EMA's claim n; the A/R lists the newest claim id."""
++    from tests.test_837_sends import clm837, send
++    s = w.s
++    lk = F.link_no(n)
++    usual_835(s, "99213", 80, 150, base=860)
++    send(s, w.d, [clm837(F.claim_id(n), [("99213", "150.00", "20260105")], who=F.x12_name(0))], first)
++    if second:
++        send(s, w.d, [clm837(F.claim_id(n, sub=2), [("99213", "150.00", "20260105")], freq="7", who=F.x12_name(0))], second)
++    wiring.remit(s, trace=F.check_no(960), paid_on="2026-06-01",
++                 claims=[{"pcn": F.claim_id(960), "lines": [("2026-05-01", "99213", 150, 80, [("CO", "45", 70)])]}])
++    rows = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 1, 5), posted=D(2026, 1, 6), payer="Anthem", primary="Anthem",
++                          status="Payment Pending")]
++    rows += other_activity(D(2026, 6, 1), base=960)
++    ar = [F.ar_row(claim=F.claim_id(n, sub=2 if second else 1), link=lk, status="Payment Pending", current=150,
++                   aging=D(2026, 6, 1), svc=D(2026, 1, 5), primary="Anthem")]
++    w.load(rows, ar)
++
++
++def test_side_by_side_NA3_a_claim_sent_again_waits_with_detection(w):
++    """Sent on Jan 8, 2026 and again on May 28: detection holds the resend on its waiting view, due Jun 27. On Jun 10 the
++    audit counts the line apart as not yet due, with its dollars: no item, and no gap. Before: a gap with no item."""
++    _sent_again(w, 307, "20260528")
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    assert o["waiting"][F.claim_id(307, sub=2)][2:4] == ["2026-05-28", "2026-06-27"]
++    assert claim_items(o) == [] and line(o, "ZZ00T0307|2026-01-05|99213") is None
++    assert (o["row"]["gap_n"], o["row"]["waiting_n"], o["row"]["waiting_cents"]) == (0, 1, 8000)
++
++
++def test_side_by_side_NA3_a_resend_whose_answer_is_overdue_is_listed_by_its_item(w):
++    """Sent again on Apr 1, 2026 (due May 1): on Jun 10 detection lists the resend, and the audit's line is listed by it."""
++    _sent_again(w, 307, "20260401")
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    ln = line(o, "ZZ00T0307|2026-01-05|99213")
++    assert (ln["list"], ln["signal"]) == ("listed", "NO_ANSWER")
++    assert [x["pcn"] for x in claim_items(o) if x["finding_id"] == ln["finding_id"]] == [F.claim_id(307, sub=2)]
++
++
++def test_side_by_side_NA3_a_claim_first_sent_past_its_limit_is_past_its_window(w):
++    """Charged Jan 6, 2026 but first sent on May 20, past Blue Cross's limit of Apr 5: detection waits for the send's answer
++    (due Jun 19), and its item, once listed, is dated by that limit. The audit counts the line past its window on that day,
++    never a gap. Before: a gap with no item."""
++    _sent_again(w, 323, None, first="20260520")
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    assert o["waiting"][F.claim_id(323)][2:4] == ["2026-05-20", "2026-06-19"]
++    ln = line(o, "ZZ00T0323|2026-01-05|99213")
++    assert (ln["list"], ln["deadline"]) == ("past_window", "2026-04-05") and o["row"]["gap_n"] == 0
++
++
++def test_side_by_side_NA3_a_claim_due_after_productions_last_day_is_a_gap_detection_cannot_check_yet(w):
++    """Blue Cross EMA claim 324 charged Apr 20, 2026: G8's answer is due Jun 4, and Production reaches Jun 1, so detection
++    lists nothing yet. On Jun 10 the audit counts it a gap the feeds cannot check, with its dollars. Once Production reaches
++    Jun 25, G8 lists it and the audit's line is listed."""
++    usual_835(w.s, "99213", 80, 150, base=880)
++    rows, ar = one_claim(324, D(2026, 4, 17), D(2026, 4, 20))
++    w.load(rows + other_activity(D(2026, 6, 1), base=970), ar)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    assert claim_items(o) == [] and line(o, "ZZ00T0324|2026-04-17|99213")["list"] == "gap"
++    assert o["holding"] == {"feed_behind": (1, 8000)}
++    w.load(other_activity(D(2026, 6, 25), base=975, svc=D(2026, 5, 11)), None)
++    w.run("2026-06-30")
++    o = observe(w, "2026-06-30")
++    ln = line(o, "ZZ00T0324|2026-04-17|99213")
++    assert (ln["list"], ln["signal"]) == ("listed", "NO_ANSWER")
++
++
++def test_side_by_side_NA3_a_claim_ema_alone_knows_waits_g8s_time_from_its_charge(w):
++    """Blue Cross answers its 835s 15 days after the service (20 bills), and Production has too few claims to measure its
++    time from charge to answer (45 days). A claim charged May 5, 2026 is due Jun 19 by G8's clock: on Jun 10 the audit counts
++    it apart as not yet due (before: a gap after 30 days); on Jun 25 G8 lists it and the line is listed."""
++    usual_835(w.s, "99213", 80, 150, base=1200, n=20, svc="2026-04-20", paid_on="2026-05-05")
++    lk = F.link_no(340)
++    base = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 5, 4), posted=D(2026, 5, 5), status="Payment Pending")]
++    ar = [F.ar_row(claim=F.claim_id(340), link=lk, status="Payment Pending", current=150, aging=D(2026, 6, 10), svc=D(2026, 5, 4))]
++    w.load(base + other_activity(D(2026, 6, 10), base=1230), ar)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    assert claim_items(o) == [] and line(o, "ZZ00T0340|2026-05-04|99213") is None
++    assert (o["row"]["gap_n"], o["row"]["waiting_n"]) == (0, 1)
++    w.load(base + other_activity(D(2026, 6, 25), base=1230), None)
++    w.run("2026-06-25")
++    o = observe(w, "2026-06-25")
++    ln = line(o, "ZZ00T0340|2026-05-04|99213")
++    assert (ln["list"], ln["signal"]) == ("listed", "NO_ANSWER")
++
++
++@pytest.mark.parametrize("with_ar", [False, True])
++def test_side_by_side_NA5_the_837_claims_item_lists_its_ema_claims_line(w, with_ar):
++    """An 837 to Anthem (ZZ00T0308C001, 99213 $150 on Feb 2, 2026) that no 835 answers; EMA claim 308 charged it. Detection's
++    item names EMA claim 308, and lists the audit's line whether EMA's A/R names the claim (keyed by its bill) or not (keyed
++    by the EMA claim). Before: with no A/R row, a gap with no item."""
++    from tests.test_837_sends import clm837, send
++    s = w.s
++    usual_835(s, "99213", 80, 150, base=900)
++    send(s, w.d, [clm837(F.claim_id(308), [("99213", "150.00", "20260202")], who=F.x12_name(0))], "20260210")
++    wiring.remit(s, trace=F.check_no(970), paid_on="2026-06-01",
++                 claims=[{"pcn": F.claim_id(971), "lines": [("2026-05-01", "99213", 150, 80, [("CO", "45", 70)])]}])
++    rows, ar = one_claim(308, D(2026, 2, 2), D(2026, 2, 4), ar=with_ar, payer="Anthem", primary="Anthem")
++    w.load(rows + other_activity(D(2026, 6, 1), base=995), ar or None)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    ln = line(o, ("ZZ00T0308" if with_ar else "link:90000308") + "|2026-02-02|99213")
++    it = claim_items(o)
++    assert [(x["signal"], x["pcn"], x["ema_link"]) for x in it] == [("NO_ANSWER", F.claim_id(308), F.link_no(308))]
++    assert (ln["list"], ln["finding_id"]) == ("listed", it[0]["finding_id"])
++
++
++def _copy_world(w: World, charge_309: float) -> dict:
++    """One visit on two EMA claims of one patient: 309 (99213 at `charge_309`, open) and 310 ($150), Mar 2, 2026. Blue Cross's
++    835 answers ZZ00T0310C001 (paid $80), and EMA posted it on 310."""
++    s = w.s
++    svc = D(2026, 3, 2)
++    a, b = F.link_no(309), F.link_no(310)
++    usual_835(s, "99213", 80, 150, base=910)
++    last, first = F.x12_name(0)
++    wiring.remit(s, trace=F.check_no(310), paid_on="2026-03-28", claims=[
++        {"pcn": F.claim_id(310), "last": last, "first": first, "lines": [(svc.isoformat(), "99213", 150, 80, [("CO", "45", 70)])]}])
++    rows = [wiring.charge(a, cpt="99213", amount=charge_309, svc=svc, posted=D(2026, 3, 4), status="Payment Pending"),
++            wiring.charge(b, cpt="99213", amount=150, svc=svc, posted=D(2026, 3, 5), status="Resolved/Paid"),
++            wiring.pay(b, F.check_no(310), 80, cpt="99213", svc=svc, posted=D(2026, 3, 31), allowed=80, status="Resolved/Paid"),
++            wiring.adj(b, "CO-45", 70, cpt="99213", svc=svc, posted=D(2026, 3, 31), contractual=True, status="Resolved/Paid")]
++    rows += other_activity(D(2026, 6, 1), base=1000)
++    ar = [F.ar_row(claim=F.claim_id(309), link=a, status="Payment Pending", current=charge_309, aging=D(2026, 6, 1), svc=svc)]
++    w.load(rows, ar)
++    w.run("2026-06-10")
++    return observe(w, "2026-06-10")
++
++
++def test_side_by_side_NA6_a_copy_of_the_visit_its_payer_answered_is_counted_apart(w):
++    """The $150 claim 309 copies the visit Blue Cross answered on 310: detection lists nothing, and the audit counts its $150
++    apart as a balance to take off in EMA, never a gap. Before: a gap of $80 with no item."""
++    o = _copy_world(w, 150)
++    assert claim_items(o) == [] and line(o, "ZZ00T0309|2026-03-02|99213") is None
++    assert (o["row"]["gap_n"], o["row"]["copy_n"], o["row"]["copy_cents"]) == (0, 1, 15000)
++
++
++def test_side_by_side_NA6_guard_a_claim_of_another_charge_stays_a_gap(w):
++    """Claim 309 charged $95 beside the $150 visit answered on 310 is not a copy (more than 2% apart): detection's G8 skips it
++    all the same (its test by patient, date and code reads no charge), and the audit keeps it a gap with no item, so the
++    money no rule lists is shown."""
++    o = _copy_world(w, 95)
++    assert claim_items(o) == []
++    ln = line(o, "ZZ00T0309|2026-03-02|99213")
++    assert (ln["list"], ln["cents"]) == ("gap", 8000) and o["row"]["copy_n"] == 0
++
++
++@pytest.mark.parametrize("early_check", [False, True])
++def test_side_by_side_NA10_a_period_dated_answer_is_read_as_detection_reads_it(w, early_check):
++    """Blue Cross's 835 for ZZ00T0314C001 pays its one 99213 $80, dated by its one-day service period only (no DTM*472), and
++    EMA never posted it. Detection lists the payment to post (REMIT_NOT_POSTED). The audit reads the 835 line on the same day:
++    never a claim no payer answered. With an EMA check posted earlier (Mar 10), so that the payment is inside the span EMA's
++    Production covers, the audit counts it money to post, listed by that item. Before: a gap of money never answered."""
++    s = w.s
++    S = "2026-03-02"
++    lk = F.link_no(314)
++    usual_835(s, "99213", 80, 150, base=950)
++    wiring.remit(s, trace=F.check_no(314), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(314), "lines": [
++        (S, "99213", 150, 80, [("CO", "45", 70)], {"service_date": None, "service_period_start": S, "service_period_end": S})]}])
++    rows = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 3, 2), posted=D(2026, 3, 4), status="Payment Pending")]
++    if early_check:
++        rows += other_activity(D(2026, 3, 10), base=1056, n=1, svc=D(2026, 2, 2))
++    rows += other_activity(D(2026, 6, 1), base=1050)
++    ar = [F.ar_row(claim=F.claim_id(314), link=lk, status="Payment Pending", current=150, aging=D(2026, 6, 1), svc=D(2026, 3, 2))]
++    w.load(rows, ar)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    rnp = [x for x in o["items"] if x["signal"] == "REMIT_NOT_POSTED" and x["pcn"] == F.claim_id(314)]
++    assert len(rnp) == 1 and line(o, "ZZ00T0314|2026-03-02|99213") is None
++    post = line(o, "ZZ00T0314|2026-03-02|99213", "era_payment_not_posted")
++    if early_check:
++        assert (post["list"], post["finding_id"], post["cents"]) == ("listed", rnp[0]["finding_id"], 8000)
++    else:
++        assert post is None             # before EMA's first posting on file: a payment not checked yet, counted apart
++
++
++def test_side_by_side_NA1c_a_g2211_beside_a_visit_billed_with_modifier_25_is_on_no_list(w):
++    """Blue Cross answered the 99214-25 of claim ZZ00T0341C001 and never its G2211 ($40 open in EMA): detection lists nothing
++    (G2211 is never paid beside a visit billed with modifier 25), and the audit counts no money never answered on it. Before:
++    a gap of $16, its usual payment."""
++    s = w.s
++    svc = D(2026, 3, 2)
++    lk = F.link_no(341)
++    usual_835(s, "G2211", 16, 40, base=1250)
++    wiring.remit(s, trace=F.check_no(341), paid_on="2026-03-28", claims=[{"pcn": F.claim_id(341), "lines": [
++        (svc.isoformat(), "99214", 180, 90, [("CO", "45", 90)], {"modifiers": json.dumps(["25"])})]}])
++    rows = [wiring.charge(lk, cpt="99214", amount=180, svc=svc, posted=D(2026, 3, 4), status="Payment Pending"),
++            wiring.charge(lk, cpt="G2211", amount=40, svc=svc, posted=D(2026, 3, 4), status="Payment Pending"),
++            wiring.pay(lk, F.check_no(341), 90, cpt="99214", svc=svc, posted=D(2026, 3, 31), allowed=180, status="Payment Pending"),
++            wiring.adj(lk, "CO-45", 90, cpt="99214", svc=svc, posted=D(2026, 3, 31), contractual=True, status="Payment Pending")]
++    rows += other_activity(D(2026, 6, 1), base=1260)
++    ar = [F.ar_row(claim=F.claim_id(341), link=lk, status="Payment Pending", current=40, aging=D(2026, 6, 1), svc=svc, cpt="G2211")]
++    w.load(rows, ar)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    assert line(o, "ZZ00T0341|2026-03-02|G2211") is None and o["row"]["gap_n"] == 0
++    assert not [it for it in o["items"] if (it["pcn"] or "").startswith("ZZ00T0341")]
+-- 
+2.43.0
+

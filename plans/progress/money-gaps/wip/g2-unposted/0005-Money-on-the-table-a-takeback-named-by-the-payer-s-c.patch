@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 09:46:25 +0000
-Subject: [PATCH 5/5] Money on the table: a takeback named by the payer's claim
+Subject: [PATCH 5/9] Money on the table: a takeback named by the payer's claim
  number takes the payment back (NP8 (4))
 
 The audit read a payer's takeback (PLB) only when its reference held a claim

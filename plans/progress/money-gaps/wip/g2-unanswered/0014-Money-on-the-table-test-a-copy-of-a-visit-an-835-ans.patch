@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:06:32 +0000
+Subject: [PATCH 14/14] Money on the table: test a copy of a visit an 835
+ answered beside its payment to post, with detection (NA6)
+
+A world where Blue Cross's 835 answered one of two EMA claims of one visit
+and EMA posted neither: detection lists the payment to post and no claim
+no payer answered, and the audit now agrees, the one service counted once
+(the $80 to post, listed by that item, and the other claim's $150 apart as
+a copy). It fails without the reading of the 835 in the copy rule.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_unanswered_more.py | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index b56031251470a95ae9d7ca7a90b43793b4c7d635..bbf8f75f5e2446a84008e79f732006b0cddb6e39 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -1039,6 +1039,34 @@ def test_side_by_side_NA6_guard_a_claim_of_another_charge_stays_a_gap(w):
+     assert (ln["list"], ln["cents"]) == ("gap", 8000) and o["row"]["copy_n"] == 0
+ 
+ 
++def test_side_by_side_NA6_a_copy_of_a_visit_an_835_answered_that_ema_never_posted_is_counted_once(w):
++    """The visit on two EMA claims, 309 and 310, both open in EMA: Blue Cross's 835 answered ZZ00T0310C001 (paid $80) and EMA
++    never posted it. Detection lists the payment to post (REMIT_NOT_POSTED) and no claim no payer answered. The audit counts
++    the $80 to post on 310, listed by that item, and 309's $150 apart as a copy: the one service once. Before: 309 was also
++    a gap of money never answered."""
++    s = w.s
++    svc = D(2026, 3, 2)
++    a, b = F.link_no(309), F.link_no(310)
++    usual_835(s, "99213", 80, 150, base=910)
++    last, first = F.x12_name(0)
++    wiring.remit(s, trace=F.check_no(310), paid_on="2026-03-28", claims=[
++        {"pcn": F.claim_id(310), "last": last, "first": first, "lines": [(svc.isoformat(), "99213", 150, 80, [("CO", "45", 70)])]}])
++    rows = [wiring.charge(a, cpt="99213", amount=150, svc=svc, posted=D(2026, 3, 4), status="Payment Pending"),
++            wiring.charge(b, cpt="99213", amount=150, svc=svc, posted=D(2026, 3, 5), status="Payment Pending")]
++    rows += other_activity(D(2026, 3, 10), base=1056, n=1, svc=D(2026, 2, 2)) + other_activity(D(2026, 6, 1), base=1000)
++    ar = [F.ar_row(claim=F.claim_id(n), link=lk, status="Payment Pending", current=150, aging=D(2026, 6, 1), svc=svc)
++          for n, lk in ((309, a), (310, b))]
++    w.load(rows, ar)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    assert claim_items(o) == []
++    rnp = [x for x in o["items"] if x["signal"] == "REMIT_NOT_POSTED" and x["pcn"] == F.claim_id(310)]
++    post = line(o, "ZZ00T0310|2026-03-02|99213", "era_payment_not_posted")
++    assert len(rnp) == 1 and (post["list"], post["finding_id"], post["cents"]) == ("listed", rnp[0]["finding_id"], 8000)
++    assert line(o, "ZZ00T0309|2026-03-02|99213") is None and line(o, "ZZ00T0310|2026-03-02|99213") is None
++    assert (o["row"]["gap_n"], o["row"]["copy_n"], o["row"]["copy_cents"]) == (0, 1, 15000)
++
++
+ @pytest.mark.parametrize("early_check", [False, True])
+ def test_side_by_side_NA10_a_period_dated_answer_is_read_as_detection_reads_it(w, early_check):
+     """Blue Cross's 835 for ZZ00T0314C001 pays its one 99213 $80, dated by its one-day service period only (no DTM*472), and
+-- 
+2.43.0
+

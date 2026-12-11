@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:11:36 +0000
-Subject: [PATCH 06/12] Money on the table: a service any of whose EMA claims
+Subject: [PATCH 06/14] Money on the table: a service any of whose EMA claims
  has no status reached the payer (NA2)
 
 The audit now dates a line never answered as one that reached the payer

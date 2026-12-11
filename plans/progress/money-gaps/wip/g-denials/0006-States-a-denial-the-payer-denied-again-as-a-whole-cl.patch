@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:28:10 +0000
-Subject: [PATCH 06/11] States: a denial the payer denied again as a whole
+Subject: [PATCH 06/13] States: a denial the payer denied again as a whole
  claim after a resend stays in Work now under that answer's window (DN3)
 
 A first analysis lists a whole claim's denial on the bill's first claim id, and detection keeps that item as the carrier

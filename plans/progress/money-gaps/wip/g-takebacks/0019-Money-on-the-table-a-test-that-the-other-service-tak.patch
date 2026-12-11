@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:21:12 +0000
+Subject: [PATCH 19/20] Money on the table: a test that the other service taken
+ back is never settled by the joined one's payment again (TB14)
+
+With the whole claim reversed (11102's own $90 and 11103 answered as 11102, $50, both with no SVC06) and only $50 paid
+again at 11103's charge, the $50 now joins 11103's service. 11102's own $90 was taken back and never paid again: it is
+$90 on the table under 11102, where before the $50 under 11102 settled it and 11103's $50 was counted instead. The test
+runs on the file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_more_takebacks.py | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index 046f13ef6f42070a85f71c5ba3c691888addbce6..6dac103e97de1b6dd22b9e722d90e1f48c8d984a 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -582,6 +582,24 @@ def test_a_takeback_filed_under_another_code_and_paid_again_without_svc06_is_pai
+     assert takeback_rows(kind.conn) == ([] if want is None else [("gap", "ZZ00T0391|2026-03-02|11103", want, None)])
+ 
+ 
++@pytest.mark.parametrize("own_charge", [150, 100])
++def test_the_other_service_taken_back_is_never_settled_by_the_joined_ones_payment_again(kind, own_charge):
++    """The third review of TB14, the other way. As above, on May 1 Testcare reversed the whole claim (11102's own $90 and
++    the 11103 payment answered as 11102, $50, both with no SVC06) and paid again only $50 at 11103's charge ($100). The $50
++    is 11103's service paid again; 11102's own $90 was taken back and never paid again: $90 on the table under 11102. Left
++    under 11102, the $50 was read as 11102's payment again (more than half its $90 settles it), and 11103's $50 was
++    counted taken back instead."""
++    c = kind.conn
++    keys = remit(c, PAID_ON, "ZZ00T0396C001", [line(c, "11102", charge=own_charge), line(c, "11102", paid=50, charge=100)])
++    billed_as(c, keys[1], "11103")
++    tk = tk_of(c, remit(c, TAKEN_ON, "ZZ00T0396C001", [back(c, "11102", charge=own_charge), back(c, "11102", paid=50, charge=100)],
++                        status="22")[0])
++    add_claim(c, tk, "ZZ00T0396C001", [line(c, "11102", paid=50, charge=100)])
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == [("gap", "ZZ00T0396|2026-03-02|11102", 9000, None)]
++
++
+ def test_a_repriced_payment_of_the_other_service_is_told_apart_by_its_charge(kind):
+     """The third review of TB14, the charge. As above, 11102's own service charged $150: on May 1 Testcare reversed the
+     11103 payment ($50, charged $100) under 11102, and in the same remittance reversed 11102's own $90 and paid it again at
+-- 
+2.43.0
+

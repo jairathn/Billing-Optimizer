@@ -1,0 +1,235 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:30:18 +0000
+Subject: [PATCH 7/9] Money on the table: a check with no trusted link nets the
+ payer's own recovery as C4 does (NP11)
+
+A payment that adds money to its own claim's line (a negative CAS) and keeps it
+back on the same remittance (a PLB of a recovery reason, WO, 72, FB...) is C4's
+P4: EMA's posting of the deposit is the whole payment. The audit's whole-check
+reading netted it only for a payment whose bills all have a link it trusts,
+through C4's claim-by-claim reading. With no such link (a link in conflict, or
+a bill EMA has no line for), the check was capped at what it paid: the money
+added and kept back stayed money to post, a gap held by the item C4 had set
+done (posted net of its own offset), and a check EMA never posted counted the
+whole line where C4 lists the deposit.
+
+Now such a check is capped at what it is short by less that money, read by C4's
+own claim-by-claim reading (ema_checks._claims_unposted: the amounts matched to
+$1, or the recovery naming the payment's own claim, never more than the payer
+kept, and never once the payer answered the bill again), only for payments with
+a recovery that took money. The money is explained, never to post. Items RemitWatch
+set done still hold nothing: they are the disagreements the audit shows.
+
+Tests: tests/test_audit_unposted_more.py, on the file store, the compact store
+and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py           |  48 ++++++++++++-
+ tests/test_audit_unposted_more.py | 112 ++++++++++++++++++++++++++++++
+ 2 files changed, 158 insertions(+), 2 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 3de6367e548812f1e0425d9352ae4f6881f4967c..1f302c24e405d0686dd55c8e4b9fdd6001b5bced 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7110,7 +7110,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+     (C4's own claim-by-claim reading, ema_checks.payment_shortfalls: taken back since, the payer's newer word, a recoupment
+     of another claim, money posted under another number, a payment made twice, the payment's own fee), read for a payment
+     whose every bill has an EMA claim on file (the claim-link map C4 reads: without it C4 sees nothing of EMA's side, and
+-    the bill-by-bill comparison has already netted the payer's own takebacks). A check is one payer's (NP7): its 835s and
++    the bill-by-bill comparison has already netted the payer's own takebacks). A check whose payment has no such link is
++    capped at what it is short by less the money the payer added to the payment's own lines and kept back on the same
++    remittance (_own_recoveries, NP11: C4's P4, as its claim-by-claim reading nets it): EMA's posting of the deposit is
++    the whole payment, so that money is explained, never to post. A check is one payer's (NP7): its 835s and
+     EMA's checks are keyed by the check's number and the payer group (ema_reports' groups for the 835's payer name and
+     for EMA's, compared by company where the two can spell a product apart: ema_checks._family), so a number another
+     payer used is another check; EMA's money under the number goes to the 835 the ledger matched it to (its trace_key,
+@@ -7229,13 +7232,54 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+         except sqlite3.Error as exc:
+             _caught(exc, "whole_check")
+             missing = {}
++    own: dict[str, int] = {}
++    if len(linked) < len(short_ones):
++        try:
++            own = _own_recoveries(conn, {tk: day for tk, day in short_ones.items() if tk not in linked})
++        except sqlite3.Error as exc:
++            _caught(exc, "whole_check_own")
++            own = {}
+     for k, ms in members.items():
+         c = checks[k]
+         if not c["full"]:
+-            c["cap"] = max(0, min(c["short"], sum(missing.get(tk, paid.get(tk, 0)) for tk, _d in ms)))
++            # a payment with no trusted link is capped at what it paid, less what its payer added to its own lines and kept
++            # back in the same breath (NP11): the linked ones' claim-by-claim reading has netted that already
++            back = sum(own.get(tk, 0) for tk, _d in ms)
++            c["cap"] = max(0, min(c["short"] - back, sum(missing.get(tk, paid.get(tk, 0)) for tk, _d in ms)))
+     return out_tk, checks
+ 
+ 
++def _own_recoveries(conn: sqlite3.Connection, payments: dict[str, str]) -> dict[str, int]:
++    """What each of these 835 payments (`payments`: {payment: the day it was paid}) added to its own claims' lines and took
++    back on the same remittance, as C4 nets it (P4, ema_checks._own_offsets, read through C4's claim-by-claim reading,
++    _claims_unposted, so its limits hold): a PLB of a recovery reason (OFFSET_PLB: WO, 72, FB...) that the negative CAS of
++    the payment's own paid lines match to $1, or that names one of its own claims and no other claim on file, never more
++    than the payer kept of the bill, and nothing on a bill the payer answered again since. {payment: cents}, for the
++    payments with such money only. Only a payment with a PLB of a recovery reason that took money is read (one pass over
++    the PLB table): the rest have none."""
++    from .ema_checks import OFFSET_PLB, _claims_unposted
++    out: dict[str, int] = {}
++    if not payments or not _has_table(conn, "plb"):
++        return out
++    conn.execute("DROP TABLE IF EXISTS temp.sc_or")
++    conn.execute("CREATE TEMP TABLE sc_or (tk TEXT PRIMARY KEY)")
++    try:
++        conn.executemany("INSERT OR IGNORE INTO temp.sc_or VALUES (?)", [(tk,) for tk in sorted(payments)])
++        took = sorted(tk for (tk,) in conn.execute(
++            f"""SELECT DISTINCT p.transaction_key FROM plb p JOIN temp.sc_or k ON k.tk = p.transaction_key
++                WHERE COALESCE(p.amount_cents, 0) > 0
++                  AND upper(COALESCE(p.reason_code, '')) IN ({','.join("'" + c + "'" for c in sorted(OFFSET_PLB))})"""))
++    finally:
++        conn.execute("DROP TABLE IF EXISTS temp.sc_or")
++    if not took:
++        return out
++    judged = _claims_unposted(conn, [{"tk": tk, "paid_on": payments[tk], "diff": 1} for tk in took])
++    for tk, j in judged.items():
++        if int(j.get("offset_self") or 0) > 0:
++            out[tk] = int(j["offset_self"])
++    return out
++
++
+ def _by_whole_check(facts: _Facts, lines: list[dict], lo: str | None = None) -> list[dict]:
+     """The money to post judged by whole check (_whole_checks), as C4 judges it: a line's money is money to post only as far
+     as the checks that paid it (its 'pay_by': what each payment paid the line's service) are short after what their claims
+diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
+index 7f050b86da8728b82f21d018058eb24bba163926..856825c1d60ddfd5830899a484bfcbeec29b42a5 100644
+--- a/tests/test_audit_unposted_more.py
++++ b/tests/test_audit_unposted_more.py
+@@ -20,6 +20,9 @@ each fixed in the audit's own rule (never detection's code):
+ - NP6b: a claim of a payment EMA never posted whose service dates no current Production service box covers (with an as-of
+   at least 21 days after the payment), on a payment no posted-date box covers, is the test of ema_checks._remit_covered,
+   per claim: Production cannot show whether EMA posted it, so its money is counted unchecked, never a line.
++- NP11 (P4 done): a check the audit caps at what it paid, its bills with no link it trusts, nets the payer's own
++  same-remittance recovery as C4 does (P4: a PLB of a recovery reason equal to the payment's negative CAS on its own
++  lines): EMA's posting of the deposit is the whole payment, and the money the payer added and kept back is explained.
+ 
+ Each scenario builds a store with the builders of tests/test_guard_unposted_claims.py (835s written straight into the
+ store, EMA's Production and A/R reports read by the real readers and the ledger), runs the real detection, then the weekly
+@@ -956,3 +959,112 @@ def test_np6b_a_box_reported_too_soon_after_the_payment_cannot_show_it(world, mo
+     assert sorted((b["svc_lo"], b["svc_hi"], b["as_of"]) for b in er.coverage(w.s.conn)["production"]) == [
+         ("2025-06-02", "2025-06-30", "2025-06-30"), ("2026-03-02", "2026-03-20", "2026-05-01")]
+     assert o["gaps"] == [] and o["lines"] == [] and unchecked(o) == (1, 8500), (o["lines"], o["row"])
++
++
++# ================================================ NP11 (P4 done): the payer's own recovery on a bill with no trusted link
++def own_recovery(s, rows, pcns, *, plb=20.0, added=20.0, paired=False, ema_lines=True):
++    """Check 880000071 (20 Mar) paid claim 101's 99213 $110: CO-45 $60, and a CO-45 of -$`added` (money the payer added to
++    the line), and kept back $`plb` of the deposit by a PLB WO naming no claim (C4's P4 when the two match). EMA holds bill
++    101's charge (unless `ema_lines` is False); with `paired`, the A/R pairs claim 101 with it."""
++    tk = G.remit(s, trace="880000071", paid_on="2026-03-20", plb=[("WO", "RECOVERY 0001", plb)],
++                 claims=[{"pcn": F.claim_id(101), "lines": [G.ln("99213", 60 + 110 - added, 110, [("CO", "45", 60), ("CO", "45", -added)])]}])
++    if ema_lines:
++        rows += [G.charge(F.link_no(101), amount=60 + 110 - added)]
++    if paired:
++        pcns += [101]
++    return {"p4": tk}
++
++
++def posted_after(w: World, monkeypatch, *, plb=20.0, added=20.0, paired=False, conflict=False, posted=90.0) -> dict:
++    """The P4 payment's world, then EMA's next report: EMA posted $`posted` on claim 101 under the check (2 May). With
++    `conflict`, the link EMA's posting made for bill 101 is marked in conflict (two EMA claims vote for it): no link the
++    audit trusts."""
++    rows, pcns = [], []
++    tks = own_recovery(w.s, rows, pcns, plb=plb, added=added, paired=paired)
++    frame(w.s, rows, pcns)
++    G.load(w.s, w.lg, w.tmp, rows, G.pairs(*sorted(set(pcns))))
++    G.run(w.s, today=TODAY)
++    G.load(w.s, w.lg, w.tmp, rows + [G.pay(F.link_no(101), "880000071", posted, posted=D(2026, 5, 2)),
++                                     G.later(posted=D(2026, 5, 3))])
++    if conflict:
++        w.s.conn.execute("UPDATE ema_link_map SET conflict = 1 WHERE bill = ?", (F.claim_id(101)[:-4],))
++        w.s.conn.commit()
++    G.run(w.s, today="2026-05-04")
++    o = observe(w, "2026-05-04", monkeypatch)
++    o["tks"], o["items"] = tks, items(w)
++    o["linked"] = [tuple(r) for r in w.s.conn.execute("SELECT method, COALESCE(conflict, 0) FROM ema_link_map WHERE bill = ?",
++                                                      (F.claim_id(101)[:-4],))]
++    return o
++
++
++def test_np11_the_payers_own_recovery_on_a_bill_with_no_trusted_link_is_explained(world, monkeypatch):
++    """The map's P4 case: C4 nets the payer's own $20 (PLB WO naming no claim, against the claim's -$20 CAS) and the item is
++    done; with no link it trusts, the audit capped the check at what it paid and counted the $20 a gap held by that done
++    item. Now it nets the recovery as C4 does: the $20 is explained, never money to post."""
++    o = posted_after(world, monkeypatch, conflict=True)
++    assert o["linked"] == [("payment", 1)]
++    assert o["items"] == [(2000, "done", "posted_net_of_own_offset")]
++    assert o["gaps"] == [] and o["lines"] == [] and o["row"].get("explained_cents") == 2000, (o["gaps"], o["row"])
++
++
++@pytest.mark.parametrize("paired", [True, False], ids=["a_r_pair", "linked_by_the_posting"])
++def test_np11_guard_with_a_trusted_link_the_recovery_is_explained_as_before(world, monkeypatch, paired):
++    o = posted_after(world, monkeypatch, paired=paired)
++    assert o["items"] == [(2000, "done", "posted_net_of_own_offset")]
++    assert o["gaps"] == [] and o["row"].get("explained_cents") == 2000, (o["gaps"], o["row"])
++
++
++def test_np11_a_recovery_that_does_not_match_the_money_added_is_never_netted(world, monkeypatch):
++    """The payer added $5 to the line and kept back $20: the two do not match (C4 nets only to $1), so the recovery is no
++    own offset. EMA posted the $90 deposit of the $110 the claim was paid: $20 short, still money to post (no item: C4's
++    posted-short floor), as before."""
++    o = posted_after(world, monkeypatch, conflict=True, added=5)
++    assert [g[:3] for g in o["gaps"]] == [gap(101, 2000, "posted_short")[:3]], (o["gaps"], o["row"])
++    assert not o["row"].get("explained_cents"), o["row"]
++
++
++def test_np11_once_the_payer_answers_the_claim_again_its_own_recovery_is_no_longer_netted(world, monkeypatch):
++    """The payer reversed claim 101 on 1 Apr ($110, the $20 it had added and kept back among it) and answered it again at
++    $100; EMA posted all of it ($80 in all). The P4 payment is no longer the payer's last word, so C4 no longer nets the $20
++    (its bring-back), and neither does the audit: the payer took that $20 twice, and it stays counted (C4's $25 floor lists
++    nothing: a gap), never explained away."""
++    w = world
++    rows, pcns = [], []
++    own_recovery(w.s, rows, pcns)
++    G.remit(w.s, trace="880000072", paid_on="2026-04-01",
++            claims=[{"pcn": F.claim_id(101), "status": "22", "lines": [G.ln("99213", -150, -110, [("CO", "45", -60), ("CO", "45", 20)])]},
++                    {"pcn": F.claim_id(101), "lines": [G.ln("99213", 150, 100, [("CO", "45", 50)])]},
++                    {"pcn": F.claim_id(102), "lines": [G.ln("99214", 400, 200, [("CO", "45", 200)])]}])
++    rows += [G.pay(F.link_no(101), "880000071", 90, posted=D(2026, 3, 24)),
++             G.pay(F.link_no(101), "880000072", -110, posted=D(2026, 4, 3)),
++             G.pay(F.link_no(101), "880000072", 100, posted=D(2026, 4, 3)),
++             G.charge(F.link_no(102), cpt="99214", amount=400),
++             G.pay(F.link_no(102), "880000072", 200, cpt="99214", posted=D(2026, 4, 3))]
++    pcns += [102]
++    frame(w.s, rows, pcns)
++    G.load(w.s, w.lg, w.tmp, rows, G.pairs(*sorted(set(pcns))))
++    w.s.conn.execute("UPDATE ema_link_map SET conflict = 1 WHERE bill = ?", (F.claim_id(101)[:-4],))
++    w.s.conn.commit()
++    G.run(w.s, today=TODAY)
++    o = observe(w, TODAY, monkeypatch)
++    assert [g[:3] for g in o["gaps"]] == [gap(101, 2000, "posted_short")[:3]], (o["gaps"], o["row"])
++    assert not o["row"].get("explained_cents"), o["row"]
++
++
++@pytest.mark.parametrize("ema_lines", [False, True], ids=["no_ema_lines", "link_in_conflict"])
++def test_np11_a_payment_ema_never_posted_is_money_to_post_net_of_the_payers_own_recovery(world, monkeypatch, ema_lines):
++    """EMA never posted the P4 payment, and no link is trusted for bill 101 (EMA has no line for it, or the link of its
++    charge is in conflict): what is to post is the $90 the payer kept, as C4 lists it; the $20 it added and kept back is
++    explained (before: $110 to post)."""
++    w = world
++    rows, pcns = [], []
++    own_recovery(w.s, rows, pcns, ema_lines=ema_lines)
++    frame(w.s, rows, pcns)
++    G.load(w.s, w.lg, w.tmp, rows, G.pairs(*sorted(set(pcns))))
++    if ema_lines:
++        w.s.conn.execute("UPDATE ema_link_map SET conflict = 1 WHERE bill = ?", (F.claim_id(101)[:-4],))
++        w.s.conn.commit()
++    G.run(w.s, today=TODAY)
++    o = observe(w, TODAY, monkeypatch)
++    assert items(w) == [(9000, "work_now", "post_payment")], items(w)
++    assert held(o) == [(lk(101), 9000, "listed")] and o["row"].get("explained_cents") == 2000, (held(o), o["row"])
+-- 
+2.43.0
+

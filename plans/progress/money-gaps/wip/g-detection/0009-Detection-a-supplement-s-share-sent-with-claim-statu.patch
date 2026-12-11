@@ -1,5 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:19:32 +0000
+Subject: [PATCH 9/9] Detection: a supplement's share sent with claim status 1
+ after the denying payer's answer is no other payer's payment (DN2 second
+ review)
+
+_paid_short read any claim status 1 answer of another payer as that payer's payment as the payer that pays first, which
+closes a denial at any amount. A supplement paying the coinsurance with claim status 1 after Medicare's answer (CARC 22
+or 23 on its line or its claim) is a second payer's share (the house rule fx-ledger-r1-3): Medicare denied the visit,
+paid $3.50 of the $4.38 it allowed on the corrected claim, the supplement paid the $0.88 coinsurance, and the denial
+closed with $4.38 recovered while the self-audit counted the rest as a gap.
+
+Now another payer's share as second payer under half the expected amount is left out of what the denial is measured on,
+as paid_cover leaves out the same share sent with claim status 2: the denial stays listed 'Partly paid' at $85.62
+(Medicare's $90 less the $4.38 it allowed, the coinsurance counted once), the same item as for the status 2 share. Where
+only such a share came, nothing paid the denial since: it stays listed, never closed on the supplement's money. A share
+of half the expected amount or more still pays it, the supplement answering with no CARC 22 or 23 is still the payer
+that pays first, and the denying payer's own answer after another payer's is still its own payment. Who answered is now
+one rule (_who_answered) for both readings.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/detect.py                 |  53 +++++++++++---
+ tests/test_detect_more_money_gaps.py | 100 +++++++++++++++++++++++++--
+ 2 files changed, 138 insertions(+), 15 deletions(-)
+
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 31e3308a36ac8e753cc0274842e2ba2e50c81f49..5502de08edc236b98bb347f7dc52294cb4fd23b7 100644
+index 31e3308a36ac8e753cc0274842e2ba2e50c81f49..8db7aee90fdce5d433987fb6958f11f749b7c780 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -4899,8 +4899,10 @@ class Detector:
@@ -15,19 +43,23 @@ index 31e3308a36ac8e753cc0274842e2ba2e50c81f49..5502de08edc236b98bb347f7dc52294c
          The event carries (LaterPayment.wants) what the closure's recovery is measured from (_recover): the service, the
          line's own units, every later payment of the service that counts as paying it, and the part of the service the
          line bills. A payment pays the line's own part only (component_of, pays_part): a TC payment on the same bill never
-@@ -4916,6 +4918,11 @@ class Detector:
-         later = [e for e in standing if e[0] and (e[0] > mine or (e[0] == mine and (e[4] != l.get("patient_control_number")
-                                                                                     or twin_paid(self, l, e, code))))]
-         events = later if min_paid is None else [e for e in later if (e[2] or 0) >= min_paid]
-+        if denied and expected and expected > 0:
+@@ -4942,7 +4944,14 @@ class Detector:
+         out.wants = [((bill, code, l.get("service_date")), self.billed_units_of(l),
+                       self.with_second_shares(bill, code, l.get("service_date"), later, part), part)]
+         if denied and expected and expected > 0 and l["line_key"] not in self.rest_denied:
+-            short = self._paid_short(l, events, mine, expected)
 +            # another payer's share as second payer is no payment of the denial: left out, as paid_cover leaves out the same
-+            # share sent with claim status 2, so the denial reads both alike (fx-ledger-r1-3, DN2 second review)
++            # share sent with claim status 2, so the denial reads both alike; where only such a share came, nothing paid the
++            # denial since (fx-ledger-r1-3, DN2 second review)
 +            denier = self._who_answered(l)
-+            events = [e for e in events if not self._second_payers_share(e, denier, expected)]
-         if not events:
-             return None
-         first = min(events)
-@@ -4959,13 +4966,13 @@ class Detector:
++            own = [e for e in events if not self._second_payers_share(e, denier, expected)]
++            if not own:
++                return None
++            short = self._paid_short(l, own, mine, expected)
+             if short:
+                 # the money is still owed: no closure here. _note_paid_short lists the rest, or closes the item on this payment
+                 # where the paying line's own short payment is listed (it carries the rest)
+@@ -4959,13 +4968,13 @@ class Detector:
          at its own rate, not the denying payer's. Another payer is another payer group (another company, or the company's
          other product, its Medicaid or Medicare Advantage plan by the claim filing indicator: the readers' dn2d, its own $40
          paid in full), or in a group of many payers (MANY_PAYER_GROUPS: the Medigap carriers, the self-funded plans'
@@ -48,7 +80,7 @@ index 31e3308a36ac8e753cc0274842e2ba2e50c81f49..5502de08edc236b98bb347f7dc52294c
              return None
          # the -59 twin paid in the denial's own answer (once.twin_paid) paid another unit of the code: its money is never
          # this line's, which only the payments after it can settle
-@@ -4978,6 +4985,30 @@ class Detector:
+@@ -4978,6 +4987,30 @@ class Detector:
              return None
          return min(events), paid, moved, list(dict.fromkeys(e[4] for e in sorted(events)))
  
@@ -80,10 +112,29 @@ index 31e3308a36ac8e753cc0274842e2ba2e50c81f49..5502de08edc236b98bb347f7dc52294c
          """A line by its key (a payment event names its paying line only): the index is built once a run, when first asked,
          and let go when the line rules end (run_line_rules)."""
 diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
-index 388de36911cbbffe1d4b09c8772f6afa73c3ecf6..491928ded7b37e7bd6d360bfe720312bc31798c2 100644
+index 388de36911cbbffe1d4b09c8772f6afa73c3ecf6..fb08f6d0bfe744785813d7ecea4e4fb525d6387c 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -637,6 +637,94 @@ def test_a_level_denial_sized_at_the_rest_is_never_settled_by_the_payment_it_is_
+@@ -8,11 +8,13 @@ held.
+   (PR 1-3) 80% of it: the self-audit's own test for the same money (selfcheck._cov_denials). A token payment ($3.50 of
+   $90) or $40 of $90 leaves the denial listed, sized at the rest, the payment its evidence and a hint to check it. Another
+   payer's payment as primary (another payer group, the company's Medicaid or Medicare Advantage product among them, or
+-  another payer name in a group of many payers) is that payer's answer at its own rate and closes it as before. Where the
+-  paying line's own short payment is listed, or a rate review for many claims lists it (a review a person worked, too:
+-  Started, Sent, Lost or Let go), that item carries the rest and the denial closes. The precision checks (the per-run
+-  guard and the weekly list precision) and the item states (a level denial is settled at 95% of its size) read that
+-  payment as counted in the rest, never as paying it.
++  another payer name in a group of many payers) is that payer's answer at its own rate and closes it as before. A
++  supplement's share sent with claim status 1 after the denying payer's answer (CARC 22 or 23) is a second payer's share,
++  read as the same share sent with claim status 2, never another payer's payment as primary. Where the paying line's own
++  short payment is listed, or a rate review for many claims lists it (a review a person worked, too: Started, Sent, Lost
++  or Let go), that item carries the rest and the denial closes. The precision checks (the per-run guard and the weekly
++  list precision) and the item states (a level denial is settled at 95% of its size) read that payment as counted in the
++  rest, never as paying it.
+ - TB7: a payment the payer took back, then an answer of the same payer paying $0 with a reason no rule lists. The whole
+   charge as CO-45: the payment taken back answers nothing, so the CO-45 is listed as the payer's denial with the takeback
+   named on it. OA-23 (another payer adjudicated it) with no other payer's answer on file: the takeback stays listed. A
+@@ -637,6 +639,94 @@ def test_a_level_denial_sized_at_the_rest_is_never_settled_by_the_payment_it_is_
      assert audit_line(kind.conn, "ZZ00T0119|2026-09-10|99213") == []
  
  
@@ -114,7 +165,7 @@ index 388de36911cbbffe1d4b09c8772f6afa73c3ecf6..491928ded7b37e7bd6d360bfe720312b
 +@pytest.mark.parametrize("share, status, at_claim", [
 +    ([("99213", 150, 0.88, [("OA", "23", 149.12)], SVC)], "1", None),                 # the prior payer's adjudication (OA-23)
 +    ([("99213", 150, 0.88, [("OA", "22", 149.12)], SVC)], "1", None),                 # covered by another payer (OA-22)
-+    ([("99213", 150, 0.88, [("CO", "45", 149.12)], SVC)], "1", ("OA", "23", 149.12)),  # OA-23 written on the claim
++    ([("99213", 150, 0.88, [("CO", "45", 149.12)], SVC)], "1", ("OA", "23", 3.50)),   # OA-23 on the claim: Medicare's $3.50
 +    ([("99213", 150, 0.88, [("OA", "23", 149.12)], SVC)], "2", None),                 # the same share as status 2: as before
 +], ids=["status_1_oa23", "status_1_oa22", "status_1_oa23_on_the_claim", "status_2"])
 +def test_a_supplements_share_sent_with_claim_status_1_is_no_other_payers_payment(kind, share, status, at_claim):
@@ -178,3 +229,6 @@ index 388de36911cbbffe1d4b09c8772f6afa73c3ecf6..491928ded7b37e7bd6d360bfe720312b
  # ================================================================== TB7: taken back, then answered again with $0 and no reason
  # The payer's remittances as 835 text (the ledger pairs a reversal with the payment it takes back by the payer, the claim's
  # payer number and the amount; the claims carry a patient, as every real remittance does)
+-- 
+2.43.0
+

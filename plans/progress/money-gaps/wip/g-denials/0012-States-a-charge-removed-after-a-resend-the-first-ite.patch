@@ -1,3 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:17:53 +0000
+Subject: [PATCH 12/13] States: a charge removed after a resend the first item
+ carries is removed, never moved (DN9)
+
+The states took a claim file under another claim id as a new bill of a
+charge EMA took off when it was sent on or after the item's own answer.
+But the item of a claim's first submission carries the payer's denial of
+the claim sent again (DN3: detection folds a whole claim denied again into
+it, and a line's item carries a whole-claim denial of its service). So the
+resend's own claim file, sent before that denial, read as a new bill: a
+charge a person then removed in EMA was done as charge_moved ("its money
+is followed on that bill") while nothing followed that bill, and the
+person's write-off was on no report.
+
+Now a new bill is dated from the newest answer the item carries
+(settled._carried_answer): its own, or the same payer's later denial of
+the whole claim sent again, read as states.answered_again reads it. A
+denial with an item of its own is not carried, so the first item stays
+charge_moved and the write-off is on the owner's report once, never
+twice: a claim the payer processed since (its denied line is an item of
+its own), another payer's answer, a bare whole-claim denial beside a
+line's item, and a denial dated after a person's last change of a whole
+claim's item they worked (a note or an appeal date), which detection
+lists apart. The review's wider reading (any later answer of the same
+payer) put those write-offs on the report twice; the tests cover both
+sides on the file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/settled.py            |  38 ++++++-
+ tests/test_audit_more_denials.py | 171 +++++++++++++++++++++++++++++++
+ 2 files changed, 205 insertions(+), 4 deletions(-)
+
 diff --git a/remitwatch/settled.py b/remitwatch/settled.py
 index 0a9c4f9864fe57cc71ca609eb0f1d7a054db2014..1df1ed5e32e824e4b7b11f8505f4f896188c8e49 100644
 --- a/remitwatch/settled.py
@@ -57,10 +93,10 @@ index 0a9c4f9864fe57cc71ca609eb0f1d7a054db2014..1df1ed5e32e824e4b7b11f8505f4f896
          if s["claim_id"] != pcn and s.get("freq") != "8" and s["date"] >= after \
                  and (not keys or keys & {(str(a)[:10], b) for a, b in s["services"]}):
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
-index ed5adc35e19434cc6dc2a280196c7b4e383949eb..ec5c873be47250d9889ff5cc1a193f86a1c8fe6f 100644
+index ed5adc35e19434cc6dc2a280196c7b4e383949eb..49c06d6b6f637333aa43a9dec3a819be376a13a6 100644
 --- a/tests/test_audit_more_denials.py
 +++ b/tests/test_audit_more_denials.py
-@@ -1242,3 +1242,170 @@ def test_only_the_same_payers_whole_claim_denial_since_dates_a_denial_from_that_
+@@ -1242,3 +1242,174 @@ def test_only_the_same_payers_whole_claim_denial_since_dates_a_denial_from_that_
      assert states.answered_again({"item": item, "r835": {"rows": [row("2026-10-15")]}},
                                   {"label": "Within 180 days of the initial claim decision"}) is None
      assert states.answered_again(None, rule) is None
@@ -69,10 +105,9 @@ index ed5adc35e19434cc6dc2a280196c7b4e383949eb..ec5c873be47250d9889ff5cc1a193f86
 +
 +# ============================= DN9 on the states' side: a charge removed after the resend the first submission's item carries
 +def _bare_denial(c, day: str, pcn: str, svc: str, who: dict = TC) -> None:
-+    """`who`'s denial of the whole claim with no service lines (a claim-level CO-16 only)."""
-+    ck = c.execute("SELECT claim_key FROM claims WHERE transaction_key = ?",
-+                   (remit(c, day, pcn, [("99213", 150, 0, [], svc)], status="4", **who)[0].rsplit("-C0-", 1)[0],)).fetchone()[0]
-+    c.execute("DELETE FROM lines WHERE claim_key = ?", (ck,))
++    """`who`'s denial of the whole claim with no service lines: a claim-level CO-16 only."""
++    lk = remit(c, day, pcn, [("99213", 150, 0, [], svc)], status="4", **who)[0]
++    c.execute("DELETE FROM lines WHERE line_key = ?", (lk,))
 +    _claim_reason(c, pcn, "16", 150)
 +
 +
@@ -83,7 +118,8 @@ index ed5adc35e19434cc6dc2a280196c7b4e383949eb..ec5c873be47250d9889ff5cc1a193f86
 +    """TESTCARE HEALTH denied the visit's first submission (C001, its claim file sent days[0]) on days[1]: the whole claim
 +    (`form` 'whole_claim') or the visit's line beside a biopsy it paid ('line'), and a first analysis lists it (none when
 +    runs[0] is None). A person may have worked that item (`work`: 'note', a note on it at `work_at`; 'sent_then_to_do',
-+    marked Sent on May 1, then set back to To do on May 2). The visit was sent again under the bill's next claim id (C002,
++    marked Sent on May 1, then set back to To do on May 2; 'notes_before_and_after', a note on May 1 and another on Oct
++    17). The visit was sent again under the bill's next claim id (C002,
 +    its claim file sent days[2] to `again`, with a biopsy beside it when `beside`), and `again` answered it on days[3]
 +    (claim status `status`: 4 the whole claim denied, 1 the visit's line denied; `bare`: a whole-claim denial with no
 +    service lines). Then a person took the charge off in EMA (no charge, no units and no money left on the line, which
@@ -110,6 +146,9 @@ index ed5adc35e19434cc6dc2a280196c7b4e383949eb..ec5c873be47250d9889ff5cc1a193f86
 +                        (RA + "C001",)).fetchone()[0]
 +        if work == "note":
 +            actions.apply_status(c, fid, "open", notes="Sent again", actor="biller", at=work_at)
++        elif work == "notes_before_and_after":
++            actions.apply_status(c, fid, "open", notes="Sent again", actor="biller", at="2026-05-01T15:00:00+00:00")
++            actions.apply_status(c, fid, "open", notes="Denied again", actor="biller", at="2026-10-17T15:00:00+00:00")
 +        else:
 +            actions.apply_status(c, fid, "appealed", actor="biller", at="2026-05-01T15:00:00+00:00")
 +            actions.apply_status(c, fid, "open", actor="biller", at="2026-05-02T15:00:00+00:00")
@@ -140,14 +179,15 @@ index ed5adc35e19434cc6dc2a280196c7b4e383949eb..ec5c873be47250d9889ff5cc1a193f86
 +    ("line", (None, TODAY), None, None),
 +    ("line", ("2026-04-01", TODAY), "note", "2026-05-01T15:00:00+00:00"),         # a line's item carries it whatever was done
 +    ("whole_claim", ("2026-04-01", TODAY), "note", "2026-10-15T19:00:00+00:00"),  # a note the day of the denial
++    ("whole_claim", ("2026-04-01", TODAY), "notes_before_and_after", None),        # their newest change is after it
 +], ids=["whole_claim_two_analyses", "line_two_analyses", "line_one_analysis", "line_a_person_worked",
-+        "whole_claim_noted_the_day_of_the_denial"])
++        "whole_claim_noted_the_day_of_the_denial", "whole_claim_noted_before_and_after_the_denial"])
 +def test_a_charge_removed_after_the_resend_the_first_submissions_item_carries_is_removed_never_moved(kind, form, runs, work,
 +                                                                                                    work_at):
 +    """DN9's second review: the first submission's item carries the payer's denial of the claim sent again (DN3: a whole
 +    claim denied again after a resend, read by two analyses; a line's denial whose visit was sent again alone and denied
 +    as a whole claim, read by one analysis or two, whatever a person did on the line's item; a whole claim's item a person
-+    last changed the day of that denial, 3 PM Eastern). The resend's claim file (C002, Oct 1) is the submission that Oct
++    last changed the day of that denial, 3 PM Eastern, or after it). The resend's claim file (C002, Oct 1) is the submission that Oct
 +    15 denial answered, never a new bill: the charge a person then took off in EMA is done as charge_removed, on the
 +    owner's report of staff write-offs once, and the audit holds the line by that decision. Before, the item was done as
 +    charge_moved ('its money is followed on that bill') while nothing followed that bill, and the person's write-off was
@@ -231,3 +271,6 @@ index ed5adc35e19434cc6dc2a280196c7b4e383949eb..ec5c873be47250d9889ff5cc1a193f86
 +    assert got == [("C001", "done", "charge_moved"), ("C002", "done", "charge_removed")], got
 +    assert r["gap_n"] == 0
 +    assert staff[0] == 1
+-- 
+2.43.0
+

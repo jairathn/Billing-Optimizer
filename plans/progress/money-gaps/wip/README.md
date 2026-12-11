@@ -1,4 +1,4 @@
-# Work in progress, checkpoint of 11 Dec 2026, 10:05 UTC: six workflows building, reviewing and merging
+# Work in progress, checkpoint of 11 Dec 2026, 11:20 UTC: the list fixes in review, the merges under way
 
 Thirteen builders worked on the fixes marked next in the catalog, one group each, in their own worktrees made at the
 branch head 0a348cbd; ten of them left work. A usage limit stopped them all at about 06:00 UTC on 10 Dec; four runs
@@ -45,6 +45,8 @@ At 07:50: g-writeoffs 14 and 0 (its answer to the review committed), g-detection
 At 08:55: g-short_payments 8 and 0, g-detection 9 and 0 (their answers to the reviews committed; their re-reviews running), the others as before. The list fixes (plans/progress/list-quality/, save_list.sh) are saved beside them: l-unposted 2 and 5, l-story 3 and 4, l-states 7 and 0, l-patient 3 and 0.
 Round 1b finished at 09:05 (`results/round1b.json`): short payments accepted; write-offs accepted once its series was squashed as the second reviewer asked (a test had named a real payer plan, removed by a later commit: the lead applied the reviewer's squashed series of 13 commits, the same tree, so no saved patch holds the name); detection: TB2's two commits, which net to nothing, dropped by the lead (the branch replayed without them, the same tree), and two verdicts open (a rate review a person worked, a supplement read as another payer); denials: TB12 and DN9 open. At 09:25 round1b_fix.js (the session's own, from round1b.js's prompts) answers those with a third review; round1a_fix2.js answers takebacks' third review with a fourth and reviews the row fix; round 2's two audit groups (unanswered, unposted) build. Round 2's two detection groups wait for the list fixes, which change C4, K8 and G8 too.
 At 10:05: g-takebacks 16 and 2 (its fourth round), g-detection 8 and 2, g-denials 11 and 2 (their third round), g2-unanswered 12 and 0, g2-unposted 5 and 2 (round 2, audit groups), the others as before; the list fixes l-unposted 5 and 5, l-story 7 and 0, l-states 14 and 3, l-amounts 5 and 5, l-patient 5 and 7. A merger works in the merge worktree on write-offs and short payments (merge-groups, the session's own), with a review of every resolution; the checkpoints leave that worktree alone until it is done.
+
+At 11:20: g-takebacks 20 and 0 (its fourth round committed, its review running), g-detection 9 and 0, g-denials 13 and 0 (their third round committed; denials' third review running), g2-unanswered 14 and 0, g2-unposted 9 and 0 (round 2's audit groups built, their reviews running), the others as before; the list fixes l-unposted 9 and 0, l-story 7 and 8, l-states 21 and 1, l-amounts 8 and 0, l-patient 10 and 0 (all but the last builder done, their reviews starting). The review of the row fix (round1a_fix2) asks for a fix to states.WORK_AGAIN; it is answered with the list fixes' merge. The merger still works on write-offs and short payments.
 
 ## What each folder holds
 

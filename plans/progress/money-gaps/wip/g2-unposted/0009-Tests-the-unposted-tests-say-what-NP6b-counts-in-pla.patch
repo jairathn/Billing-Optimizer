@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 11:00:30 +0000
+Subject: [PATCH 9/9] Tests: the unposted tests say what NP6b counts in plain
+ words
+
+The summary of NP6b at the top of tests/test_audit_unposted_more.py now says
+what the rule does: a claim of a payment EMA never posted that Production cannot
+show cannot be checked, and its money is counted unchecked. No test changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_unposted_more.py | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
+index 0277e2a5d4dc58a258275c22adc34d2617a9876e..ed69506d71a2639298464341a797870aa49d0116 100644
+--- a/tests/test_audit_unposted_more.py
++++ b/tests/test_audit_unposted_more.py
+@@ -17,9 +17,9 @@ each fixed in the audit's own rule (never detection's code):
+ - NP8 (4): a takeback (PLB) whose reference holds no claim id names the claim whose payer's own claim number it is, when
+   that payer's number is on exactly one claim; on a bill EMA has no line for, a takeback takes from the money to post as
+   the bill-by-bill comparison takes it (after what the checks EMA posted paid the bill).
+-- NP6b: a claim of a payment EMA never posted whose service dates no current Production service box covers (with an as-of
+-  at least 21 days after the payment), on a payment no posted-date box covers, is the test of ema_checks._remit_covered,
+-  per claim: Production cannot show whether EMA posted it, so its money is counted unchecked, never a line.
++- NP6b: a claim of a payment EMA never posted that Production cannot show (C4's test, ema_checks._remit_covered, read claim
++  by claim: its service dates in no current service box reported at least 21 days after the payment, and the payment in
++  no posted-date box) cannot be checked: its money is counted unchecked, never a line.
+ - NP11 (P4 done): a check the audit caps at what it paid, its bills with no link it trusts, nets the payer's own
+   same-remittance recovery as C4 does (P4: a PLB of a recovery reason equal to the payment's negative CAS on its own
+   lines): EMA's posting of the deposit is the whole payment, and the money the payer added and kept back is explained.
+-- 
+2.43.0
+

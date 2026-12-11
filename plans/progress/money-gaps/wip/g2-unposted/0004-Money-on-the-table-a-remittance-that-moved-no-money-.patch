@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:54:12 +0000
-Subject: [PATCH 4/5] Money on the table: a remittance that moved no money
+Subject: [PATCH 4/9] Money on the table: a remittance that moved no money
  funds nothing unless a recovery took it (NP8 (3))
 
 A 'NON' or $0 remittance now counts as money moved only when a PLB of a

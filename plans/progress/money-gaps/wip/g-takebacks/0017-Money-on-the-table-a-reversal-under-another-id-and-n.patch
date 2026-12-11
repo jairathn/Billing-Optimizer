@@ -1,3 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:00:52 +0000
+Subject: [PATCH 17/20] Money on the table: a reversal under another id and
+ name of the payer's company takes the payment whose claim number it names
+ (takebacks-2)
+
+A reversal under another payer id and another name than the payment it takes back was read as cancelling a payment no
+835 on file carries, so the payment on file stood and settled the line with no trace. Detection's ledger pairs such a
+reversal by the payer's own claim number (CLP07) within one payer company: UMR's payment reversed under Wausau, its
+administrator's former name (tests/test_fx_ledger.py), or Anthem Blue Cross's reversed under Anthem. Detection lists a
+TAKEBACK in Work now; the audit counted the money nowhere.
+
+Now, once a takeback has taken what its own payer's payments stand at, it takes a payment made before it of its
+payer's company (detect.payer_company of the payer group, with LEDGER_COMPANIES) that paid its own amount and carries
+the claim number it names. The rule reads the claim number in its one query, joining claims on its own key. Two ids
+under two names stay two payers otherwise: another claim number, another company, another amount, or no claim number
+pairs nothing, as detection reads it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 97 ++++++++++++++++++++----------
+ tests/test_audit_more_takebacks.py | 95 ++++++++++++++++++++++++++++-
+ 2 files changed, 158 insertions(+), 34 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index dec19f33738d4a90b6a050fda0fb07f244959ab0..ed3a5af2324e82c42e3c0574b93ce712d11ed513 100644
 --- a/remitwatch/selfcheck.py
@@ -148,10 +174,20 @@ index dec19f33738d4a90b6a050fda0fb07f244959ab0..ed3a5af2324e82c42e3c0574b93ce712
      moves: dict[tuple, str] = {}
      alone: dict[Any, str] = {}                  # a takeback's line -> the code whose service it joins alone
 diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
-index 2cb820cbe3fb34d8f4a86a0f4e97a6ab1c4a8994..9949dea33e10a575e0d2fbd7f1601159c53bde90 100644
+index 2cb820cbe3fb34d8f4a86a0f4e97a6ab1c4a8994..4c0548006eba01bfdd76b195a2151a9f4ef52d91 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -1061,6 +1061,98 @@ def test_detection_and_the_audit_read_a_reversal_answered_onto_the_deductible_al
+@@ -17,7 +17,8 @@ malformed 835 (a value missing) never stops the audit; takebacks-1, a takeback p
+ every unit it paid, and a repayment its payer took back again is no repayment; takebacks-2, a takeback of a payment no
+ 835 on file carries took that payment, as if it were on file: counted, never dropped, and in every part of the rule the
+ taking payer's rows are told from another payer's by payer id, else name (two ids under one name are one payer), never
+-by the filing indicator; takebacks-3, an answer processed after another payer's (CARC 22 or 23: a supplement answering
++by the filing indicator, and two ids under two names are two payers unless the reversal names the payment's own claim
++number within one payer company (its third review); takebacks-3, an answer processed after another payer's (CARC 22 or 23: a supplement answering
+ with claim status 1) is never the service's price; takebacks-5, money paid again on a check no 835 on file carries
+ settles a takeback only at the bar its item closes on.
+ 
+@@ -1061,6 +1062,98 @@ def test_detection_and_the_audit_read_a_reversal_answered_onto_the_deductible_al
      w.store.close()
  
  
@@ -250,3 +286,6 @@ index 2cb820cbe3fb34d8f4a86a0f4e97a6ab1c4a8994..9949dea33e10a575e0d2fbd7f1601159
  # ===================================================== the review's takebacks-3: an answer processed after another payer's
  def claim_adjustment(c, line_key: str, group: str, reason: str, dollars: float) -> None:
      """An adjustment the payer wrote at the claim's level (no service line named) of the claim `line_key` is on."""
+-- 
+2.43.0
+

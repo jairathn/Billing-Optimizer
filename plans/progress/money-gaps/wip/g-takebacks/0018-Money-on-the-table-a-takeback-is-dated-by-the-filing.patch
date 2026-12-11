@@ -1,0 +1,291 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:15:24 +0000
+Subject: [PATCH 18/20] Money on the table: a takeback is dated by the filing
+ indicator of the payment it took back (takebacks-2)
+
+The line's window and the group it names came from the newest takeback's filing indicator (CLP06). A Medicare Advantage
+payment (16) reversed with no CLP06 was dated by the commercial plan's window: on Aug 1 a $90 gap with a deadline of Oct
+28, while detection's TAKEBACK, which sits on the paying line, and the states, which date it by that line's plan, had
+it past its window since Jul 5.
+
+Now what stands of a service's payments also says which payment each takeback took first, the newest first, its own
+payer's before its company's by claim number. The line takes the filing indicator of the payment the newest takeback
+took, whatever the takeback names or none, as the item on the paying line is dated. The takeback's own dates it only
+when that payment names none, or when it took no payment on file. The same across a year end.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 89 ++++++++++++++++------------
+ tests/test_audit_more_takebacks.py | 95 +++++++++++++++++++++++++++++-
+ 2 files changed, 145 insertions(+), 39 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index ed3a5af2324e82c42e3c0574b93ce712d11ed513..6f615486f055f62b3a0a3612e04782af282b05ff 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7518,19 +7518,23 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     one answered again onto the patient (PR-204, PR-96) is the patient's, counted apart (TB10: _redenied). Else worth
+     what was taken, up to W less
+     N and that share, dated by the window of the payer that took it back from the newest takeback (a line past it is
+-    counted past its window), and held by the items of the service's own key and of the keys it was paid again, billed
+-    again or filed under ('also': a listed denial of the bill it was billed again on is the work on it). Read from the
+-    run's 835 table, and the adjustments of the answers that can set the price in one pass (_after_other_payer). The
+-    recoupments a payer takes from whole payments (PLB WO, FB, J1) are counted in the account of the payments' own
+-    adjustments (_cov_fees), not judged claim by claim here: that needs detection's ledger of what each took
+-    (ledger_taken). In every part of the rule (what stands, the share moved, the recode, TB10, TB14 and TB15) a payer's
+-    rows are told from another's by payer id, else name (_payer_key, _same_payer: two ids under one name are one payer),
++    counted past its window), under the filing indicator of the payment that takeback took (detection's item sits on
++    the paying line, and the states date it by that line's plan: a Medicare Advantage payment reversed with no filing
++    indicator, or another, is worked inside the plan's window; the takeback's own when that payment names none or it
++    took none on file: the third review of takebacks-2), and held by the items of the service's own key and of the keys
++    it was paid again, billed again or filed under ('also': a listed denial of the bill it was billed again on is the
++    work on it). Read from the run's 835 table, and the adjustments of the answers that can set the price in one pass
++    (_after_other_payer). The recoupments a payer takes from whole payments (PLB WO, FB, J1) are counted in the account
++    of the payments' own adjustments (_cov_fees), not judged claim by claim here: that needs detection's ledger of what
++    each took (ledger_taken). In every part of the rule (what stands, the share moved, the recode, TB10, TB14 and TB15)
++    a payer's rows are told from another's by payer id, else name (_payer_key, _same_payer: two ids under one name are
++    one payer),
+     never by the filing indicator, as detection's ledger pairs a reversal with a payment: a reversal that names none, or
+     another, is still its payer's (the review of takebacks-2). Two ids under two names are two payers, unless the
+     reversal names the payment's own claim number within one payer company: once it has taken what its own payer's
+     payments stand at, it takes that payment of its amount made before it, as detection's ledger pairs it (Wausau for
+     UMR: _what_stands, the third review of takebacks-2). The filing indicator's payer group sets only the usual amount,
+-    the window and the group the line names."""
++    the window and the group the line names (the window and the group by the payment the newest takeback took)."""
+     if not facts.has_835:
+         return []
+     conn = facts.conn
+@@ -7569,13 +7573,13 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+             d = per.setdefault((b, day, code), {"taken": 0, "day": None, "first": None, "who": None, "top": 0,
+                                                 "firsts": [], "paid1": None, "svcs": set(), "elsewhere": 0, "again": [],
+                                                 "also": {(b, day, c) for c in merged.get(code, ())}, "rows": [],
+-                                                "units": 1.0, "taken_by": [], "pid_of": {}})
++                                                "units": 1.0, "taken_by": [], "pid_of": {}, "newest": None})
+             d["svcs"].add(svc)
+             d["rows"].append(r)
+             if paid < 0:
+                 d["taken"] -= paid
+                 if d["day"] is None or paid_on > d["day"]:
+-                    d["day"], d["who"] = paid_on, (payer, cfi, plan, pid)
++                    d["day"], d["who"], d["newest"] = paid_on, (payer, cfi, plan, pid), r[14]
+                 if d["first"] is None or paid_on < d["first"]:
+                     d["first"] = paid_on
+                 d["taken_by"].append((_payer_key(payer, pid), paid_on))      # whose takeback, and when (_same_payer)
+@@ -7611,7 +7615,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         # the table, and a payment on file that stands settles it as it would beside the payment on file (the review's
+         # takebacks-2: worth nothing, the takeback dropped out with no trace, and a repayment of it read as no money)
+         top = max(d["top"], max((-r[2] for r in d["rows"] if r[2] < 0), default=0))
+-        on_835, off_feed = _what_stands(d["rows"], *back.get(key, (0, "")))
++        on_835, off_feed, took = _what_stands(d["rows"], *back.get(key, (0, "")))
+         left = on_835 + off_feed + d["elsewhere"]
+         # what the service is worth: once a payer has paid it as primary since the first takeback (paid again, or the right
+         # primary paid: coordination of benefits), that payer's usual amount for the code when known and below the largest
+@@ -7643,7 +7647,14 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         payer, cfi, plan, pid = d["who"]
+         # the payer group by the filing indicator dates the line and names it; the taking payer's own rows are told from the
+         # others by its payer key (payer id, else name), as its takebacks are paired with its payments: a reversal with its
+-        # filing indicator missing or another is still that payer's, and so are its new answers (the review of takebacks-2)
++        # filing indicator missing or another is still that payer's, and so are its new answers (the review of
++        # takebacks-2). The filing indicator is the one of the payment the newest takeback took: detection's item sits
++        # on that paying line, and the states date it by that line's plan, so a Medicare Advantage payment (16) reversed
++        # with none, or with another, is worked inside the plan's window, never the commercial plan's (the third review
++        # of takebacks-2). The takeback's own dates it when that payment names none, or when it took none on file
++        taken_from = took.get(d["newest"])
++        if taken_from is not None and str(taken_from[4] or "").strip():
++            cfi = taken_from[4]
+         grp, kind = _group_kind(payer, cfi)
+         taker = _payer_key(payer, pid)
+         deadline = _appeal_end(grp, kind, d["day"], key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
+@@ -7701,21 +7712,24 @@ def _takeback_settled(on_835s: int, came_back: int, worth: int) -> bool:
+     return on_835s >= SETTLED_SHARE * worth or came_back >= TAKEBACK_REPAID_SHARE * worth
+ 
+ 
+-def _what_stands(rows: list[tuple], off_feed: int = 0, since: str = "") -> tuple[int, int]:
+-    """What stands of a service's payments once its takebacks are applied: (on the 835s, off the feed), from its rows as
+-    _cov_takebacks reads them (code, paid on, paid, payer, filing indicator... and the payer's claim number) and what EMA
+-    posted from payers off the 835 feed after its first takeback (off_feed, first posted on `since`: _ema_paid_back). By
+-    date, a takeback before a payment or posting of its day (a reversal takes back a payment made before it; one beside
+-    it is a repayment), each takeback takes from what its payer's payments on file before it still stand at (by payer
+-    id, else name, never the filing indicator: _same_payer, as detection's ledger pairs a reversal; one naming no payer
+-    takes any payment before it), the newest first; then from a payment before it of its payer's company under another
+-    id and name that paid its own amount and carries the payer's claim number (CLP07) it names (detection's ledger pairs
+-    a reversal so when no payment of its own payer is of its amount: an administrator reversing under its former name,
+-    Wausau for UMR, _ledger_company; the third review of takebacks-2); then from the money posted off the feed before it
+-    (a paper repayment a later reversal takes back again), and the rest from a payment of its own that no 835 on file
+-    carries, which it cancels: as detection's ledger reads a reversal with no payment on file to cancel (trace finding
+-    T-I5), never another payer's payment, nor one made after it (the review's takebacks-2)."""
++def _what_stands(rows: list[tuple], off_feed: int = 0, since: str = "") -> tuple[int, int, dict]:
++    """What stands of a service's payments once its takebacks are applied: (on the 835s, off the feed, and {each
++    takeback's line: the row of the first payment on file it took from}, the payment whose plan dates it), from its rows
++    as _cov_takebacks reads them (code, paid on, paid, payer, filing indicator... and the payer's claim number) and
++    what EMA posted from payers off the 835 feed after its first takeback (off_feed, first posted on `since`:
++    _ema_paid_back). By date, a takeback before a payment or posting of its day (a reversal takes back a payment made
++    before it; one beside it is a repayment), each takeback takes from what its payer's payments on file before it still
++    stand at (by payer id, else name, never the filing indicator: _same_payer, as detection's ledger pairs a reversal;
++    one naming no payer takes any payment before it), the newest first; then from a payment before it of its payer's
++    company under another id and name that paid its own amount and carries the payer's claim number (CLP07) it names
++    (detection's ledger pairs a reversal so when no payment of its own payer is of its amount: an administrator
++    reversing under its former name, Wausau for UMR, _ledger_company; the third review of takebacks-2); then from the
++    money posted off the feed before it (a paper repayment a later reversal takes back again), and the rest from a
++    payment of its own that no 835 on file carries, which it cancels: as detection's ledger reads a reversal with no
++    payment on file to cancel (trace finding T-I5), never another payer's payment, nor one made after it (the review's
++    takebacks-2)."""
+     pays: list[list] = []           # the payments on file read so far: [the row, its payer key, what of it still stands]
++    took: dict = {}
+     pool = 0
+     events = [(r[1], r[2], False, r) for r in rows if r[2]]
+     if off_feed:
+@@ -7727,24 +7741,23 @@ def _what_stands(rows: list[tuple], off_feed: int = 0, since: str = "") -> tuple
+             pays.append([r, _payer_key(r[3], r[6]), cents])
+         else:
+             need, g = -cents, _payer_key(r[3], r[6])
+-            for p in reversed(pays):
+-                if need and _same_payer(g, p[1]):
+-                    part = min(need, p[2])
+-                    p[2] -= part
+-                    need -= part
+-            if need and r[16]:
++            cands = [p for p in reversed(pays) if _same_payer(g, p[1])]
++            if r[16]:
+                 # a reversal under another id and name of its payer's company than the payment (UMR's payment reversed
+                 # under Wausau, its administrator's former name) pairs with no payment of its own payer: detection's ledger
+                 # pairs it by the claim number it names and its amount, within one company. Read as a payment of its own no
+                 # 835 carries, the payment on file stood and the takeback was counted nowhere (the third review)
+                 co = _ledger_company(r[3], r[4])
+-                for p in reversed(pays):
+-                    if need and p[0][16] == r[16] and p[0][2] == -cents and _ledger_company(p[0][3], p[0][4]) == co:
+-                        part = min(need, p[2])
+-                        p[2] -= part
+-                        need -= part
++                cands += [p for p in reversed(pays) if p[0][16] == r[16] and p[0][2] == -cents
++                          and _ledger_company(p[0][3], p[0][4]) == co]
++            for p in cands:
++                part = min(need, p[2])
++                if part > 0:
++                    p[2] -= part
++                    need -= part
++                    took.setdefault(r[14], p[0])    # the first payment it took: its plan dates the line
+             pool -= min(need, pool)
+-    return sum(p[2] for p in pays), pool
++    return sum(p[2] for p in pays), pool, took
+ 
+ 
+ def _ledger_company(name: Any, cfi: Any) -> str:
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index 4c0548006eba01bfdd76b195a2151a9f4ef52d91..046f13ef6f42070a85f71c5ba3c691888addbce6 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -18,7 +18,8 @@ every unit it paid, and a repayment its payer took back again is no repayment; t
+ 835 on file carries took that payment, as if it were on file: counted, never dropped, and in every part of the rule the
+ taking payer's rows are told from another payer's by payer id, else name (two ids under one name are one payer), never
+ by the filing indicator, and two ids under two names are two payers unless the reversal names the payment's own claim
+-number within one payer company (its third review); takebacks-3, an answer processed after another payer's (CARC 22 or 23: a supplement answering
++number within one payer company, and the line is dated by the filing indicator of the payment its newest takeback took
++(its third review); takebacks-3, an answer processed after another payer's (CARC 22 or 23: a supplement answering
+ with claim status 1) is never the service's price; takebacks-5, money paid again on a check no 835 on file carries
+ settles a takeback only at the bar its item closes on.
+ 
+@@ -1154,6 +1155,98 @@ def test_detection_and_the_audit_read_a_reversal_by_claim_number_within_the_comp
+     w.store.close()
+ 
+ 
++# ============ the third review of takebacks-2: a takeback dated by the filing indicator of the payment it took back
++def dated_rows(c, bill: str) -> list[tuple]:
++    """The takeback lines of a bill in every list, with their deadlines: (list, key, cents, deadline)."""
++    return sorted((lst, g["key"], g["cents"], g.get("deadline")) for lst in sc.AUDIT_LISTS for g in gaps(c, "takebacks", lst)
++                  if g["key"].startswith(bill))
++
++
++MA_END, CI_END = "2026-07-05", "2026-10-28"     # Testcare's windows from May 1: its Medicare Advantage plan's, its own
++
++
++@pytest.mark.parametrize("pay_cfi,rev_cfi,on_file,want", [
++    ("16", None, True, ("past_window", MA_END)),    # the reversal names no CLP06: the Medicare Advantage payment's window
++    ("16", "16", True, ("past_window", MA_END)),    # it names the payment's own
++    ("16", "CI", True, ("past_window", MA_END)),    # it names another: the plan that paid, as the item on the paying line
++    (None, "16", True, ("past_window", MA_END)),    # the payment names none: the reversal's own
++    (None, None, False, ("gap", CI_END)),           # no payment on file to take: the reversal's own, none named
++    ("16", None, False, ("gap", CI_END)),           # the payment is another bill's: nothing on this one taken, its own
++])
++def test_a_takeback_is_dated_by_the_filing_indicator_of_the_payment_it_took(kind, pay_cfi, rev_cfi, on_file, want):
++    """The third review of takebacks-2, the window. Testcare paid ZZ00T0411C001's 99213 $90 on Mar 10 and reversed it on May
++    1. Detection's TAKEBACK sits on the paying line, and the states date it by that line's plan: a payment by Testcare's
++    Medicare Advantage plan (CLP06 16) taken back is worked inside that plan's window, whatever filing indicator the
++    reversal names or none. On Aug 1 that window (from May 1) has closed: the $90 is past its window, never a gap inside
++    the commercial plan's. The reversal's own filing indicator dates it only when the payment names none, or when it took
++    no payment on file (the payment's 835 missing)."""
++    c = kind.conn
++    remit(c, PAID_ON, "ZZ00T0411C001" if on_file else "ZZ00T0412C001", [line(c)], cfi=pay_cfi)
++    remit(c, TAKEN_ON, "ZZ00T0411C001", [back(c)], status="22", cfi=rev_cfi)
++    kind.reopen()
++    a = audit(kind.conn, "2026-08-01")
++    assert dated_rows(kind.conn, "ZZ00T0411") == [(want[0], "ZZ00T0411|2026-03-02|99213", 9000, want[1])]
++    assert a["rows"]["takebacks"].get("gap_cents", 0) == (9000 if want[0] == "gap" else 0)
++
++
++def test_a_takeback_is_dated_by_the_payment_the_newest_takeback_took(kind):
++    """The third review of takebacks-2, the window: of the payment the newest takeback took. Testcare's Medicare Advantage
++    plan (CLP06 16) paid $90 on Mar 10 and took it back on Apr 1; Testcare paid it again under its commercial plan (CI)
++    on Apr 5 and took that back on May 1 with no filing indicator. The newest takeback took the commercial payment: the
++    line is dated by the commercial plan's window from May 1, still open on Aug 1, never by the first payment's plan."""
++    c = kind.conn
++    remit(c, PAID_ON, "ZZ00T0413C001", [line(c)], cfi="16")
++    remit(c, "2026-04-01", "ZZ00T0413C001", [back(c)], status="22", cfi="16")
++    remit(c, "2026-04-05", "ZZ00T0413C001", [line(c)], cfi="CI")
++    remit(c, TAKEN_ON, "ZZ00T0413C001", [back(c)], status="22", cfi=None)
++    kind.reopen()
++    audit(kind.conn, "2026-08-01")
++    assert dated_rows(kind.conn, "ZZ00T0413") == [("gap", "ZZ00T0413|2026-03-02|99213", 9000, CI_END)]
++
++
++def test_a_takeback_is_dated_by_a_payment_it_took_money_from(kind):
++    """The window, the payment the newest takeback took money from. Testcare paid $90 under its Medicare Advantage plan
++    (CLP06 16) on Mar 10 and again under its commercial plan (CI) on Apr 5; it took the commercial payment back on Apr 10
++    (CI) and the plan's on May 1 with no filing indicator. The newest payment was all taken back already: the May 1
++    takeback took the plan's payment, and the line is dated by the plan's window, closed on Aug 1."""
++    c = kind.conn
++    remit(c, PAID_ON, "ZZ00T0415C001", [line(c)], cfi="16")
++    remit(c, "2026-04-05", "ZZ00T0415C001", [line(c)], cfi="CI")
++    remit(c, "2026-04-10", "ZZ00T0415C001", [back(c)], status="22", cfi="CI")
++    remit(c, TAKEN_ON, "ZZ00T0415C001", [back(c)], status="22", cfi=None)
++    kind.reopen()
++    audit(kind.conn, "2026-08-01")
++    assert dated_rows(kind.conn, "ZZ00T0415") == [("past_window", "ZZ00T0415|2026-03-02|99213", 9000, MA_END)]
++
++
++def test_a_takeback_of_two_payments_is_dated_by_the_newest_it_took(kind):
++    """The window when one takeback takes two payments: Testcare paid $50 under its Medicare Advantage plan (CLP06 16) on
++    Mar 10 and $40 under its commercial plan (CI) on Mar 20, and took $90 back on May 1 with no filing indicator. It
++    takes the newest payment first, as detection's ledger pairs a reversal with the most recent payment first: the line
++    is dated by the commercial plan's window, still open on Aug 1."""
++    c = kind.conn
++    remit(c, PAID_ON, "ZZ00T0416C001", [line(c, paid=50)], cfi="16")
++    remit(c, "2026-03-20", "ZZ00T0416C001", [line(c, paid=40)], cfi="CI")
++    remit(c, TAKEN_ON, "ZZ00T0416C001", [back(c)], status="22", cfi=None)
++    kind.reopen()
++    audit(kind.conn, "2026-08-01")
++    assert dated_rows(kind.conn, "ZZ00T0416") == [("gap", "ZZ00T0416|2026-03-02|99213", 9000, CI_END)]
++
++
++def test_a_takeback_with_no_filing_indicator_across_a_year_end_is_dated_by_the_plan_that_paid(kind):
++    """The window across a year end: Testcare's Medicare Advantage plan (CLP06 16) paid a Dec 15, 2025 visit on Dec 20 and
++    reversed it on Dec 31 with no filing indicator. The plan's window from Dec 31 closed in early 2026: on Jun 1, 2026 the
++    $90 is past its window, never inside the commercial plan's 180 days (to Jun 29)."""
++    c = kind.conn
++    remit(c, "2025-12-20", "ZZ00T0414C001", [line(c, day="2025-12-15")], cfi="16")
++    remit(c, "2025-12-31", "ZZ00T0414C001", [back(c, day="2025-12-15")], status="22", cfi=None)
++    kind.reopen()
++    a = audit(kind.conn, ON)
++    got = dated_rows(kind.conn, "ZZ00T0414")
++    assert [(x[0], x[1], x[2]) for x in got] == [("past_window", "ZZ00T0414|2025-12-15|99213", 9000)]
++    assert got[0][3] < "2026-03-31" and a["rows"]["takebacks"].get("gap_cents", 0) == 0
++
++
+ # ===================================================== the review's takebacks-3: an answer processed after another payer's
+ def claim_adjustment(c, line_key: str, group: str, reason: str, dollars: float) -> None:
+     """An adjustment the payer wrote at the claim's level (no service line named) of the claim `line_key` is on."""
+-- 
+2.43.0
+

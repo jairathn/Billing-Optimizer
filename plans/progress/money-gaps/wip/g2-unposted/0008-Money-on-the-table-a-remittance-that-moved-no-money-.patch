@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 10:35:33 +0000
+Subject: [PATCH 8/9] Money on the table: a remittance that moved no money is
+ no part of a check judged whole (NP8 (3), review)
+
+The review of NP8 (3) found one place the fix did not reach. The audit's
+whole-check reading (selfcheck._whole_checks) still summed every 835 under a
+check's number and payer, so a 'NON' or $0 remittance the payer sent under the
+number of its own funded check made that check look short by money that never
+came: a posting EMA made on the wrong line of a check it posted in full was
+counted as money to post, a gap no item holds.
+
+Now a remittance that moved no money (no recovery took it, no EMA check under
+its number) is no part of any check judged whole, as it is no part of any
+bill's comparison.
+
+Tests: tests/test_audit_unposted_more.py, on the file store, the compact store
+and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py           | 19 +++++++++++--------
+ tests/test_audit_unposted_more.py | 22 +++++++++++++++++++++-
+ 2 files changed, 32 insertions(+), 9 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 1f302c24e405d0686dd55c8e4b9fdd6001b5bced..e5fb73f7bcc1bdc56a7883c045ab2c90577af496 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6619,7 +6619,7 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+             n_out += 1
+             cents_out += cents
+     note = [{"category": "era_payment_not_posted", "unchecked_n": n_out, "unchecked_cents": cents_out}] if n_out else []
+-    return _by_whole_check(facts, lines, lo) + note
++    return _by_whole_check(facts, lines, lo, info) + note
+ 
+ 
+ PAID_STATUSES = frozenset({"1", "2", "3", "19", "20", "21", "22"})     # the claim statuses whose lines carry a payer's money
+@@ -7097,8 +7097,8 @@ def _post_line(idx: dict, b: str, sc: tuple, s: dict, np_cents: int, ck_cents: i
+                             "pay_by": dict(pay_by)})
+ 
+ 
+-def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+-                  lo: str | None = None) -> tuple[dict[str, tuple], dict[tuple, dict]]:
++def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None = None,
++                  info: set | None = None) -> tuple[dict[str, tuple], dict[tuple, dict]]:
+     """The checks the 835 payments `tks` came on, each judged whole, as detection's own check of unposted payments (ema_checks
+     C4) judges a payment: what the 835's claims under the check's number paid (CLP04, every remittance of that number not
+     superseded) against EMA's insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1
+@@ -7120,7 +7120,8 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+     or C1's pair), else to the check of its own payer group, else to the number's only check. An 835 paid before
+     Production's first posting (`lo`) that no EMA check names is left out (the audit counts it unchecked: it may be an old
+     payment under a number the payer used again), unless an 835 of the check that stays was paid the same day (one check
+-    split over two 835s). Returns ({payment: its check's key}, {check's key (number, payer group): {'paid', 'posted',
++    split over two 835s). A remittance that moved no money (`info`, NP8 (3)) is no part of any check: what it reports paid
++    never came, so it would make the check look short. Returns ({payment: its check's key}, {check's key (number, payer group): {'paid', 'posted',
+     'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment with no check number has no
+     check."""
+     from . import ema_reports as er
+@@ -7141,9 +7142,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+         if name not in families:
+             families[name] = _family(er.payer_group_of(conn, name)[0])
+         return families[name]
++    skip = info or set()
+     rows = [(tk, check_key(trace), family(payer), str(day or "")[:10]) for tk, trace, day, payer in conn.execute(
+         """SELECT transaction_key, trace_number, payment_date, payer_name FROM transactions
+-           WHERE COALESCE(superseded, 0) = 0 AND trace_number IS NOT NULL AND trim(trace_number) <> ''""")]
++           WHERE COALESCE(superseded, 0) = 0 AND trace_number IS NOT NULL AND trim(trace_number) <> ''""") if tk not in skip]
+     keys = {(k, f) for tk, k, f, _d in rows if tk in want and k}
+     if not keys:
+         return out_tk, checks
+@@ -7280,18 +7282,19 @@ def _own_recoveries(conn: sqlite3.Connection, payments: dict[str, str]) -> dict[
+     return out
+ 
+ 
+-def _by_whole_check(facts: _Facts, lines: list[dict], lo: str | None = None) -> list[dict]:
++def _by_whole_check(facts: _Facts, lines: list[dict], lo: str | None = None, info: set | None = None) -> list[dict]:
+     """The money to post judged by whole check (_whole_checks), as C4 judges it: a line's money is money to post only as far
+     as the checks that paid it (its 'pay_by': what each payment paid the line's service) are short after what their claims
+     explain. Lines are taken largest first; each draws on its checks' shortfalls (the largest left first, never more than a
+     check paid it), then on what its checks' claims explain. The rest is counted apart, never a line: what the payments'
+     claims explain on the money to post's row (explained), and what EMA posted under the same checks to other lines or
+     claims on the row of its own (era_payment_posted_elsewhere: a posting to move in EMA, not money to recover). A line all
+-    of whose money is counted apart leaves the lists; a payment with no check number keeps what it paid as it is."""
++    of whose money is counted apart leaves the lists; a payment with no check number keeps what it paid as it is. `lo` and
++    `info` are _whole_checks': Production's first posting, and the remittances that moved no money."""
+     tks = {tk for ln in lines for tk in (ln.get("pay_by") or {})}
+     if not tks:
+         return lines
+-    of, checks = _whole_checks(facts.conn, tks, lo)
++    of, checks = _whole_checks(facts.conn, tks, lo, info)
+     if not checks:
+         return lines
+     room = {k: [c["cap"], 0 if c["full"] else max(0, c["short"] - c["cap"])] for k, c in checks.items()}
+diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
+index 856825c1d60ddfd5830899a484bfcbeec29b42a5..0277e2a5d4dc58a258275c22adc34d2617a9876e 100644
+--- a/tests/test_audit_unposted_more.py
++++ b/tests/test_audit_unposted_more.py
+@@ -13,7 +13,7 @@ each fixed in the audit's own rule (never detection's code):
+   lists it nor is named by its gap, and a person's decision on the service still holds it.
+ - NP8 (3): a remittance that moved no money (BPR04 'NON', or a $0 deposit) funds nothing unless the payer took the money
+   by a recovery (a PLB reason of C4's OFFSET_PLB that took money): its claims' money is no money to post, whoever else paid
+-  them (C4 counts it informational, or asks the payer for it).
++  them (C4 counts it informational, or asks the payer for it), and it is no part of a check judged whole.
+ - NP8 (4): a takeback (PLB) whose reference holds no claim id names the claim whose payer's own claim number it is, when
+   that payer's number is on exactly one claim; on a bill EMA has no line for, a takeback takes from the money to post as
+   the bill-by-bill comparison takes it (after what the checks EMA posted paid the bill).
+@@ -676,6 +676,26 @@ def test_np8_3_a_remittance_that_moved_no_money_ema_posted_a_check_under_stays_t
+     assert [(k, c) for k, c, _h in held(o)] == [(lk(73), 9000)], (held(o), o["elsewhere"], o["row"])
+ 
+ 
++def test_np8_3_a_remittance_that_moved_no_money_is_no_part_of_a_check_judged_whole(world, monkeypatch):
++    """The payer's own funded check 880000091 paid claim 91 $100 and claim 92 $50; EMA posted the $150 under it, all on
++    claim 91 (claim 92's $50 is a posting to move). The same payer sent a 'NON' remittance under the same number reporting
++    claim 93 paid $80: it moved no money, so it is no part of the check, which EMA posted in full (before: the check looked
++    $80 short, and claim 92's $50 was counted money to post, a gap no item holds)."""
++    def build(s, rows, pcns):
++        out = {"funded": G.remit(s, trace="880000091", paid_on="2026-03-20",
++                                 claims=[{"pcn": F.claim_id(91), "lines": [G.ln("99213", 150, 100, [("CO", "45", 50)])]},
++                                         {"pcn": F.claim_id(92), "lines": [G.ln("99212", 120, 50, [("CO", "45", 70)])]}]),
++               "copy": G.remit(s, trace="880000091", paid_on="2026-03-20", method="NON", deposit=0,
++                               claims=[{"pcn": F.claim_id(93), "lines": [G.ln("99213", 150, 80, [("CO", "45", 70)])]}])}
++        rows += [G.charge(F.link_no(91)), G.charge(F.link_no(92), cpt="99212", amount=120),
++                 G.pay(F.link_no(91), "880000091", 150, posted=D(2026, 3, 24))]
++        pcns += [91, 92]
++        return out
++    o = one_run(world, monkeypatch, build)
++    assert world.s.conn.execute("SELECT trace_key FROM ema_checks WHERE check_no = '880000091'").fetchone()[0] == o["tks"]["funded"]
++    assert o["gaps"] == [] and o["lines"] == [] and moved(o) == (1, 5000), (o["gaps"], o["row"], o["elsewhere"])
++
++
+ # ================================================ NP8 (4): a takeback named by the payer's own claim number
+ def recouped(s, rows, pcns, *, ref="PAYERICN81001", dollars=100, lined=False, paid_by="BLUE CROSS TEST", twin_icn=None,
+              icn="PAYERICN81001"):
+-- 
+2.43.0
+
