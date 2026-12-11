@@ -39,7 +39,8 @@ def test_open_work_is_grouped_by_the_kind_of_work_and_what_falls_due(tmp_path):
     assert causes["DENIED_MISSING_MODIFIER"]["n90"] == 3 and causes["DENIED_AUTH"]["work"] == "auth"
     # "chase": claims EMA shows sent that no payer answered (detect.run_ema_open_claims)
     # "bill" (a second payer nobody billed) and "post" (a payment EMA never posted) come from EMA's reports (push 2)
-    assert [t["key"] for t in b["work_types"]] == ["fix", "auth", "note", "rule", "rate", "chase", "bill", "post", "check"]
+    # "follow": an item back in Work now after its work (states.WORK_AGAIN, the owner's 11 Dec 2026), never a signal's own kind
+    assert [t["key"] for t in b["work_types"]] == ["fix", "auth", "note", "rule", "rate", "chase", "follow", "bill", "post", "check"]
     assert b["labels"]["DENIED_AUTH"]["label"] == "Denied: no authorization" and b["statuses"]["appealed"] == "Sent"
     st.close()
 
