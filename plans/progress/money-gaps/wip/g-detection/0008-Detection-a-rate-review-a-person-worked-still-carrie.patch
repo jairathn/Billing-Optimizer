@@ -1,0 +1,159 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 09:49:47 +0000
+Subject: [PATCH 8/8] Detection: a rate review a person worked still carries
+ the rest of a part-paid denial (DN2 second review)
+
+A routine-rate review or a repricing request a person worked keeps the claims it was sent with in lists of its own
+(pattern_lines, old_worked_lines), which the lines _note_paid_short counts as carried did not include. So the run after
+a person Started, Sent, marked Lost or Let go such a review listed the denial again, 'Partly paid', at the same rest
+beside it: $100 on the lists for $50 of money, the same money in Work now and in Waiting, and beside a review marked Lost
+or Let go, money a person gave up listed again. Those lines are now carried too: the denial stays closed on the payment,
+the review keeps the person's status and the paying line, and the money is on one item. A clinician's review keeps its
+lines in provider_gaps and was right already (a guard in the new test).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/detect.py                 | 12 ++++-
+ tests/test_detect_more_money_gaps.py | 66 +++++++++++++++++++++++-----
+ 2 files changed, 64 insertions(+), 14 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index f27e71883e390e5906475061ed7561bee874d311..31e3308a36ac8e753cc0274842e2ba2e50c81f49 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -4998,8 +4998,10 @@ class Detector:
+         it, so the money is on one item. So it does where the rate rules sent the paying line to a review for many claims,
+         made after the line rules: the payer's routine lower amount or one plan's (emit_second_rates), a clinician's own
+         level (emit_provider_gaps), the payer's previous year's schedule (emit_old_schedules). That review lists the line
+-        and its gap, or a one-off item of the line does. An item another rule closed since is left as it is, and so is one
+-        sized at nothing."""
++        and its gap, or a one-off item of the line does. A review a person worked (a status they set, or a note) keeps the
++        claims it was sent with whatever the rules now say, and carries the rest the same way: the denial never comes back
++        beside it, and money a person gave up (Lost, Let go) is never listed again. An item another rule closed since is left
++        as it is, and so is one sized at nothing."""
+         if not self.paid_short:
+             return
+         # the open short payments measured on a line (an underpayment or a downcode of the paying line itself)
+@@ -5009,6 +5011,12 @@ class Detector:
+         # them the denial and the review both listed the same rest (DN2 review: $100 on Work now for $50 of money)
+         for groups in (self.second_rates, self.provider_gaps, self.old_schedule):
+             carried.update(x[0]["line_key"] for xs in groups.values() for x in xs)
++        # and the lines of a review a person worked, which keeps the claims it was sent with in a list of its own, never in
++        # the groups above: a routine-rate review's (pattern_lines) and a repricing request's (old_worked_lines). Else the
++        # denial came back beside the review the person was working, and beside one they marked Lost or Let go it listed
++        # again money they gave up (DN2 second review)
++        for worked in (self.pattern_lines, self.old_worked_lines):
++            carried.update(x["line_key"] for xs in worked.values() for x in xs)
+         for f in self.findings.values():
+             got = self.paid_short.get(f.get("line_key") or "")
+             if not got or f.get("auto_status") or (f.get("shortfall_cents") or 0) <= 0:
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index b0b76cf2ae958c41cb1455896b8e1d3297e0f285..388de36911cbbffe1d4b09c8772f6afa73c3ecf6 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -9,9 +9,10 @@ held.
+   $90) or $40 of $90 leaves the denial listed, sized at the rest, the payment its evidence and a hint to check it. Another
+   payer's payment as primary (another payer group, the company's Medicaid or Medicare Advantage product among them, or
+   another payer name in a group of many payers) is that payer's answer at its own rate and closes it as before. Where the
+-  paying line's own short payment is listed, or a rate review for many claims lists it, that item carries the rest and
+-  the denial closes. The precision checks (the per-run guard and the weekly list precision) and the item states (a
+-  level denial is settled at 95% of its size) read that payment as counted in the rest, never as paying it.
++  paying line's own short payment is listed, or a rate review for many claims lists it (a review a person worked, too:
++  Started, Sent, Lost or Let go), that item carries the rest and the denial closes. The precision checks (the per-run
++  guard and the weekly list precision) and the item states (a level denial is settled at 95% of its size) read that
++  payment as counted in the rest, never as paying it.
+ - TB7: a payment the payer took back, then an answer of the same payer paying $0 with a reason no rule lists. The whole
+   charge as CO-45: the payment taken back answers nothing, so the CO-45 is listed as the payer's denial with the takeback
+   named on it. OA-23 (another payer adjudicated it) with no other payer's answer on file: the takeback stays listed. A
+@@ -42,6 +43,7 @@ import pytest
+ 
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
++from remitwatch import actions  # noqa: E402
+ from remitwatch import selfcheck as sc  # noqa: E402
+ from remitwatch.detect import Detector  # noqa: E402
+ from tests.test_audit_money_rules import _env, kind  # noqa: E402,F401  (the three store kinds, the clean environment)
+@@ -476,15 +478,9 @@ def _rate_world(c, world: str) -> dict:
+     return {}
+ 
+ 
+-@pytest.mark.parametrize("world, signal, allowed", [("routine", "SECOND_RATE", 40), ("one_plan", "SECOND_RATE", 40),
+-                                                    ("clinician", "PROVIDER_RATE_GAP", 36), ("old_schedule", "OLD_FEE_SCHEDULE", 40)])
+-def test_a_part_payment_a_rate_review_lists_closes_the_denial_on_it(kind, world, signal, allowed):
+-    """The corrected claim was paid an amount the rate rules send to one review for many claims, which is made after the
+-    line rules: the payer's routine lower amount (SECOND_RATE), one plan's (SECOND_RATE, the readers' dn2c), a clinician's
+-    own level (PROVIDER_RATE_GAP) or the payer's previous year's schedule (OLD_FEE_SCHEDULE). That review lists the paying
+-    line with its gap, so the denial closes on the payment as before 97699fa, which left it listed at the same rest: two
+-    items on Work now ($100 shown for $50 of money)."""
+-    c = kind.conn
++def _paid_in_a_review(c, world: str, allowed: int) -> tuple[str, float]:
++    """The world's amounts (_rate_world), the visit denied (CO-16), then the corrected claim paid 80% of `allowed` (PR-2 the
++    rest), an amount the rate rules send to the world's review for many claims. (The paying line's key, its payment.)"""
+     who = _rate_world(c, world)
+     plan = who.pop("plan", None)
+     paid = round(allowed * 0.8, 2)
+@@ -497,6 +493,21 @@ def test_a_part_payment_a_rate_review_lists_closes_the_denial_on_it(kind, world,
+     c.execute("""UPDATE claims SET rendering_provider_first = 'ONE', rendering_provider_last = 'DOCTOR'
+                  WHERE rendering_provider_npi IS NOT NULL""")
+     c.commit()
++    return lk, paid
++
++
++REVIEW_WORLDS = [("routine", "SECOND_RATE", 40), ("one_plan", "SECOND_RATE", 40), ("clinician", "PROVIDER_RATE_GAP", 36),
++                 ("old_schedule", "OLD_FEE_SCHEDULE", 40)]
++
++
++@pytest.mark.parametrize("world, signal, allowed", REVIEW_WORLDS)
++def test_a_part_payment_a_rate_review_lists_closes_the_denial_on_it(kind, world, signal, allowed):
++    """The corrected claim was paid an amount the rate rules send to one review for many claims, which is made after the
++    line rules: the payer's routine lower amount (SECOND_RATE), one plan's (SECOND_RATE, the readers' dn2c), a clinician's
++    own level (PROVIDER_RATE_GAP) or the payer's previous year's schedule (OLD_FEE_SCHEDULE). That review lists the paying
++    line with its gap, so the denial closes on the payment as before 97699fa, which left it listed at the same rest: two
++    items on Work now ($100 shown for $50 of money)."""
++    lk, paid = _paid_in_a_review(kind.conn, world, allowed)
+     detect(kind)
+     c = kind.conn
+     got = items(c, "ZZ00T0118")
+@@ -511,6 +522,37 @@ def test_a_part_payment_a_rate_review_lists_closes_the_denial_on_it(kind, world,
+     assert lk in ev["line_keys"], ev
+ 
+ 
++@pytest.mark.parametrize("status", ["in_progress", "appealed", "lost", "dismissed"], ids=["started", "sent", "lost", "let_go"])
++@pytest.mark.parametrize("world, signal, allowed", REVIEW_WORLDS)
++def test_a_rate_review_a_person_worked_still_carries_the_rest(kind, world, signal, allowed, status):
++    """The review that lists the corrected claim's line carries the denial's rest, and the denial closes on that payment
++    (the test above). A person then works the review, with a note: Started, Sent, Lost or Let go. A routine-rate review a
++    person worked keeps the claims it was sent with in pattern_lines, a repricing request in old_worked_lines, never in the
++    groups the first run read. So the next day's run listed the denial again, 'Partly paid', at the same rest beside the
++    review: $100 on the lists for $50 of money, the same money in Work now and in Waiting, and beside a review marked Lost
++    or Let go, money a person gave up listed again. The denial stays closed on the payment, and the review keeps the
++    person's status and the paying line with its gap (sized by its own rule: a clinician's review a person worked counts
++    every claim it had): the money is on one item, and a person's decision stands. (A clinician's review keeps its lines
++    in provider_gaps however it is worked: a guard.)"""
++    lk, paid = _paid_in_a_review(kind.conn, world, allowed)
++    detect(kind)
++    c = kind.conn
++    fid = c.execute("SELECT finding_id FROM findings WHERE signal = ? AND COALESCE(stale, 0) = 0", (signal,)).fetchone()[0]
++    assert actions.apply_status(c, fid, status, notes="Raised with the payer's representative", actor="tester")
++    c.commit()
++    detect(kind, today="2026-11-23")
++    c = kind.conn
++    got = items(c, "ZZ00T0118")
++    assert [(i["signal"], i["work_state"], i["status"], i["recovered_cents"], i["hint"]) for i in got] == \
++        [("DENIED_MISSING_INFO", "done", "resolved", int(round(paid * 100)), None)], got
++    assert "paid_short" not in got[0]["evidence"], got[0]
++    st, ev = c.execute("SELECT status, evidence FROM findings WHERE finding_id = ?", (fid,)).fetchone()
++    assert st == status and lk in json.loads(ev)["line_keys"], (st, ev)
++    open_ = [r[0] for r in c.execute("""SELECT signal FROM findings WHERE COALESCE(stale, 0) = 0
++                                        AND work_state IN ('work_now', 'waiting')""")]
++    assert open_ == ([] if status in ("lost", "dismissed") else [signal]), open_
++
++
+ @pytest.mark.parametrize("cfi", ["MC", "16"], ids=["medicaid_product", "medicare_advantage_product"])
+ def test_the_companys_other_product_paying_its_own_rate_closes_the_denial(kind, cfi):
+     """The readers' dn2d: the corrected claim came back from the same payer id under another product of the company (CLP06
+-- 
+2.43.0
+

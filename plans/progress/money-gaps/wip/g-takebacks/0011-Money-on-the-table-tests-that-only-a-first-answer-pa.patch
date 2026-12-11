@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 23:11:02 +0000
-Subject: [PATCH 11/15] Money on the table: tests that only a first answer paid
+Subject: [PATCH 11/16] Money on the table: tests that only a first answer paid
  again sets a takeback's price (TB9)
 
 Two more parts of TB9 no test caught when broken on purpose, each now tested on the file

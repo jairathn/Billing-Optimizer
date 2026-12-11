@@ -1,0 +1,180 @@
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 31e3308a36ac8e753cc0274842e2ba2e50c81f49..5502de08edc236b98bb347f7dc52294cb4fd23b7 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -4899,8 +4899,10 @@ class Detector:
+         line's own short payment is listed or goes to a rate review (_note_paid_short). Another payer's payment as the payer
+         that pays first (another payer group, the company's Medicaid or Medicare Advantage product among them: _paid_short)
+         is that payer's answer at its own rate, and a later answer that denied the rest again lists that rest on its own
+-        (_emit_rests): either settles the denial as before. With no rate for the code (`expected` unknown), any later
+-        payment settles it.
++        (_emit_rests): either settles the denial as before. Another payer's share as second payer (a supplement paying the
++        coinsurance with claim status 1 after the denying payer's answer: _second_payers_share, fx-ledger-r1-3) is neither:
++        it counts only at half of `expected`, as the same share sent with claim status 2 does. With no rate for the code
++        (`expected` unknown), any later payment settles it.
+         The event carries (LaterPayment.wants) what the closure's recovery is measured from (_recover): the service, the
+         line's own units, every later payment of the service that counts as paying it, and the part of the service the
+         line bills. A payment pays the line's own part only (component_of, pays_part): a TC payment on the same bill never
+@@ -4916,6 +4918,11 @@ class Detector:
+         later = [e for e in standing if e[0] and (e[0] > mine or (e[0] == mine and (e[4] != l.get("patient_control_number")
+                                                                                     or twin_paid(self, l, e, code))))]
+         events = later if min_paid is None else [e for e in later if (e[2] or 0) >= min_paid]
++        if denied and expected and expected > 0:
++            # another payer's share as second payer is no payment of the denial: left out, as paid_cover leaves out the same
++            # share sent with claim status 2, so the denial reads both alike (fx-ledger-r1-3, DN2 second review)
++            denier = self._who_answered(l)
++            events = [e for e in events if not self._second_payers_share(e, denier, expected)]
+         if not events:
+             return None
+         first = min(events)
+@@ -4959,13 +4966,13 @@ class Detector:
+         at its own rate, not the denying payer's. Another payer is another payer group (another company, or the company's
+         other product, its Medicaid or Medicare Advantage plan by the claim filing indicator: the readers' dn2d, its own $40
+         paid in full), or in a group of many payers (MANY_PAYER_GROUPS: the Medigap carriers, the self-funded plans'
+-        administrators) another payer name, as _settle_co45_candidates reads who answered. Another payer id of the same
+-        payer is that payer, whose token is measured like any of its answers. The -59 twin paid in the denial's own answer
+-        (once.twin_paid) paid another unit of the code, whose own rate rules judge its amount: its money is left out of
+-        this line's."""
+-        # never by payer id alone: the company's Medicaid product shares its id, and one company answers under two (DN2 review)
+-        who = lambda x: (x.get("payer_group"), x.get("payer_name") if x.get("payer_group") in MANY_PAYER_GROUPS else None)   # noqa: E731
+-        if any(e[3] in ("1", "19") and who(self._line_of(e[8]) or {}) != who(l) for e in events):
++        administrators) another payer name, as _settle_co45_candidates reads who answered (_who_answered). Another payer id
++        of the same payer is that payer, whose token is measured like any of its answers. Another payer's share as second
++        payer, with claim status 1 after the denying payer's answer, is no payment as the payer that pays first: later_payment
++        left it out (_second_payers_share). The -59 twin paid in the denial's own answer (once.twin_paid) paid another unit
++        of the code, whose own rate rules judge its amount: its money is left out of this line's."""
++        denier = self._who_answered(l)
++        if any(e[3] in ("1", "19") and self._who_answered(self._line_of(e[8]) or {}) != denier for e in events):
+             return None
+         # the -59 twin paid in the denial's own answer (once.twin_paid) paid another unit of the code: its money is never
+         # this line's, which only the payments after it can settle
+@@ -4978,6 +4985,30 @@ class Detector:
+             return None
+         return min(events), paid, moved, list(dict.fromkeys(e[4] for e in sorted(events)))
+ 
++    @staticmethod
++    def _who_answered(x: dict) -> tuple:
++        """Who answered a line, as a denial's later payments are read (_paid_short, _second_payers_share): its payer group,
++        and in a group of many payers (MANY_PAYER_GROUPS: the Medigap carriers, the self-funded plans' administrators) its
++        payer's name too. Never the payer id alone: the company's Medicaid product shares its id, and one company answers
++        under two (DN2 review)."""
++        return x.get("payer_group"), (x.get("payer_name") if x.get("payer_group") in MANY_PAYER_GROUPS else None)
++
++    def _second_payers_share(self, e: tuple, denier: tuple, expected: int) -> bool:
++        """Whether a later payment of a denied line (a paid_cover event) is another payer's share as second payer, never a
++        payment of the denial: an answer of another payer than the one that denied it (`denier`, _who_answered) that was
++        processed after another payer's, by CARC 22 or 23 on its line or its claim (a supplement paying the coinsurance
++        with claim status 1: _after_other_payer, fx-ledger-r1-3), under half the expected amount. paid_cover counts the
++        same share sent with claim status 2 only at half the expected amount or more, so both read alike: under that it is
++        neither the denying payer's payment nor another payer's answer as the payer that pays first, and the patient's
++        share it paid is in the denial's rest once already (_paid_short's `moved`). DN2 second review: Medicare's $3.50 of
++        its $4.38 and the supplement's $0.88 coinsurance leave $85.62 of Medicare's $90, where the denial closed on them.
++        Only an answer with claim status 1 or 19 can be one here: paid_cover keeps any other answer only at half or more.
++        The denying payer's own answer after another payer's is its payment, measured like any of its answers."""
++        if (e[2] or 0) >= 0.5 * expected:
++            return False
++        x = self._line_of(e[8])
++        return self._who_answered(x) != denier and self._after_other_payer(x)
++
+     def _line_of(self, line_key: str) -> dict | None:
+         """A line by its key (a payment event names its paying line only): the index is built once a run, when first asked,
+         and let go when the line rules end (run_line_rules)."""
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index 388de36911cbbffe1d4b09c8772f6afa73c3ecf6..491928ded7b37e7bd6d360bfe720312bc31798c2 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -637,6 +637,94 @@ def test_a_level_denial_sized_at_the_rest_is_never_settled_by_the_payment_it_is_
+     assert audit_line(kind.conn, "ZZ00T0119|2026-09-10|99213") == []
+ 
+ 
++# ------------------------------------------- DN2 second review: a supplement's share sent with claim status 1 is no first payer
++KYM = dict(payer="KY MEDICARE", payer_id="MCRKY", cfi="MB")         # tests/test_fx_ledger.py's invented Medicare
++SUPP = dict(payer="TESTGAP SUPPLEMENT", payer_id="TGAP1")           # ... and its invented supplement (a group of many payers)
++SUPP_KEY = "ZZ00T0141|2026-09-10|99213"
++
++
++def _medicares_token_then(c, share: list, status: str = "1", at_claim: tuple | None = None, token: bool = True) -> None:
++    """Medicare's usual $90 for the visit and its denial (CO-16, claim C001); then on the corrected claim (C002) Medicare's
++    token ($3.50 of the $4.38 it allowed, the $0.88 coinsurance on the patient: PR-2), and a week later the supplement's
++    answer of that claim: `share`'s lines, with claim status `status` and `at_claim` (group, reason, dollars) written at the
++    claim's level. `token` False: Medicare paid nothing since, only the supplement answered."""
++    usual(c, payer=KYM)
++    remit(c, "2026-09-25", "ZZ00T0141C001", [("99213", 150, 0, [("CO", "16", 150)], SVC)], **KYM)
++    if token:
++        remit(c, "2026-10-20", "ZZ00T0141C002", [("99213", 150, 3.50, [("PR", "2", 0.88), ("CO", "45", 145.62)], SVC, {"allowed": 4.38})],
++              **KYM)
++    lk = remit(c, "2026-10-27", "ZZ00T0141C002", share, status=status, **SUPP)[0]
++    if at_claim:
++        tk, ck = c.execute("SELECT transaction_key, claim_key FROM lines WHERE line_key = ?", (lk,)).fetchone()
++        c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
++                     VALUES (?, ?, NULL, 'claim', ?, ?, ?)""", (tk, ck, at_claim[0], at_claim[1], int(round(at_claim[2] * 100))))
++        c.commit()
++
++
++@pytest.mark.parametrize("share, status, at_claim", [
++    ([("99213", 150, 0.88, [("OA", "23", 149.12)], SVC)], "1", None),                 # the prior payer's adjudication (OA-23)
++    ([("99213", 150, 0.88, [("OA", "22", 149.12)], SVC)], "1", None),                 # covered by another payer (OA-22)
++    ([("99213", 150, 0.88, [("CO", "45", 149.12)], SVC)], "1", ("OA", "23", 149.12)),  # OA-23 written on the claim
++    ([("99213", 150, 0.88, [("OA", "23", 149.12)], SVC)], "2", None),                 # the same share as status 2: as before
++], ids=["status_1_oa23", "status_1_oa22", "status_1_oa23_on_the_claim", "status_2"])
++def test_a_supplements_share_sent_with_claim_status_1_is_no_other_payers_payment(kind, share, status, at_claim):
++    """Medicare denied the visit (CO-16), then paid $3.50 on the corrected claim and put the $0.88 coinsurance on the
++    patient, which the supplement paid with claim status 1 and CARC 22 or 23 on its line or its claim: processed after
++    Medicare's answer, a second payer's share (fx-ledger-r1-3, _after_other_payer), never another payer's payment as the
++    payer that pays first. The denial stays listed 'Partly paid' at $85.62, the same item as with the share sent with
++    claim status 2: Medicare's $90 less the $4.38 it allowed, its $3.50 and the coinsurance the supplement paid, counted
++    once. Before: the share read as another payer's answer at its own rate, the denial closed (done, $4.38 recovered) and
++    the self-audit counted the rest as a gap. The self-audit finds the line held by the item (its own dollars count the
++    supplement's $0.88 beside the coinsurance it paid, as they do for the share sent with claim status 2)."""
++    c = kind.conn
++    _medicares_token_then(c, share, status, at_claim)
++    detect(kind)
++    c = kind.conn
++    got = items(c, "ZZ00T0141")
++    assert [(i["pcn"], i["signal"], i["work_state"], i["status"], i["shortfall_cents"], i["recovered_cents"] or 0) for i in got] == \
++        [("ZZ00T0141C001", "DENIED_MISSING_INFO", "work_now", "open", 8562, 0)], got
++    ps = got[0]["evidence"]["paid_short"]
++    assert (ps["claims"], ps["paid_cents"], ps["patient_cents"], ps["left_cents"]) == (["ZZ00T0141C002"], 350, 88, 8562), ps
++    assert got[0]["hint"].startswith("Partly paid on claim ZZ00T0141C002 (2026-10-20): $3.50 and $0.88 on the patient's share of "
++                                     "the $90.00 this service brings, $85.62 left"), got[0]["hint"]
++    assert [lst for lst, _cents in audit_line(c, SUPP_KEY)] == ["listed"]
++
++
++@pytest.mark.parametrize("share, token, closed", [
++    ([("99213", 150, 0.88, [("CO", "45", 149.12)], SVC)], True, True),       # no CARC 22 or 23: the payer that pays first
++    ([("99213", 150, 45, [("OA", "23", 105)], SVC)], True, True),            # a share of half the $90 or more
++    ([("99213", 150, 0.88, [("OA", "23", 149.12)], SVC)], False, False),     # its share alone: Medicare paid nothing since
++], ids=["as_the_payer_that_pays_first", "half_or_more", "the_share_alone"])
++def test_what_a_supplements_status_1_answer_does_to_medicares_denial(kind, share, token, closed):
++    """The guards: the supplement's status 1 answer with no CARC 22 or 23 is its answer as the payer that pays first, at its
++    own rate, and closes the denial at any amount, as before. Its share of half the expected amount or more pays the
++    denial, as paid_cover counts a secondary's: closed, as before. Its $0.88 share alone, Medicare having paid nothing
++    since, is no later payment of Medicare's denial, as the same share sent with claim status 2 is not: the denial stays
++    listed, never 'Partly paid' by it. Before: closed on the supplement's $0.88."""
++    _medicares_token_then(kind.conn, share, token=token)
++    detect(kind)
++    got = items(kind.conn, "ZZ00T0141")
++    if closed:
++        assert [(i["work_state"], i["status"]) for i in got] == [("done", "resolved")], got
++        return
++    assert [(i["work_state"], i["status"], i["recovered_cents"] or 0) for i in got] == [("work_now", "open", 0)], got
++    assert "paid_short" not in got[0]["evidence"] and "paid_later" not in got[0]["evidence"], got
++    assert not str(got[0]["hint"] or "").startswith("Partly paid"), got
++    assert [lst for lst, _cents in audit_line(kind.conn, SUPP_KEY)] == ["listed"]
++
++
++def test_the_denying_payers_own_answer_after_another_payers_is_its_own_payment(kind):
++    """Whose share it is: TESTCARE HEALTH denied the visit as the payer that pays first, then answered the corrected claim
++    itself with claim status 1 and OA-23 (processed after another payer's answer, none on file), paying $3.50. That is the
++    denying payer's own payment, measured like any of its answers: $86.50 left, listed. Only another payer's answer
++    processed after another payer's is a second payer's share."""
++    _denied_then(kind.conn, [("99213", 150, 3.50, [("OA", "23", 146.50)], SVC, {"allowed": 3.50})])
++    detect(kind)
++    got = items(kind.conn, "ZZ00T0111")
++    assert [(i["work_state"], i["status"], i["shortfall_cents"]) for i in got] == [("work_now", "open", 8650)], got
++    assert got[0]["evidence"]["paid_short"]["paid_cents"] == 350, got
++
++
+ # ================================================================== TB7: taken back, then answered again with $0 and no reason
+ # The payer's remittances as 835 text (the ledger pairs a reversal with the payment it takes back by the payer, the claim's
+ # payer number and the amount; the claims carry a patient, as every real remittance does)

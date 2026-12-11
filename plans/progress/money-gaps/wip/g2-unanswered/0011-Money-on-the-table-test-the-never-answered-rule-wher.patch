@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 09:58:18 +0000
+Subject: [PATCH 11/12] Money on the table: test the never-answered rule where
+ no feed can show an answer (NA3)
+
+Two parts of the rule that waits for a payer's answer by detection's clock
+had no test that failed when they were broken. A claim sent with no
+remittance and no Production report on file is now tested to be a gap the
+feeds cannot check, with its charge, never waiting and never an error (the
+rule's guard for answers known through no day). And a line due after the
+feeds' last day whose own item RemitWatch set aside (can't be checked, or
+expired) is tested to keep that item's holding and id: only a line no item
+works is named by the feeds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_unanswered_more.py | 36 +++++++++++++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index 2e739ac85dd1e784e1fb0bc9fa82cb7fa4ba9f3b..4796e686159fbdda00bb836054de4a042a1f3e22 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -340,6 +340,42 @@ def test_NA3_a_claim_due_after_productions_last_day_is_a_gap_that_cannot_be_chec
+     assert holding(a) == {"feed_behind": (2, 18000), "no_item": (1, 9000)}
+ 
+ 
++def test_NA3_a_bill_sent_with_no_answers_on_file_at_all_is_a_gap_that_cannot_be_checked(kind):
++    """No remittance is on file at all and no Production report: nothing can show the payer's answer. A claim sent on Mar 2,
++    2026 (due Apr 1) is a gap on Jun 10 with its charge (no usual payment sizes it), named as one the feeds cannot check yet,
++    never waiting and never dropped."""
++    c = kind.conn
++    ema_line(c, 820, svc="2026-01-05", cpt="99213", bill="ZZ00T0820", first_charge_posted="2026-01-06", **BCT)
++    sent(c, "ZZ00T0820C001", "2026-03-02", payer="BLUE CROSS TEST")
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, "ZZ00T0820|2026-01-05|99213") == ("gap", "2028-04-05", 0)
++    assert holding(a) == {"feed_behind": (1, 0)}
++    assert a["rows"]["never_answered"]["waiting_n"] == 0
++
++
++def test_NA3_a_line_past_the_feeds_last_day_keeps_the_holding_of_the_item_remitwatch_set_aside(kind):
++    """Due Jun 4 by G8's clock while Production reaches Jun 1, the line is a gap the feeds cannot check; but where RemitWatch's
++    own item for it is set aside (can't be checked) or expired, the gap is named by that item, with its id, as every other
++    gap is: only a line no item works is named by the feeds."""
++    c = kind.conn
++    aside = open_line(c, 821, "2026-04-17", "2026-04-20", BCT)
++    gone = open_line(c, 822, "2026-04-17", "2026-04-20", BCT, start=5600)
++    add_item(c, "F-na3-aside", signal="NO_ANSWER", category="denial", work_state="cant_check",
++             patient_control_number="ZZ00T0821C001", service_date="2026-04-17", procedure_code="99213",
++             payer_group="Anthem / BCBS", appeal_deadline="2028-07-16")
++    add_item(c, "F-na3-gone", signal="NO_ANSWER", category="denial", work_state="expired",
++             patient_control_number="ZZ00T0822C001", service_date="2026-04-17", procedure_code="99213",
++             payer_group="Anthem / BCBS", appeal_deadline="2026-06-01")
++    production(c, "2026-06-01")
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert [where(kind.conn, k)[0] for k in (aside, gone)] == ["gap", "gap"]
++    assert holding(a) == {"cant_check": (1, 9000), "expired": (1, 9000)}
++    got = {g["key"]: g["finding_id"] for g in gaps(kind.conn, "never_answered")}
++    assert (got[aside], got[gone]) == ("F-na3-aside", "F-na3-gone")
++
++
+ def test_NA3_the_audit_waits_g8s_charge_to_answer_time_not_the_835s_service_to_answer_time(kind):
+     """Blue Cross answers its 835s 15 days after the service, and Production has too few claims to measure its time from
+     charge to answer (45 days). A claim EMA alone knows, charged May 5, 2026, is due Jun 19 by G8's clock: on Jun 10 it is
+-- 
+2.43.0
+

@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 09:59:15 +0000
+Subject: [PATCH 12/12] Money on the table: a copy of a service an 835 answered
+ on its other claim is counted apart (NA6)
+
+The audit's rule for money never answered reads the answer to a service's
+other EMA claim in the 835s too: where EMA never posted the payer's answer
+to that claim, the first payer's answer to its own bill, date and code,
+from a payer of its group, makes the open claim beside it a copy. It is
+counted apart at its open balance, a balance to take off in EMA, never a
+gap. Before, only EMA's answers were read, so one service was counted
+twice: as a payment to post on the claim the payer answered, and as money
+no payer answered on its copy.
+
+An answer from another payer, one for another code, one a payer made as a
+later payer (status 2), or an open claim billed for two units beside a
+one-unit answer leaves the line a gap, as before; of two open claims beside
+one answered, the second stays a gap.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py             | 38 +++++++++++++-------
+ tests/test_audit_unanswered_more.py | 54 ++++++++++++++++++++++++++++-
+ 2 files changed, 78 insertions(+), 14 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index a525652845f4d8d09247a868f8bc36699ca5721a..b886839089256d86afe991fe5c7eedb70d7e6f07 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6037,18 +6037,19 @@ class _Facts:
+ 
+     def copies(self) -> set[tuple]:
+         """The EMA lines (link, date, code) no payer answered that copy a line of another of EMA's claims for the same
+-        patient (EMA's name key), date and code, which a payer of the same group answered: the charge within 2% and the same
+-        part of the service (26, TC or the whole, as ema_checks.line_parts reads it). Each answered line takes one copy, so
+-        of two open claims beside one answered, the second (a second service that day) stays open. One pass over EMA's
+-        lines through an indexed temp table of the patient-day-codes on two claims or more (the compact store keeps no index
+-        on the name key)."""
++        patient (EMA's name key), date and code, which a payer of the same group answered: in EMA, or in an 835 EMA never
++        posted (its first payer's answer to that claim's bill, date and code, from a payer of that group); the charge within
++        2% and the same part of the service (26, TC or the whole, as ema_checks.line_parts reads it). Each answered line
++        takes one copy, so of two open claims beside one answered, the second (a second service that day) stays open. One
++        pass over EMA's lines through an indexed temp table of the patient-day-codes on two claims or more (the compact
++        store keeps no index on the name key)."""
+         if self._copies is not None:
+             return self._copies
+         self._copies = set()
+         if not _has_table(self.conn, "ema_lines") or "name_key" not in set(_cols(self.conn, "ema_lines")):
+             return self._copies
+         from .codes import part_fits
+-        from .ema_checks import line_answered_sql, line_parts, other_parts, own_part
++        from .ema_checks import _same_payer, line_answered_sql, line_parts, other_parts, own_part
+         c = self.conn
+         c.execute("DROP TABLE IF EXISTS temp.sc_dup")
+         c.execute("""CREATE TEMP TABLE sc_dup AS SELECT name_key, svc, cpt FROM ema_lines WHERE svc >= ? AND name_key IS NOT NULL
+@@ -6057,13 +6058,24 @@ class _Facts:
+         same: dict[tuple, list] = defaultdict(list)
+         try:
+             # EMA's lines on the outside (CROSS JOIN keeps that order): each probes the small indexed table once
+-            for nk, svc, cpt, link, grp, charge, answered in c.execute(
+-                    f"""SELECT l.name_key, l.svc, l.cpt, l.link, l.payer_group, COALESCE(l.charges, 0), {line_answered_sql('l')}
++            got = c.execute(
++                    f"""SELECT l.name_key, l.svc, l.cpt, l.link, l.payer_group, COALESCE(l.charges, 0), {line_answered_sql('l')},
++                               l.bill
+                         FROM ema_lines l CROSS JOIN temp.sc_dup d
+-                        WHERE d.name_key = l.name_key AND d.svc = l.svc AND d.cpt = l.cpt AND l.svc >= ?""", (SERVICE_FROM,)):
+-                same[(nk, str(svc)[:10], cpt)].append((int(link), grp, int(charge or 0), bool(answered)))
++                        WHERE d.name_key = l.name_key AND d.svc = l.svc AND d.cpt = l.cpt AND l.svc >= ?""",
++                    (SERVICE_FROM,)).fetchall()
+         finally:
+             c.execute("DROP TABLE IF EXISTS temp.sc_dup")
++        for nk, svc, cpt, link, grp, charge, answered, bill in got:
++            day = str(svc)[:10]
++            if not answered:
++                # the answer may be in an 835 EMA never posted: the first payer's answer to this claim's own service (its
++                # bill, date and code, as the audit keys its lines), from a payer of the claim's group. Before, only EMA's
++                # answers were read, so a copy beside a payment to post was counted twice: to post, and never answered (NA6)
++                key = (bill or self.bill_of_link.get(int(link)) or f"link:{link}", day, cpt or "")
++                answered = any(st in FIRST_ANSWER and _same_payer(_group_kind(py, cf)[0], grp)
++                               for _d, _p, st, py, cf, _pr, _lk in self.answers(key))
++            same[(nk, day, cpt)].append((int(link), grp, int(charge or 0), bool(answered)))
+         pp = line_parts(c, [(lk, k[1], k[2]) for k, rows in same.items() for lk, *_x in rows]) if same else {}
+         for (_nk, svc, cpt), rows in same.items():
+             answered = sorted(r for r in rows if r[3])
+@@ -6552,9 +6564,9 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     window. Worth the payer's usual payment, up to EMA's amount (said beside it: the owner's choice 2); with no usual
+     payment on file it is counted with EMA's amount as its charge (in the lines, not in the dollars). Counted apart,
+     never a line: a line not yet due that no item lists (waiting), and a copy of a service its payer answered on another
+-    of EMA's claims (copy, NA6). A line due by today whose due day the feeds on file do not reach is a gap named as one
+-    they cannot check yet (feed_behind). A G2211 beside a visit its payer answered billed with modifier 25 that day is no
+-    money, as the denial rule reads it (MLN Matters MM13473, NA1c)."""
++    of EMA's claims, in EMA or in an 835 EMA never posted (copy, NA6: _Facts.copies). A line due by today whose due day
++    the feeds on file do not reach is a gap named as one they cannot check yet (feed_behind). A G2211 beside a visit its
++    payer answered billed with modifier 25 that day is no money, as the denial rule reads it (MLN Matters MM13473, NA1c)."""
+     from .ema_checks import g8_due, never_answered_dates, sent_due
+     turn = meta_get(facts.conn, "ema:turnaround", {}) or {}
+     groups = (turn.get("groups") or {}) if isinstance(turn, dict) else {}
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index 4796e686159fbdda00bb836054de4a042a1f3e22..d03c5e06ef203f90a9cba578d7fa196d1bf0874f 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch import ema_checks as ec  # noqa: E402
+ from remitwatch import selfcheck as sc  # noqa: E402
+-from tests.test_audit_money_rules import _env, audit, ema_check, gaps, kind, sent, usual  # noqa: E402,F401
++from tests.test_audit_money_rules import OTHER, _env, audit, ema_check, gaps, kind, sent, usual  # noqa: E402,F401
+ from tests.test_selfcheck import add_item, ema_line, remit  # noqa: E402
+ 
+ # the invented payers as EMA names them on its lines (payer group, kind, primary payer), and their 835 names for the usual
+@@ -541,6 +541,58 @@ def test_NA6_a_copy_counts_its_open_balance_and_a_bill_with_one_copy_of_two_clai
+     assert (r["gap_n"], r["copy_n"], r["copy_cents"]) == (1, 1, 12000)
+ 
+ 
++def test_NA6_a_line_whose_other_claim_an_835_answered_that_ema_never_posted_is_a_copy(kind):
++    """One visit on two EMA claims of one patient (340 and 341, 99213 $150 on Mar 2, 2026, Blue Cross). Blue Cross answered
++    claim ZZ00T0341C001 in an 835 (paid $80) that EMA never posted, so EMA shows neither claim answered. 341's line is
++    answered (the 835), and 340's is a copy of that service: counted apart at its $150 balance, never a gap. Before: a gap
++    of $90 beside the payment to post on 341, the one service counted twice. Two open claims beside the one answered: one
++    is the copy, the other stays a gap (a second service that day)."""
++    c = kind.conn
++    usual(c, payer="BLUE CROSS TEST", payer_id="BC001", start=5240)
++    copy = visit(c, 340, 84)
++    visit(c, 341, 84)
++    remit(c, "2026-03-28", "ZZ00T0341C001", [("99213", 150, 80, [("CO", "45", 70)], "2026-03-02")], payer="BLUE CROSS TEST",
++          payer_id="BC001")
++    first, second = visit(c, 342, 85), visit(c, 343, 85)
++    visit(c, 344, 85)
++    remit(c, "2026-03-28", "ZZ00T0344C001", [("99213", 150, 80, [("CO", "45", 70)], "2026-03-02")], payer="BLUE CROSS TEST",
++          payer_id="BC001")
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    gap = {g["key"] for g in gaps(kind.conn, "never_answered")}
++    assert copy not in gap and "ZZ00T0341|2026-03-02|99213" not in gap and len({first, second} & gap) == 1, gap
++    r = a["rows"]["never_answered"]
++    assert (r["gap_n"], r["copy_n"], r["copy_cents"]) == (1, 2, 30000)
++
++
++def test_NA6_guard_an_835_answer_of_another_payer_another_code_or_a_later_payer_leaves_the_line_a_gap(kind):
++    """The other claim's 835 answer makes the open line a copy only when it is its first payer's answer to the same service:
++    an answer from another payer (Otherplan), one for another code (99214), or one Blue Cross made as a later payer (status 2)
++    leaves the line a gap. So does an open claim billed for two units ($300) beside an answered one-unit claim."""
++    c = kind.conn
++    usual(c, payer="BLUE CROSS TEST", payer_id="BC001", start=5250)
++    other = visit(c, 345, 86)
++    visit(c, 346, 86)
++    remit(c, "2026-03-28", "ZZ00T0346C001", [("99213", 150, 80, [("CO", "45", 70)], "2026-03-02")], **OTHER)
++    code = visit(c, 347, 87)
++    visit(c, 348, 87)
++    remit(c, "2026-03-28", "ZZ00T0348C001", [("99214", 150, 80, [("CO", "45", 70)], "2026-03-02")], payer="BLUE CROSS TEST",
++          payer_id="BC001")
++    later = visit(c, 349, 88)
++    visit(c, 350, 88)
++    remit(c, "2026-03-28", "ZZ00T0350C001", [("99213", 150, 80, [("CO", "45", 70)], "2026-03-02")], payer="BLUE CROSS TEST",
++          payer_id="BC001", status="2")
++    units = visit(c, 351, 89, charge=30000)
++    visit(c, 352, 89)
++    remit(c, "2026-03-28", "ZZ00T0352C001", [("99213", 150, 80, [("CO", "45", 70)], "2026-03-02")], payer="BLUE CROSS TEST",
++          payer_id="BC001")
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    gap = {g["key"] for g in gaps(kind.conn, "never_answered")}
++    assert {other, code, later, units} <= gap, gap
++    assert a["rows"]["never_answered"]["copy_n"] == 0
++
++
+ # ============================================================================== NA10: an 835 line dated by its period
+ def period_remit(c, n: int, svc: str, *, end: str | None = None, statement: tuple | None = None, period: bool = True) -> str:
+     """Blue Cross's 835 of Mar 28, 2026 for claim ZZ00T<n>C001: one 99213 line, $150, paid $80 (CO-45 $70), with no date of
+-- 
+2.43.0
+

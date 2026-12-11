@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:20:13 +0000
-Subject: [PATCH 07/10] Money on the table: a bill that went out is on time by
+Subject: [PATCH 07/12] Money on the table: a bill that went out is on time by
  its first send (NA2)
 
 The audit now judges whether a line never answered was filed on time by

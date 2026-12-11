@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:37:16 +0000
-Subject: [PATCH 10/10] Money on the table: test that a claim item holds the
+Subject: [PATCH 10/12] Money on the table: test that a claim item holds the
  lines of its bill it does not name (NA5)
 
 The rule that files a claim item under its bill and under the EMA claim it

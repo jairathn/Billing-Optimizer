@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:25:38 +0000
-Subject: [PATCH 09/10] Money on the table: a G2211 beside a visit billed with
+Subject: [PATCH 09/12] Money on the table: a G2211 beside a visit billed with
  modifier 25 is no money never answered (NA1c)
 
 The audit's rule for money never answered now reads a G2211 as the denial
