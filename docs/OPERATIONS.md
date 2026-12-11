@@ -804,7 +804,10 @@ dropped.
   fee, and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters
   MM13473): neither is counted, as a denial or as EMA's automatic write-off. A G2211 its payer denies under its G2211
   policy, or EMA wrote off, is held by the owner's G2211 question for that payer and year, on the owner's line while
-  it is open.
+  it is open. In a group of many payers (the self-funded plans' administrators, the Medicare supplement carriers) each
+  payer has its own question, named as its 835s name it, so a G2211 EMA wrote off is held by the question of the payer
+  the service's newest 835 of that group names (EMA's payer list can spell an administrator another way). With no 835
+  of the service on file, EMA's name is all there is, and a name no question carries leaves the line a gap.
 - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate
   for the code that year (one amount on at least 60% of at least 8 lines) by more than $2 and 3%, at an amount the
   payer does not pay regularly (a tenth of its lines: another schedule) and that is not a known cut (a PA or NP's 85%,

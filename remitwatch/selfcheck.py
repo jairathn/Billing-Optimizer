@@ -6763,9 +6763,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     evidence named every one of the payer's denial reasons on the line, read as the denial rule reads a remittance's: the
     money for a next payer (209), the reporting code (246) and an adjustment of EMA's own are none (_Facts.policy_holds).
     G2211 and the post-op visit are read as the denial rule reads them (no money beside a visit with modifier 25, or for
-    99024; the owner's G2211 question holds its payer's G2211). Dated by the payer's window from its remittance, as
-    detection dates the 835's item: the 835's payment date
-    when the check EMA posted on that day under the payer that denied is matched exactly to an 835 that answered the
+    99024; the owner's G2211 question holds its payer's G2211: in a group of many payers, the payer the service's newest
+    835 answer of that group names, under the line's bill or the bill of the 835 EMA posted on it, EMA's name only with
+    none on file). Dated by the payer's window from its remittance, as detection dates the 835's item: the 835's payment
+    date when the check EMA posted on that day under the payer that denied is matched exactly to an 835 that answered the
     service (the line's own, or the same patient's under another bill: _Facts.posted_835; the newest of two), else that
     day; a line past it is counted past its window. The payer is the one that denied, whose name EMA posted the first
     denial's reasons under (_Facts.denier), never EMA's primary payer when that is another payer group: its window, its
@@ -6870,15 +6871,27 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         cents = max(0, min(amount, int(usual) - max(0, got) - moved)) if usual else 0
         if usual and cents <= 0:
             continue
+        # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
+        # patient's line on the same check
+        alt_bills = sorted({b for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
+        alt = [f"{b}|{key[1]}|{key[2]}" for b in alt_bills]
         # held as every reader of the audit reads the line (_line_entries): a whole claim's denial item holds it too, and
         # the owner's G2211 question its payer's G2211
         who = None
         if key[2] == "G2211":
+            from .detect import MANY_PAYER_GROUPS
             from .stakes import g2211_who
-            who = g2211_who({"payer_group": grp, "payer_name": payer})
-        # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
-        # patient's line on the same check
-        alt = sorted({f"{b}|{key[1]}|{key[2]}" for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
+            named = payer
+            if grp in MANY_PAYER_GROUPS:
+                # in a group of many payers the question is the payer's own, named as its 835s name it (detection counts a
+                # G2211 under its 835's name): the newest answer of the line's group to the service, under its own bill or
+                # the bill of the 835 EMA posted on it, when one is on file. EMA's payer list can spell an administrator
+                # another way (the review's denials_writeoffs-3); with no such answer on file EMA's name is all there is
+                newest = max(((str(d or ""), str(py)) for b in (key[0], *alt_bills)
+                              for d, _p, _st, py, cf, _pr, _lk in facts.answers((b, key[1], key[2]))
+                              if py and _group_kind(py, cf)[0] == grp), default=None)
+                named = newest[1] if newest else payer
+            who = g2211_who({"payer_group": grp, "payer_name": named})
         # the denial's day, which a person's decision on an item no longer raised must reach (_live): the newest 835 answer
         # on or before EMA's posting of it (EMA posts after the payer's check), the line's own or the one of the same
         # patient under the bill of another claim id that EMA posted on the line (alt: the same denial), else that
