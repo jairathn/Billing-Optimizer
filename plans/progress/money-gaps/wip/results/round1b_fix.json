@@ -1,0 +1,332 @@
+{
+ "script": "round1b_fix.js (the session's own: the third round of the detection and denials groups)",
+ "run": "wf_73c42c74-1d7",
+ "finished": "2026-12-11T12:5xZ",
+ "agents": 4,
+ "result": [
+  {
+   "label": "third-fix:denials",
+   "value": {
+    "group": "denials",
+    "head_commit": "9824270a57eee87c55fee22d1fdeb9b406c64c98",
+    "items": [
+     {
+      "id": "DN9",
+      "status": "built",
+      "commits": [
+       "d3410dfe0a18cad3bc6e133df7f3adf505507d7e"
+      ],
+      "tests": [
+       "tests/test_audit_more_denials.py::test_a_charge_removed_after_the_resend_the_first_submissions_item_carries_is_removed_never_moved (whole_claim_two_analyses, line_two_analyses, line_one_analysis: the reviewer's three cases with its expectations plus the owner's report counting the write-off once; line_a_person_worked; whole_claim_noted_the_day_of_the_denial; whole_claim_noted_before_and_after_the_denial) on file, compact and image stores",
+       "tests/test_audit_more_denials.py::test_a_whole_claim_denied_again_with_no_service_lines_is_carried_and_its_charge_removed_is_on_the_report",
+       "tests/test_audit_more_denials.py::test_a_charge_removed_after_a_resend_the_first_item_carries_across_a_years_end",
+       "tests/test_audit_more_denials.py::test_a_resend_that_adds_a_service_leaves_the_visit_on_the_first_item_and_its_charge_removed_on_the_report",
+       "tests/test_audit_more_denials.py::test_a_resend_denied_after_a_person_worked_the_first_item_is_its_own_item_and_the_first_is_moved (note, sent_then_to_do, note_the_evening_before_the_denial)",
+       "tests/test_audit_more_denials.py::test_a_resend_whose_line_the_payer_denied_is_its_own_item_and_the_first_is_moved (whole_claim, line)",
+       "tests/test_audit_more_denials.py::test_a_resend_denied_with_no_service_lines_is_its_own_item_beside_a_lines_denial",
+       "tests/test_audit_more_denials.py::test_another_payers_denial_of_the_resend_is_its_own_item_and_the_first_is_moved"
+      ],
+      "break_checks": [
+       "B12 a new bill dated from the item's own answer only (the head): 27 of the 48 cases fail (every carried shape on 3 stores); restored, cmp equal",
+       "B1 any later answer of the same payer but a reversal (the review's reading): test_a_resend_whose_line_the_payer_denied_is_its_own_item_and_the_first_is_moved[line] fails on 3 stores (the write-off counted twice); restored, cmp equal",
+       "B2 no listed-apart exception: test_a_resend_denied_after_a_person_worked_the_first_item... [note, sent_then_to_do, note_the_evening_before_the_denial] fail (9); restored, cmp equal",
+       "B3 the listed-apart exception applied to a line's item too: ...carries_is_removed_never_moved[line_a_person_worked] fails (3); restored",
+       "B4 an appeal date is no work: ...person_worked...[sent_then_to_do] fails (3); restored",
+       "B5 a note is no work: ...person_worked...[note, note_the_evening_before_the_denial] fail (6); restored",
+       "B6 the person's change read by its UTC day instead of the practice's: ...person_worked...[note_the_evening_before_the_denial] fails (3); restored",
+       "B7 a denial the day of the person's change read as listed apart (>=): ...carries...[whole_claim_noted_the_day_of_the_denial] fails (3); restored",
+       "B8 a line's item carries claim-level rows too: test_a_resend_denied_with_no_service_lines_is_its_own_item_beside_a_lines_denial fails (3); restored",
+       "B9 a whole claim's item carries line rows only: test_a_whole_claim_denied_again_with_no_service_lines_is_carried... fails (3); restored",
+       "B10 any payer's whole-claim denial: test_another_payers_denial_of_the_resend_is_its_own_item_and_the_first_is_moved fails (3); restored",
+       "B11 the person's first change instead of the newest (detection reads the newest): ...carries...[whole_claim_noted_before_and_after_the_denial] fails (3); restored, cmp equal after all twelve"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "When EMA shows a denied charge taken off after the payer denied the claim sent again, and the first submission's item carries that denial (the same payer's whole-claim denial, which detection lists on that item), the resend's own claim file is no new bill: the item is done as charge_removed and the person's write-off is on the owner's report once. Where that denial has an item of its own (a person worked the whole claim's item before it, the payer denied the visit's line, or another payer answered), the first item is done as charge_moved and that other item carries the write-off.",
+      "notes": "The reviewer is right about the bug and its case: an item that carries the payer's later denial of the resend was closed as charge_moved while nothing followed that bill, so the write-off was on no report. Its three cases now live in tests/test_audit_more_denials.py and fail at 161706b. I also found a fourth shape it missed: a resend that adds a new service, which detection lists on C002's own item while the visit's denial stays on C001.\n\nI did not take the suggested change as written. It dates a new bill from any later answer of the same payer, including one that has an item of its own. In four shapes that counted one write-off twice on the owner's report ($180 for a $90 write-off). The tests show it, and the suggested settled.py fails 12 of the 30 tests I had written by then:\n- a person's note on a whole claim's item before the resend's denial (detection then lists that denial apart);\n- a person marked the item Sent, then set it back to To do (the same);\n- the resend's line denied (claim status 1) under a whole claim's item a person kept with a note;\n- the same under a line's item.\n\nThe built rule (settled._carried_answer) counts only the answers the item carries, as detection folds them:\n- the same payer's whole-claim denials (status 4), read as states.answered_again reads them: any row for a whole claim's item, a line row of its service for a line's item;\n- for a whole claim's item a person worked (a note or an appeal date), none dated after their newest status change. That mirrors run_claim_rules' rule for a submission denied after the last change on a worked carrier, compared on the practice's calendar day.\n\nThe audit side was already right and is unchanged.\n\nNot built, seen while testing:\n(1) The audit reads no claim-level-only answer. When the resend is denied with no service lines, the audit dates the denial from the first answer, reads the resend's claim file as a move, and drops the line because it is past its window: no gap and no hold. The states now say charge_removed. This is an audit follow-up (DN3/DN9).\n(2) When a line's item sits beside a bare whole-claim denial of the resend, C002's bare item stays in Work now: it lists no service, so it never reads EMA's charge removal, and the write-off is on no report. This is a states or detection follow-up.\n(3) The precision cost the reviewer named still stands on both sides: a claim file to another payer sent before the carried denial reads as no new bill."
+     },
+     {
+      "id": "TB12",
+      "status": "built",
+      "commits": [
+       "9824270a57eee87c55fee22d1fdeb9b406c64c98"
+      ],
+      "tests": [
+       "tests/test_audit_more_denials.py::test_the_void_is_read_against_the_payment_taken_back (second_payers_own_claim_voided, another_payer_paid_between_the_void_and_the_takeback: the reviewer's two cases, detection then the audit) on file, compact and image stores",
+       "tests/test_audit_more_denials.py::test_a_takeback_of_a_claim_that_stands_keeps_the_line_counted_beside_another_payers_takeback_of_a_voided_claim",
+       "tests/test_audit_more_denials.py::test_a_payer_that_took_its_payment_back_under_another_of_its_names_answers_the_void",
+       "tests/test_audit_more_denials.py::test_a_takeback_no_payment_of_its_payer_explains_keeps_the_line_counted",
+       "existing: test_a_takeback_of_a_voided_claims_payment_is_counted_apart_never_a_gap, test_a_takeback_whose_charge_ema_voided_is_counted_apart, test_detection_makes_no_takeback_of_a_voided_claims_payment_and_the_audit_counts_it_apart, and the takebacks tests of tests/test_audit_money_rules.py still pass"
+      ],
+      "break_checks": [
+       "T1 the payment taken back read from any payer (the head's reading): the reviewer's two cases, the mixed-payers case and the unread case fail (12); restored, cmp equal",
+       "T2 payers matched by exact name only (the review's SQL): test_a_payer_that_took_its_payment_back_under_another_of_its_names_answers_the_void fails (3); restored, cmp equal",
+       "T3 the line counted apart when any takeback answers a void (the review's 'any'): the mixed-payers case and the unread case fail (6); restored, cmp equal",
+       "T4 a takeback with no payment of its payer on file ignored: test_a_takeback_no_payment_of_its_payer_explains_keeps_the_line_counted fails (3); restored, cmp equal"
+      ],
+      "adds_lines": true,
+      "doc_sentence": "The weekly self-audit reads each takeback against the payment its own payer made (the same payer name, or one payer group that is one payer), as detection does, and counts a service's takeback line apart as voided only when every takeback of it took back a payment whose claim the practice voided; one takeback of a claim that stands, or one that no payment of its payer on file explains, keeps the line counted.",
+      "notes": "The reviewer is right. Its two cases fail at the head and pass now.\n\nThe built rule: void_takebacks reads each takeback against its own payer's newest payment of the service on or before that takeback. One payer is _one_payer: the same name, or one payer group that is one payer, never two plans of one company. _one_payer is moved out of withdrawn, whose behaviour is unchanged and whose tests pass. The line is counted apart only when every takeback reads voided.\n\nI did not take the suggested selfcheck.py as written. It passes its own two cases but fails three that are now tested:\n- Both payers took their payments back and only the wrong second payer's claim was voided. Its 'any' counted the line apart and hid TESTCARE's real $90 takeback, which detection lists.\n- A payer took its payment back under another of its names (UNITEDHEALTHCARE / UNITED HEALTHCARE, one payer id). Its exact-name match left that takeback unpaired and made a gap, where the head and detection read the void.\n- A takeback that no payment of its payer on file explains. Its version ignored that takeback and counted the line apart. Detection lists nothing there and counts it among the takebacks of payments not on file, so keeping the line counted is the visible side.\n\nadds_lines is true: lines the branch counted apart as voided are now counted again. AUDIT_VERSION is untouched.\n\nLimits, not built:\n- A service where one payer's takeback answers a void and another's stands is sized as before: at most one payment's worth, not split by payer. When the primary's claim was voided and the second payer's $18 is real, the line reads as listed at $72 while detection's item is $18.\n- A reversal under a name no one-payer reading joins (an unknown payer's renamed remittance, or an administrator's former name, which detection pairs by payer id or the payer's claim number) keeps the line counted. The head happened to read the void there.\n- A payment the same day as the takeback still counts as before it, as at the head."
+     }
+    ],
+    "test_runs": [
+     "DN9, before its commit: tests/test_audit_more_denials.py tests/test_guard_a_settled.py: 647 passed (Python 3.13.18, SQLite 3.53.1, requirements.txt's pinned fastapi 0.165.2, starlette 1.10.0, openpyxl 3.1.5, requests 2.34.2, pytest 9.2.0)",
+     "TB12, before its commit: tests/test_audit_more_denials.py tests/test_audit_money_rules.py tests/test_selfcheck.py: 1114 passed",
+     "Final sweep at 9824270, 61 files in 4 parallel shards: 4510 passed, 1 skipped (696 + 1066 + 1219 + 1529). The one skip is test_docs.py's private-word scan (REMITWATCH_PRIVATE_WORDS not set). The files: every test file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION; test_docs.py; the files naming _rebill, charge_reversed, charge_moved, charge_removed, _carried_answer, void_takebacks, withdrawn, _one_payer, staff_figure or answered_again; test_cloud.py, test_runlog.py and test_states.py. Command: UNSET=$(env | cut -d= -f1 | grep -E '^(ANTHROPIC_BASE_URL|SRFAX_|DROPBOX_|TRIZETTO_|SMTP_|MODMED_|REMITWATCH_)' | sed 's/^/-u /' | tr '\\n' ' '); env $UNSET python3 -m pytest -q -p no:cacheprovider -o tmp_path_retention_policy=failed <files>",
+     "Python 3.11.1 with SQLite 3.40.0 (the scratchpad's venv311, with the same pinned libraries): test_audit_more_denials.py, test_guard_a_settled.py, test_audit_money_rules.py and test_selfcheck.py: 965 passed, 320 skipped (the image store needs serialize), 1 failed. The failure is test_audit_money_rules.py::test_on_vercel_the_tidy_run_counts_them_and_the_copy_carries_them (no Connection.serialize in that build), the exception CLAUDE.md allows.",
+     "Python 3.12.3 with SQLite 3.45.1 (an offline venv with pytest only): test_audit_more_denials.py and test_guard_a_settled.py: 650 passed, test_audit_more_denials.py in full. 10 failed and 2 errors in test_guard_a_settled.py, all ModuleNotFoundError for openpyxl and fastapi, which are not installed offline.",
+     "A fresh requirements-dev venv could not be built without the network. The default environment carries requirements.txt's exact pins. No page under static/ changed, so the node checks do not apply.",
+     "At the head, before the fixes: the new DN9 tests had 24 failures (8 carried shapes on 3 stores) and 21 passes (the 7 own-item shapes); the new TB12 tests had 12 failures and 3 passes (the name variant). The reviewer's scratch tests failed 15 of 15 at the head and pass now.",
+     "With the reviewer's suggested changes applied to copies: the 30 DN9 tests written at that point had 12 failures (the own-item shapes, the write-off counted twice); the TB12 tests had 9 failures (mixed payers, name variant, unread takeback).",
+     "Break checks: 12 for DN9 and 4 for TB12, each on a copy of the file, restored and compared with cmp (all equal)."
+    ],
+    "notes": "I mended both open verdicts with new commits on g-denials, after 161706b: d3410df (DN9, states) and 9824270 (TB12, audit). No earlier commit was rewritten.\n\nIn both, the reviewer's diagnosis was right but its suggested change was too broad, so I built narrower rules. Each rule is pinned by tests that fail under the suggested change.\n- DN9: the suggested change counted one person's write-off twice on the owner's report wherever the resend's denial has an item of its own.\n- TB12: the suggested change hid a real takeback when another payer's takeback answered a void, and made a gap when a payer took its payment back under another of its names.\n\nAll tests use invented data and run on the file store, the compact store and its image.\n\nPatches: /tmp/claude-0/s/930212557688/scratchpad/patches_r1/denials/ holds 13 patches (0001 to 0013).\n\nThe worktree is clean. My scratch tests (tests/test_scratch_rv2.py and the probes) are deleted and were never committed. My cleanup glob also deleted the tracked tests/test_scratch_isolation.py; I restored it from git right away, before any commit, and it is unchanged.\n\nNothing was pushed, no other checkout was touched, and no network was used. Break-check logs and the head and fix copies are in /tmp/claude-0/s/930212557688/scratchpad/agents/.\n\nFollow-ups for the owner or the next round, not built here:\n(a) The audit's DN9/DN3 reading of a resend denied with no service lines (it drops the line past its window).\n(b) A bare whole-claim denial's item never reads EMA's charge removal.\n(c) TB12's sizing of a service where payers' takebacks mix voided and real."
+   }
+  },
+  {
+   "label": "third-fix:detection",
+   "value": {
+    "group": "detection",
+    "head_commit": "684a1d1aa0ce81a3677c2f7279ebc0a5bbb8fba2",
+    "items": [
+     {
+      "id": "DN2, AW7b (review fix) (1)",
+      "status": "built",
+      "commits": [
+       "6cb9f099e2144564f9d3152a076866edf0226fa8"
+      ],
+      "tests": [
+       "tests/test_detect_more_money_gaps.py::test_a_rate_review_a_person_worked_still_carries_the_rest: 4 worlds (routine, one_plan, clinician, old_schedule) x 4 statuses (Started, Sent, Lost, Let go), each on the file store, the compact store and its image: 48 cases. After the first run the person sets the review's status with a note, and the next day's run follows. Asserts: the denial stays done/resolved with the payment recovered, has no 'Partly paid' hint and no paid_short evidence; the review keeps the person's status and the paying line; Work now and Waiting hold only the review (nothing for Lost or Let go).",
+       "Fail without the fix (6758a81's detect.py): 36 of the 48 fail, all for the reason claimed. The denial is listed again in Work now, open, with the hint 'Partly paid on claim ZZ00T0118C002 (2026-10-20): $32.00 and $8.00 on the patient's share of the $90.00 this service brings, $50.00 left', beside the review. The 12 clinician cases pass there: they are the guard, since PROVIDER_RATE_GAP keeps its lines in provider_gaps.",
+       "The world's setup is now a helper (_paid_in_a_review), shared with test_a_part_payment_a_rate_review_lists_closes_the_denial_on_it. It is the same setup, moved; that test's assertions are unchanged."
+      ],
+      "break_checks": [
+       "Without self.pattern_lines in the new carried loop: 24 fail (routine and one_plan, 4 statuses, 3 stores). Restored, cmp equal.",
+       "Without self.old_worked_lines: 12 fail (old_schedule, 4 statuses, 3 stores). Restored, cmp equal."
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A rate review a person worked (Started, Sent, Lost or Let go) keeps carrying the rest of a denial whose later payment it lists. The denial stays closed on that payment, so the same money is never listed twice, and money a person gave up is never listed again.",
+      "notes": "The reviewer was right, and the change is the one they gave. _note_paid_short now counts as carried the lines of a worked routine-rate review (pattern_lines) and of a worked repricing request (old_worked_lines). The line rules fill both before _note_paid_short runs.\n\nI considered carrying only the lines a worked review still lists (_still_short's keep) and kept the reviewer's version instead. The code keeps a worked review's lines with it whatever the rules now say, and Results keeps counting the review's money on the claims it names as left. Listing the denial again for such a line would count that money twice.\n\nThe clinician world was right already. Its review counts every claim once a person works it (its own rule: $594 where the first run showed $54), so the test does not pin the reviews' sizes.\n\nFor the audit's rules: in these worlds the self-audit counts the denial's line as a $50 gap whether or not the review was worked. That is the same as on base and as fc2653a leaves an unworked review. Before this commit, the re-listed denial showed there as 'listed'. The builder's proposed holding rule would mend it: a denial whose later payment is a line a rate review lists is held by that review, and by the person's decision where the review is marked Lost or Let go."
+     },
+     {
+      "id": "DN2, AW7b (review fix) (2)",
+      "status": "built",
+      "commits": [
+       "684a1d1aa0ce81a3677c2f7279ebc0a5bbb8fba2"
+      ],
+      "tests": [
+       "tests/test_detect_more_money_gaps.py::test_a_supplements_share_sent_with_claim_status_1_is_no_other_payers_payment, on 3 stores. Payers are KY MEDICARE and TESTGAP SUPPLEMENT, tests/test_fx_ledger.py's invented pair. Medicare usually allows $90 and denies the visit CO-16. It pays $3.50 of the $4.38 it allows on the corrected claim, with PR-2 $0.88. The supplement then pays $0.88 with claim status 1 and OA-23 on the line, OA-22 on the line, or OA-23 on the claim; with claim status 2 as the guard. Each case: the denial is in Work now, open, at 8562. paid_short is {claims [C002], paid 350, patient 88, left 8562}. The hint is 'Partly paid on claim ZZ00T0141C002 (2026-10-20): $3.50 and $0.88 on the patient's share of the $90.00 this service brings, $85.62 left'. The audit lists the line.",
+       "tests/test_detect_more_money_gaps.py::test_what_a_supplements_status_1_answer_does_to_medicares_denial, on 3 stores. Guards: the supplement's status 1 answer with no CARC 22 or 23 is the payer that pays first and closes the denial; a share of half the expected amount or more closes it. And the share alone (Medicare paid nothing since): the denial stays listed and open, with no paid_short, no paid_later and no 'Partly paid' hint; the audit lists the line.",
+       "tests/test_detect_more_money_gaps.py::test_the_denying_payers_own_answer_after_another_payers_is_its_own_payment, on 3 stores. TESTCARE HEALTH's own status 1 answer with OA-23 paying $3.50 is still its own payment: listed at $86.50.",
+       "Fail without the fix (6cb9f09's detect.py): 12 fail, all for the reason claimed. The three status 1 variants close (done, resolved, $4.38 recovered) where they should stay listed 'Partly paid' at $85.62. The share alone closes on the supplement's $0.88. The 15 guards pass there: the status 2 share, the payer that pays first, half or more, the denying payer's own answer, and DN7's test_a_supplements_answer_after_another_payers_is_no_first_payer.",
+       "The reviewer's own scratch file (rv2/scr/test_rv2_findings.py) at this head: their 6 worked review cases pass. Their supplement case passes every assertion but the last, which expected the item's size to equal the audit's own figure ($84.74). The item is $85.62; see the notes."
+      ],
+      "break_checks": [
+       "Filter off (own = events): 12 fail (the three status 1 variants and the share alone, 3 stores each).",
+       "Without the exit when only a share came: 3 fail (the share alone closes on the $0.88 again).",
+       "Without the half test in _second_payers_share: 3 fail (a share of half or more is listed instead of closed).",
+       "Without the other-payer test (any payer's answer after another payer's read as a share): 3 fail (the denying payer's own answer: listed at $90, not 'Partly paid' at $86.50).",
+       "CARC 22 or 23 read on the line only, not the claim: 3 fail (OA-23 written on the claim).",
+       "Any other payer's status 1 answer under half read as a share (no CARC test): 6 fail (the payer that pays first; and, in a group of many payers, another administrator).",
+       "_who_answered by payer group only, without the payer's name in MANY_PAYER_GROUPS: 3 fail (another administrator).",
+       "Each check ran on a copy of the final detect.py, which was then restored and checked equal with cmp."
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A supplement's payment of the coinsurance sent with claim status 1 after the denying payer's answer (CARC 22 or 23) is a second payer's share. It is read the same as that share sent with claim status 2, never as another payer's payment as the payer that pays first. Under half of what the service brings, it does not close the denial and is not counted twice in what is left: Medicare's $3.50 on a $90 visit, plus the $0.88 coinsurance the supplement paid, leaves $85.62 listed. Where only such a share came, nothing paid the denial.",
+      "notes": "The reviewer was right: the commit's own rule and the house rule fx-ledger-r1-3 were broken. At the parent, the reviewer's world closed (done, $4.38 recovered, the audit an $84.74 gap), and the share alone closed on $0.88. I mended it in two ways that differ from the prototype. Both were checked by running the prototype on a scratch copy.\n\n(a) The size. The prototype counted the supplement's $0.88 as paid, and Medicare's PR-2 $0.88 also counted as the patient's share. It listed $84.74 with the hint '$4.38 and $0.88 on the patient's share' for a visit Medicare allowed at $4.38: the same coinsurance counted twice. My fix reads the share as paid_cover reads the same share sent with claim status 2: it counts only at half the expected amount or more, as the takeback rule already applies fx-ledger-r1-3. The item is $90 less the $4.38 Medicare allowed: $85.62, the same item, hint and evidence as the status 2 share.\n\nThe audit's own figure stays $84.74 for status 1 and status 2 alike, because selfcheck._cov_denials counts both a second payer's payment (r835) and the patient's share it paid (moved). That double count is for the audit's rules: net the patient's share by what second payers paid of it.\n\n(b) The place. The share is left out in later_payment's denied block, just before _paid_short, where it shares _paid_short's own gate. A settled denial's closure event, note and recovery are as at the parent. Where only such a share came, later_payment returns no payment. The prototype instead lists that case 'Partly paid on claim ZZ00T0141C002 (2026-10-27): $0.88 of the $90.00 this service brings, $89.12 left', which points the biller at a claim only the supplement answered.\n\nOnly another payer's answer is read as a share. _who_answered is now one rule for _paid_short and _second_payers_share. The denying payer's own answer after another payer's stays its own payment, measured like any of its answers, so a DN7 second payer's own token after the first payer is measured as before.\n\nResidual, as on base, with no change made here. When the share is the only later payment, answered_worth's Medicare share (K14) reads only claim status 2, 3, 20 and 21 as another payer's coinsurance, and so does the hint that the primary's payment is probably not on file. The status 1 share lists $90 with no hint, while the status 2 share lists $72 with the hint; the audit lists $89.12 for both. Applying fx-ledger-r1-3 in answered_worth changes other Medicare denials' sizes (the real copy has 342 status 1 supplement answers with OA-22 or OA-23), so it needs its own change and review."
+     }
+    ],
+    "test_runs": [
+     "Item file tests/test_detect_more_money_gaps.py before each commit, python3 (3.13.18, SQLite 3.53.1): 378 passed (first commit), 402 passed (second).",
+     "Step 5 at the final head 684a1d1, 64 test files, python3 (3.13.18, SQLite 3.53.1): 4,673 passed, 2 skipped, 0 failed. The two skips: the private-word scan (REMITWATCH_PRIVATE_WORDS not set), and tests/test_rv_check_pattern_dates.py:272, a page test that runs on the file store only by design. The files are: every test file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION; tests/test_docs.py, tests/test_cloud.py and tests/test_runlog.py; every file naming later_payment, _paid_short, _note_paid_short, paid_short, pattern_lines or old_worked_lines; the rate review files naming worked_patterns, line_to_pattern, worked_old or OLD_FEE_SCHEDULE; and test_rvneed_status_1_supplement_not_primary, test_next_ndc_later_payment, test_rvC_rates, test_sizes_and_rates, test_takebacks_and_recoveries, test_m1_ledger_second_share_cover and test_review_rates.",
+     "The same 64 files on /root/rw-envs/pinned (the libraries requirements.txt pins; Python 3.13.18, SQLite 3.53.1): 4,673 passed, 2 skipped.",
+     "The same 64 files on /root/rw-envs/py312 (Python 3.12.3, SQLite 3.45.1): 4,673 passed, 2 skipped.",
+     "The same 64 files on /root/rw-envs/py311 (Python 3.11.1, SQLite 3.40.0, Vercel's): 3,948 passed, 534 skipped, 93 failed, 100 errors. All 193 failures and errors are AttributeError: 'sqlite3.Connection' object has no attribute 'serialize' (two say 'deserialize'): the store image this build cannot write, which CLAUDE.md allows there. Every one is in plans/progress/money-gaps/main_92ec068_py311_failures.txt or in the reviewer's base and head lists for that build. None is in tests/test_detect_more_money_gaps.py, whose image cases skip there.",
+     "Break checks: 2 parts of the first fix and 7 of the second, each caught by its own test cases, each restored and checked equal with cmp.",
+     "Patches: /tmp/claude-0/s/930212557688/scratchpad/patches_r1/detection/, 0001 to 0009: the seven commits after the lead's replay, then 6cb9f09 and 684a1d1."
+    ],
+    "notes": "I answered the two open verdicts. Both belong to the second reviewer's verdict 'DN2, AW7b (review fix)', on fc2653a (e239580 after the lead's replay). Its verdict on 97699fa asked for one more commit on top of fc2653a; 6cb9f09 and 684a1d1 are those commits. No earlier commit was rewritten.\n\n1. 6cb9f09: a rate review a person worked still carries the rest of a part-paid denial. This is the reviewer's own change.\n2. 684a1d1: a supplement's share sent with claim status 1 after the denying payer's answer is no other payer's payment. It goes beyond the prototype in two ways, both explained in that item: the coinsurance is counted once ($85.62, not $84.74), and a share alone is no payment of the denial.\n\nNot changed: AUDIT_VERSION, NEW_RULES_WORDS, docs/ and plans/. No SQL was added and no exception is caught. The only identifiers in the new tests are invented ZZ00T bills and the invented payers existing tests already use (KY MEDICARE, TESTGAP SUPPLEMENT). No commit message has an em dash.\n\nNot done: the reviewer's nit to share one map of every line by key between _line_of and DN7's _second_share_facts, and DN7's note (a) to let go of that cache after the line rules. Both touch DN7's accepted code and are not among the two open verdicts. _line_of's index is still let go when the line rules end.\n\nFor the audit group, two notes:\n- selfcheck._cov_denials counts a second payer's payment of the coinsurance in r835 and the coinsurance itself in moved. In the supplement world that makes the audit $0.88 low, for status 1 and status 2 alike.\n- In the rate review worlds the audit counts the denial's line as a $50 gap while the review holds the paying line, whether or not the review was worked.\n\nFor a follow-up: answered_worth's Medicare share (K14) does not apply fx-ledger-r1-3 to a status 1 supplement answer.\n\nScratch files are in /tmp/claude-0/s/930212557688/scratchpad/agents/gdet2/: probe_kept.py (the share worlds), breaks2.py (the break mutations), restructure.py, shard2.sh, three_envs.sh, and runs/ (every run's logs). No scratch test is left in the worktree, which is clean at 684a1d1."
+   }
+  },
+  {
+   "label": "third-review:denials",
+   "value": {
+    "group": "denials (DN9 with TB12, DN10's audit part, DN4, DN5, DN3), third review, with the builder's answers d3410df (DN9) and 9824270 (TB12)",
+    "applied_on": "Ran `git checkout -q --detach 0a348cbde803af6ba5895dfbc38ae27afd7ca387`, then `git am -3` of the 13 patches. All applied cleanly, mapped to the builder's commits as follows:\n- 9330f3c = c5cc61e\n- 197c155 = c5ef1c2\n- 9c2cb9b = d900042\n- 51e4017 = f6108ec\n- 3b7b1bb = ce1b7db\n- 057a7fd = 010e94a\n- 643f3fa = bd2d614\n- 82c520a = 4f076dc\n- ca6516f = 2c517cc\n- f98f691 = 0fd1383\n- 6c78bdf = 161706b\n- 9384b8f = d3410df\n- 82a2a84 = 9824270\n\n`git diff 9824270a57eee87c55fee22d1fdeb9b406c64c98 HEAD` is empty, so the tree is the builder's head. Nothing was pushed or committed, no other checkout was touched, and there was no network use. Reverts, break checks, probes and candidate fixes ran only in git-archive copies under /tmp/claude-0/s/930212557688/scratchpad/rv3_denials. The worktree is clean.",
+    "verdicts": [
+     {
+      "commit": "c5cc61e36c11bb0b06dfdebd6e8741e70184dc21",
+      "id": "DN9",
+      "verdict": "accept",
+      "reasons": "The audit side is right at the final head. The only change since round 2 is that `withdrawn` now calls the shared `_one_payer`. That refactor is exact: the same kinds test, and the same name or one-group test. The group was read from the claim before and from the void now, but the two must be equal, so the result is the same.\n\nWith 161706b's `since` guard, the audit holds a charge a person removed after a resend as that person's decision, once and never as a gap. That held in every carried shape I probed:\n- a whole claim;\n- a line;\n- a line whose resend another payer denied;\n- one payer id answering the resend as its other product;\n- another payer id of the same group.\n\nThe remaining DN9 bug is on the states' side (d3410df, below). Merge this commit only with 161706b, and with d3410df once it is fixed.",
+      "checks_run": "Final head, 73 files on Python 3.13.18 / SQLite 3.53.1, in 4 shards:\n- the commits' files;\n- every file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION;\n- every file naming _rebill, charge_reversed, charge_moved, charge_removed, _carried_answer, answered_again, states.windows, last_window, first_denial, charge_off or void_takebacks;\n- test_docs, test_cloud and test_runlog.\nResult: 5346 passed, 1 skipped. The skip is test_docs.py:616, because REMITWATCH_PRIVATE_WORDS is not set. One shard hit the background time limit at 1243/1251; I re-ran its last four files and all 66 passed.\n\nCommits' files (test_audit_more_denials.py, test_guard_a_settled.py) in the other environments:\n- Python 3.11.1 / SQLite 3.40.0: 499 passed, 163 skipped (only the image-store cases: no serialize in that build).\n- Python 3.12.3 / SQLite 3.45.1: 662 passed.\n- The pinned-requirements env (fastapi 0.165.2, starlette 1.10.0): 662 passed."
+     },
+     {
+      "commit": "c5cc61e36c11bb0b06dfdebd6e8741e70184dc21",
+      "id": "TB12",
+      "verdict": "accept",
+      "reasons": "Its `void_takebacks` is replaced by 9824270's, which reads each takeback against its own payer's payment. Both round-2 cases are now right on all three stores.\n\nUnchanged and still right:\n- the one call at the top of `_cov_takebacks`;\n- dated's hand-off: counted apart inside the window, dropped past it;\n- the guards: a void before the payment, a claim sent again, another payer's claim.\n\nMerge only with 9824270 and the small fix asked for there.",
+      "checks_run": "Its tests pass at the final head in the 73-file run, and in the commits' files on 3.11, 3.12 and the pinned environment."
+     },
+     {
+      "commit": "c5ef1c2e9e359228b93ea02414932b69e5dd017e",
+      "id": "DN10",
+      "verdict": "accept",
+      "reasons": "Still right and still passing. No later commit touches the claim-level reason's `sc_pr` join.\n\nIt only stops a claim-level reason from denying a line that the same answer put on PR 1-3. A line's own reason, the line beside it, and CO-24 with a copay are still counted, and tests pin each one.",
+      "checks_run": "Its tests pass at the final head on 3.13, 3.12, 3.11 and the pinned environment (inside the commits' files and the 73-file run)."
+     },
+     {
+      "commit": "d9000428e750be51353f37d23ef5ae5bca9874bf",
+      "id": "DN4",
+      "verdict": "accept",
+      "reasons": "Still passes. Nothing new was found. `_paid_elsewhere` mirrors `resolve_elsewhere` and only adds money that came in.\n\nThe earlier notes still stand:\n- dn4c: a token payment is counted on two bills;\n- K16 is not read;\n- its once-a-day population is not detection's.",
+      "checks_run": "Its tests pass at the final head in all four environments listed above."
+     },
+     {
+      "commit": "0fd138363b3331ae528d6f2c6f0fe3cdbda332fe",
+      "id": "DN4",
+      "verdict": "accept",
+      "reasons": "Still passes. A copy's denial (CO-18, B13) is settled by money paid before it on the patient's other bill, as `resolve_elsewhere` closes a duplicate.\n\nThe guards are still pinned: another patient, CO-16, a token payment, and a year's end.",
+      "checks_run": "Its tests pass at the final head in all four environments."
+     },
+     {
+      "commit": "f6108ec2408703f596e2e934bab3e5dc8cc45dce",
+      "id": "DN5",
+      "verdict": "accept",
+      "reasons": "Still passes. `rebilled` mirrors detect.settled's 'billed again as', with its two guards of its own: a code billed beside the denied one, and the old code answered again since. It only takes lines out of the count.",
+      "checks_run": "Its tests pass at the final head in all four environments."
+     },
+     {
+      "commit": "4f076dc503ef0766e8ac56f77311dfc559e12331",
+      "id": "DN5",
+      "verdict": "accept",
+      "reasons": "Still passes. A date move reads any first payer's answer after the denial, so one service is counted once. Its guards are pinned.",
+      "checks_run": "Its tests pass at the final head in all four environments."
+     },
+     {
+      "commit": "2c517ccb8fedc1945b16abe6dab68e70653249ff",
+      "id": "DN5",
+      "verdict": "accept",
+      "reasons": "Tests only, invented data, three stores. They still pin behaviour that already existed and still pass.",
+      "checks_run": "They pass at the final head in all four environments."
+     },
+     {
+      "commit": "ce1b7dbcb673e4f1ea177c245eb88c09d301d211",
+      "id": "DN3",
+      "verdict": "accept",
+      "reasons": "Still passes. `_window_start` reads the payer's rule as `first_denial` does. It only moves lines toward being past their window, where their dollars are still counted.\n\nKnown notes still stand: dn3e is on detection's side, and the MAX-reason match can only overcount. Its test uses the national name UNITEDHEALTHCARE to reach that payer's appeal rule; the TB12 entry below says why that may be fine.",
+      "checks_run": "Its tests pass at the final head in all four environments."
+     },
+     {
+      "commit": "010e94aa43eb5794807ba3e4acdde953d93007b7",
+      "id": "DN3",
+      "verdict": "accept",
+      "reasons": "Still passes. It decides and closes nothing, and the window's basis names the answer it was counted from.\n\nNot blocking, for the follow-up. `answered_again` reads 'the same payer' by payer group, the same way `_carried_answer` does (see d3410df). My probe, without the charge removal:\n- TESTCARE (payer id TC001) denies C001 as a whole claim.\n- The resend C002 is denied under the same payer id, but with filing indicator 16 (its Medicare Advantage group).\n- Detection folds that denial into C001's item.\n- The item is expired by its own window (Sep 16), while the Oct 15 answer it carries is still open.\n- The audit counts that line as a gap, so the case is visible.\nThe payer-id reading proposed for d3410df would serve here too.\n\nThe owner's CO-18 question is still open.",
+      "checks_run": "Its tests pass at the final head in all four environments.\nProbe test_probe_dn3_window_same_id_other_product, three stores: item expired with closes_on 2026-09-16; the audit's gap_n is 1."
+     },
+     {
+      "commit": "bd2d6140a01ec772ccde14d1145440496473cc58",
+      "id": "DN3",
+      "verdict": "accept",
+      "reasons": "Wording only, plain English, no em dashes. Its tests still pass.",
+      "checks_run": "Its tests pass at the final head in all four environments."
+     },
+     {
+      "commit": "161706b16683dd200e218859e896d0628db7d919",
+      "id": "DN9",
+      "verdict": "accept",
+      "reasons": "The audit guard is right. `charge_off` counts a claim file under another claim id as a new bill only when it was sent on or after the denial's day, which is `since`, a required argument. In every carried shape I probed, the audit holds the line once and shows no gap.\n\nIts states guard (`after` = the item's own answer) is now replaced by d3410df's `_carried_answer`, and the fix needed is in that function.\n\nAccept together with d3410df once that commit is fixed. The visible precision cost from round 2 stands: a claim file to another payer sent before a coverage denial.",
+      "checks_run": "Its tests (test_audit_more_denials.py and test_guard_a_settled.py) pass at the final head in all four environments."
+     },
+     {
+      "commit": "d3410dfe0a18cad3bc6e133df7f3adf505507d7e",
+      "id": "DN9",
+      "verdict": "fix_needed",
+      "reasons": "Right where it reaches:\n- With its code reverted, 27 of its 48 cases fail and the 21 guards pass, as the builder said.\n- The second reviewer's three cases pass, with the write-off on the owner's report once.\n- The worked-carrier exception mirrors `run_claim_rules`' `again` rule, including the practice-day comparison.\n- The builder was right to reject the wider 'any later answer' reading, which double counts.\n\nThe problem: `_carried_answer` decides 'the same payer' with `S._same_payer` (by payer group). Detection does not fold the resend's denial that way, so the bug this commit fixes is still there in two shapes, and a third shape double counts. My tests: invented data, detection then the states and the audit, on file, compact and image stores.\n\n(a) A line's item, and the whole-claim denial came from another payer. Detection's `settled()` in `run_claim_rules` reads a whole-claim denial of a listed line's service as 'denied again as a line', with no payer test. A common coordination flow shows it:\n- TESTCARE processes C001 and denies its only line (CO-22, or CO-27).\n- The visit is billed to OTHERPLAN as C002 on Oct 1.\n- OTHERPLAN denies the whole claim on Oct 15.\n- A person takes the charge off in EMA on Oct 20.\nResult:\n- Detection lists only C001's line item.\n- The states close it done `charge_moved` ('billed again on Oct 1, 2026 under another claim id... Its money is followed on that bill'). Nothing follows that bill.\n- The owner's report of staff write-offs shows 0 items.\n- The audit holds the line with no gap, so nothing shows the difference.\nThe same happens with one analysis or two, and when the visit is sent again alone to another payer beside a paid biopsy.\n\n(b) A whole claim's item, one payer id, two products. `run_claim_rules` groups a bill's whole-claim denials by the remittance's payer id, else its name, never by group. When TC001 answers the resend with filing indicator 16 (group 'Testcare Health Medicare Advantage'), detection folds it into C001's item. `S._same_payer` says another payer, so C001 is done `charge_moved` and is on no report.\n\n(c) A whole claim's item, another payer id of the same group (TC002). Detection lists the resend's denial on C002's own item, but `_carried_answer` still carries it. Both items are done `charge_removed`, so the report shows 2 items and $180 for a $90 write-off: the double count the builder rejected the wider reading for.\n\nWhat to change, in settled._carried_answer (about 10 lines; /tmp/claude-0/s/930212557688/scratchpad/rv3_denials/dn9_carried_payer.diff):\n- For a line's item whose own line a primary answer denied (claim status 1 or 19, no allowed amount, no PR adjustment), carry a status-4 line row of its service from any payer.\n- For other items, compare the payer as `run_claim_rules` groups it: the r835 row's payer_id, else its payer name, against the item's own claim rows (matched by claim_key).\n- Fall back to `S._same_payer` only when none of the item's own claim rows is on file.\n- Fix the docstring, and the doc sentence: another payer's answer carries nothing only for a whole claim's item.\n\nTests to adopt: the five test_rv3_dn9_* functions in /tmp/claude-0/s/930212557688/scratchpad/rv3_denials/test_rv3_denials_cases.py (invented data, three stores).\n- At the head, 15 of 15 fail.\n- With the change, all pass.\n- Broken on purpose: without the line rule 9 fail; without the payer key 6 fail; restored and compared with cmp.\n\nNot blocking (the builder's own follow-ups, still open):\n- (1) The audit reads no claim-level-only answer.\n- (2) A bare C002 item stays in Work now beside a line's item after the charge was removed.",
+      "checks_run": "Revert: settled.py taken from its parent (161706b) in a git-archive copy. 27 of its 48 cases fail; the guards pass.\n\nAt the head:\n- The second reviewer's test_rv2_denials_cases.py: 15 passed.\n- My test_rv3_denials_cases.py: the 15 DN9 cases fail, on 3.13 and on 3.11/SQLite 3.40 for file and compact; the image store is skipped there.\n- Probes in /tmp/claude-0/s/930212557688/scratchpad/rv3_denials/probe_rv3.py:\n  - coordination with CO-22 then CO-31, CO-27 then CO-16, CO-16 then CO-16: charge_moved, staff report (0, 0);\n  - a PR-96 line: no line item exists, so C002's own item is used and the case is unaffected;\n  - the payer-key shapes (b) and (c) as described.\n\nWith both candidate changes (/tmp/claude-0/s/930212557688/scratchpad/rv3_denials/fix3):\n- the rv2 and rv3 cases: 36 passed (24 passed, 12 image skips on 3.11);\n- the 25 test files naming charge_moved, charge_removed, _rebill, charge_reversed, staff_figure, staff_writeoff, void_takebacks, _cov_takebacks or taken_back_in_window: 2760 passed;\n- test_cloud.py: 35 passed;\n- test_runlog.py and test_selfcheck.py: 250 passed."
+     },
+     {
+      "commit": "9824270a57eee87c55fee22d1fdeb9b406c64c98",
+      "id": "TB12",
+      "verdict": "fix_needed",
+      "reasons": "The second reviewer's two cases are right now on all three stores:\n- the wrong second payer's own claim voided: listed at $72, not counted apart;\n- another payer's payment between the void and the takeback: counted apart at $72, no gap.\n\nThe builder's three guards hold:\n- both payers took back;\n- one payer under another of its names;\n- a takeback that no payment of its payer explains.\nThe refactor of `withdrawn` is exact. Counting the line apart only when every takeback reads voided errs toward showing the money. The limits the builder named all overcount: sizing not split by payer, a renamed payer the one-payer reading misses, and a payment on the same day.\n\nOne pairing still differs from detection, and it hides money. `void_takebacks` reads a takeback against its payer's NEWEST payment on or before it. Detection pairs a reversal with the payment under the reversal's own claim id first (`cands` sorted by date, then same claim id first). Case (invented data, three stores):\n- TESTCARE paid C001 $90 on Mar 10 and a duplicate C002 $90 on Apr 1.\n- The practice voided C002 on Apr 5.\n- TESTCARE took back C002's payment on Apr 20, then C001's on May 1.\n- C001 stands, so the May 1 takeback is real.\n- The claim files name the payer 'TESTCARE', so no send of C002 lists the service for the TESTCARE HEALTH group.\nResult:\n- Detection lists a TAKEBACK in Work now for $90.\n- The audit reads the May 1 takeback against C002's voided payment and counts the line apart: voided 1, $90, 'nothing to recover there'. It is off the table and not counted as listed.\nWhen the sends do list the service for the group, detection's own service match reads C001 as voided too, and the audit agrees. That variant is the guard.\n\nWhat to change (3 lines; /tmp/claude-0/s/930212557688/scratchpad/rv3_denials/tb12_own_claim_first.diff):\n- select s.pcn with the rows;\n- pick the payment by max key (payment's claim id == the takeback's claim id, day, ck).\n\nTest to adopt: test_rv3_tb12_a_takeback_is_read_against_the_payment_under_its_own_claim_id_first, in the same file.\n- The sends_name_the_payer_otherwise variant fails 3 of 3 at the head and passes with the change.\n- The guard variant passes on both.\n\nOne point to confirm, not counted against the commit. The renamed-payer test uses the national payer names UNITEDHEALTHCARE and UNITED HEALTHCARE:\n- only a real name reaches a name rule that groups two spellings;\n- 26 other test files use them, as does this file's DN3 test (3b7b1bb, line 1054);\n- no practice alias or id is involved.\nIf the rule against real payer names covers public national names, these tests all need a test-only spelling.",
+      "checks_run": "Revert: selfcheck.py taken from d3410df: 12 cases fail (T1). Builder's break checks, restored and compared with cmp each time:\n- T2 (match by exact name): 3 fail;\n- T3 ('any takeback voided'): 6 fail.\n\nMy case:\n- At the head, 3 fail.\n- With the change, it passes, and so do all 229 takeback and void tests in test_audit_more_denials.py, test_audit_money_rules.py and the rv2 file.\n- On 3.11/SQLite 3.40, 2 fail at the head (file and compact) and pass with the change.\n- With both candidate changes, the 25 changed-rule files, test_cloud, test_runlog and test_selfcheck all pass (counts under d3410df).\n\nNo new SQL beyond adding one column. No exception handling, no em dashes, no non-ASCII characters added."
+     }
+    ],
+    "notes": "Overall, 12 of the 14 (id, commit) entries stand. Two need small fixes before the group is merged.\n\n1. d3410df (DN9, states). `settled._carried_answer` reads the carried denial's payer by group. Detection folds it by different rules:\n   - a line's item carries a whole-claim denial of its service from ANY payer;\n   - a whole claim's item carries the same payer id's denials.\n   So in the common coordination flow, a person's charge removal is closed as `charge_moved` and is on no report:\n   - the line is denied CO-22 or CO-27;\n   - the visit is billed to the other payer, which denies the whole claim;\n   - the charge is removed.\n   The same happens when one payer id answers the resend as its other product. And with another payer id of the same group, the write-off is reported twice. The fix is about 10 lines and is tested.\n2. 9824270 (TB12, audit). A takeback should be paired with the payment under its own claim id first, as detection pairs reversals. Otherwise a real takeback of an original claim, after the duplicate's claim was voided, is counted apart while detection lists it. The fix is 3 lines and is tested.\n\nBoth candidate changes together pass:\n- all of test_audit_more_denials.py and test_guard_a_settled.py;\n- the second reviewer's tests;\n- the 25 files that test these rules (2760 passed);\n- test_cloud (35), and test_runlog with test_selfcheck (250).\n\nFiles:\n- Tests to adopt (invented data, three stores): /tmp/claude-0/s/930212557688/scratchpad/rv3_denials/test_rv3_denials_cases.py\n- Candidate changes: /tmp/claude-0/s/930212557688/scratchpad/rv3_denials/dn9_carried_payer.diff and /tmp/claude-0/s/930212557688/scratchpad/rv3_denials/tb12_own_claim_first.diff\n- Probes: /tmp/claude-0/s/930212557688/scratchpad/rv3_denials/probe_rv3.py\n- Logs (head and fix3 shards, py311, py312 and pinned runs): /tmp/claude-0/s/930212557688/scratchpad/rv3_denials\n\nEnvironments:\n- Final head, the required 73 files on Python 3.13.18 / SQLite 3.53.1: 5346 passed, 1 skipped (the private-word scan). One shard was stopped by the background time limit at 1243 of 1251 tests; its last four files were re-run (66 passed).\n- Commits' files on Python 3.11.1 / SQLite 3.40.0: 499 passed, 163 image-store skips.\n- Commits' files on Python 3.12.3 / SQLite 3.45.1, and in the pinned-requirements environment: 662 passed each.\n- No fresh requirements-dev venv was built (no network); the pinned environment stands in for it.\n- The node checks were not needed: static/ did not change.\n\nObservation for detection, out of this group's scope. `_voided_services`' service match reads a void of a duplicate claim (another claim id to the same payer group, listing the service) as withdrawing the original claim's payment too. So when one payer paid both claims and took back both, the original's real takeback is listed by neither side.\n\nStill open from earlier rounds:\n- the owner's CO-18 question (does a copy denial of a resend open a new window?);\n- the builder's DN9 follow-ups (1) and (2): the audit reads no claim-level-only answer, and a bare resend item stays in Work now beside a line's item after the charge was removed."
+   }
+  },
+  {
+   "label": "third-review:detection",
+   "value": {
+    "group": "detection (w1): DN2 with AW7b, TB7, DN13, DN7. Third review",
+    "applied_on": "This worktree, detached at 0a348cbde803af6ba5895dfbc38ae27afd7ca387. `git am -3` applied all 9 patches cleanly, local hashes b4185b0 to 12b2cec. Each applied commit's tree equals its counterpart on the replayed branch (97699fa, 32cf29c, ed75725, 404b8ac, 00317f8, e239580, 6758a81, 6cb9f09, 684a1d1), so head 12b2cec has 684a1d1's tree. Nothing was pushed, no other checkout was touched, and the worktree is clean. Break checks, prototypes and scratch tests ran only in git-archive copies under /tmp/claude-0/s/930212557688/scratchpad/rv3det_k2/trees.",
+    "verdicts": [
+     {
+      "commit": "97699faaacf592989d3965760e1e7cb4df35d63d",
+      "id": "DN2, AW7b",
+      "verdict": "accept",
+      "reasons": "Every open point on this commit is now closed:\n- the first review's three, by e239580;\n- the second review's two, by 6cb9f09 (worked reviews) and 684a1d1 (a supplement's status 1 share).\n\nIts tests pass at head on the file, compact and image stores in all four environments. The one edge left in the DN2 family belongs to 684a1d1 (the share alone; see below).",
+      "checks_run": "Commits' test file at head:\n- python3 (3.13 / SQLite 3.53), pinned venv, and Python 3.12 / SQLite 3.45: 402 passed each.\n- Python 3.11.1 / SQLite 3.40: 268 passed, 134 image cases skipped.\n\nThe 90-file list on python3: 6,288 passed, 1 skipped."
+     },
+     {
+      "commit": "32cf29c4ad4cb9da16a94513fa913f90e7751cce",
+      "id": "TB7",
+      "verdict": "accept",
+      "reasons": "No change since the second review. The two new commits touch only later_payment's denied block, _paid_short and _note_paid_short. TB7's DENIED_OTHER does call later_payment(denied=True), and its tests pass at head on all stores and environments.",
+      "checks_run": "Its tests in the commits' file, in the four environments. Its other files are in the 90-file python3 run."
+     },
+     {
+      "commit": "ed75725818825821ca7db759d9f894222de99f5c",
+      "id": "DN13",
+      "verdict": "accept",
+      "reasons": "No change since the second review. Its tests pass at head.",
+      "checks_run": "Its tests in the commits' file, in the four environments."
+     },
+     {
+      "commit": "404b8acc0a9124359ce1f948bfe96bb524a119fc",
+      "id": "DN2, AW7b (review)",
+      "verdict": "accept",
+      "reasons": "Still right with the new commits. paid_short's `paid` now holds only the denying payer's own payments, and selfcheck.later_payments subtracts it once. So the supplement's $0.88 reads as new money that never reaches the guard's threshold.\n\nThe per-run checks stay green in all seven supplement worlds, on two runs each, on all three stores. They also stay green in the 60 worked-review cases.",
+      "checks_run": "Its own test, in the four environments.\n\nScratch: test_supplement_worlds_checks and test_worked_review_checks, which read Detector.selfcheck on every run."
+     },
+     {
+      "commit": "00317f8b9e0b45669b7b3a964b1a76e41da9d025",
+      "id": "DN7",
+      "verdict": "accept",
+      "reasons": "No change, and its tests pass. 684a1d1's filter also covers DN7's share items: another payer's status 1 share under half the share no longer closes one, which matches DN7's own half rule.\n\nThe second review's memory note (a) is still open:\n- _second_share_cache (a by-key map of every line) is never released.\n- _line_of's _line_by_key is a second such map while the line rules run.\n- 684a1d1 adds more reads of _line_of but no new map.",
+      "checks_run": "Its tests in the commits' file, in the four environments. I also read the code for its cache."
+     },
+     {
+      "commit": "e2395805c8540f81c9bff1d452f4eb69e7b3378a",
+      "id": "DN2, AW7b (review fix)",
+      "verdict": "accept",
+      "reasons": "Both missing parts are now added: worked reviews by 6cb9f09, the status 1 share by 684a1d1. The second review verified its own seven break checks, and its tests pass at head.",
+      "checks_run": "Its tests in the commits' file, in the four environments."
+     },
+     {
+      "commit": "6758a813053711f506ff8814ca435f1cae2e01b9",
+      "id": "DN2, AW7b (review tests)",
+      "verdict": "accept",
+      "reasons": "Tests only. The clinicians are tests/test_sizes_and_rates.py's invented DOC and DOC2.",
+      "checks_run": "tests/test_docs.py passes (41 passed; 1 skipped, the private-word scan)."
+     },
+     {
+      "commit": "6cb9f099e2144564f9d3152a076866edf0226fa8",
+      "id": "DN2, AW7b (review fix) (1)",
+      "verdict": "accept",
+      "reasons": "Right, and exactly the change the second review asked for. pattern_lines and old_worked_lines are both filled during the line rules, before _note_paid_short runs. So the paying line of a worked review now counts as carried:\n- the denial stays closed on its payment, with its proof (paid_later);\n- the review keeps the person's status and the paying line;\n- no money is listed twice, and nothing a person gave up is listed again.\n\nWhat I found in scratch worlds (file, compact and image):\n- **Five statuses.** In the four review worlds, a review marked Started, Sent, Lost, Let go, or Paid by a person with an amount: the denial stays done with paid_later 2026-10-20 and the review keeps the status. The per-run checks are green on both runs (60 pass). Before this commit, 45 of them fail, Paid included.\n- **Denial already marked Sent.** It now closes as Paid (the save's usual Sent-to-Paid, which can be undone) and is not listed again. Before this commit it came back in Waiting at $50, beside the review's $50.\n- **Review worked before the corrected claim was paid.** The paying line goes to a continuation review, which carries the rest: one item.\n- **Claims the payer paid more on since.** pattern_lines keeps them; old_worked_lines does not. In a world where the payer paid $5 more after the review was worked, head, the code before and 0a348cb give the same items (the new payment's own UNDERPAID item carries it). Carrying the whole list hides nothing there.\n\nLeft for the audit, as the builder says: the self-audit counts the denial's line as a $50 gap beside an unworked, Started or Lost review alike.",
+      "checks_run": "Fail without the fix (6758a81's detect.py): 36 of 48 fail, with the denial back in Work now ('Partly paid ... $50.00 left') beside the review. The 12 clinician guards pass there.\n\nBreak checks on copies of head:\n- without pattern_lines: 24 fail;\n- without old_worked_lines: 12 fail;\n- each copy restored and equal by cmp.\n\nScratch tests in test_rv3det_scratch.py: test_worked_review_checks, test_worked_denial_beside_review, test_review_worked_before_the_paying_claim, test_worked_review_line_paid_more_since (run on head, before the commit, and on base), test_audit_beside_worked_review.\n\nThe second reviewer's test_rv2_findings.py: its 6 worked-review cases pass at head."
+     },
+     {
+      "commit": "684a1d1aa0ce81a3677c2f7279ebc0a5bbb8fba2",
+      "id": "DN2, AW7b (review fix) (2)",
+      "verdict": "fix_needed",
+      "reasons": "Right for what the second review asked. Another payer's status 1 answer with CARC 22 or 23 (on the line or the claim), under half the expected amount, is now left out of what the denial is measured on. In the commit's own world the denial is listed 'Partly paid' at $85.62, the same item the status 2 share gives.\n\n$85.62 is right by the money: $90 less the $4.38 Medicare allowed. The audit's $84.74 counts the $0.88 coinsurance twice: _cov_denials adds the supplement's payment in r835 and the PR-2 it paid in moved. That is the audit's to fix.\n\nThe guards hold:\n- no CARC 22 or 23: the payer that pays first, closes;\n- exactly half ($45 of $90) closes;\n- the denying payer's own OA-23 token is its own payment ($86.50 left).\n\nA person's Lost or Sent on the denial stands.\n\nFIX NEEDED: the share alone, a case this commit newly puts on the list.\n\nThe case: Medicare usually pays $90. It denies CO-16, and then only the supplement's $0.88 with OA-23 arrives on the corrected claim. Medicare's own answer to that claim is not on file.\n- **Claim status 2** (head and base): DENIED_MISSING_INFO in Work now at $72 (answered_worth, K14), with archive_rules.second_payer_share's hint: '...the primary's payment is probably on a remittance that is not on file. Look it up before appealing this denial'.\n- **Claim status 1, at head:** listed at $90 with no hint. 6cb9f09 closed it on the $0.88.\n\nA Medigap pays coinsurance only on a service Medicare approved, so Medicare most likely paid on a remittance that is not on file. The new item is likely not money, and unlike the status 2 item it does not say so. That contradicts the commit's own doc sentence ('read the same as that share sent with claim status 2') and the owner's 'edge cases are named on the page'.\n\nIt is not only supplements. OTHERPLAN's status 1 OA-23 payment of $40 after TESTCARE's CO-16 or CO-22 leaves TESTCARE's denial listed at $90 with no hint. Status 2 gets the hint.\n\nThe change: read the status 1 share the same way in the two rules that already read the status 2 share.\n1. archive_rules.second_payer_share:\n   - `sec` takes `x.status in SECONDARY_STATUSES or (x.status in PRIMARY_STATUSES and _after_other_payer(x))`;\n   - the 'primary payment on file' test adds `and not _after_other_payer(x)`.\n2. detect.answered_worth (K14): `other` also takes `e[3] in (\"1\", \"19\") and self._after_other_payer(self._line_of(e[8]) or {\"line_key\": e[8]})`.\n\nPrototype: /tmp/claude-0/s/930212557688/scratchpad/rv3det_k2/proto_share_alone.diff. With it:\n- status 1 and status 2 give the same item ($72 with the hint);\n- the commit's own world and guards are unchanged;\n- 1,055 tests in 8 related files pass.\n\nThe K14 part also resizes a Medicare denial whose supplement status 1 share came before it, with no Medicare payment on file (status 2 already does this). Count those on the real copy before merging.\n\nIf no size change is wanted now, part 1 alone puts the hint on the page. The doc sentence must then say that the status 1 share alone keeps its full size.",
+      "checks_run": "Fail without the fix (6cb9f09's detect.py): 12 fail (the three status 1 variants and the share alone, on 3 stores each); 15 guards pass.\n\nBreak checks on copies of head; each fails exactly as the builder says, and each copy was restored and equal by cmp:\n- filter off: 12\n- no exit when only a share came: 3\n- no half test: 3\n- no other-payer test: 3\n- no CARC test: 6\n- group only: 3\n- CARC on the line only: 3\n\nScratch tests:\n- test_supplement_worlds_checks: per-run checks on two runs, 3 stores, all green.\n- test_commit_world_checks_and_person.\n- test_supplement_share_alone and test_another_payer_status_1_oa23_under_half_after_denial, run on head, before the commit, before both new commits, and on base.\n- test_share_alone_reads_alike_with_claim_status_1_and_2: fails at head on 3 stores; passes on the prototype.\n\nPrototype run (test_archive_rules, test_rvneed_status_1_supplement_not_primary, test_secondary_share_recovered, test_expected_amounts, test_story, test_detect_more_money_gaps, test_rvneed_second_payer_share_step, test_fx_ledger): 1,055 passed.\n\nThe second reviewer's file: its supplement case fails only on the audit's $84.74."
+     }
+    ],
+    "notes": "Verdicts: accept all except 684a1d1, which is fix_needed for one case. When only the supplement's status 1 share came after Medicare's denial, the denial is listed at $90 with no hint. The same share sent with claim status 2 gives $72 and a hint that the primary's payment is probably not on file. The change touches two rules, and a prototype is ready.\n\nTest runs at head (12b2cec, 684a1d1's tree), environment variables unset as instructed:\n- **python3 (3.13.18, SQLite 3.53.1), 90 files:** 6,288 passed, 1 skipped (the private-word scan: REMITWATCH_PRIVATE_WORDS is not set), 0 failed. The 90 files are the task's grep set, test_docs, test_cloud, test_runlog, the files naming the changed functions, and the second review's list. Run in four shards (head_py313_s0..3.log).\n- **Commits' test file:** 402 passed on python3, the pinned venv and Python 3.12.3 / SQLite 3.45.1. Python 3.11.1 / SQLite 3.40.0: 268 passed, 134 image cases skipped.\n- **test_cloud, test_runlog, test_docs, test_states, test_archive_rules, test_rvneed_status_1_supplement_not_primary:**\n  - pinned and py312: 395 passed, 1 skipped each.\n  - py311: 362 passed, 1 skipped, 21 failed, 12 errors. All 33 are \"'sqlite3.Connection' object has no attribute 'serialize'\". 29 of them are in plans/progress/money-gaps/main_92ec068_py311_failures.txt; the other 4 fail the same way on 0a348cb in that environment.\n- **Not run:** the full 90-file list in the pinned venv, Python 3.12 or 3.11. The machine's load average was 20 to 35, so I stopped those runs; the head_all_*.log files are partial.\n\nDiff checks on the two new commits:\n- no SQL in the code (tests only: plain SELECT and INSERT);\n- no exception handlers;\n- no em or en dashes;\n- invented data only: KY MEDICARE and TESTGAP SUPPLEMENT come from tests/test_fx_ledger.py, and the claim ids are ZZ00T.\n\nThings I found that are already on 0a348cb, not caused by this group:\n- **Per-run check failure.** A person Started a routine-rate review, then the payer paid $5 more on the denial's service on another claim. The critical per-run check closure_proof fails on the review, which holds automatic closures. With an allowed amount of $45, the review's $50 and the new claim's UNDERPAID item of $45 list $95 for $45 of money.\n- **Supplement share rated as an underpayment.** The rate rules rate a supplement's status 1 OA-23 share line against the supplement's own usual amount. With 24 supplement answers on file, claim C002 carries two UNDERPAID_VS_OWN_RATE items, $85.62 (Medicare's) and $89.12 (the supplement's), for $85.62 of money. fx-ledger-r1-3 is not applied in the rate rules.\n\nFiles (scratch only, nothing committed):\n- /tmp/claude-0/s/930212557688/scratchpad/rv3det_k2/test_rv3det_scratch.py: the scratch worlds; run it inside a tree copy's tests/ folder.\n- /tmp/claude-0/s/930212557688/scratchpad/rv3det_k2/mut.py and mut_all.log: the break checks.\n- /tmp/claude-0/s/930212557688/scratchpad/rv3det_k2/proto_share_alone.diff: the prototype of the 684a1d1 fix.\n- Logs: /tmp/claude-0/s/930212557688/scratchpad/rv3det_k2/*.log."
+   }
+  }
+ ]
+}
