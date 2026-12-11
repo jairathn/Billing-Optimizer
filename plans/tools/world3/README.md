@@ -22,7 +22,8 @@ aggregates only: counts, dollars, finding ids, signals and payer groups.
   copy (KEEP_COPY=1 keeps it, to look into); a later run refuses an ORIGINAL with FAILED beside it. On 10 Dec main took
   18 minutes (detection 312 s at 1.5 GB) and the self-audit 105 s; delete main's copy once the branch is measured.
 - `gold.json` (private, from the owner's private package) holds the 1,200 reviewed items by finding id: the verdict
-  (W wrong, R real, A amount wrong, U unsure), the corrected amount and the signal.
+  (W wrong, R real, A amount wrong, S right to list but its step wrong, U unsure), the corrected amount and the signal.
+  A judge read's verdicts can be written in the same form (S comes from it).
 
 `apply_api.py` applies both of the owner's codes not pursued from any payer, 77600 (1 Dec) and 96904 (2 Dec), as the owner
 applies them live (a fourth argument picks the codes, for example `77600` alone to compare with a measure made before 3 Dec).

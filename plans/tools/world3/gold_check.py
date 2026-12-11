@@ -60,6 +60,9 @@ for i, g in gold.items():
             r = g.get('r'); now = b[i][2] or 0
             ok = r is not None and abs(now - r) <= max(500, 0.05 * abs(r))
             tot['AMOUNT_OFF now right' if ok else 'AMOUNT_OFF still off'] += 1
+    elif v == 'S':   # right to list, wrong step (the judge read's verdict): it stays; its step is checked by reading it
+        if not on_b: bad.append((i, g.get('signal'), g.get('k'), 'STEP_WRONG (real) left Work now')); tot['STEP_WRONG left'] += 1
+        else: tot['STEP_WRONG kept (read its step)'] += 1
     else:
         tot[f'UNSURE {"listed" if on_b else "gone"}'] += 1
 print('gold:', dict(tot))

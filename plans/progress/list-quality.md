@@ -68,6 +68,48 @@ reason, moved to the patient and collected); not_owed (a correct denial: non-cov
 amount_wrong (real, another amount); step_wrong (real, another next step); cant_find (what the row lacked). Each wrong
 item gets its cause (stale feed, a rule, a sign the rules cannot see) and, where a rule, a test.
 
+## The judge read of 11 Dec: 162 Work now items against their raw rows
+
+On main's measure of world3 (the private copy), judges read 162 of the billers' Work now items against every raw row
+(835s, 837s, EMA's postings, the A/R, the ledger): the first 60 the page shows (sort "likely", the owner's work last) and
+102 drawn across the kinds of work. A skeptic re-read every item called wrong; it agreed on 50 of 56 and corrected 2 (one
+was real after all: a clinician paid 100% by that payer at that office's state, so 85% there is short; one was a wrong
+step, not work already done). Their verdicts are kept privately as a gold file in gold_check.py's form (R, W, A, S, U).
+
+- First screen: 38 of 60 right (63%; $24,564 of $31,569 by shortfall, 78%). Wrong: 8 wrong step, 6 wrong amount, 3
+  already worked, 3 not owed, 2 paid to the practice outside any claim.
+- Drawn: 68 of 102 right when read (67%), 34 wrong in some way.
+- Recency was not the cause of any of them. Each is a rule that reads the rows wrongly.
+
+What went wrong, by rule (each becomes a test and a fix):
+1. Payments EMA "has not posted" (ema_checks C4 and K8): 11 of the first 60. A payer's bonus check (every line code
+   BONUS) read as claim money; a $0 reprocessing remittance whose PLB credits offset its takebacks; a reversal-only $0
+   remittance; a $0 posting under the check number making the check "matched"; a person's later back-out under the same
+   check read as posted short, with no claim named on a 55-claim check; a voided EMA charge after the claim went out; a
+   reversal of a payment no 835 carries; a same-payer offset taken from another patient's money.
+2. An add-on code "missing its main procedure" (story.py): any paid line counted as the main procedure. It must be the
+   add-on's own primary codes on the same claim, and when those were denied the item is the primary's denial.
+3. Follow-up and state rules (states.py): a follow-up due on EMA's date though the payer's answer is on file; a
+   resubmission that changed nothing and came back with the same denial; an undated EMA action reopening a line a person
+   wrote off; a claim rebilled to the payer that is really primary (the new claim in the A/R) still shown as unworked; a
+   timely-filing write-off of the practice's own routed to "let it go" while the payer's window is open; an item past
+   its corrected-claim limit but inside its dispute window still told to send a corrected claim (4 of the drawn).
+4. Amounts: a second unit valued at 100% where the payer cuts it to 50%; a denial sized by the payer group's usual rate
+   or an older year's rate instead of the line's own price (charge less the payer's CO-45) or a sibling line's; the list
+   and the drawer disagreeing.
+5. Patient side: a claim never answered that EMA shows paid by the patient (no claim link, so the rule never looked); a
+   patient payment that exactly matches two split lines left unallocated; a credit made by netting only half a pair.
+6. Second payers and others: a health-care sharing plan treated as an insurer; a second payer listed before EMA posted the
+   first payer's payment; a Medicaid secondary's share overstated (Medicaid's own allowed less the primary's payment).
+
+## Fixes under way (11 Dec, 08:05)
+
+Five branches from 074e68c (the merged head), each built test first by builders working from private task files (the
+judge's right step and amount for each item; nothing from them goes into the repository), then reviewed by an
+independent skeptic, answered and reviewed again: list/unposted (1), list/story (2 and routing), list/states (3),
+list/amounts (4 and the PA/NP rate by office state), list/patient (5 and 6). They merge with the money-gaps groups; the
+measure at step 6 then reads the judge's gold file too (gold_check.py, `S` for a wrong step).
+
 ## Leads, in order
 
 1. The row shows the item's first problem ("Second payer not billed", "Referral denied") even when the work was done and
@@ -81,9 +123,9 @@ item gets its cause (stale feed, a rule, a sign the rules cannot see) and, where
 4. The self-audit's precision is one overall figure with a narrow rule set; the owner's plan (CLAUDE.md) asks for it by
    category, with samples. Each confirmed failure mode becomes one of its reasons.
 
-## Built (not merged)
+## Built
 
-- Lead 1, on branch p-rows from 0a348cbd (worktree .claude/worktrees/p-rows; its patch is `list-quality/0001-*.patch`, made
+- Merged at 074e68c (11 Dec, 08:00; 326 tests of the rows, desk, workable, insights, Ask, states and docs pass). Lead 1, on branch p-rows from 0a348cbd (worktree .claude/worktrees/p-rows; its patch is `list-quality/0001-*.patch`, made
   with `git format-patch --zero-commit --full-index 0a348cbd..HEAD`): states.WORK_AGAIN, the kind of work of an item back in
   Work now after its work (Follow up on work done, a kind of its own so that Chase the payer stays the claims never
   answered; Check first) in every list, count, export and row. tests/test_work_again.py and tests/worked_row_check.js;
