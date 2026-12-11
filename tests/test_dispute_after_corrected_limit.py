@@ -154,3 +154,32 @@ def test_a_dispute_a_person_started_is_dated_by_the_dispute_window(tmp_path, com
         assert n["deadline"] == "2026-10-02", (n["deadline"], n["basis"])
     finally:
         store.close()
+
+
+# UnitedHealthcare: a corrected claim within the participation agreement's filing limit, which is not on file (the date on
+# file is the guide's own example, 90 days from the service); a reconsideration within 12 months of the remittance
+UHC_PAST = "2025-08-01"         # past the 90 days (Jun 10, 2025), inside the 12 months (Apr 2, 2026)
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+def test_a_corrected_claim_limit_that_stands_in_for_the_agreements_is_checked_before_the_dispute(tmp_path, compact):
+    """The review of 11 Dec 2026 (L2): past a corrected-claim limit the rules do not confirm (the agreement's own number
+    is not on file), the step never says a corrected claim sent now would be denied as late. It asks to check the
+    agreement's limit first: still open, the corrected claim goes with the fix; passed, the dispute goes."""
+    from remitwatch import story
+    book = clean_visits(1, 25, "99215", "312.40", "131.45", cfi="CI", dos=DOS)
+    got = _run(tmp_path, compact, book + [claim(300, VISIT + REPAIR, cfi="CI", dos=DOS)], PAY, "UNITEDHEALTHCARE", "87726", today=UHC_PAST)
+    store = got.pop("_store")
+    try:
+        f = got["DENIED_MISSING_MODIFIER"]
+        assert (f["payer_group"], f["state_rule"], f["late_kind"]) == ("UnitedHealthcare", "open_late", "appeal"), \
+            (f["payer_group"], f["state_rule"], f["late_kind"], f["state_basis"])
+        nxt = story.next_step(store.conn, f["finding_id"], today=UHC_PAST)
+        words = " ".join([nxt["action"]] + list(nxt["steps"]))
+        assert nxt["route"] == "appeal" and "Dispute the denial with UnitedHealthcare" in nxt["action"], (nxt["route"], nxt["action"])
+        assert "would be denied as late" not in words, words
+        assert "not the participation agreement's own" in nxt["action"], nxt["action"]
+        assert nxt["steps"][0].startswith("First check the corrected-claim limit in UnitedHealthcare's participation agreement"), nxt["steps"]
+        assert "frequency 7" in nxt["steps"][0], nxt["steps"][0]
+    finally:
+        store.close()

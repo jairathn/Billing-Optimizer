@@ -1587,15 +1587,30 @@ DATED_WORDS = ("medicare_open",)
 LATE_RULES = ("open_late", "medicare_open")
 
 
+def _agreement_limit(f: dict) -> bool:
+    """The corrected-claim limit on file for the item's payer stands in for the participation agreement's own number, which
+    is not on file (codes.CORRECTED_RULES 'agreement': the date shown is a common one, such as a guide's example)."""
+    from . import codes
+    r = codes.corrected_rule(f.get("payer_group"), f.get("payer_kind"), f.get("rarc"), f.get("signal"), str(f.get("carc") or ""),
+                             **codes.rule_facts(f))
+    return bool(r and r.get("agreement"))
+
+
 def _late_words(st: dict, f: dict | None = None) -> str:
     """'Its own deadline passed on <date>; <window> is open until <date>.' for an item open only under a later window. A
     denial a corrected claim fixes (`f`), open only under the payer's dispute window (states.dispute_after_correction),
-    names the corrected claim's limit that passed: a corrected claim sent now would be denied as late."""
+    names the corrected claim's limit that passed: a corrected claim sent now would be denied as late. Where that limit
+    stands in for the agreement's own, which is not on file (_agreement_limit), it says so instead (the review of 11 Dec
+    2026, L2: the words had stated a guide's example as the payer's limit)."""
     late = st.get("late_window") or {}
     own = S._later(st.get("deadline"), st.get("legal_deadline"))
     if not late or not own:
         return ""
     if (f or {}).get("actionable") == "correct_and_resubmit" and late.get("process") == "appeal":
+        if _agreement_limit(f or {}):
+            return (f"The limit on file for a corrected claim passed on {day(own)}, but it is a common limit, not the participation "
+                    f"agreement's own, which is not on file: a corrected claim may still be on time; {late['what']} is open until "
+                    f"{day(late['date'])} ({_short(late['basis'], 120)}).")
         return (f"The limit for a corrected claim passed on {day(own)}, so one sent now would be denied as late; {late['what']} is "
                 f"open until {day(late['date'])} ({_short(late['basis'], 120)}).")
     return f"Its own deadline passed on {day(own)}; {late['what']} is open until {day(late['date'])} ({_short(late['basis'], 120)})."
@@ -2815,9 +2830,18 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         if lw.get("date") and not late:
             # a rule of its own decided the state (a person's Started): the dispute's last day is still the one to act by
             deadline, basis = lw["date"], lw.get("basis")
-        steps += [f"File it as a claim dispute the way {grp} takes it, with the visit note of {day(f.get('service_date'))}. Send no corrected "
-                  "claim: past its limit it would be denied as late.",
-                  "Write the dispute's reference number in Mark sent."]
+        if _agreement_limit(f):
+            # the limit on file is a common one, not the agreement's (codes.CORRECTED_RULES 'agreement'): a corrected claim may
+            # still be on time, and is the better fix where it is
+            change = _corrected_change(f, fx, tail=False)
+            change = change[:1].lower() + change[1:] if change[1:2].islower() else change
+            steps += [f"First check the corrected-claim limit in {_poss(grp)} participation agreement. If it has not passed, send the "
+                      f"corrected claim (frequency 7) instead: {change}; then Mark sent. If it has, file the dispute.",
+                      f"File it as a claim dispute the way {grp} takes it, with the visit note of {day(f.get('service_date'))}."]
+        else:
+            steps += [f"File it as a claim dispute the way {grp} takes it, with the visit note of {day(f.get('service_date'))}. Send no "
+                      "corrected claim: past its limit it would be denied as late."]
+        steps.append("Write the dispute's reference number in Mark sent.")
         who = "Coder reads the note, then the biller files it"
         buttons += ["copy_instructions", "mark_sent"]
     else:

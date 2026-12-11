@@ -641,7 +641,7 @@ def _public(r: dict, **extra) -> dict:
     out.update(months=r.get("months"), year_end=r.get("year_end"), receipt_days=int(r.get("receipt_days") or 0), legal=r.get("legal"),
                since=r.get("since"), before=_public(r["before"]) if r.get("before") else None, no_appeal=bool(r.get("no_appeal")),
                no_appeal_step=r.get("no_appeal_step"), cob=r.get("cob"))
-    for k in ("clock", "or_dos", "resubmit_denials", "crossover", "process", "channel"):
+    for k in ("clock", "or_dos", "resubmit_denials", "crossover", "process", "channel", "agreement"):
         if k in r:
             out[k] = r[k]
     out.update(extra)
@@ -1045,7 +1045,7 @@ CORRECTED_RULES: list[dict] = [
      "source": "Anthem Blue Cross and Blue Shield Medicaid (Kentucky) Reimbursement Policy G-16001, Corrected Claims (last approved 08/28/2023)"},
     # A participating provider's FEP claims, corrected ones included, go within the agreement's filing limit (Anthem's provider
     # manual); the brochure's December 31 is the member's own deadline (deadlines reviews r1-1, r2-3)
-    {"match": FEP_GROUP, "plan": FEP_PLAN, "kinds": None, "days": 90, "clock": "dos", "verified": False,
+    {"match": FEP_GROUP, "plan": FEP_PLAN, "kinds": None, "days": 90, "clock": "dos", "verified": False, "agreement": True,
      "label": "Federal Employee Program (Anthem): a corrected claim goes within the filing limit in the participation agreement, counted from "
               "the date of service: FEP claims go 'within the timeframe listed in the Provider or Facility Agreement', and 'Any rejected "
               "Claims must be corrected and resubmitted within the timely filing period'. The agreement's number is not on file: the date "
@@ -1053,6 +1053,7 @@ CORRECTED_RULES: list[dict] = [
      "source": FEHBP_MANUAL + "; the same manual, Claims Filing Tips, Proof of Timely Filing"},
     # the 90 days is the guide's example of an agreement's limit, not the practice's own number (deadlines review r1-8)
     {"match": r"^(UnitedHealthcare|UHC)(?! Integrated)", "kinds": None, "days": 90, "clock": "dos", "verified": False,
+     "agreement": True,
      "label": "UnitedHealthcare: a corrected claim must reach it within the participation agreement's filing limit, counted from the date of "
               "service ('This number of days also applies to submission of corrected claims'). The agreement's number is not on file: "
               "the date shown uses the guide's own example, 90 days",
