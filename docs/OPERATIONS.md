@@ -149,7 +149,11 @@ write-offs, still counted with what can be recovered. EMA often keeps the payer'
 with no money for it, and the money comes off later. The write-off is dated by the day its money was posted, not by that
 first posting (the judge's reads of 11 Dec 2026: Medicare's bundling denial kept so, then written off by a person months
 later, was left on Work now as a follow-up). Money posted with a later remittance is that remittance's posting, never a
-person's decision, and the item stays listed.
+person's decision, and the item stays listed. The check for EMA's bulk postings reads the same day: when one reason's money
+was posted on ten or more patients' lines that day, it is EMA's posting, nobody's decision, and the items stay listed; when
+most of those lines had their whole unpaid charge written off, it is a person's clean-up, read line by line as that
+person's decision with the day's count as proof (the review of 11 Dec 2026: a bulk posting on the money day had been read
+as each line's own write-off).
 
 ### A denial of a Qualified Medicare Beneficiary's service
 

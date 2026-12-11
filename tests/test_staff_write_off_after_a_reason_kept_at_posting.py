@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import datetime as dt
 
-from remitwatch import states
+import pytest
+
+from remitwatch import settled, states
 from tests import ema_fixtures as F
 from tests.test_ema_checks import adj
 from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
@@ -32,10 +34,30 @@ def dd(n: int) -> str:
     return (VISIT + dt.timedelta(days=n)).isoformat()
 
 
-def _world(s, ledger, tmp_path, *, zero_row: bool = True, again_on: D | None = None) -> None:
+def _others(zero_row: bool, whole: bool = False) -> list:
+    """BATCH_PATIENTS other patients' visits Medicare denied the same way on the same remittance, each posted in EMA as the
+    item's was (the reason kept with no money when zero_row, the routine part taken off) and written off with CO-97 the
+    same Jun 20: EMA's bulk posting of that reason, nobody's decision on any one line. whole: nothing taken off at posting,
+    and each line's whole charge written off that day (a person's clean-up of unpaid denied lines, bulk_days' sweep)."""
+    mc = P["medicare"]
+    rows = []
+    for i in range(1, settled.BATCH_PATIENTS + 1):
+        lk, svc, dob = F.link_no(20 + i), VISIT + dt.timedelta(days=i), D(1951, 2, i + 1)
+        who = dict(patient=i % 4, dob=dob, svc=svc, cpt="99213", payer=mc)
+        rows += [charge(lk, amount=128, primary=mc, **who),
+                 pay(lk, F.check_no(1), 0, posted=D(2025, 3, 17), **who, **({"reason": "CO-97"} if zero_row else {})),
+                 adj(lk, "CO-97", 128 if whole else 62.15, posted=D(2025, 6, 20), status="Resolved/Other", contractual=True, **who)]
+        if not whole:
+            rows.append(adj(lk, "CO-45", 65.85, posted=D(2025, 3, 17), contractual=True, check=F.check_no(1), **who))
+    return rows
+
+
+def _world(s, ledger, tmp_path, *, zero_row: bool = True, again_on: D | None = None, bulk: bool = False,
+           sweep: bool = False) -> None:
     """Medicare's $0 answer of Mar 14 (CO-97, M80) of 99213 billed 24 and 25, posted in EMA Mar 17 with the routine part
     taken off; the rest written off with CO-97 on Jun 20, a day no remittance was posted (or, with again_on, with a later
-    remittance's posting). EMA's claim action on the whole claim, first seen on the only Production report, of Jan 6."""
+    remittance's posting). EMA's claim action on the whole claim, first seen on the only Production report, of Jan 6.
+    bulk: other patients' lines written off the same way the same day (_others); sweep: their whole charges written off."""
     ans = dd(32)
     tk = remit(s, trace=F.check_no(1), paid_on=ans, payer=MEDICARE,
                claims=[{"pcn": F.claim_id(1), "cfi": "MB", "received": dd(4),
@@ -56,7 +78,7 @@ def _world(s, ledger, tmp_path, *, zero_row: bool = True, again_on: D | None = N
             later(posted=D(2026, 1, 6))]
     if again_on:
         rows.insert(2, pay(F.link_no(1), F.check_no(2), 0, cpt="99213", svc=VISIT, posted=again_on, payer=mc, reason="CO-97"))
-    load(s, ledger, tmp_path, rows)
+    load(s, ledger, tmp_path, rows + (_others(zero_row, whole=sweep) if bulk or sweep else []))
 
 
 def _state(s) -> dict:
@@ -86,3 +108,30 @@ def test_money_posted_with_a_later_remittance_is_that_answers_posting_and_stays_
     x = _state(store)
     assert x["rule"] != "staff_writeoff", x["state_basis"]
     assert x["work_state"] == "work_now", (x["rule"], x["state_basis"])
+
+
+@pytest.mark.parametrize("zero_row", [True, False], ids=["reason_kept_at_posting", "money_on_its_first_posting"])
+def test_a_bulk_write_off_on_the_money_day_is_nobodys_decision_however_the_reason_was_posted(store, ledger, tmp_path, zero_row):
+    """The review of 11 Dec 2026 (H3): the same write-off posted the same day on many patients' lines is EMA's bulk posting
+    (settled.bulk_days), nobody's decision. bulk_days grouped a reason by its first posting, which for a reason EMA kept with
+    no money is the remittance's own day (left out: a payment was posted then), so the bulk day was never seen there and each
+    line read as a person's write-off. It now groups such a reason by the day its money was posted, as staff_writeoff dates it
+    (settled._money_day): either way the day is a bulk posting and the item stays the billers' work."""
+    _world(store, ledger, tmp_path, zero_row=zero_row, bulk=True)
+    assert ("2025-06-20", "CO", "97") in settled.batch_days(store.conn)
+    x = _state(store)
+    assert x["rule"] != "staff_writeoff", x["state_basis"]
+    assert x["work_state"] == "work_now", (x["rule"], x["state_basis"])
+
+
+def test_a_persons_clean_up_on_the_money_day_is_read_as_that_persons_decision(store, ledger, tmp_path):
+    """The same day's write-offs of whole charges of unpaid denied lines, each reason kept with no money at its remittance's
+    posting: a person's clean-up (bulk_days' sweep), read on the money day as well, so the item is that person's decision
+    with the day's count as its proof."""
+    _world(store, ledger, tmp_path, sweep=True)
+    batch, sweeps = settled.bulk_days(store.conn)
+    assert ("2025-06-20", "CO", "97") in sweeps and ("2025-06-20", "CO", "97") not in batch, (batch, sweeps)
+    x = _state(store)
+    assert (x["work_state"], x["rule"]) == ("accepted", "staff_writeoff"), (x["rule"], x["state_basis"])
+    assert "in a clean-up of 11 patients' lines the same day" in x["state_basis"], x["state_basis"]
+    assert any(r["kind"] == "sweep" for r in x["evidence"]), x["evidence"]

@@ -124,24 +124,56 @@ def bulk_days(conn: sqlite3.Connection) -> tuple[set, dict]:
     split in two: ({(day, group, code)}: bulk postings, nobody's decision on the item; {(day, group, code): {'lines',
     'patients'}}: a person's clean-up of unpaid denied lines, read line by line as that person's decision). A day is a
     clean-up when at least half of its rows write off at least the line's charge less $1, on a line with no insurance
-    money, posted after the line's first insurance posting (the payer's answer), for a reason other than late filing."""
+    money, posted after the line's first insurance posting (the payer's answer), for a reason other than late filing. Each
+    reason counts on the day its money was posted, as staff_writeoff dates it (_money_day): a reason EMA kept with no money
+    on a remittance's posting counts on the later day it was written off, never on the remittance's day."""
     if not (S._table(conn, "ema_line_reasons") and S._table(conn, "ema_lines")):
         return set(), {}
-    no_pay = ("AND NOT EXISTS (SELECT 1 FROM ema_line_payments y WHERE y.link = z.link AND y.svc = z.svc AND y.cpt = z.cpt "
-              "AND y.posted = z.first_posted)") if S._table(conn, "ema_line_payments") else ""
+    pays = S._table(conn, "ema_line_payments")
     lcols = S._cols(conn, "ema_lines")
+    zcols = S._cols(conn, "ema_line_reasons")
+    # the day a reason's money was posted (_money_day, as staff_writeoff dates a write-off): its first posting, unless EMA
+    # kept the reason with no money on a remittance's posting that day and posted its money later. The line's first denial
+    # money then dates it, when it falls after that posting and by the reason's last, no remittance was posted on the line in
+    # between, and the reason is the line's only non-routine one with money (the review of 11 Dec 2026, H3: a bulk posting
+    # on the money day was never seen here, and each of its lines read as a person's write-off)
+    from .ema_ledger import _ignore_sql
+    ign = _ignore_sql()
+
+    def paid_on(cond: str) -> str:
+        return (f"EXISTS (SELECT 1 FROM ema_line_payments y WHERE y.link = z.link AND y.svc = z.svc AND y.cpt = z.cpt AND {cond} "
+                "AND (COALESCE(y.ins_paid, 0) <> 0 OR COALESCE(y.check_no, '') <> ''))")
+    kept = (f"""z.grp <> 'PR' AND COALESCE(z.code, '') NOT IN ({ign}) AND {paid_on('y.posted = z.first_posted')}
+               AND l.denial_first_posted > z.first_posted AND l.denial_first_posted <= z.last_posted
+               AND NOT {paid_on('y.posted > z.first_posted AND y.posted <= z.last_posted')}
+               AND NOT EXISTS (SELECT 1 FROM ema_line_reasons o WHERE o.link = z.link AND o.svc = z.svc AND o.cpt = z.cpt
+                               AND COALESCE(o.grp, '') NOT IN ('', 'PR') AND COALESCE(o.code, '') NOT IN ({ign})
+                               AND (o.grp <> z.grp OR COALESCE(o.code, '') <> COALESCE(z.code, ''))
+                               AND COALESCE(o.contractual, 0) + COALESCE(o.noncontractual, 0) <> 0)"""
+            if pays and "denial_first_posted" in lcols and "last_posted" in zcols else "0")
+    no_pay = ("AND NOT EXISTS (SELECT 1 FROM ema_line_payments y WHERE y.link = r.link AND y.svc = r.svc AND y.cpt = r.cpt "
+              "AND y.posted = r.day)") if pays else ""
     # a store whose lines carry no first insurance posting cannot tell a clean-up from a bulk posting: every such day stays bulk
-    whole = (f"""CASE WHEN COALESCE(l.charges, 0) > 0
-                       AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) >= COALESCE(l.charges, 0) - {WHOLE_CHARGE_SLACK_CENTS}
-                       AND COALESCE(l.ins_paid, 0) <= 0 AND l.first_ins_posting IS NOT NULL
-                       AND z.first_posted > l.first_ins_posting THEN 1 ELSE 0 END"""
+    whole = (f"""CASE WHEN COALESCE(r.charges, 0) > 0
+                       AND r.money >= COALESCE(r.charges, 0) - {WHOLE_CHARGE_SLACK_CENTS}
+                       AND COALESCE(r.ins_paid, 0) <= 0 AND r.first_ins_posting IS NOT NULL
+                       AND r.day > r.first_ins_posting THEN 1 ELSE 0 END"""
              if {"charges", "ins_paid", "first_ins_posting"} <= lcols else "0")
-    q = f"""SELECT z.first_posted, z.grp, z.code, COUNT(*), COUNT(DISTINCT COALESCE(l.person, -l.link)), SUM({whole})
-            FROM ema_line_reasons z
-            JOIN ema_lines l ON l.link = z.link AND l.svc = z.svc AND l.cpt = z.cpt
-            WHERE z.first_posted IS NOT NULL AND COALESCE(z.grp, '') <> ''
-              AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) > 0 {no_pay}
-            GROUP BY z.first_posted, z.grp, z.code HAVING COUNT(DISTINCT COALESCE(l.person, -l.link)) >= ?"""
+    first_ins = "l.first_ins_posting" if "first_ins_posting" in lcols else "NULL"
+    charges = "l.charges" if "charges" in lcols else "NULL"
+    ins_paid = "l.ins_paid" if "ins_paid" in lcols else "NULL"
+    q = f"""WITH r AS (
+                SELECT z.link AS link, z.svc AS svc, z.cpt AS cpt, z.grp AS grp, z.code AS code, l.person AS person,
+                       COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) AS money, {charges} AS charges,
+                       {ins_paid} AS ins_paid, {first_ins} AS first_ins_posting,
+                       CASE WHEN {kept} THEN l.denial_first_posted ELSE z.first_posted END AS day
+                FROM ema_line_reasons z
+                JOIN ema_lines l ON l.link = z.link AND l.svc = z.svc AND l.cpt = z.cpt
+                WHERE z.first_posted IS NOT NULL AND COALESCE(z.grp, '') <> ''
+                  AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) > 0)
+            SELECT r.day, r.grp, r.code, COUNT(*), COUNT(DISTINCT COALESCE(r.person, -r.link)), SUM({whole})
+            FROM r WHERE 1 {no_pay}
+            GROUP BY r.day, r.grp, r.code HAVING COUNT(DISTINCT COALESCE(r.person, -r.link)) >= ?"""
     batch: set = set()
     sweeps: dict = {}
     try:
