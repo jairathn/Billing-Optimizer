@@ -5580,9 +5580,16 @@ ON_TABLE_KINDS = ("collect", "post")
 # a line with no usual payment counted with its charge, partial postings, CO-209, CO-24 and CO-29, and the lines past their
 # window counted (3c); 3: a whole claim's denial, a second payer's denial, each unit of one code denied, money paid at the
 # claim's level, a check EMA posted before Production's first posting and a check a recoupment netted to $0 (the
-# verification of the second fix round); 4: a payer's rate read from what it allowed beside the patient's share (a
-# remittance whose allowed amount only repeats the payment). A rule that only takes lines out needs no new version. The
-# first audit of a new version names its new rules in its alert (NEW_RULES_WORDS)
+# verification of the second fix round); 4: the money round's rules that can count a line the earlier ones did not
+# (plans/progress/money-gaps.md): a payer's rate read from what it allowed beside the patient's share (a remittance whose
+# allowed amount only repeats the payment) and in the line of business its plan's contract class names (SP4, SP7); a
+# whole claim's denial holding only the services it lists, and a person's decision on an item the rules no longer raise
+# holding only the work it was about (the holdings review); an automatic write-off dated and sized by the payer that
+# denied it, its window run from that payer's remittance, a write-off pattern read with the line's first modifier, and a
+# Medicaid second payer's denial counted up to Medicaid's rate (AW9b, AW2, AW6c, AW8 (ii)); a short payment read in its
+# setting and a later procedure held to the payer's own share of the rate (SP3, SP8). A rule that only takes lines out,
+# holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once) needs no new version.
+# The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
 AUDIT_VERSION = "4"
 NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
                         "(CO-209), capitation (CO-24) and timely filing (CO-29) denials",
