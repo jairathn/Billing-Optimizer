@@ -10,9 +10,11 @@ Invented data only (the builders the money tests use).
 """
 from __future__ import annotations
 
+import pytest
+
 from remitwatch import selfcheck as sc
 from tests.test_audit_money_rules import AFTER, SVC2, _env, audit, check, ema_check, gaps, kind  # noqa: F401
-from tests.test_selfcheck import ema_line, remit
+from tests.test_selfcheck import ema_line, payment, remit
 
 FUND = "WELFARE TEST FUND"
 
@@ -106,3 +108,54 @@ def test_a_bonus_taken_back_beside_a_claim_ema_never_posted_leaves_the_claims_mo
     got = [(x["key"], x["reason"], x["cents"]) for x in gaps(kind.conn, "not_posted")]
     assert got == [("ZZ00T0953|2026-08-20|99213", "check_not_posted", 8200)], got
     assert not (a["rows"].get("posted_elsewhere") or {}).get("moved_n"), a["rows"].get("posted_elsewhere")
+
+
+def test_a_bonus_ema_holds_beside_claims_it_over_posts_never_hides_what_a_claim_lacks(kind):
+    """The review of 11 Dec 2026: a check pays bill 961's 99213 $85 and bill 962's 99212 $55, and the payer's $45 bonus
+    beside them. EMA posted $130 on bill 961's line (its $85 and the bonus) and $25 on bill 962's: bill 962 lacks $30. With
+    the bonus left out of the check's sum, its claims ($140) read over-posted (EMA holds $155), and no gap was counted.
+    EMA holds more under the check than its claims paid: the bonus is in it, the check is judged whole, and bill 962's
+    $30 is money to post."""
+    c = kind.conn
+    span(c)
+    tk = check(c, "2026-09-01", [("ZZ00T0961", SVC2, "99213", 85), ("ZZ00T0962", SVC2, "99212", 55)])
+    bonus_claim(c, tk, "QUALITYBONUS", 45)
+    ema_check(c, "CHK-961", "2026-09-05", "2026-09-05", trace_key=tk, cents=15500)
+    ema_line(c, 961, svc=SVC2, cpt="99213", bill="ZZ00T0961", charges=20000, ins_charges=20000, ins_paid=13000, balance=7000,
+             status_class="paid")
+    ema_line(c, 962, svc=SVC2, cpt="99212", bill="ZZ00T0962", ins_paid=2500, balance=12500, status_class="pending")
+    kind.reopen()
+    audit(kind.conn, AFTER)
+    got = [(x["key"], x["reason"], x["cents"]) for x in gaps(kind.conn, "not_posted")]
+    assert got == [("ZZ00T0962|2026-08-20|99212", "posted_short", 3000)], got
+
+
+def _claims_with_links(c, tk: str, check_no: str, posted: dict) -> None:
+    """EMA's side of a check C4's claim-by-claim reading sees: each bill's EMA claim (the claim-link map) and EMA's
+    postings under the check on its line, {(link, bill, code): dollars}."""
+    for (link, bill, code), dollars in posted.items():
+        c.execute("INSERT INTO ema_link_map (link, bill) VALUES (?, ?)", (link, bill))
+        payment(c, link, "2026-09-05", int(round(dollars * 100)), svc=SVC2, cpt=code, check=check_no, in_835=1)
+    c.commit()
+
+
+@pytest.mark.parametrize("on_971", [130, 100], ids=["bonus_on_a_claim", "split_wrong"])
+def test_a_bonus_on_a_claim_ema_over_posted_by_it_is_in_the_checks_sum(kind, on_971):
+    """A check pays bill 971's 99213 $85 and bill 972's 99212 $95, and the payer's $45 bonus. EMA posted $25 of bill
+    972's $95 (it lacks $70) and, on bill 971, $130: its $85 and the bonus. With the bonus left out the check read $25
+    short, and $25 was the money to post. Bill 971 holds more than it paid by the bonus: the bonus is in the check's sum,
+    and bill 972's $70 is money to post. Control: with bill 971 posted $100 (its $85 and $15 of bill 972's money, never
+    the bonus), no claim holds the bonus: the check's claims are $55 short, and that is the money to post."""
+    c = kind.conn
+    span(c)
+    tk = check(c, "2026-09-01", [("ZZ00T0971", SVC2, "99213", 85), ("ZZ00T0972", SVC2, "99212", 95)])
+    bonus_claim(c, tk, "QUALITYBONUS", 45)
+    ema_check(c, "CHK-971", "2026-09-05", "2026-09-05", trace_key=tk, cents=int((on_971 + 25) * 100))
+    ema_line(c, 971, svc=SVC2, cpt="99213", bill="ZZ00T0971", charges=20000, ins_charges=20000, ins_paid=on_971 * 100,
+             balance=20000 - on_971 * 100, status_class="paid")
+    ema_line(c, 972, svc=SVC2, cpt="99212", bill="ZZ00T0972", ins_paid=2500, balance=12500, status_class="pending")
+    _claims_with_links(c, tk, "CHK-971", {(971, "ZZ00T0971", "99213"): on_971, (972, "ZZ00T0972", "99212"): 25})
+    kind.reopen()
+    audit(kind.conn, AFTER)
+    got = [(x["key"], x["reason"], x["cents"]) for x in gaps(kind.conn, "not_posted")]
+    assert got == [("ZZ00T0972|2026-08-20|99212", "posted_short", 7000 if on_971 == 130 else 5500)], got

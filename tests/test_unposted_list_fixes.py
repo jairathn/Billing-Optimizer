@@ -234,6 +234,102 @@ def test_a_bonus_check_whose_claims_ema_posted_leaves_work_now_on_purpose(world,
     assert (s["short_n"], s["bonus_n"], s["bonus_cents"]) == (0, 1, 2700), s
 
 
+def _bonus_held(store, *, claim2=47, on_claim1=182, on_claim2=19):
+    """The fund's check pays claim 1 $118, claim 2 `claim2` dollars and its $64 bonus. EMA posted `on_claim1` dollars on claim
+    1 (its $118 and, at 182, the bonus too) and `on_claim2` dollars on claim 2, all under the check."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer=FUND,
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 220, 118, [("CO", "45", 102)])]},
+                       {"pcn": F.claim_id(2), "lines": [ln("99213", 150, claim2, [("CO", "45", 150 - claim2)])]},
+                       bonus("QUALITYBONUS", 64)])
+    rows = [charge(F.link_no(1), cpt="99214", amount=220), charge(F.link_no(2), status="Payment Pending"),
+            pay(F.link_no(1), F.check_no(1), on_claim1, cpt="99214"), pay(F.link_no(2), F.check_no(1), on_claim2), later()]
+    return tk, rows, pairs(1, 2)
+
+
+def test_a_bonus_ema_holds_never_hides_what_a_claim_lacks(world, tmp_path):
+    """The review of 11 Dec 2026: EMA posted claim 1's $118 and the fund's $64 bonus on claim 1, and $19 of claim 2's $47:
+    EMA lacks $28. With the bonus left out, the check's claims ($165) read $36 over-posted (EMA holds $201), so nothing
+    was listed and the check counted as an over-posting of the payer. EMA holds more under the check than its claims
+    paid: the bonus is in it, so the check is judged whole ($229 paid), and claim 2's $28 is a payment to post."""
+    store, lg = world
+    tk, rows, ar = _bonus_held(store)
+    load(store, lg, tmp_path, rows, ar)
+    run(store)
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 2800)], said(store, tk)
+    assert "Paid $229.00" in got[0]["title"] and "EMA posted $201.00" in got[0]["title"], got[0]["title"]
+    ev = json.loads(got[0]["evidence"])
+    assert [(m["claim"], m["cents"]) for m in ev["missing_claims"]] == [(F.claim_id(2), 2800)], ev["missing_claims"]
+    assert (ev["claim_paid_cents"], ev["bonus_held_cents"], "bonus_cents" in ev) == (22900, 6400, False), ev
+    s = summary(store)
+    assert (s["short_n"], s["short_cents"], s["over_n"], s["bonus_n"]) == (1, 2800, 0, 0), s
+    d = _drawer(store, got[0], "2026-05-03")
+    assert d["expected"] == 2800 and "$28.00" in d["text"], d["text"]
+
+
+def test_a_bonus_ema_holds_on_a_claim_never_shrinks_what_another_claim_lacks(world, tmp_path):
+    """The same, but claim 2 paid $97, of which EMA holds $19: EMA lacks $78. With the bonus left out the check read $14
+    short, below the $25 a check EMA posted must lack to be listed, so nothing was. Claim 1 holds $64 more than it paid
+    under the check: the fund's bonus, so the check is judged whole and $78 is listed. The step names the bonus EMA holds
+    on claim 1 and says what to check: if that money is instead a claim's, move it, and post only what is still missing."""
+    store, lg = world
+    tk, rows, ar = _bonus_held(store, claim2=97)
+    load(store, lg, tmp_path, rows, ar)
+    run(store)
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 7800)], said(store, tk)
+    ev = json.loads(got[0]["evidence"])
+    assert (ev["claim_paid_cents"], ev["bonus_held_cents"]) == (27900, 6400), ev
+    assert [(m["claim"], m["cents"]) for m in ev["bonus_on"]] == [(F.claim_id(1), 6400)], ev.get("bonus_on")
+    assert not ev.get("over_claims"), ev.get("over_claims")
+    d = _drawer(store, got[0], "2026-05-03")
+    assert d["expected"] == 7800, d
+    for words in ("$78.00", F.claim_id(2), "bonus of $64.00", F.claim_id(1), "move it"):
+        assert words in d["text"], (words, d["text"])
+    for words in ("$64.00", F.claim_id(1)):
+        assert words in d["sentence"], (words, d["sentence"])
+    s = summary(store)
+    assert (s["short_cents"], s["bonus_n"]) == (7800, 0), s
+
+
+def test_a_bonus_and_a_misplaced_posting_on_one_claim_leave_the_rest_to_post(world, tmp_path):
+    """EMA posted $192 on claim 1 (its $118, the fund's $64 bonus and $10 of claim 2's money) and $49 of claim 2's $97. No
+    claim is over by the bonus alone, but EMA holds more under the check than its claims paid ($241 against $215): the
+    bonus is in it, and the check is judged whole ($279 paid), $38 short. With the bonus left out the check read as a $26
+    over-posting of the payer, and nothing was listed. The step names the $10 of claim 2's money on claim 1, to move, the
+    bonus EMA holds there, and the $38 left to post."""
+    store, lg = world
+    tk, rows, ar = _bonus_held(store, claim2=97, on_claim1=192, on_claim2=49)
+    load(store, lg, tmp_path, rows, ar)
+    run(store)
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 3800)], said(store, tk)
+    ev = json.loads(got[0]["evidence"])
+    assert [(m["claim"], m["cents"]) for m in ev["missing_claims"]] == [(F.claim_id(2), 4800)], ev["missing_claims"]
+    assert [(m["claim"], m["cents"]) for m in ev["over_claims"]] == [(F.claim_id(1), 1000)], ev["over_claims"]
+    assert [(m["claim"], m["cents"]) for m in ev["bonus_on"]] == [(F.claim_id(1), 6400)], ev["bonus_on"]
+    d = _drawer(store, got[0], "2026-05-03")
+    assert d["expected"] == 3800, d
+    for words in ("$48.00", "$10.00", "move it to the claim above", "Only $38.00 is left to post", "bonus of $64.00"):
+        assert words in d["text"], (words, d["text"])
+    assert summary(store)["over_n"] == 0
+
+
+def test_a_bonus_ema_never_posted_beside_a_claim_ema_lacks_is_left_out(world, tmp_path):
+    """Control: EMA posted claim 1's $118 alone (no bonus) and $19 of claim 2's $97. No claim holds the bonus: the check is
+    judged on its claims' money, and claim 2's $78 is listed, the bonus counted apart."""
+    store, lg = world
+    tk, rows, ar = _bonus_held(store, claim2=97, on_claim1=118)
+    load(store, lg, tmp_path, rows, ar)
+    run(store)
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 7800)], said(store, tk)
+    ev = json.loads(got[0]["evidence"])
+    assert (ev["claim_paid_cents"], ev["bonus_cents"], "bonus_held_cents" in ev) == (21500, 6400, False), ev
+    s = summary(store)
+    assert (s["short_cents"], s["bonus_n"], s["bonus_cents"]) == (7800, 1, 6400), s
+
+
 def test_a_bonus_taken_back_beside_a_claim_ema_never_posted_never_hides_the_claims_money(world, tmp_path):
     """The fund's remittance pays a claim $82 that EMA never posted and takes $24 of an earlier bonus back (a bonus
     'claim' paid -$24): it was listed at the net $58, hiding $24 of the claim's money. The claim's $82 is to post; the

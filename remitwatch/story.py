@@ -3240,6 +3240,20 @@ def _held_elsewhere_step(f: dict, ev: dict, payer: str, named: int) -> str:
             + f". Only {usd(short)} is left to post under this payment's trace.")
 
 
+def _bonus_held_words(ev: dict, payer: str) -> str:
+    """The payer's bonus EMA holds under a payment's check (ema_checks: 'bonus_held_cents', on the claims 'bonus_on'), part of
+    what the check's sum asks of EMA (the review of 11 Dec 2026): where it sits, and that it is no claim's money. Empty when
+    EMA holds no bonus there."""
+    cents = int(ev.get("bonus_held_cents") or 0)
+    if cents <= 0:
+        return ""
+    on = [o for o in ev.get("bonus_on") or [] if isinstance(o, dict)]
+    where = (" and ".join(_claim_words(o) for o in on[:3]) if len(on) <= 2 else
+             ", ".join(_claim_words(o) for o in on[:2]) + ", and other claims")
+    return (f"EMA also holds {_poss(payer)} bonus of {usd(cents)} under this check" + (f", on {where}" if on else "")
+            + ": the 835 pays a bonus outside any claim, so it is no claim's money.")
+
+
 def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
     """The steps of the claims a payment EMA posted short names, the ones not named in a line, where EMA holds the rest when
     the claims add up to more than the item (_held_elsewhere_step), and the payer's reversals of another payment set aside
@@ -3255,6 +3269,10 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
                      "find them.")
     if more:
         steps.append(_held_elsewhere_step(f, ev, payer, named))
+    held = _bonus_held_words(ev, payer)
+    if held:
+        steps.append(held + " If it is in fact a claim's money posted on the wrong claim, move it to that claim and post only what "
+                     "is still missing.")
     for u in ev.get("unfiled_reversals") or []:
         if not isinstance(u, dict):
             continue
@@ -3338,6 +3356,9 @@ def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
         # where the claims' money may sit on this same check (_held_elsewhere_step says to move it)
         bits.append(f"EMA holds {usd(sum(int(o.get('cents') or 0) for o in overs[:3]))} more than the 835 paid on "
                     + " and ".join(_claim_words(o) for o in overs[:3]) + ".")
+    held = _bonus_held_words(ev, _payer_words(f))
+    if held:
+        bits.append(held)
     return " ".join([head] + bits)
 
 

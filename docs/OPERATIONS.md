@@ -874,11 +874,15 @@ dropped.
   not checked line by line. A payer's bonus paid on a remittance as a claim of its own (every line of it procedure code
   BONUS, paid as charged) is not money to post: EMA does not post a bonus to a claim, so its absence in EMA says nothing.
   Detection never lists a check of such claims alone ("Post the payment"), and judges a check that also pays real claims
-  on those claims alone: what they paid, the bonus left out, against what EMA holds under the check (unless EMA holds
-  the bonus too). So a bonus never makes a check whose claims EMA posted in full read short, and a bonus the payer takes
-  back on the same remittance never hides a claim's money. The audit judges each check whole the same way, and counts
-  the bonus on a check EMA never posted apart, on the payments row with its dollars ("confirm the check was deposited"),
-  never as a line.
+  on those claims alone: what they paid, the bonus left out, against what EMA holds under the check. Unless EMA holds the
+  bonus too: it holds more under the check than the claims paid, or one claim of the check (or its claims together)
+  holds more than it paid by the bonus. Then the check is judged whole, the bonus in its sum, and the item names the
+  claim that holds the bonus: that money is no claim's, so the step says to move it only if it is in fact a claim's. So
+  a bonus never makes a check whose claims EMA posted in full read short, a bonus EMA posted on one claim never hides
+  what another claim lacks, and a bonus the payer takes back on the same remittance never hides a claim's money. A
+  check whose claims EMA holds once the bonus is left out leaves Work now on purpose. The audit judges each check whole
+  the same way, and counts the bonus on a check EMA never posted apart, on the payments row with its dollars ("confirm
+  the check was deposited"), never as a line.
 - **Each check judged whole.** Then each check is judged whole, as detection's own check of unposted payments (C4) judges
   a payment: what the 835's claims under the check's number paid against EMA's insurance postings under that number. A
   line's money is money to post only as far as the checks that paid it are short, after what their claims explain (C4's
