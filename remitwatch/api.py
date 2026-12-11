@@ -2121,12 +2121,20 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
 def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) -> StreamingResponse:
     """The worklist as the page shows it: the date it must be done by, the kind of work, what happened and what to do in
     plain words, the amount (a routine-rate pattern's claims in the date range), the status in the page's words."""
-    from .appeals import next_step
+    from .appeals import STEP_EVIDENCE_SIGNALS, next_step
     from .insights import SIGNAL_LABELS, STATUS_LABELS, WORK_TYPES, work_type
     kinds = {t["key"]: t["label"] for t in WORK_TYPES}
     _delta, each = _pattern_cents(w, params, deadline)
     if SHOW_PHI:
         _with_patient(data)
+    # the list's rows carry no evidence: what to do for the items whose step rests on it (a payer's record of paying the
+    # denial as billed, the 79 a paid twin line carries) is read from it, as the drawer reads it (review of 11 Dec 2026)
+    need = [r["finding_id"] for r in data if r.get("signal") in STEP_EVIDENCE_SIGNALS]
+    evidence: dict[str, Any] = {}
+    for i in range(0, len(need), 500):
+        part = need[i:i + 500]
+        evidence.update((x["finding_id"], x["evidence"]) for x in rows(
+            f"SELECT finding_id, evidence FROM findings WHERE finding_id IN ({','.join('?' * len(part))})", tuple(part)))
 
     def file_by(r: dict) -> str | None:
         # the day the row's Due column shows (desk.js dueOf): a routine-rate pattern's claims in range by theirs; an item past
@@ -2152,7 +2160,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
             kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("late_kind")), "")
             row = [file_by(r) or "", kind, label,
-                   next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
+                   next_step(dict(r, evidence=evidence[r["finding_id"]]) if r["finding_id"] in evidence else r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),

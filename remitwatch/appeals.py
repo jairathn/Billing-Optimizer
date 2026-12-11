@@ -139,6 +139,11 @@ GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same 
                   "go if the note shows the line was part of the earlier surgery's own care.")
 
 
+# The signals whose next_step reads the item's evidence (a payer's record of paying the denial as billed, the 79 a paid twin
+# line carries): a caller holding rows without the evidence column (the Worklist export) reads it for these
+STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER",)
+
+
 def as_billed(f: dict) -> dict | None:
     """A modifier denial detection gives a dispute because its payer paid its other lines denied the same way as billed
     (states.paid_as_billed): that record, else None."""
