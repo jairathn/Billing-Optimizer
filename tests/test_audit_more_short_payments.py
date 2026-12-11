@@ -8,8 +8,10 @@ a line as detection reads them, so it never counts as money on no list a line de
   latest 837: a correction first, then the newest file; else the claim's EMA location, where the remittances show the
   location is one setting) and keys the payer's rates by setting. A line nothing places that the payer allowed its own
   facility amount is held to that amount: the amount of detection's facility rate record, on five facility lines or
-  more whatever their share, of the line's year, else the year before's, else the year after's. A facility line with no
-  facility rate of its own is counted apart, never a line in the gap.
+  more whatever their share, of the line's year, else the year before's, else the year after's. A facility line is held
+  to the payer's facility rate of its year, else, where the year has fewer than five facility lines, of the year before,
+  never of a later year. A facility line with no facility rate of its own either year is counted apart, never a line
+  in the gap.
 - SP8, a later procedure's share. A payer pays a claim's second and later reducible procedures (codes.MPPR_CODES) a
   share of their rate: the usual half, or the share its own remittances teach. The audit read no ranking: it held a
   later procedure to the full rate, with a band of two points around 50, 75 and 25 percent, and counted a line paid 45
@@ -94,6 +96,10 @@ def _key(n: int, code: str, svc: str = SP_SVC) -> str:
     return f"ZZ00T{n:04d}|{svc}|{code}"
 
 
+# the days the lines of a year are seen and paid on, read on Mar 1, 2026 (inside every window)
+YEAR_DAYS = {2025: ("2025-12-15", "2026-01-10"), 2026: ("2026-01-15", "2026-02-05")}
+
+
 # ============================================================================== SP3: the place of service
 FACILITY_CASES = {
     # case: (code, the payer's office rate on sixty lines, what four lines in the setting were allowed, the place of service)
@@ -171,17 +177,64 @@ def test_the_place_of_service_is_the_remittances_else_the_latest_837s(kind):
     assert (r.get("no_facility_rate_n"), r.get("no_facility_rate_cents")) == (4, 12000), r
 
 
-def test_a_facility_rate_of_another_year_never_holds_a_line(kind):
-    """The payer's facility rate of 2025 ($70 on twenty-five lines, the last on Dec 31) never holds a facility line of
-    2026 (Jan 1): 2026 has only its office rate ($100 on sixty lines), so the line allowed $60 is counted apart ($40 below
-    the office rate), never $10 short of 2025's facility rate, and never a gap."""
+YEAR_BEFORE_CASES = {
+    # case: the payer's facility lines for 11102 (how many, what each was allowed, their modifiers, their year); what the
+    # facility line judged was allowed and its year; the gap it leaves; the facility lines counted apart as having no
+    # facility rate of their own and as short of a rate too few lines prove, with their dollars (the office rate is $100
+    # on sixty lines of the line's year)
+    "the_year_before": ([(25, 70, None, 2025)], 55, 2026, 1500, (0, 0, 0, 0)),
+    "the_year_before_beside_four_lines_of_its_own": ([(25, 70, None, 2025), (2, 65, None, 2026), (1, 60, None, 2026)], 45,
+                                                     2026, 2500, (0, 0, 0, 0)),
+    "five_lines_of_its_own": ([(25, 70, None, 2025), (2, 65, None, 2026), (2, 60, None, 2026)], 45, 2026, 0,
+                              (5, 20500, 0, 0)),
+    "five_of_its_own_naming_a_distinct_lesion": ([(25, 70, None, 2025), (4, 65, ["XS"], 2026)], 45, 2026, 0, (1, 5500, 0, 0)),
+    "a_rate_of_the_year_before_too_few_lines_prove": ([(12, 70, None, 2025)], 55, 2026, 0, (0, 0, 1, 1500)),
+    "the_year_after_never": ([(25, 70, None, 2026)], 55, 2025, 0, (1, 4500, 0, 0)),
+    "its_own_years_rate_first": ([(25, 70, None, 2025), (25, 80, None, 2026)], 55, 2026, 2500, (0, 0, 0, 0)),
+}
+
+
+@pytest.mark.parametrize("case", sorted(YEAR_BEFORE_CASES))
+def test_a_facility_line_is_held_to_the_payers_facility_rate_of_the_year_before(kind, case):
+    """Detection reads a payer's facility rate for the line's year, else the year before's (_own_yard: a later year's rate
+    sizes a line but never calls it short), and its record of a year rests on five clean lines or more. Testcare's
+    facility rate for 11102 is $70 on twenty-five lines of 2025, and 2026 has its office rate only ($100 on sixty lines):
+    a 2026 facility line allowed $55 is $15 short of the facility rate, as detection lists it. The audit read the line's
+    year only and counted the line apart as one whose payer has no facility rate of its own, words the page showed for a
+    line detection lists. Four facility lines of 2026 (no two in three at one amount, so no plan rate of their own) are
+    no record of the year's: the year before's rate holds the line, $25 short. Five are, plain or naming a distinct lesion,
+    and detection lists nothing on so few: counted apart. A rate of the year before that twelve lines show proves
+    nothing: counted apart as such. A 2025 line is never held to 2026's rate: counted apart. A year with a rate of its own
+    ($80) holds its line to it, $25 short."""
     c = kind.conn
-    _rate(c, "11102", 70, 25, start=500, pos="22", svc="2025-12-31", paid_on="2026-01-20")
-    _rate(c, "11102", 100, 60, start=400, pos="11", svc="2026-01-01", paid_on="2026-01-20")
-    _visit(c, 31, "11102", 60, pos="22", svc="2026-01-01", paid_on="2026-02-10")
+    fac, allowed, yr, gap, (nf_n, nf_cents, thin_n, thin_cents) = YEAR_BEFORE_CASES[case]
+    svc, paid_on = YEAR_DAYS[yr]
+    _rate(c, "11102", 100, 60, start=400, pos="11", svc=svc, paid_on=paid_on)
+    start = 500
+    for n, paid, mods, y in fac:
+        _rate(c, "11102", paid, n, start=start, pos="22", svc=YEAR_DAYS[y][0], paid_on=YEAR_DAYS[y][1], mods=mods)
+        start += 50
+    _visit(c, 31, "11102", allowed, pos="22", svc=svc, paid_on=paid_on)
     r, lines, _w = _short(kind, "2026-03-01")
-    assert lines == [] and r["gap_n"] == 0, lines
-    assert (r.get("no_facility_rate_n"), r.get("no_facility_rate_cents")) == (1, 4000), r
+    assert [x for x in lines if x[0].startswith("ZZ00T0031")] == ([(_key(31, "11102", svc), gap)] if gap else []), (case, lines)
+    assert (r.get("no_facility_rate_n") or 0, r.get("no_facility_rate_cents") or 0, r.get("thin_rate_n") or 0,
+            r.get("thin_rate_cents") or 0) == (nf_n, nf_cents, thin_n, thin_cents), (case, r)
+
+
+def test_a_facility_line_an_item_lists_against_the_year_befores_facility_rate_stays_listed(kind):
+    """The 2026 facility line held to 2025's facility rate with detection's item on it ($15): listed, never counted apart
+    (the audit's words had called its payer one with no facility rate of its own, and the listed money left the
+    measure)."""
+    c = kind.conn
+    _rate(c, "11102", 100, 60, start=400, pos="11", svc="2026-01-01", paid_on="2026-01-20")
+    _rate(c, "11102", 70, 25, start=500, pos="22", svc="2025-12-31", paid_on="2026-01-20")
+    _visit(c, 31, "11102", 55, pos="22", svc="2026-01-01", paid_on="2026-02-10")
+    add_item(c, "F-yb-031", signal="UNDERPAID_VS_OWN_RATE", category="underpayment", patient_control_number="ZZ00T0031C001",
+             service_date="2026-01-01", procedure_code="11102", payment_date="2026-02-10", expected_cents=7000,
+             shortfall_cents=1500, paid_cents=5500)
+    r, lines, words = _short(kind, "2026-03-01")
+    assert (r["listed_n"], r["listed_cents"], r["gap_n"], r.get("no_facility_rate_n") or 0) == (1, 1500, 0, 0), r
+    assert "no facility rate of its own" not in words, words
 
 
 def test_a_facility_line_of_another_payer_is_never_held_to_this_payers_facility_rate(kind):
@@ -362,8 +415,6 @@ def test_a_line_nothing_places_allowed_the_payers_facility_rate_is_held_to_it(ki
     assert lines == ([(_key(31, "11102"), gap)] if gap else []), (case, lines)
 
 
-# the days the lines of a year are seen and paid on, read on Mar 1, 2026 (inside every window)
-YEAR_DAYS = {2025: ("2025-12-15", "2026-01-10"), 2026: ("2026-01-15", "2026-02-05")}
 UNPLACED_RECORD_CASES = {
     # case: the payer's facility lines for 11102 (how many, what each was allowed, their modifiers, their year); what the
     # line nothing places was allowed and its year; the gap it leaves (the office rate is $100 on sixty lines of its year)

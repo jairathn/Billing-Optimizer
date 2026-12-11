@@ -7539,12 +7539,14 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
     place of service is the remittance's (CLP08), else the one its claim id's latest 837 names, else the one its EMA
     location's claims name where the location is one setting (temp.sc_pos), and the rates of a payer and of its plans
     are kept by setting (codes.pos_class), so a line in a facility setting (a hospital, a surgery center, a telehealth
-    visit) is held to the payer's facility rate, which is lower than its office rate; a line nothing places, allowed the
-    payer's facility amount, was priced at the facility and is held to it (the amount of detection's facility rate
-    record: on five of the payer's clean facility lines or more, SHORT_PAY_RECORD_LINES, whatever their share, a tie to
-    the higher amount; of the line's year, else the year before's, else the year after's: _record_amount). A facility
-    line whose payer has no facility rate of its own is counted apart, with what it falls below the office rate (the
-    most it could be short; the row's note, inside its window), never a line: nothing proves it short. Its lines are
+    visit) is held to the payer's facility rate, which is lower than its office rate: that of the line's year, else,
+    where the year has fewer than five facility lines (no record of its own, SHORT_PAY_RECORD_LINES), that of the year
+    before, as detection reads a rate (_own_yard), never a later year's; a line nothing places, allowed the payer's
+    facility amount, was priced at the facility and is held to it (the amount of detection's facility rate record: on
+    five of the payer's clean facility lines or more, whatever their share, a tie to the higher amount; of the line's
+    year, else the year before's, else the year after's: _record_amount). A facility line whose payer has no facility
+    rate of its own that year or the year before is counted apart, with what it falls below the office rate (the most it
+    could be short; the row's note, inside its window), never a line: nothing proves it short. Its lines are
     read in streamed passes (the rates, the lines short of them, the rates of their plans), never held in memory at
     once: the audit's peak is here, on the serverless host's tidy run. A rate proves no line short unless the payer's
     lines prove it as detection's evidence rule does (_backed and FULL_SHARE, trace finding T-N4: detection lists none):
@@ -7650,9 +7652,16 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
         base, yr, setting = plans.base(name, cfi, cc, lpid), str(svc)[:4], pos_class(pos)
         rkey = (base, code, yr, setting)        # the payer's rate in the line's setting, its lines' proof in proven
         u = usual.get(rkey)
-        # a facility line whose payer has no facility rate of its own: read against the office rate only to be counted
-        # apart below, whatever proves that rate (detection's office figure is good enough to size a denial, never to call
-        # a line underpaid)
+        if u is None and setting == "facility" and yr.isdigit() and (base, code, yr) not in fac_amount:
+            # a year with too few facility lines for a record of its own (SHORT_PAY_RECORD_LINES): the payer's
+            # facility rate of the year before holds the line, as detection reads a rate (_own_yard). A year with a
+            # record of its own is never read past (detection lists nothing on so few lines), nor is a later year's
+            # rate read: it never calls a line short
+            rkey = (base, code, str(int(yr) - 1), setting)
+            u = usual.get(rkey)
+        # a facility line whose payer has no facility rate of its own that year or the year before: read against the
+        # office rate only to be counted apart below, whatever proves that rate (detection's office figure is good
+        # enough to size a denial, never to call a line underpaid)
         unrated = u is None and setting == "facility"
         if unrated:
             u = usual.get((base, code, yr, "office"))
