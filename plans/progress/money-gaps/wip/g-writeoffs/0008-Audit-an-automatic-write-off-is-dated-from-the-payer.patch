@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 04:43:26 +0000
-Subject: [PATCH 08/14] Audit: an automatic write-off is dated from the payer's
+Subject: [PATCH 08/13] Audit: an automatic write-off is dated from the payer's
  835, as detection dates its item
 
 The weekly self-audit dated EMA's automatic write-off from the day EMA posted the denial, while detection dates its item
@@ -146,10 +146,10 @@ index a747103e7d899f1734a47cd71ae9569ece2e203c..55ec3a52f7cdf45229e4efde159b1aed
          if alt:
              hold["alt"] = alt
 diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
-index e2173ba48d6d22d64edd1ec9a3607a2c2606c99d..0c13f9fa63ddf69cb520eab63d1ccc757f5213ee 100644
+index 20545cf56a721a6bc7bac017103ef462551df3fe..db965fabfed38868a8daa10c32ff465361449f6c 100644
 --- a/tests/test_audit_more_writeoffs.py
 +++ b/tests/test_audit_more_writeoffs.py
-@@ -471,20 +471,22 @@ def test_medicaids_denial_counts_when_medicaid_is_not_the_second_payer_on_file(k
+@@ -470,20 +470,22 @@ def test_medicaids_denial_counts_when_medicaid_is_not_the_second_payer_on_file(k
  
  # ============================================================================== AW9a: the bill of the 835 EMA posted on the line
  def posted(c, link: int, trace_key: str | None, *, svc: str = "2026-03-02", code: str = "11102", day: str = POSTED,
@@ -180,7 +180,7 @@ index e2173ba48d6d22d64edd1ec9a3607a2c2606c99d..0c13f9fa63ddf69cb520eab63d1ccc75
      c.execute("""UPDATE claims SET patient_last = ?, patient_first = ?, corrected_patient_last = ?, corrected_patient_first = ?
                   WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)""", (last, first, *(corrected or (None, None)), lk))
      c.commit()
-@@ -557,3 +559,78 @@ def test_a_line_whose_ar_names_another_claim_id_than_the_835_is_held_by_that_835
+@@ -556,3 +558,78 @@ def test_a_line_whose_ar_names_another_claim_id_than_the_835_is_held_by_that_835
      mine = [(lst, x["finding_id"]) for lst in ("gap", "listed") for x in sc.audit_lists(kstore.conn, lst, limit=10_000)
              if x["category"] == CAT and x["key"] == "ZZ00T0001|2026-03-02|11102"]
      assert mine == ([("listed", f[0]["finding_id"])] if same_patient else [("gap", None)])

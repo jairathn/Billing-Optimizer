@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 04:20:39 +0000
-Subject: [PATCH 05/14] Audit: a payer-policy pattern holds a line only for
+Subject: [PATCH 05/13] Audit: a payer-policy pattern holds a line only for
  every reason its own evidence named
 
 A review of the payer-policy hold (catalog AW6a with DN8) found two ways it held money the owner never decided:

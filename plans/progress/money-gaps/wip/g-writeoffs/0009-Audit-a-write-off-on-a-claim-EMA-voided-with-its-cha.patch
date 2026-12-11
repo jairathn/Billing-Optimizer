@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 04:46:28 +0000
-Subject: [PATCH 09/14] Audit: a write-off on a claim EMA voided with its
+Subject: [PATCH 09/13] Audit: a write-off on a claim EMA voided with its
  charge kept is counted apart, never a gap
 
 When EMA's newest status for a written-off line says its claim was voided while the charge stays on the line, and no
@@ -76,10 +76,10 @@ index 55ec3a52f7cdf45229e4efde159b1aedc4bc171c..f1dbfdf4cd097fc9e84897c1ed4ab1c6
          out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
                     "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")
 diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
-index 0c13f9fa63ddf69cb520eab63d1ccc757f5213ee..0bdddcd656c7e3d63d7f17f3204ebaa31fa690dc 100644
+index db965fabfed38868a8daa10c32ff465361449f6c..8091580b6404145f1bcd810d34ac4a4c59abd899 100644
 --- a/tests/test_audit_more_writeoffs.py
 +++ b/tests/test_audit_more_writeoffs.py
-@@ -634,3 +634,63 @@ def test_a_line_the_835_denied_is_past_its_window_when_detection_lets_its_item_e
+@@ -633,3 +633,63 @@ def test_a_line_the_835_denied_is_past_its_window_when_detection_lets_its_item_e
      sc.self_audit(kstore.conn, today="2026-05-20", force=True, why="world")
      assert not mine("gap") and not mine("listed")
      assert [x for x in mine("past_window")] == [(CAT, "2026-05-10")]

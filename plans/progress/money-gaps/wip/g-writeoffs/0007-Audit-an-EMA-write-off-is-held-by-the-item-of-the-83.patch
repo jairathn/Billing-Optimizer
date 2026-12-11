@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 04:30:05 +0000
-Subject: [PATCH 07/14] Audit: an EMA write-off is held by the item of the 835
+Subject: [PATCH 07/13] Audit: an EMA write-off is held by the item of the 835
  EMA posted on it, under that 835's bill
 
 When EMA's A/R names another claim id for its claim than the 835 that answered it (a claim made again under a new id),
@@ -183,7 +183,7 @@ index 3c47e11d5d0f16fad1904df8e469cd9fd6686188..a747103e7d899f1734a47cd71ae9569e
              facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
                                   "facts": _rule_facts(plan=plan, payer_name=payer)})
 diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
-index 851f57b000aeab9e1c463745caf5dc499e7d1ed9..e2173ba48d6d22d64edd1ec9a3607a2c2606c99d 100644
+index 4ab307b2bae2ad5adf4bf71557060392556d241d..20545cf56a721a6bc7bac017103ef462551df3fe 100644
 --- a/tests/test_audit_more_writeoffs.py
 +++ b/tests/test_audit_more_writeoffs.py
 @@ -29,7 +29,7 @@ from tests import ema_fixtures as F  # noqa: E402
@@ -195,7 +195,7 @@ index 851f57b000aeab9e1c463745caf5dc499e7d1ed9..e2173ba48d6d22d64edd1ec9a3607a2c
  
  D = dt.date
  
-@@ -467,3 +467,93 @@ def test_medicaids_denial_counts_when_medicaid_is_not_the_second_payer_on_file(k
+@@ -466,3 +466,93 @@ def test_medicaids_denial_counts_when_medicaid_is_not_the_second_payer_on_file(k
                  reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000, POSTED),))
      got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
      assert got == [("ZZ00T0677|2026-03-02|99212", 0, "Medicaid KY"), ("ZZ00T0678|2026-03-02|99212", 0, "Medicaid KY")]

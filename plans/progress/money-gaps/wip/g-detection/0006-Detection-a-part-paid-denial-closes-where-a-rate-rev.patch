@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 07:34:14 +0000
-Subject: [PATCH 8/9] Detection: a part-paid denial closes where a rate review
+Subject: [PATCH 6/7] Detection: a part-paid denial closes where a rate review
  or another payer answers it, and the states count that payment once (DN2
  review)
 

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 04:50:10 +0000
-Subject: [PATCH 10/14] Audit: a Medicaid second payer's share is never read as
+Subject: [PATCH 10/13] Audit: a Medicaid second payer's share is never read as
  the patient's
 
 A review of the rule for a Medicaid second payer's denial (catalog AW8 (ii)) found that it counted the line, at
@@ -74,10 +74,10 @@ index f1dbfdf4cd097fc9e84897c1ed4ab1c6d7d18d9a..65a25d298b0d49ac69115d1538b32b66
                  or (e["last_paid"] and e["last_paid"] > e["den_first"])):
              continue
 diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
-index 0bdddcd656c7e3d63d7f17f3204ebaa31fa690dc..685d325b5971b0d1df04da3fec0a282202ceda4e 100644
+index 8091580b6404145f1bcd810d34ac4a4c59abd899..9e26fdb72fbd52f23be8fe664a84183e0b50eed3 100644
 --- a/tests/test_audit_more_writeoffs.py
 +++ b/tests/test_audit_more_writeoffs.py
-@@ -456,6 +456,22 @@ def test_a_medicaid_second_payers_denial_of_the_first_payers_share_is_counted_on
+@@ -455,6 +455,22 @@ def test_a_medicaid_second_payers_denial_of_the_first_payers_share_is_counted_on
                     ("ZZ00T0675|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0676|2026-03-02|99212", 0, "Otherplan Health")]
  
  

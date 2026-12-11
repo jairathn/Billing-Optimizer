@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 04:50:44 +0000
-Subject: [PATCH 11/14] Audit: the write-off tests' header names every rule
+Subject: [PATCH 11/13] Audit: the write-off tests' header names every rule
  they hold
 
 The test file's header now names each write-off and denial rule its tests hold (catalog AW6a with DN8, AW6c, AW9b,
@@ -36,7 +36,7 @@ index 65a25d298b0d49ac69115d1538b32b66aec4df0b..29ef89e641f3ed501b2c45dee684c3fe
          if not self.has_835 or not _has_table(conn, "ema_line_payments"):
              return out
 diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
-index 685d325b5971b0d1df04da3fec0a282202ceda4e..c70262b82c60f1fa31ebf3bbfdfc05c26260e946 100644
+index 9e26fdb72fbd52f23be8fe664a84183e0b50eed3..b660b69ad5c738d80db079a5c7c6c353268a26f6 100644
 --- a/tests/test_audit_more_writeoffs.py
 +++ b/tests/test_audit_more_writeoffs.py
 @@ -1,9 +1,12 @@
