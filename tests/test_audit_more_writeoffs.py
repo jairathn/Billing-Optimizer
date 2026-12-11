@@ -455,6 +455,22 @@ def test_a_medicaid_second_payers_denial_of_the_first_payers_share_is_counted_on
                    ("ZZ00T0675|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0676|2026-03-02|99212", 0, "Otherplan Health")]
 
 
+def test_a_medicaid_second_payers_share_is_never_read_as_the_patients(kind):
+    """EMA holds the first payer's allowed amount on the line, as it posts it: Blue Cross allowed $90 of a visit and put all
+    of it on the deductible (bill 681's 99213) or paid $20 and put $70 on it (bill 682); Kentucky Medicaid, the second payer
+    on file, denied that share. For Medicaid as the second payer the share is never the patient's (a member is never billed
+    for it: the answer key's R3), so it never settles the line: Medicaid's denial counts at Medicaid's rate less what came
+    in ($50, $30). With no Medicaid rate on file for the code (bill 683's 99212) nothing is owed, as before."""
+    c = kind.conn
+    usual(c, code="99213", **BC, start=400)
+    usual(c, code="99213", paid=50, start=420, **KYM)
+    for n, code, paid in ((681, "99213", 0), (682, "99213", 2000), (683, "99212", 0)):
+        written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000 - paid, ins_paid=paid, allowed=9000,
+                    secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000 - paid, POSTED),))
+    got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
+    assert got == [("ZZ00T0681|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0682|2026-03-02|99213", 3000, "Medicaid KY")]
+
+
 def test_medicaids_denial_counts_when_medicaid_is_not_the_second_payer_on_file(kind):
     """Kentucky Medicaid denied a 99212 (no Medicaid rate on file for it) on a claim whose second payer on file is Otherplan
     (bill 677), and on one that names no second payer (bill 678): only the second payer on file's denial is left out (C5's
