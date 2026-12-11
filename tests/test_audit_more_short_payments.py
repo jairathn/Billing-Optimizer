@@ -1,5 +1,5 @@
 """
-Money on the table: the weekly self-audit's short-payment rule (selfcheck._cov_short_pay) reads three more things about a
+Money on the table: the weekly self-audit's short-payment rule (selfcheck._cov_short_pay) reads two more things about a
 line as detection reads them, so it never counts as money on no list a line detection rightly leaves alone:
 
 - SP3, the place of service. A service in a facility setting (a hospital, a surgery center, a telehealth visit: codes.
@@ -7,6 +7,14 @@ line as detection reads them, so it never counts as money on no list a line dete
   payer's office rate. It now reads the place of service as detection does (the remittance's CLP08, else the claim id's
   latest 837: a correction first, then the newest file) and keys the payer's rates by setting. A facility line with no
   facility rate of its own is counted apart, never a line in the gap.
+- SP8, a later procedure's share. A payer pays a claim's second and later reducible procedures (codes.MPPR_CODES) a
+  share of their rate: the usual half, or the share its own remittances teach. The audit read no ranking: it held a
+  later procedure to the full rate, with a band of two points around 50, 75 and 25 percent, and counted a line paid 45
+  percent, or a learned share's cut, as short, and a line short of its share at the full rate's gap. It now ranks a
+  claim's reducible procedures as detection does (highest allowed first), reads the payer's rates on first procedures
+  only, and holds a second or later one, or one cut under the payer's multiple-procedure reason (CARC 59), to the payer's
+  share for that year and rank, seven points either way (detection's MPPR_EXCESS): short of it, it is counted at what it
+  is short of the share.
 
 Invented data only: made-up claim ids (ZZ00T....), payers, plans and amounts (tests/test_selfcheck.py's builders). Every
 test runs on the server's file store, the compact store of the serverless host and that store's image opened again (the
@@ -14,6 +22,7 @@ fixture `kind`).
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -24,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from remitwatch import selfcheck as sc  # noqa: E402
 from tests.test_audit_money_rules import (OTHER, SP_PAID, SP_SVC, SP_TODAY, TC, _env, audit, gaps, kind, plus,  # noqa: E402,F401
                                           usual)
-from tests.test_selfcheck import remit  # noqa: E402
+from tests.test_selfcheck import add_item, remit  # noqa: E402
 
 OTHER_PAYER = dict(payer=OTHER["payer"], payer_id=OTHER["payer_id"])
 
@@ -212,3 +221,392 @@ def test_a_surgery_centers_own_bill_is_still_left_alone(kind):
     remit(c, SP_PAID, "FZZ00T0031C001", [("11102", 150, 70, [("CO", "45", 80)], SP_SVC)])
     r, lines, _w = _short(kind)
     assert lines == [] and r["gap_n"] == 0 and not r.get("no_facility_rate_n"), (lines, r)
+
+
+# ============================================================================== SP8: a later procedure's share
+EXC, EXC_RATE, EXC_CHARGE = "11602", 250, 400     # an excision: the claim's first procedure, paid its rate in full
+LES, LES_RATE, LES_CHARGE = "11402", 200, 300     # a smaller excision the payer cuts as the claim's second procedure
+
+
+def _day(c, n: int, lines: list, *, svc: str = SP_SVC, paid_on: str = SP_PAID, payer: dict | None = None,
+         group: str | None = None) -> list[str]:
+    """One claim of bill ZZ00T<n> with several one-unit lines seen on `svc`: (code, charge, paid, adjustments[, allowed or
+    the line's other fields]) each, allowed what it paid unless given; what the charge leaves above the payment and the
+    adjustments given is contractual (CO-45). Its employer group (REF*1L) as given."""
+    rows = []
+    for code, charge, paid, more, *extra in lines:
+        rest = round(charge - paid - sum(a for _g, _r, a in more), 2)
+        rows.append((code, charge, paid, ([("CO", "45", rest)] if rest else []) + list(more), svc,
+                     (extra[0] if isinstance(extra[0], dict) else {"allowed": extra[0]}) if extra else {}))
+    keys = remit(c, paid_on, f"ZZ00T{n:04d}C001", rows, **(payer or {}))
+    if group:
+        c.execute("UPDATE claims SET group_number = ? WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)",
+                  (group, keys[0]))
+        c.commit()
+    return keys
+
+
+def _first(paid: float = EXC_RATE) -> tuple:
+    """The larger excision, allowed `paid` (its $250 rate unless given)."""
+    return (EXC, EXC_CHARGE, paid, [])
+
+
+def _second(paid: float, cut: bool = True) -> tuple:
+    """The smaller excision allowed `paid`, the rest of its $200 rate cut under the payer's multiple-procedure reason
+    (CO-59) unless `cut` is False."""
+    return (LES, LES_CHARGE, paid, [("CO", "59", LES_RATE - paid)] if cut and paid < LES_RATE else [])
+
+
+def _rates(c, *, start: int = 400, **kw) -> None:
+    """The payer's rates: $200 for the smaller excision and $250 for the larger, sixty claims each, one procedure each."""
+    _rate(c, LES, LES_RATE, 60, start=start, charge=LES_CHARGE, **kw)
+    _rate(c, EXC, EXC_RATE, 60, start=start + 100, charge=EXC_CHARGE, **kw)
+
+
+def _learned(c, paid: float, *, n: int = 15, start: int = 800, svc: str = "2026-02-01", paid_on: str = "2026-02-05",
+             payer: dict | None = None, third: float | None = None, mods: list | None = None) -> None:
+    """Fifteen claims (or n) on which the payer allowed the smaller excision `paid` beside the larger one (and a second
+    lesion `third` as the third procedure, where given), under the modifiers `mods` where given: the share of its rate the
+    payer allows a second (and a third) procedure, learned from its own remittances."""
+    later = (lambda p: _second(p) + ({"mods": json.dumps(mods)},)) if mods else _second
+    for i in range(n):
+        _day(c, start + i, [_first(), later(paid)] + ([later(third)] if third else []), svc=svc, paid_on=paid_on,
+             payer=payer)
+
+
+MPPR_CASES = {
+    # case: what the second excision was allowed (its rate $200, the rest cut under CO-59), the gap it leaves
+    "at_45_percent": (90, 0),       # within seven points of the payer's share (the usual half): its multiple-procedure cut
+    "at_half": (100, 0),
+    "at_40_percent": (80, 2000),    # $20 short of its half, never $120 short of the full rate
+    "in_full": (200, 0),
+}
+
+
+@pytest.mark.parametrize("case", sorted(MPPR_CASES))
+def test_a_later_procedure_is_judged_against_the_payers_multiple_procedure_share(kind, case):
+    """A claim with two excisions: the larger paid its $250 rate, the smaller cut under the payer's multiple-procedure
+    reason (CO-59) as the claim's second procedure. Detection holds a second procedure to the payer's share of its rate
+    (the usual half, where the payer's remittances teach none of its own), seven points either way: allowed $90 (45%) or
+    $100 is that cut, no short payment. The audit read the full rate, with a band of two points around a half, and
+    counted the $90 line $110 short. Allowed $80 (40%) is $20 short of the half (detection's MPPR_EXCESS), never $120
+    short."""
+    c = kind.conn
+    _rates(c)
+    allowed, gap = MPPR_CASES[case]
+    _day(c, 31, [_first(), _second(allowed)])
+    r, lines, _w = _short(kind)
+    assert lines == ([(_key(31, LES), gap)] if gap else []), (case, lines)
+
+
+def test_a_later_procedure_an_item_lists_is_counted_at_what_it_is_short_of_the_share(kind):
+    """The second excision allowed $80 (40% of its rate) is listed by detection's MPPR_EXCESS at $20, what it is short of
+    the half. The audit counted it listed at $120, the full rate's gap, and so overstated the money the lists hold."""
+    c = kind.conn
+    _rates(c)
+    _day(c, 31, [_first(), _second(80)])
+    add_item(c, "F-mppr-031", signal="MPPR_EXCESS", category="underpayment", carc="59", patient_control_number="ZZ00T0031C001",
+             service_date=SP_SVC, procedure_code=LES, payment_date=SP_PAID, expected_cents=10000, shortfall_cents=2000,
+             paid_cents=8000)
+    kind.reopen()
+    r = audit(kind.conn, SP_TODAY)["rows"]["short_payments"]
+    assert (r["listed_n"], r["listed_cents"], r["gap_n"], r["gap_cents"]) == (1, 2000, 0, 0), r
+
+
+RANK_CASES = {
+    # case: the claim's lines; the gap lines it leaves (code, cents). The smaller excision names no multiple-procedure
+    # reason (CO-59) here: its rank alone makes it the claim's second procedure
+    "the_smaller_one_listed_first": ([_second(90, cut=False), _first()], []),
+    "two_lesions_of_one_code": ([_second(200), _second(95, cut=False)], []),
+    "a_procedure_on_the_deductible_ranks": ([(EXC, EXC_CHARGE, 0, [("PR", "1", EXC_RATE)], EXC_RATE),
+                                             _second(95, cut=False)], []),
+    "a_denied_procedure_never_ranks": ([(EXC, EXC_CHARGE, 0, [("CO", "197", EXC_CHARGE)]), _second(90, cut=False)],
+                                       [(LES, 11000)]),
+    "a_visit_is_never_a_later_procedure": ([_first(), ("99213", 150, 45, [])], [("99213", 4500)]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(RANK_CASES))
+def test_a_claims_procedures_rank_by_what_the_payer_allowed(kind, case):
+    """A claim's reducible procedures (codes.MPPR_CODES) rank by what the payer allowed, highest first, as detection ranks
+    them, whether or not the payer names its multiple-procedure reason: the smaller excision listed before the larger one
+    is still the second procedure, the second of two lesions of one code is the second procedure, and a procedure allowed
+    in full but paid nothing (the patient's deductible) is the first: beside each, the smaller excision allowed $90 or $95
+    is the payer's cut of a second procedure. A procedure the
+    payer denied (allowed nothing) ranks no other below it: the smaller excision beside it, allowed $90 with no
+    multiple-procedure reason, is the claim's only paid procedure, $110 short of its rate. A visit (99213) is never a
+    procedure a payer cuts so: beside an excision, allowed $45 of its $90 rate, it is $45 short."""
+    c = kind.conn
+    _rates(c)
+    _rate(c, "99213", 90, 60, start=600)
+    claim, want = RANK_CASES[case]
+    _day(c, 31, claim)
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(31, code), cents) for code, cents in want], (case, lines)
+
+
+def test_an_add_on_code_is_never_a_later_procedure(kind, monkeypatch):
+    """An add-on code (codes.ADD_ON_CODES: a biopsy's each additional lesion, 11103) is paid on its own, never ranked as
+    a later procedure (detection's is_surgical), even were the fee schedule to give it a multiple-procedure indicator:
+    beside an excision, allowed $25 of its $60 rate with $35 cut under the multiple-procedure reason, it is $35 short (the
+    cut detection lists as a multiple-procedure reduction applied to an add-on code), never $5 short of a half."""
+    from remitwatch import codes
+    monkeypatch.setattr(codes, "MPPR_CODES", codes.MPPR_CODES | {"11103"})
+    c = kind.conn
+    _rates(c)
+    _rate(c, "11103", 60, 60, start=600, charge=100)
+    _day(c, 31, [_first(), ("11103", 100, 25, [("CO", "59", 35)])])
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(31, "11103"), 3500)], lines
+
+
+def test_a_procedure_the_payer_cut_under_its_multiple_procedure_reason_is_judged_against_the_share(kind):
+    """The day's larger procedure can be on another claim: the smaller excision alone on its claim, allowed $95 under the
+    payer's own multiple-procedure reason (CO-59, $105), is judged against the payer's share: its cut, no short payment.
+    The same line allowed $95 with no such reason is its claim's only procedure, $105 short of its rate."""
+    c = kind.conn
+    _rates(c)
+    _day(c, 31, [_second(95)])
+    _day(c, 32, [_second(95, cut=False)])
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(32, LES), 10500)], lines
+
+
+def test_a_learned_share_is_the_payers_own(kind):
+    """Testcare allows a second excision 75% of its rate (fifteen claims): its own share, learned from its remittances as
+    detection learns it. Its second excision allowed $100 (half) is $50 short of that share, and one allowed $140 (70%,
+    within seven points) is its cut, while one alone on its claim allowed $100 under the payer's multiple-procedure
+    reason is held to the same share: $50 short. Another payer with no share of its own is held to the usual half: its
+    second excision allowed $100 is paid. (The audit's band of two points around 50, 75 and 25 percent counted the $140
+    line $60 short and passed the $100 lines.)"""
+    c = kind.conn
+    _rates(c)
+    _learned(c, 150)
+    _rates(c, start=1000, payer=OTHER_PAYER)
+    _day(c, 31, [_first(), _second(100)])
+    _day(c, 32, [_first(), _second(140)])
+    _day(c, 33, [_first(), _second(100)], payer=OTHER_PAYER)
+    _day(c, 34, [_second(100)])          # alone on its claim, cut under CO-59: held to the second procedure's share
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(31, LES), 5000), (_key(34, LES), 5000)], lines
+
+
+SNAP_CASES = {
+    # case: what fifteen claims allowed the smaller excision as their second procedure, what the line judged was allowed,
+    # the gap it leaves
+    "in_full_is_a_share": (200, 150, 5000),          # a payer that pays a later procedure in full: $150 is $50 short
+    "72_percent_reads_as_three_quarters": (144, 100, 5000),
+    "64_percent_is_no_share": (128, 100, 0),         # eleven points from 75%: no share of its own, the usual half holds
+}
+
+
+@pytest.mark.parametrize("case", sorted(SNAP_CASES))
+def test_a_learned_share_is_one_of_the_usual_shares(kind, case):
+    """Detection reads a payer's share as the median of what it allowed its later procedures, snapped to the nearest of
+    100, 75, 50 and 25 percent within eight points, else no share of its own. A payer that pays a later procedure in full
+    holds a second excision allowed $150 to its full rate: $50 short. One that allows 72% is read at 75%: a line allowed
+    $100 is $50 short. One that allows 64% has no share of its own: the usual half holds and the line is paid."""
+    c = kind.conn
+    _rates(c)
+    learned, allowed, gap = SNAP_CASES[case]
+    _learned(c, learned)
+    _day(c, 31, [_first(), _second(allowed)])
+    r, lines, _w = _short(kind)
+    assert lines == ([(_key(31, LES), gap)] if gap else []), (case, lines)
+
+
+def test_a_learned_share_is_the_median_a_few_deep_cuts_never_set_it(kind):
+    """The share is the median of what the payer allowed its later procedures: eleven claims at 75% of the rate and five
+    at 25% teach 75% (the five are $100 short of it each), and a second excision allowed $100 is $50 short. (Their mean,
+    59%, would teach no share of its own.)"""
+    c = kind.conn
+    _rates(c)
+    _learned(c, 150, n=11)
+    _learned(c, 50, n=5, start=820)
+    _day(c, 31, [_first(), _second(100)])
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(31, LES), 5000)] + [(_key(820 + i, LES, "2026-02-01"), 10000) for i in range(5)], lines
+
+
+def test_a_share_is_learned_from_procedures_ranked_second_on_their_claim(kind):
+    """Detection learns a share from procedures ranked second or later on their own claim. Fifteen such claims teach
+    Testcare's 75%; sixteen excisions alone on their claims, allowed half under the payer's multiple-procedure reason
+    (the day's larger procedure out of sight), teach nothing: each is $50 short of the 75% share, as is a second
+    excision allowed half. (Learned from all thirty-one, the share would be the usual half.)"""
+    c = kind.conn
+    _rates(c)
+    _learned(c, 150)
+    for i in range(16):
+        _day(c, 900 + i, [_second(100)])
+    _day(c, 31, [_first(), _second(100)])
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(31, LES), 5000)] + [(_key(900 + i, LES), 5000) for i in range(16)], lines
+
+
+LEARN_MODS = {
+    # case: the modifiers the fifteen later procedures that teach the share carry; whether they teach it
+    "a_distinct_lesion": (["59"], True),
+    "a_side_and_a_distinct_lesion": (["RT", "XS"], True),
+    "multiple_procedures_priced_apart": (["51"], False),
+    "a_reduced_service": (["XS", "52"], False),
+}
+
+
+@pytest.mark.parametrize("case", sorted(LEARN_MODS))
+def test_a_share_is_learned_from_later_procedures_under_a_modifier_that_does_not_price_them(kind, case):
+    """Detection learns a payer's share from its later procedures that carry no modifier pricing them apart: one that
+    names a distinct lesion (59, XS) or a side (RT) teaches it, one the payer prices apart (51, a reduced service 52)
+    does not. Fifteen claims on which Testcare allowed the smaller excision 75% of its rate as their second procedure
+    under a distinct lesion's modifier teach 75%: a second excision with no modifier allowed half is $50 short. Under 51
+    or 52 they teach nothing: the usual half holds and the line is paid. (The audit learned from lines with no modifier
+    only, so a payer whose later procedures name their lesions had no share of its own.) The modified lines are never
+    judged themselves."""
+    c = kind.conn
+    _rates(c)
+    mods, teaches = LEARN_MODS[case]
+    _learned(c, 150, mods=mods)
+    _day(c, 31, [_first(), _second(100)])
+    r, lines, _w = _short(kind)
+    assert lines == ([(_key(31, LES), 5000)] if teaches else []), (case, lines)
+
+
+def test_a_later_procedure_short_of_its_share_by_less_than_two_dollars_is_no_money(kind):
+    """The audit's floor holds for a later procedure's share as for a rate: max($2, 3% of the rate). A second procedure
+    whose rate is $20 allowed $8.20 is $1.80 short of its half: no money. One allowed $7.50 is $2.50 short."""
+    c = kind.conn
+    _rate(c, LES, 20, 60, start=400, charge=30)
+    _rate(c, EXC, EXC_RATE, 60, start=500, charge=EXC_CHARGE)
+    _day(c, 31, [_first(), (LES, 30, 8.2, [("CO", "59", 11.8)])])
+    _day(c, 32, [_first(), (LES, 30, 7.5, [("CO", "59", 12.5)])])
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(32, LES), 250)], lines
+
+
+@pytest.mark.parametrize("taught", [14, 13])
+def test_a_share_is_learned_from_fifteen_later_procedures(kind, taught):
+    """Detection learns a payer's share from fifteen later procedures or more. Fourteen claims on which Testcare allowed
+    the smaller excision 75% of its rate, and the line judged (allowed half), make fifteen: the share is 75% and the line
+    $50 short. Thirteen and the line make fourteen, too few: the usual half holds and the line is paid."""
+    c = kind.conn
+    _rates(c)
+    _learned(c, 150, n=taught)
+    _day(c, 31, [_first(), _second(100)])
+    r, lines, _w = _short(kind)
+    assert lines == ([(_key(31, LES), 5000)] if taught == 14 else []), (taught, lines)
+
+
+@pytest.mark.parametrize("rate_lines", [10, 9])
+def test_a_share_is_learned_against_a_rate_of_ten_lines_or_more(kind, rate_lines):
+    """Detection learns a share only against a rate that rests on ten lines or more. With the smaller excision's $200
+    rate on ten claims, fifteen claims allowing it $150 as a second procedure teach a share of 75%, and a second
+    procedure of another excision (11403, its $240 rate on sixty claims) allowed $120 is $60 short of that share. With
+    the rate on nine claims (a rate still, too few to learn a share against), the usual half holds and the line is
+    paid."""
+    c = kind.conn
+    _rate(c, LES, LES_RATE, rate_lines, start=400, charge=LES_CHARGE)
+    _rate(c, EXC, EXC_RATE, 60, start=500, charge=EXC_CHARGE)
+    _rate(c, "11403", 240, 60, start=600, charge=350)
+    _learned(c, 150)
+    _day(c, 31, [_first(), ("11403", 350, 120, [("CO", "59", 120)])])
+    r, lines, _w = _short(kind)
+    assert lines == ([(_key(31, "11403"), 6000)] if rate_lines == 10 else []), (rate_lines, lines)
+
+
+def test_a_later_procedure_is_owed_no_more_than_its_charge(kind):
+    """A payer allows the lesser of the charge and what its rule allows: the smaller excision charged $90 as the claim's
+    second procedure, below its half of the $200 rate, is owed $90. Allowed $60, it is $30 short (never $40 short of the
+    half, nor short of nothing at the half of its charge)."""
+    c = kind.conn
+    _rates(c)
+    _day(c, 31, [_first(), (LES, 90, 60, [])])
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(31, LES), 3000)], lines
+
+
+def test_a_learned_share_is_the_years_own(kind):
+    """Testcare allowed a second excision half its rate in 2025 and 75% in 2026 (fifteen claims each year): each year's
+    share is its own. A second excision of Dec 31, 2025 allowed $100 (half) is that year's cut; the same on Jan 1, 2026
+    is $50 short of 2026's share."""
+    c = kind.conn
+    _rates(c, start=400, svc="2025-06-02", paid_on="2025-06-16")
+    _rates(c, start=600, svc="2026-01-05", paid_on="2026-01-20")
+    _learned(c, 100, start=800, svc="2025-06-02", paid_on="2025-06-16")
+    _learned(c, 150, start=900, svc="2026-01-05", paid_on="2026-01-20")
+    _day(c, 31, [_first(), _second(100)], svc="2025-12-31", paid_on="2026-01-20")
+    _day(c, 32, [_first(), _second(100)], svc="2026-01-01", paid_on="2026-01-20")
+    r, lines, _w = _short(kind, "2026-03-01")
+    assert lines == [(_key(32, LES, "2026-01-01"), 5000)], lines
+
+
+def test_a_year_with_no_share_of_its_own_takes_the_payers_share_of_its_other_years(kind):
+    """Testcare's 2026 remittances teach a share of 75% (fifteen claims); its 2025 ones hold too few later procedures to
+    teach one. A second excision of Dec 31, 2025 allowed $100 is held to the share the payer's other years teach, as
+    detection reads a payer's share across its years: $50 short, as on Jan 1, 2026. Another payer that teaches no share
+    in any year is held to the usual half: its line allowed $100 is paid."""
+    c = kind.conn
+    _rates(c, start=400, svc="2025-06-02", paid_on="2025-06-16")
+    _rates(c, start=600, svc="2026-01-05", paid_on="2026-01-20")
+    _learned(c, 150, start=900, svc="2026-01-05", paid_on="2026-01-20")
+    _rates(c, start=1000, svc="2025-06-02", paid_on="2025-06-16", payer=OTHER_PAYER)
+    _day(c, 31, [_first(), _second(100)], svc="2025-12-31", paid_on="2026-01-20")
+    _day(c, 32, [_first(), _second(100)], svc="2026-01-01", paid_on="2026-01-20")
+    _day(c, 33, [_first(), _second(100)], svc="2025-12-31", paid_on="2026-01-20", payer=OTHER_PAYER)
+    r, lines, _w = _short(kind, "2026-03-01")
+    assert lines == [(_key(31, LES, "2025-12-31"), 5000), (_key(32, LES, "2026-01-01"), 5000)], lines
+
+
+def test_a_third_procedures_share_is_learned_apart_from_a_seconds(kind):
+    """Testcare allows a second excision half its rate and a third a quarter (fifteen claims of three procedures):
+    detection learns the two shares apart. A third procedure allowed $50 is its quarter's cut; a second allowed $50 is
+    $50 short of its half. (The audit's band passed both: a quarter of the rate.)"""
+    c = kind.conn
+    _rates(c)
+    _learned(c, 100, third=50)
+    _day(c, 31, [_first(), _second(100), _second(50)])
+    _day(c, 32, [_first(), _second(50)])
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(32, LES), 5000)], lines
+
+
+def test_a_later_procedure_at_a_pa_or_nps_85_percent_of_the_share_is_no_short_payment(kind):
+    """A PA's or NP's second excision allowed $85: 85 percent of the half of its rate, the payer's rate for the clinician
+    and its multiple-procedure cut together. No short payment (the audit read it $115 short of the full rate)."""
+    c = kind.conn
+    _rates(c)
+    _day(c, 31, [_first(), _second(85)])
+    r, lines, _w = _short(kind)
+    assert lines == [], lines
+
+
+def test_the_payers_rate_is_read_on_its_first_procedures(kind):
+    """A procedure the payer cut as a later one is no evidence of its full rate: twenty claims paid the smaller excision
+    $200 as their only procedure, fourteen more paid it $100 as their second, and fourteen paid it $100 alone under the
+    payer's multiple-procedure reason (the day's larger procedure on another claim). The rate is $200 (twenty lines, all
+    at it), as detection reads it on full-rate lines; read with either kind of cut line, no amount held 60% of the lines
+    and the excision paid $140 as its claim's only procedure was never judged: it is $60 short."""
+    c = kind.conn
+    _rate(c, LES, LES_RATE, 20, start=400, charge=LES_CHARGE)
+    _rate(c, EXC, EXC_RATE, 20, start=500, charge=EXC_CHARGE)
+    for i in range(14):
+        _day(c, 600 + i, [_first(), _second(100)], svc="2026-02-01", paid_on="2026-02-05")
+        _day(c, 700 + i, [_second(100)], svc="2026-02-01", paid_on="2026-02-05")
+    _day(c, 31, [_second(140, cut=False)])
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(31, LES), 6000)], lines
+
+
+def test_a_later_procedure_of_a_plan_is_held_to_its_plans_own_rate_and_share(kind):
+    """An employer group (REF*1L) pays the smaller excision its own rate: $160 on six claims where it was the only
+    procedure; on six more it was the second, allowed $80, half of the group's rate. Its second excision allowed $64 (40%
+    of the group's rate) is $16 short of the group's half: never $36 short of the payer's half of $200, nor $96 short of
+    the group's full rate. One allowed $72 (45% of the group's rate) is the group's cut. (Read with its second
+    procedures, the group had no rate of its own.)"""
+    c = kind.conn
+    _rates(c)
+    for i in range(6):
+        _visit(c, 600 + i, LES, 160, charge=LES_CHARGE, group="BIG001")
+        _day(c, 700 + i, [_first(), _second(80)], group="BIG001")
+    _day(c, 31, [_first(), _second(64)], group="BIG001")
+    _day(c, 32, [_first(), _second(72)], group="BIG001")
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(31, LES), 1600)], lines

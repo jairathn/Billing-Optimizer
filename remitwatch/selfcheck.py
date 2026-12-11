@@ -7199,13 +7199,15 @@ def _second_end(conn: sqlite3.Connection, second: str, svc: str | None, first_pa
 ALLOWED_SQL = """CASE WHEN b.line_key IS NOT NULL THEN MAX(l.allowed_cents, l.charge_cents - COALESCE(b.payer_adj, 0))
                       ELSE COALESCE(l.allowed_cents, 0) END"""
 # the place of service of a line as detection reads it (detect.load, _fill_setting): the remittance's own (CLP08), else
-# that of the claim id's latest 837 (temp.sc_pos), which is never read over the remittance's
+# that of the claim id's latest 837 (temp.sc_pos), which is never read over the remittance's. Last, the line's rank as a
+# later procedure (temp.sc_mppr: None for any other line)
 SHORT_PAY_SQL = f"""SELECT l.line_key, l.patient_control_number, l.service_date, l.procedure_code, l.payment_date, l.payer_name,
                           c.claim_filing_indicator, {ALLOWED_SQL}, COALESCE(l.paid_cents, 0), l.modifiers,
                           c.contract_class, c.payer_id, COALESCE(l.charge_cents, 0), l.line_control_number,
-                          NULLIF(TRIM(c.group_number), ''), l.payer_id, COALESCE(NULLIF(c.facility_type_code, ''), p.pos)
+                          NULLIF(TRIM(c.group_number), ''), l.payer_id, COALESCE(NULLIF(c.facility_type_code, ''), p.pos), m.rk
                    FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
                    LEFT JOIN temp.sc_b6 b ON b.line_key = l.line_key LEFT JOIN temp.sc_pos p ON p.pcn = l.patient_control_number
+                   LEFT JOIN temp.sc_mppr m ON m.line_key = l.line_key
                    WHERE COALESCE(t.superseded, 0) = 0 AND l.claim_status_code IN ('1','19') AND COALESCE(l.paid_cents, 0) > 0
                      AND COALESCE(l.paid_units, 1) = 1 AND l.service_date >= ? AND l.procedure_code GLOB '[0-9][0-9][0-9][0-9][0-9]'"""
 # the services a payer split into pieces: lines of one claim id, date, code and remittance day that share the service's
@@ -7351,6 +7353,107 @@ def _pos_table(conn: sqlite3.Connection) -> None:
         conn.execute(f"INSERT INTO temp.sc_pos (pcn, pos) {POS_837_SQL.format(marks=','.join('?' * len(fac)))}", fac)
 
 
+# the lines a payer can have cut as a later procedure, as detection ranks a claim's reducible procedures (detect.load,
+# surg_rank): the codes codes.MPPR_CODES lists, never an add-on (temp.sc_mppr_codes), that the payer allowed something
+# for, highest allowed first on each claim of a remittance, whatever their dates; kept where ranked second or later, or
+# where the payer cut the line under its multiple-procedure reason itself (CARC 59: the day's larger procedure can be on
+# another claim), with its rank. Read beside temp.sc_b6, as ALLOWED_SQL
+MPPR_RANK_SQL = f"""SELECT line_key, rk FROM (
+                        SELECT l.line_key AS line_key,
+                               ROW_NUMBER() OVER (PARTITION BY l.claim_key ORDER BY {ALLOWED_SQL} DESC, l.line_key) AS rk,
+                               l.line_key IN (SELECT a.line_key FROM adjustments a WHERE a.reason_code = '59') AS c59
+                        FROM lines l LEFT JOIN temp.sc_b6 b ON b.line_key = l.line_key
+                        WHERE ({ALLOWED_SQL}) > 0 AND l.procedure_code IN (SELECT code FROM temp.sc_mppr_codes))
+                    WHERE rk > 1 OR c59"""
+# a payer's multiple-procedure share, as detection learns and applies it (detect.build_baselines, run_line_rules): a later
+# procedure allowed within MPPR_TOLERANCE of its share of the rate is that cut. The share is learned from MPPR_MIN_LINES
+# or more later procedures of codes whose rate rests on MPPR_RATE_LINES lines or more: the median of what was allowed as
+# a share of the rate, snapped to one of MPPR_SHARES within MPPR_SNAP; else the usual half (MPPR_USUAL)
+MPPR_TOLERANCE, MPPR_SNAP, MPPR_MIN_LINES, MPPR_RATE_LINES = 0.07, 0.08, 15, 10
+MPPR_SHARES, MPPR_USUAL = (1.0, 0.75, 0.5, 0.25), 0.5
+
+
+def _mppr_table(conn: sqlite3.Connection, codes) -> None:
+    """temp.sc_mppr: each line a payer can have cut as a later procedure (MPPR_RANK_SQL), with its rank on its claim (1 for
+    a first procedure cut under CARC 59), indexed by line for SHORT_PAY_SQL; the codes it ranks in temp.sc_mppr_codes.
+    One pass over the lines and one over the adjustments, beside temp.sc_b6. Both dropped by their caller."""
+    from .codes import ADD_ON_CODES
+    for tb in ("sc_mppr", "sc_mppr_codes"):
+        conn.execute(f"DROP TABLE IF EXISTS temp.{tb}")
+    conn.execute("CREATE TEMP TABLE sc_mppr_codes (code TEXT PRIMARY KEY)")
+    conn.executemany("INSERT INTO temp.sc_mppr_codes (code) VALUES (?)", [(c,) for c in sorted(set(codes) - ADD_ON_CODES)])
+    conn.execute(f"CREATE TEMP TABLE sc_mppr AS {MPPR_RANK_SQL}")
+    conn.execute("CREATE INDEX temp.ix_sc_mppr ON sc_mppr(line_key)")
+
+
+def _priced_apart(mods: str | None, memo: dict) -> bool:
+    """Whether a line's modifiers (its JSON list) price its service apart (detection's PRICING_MODIFIERS: a part, both
+    sides, a reduced or an assistant's service...): such a later procedure is no evidence of the share its payer allows
+    one, while one under any other modifier (a distinct lesion, a side) is, as detection learns the share. Remembered per
+    value; a list that cannot be read is priced apart."""
+    got = memo.get(mods)
+    if got is None:
+        from .detect import PRICING_MODIFIERS
+        try:
+            vals = json.loads(mods) if mods else []
+            got = not isinstance(vals, list) or any(str(m).strip() in PRICING_MODIFIERS for m in vals)
+        except ValueError as exc:
+            _caught(exc, "selfcheck.priced_apart")
+            got = True
+        memo[mods] = got
+    return got
+
+
+def _mppr_shares(later_paid: dict, usual: dict) -> dict:
+    """The share of its rate each rate base allows a later procedure, as detection learns it (mppr_pct): {(base, year,
+    rank class): share} from that year's later procedures, and {(base, rank class): share} from all its years (detection
+    reads a payer's share across its years: the share of a year that teaches none of its own). The rank class is 2 for
+    a second procedure, 3 for a third or later. `later_paid` counts what each base allowed its later procedures, by code,
+    year, setting and rank class (those under a modifier that does not price them apart too: _priced_apart); a code
+    counts where its rate (`usual`) rests on MPPR_RATE_LINES lines or more."""
+    ratios: dict[tuple, list] = defaultdict(list)
+    for (base, code, yr, setting, cls), cnt in later_paid.items():
+        u = usual.get((base, code, yr, setting))
+        if u and u[2] >= MPPR_RATE_LINES:
+            for amt, m in cnt.items():
+                ratios[(base, yr, cls)].extend([amt / u[0]] * m)
+                ratios[(base, cls)].extend([amt / u[0]] * m)
+    out = {}
+    for k, vals in ratios.items():
+        if len(vals) >= MPPR_MIN_LINES:
+            med = sorted(vals)[len(vals) // 2]
+            snap = min(MPPR_SHARES, key=lambda p: abs(p - med))
+            if abs(snap - med) <= MPPR_SNAP:
+                out[k] = snap
+    return out
+
+
+def _share_of(shares: dict, base: str, yr: str, rk: int | None) -> float | None:
+    """The share of its rate a later procedure is owed (None for any other line): its rate base's for that year and rank
+    class (a first procedure cut under CARC 59 is read as a second), else its base's across its years, else the usual
+    half (_mppr_shares)."""
+    if rk is None:
+        return None
+    cls = min(max(rk, 2), 3)
+    return shares.get((base, yr, cls)) or shares.get((base, cls)) or MPPR_USUAL
+
+
+def _expected(rate: int, charge: int, share: float | None) -> int:
+    """What a line is owed against a rate: the rate, or a later procedure's share of it, capped at the charge (a payer
+    allows the lesser of the two)."""
+    exp = rate if share is None else int(round(rate * share))
+    return min(exp, int(charge)) if charge and charge > 0 else exp
+
+
+def _paid_as_cut(allowed: int, rate: int, exp: int, share: float | None, code: str, mppr: frozenset) -> bool:
+    """Whether what a line was allowed is a cut it is due against a rate (exp: _expected): for a later procedure, its
+    share of the rate within MPPR_TOLERANCE (detection's MPPR_EXCESS starts below it), or a PA's or NP's 85% of the share;
+    for any other line, a known cut of the rate (_a_cut)."""
+    if share is None:
+        return _a_cut(allowed, (rate, exp), code, mppr)
+    return allowed / rate >= share - MPPR_TOLERANCE or _a_cut(allowed, (exp,), code, frozenset())
+
+
 def _made_up_since(facts: _Facts, key: tuple, grp: str, paid_on: str, exp: int, short: int) -> bool:
     """Whether the payer that paid a service short made it up since, read from its later answers (states: paid_later_835,
     on its own): what it paid after the short answer (a reversal takes its payment back) reaches 95% of the shortfall, or
@@ -7375,13 +7478,21 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
     """Short payments (answer key R8, simplified): a 2025+ one-unit CPT line its payer paid, with no modifier, below the
     payer's own consistent rate for the code that year (the most frequent allowed amount, at least 60% of at least 8 lines)
     by more than max($2, 3%), where the amount paid is not one the payer pays regularly (10% of its lines: another
-    schedule) and not a known cut (the non-physician 85%, a multiple-procedure 50%, 75% or 25%), inside the window (a line
-    past it is counted past its window). The allowed amount is read as detection reads it (ALLOWED_SQL: a B6 that only
-    repeats the payment beside a patient share is the charge less the payer's adjustments), for the rates and the lines;
-    the rate is capped at the line's charge (a payer allows the lesser of the two); a service the payer split is judged by
-    its pieces together (SPLIT_SQL); and a shortfall the same payer made up since (_made_up_since), or that EMA shows paid
-    in full by insurance and the patient with no balance (states: paid_in_full_ema), is no money. Each line is read in its
-    own product, as detection reads it (_Plans): the rates are kept by rate base (a plan whose contract class names
+    schedule) and not a known cut (the non-physician 85%; a multiple-procedure 50%, 75% or 25% of a reducible procedure
+    first on its claim, whose day's larger procedure can be on another claim), inside the window (a line past it is
+    counted past its window). A claim's reducible procedures (codes.MPPR_CODES, never an add-on) are ranked as detection
+    ranks them, highest allowed first (temp.sc_mppr): the rates are read on first procedures only, as detection reads
+    them on full-rate lines, and a second or later procedure, or one the payer cut under its multiple-procedure reason
+    (CARC 59), is owed the payer's share of its rate for its year and rank, learned from the payer's own later procedures
+    as detection learns it (_mppr_shares: the year's, else its other years', else the usual half). Allowed that share
+    within seven points, or a PA's or NP's 85% of it, it is the payer's cut (_paid_as_cut); short of it, it is counted at
+    what it is short of the share (detection's MPPR_EXCESS), never at the full rate's gap. The allowed amount is read as
+    detection reads it (ALLOWED_SQL: a B6 that only repeats the payment beside a patient share is the charge less the
+    payer's adjustments), for the rates, the ranks and the lines; the rate is capped at the line's charge (a payer allows
+    the lesser of the two); a service the payer split is judged by its pieces together (SPLIT_SQL); and a shortfall the
+    same payer made up since (_made_up_since), or that EMA shows paid in full by insurance and the patient with no
+    balance (states: paid_in_full_ema), is no money. Each line is read in its own product, as detection reads it
+    (_Plans): the rates are kept by rate base (a plan whose contract class names
     another line of business is read in that line's base), and a line is held to the lower of its base's rate and the
     rate of its own plan (its employer group, product type or contract class, or the product in its office's state,
     the first with a rate of its own: _plan_rate), so a plan that pays less is the owner's contract question, never a
@@ -7401,25 +7512,47 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
     except ImportError:
         mppr = frozenset()
     try:
-        _b6_table(conn)
-        _pos_table(conn)
+        _short_pay_tables(conn, mppr)
         return _short_pay_lines(facts, idx, mppr)
     finally:
-        for tb in ("sc_b6", "sc_pos"):
+        for tb in SHORT_PAY_TABLES:
             conn.execute(f"DROP TABLE IF EXISTS temp.{tb}")
 
 
+# the temporary tables SHORT_PAY_SQL reads beside the store (_short_pay_tables), dropped once the rule has run
+SHORT_PAY_TABLES = ("sc_b6", "sc_pos", "sc_mppr", "sc_mppr_codes")
+
+
+def _short_pay_tables(conn: sqlite3.Connection, mppr) -> None:
+    """The temporary tables SHORT_PAY_SQL reads, in order (the ranks read the allowed amounts beside temp.sc_b6): the
+    allowed amounts (_b6_table), the places of service (_pos_table) and the later procedures (_mppr_table, of the codes
+    `mppr`). Whoever reads SHORT_PAY_SQL builds them so and drops SHORT_PAY_TABLES after."""
+    _b6_table(conn)
+    _pos_table(conn)
+    _mppr_table(conn, mppr)
+
+
 def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
-    """_cov_short_pay's passes, beside temp.sc_b6 and temp.sc_pos: the rates by rate base and setting, the lines short of
-    them, the rates of those lines' own plans in their setting, then each line judged."""
+    """_cov_short_pay's passes, beside SHORT_PAY_TABLES: the rates by rate base and setting (first procedures only) with
+    the payer's shares of them for later procedures, the lines short of them, the rates of those lines' own plans in
+    their setting, then each line judged."""
     from .codes import pos_class
     conn = facts.conn
     plans = _Plans()
     modes: dict[tuple, Counter] = defaultdict(Counter)
+    later_paid: dict[tuple, Counter] = defaultdict(Counter)
+    priced: dict = {}
     for (_lk, _pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, _grp_no,
-         lpid, pos) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
-        if allowed > 0 and not (mods and mods not in ("[]", "")):
+         lpid, pos, rk) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
+        if allowed <= 0:
+            continue
+        plain = not (mods and mods not in ("[]", ""))
+        if rk is None and plain:
             modes[(plans.base(name, cfi, cc, lpid), code, str(svc)[:4], pos_class(pos))][allowed] += 1
+        elif rk is not None and rk >= 2 and (plain or not _priced_apart(mods, priced)):
+            # a later procedure is no evidence of the full rate (detection reads its rates on first procedures only),
+            # but of the share the payer allows one (_mppr_shares), whether or not it names a distinct lesion or side
+            later_paid[(plans.base(name, cfi, cc, lpid), code, str(svc)[:4], pos_class(pos), min(rk, 3))][allowed] += 1
     usual = {}
     for k, cnt in modes.items():
         n = sum(cnt.values())
@@ -7427,10 +7560,12 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
         if n >= 8 and m / n >= 0.6:
             usual[k] = (top, cnt, n)
     del modes
+    shares = _mppr_shares(later_paid, usual)
+    del later_paid
     splits = {tuple(r[:5]): (int(r[5] or 0), int(r[6] or 0)) for r in conn.execute(SPLIT_SQL, (SERVICE_FROM,))}
     short = []
     for (lk, pcn, svc, code, paid_on, name, cfi, allowed, paid, mods, cc, pid, charge, lcn, grp_no,
-         lpid, pos) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
+         lpid, pos, rk) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
         if (mods and mods not in ("[]", "")) or is_facility(pcn) or allowed <= 0:
             continue
         base, yr, setting = plans.base(name, cfi, cc, lpid), str(svc)[:4], pos_class(pos)
@@ -7448,11 +7583,15 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
         if lcn and (pcn, svc, code, paid_on, lcn) in splits:
             # a service the payer split (pieces sharing its line control number on one remittance): judged together
             allowed, charge = splits[(pcn, svc, code, paid_on, lcn)]
-        # the payer allows the lesser of the charge and its rate: never more than the charge is owed
-        exp = min(rate, int(charge)) if charge and charge > 0 else rate
-        if exp - allowed <= max(200, int(rate * 0.03)) or cnt.get(allowed, 0) >= 0.10 * n or _a_cut(allowed, (rate, exp), code, mppr):
+        # a later procedure is owed the payer's share of its rate (detection's MPPR_EXCESS), any other line the rate; the
+        # payer allows the lesser of the charge and that: never more than the charge is owed
+        share = _share_of(shares, base, yr, rk)
+        exp = _expected(rate, charge, share)
+        if exp - allowed <= max(200, int(rate * 0.03)) or cnt.get(allowed, 0) >= 0.10 * n \
+                or _paid_as_cut(allowed, rate, exp, share, code, mppr):
             continue
-        short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated))
+        short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated,
+                      share))
     del usual, splits
     if not short:
         return []
@@ -7464,24 +7603,25 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
     if want:
         codes_years = {(w[1], w[2]) for w in want}
         for (_lk, pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, grp_no,
-             lpid, pos) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
+             lpid, pos, rk) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
             yr = str(svc)[:4]
-            if allowed > 0 and (code, yr) in codes_years and not (mods and mods not in ("[]", "")):
+            # a plan's rate is read on its first procedures only, as its payer's is
+            if allowed > 0 and (code, yr) in codes_years and not (mods and mods not in ("[]", "")) and rk is None:
                 setting = pos_class(pos)
                 for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
                     if (k, code, yr, setting) in want:
                         own[(k, code, yr, setting)][allowed] += 1
     out = []
-    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated in short:
+    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share in short:
         rate = base_rate
         for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
             got = _plan_rate(own.get((k, code, str(svc)[:4], setting)))
             if got is not None:
                 rate = min(base_rate, got)      # a plan that pays more never makes a line short
                 break
-        exp = min(rate, int(charge)) if charge and charge > 0 else rate
+        exp = _expected(rate, charge, share)    # a later procedure: the payer's share of its plan's rate
         gap = exp - allowed
-        if rate < base_rate and (gap <= max(200, int(rate * 0.03)) or _a_cut(allowed, (rate, exp), code, mppr)):
+        if rate < base_rate and (gap <= max(200, int(rate * 0.03)) or _paid_as_cut(allowed, rate, exp, share, code, mppr)):
             continue                            # its own plan's rate, or a cut of it: no short payment
         grp, kind = _group_kind(name, cfi)
         key = (bill_of(pcn), str(svc)[:10], code)
