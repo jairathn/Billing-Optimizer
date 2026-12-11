@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:48:39 +0000
+Subject: [PATCH 11/13] Money on the table: a check with no trusted link reads
+ its payment's own fee as C4 does (NP12, review)
+
+The review of NP12 found the fee left out for a check whose payment has no
+link the audit trusts (one bill's link in conflict, or the ASC's facility
+claim). Such a check is capped at what it is short by, and C4's claim-by-claim
+reading, which takes a shortfall no larger than the payment's own fee as the
+fee, is not read for it. Since NP12 gave up C4's 0.5% share, a vendor's fee of
+any size above $1 on such a check was counted as money to post: money that
+never arrived.
+
+Now the payments of a check with no trusted link have their own fees read as
+C4 reads them (ema_checks._trace_fees: a PLB CS or AH naming no claim). What the
+check is short by beyond what its linked payments are missing (C4's reading of
+those), less the payer's own recoveries (NP11), is the fees when it is no
+larger than the fees and $1: explained, never money to post. A larger
+shortfall is not the fee and stays whole, as C4 reads it; a linked payment's
+missing money is never taken for another payment's fee; and the cap is never
+more than the check is short by. A read that fails is logged and reads no fee.
+
+Tests: tests/test_audit_unposted_more.py (the review's $40 fee on the big check
+with one bill's link in conflict, a smaller fee that explains nothing, and a
+check split over a linked payment and one with a fee), on the file store, the
+compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py           | 24 ++++++++++++--
+ tests/test_audit_unposted_more.py | 55 +++++++++++++++++++++++++++++++
+ 2 files changed, 76 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index d141aeed11ed532c2a422fe45bb7ad392233e825..0205ff5776f1655ae9b8ca7c4392d1936b1f8ed9 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7113,7 +7113,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     the bill-by-bill comparison has already netted the payer's own takebacks). A check whose payment has no such link is
+     capped at what it is short by less the money the payer added to the payment's own lines and kept back on the same
+     remittance (_own_recoveries, NP11: C4's P4, as its claim-by-claim reading nets it): EMA's posting of the deposit is
+-    the whole payment, so that money is explained, never to post. A check is one payer's (NP7): its 835s and
++    the whole payment, so that money is explained, never to post. What it is short by beyond what its linked payments
++    are missing is, when no larger than its other payments' own fees and $1 (ema_checks._trace_fees: a PLB CS or AH
++    naming no claim), those fees, as C4's reading takes a payment's fee: money the vendor kept, that never arrived; a
++    larger shortfall is not the fee (NP12, review). A check is one payer's (NP7): its 835s and
+     EMA's checks are keyed by the check's number and the payer group (ema_reports' groups for the 835's payer name and
+     for EMA's, compared by company where the two can spell a product apart: ema_checks._family), so a number another
+     payer used is another check; EMA's money under the number goes to the 835 the ledger matched it to (its trace_key,
+@@ -7127,7 +7130,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment with no check number has no
+     check."""
+     from . import ema_reports as er
+-    from .ema_checks import DIFF_MIN, _family, payment_shortfalls
++    from .ema_checks import DIFF_MIN, _family, _trace_fees, payment_shortfalls
+     from .ema_ledger import check_key
+     want = {str(t) for t in tks if t}
+     out_tk: dict[str, tuple] = {}
+@@ -7255,18 +7258,33 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+             _caught(exc, "whole_check")
+             missing = {}
+     own: dict[str, int] = {}
++    fees: dict[str, int] = {}
+     if len(linked) < len(short_ones):
++        bare = {tk: day for tk, day in short_ones.items() if tk not in linked}
+         try:
+-            own = _own_recoveries(conn, {tk: day for tk, day in short_ones.items() if tk not in linked})
++            own = _own_recoveries(conn, bare)
+         except sqlite3.Error as exc:
+             _caught(exc, "whole_check_own")
+             own = {}
++        try:
++            fees = _trace_fees(conn, bare)
++        except sqlite3.Error as exc:
++            _caught(exc, "whole_check_fee")
++            fees = {}
+     for k, ms in members.items():
+         c = checks[k]
+         if not c["full"]:
+             # a payment with no trusted link is capped at what it paid, less what its payer added to its own lines and kept
+             # back in the same breath (NP11): the linked ones' claim-by-claim reading has netted that already
+             back = sum(own.get(tk, 0) for tk, _d in ms)
++            fee = sum(fees.get(tk, 0) for tk, _d in ms)
++            if fee:
++                # and what the check is short by beyond what its linked payments are missing, when no larger than those
++                # payments' own fees and $1, is the fees, as C4 reads a payment's fee: money its vendor kept, that never
++                # arrived (NP12, review). A larger shortfall is not the fee, and stays whole
++                bare_short = c["short"] - back - sum(missing.get(tk, paid.get(tk, 0)) for tk, _d in ms if tk in linked)
++                if 0 < bare_short <= fee + DIFF_MIN:
++                    back += bare_short
+             c["cap"] = max(0, min(c["short"] - back, sum(missing.get(tk, paid.get(tk, 0)) for tk, _d in ms)))
+     return out_tk, checks
+ 
+diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
+index 51701b5ea719464b012369fbc0d510122d68a8a1..67a66fc792076cde2f2eed2d9c5d6aa0b333d123 100644
+--- a/tests/test_audit_unposted_more.py
++++ b/tests/test_audit_unposted_more.py
+@@ -10,6 +10,8 @@ each fixed in the audit's own rule (never detection's code):
+   be told.
+ - NP12: a check is posted in full only within $1 (or over), never within C4's 0.5% share: a large check's short line goes
+   to the posted-elsewhere note only up to what EMA posted over the 835 on the check's other bills; the rest stays a line.
++  A payment with no link the audit trusts has its own fee read as C4 reads it: a shortfall no larger than the fee (and
++  $1), beyond what the check's linked payments are missing, is the fee.
+ - NP-L (the line lookup): a line of money to post is listed and named only by an item that asks someone to post it (the
+   payment's REMIT_NOT_POSTED item, or one of that kind on the service); an item of another kind on the service neither
+   lists it nor is named by its gap, and a person's decision on the service still holds it.
+@@ -500,6 +502,59 @@ def test_np12_the_payments_own_fee_explains_what_the_big_check_is_short_by(world
+     assert o["gaps"] == [] and not moved(o)[0] and o["row"].get("explained_cents") == 4000
+ 
+ 
++def unlinked_run(w: World, monkeypatch, build, bill: int) -> dict:
++    """one_run, with the link EMA's postings made for `bill` marked in conflict (two EMA claims vote for it) before detection
++    runs: the payment that paid it has no link the audit trusts, so C4's claim-by-claim reading is not read for it."""
++    rows, pcns = [], []
++    tks = build(w.s, rows, pcns)
++    frame(w.s, rows, pcns)
++    G.load(w.s, w.lg, w.tmp, rows, G.pairs(*sorted(set(pcns))))
++    w.s.conn.execute("UPDATE ema_link_map SET conflict = 1 WHERE bill = ?", (F.claim_id(bill)[:-4],))
++    w.s.conn.commit()
++    G.run(w.s, today=TODAY)
++    o = observe(w, TODAY, monkeypatch)
++    o["tks"], o["items"] = tks, items(w)
++    return o
++
++
++@pytest.mark.parametrize("fee,explained", [(40, 4000), (10, None)], ids=["the_fee", "a_smaller_fee"])
++def test_np12_a_fee_explains_what_a_big_check_with_no_trusted_link_is_short_by(world, monkeypatch, fee, explained):
++    """(Review.) The fee case with bill 219's link in conflict: no link the audit trusts, so the check is capped at what it is
++    short by, and no claim-by-claim reading sees the fee. A shortfall no larger than the payment's own fee (and $1) is the
++    fee, as C4 reads it: the $40 the vendor kept never arrived, explained (before: a gap). A fee of $10 explains none of
++    the $40 (C4's reading: the shortfall is not the fee), which stays money to post."""
++    o = unlinked_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, fee=fee), 219)
++    assert not moved(o)[0] and o["row"].get("explained_cents") == explained, (o["row"], o["elsewhere"])
++    assert o["gaps"] == ([] if explained else [gap(200, 4000, "posted_short", cpt="99214")])
++
++
++def split_with_a_fee(s, rows, pcns, *, on_250: float = 60, on_251: float = 100):
++    """One check, 880000250, split over two 835s of 20 Mar: the first paid claim 250 $100, the second claim 251 $100, and
++    the second's vendor kept $40 of its deposit (a PLB CS naming no claim). EMA posted claim 250 at `on_250` and claim 251
++    at `on_251` under the check: by default claim 251 in full and claim 250 $40 short, which is the check's $40."""
++    out = {"linked": G.remit(s, trace="880000250", paid_on="2026-03-20",
++                             claims=[{"pcn": F.claim_id(250), "lines": [G.ln("99213", 150, 100, [("CO", "45", 50)])]}]),
++           "fee": G.remit(s, trace="880000250", paid_on="2026-03-20", plb=[("CS", "PROCESSING FEE", 40)],
++                          claims=[{"pcn": F.claim_id(251), "lines": [G.ln("99213", 150, 100, [("CO", "45", 50)])]}])}
++    rows += [G.charge(F.link_no(250)), G.charge(F.link_no(251))]
++    rows += [G.pay(F.link_no(n), "880000250", dollars, posted=D(2026, 3, 24)) for n, dollars in ((250, on_250), (251, on_251))
++             if dollars]
++    pcns += [250, 251]
++    return out
++
++
++@pytest.mark.parametrize("on_250,on_251,moved_cents", [(60, 100, None), (0, 160, 6000)], ids=["posted_short", "on_the_other_claim"])
++def test_np12_the_fee_of_a_payment_with_no_trusted_link_never_explains_what_a_linked_one_is_missing(world, monkeypatch, on_250,
++                                                                                                     on_251, moved_cents):
++    """A guard: the check's two payments, one with a link the audit trusts (claim 250's) and one without (claim 251's link is
++    in conflict) that carries the vendor's $40 fee. The check is $40 short, and C4's claim-by-claim reading finds the linked
++    payment missing $40 (EMA posted claim 250 $60), or all its $100 (EMA posted it on claim 251): no part of the check's
++    shortfall is left for the other payment's fee, so $40 stays money to post on claim 250, never more than the check is
++    short by (the rest of claim 250's $100 is on claim 251: a posting to move)."""
++    o = unlinked_run(world, monkeypatch, lambda s, r, p: split_with_a_fee(s, r, p, on_250=on_250, on_251=on_251), 251)
++    assert o["gaps"] == [gap(250, 4000, "posted_short")] and moved(o)[1] == moved_cents, (o["gaps"], o["row"], o["elsewhere"])
++    assert not o["row"].get("explained_cents"), o["row"]
++
+ 
+ # ================================================ NP-L: only an item that asks someone to post the money lists or names it
+ SVC_L = "2026-08-20"
+-- 
+2.43.0
+

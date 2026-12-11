@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 13:14:31 +0000
+Subject: [PATCH 13/13] Money on the table: the bill-by-bill comparison's
+ docstring names the copies it leaves out (NP8 (3), review)
+
+_bill_postings leaves out every remittance in `info`, which now holds the
+copies _non_copies finds (a 'NON' or $0 remittance the ledger gave EMA's check
+beside its funded twin) as well as the informational remittances no EMA check
+names. Its docstring said only the second; it now says both. No change in what
+the audit counts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 0d8d868a76c48de8a470c8f8e68e905e207fbb3e..a2f316d91b2a66f4984e86a07f3fe85377fe640d 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6905,11 +6905,12 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+     (_place_bill). A bill EMA has no lines for: what a check EMA never posted paid it is to post, less what a takeback
+     naming its claims took beyond what the checks EMA posted paid it (NP8 (4)), and what a check EMA posted paid it is
+     counted apart (nolines: not checked line by line). A remittance that moved no money (`info`: BPR04
+-    'NON' or $0, no recovery took it, no EMA check under its number) is no bill's 835 money (NP8 (3)): the money it reports
+-    came, if at all, on another 835, so counting it would make EMA's posting of that one look short. A claim of a check EMA
+-    never posted that Production cannot show (`blind`: {(payment, claim id)}, NP6b) is left out the same way: EMA's side of
+-    it is not in the report, so its money would make the bill look short. The candidates are found in one pass over the
+-    run's own 835 table; only their bills are read again (through the claim index the compact store keeps)."""
++    'NON' or $0, no recovery took it, no EMA check under its number, or a copy of a funded check EMA posted: _non_copies) is
++    no bill's 835 money (NP8 (3)): the money it reports came, if at all, on another 835, so counting it would make EMA's
++    posting of that one look short. A claim of a check EMA never posted that Production cannot show (`blind`: {(payment,
++    claim id)}, NP6b) is left out the same way: EMA's side of it is not in the report, so its money would make the bill
++    look short. The candidates are found in one pass over the run's own 835 table; only their bills are read again
++    (through the claim index the compact store keeps)."""
+     conn = facts.conn
+     if not facts.has_835 or not lo or not cut:
+         return []
+-- 
+2.43.0
+

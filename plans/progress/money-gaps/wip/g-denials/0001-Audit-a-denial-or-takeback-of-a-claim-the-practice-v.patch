@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:48:22 +0000
-Subject: [PATCH 01/13] Audit: a denial or takeback of a claim the practice
+Subject: [PATCH 01/14] Audit: a denial or takeback of a claim the practice
  voided is counted apart (DN9, TB12)
 
 The weekly self-audit counted a denial as money on the table when the practice

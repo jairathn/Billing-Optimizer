@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:48:39 +0000
-Subject: [PATCH 2/9] Audit: what the patient paid on the line comes off a
+Subject: [PATCH 02/10] Audit: what the patient paid on the line comes off a
  second payer's share, as detection reads it (SB6)
 
 The self-audit's second-payer rule now sizes the share the first payer left to a next payer as

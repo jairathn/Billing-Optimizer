@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 10:30:18 +0000
-Subject: [PATCH 7/9] Money on the table: a check with no trusted link nets the
- payer's own recovery as C4 does (NP11)
+Subject: [PATCH 07/13] Money on the table: a check with no trusted link nets
+ the payer's own recovery as C4 does (NP11)
 
 A payment that adds money to its own claim's line (a negative CAS) and keeps it
 back on the same remittance (a PLB of a recovery reason, WO, 72, FB...) is C4's

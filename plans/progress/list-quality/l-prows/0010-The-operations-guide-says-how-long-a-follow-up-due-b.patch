@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:43:53 +0000
+Subject: [PATCH 10/11] The operations guide says how long a follow-up due
+ between two analyses keeps its first kind
+
+The review of 11 Dec 2026 (a gap it named). docs/OPERATIONS.md said every
+list and count puts an item back in Work now under the work due now. Between
+two analyses that is not so: an item waiting on the payer whose follow-up
+day has come is on Work now's list, and its row says "Follow up" with that
+day, but the lists and counts keep its first problem's kind until the next
+analysis moves it. A person's "Already worked, waiting on the payer" on its
+follow-up day is the same. On the server the analysis runs when new files
+come in or a person changes an item; on the serverless site, when someone
+presses "Run the analysis now".
+
+The guide now says so. Changing the kind itself is left for its own piece
+of work: it would change the kind of every waiting item on every list,
+count, batch and Today figure, and a report's case would need the kinds to
+read people's reports in every count.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 0c02e44e216c27c67571fce48e1c426c560cf560..86c0b47947b7753da8177dd838f1801c15470d48 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -337,6 +337,11 @@ A sweep of every listed item found items already worked or settled that the rule
+   the claim, EMA shows the line settled). None of these is ever appealed in bulk. "Chase the payer" stays every
+   claim no payer ever answered, worked once or not: one sent again and still unanswered, or forwarded to a carrier that
+   never paid, is counted in Today's "Chase claims the payer never answered", and its row says "Follow up now".
++  The analysis gives an item that kind. Between two analyses, an item waiting on the payer whose follow-up day has come
++  is on Work now's list, and its row says "Follow up" with that day, but it keeps its first problem's kind on the lists
++  and counts until the next analysis moves it back to Work now. The same holds for a person's "Already worked, waiting
++  on the payer" on its follow-up day. On the server the analysis runs when new files come in or a person changes an
++  item; on the serverless site, when someone presses "Run the analysis now" (the Data tab).
+ 
+ ### Skin substitutes (the label, and the owner's policy)
+ 
+-- 
+2.43.0
+

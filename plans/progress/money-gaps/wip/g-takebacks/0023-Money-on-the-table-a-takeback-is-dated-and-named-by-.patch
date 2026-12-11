@@ -1,0 +1,280 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:33:50 +0000
+Subject: [PATCH 23/24] Money on the table: a takeback is dated and named by
+ the whole payment the newest takeback took (takebacks-2)
+
+The line took only the filing indicator of the payment the newest takeback took, kept the takeback's payer name, plan
+and payer id, and fell back to the takeback's own filing indicator when the payment named none. Detection's TAKEBACK
+is the paying line's own claim: the states date it by that line's payer group and kind, and by its name, id, filing
+indicator and plan. The mix disagreed with the item, and left workable money out of the money on the table while the
+biller sees it in Work now:
+- UnitedHealthcare's Medicaid plan (CLP06 MC) reversed by the same payer id under its community plan's name: 90 days,
+  past on Jul 30, where the item has UnitedHealthcare Medicaid's 365.
+- Aetna's Medicare Advantage payment (16) reversed by the same payer id naming no payer and no CLP06: dated as an
+  unknown payer's Medicare Advantage plan, past on Jul 5, where the item has Aetna Medicare Advantage's 180 days (a
+  regression of the third review's commit).
+- Anthem's Kentucky Medicaid plan named only on the payment (REF*CE): the 60 days of an Anthem Medicaid plan of no
+  known state, past on Jun 30, where the item has Kentucky's 90 days and the 125 its law allows.
+- Wausau's reversal of UMR's payment named the line after Wausau, where the item names UMR (the same window).
+
+Now the line is dated and named by that whole payment: its payer's name and id, its filing indicator as filed (none
+included) and its plan. The takeback's own dates it only when it took no payment on file. The taking payer is still
+read by the takeback's own payer key.
+
+The third review's pinned case, a payment naming no filing indicator reversed under 16, moves from past its window
+(Jul 5) to a gap inside Testcare's own 180 days (Oct 28), because the money says so: detection's TAKEBACK sits on the
+paying line, which names no plan, so the states date it by Testcare's own window and keep it in Work now (the World
+test: in Work now on Sep 20, to Dec 7, the day the audit's line now names). Counted past its window, the audit left
+out $90 a biller is asked to work.
+
+Tests on the three stores, and World tests that run detection on the file and compact stores and compare the item's
+payer group and last day with the line's. The test module's summary names the fourth review's two answers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            |  43 +++++-----
+ tests/test_audit_more_takebacks.py | 124 ++++++++++++++++++++++++++---
+ 2 files changed, 138 insertions(+), 29 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index eb259acd5d36a5507e064b044564aa69a91aa52d..9f1bc2f0f3a001fefe317e32d2fc1204965557e6 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7516,13 +7516,15 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     an answer that stands and denies the service, is the denial rule's line when that rule counted it sized by a usual
+     amount (its window, its reading of EMA, the denial's items; detection makes no TAKEBACK beside the new answer), and
+     one answered again onto the patient (PR-204, PR-96) is the patient's, counted apart (TB10: _redenied). Else worth
+-    what was taken, up to W less N and that share, dated by the window of the payer that took it back from the newest
+-    takeback (a line past it is counted past its window), under the filing indicator of the payment that takeback took
+-    (detection's item sits on the paying line, and the states date it by that line's plan: a Medicare Advantage payment
+-    reversed with no filing indicator, or another, is worked inside the plan's window; the takeback's own when that
+-    payment names none or it took none on file: the third review of takebacks-2), and held by the items of the
+-    service's own key and of the keys it was paid again, billed again or filed under ('also': a listed denial of the bill
+-    it was billed again on is the work on it). Read from the run's 835 table, and the adjustments of the answers that
++    what was taken, up to W less N and that share, dated from the newest takeback by the window of the whole payment it
++    took (its payer's name and id, its filing indicator as filed, none included, and its plan) and named by its payer
++    group (a line past its window is counted past it): detection's TAKEBACK is the paying line's own claim, and the
++    states date it by that line, so a Medicare Advantage payment reversed with no filing indicator, or another, is
++    worked inside the plan's window (the third review of takebacks-2), and a Medicaid plan reversed under its community
++    plan's name, a reversal naming no payer and a plan named only on the payment, inside the paying plan's own (the
++    fourth); by the takeback's own only when it took no payment on file. It is held by the items of the service's own
++    key and of the keys it was paid again, billed again or filed under ('also': a listed denial of the bill it was
++    billed again on is the work on it). Read from the run's 835 table, and the adjustments of the answers that
+     can set the price in one pass (_after_other_payer). The recoupments a payer takes from whole payments (PLB WO, FB,
+     J1) are counted in the account of the payments' own adjustments (_cov_fees), not judged claim by claim here: that
+     needs detection's ledger of what each took (ledger_taken). In every part of the rule (what stands, the share moved,
+@@ -7536,7 +7538,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     and in TB10: UMR's new answer onto the deductible after Wausau's reversal is the patient's, as detection reads it as
+     the work, and in TB10 the reversal undoes that payment, never Wausau's own new answer beside it (the fourth
+     review). The filing indicator's payer group sets only the usual amount, the window and the group the line names
+-    (the window and the group by the payment the newest takeback took)."""
++    (the window and the group by the whole payment the newest takeback took)."""
+     if not facts.has_835:
+         return []
+     conn = facts.conn
+@@ -7647,22 +7649,25 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         if taken < 100 or _takeback_settled(on_835 + d["elsewhere"], left, worth) or not key[0]:
+             continue
+         payer, cfi, plan, pid = d["who"]
+-        # the payer group by the filing indicator dates the line and names it; the taking payer's own rows are told from the
+-        # others by its payer key (payer id, else name), as its takebacks are paired with its payments: a reversal with its
+-        # filing indicator missing or another is still that payer's, and so are its new answers (the review of
+-        # takebacks-2). The filing indicator is the one of the payment the newest takeback took: detection's item sits
+-        # on that paying line, and the states date it by that line's plan, so a Medicare Advantage payment (16) reversed
+-        # with none, or with another, is worked inside the plan's window, never the commercial plan's (the third review
+-        # of takebacks-2). The takeback's own dates it when that payment names none, or when it took none on file
+-        taken_from = took.get(d["newest"])
+-        if taken_from is not None and str(taken_from[4] or "").strip():
+-            cfi = taken_from[4]
+-        grp, kind = _group_kind(payer, cfi)
++        # the taking payer's own rows are told from the others by its payer key (payer id, else name), as its takebacks
++        # are paired with its payments: a reversal with its filing indicator missing or another is still that payer's,
++        # and so are its new answers (the review of takebacks-2)
+         taker = _payer_key(payer, pid)
+         # the taking payer's answers are its own, and those of the payer of a payment one of its takebacks took by the
+         # claim number it names within its company (UMR's, which Wausau reversed): that payer's new answer is the taking
+         # payer's, as detection reads it as the work on the service (the fourth review of takebacks-2)
+         takers = [taker] + [_payer_key(p[3], p[6]) for t, p in by_number if _same_payer(_payer_key(t[3], t[6]), taker)]
++        # the line is dated and named as detection's TAKEBACK, which is the paying line's own claim (the states date it
++        # by that line's payer group and kind, and its plan facts): by the whole payment the newest takeback took, its
++        # payer's name and id, its filing indicator as filed (none included) and its plan, whatever the takeback names.
++        # A Medicare Advantage payment (16) reversed with none, or another, is worked inside the plan's window (the
++        # third review of takebacks-2); a Medicaid plan reversed under its community plan's name, a reversal naming no
++        # payer and a plan named only on the payment, inside the paying plan's own, and Wausau's reversal is UMR's (the
++        # fourth). The takeback's own dates it only when it took no payment on file
++        taken_from = took.get(d["newest"])
++        if taken_from is not None:
++            payer, cfi, plan, pid = taken_from[3], taken_from[4], taken_from[5], taken_from[6]
++        grp, kind = _group_kind(payer, cfi)
+         deadline = _appeal_end(grp, kind, d["day"], key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
+                                                                            paid=True))
+         if key[2] in ("G2211", "99024"):
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index 65f4accac06641a367894cf736eb2c920bd5d118..640c45bf02c0005f04132f449cef6b05dcb0b3e9 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -18,10 +18,11 @@ every unit it paid, and a repayment its payer took back again is no repayment; t
+ 835 on file carries took that payment, as if it were on file: counted, never dropped, and in every part of the rule the
+ taking payer's rows are told from another payer's by payer id, else name (two ids under one name are one payer), never
+ by the filing indicator, and two ids under two names are two payers unless the reversal names the payment's own claim
+-number within one payer company, and the line is dated by the filing indicator of the payment its newest takeback took
+-(its third review); takebacks-3, an answer processed after another payer's (CARC 22 or 23: a supplement answering
+-with claim status 1) is never the service's price; takebacks-5, money paid again on a check no 835 on file carries
+-settles a takeback only at the bar its item closes on.
++number within one payer company (its third review), the payer of that payment then answering as the taking payer, and
++the line is dated and named by the whole payment its newest takeback took (its third and fourth reviews); takebacks-3,
++an answer processed after another payer's (CARC 22 or 23: a supplement answering with claim status 1) is never the
++service's price; takebacks-5, money paid again on a check no 835 on file carries settles a takeback only at the bar its
++item closes on.
+ 
+ Invented data only: made-up claim ids (ZZ00T..., CB...), payers (TESTCARE HEALTH, OTHERPLAN HEALTH), members, names and
+ amounts (tests/test_selfcheck.py's builders). Every test runs on the server's file store, the compact store of the
+@@ -110,10 +111,12 @@ TESTCARE = dict(payer="TESTCARE HEALTH", payer_id="TC001")
+ 
+ 
+ def _answer_as(pcn: str, status: str, charge: str, paid: str, lines: str, cfi: str, ctl: str = "PC1",
+-               patient: str = "0.00") -> str:
+-    """One claim of a remittance file, its filing indicator (CLP06) `cfi` ('' for none)."""
++               patient: str = "0.00", plan: str = "") -> str:
++    """One claim of a remittance file, its filing indicator (CLP06) `cfi` ('' for none) and its plan (REF*CE, the
++    contract class) `plan` ('' for none)."""
++    ref = f"REF*CE*{plan}~" if plan else ""
+     return (f"CLP*{pcn}*{status}*{charge}*{paid}*{patient}*{cfi}*{ctl}*11~NM1*QC*1*{WHO}~NM1*82*2*TEST PROVIDER*****XX*{NPI}~"
+-            f"DTM*232*20260401~{lines}")
++            f"{ref}DTM*232*20260401~{lines}")
+ 
+ 
+ def _both_read(w: World) -> tuple[list, list]:
+@@ -1342,7 +1345,7 @@ MA_END, CI_END = "2026-07-05", "2026-10-28"     # Testcare's windows from May 1:
+     ("16", None, True, ("past_window", MA_END)),    # the reversal names no CLP06: the Medicare Advantage payment's window
+     ("16", "16", True, ("past_window", MA_END)),    # it names the payment's own
+     ("16", "CI", True, ("past_window", MA_END)),    # it names another: the plan that paid, as the item on the paying line
+-    (None, "16", True, ("past_window", MA_END)),    # the payment names none: the reversal's own
++    (None, "16", True, ("gap", CI_END)),            # the payment names none: as filed, Testcare's own (fourth review)
+     (None, None, False, ("gap", CI_END)),           # no payment on file to take: the reversal's own, none named
+     ("16", None, False, ("gap", CI_END)),           # the payment is another bill's: nothing on this one taken, its own
+ ])
+@@ -1351,8 +1354,9 @@ def test_a_takeback_is_dated_by_the_filing_indicator_of_the_payment_it_took(kind
+     1. Detection's TAKEBACK sits on the paying line, and the states date it by that line's plan: a payment by Testcare's
+     Medicare Advantage plan (CLP06 16) taken back is worked inside that plan's window, whatever filing indicator the
+     reversal names or none. On Aug 1 that window (from May 1) has closed: the $90 is past its window, never a gap inside
+-    the commercial plan's. The reversal's own filing indicator dates it only when the payment names none, or when it took
+-    no payment on file (the payment's 835 missing)."""
++    the commercial plan's. A payment that names none is dated as it was filed, by Testcare's own window, as detection's
++    item on it is in Work now (the fourth review); the reversal's own dates it only when it took no payment on file (the
++    payment's 835 missing)."""
+     c = kind.conn
+     remit(c, PAID_ON, "ZZ00T0411C001" if on_file else "ZZ00T0412C001", [line(c)], cfi=pay_cfi)
+     remit(c, TAKEN_ON, "ZZ00T0411C001", [back(c)], status="22", cfi=rev_cfi)
+@@ -1420,6 +1424,106 @@ def test_a_takeback_with_no_filing_indicator_across_a_year_end_is_dated_by_the_p
+     assert got[0][3] < "2026-03-31" and a["rows"]["takebacks"].get("gap_cents", 0) == 0
+ 
+ 
++# ============== the fourth review of takebacks-2: a takeback dated and named by the whole payment the newest one took
++def named_rows(c, bill: str) -> list[tuple]:
++    """The takeback lines of a bill in every list, with their deadlines and the payer group they name: (list, cents,
++    deadline, payer group)."""
++    return sorted((lst, g["cents"], g.get("deadline"), g.get("payer_group")) for lst in sc.AUDIT_LISTS
++                  for g in gaps(c, "takebacks", lst) if g["key"].startswith(bill))
++
++
++def contract_class(c, line_key: str, plan: str | None) -> None:
++    """The plan (the contract class, REF*CE) on the claim of a line."""
++    c.execute("UPDATE claims SET contract_class = ? WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)",
++              (plan, line_key))
++    c.commit()
++
++
++# who paid (its payer name and id, its filing indicator, its plan) and who took it back (the same, the plan none)
++WHOLE = {
++    # UnitedHealthcare's Medicaid plan (CLP06 MC) reversed by the same payer id under its community plan's name
++    "community_plan_name": (dict(payer="UNITEDHEALTHCARE", payer_id="87726"), "MC", None,
++                            dict(payer="UNITED HEALTHCARE COMMUNITY PLAN", payer_id="87726"), "MC"),
++    # Aetna's Medicare Advantage plan (16) reversed by the same payer id naming no payer and no CLP06
++    "nameless_reversal": (dict(payer="AETNA", payer_id="AETN1"), "16", None, dict(payer=None, payer_id="AETN1"), None),
++    # Anthem's Kentucky Medicaid plan (its plan's name on the payment) reversed naming no plan
++    "plan_named_on_the_payment": (dict(payer="ANTHEM", payer_id="ANTHM"), "MC", "KENTUCKY MEDICAID",
++                                  dict(payer="ANTHEM", payer_id="ANTHM"), "MC"),
++    # UMR's payment reversed by Wausau naming its claim number (the third review)
++    "company_reversal": (UMR, "CI", None, WAUSAU, "CI"),
++}
++
++
++@pytest.mark.parametrize("case,on,want", [
++    # UnitedHealthcare Medicaid's 365 days from May 1, never the community plan's 90 (past on Jul 30)
++    ("community_plan_name", "2026-11-01", ("gap", "2027-05-01", "UnitedHealthcare Medicaid")),
++    # Aetna Medicare Advantage's 180 days, never those of an unknown payer's Medicare Advantage plan (past on Jul 5)
++    ("nameless_reversal", "2026-08-01", ("gap", "2026-10-28", "Aetna Medicare Advantage")),
++    # Kentucky's 90 days and its law's 125, never the 60 days of an Anthem Medicaid plan of no known state (Jun 30)
++    ("plan_named_on_the_payment", "2026-08-01", ("gap", "2026-09-03", "Anthem / BCBS Medicaid")),
++    # UMR's own window and name, never its administrator's former name
++    ("company_reversal", ON, ("gap", "2027-05-01", "UMR")),
++])
++def test_a_takeback_is_dated_and_named_by_the_whole_payment_it_took(kind, case, on, want):
++    """The fourth review of takebacks-2, the window. A payer paid ZZ00T0431C001's 99213 $90 on Mar 10 and took it back
++    on May 1. Detection's TAKEBACK is the paying line's own claim: the states date it by that line's payer group and
++    kind, and by its plan facts (its payer's name and id, its filing indicator as filed, its plan). The line is dated
++    and named by that whole payment, whatever name, filing indicator, plan or payer id the takeback names: dated by
++    the filing indicator of the payment alone, with the takeback's name, plan and id, the first three were past their
++    window while detection's item is in Work now, and Wausau's named another payer than UMR's paying line."""
++    c = kind.conn
++    paid_by, paid_cfi, plan, taken_by, taken_cfi = WHOLE[case]
++    pay = remit(c, PAID_ON, "ZZ00T0431C001", [line(c)], cfi=paid_cfi, **paid_by)[0]
++    rev = remit(c, TAKEN_ON, "ZZ00T0431C001", [back(c)], status="22", cfi=taken_cfi, **taken_by)[0]
++    contract_class(c, pay, plan)
++    if case == "company_reversal":
++        claim_number(c, pay, "PC300B")
++        claim_number(c, rev, "PC300B")
++    kind.reopen()
++    audit(kind.conn, on)
++    assert named_rows(kind.conn, "ZZ00T0431") == [(want[0], 9000, want[1], want[2])]
++
++
++@pytest.mark.parametrize("wkind", ["file", "compact"])
++@pytest.mark.parametrize("case,want", [
++    ("community_plan_name", ("UnitedHealthcare Medicaid", "2027-06-10")),
++    ("nameless_reversal", ("Aetna Medicare Advantage", "2026-12-07")),
++    ("plan_named_on_the_payment", ("Anthem / BCBS Medicaid", "2026-10-13")),
++    ("no_filing_indicator_reversed_under_16", ("Testcare Health", "2026-12-07")),
++    ("company_reversal", ("UMR", "2027-06-10")),
++])
++def test_detection_and_the_audit_date_and_name_a_takeback_by_the_payment_it_took_alike(tmp_path, wkind, case, want):
++    """The fourth review of takebacks-2, read by both. C024's visit was paid $117.60 on May 20 and reversed on Jun 10 as
++    in the cases above, and as a payment naming no filing indicator reversed under 16 (Testcare's Medicare Advantage
++    plan's). Detection's TAKEBACK on the paying line is in Work now on Sep 20, named by that line's payer group, its
++    last day the later of its own deadline and the payer's own limit; the audit's line names the same group and the
++    same last day, listed by it. Dated by the reversal's name, plan or filing indicator, each was past its window on
++    Sep 20 or named another group."""
++    if case == "no_filing_indicator_reversed_under_16":
++        paid_by, paid_cfi, plan, taken_by, taken_cfi = TESTCARE, "", None, TESTCARE, "16"
++    else:
++        paid_by, paid_cfi, plan, taken_by, taken_cfi = WHOLE[case]
++    w = World(tmp_path, wkind)
++    pcn = f"{WORLD_BILL}C024"
++    w.remit(clean_visits(1, 25, "99214", "223.65", "117.60"), "20260301", **paid_by)
++    paid = sv("99214", "223.65", "117.60", 1, "CAS*CO*45*106.05~", allowed="117.60")
++    w.remit([_answer_as(pcn, "1", "223.65", "117.60", paid, paid_cfi or "", ctl="PC300B", plan=plan or "")], "20260520",
++            **paid_by)
++    taken = sv("99214", "-223.65", "-117.60", -1, "CAS*CO*45*-106.05~")
++    w.remit([_answer_as(pcn, "22", "-223.65", "-117.60", taken, taken_cfi or "", ctl="PC300B")], "20260610",
++            **dict(taken_by, payer=taken_by["payer"] or ""))
++    Detector(w.store, run_id="r1", today=WORLD_ON).run()
++    last_day = lambda r: max(d for d in (r["appeal_deadline"], r["legal_deadline"]) if d)     # noqa: E731
++    items = [(r["signal"], r["work_state"], r["payer_group"], last_day(r))
++             for r in w.rows("status = 'open' AND COALESCE(stale, 0) = 0") if r["patient_control_number"].startswith(WORLD_BILL)]
++    audit(w.store.conn, WORLD_ON)
++    lines = [(lst, g["category"], g["cents"], g.get("payer_group"), g.get("deadline")) for lst in sc.AUDIT_LISTS
++             for g in gaps(w.store.conn, None, lst) if g["key"].startswith(WORLD_BILL)]
++    assert items == [("TAKEBACK", "work_now") + want]
++    assert lines == [("listed", "taken_back_in_window", 11760) + want]
++    w.store.close()
++
++
+ # ===================================================== the review's takebacks-3: an answer processed after another payer's
+ def claim_adjustment(c, line_key: str, group: str, reason: str, dollars: float) -> None:
+     """An adjustment the payer wrote at the claim's level (no service line named) of the claim `line_key` is on."""
+-- 
+2.43.0
+

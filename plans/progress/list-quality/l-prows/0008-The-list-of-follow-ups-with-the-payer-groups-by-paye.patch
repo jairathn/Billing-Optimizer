@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:41:25 +0000
+Subject: [PATCH 08/11] The list of follow-ups with the payer groups by payer,
+ as the claims to chase do
+
+The review of 11 Dec 2026 (a nit). The Worklist groups the claims to chase
+and the follow-ups due by payer, since a biller works them one payer at a
+time on the phone or the portal (desk.js byPayerView). The new kind "Follow
+up with the payer" was left out, so its list kept the money ranking. Now it
+groups by payer too, unless a person chose another order.
+
+Tests: tests/worked_row_check.js. Break check: with the line undone the
+follow-ups' list is not grouped; restored, it is.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/static/desk.js | 4 +++-
+ tests/worked_row_check.js | 2 ++
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
+index de51e19e65342e357e28fa84f5a8d37f7c37a1ef..0fec58b9c8f2fd70037e7f5e82585d4e1242f015 100644
+--- a/remitwatch/static/desk.js
++++ b/remitwatch/static/desk.js
+@@ -66,7 +66,9 @@ const LOW_CHANCE = 0.35, HIGH_CHANCE = 0.75;
+ const OWNER_FILT = {owner:'only', state:'work_now,waiting', status:'all', deadline:'', sort:'value'};
+ const OWNER_TIP = "Contract questions for the owner: a payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees. The owner settles each once with the payer or the vendor; no biller appeals them, so they are in none of the counts beside this.";
+ // the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8)
+-function byPayerView(f){ return f.kind === 'chase' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
++// the views a biller works one payer at a time: the claims to chase, and the follow-ups (due on the Waiting list, or in Work
++// now under the kind Follow up with the payer, insights.WORK_TYPES follow)
++function byPayerView(f){ return f.kind === 'chase' || f.kind === 'follow' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
+ const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s write-off policy'],
+   ['st_expired','Expired','past every window'], ['cant_check','Can\'t be checked','the money reaches no source we read']];
+ const QUIET_STATE = {done:'done', accepted:'accepted', st_expired:'expired', cant_check:'cant_check'};
+diff --git a/tests/worked_row_check.js b/tests/worked_row_check.js
+index eccde5d02078cdd036aaf140d9b5660c195b3677..a4be817e212144b5c47a9d3619be1f31fa55bed5 100644
+--- a/tests/worked_row_check.js
++++ b/tests/worked_row_check.js
+@@ -91,6 +91,8 @@ const checks = {
+   // nobody worked these: their rows and kinds say what is due, never that someone worked them
+   nobody: Object.keys(NOBODY).every(k => out[k].due && !/worked/i.test(out[k].due.l1 + ' ' + out[k].due.l2)
+     && [label('follow'), label('check'), label('chase')].includes(out[k].kind) && !/work done|worked/i.test(out[k].kind)),
++  // the follow-ups are worked one payer at a time, as the claims to chase are: their list groups by payer
++  by_payer: ctx.byPayerView({ kind: 'follow' }) && ctx.byPayerView({ kind: 'chase' }) && !ctx.byPayerView({ kind: 'check' }),
+   // today.js's kindFor reads the same table
+   kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'follow' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
+     && ctx.kindFor(BRIEF, cases.bill_open) === 'bill' && ctx.kindFor(BRIEF, cases.chase_again) === 'chase'
+-- 
+2.43.0
+

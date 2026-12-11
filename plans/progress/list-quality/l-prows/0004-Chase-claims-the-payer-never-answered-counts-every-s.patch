@@ -1,3 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:25:26 +0000
+Subject: [PATCH 04/11] "Chase claims the payer never answered" counts every
+ such claim again, worked once or not
+
+The review of 11 Dec 2026. Today's step "Chase claims the payer never
+answered" (api._no_answer_summary, the kind "chase") had stopped counting
+some of those claims. A claim sent again per EMA and still unanswered
+(follow_up_due) had moved to "Follow up on work done", which no step of
+Today's plan lists: the step counted 1 of 2. A claim a payer forwarded to a
+carrier that never paid (forwarded_late) had left it too.
+
+Now a claim no payer ever answered (its signal's own kind is "chase") stays
+"Chase the payer" under the follow-up rules that still mean no answer
+(states.STILL_UNANSWERED: work_stale, follow_up_due, forwarded_late,
+person_reported_follow_up). insights.work_type, insights.kind_sql and the
+rows (the brief's still_unanswered, today.js kindFor) read it alike, so the
+step, the Worklist's kind, its count, the export and Ask agree. Its row still
+says "Follow up now". Answered since (work_answered), or a check first, it
+takes what is due now. docs/OPERATIONS.md says so.
+
+Tests: tests/test_work_again.py (the rule for both signals under every rule,
+every kind's list equals its count with the new signals, the step and the
+lists on both hosts) and tests/worked_row_check.js (the row). Break check:
+with the logic undone the step counts 1 of 3 and the row says "Follow up on
+work done"; restored, all pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md         |  5 ++--
+ remitwatch/insights.py     | 44 +++++++++++++++++++--------
+ remitwatch/states.py       |  7 +++++
+ remitwatch/static/today.js | 12 ++++----
+ tests/test_work_again.py   | 61 ++++++++++++++++++++++++++++++++++++++
+ tests/worked_row_check.js  |  9 +++++-
+ 6 files changed, 117 insertions(+), 21 deletions(-)
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 39d086ac2f9d461923d5b9b1ea4d5041abd8f15e..41fd72dd173464917bd8a5c8a9333f7b19c9a846 100644
 --- a/docs/OPERATIONS.md
@@ -262,3 +301,6 @@ index 2cab09995ebf9685afc81c6322f708069c196b6d..ecc48232093752d50917eec1217c2d00
  };
  console.log(JSON.stringify({ out, checks }));
  process.exit(Object.values(checks).every(Boolean) ? 0 : 1);
+-- 
+2.43.0
+

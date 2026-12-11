@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:37:18 +0000
+Subject: [PATCH 06/11] A row back in Work now is dated by the day its counts
+ use, not the latest day still open
+
+The review of 11 Dec 2026. A row under a follow-up or a check first named
+the latest day still open. An item whose own target closes in 5 days is on
+"Closes in 7 days" and counted in Today's "Work what closes this week", but
+its row said "file by Jun 30, 2027", the payer's own limit. Before, it said
+"Bill by Nov 29, in 5 days".
+
+Now the row names the day every other row and every count uses (desk.js
+rowDay, as states.last_day: our target while it is open, then the payer's
+own limit, then a later window): "file by Nov 29, in 5 days", "file by Jun
+30, 2027, last chance", or "window closed Oct 1" once every window closed,
+marked closed as any other row. docs/OPERATIONS.md says so.
+
+Tests: tests/worked_row_check.js (the review's row, a last chance, a later
+window, a closed window, and the same day as the item's row under no such
+rule). Break check: with the row undone the date cases fail; restored, they
+pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md        |  3 ++-
+ remitwatch/static/desk.js | 20 +++++++++++++++++---
+ tests/worked_row_check.js | 21 +++++++++++++++++++--
+ 3 files changed, 38 insertions(+), 6 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 51b104ea6763c18f8c1739816f154ed656b9cd9d..b064004551767ff4b7f54e979857b699e88c3ce2 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -331,7 +331,8 @@ A sweep of every listed item found items already worked or settled that the rule
+   practice is "Check first". So is an item the trace put back on Work now (something happened on its claim since it was
+   listed, and its wait passed or a payer answered since): its next step says what happened ("Check it before working it"),
+   never the appeal of its first denial. Every list, count, Today's plan and the export say so, and the item's row says
+-  "Follow up now" or "Check first" where its date goes, with what happened on hover and the last day to file beside it.
++  "Follow up now" or "Check first" where its date goes, with what happened on hover and the day to file by beside it: the
++  same day every other row and count goes by (the target date while it is open, then the payer's own limit).
+   Neither says someone worked the item: under some of these rules nobody at the practice did anything (a payer forwarded
+   the claim, EMA shows the line settled). None of these is ever appealed in bulk. "Chase the payer" stays every
+   claim no payer ever answered, worked once or not: one sent again and still unanswered, or forwarded to a carrier that
+diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
+index 42058539f52fb730e78b0f3b724f7dec3e7f8b07..906608178bbbc63fc38dcbb427087f6029ae227b 100644
+--- a/remitwatch/static/desk.js
++++ b/remitwatch/static/desk.js
+@@ -548,6 +548,17 @@ function shortDay(d){
+   if(isNaN(x)) return String(d || '');
+   return x.toLocaleDateString('en-US', Object.assign({month:'short', day:'numeric', timeZone:'UTC'}, s.slice(0, 4) === String(siteDay()).slice(0, 4) ? {} : {year:'numeric'}));
+ }
++// the day a row is dated by, as every count above it dates the item (states.last_day, and dueOf's own cases below): our
++// target while it is open, then the payer's own limit, then a later window the run named (closes_on). {d, n, last} while
++// one is open (last: past our target, the last chance), {d, closed} once every one has closed, null with no date at all
++function rowDay(r){
++  const own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline, open = d => !!d && daysUntil(d) >= 0;
++  if(!own) return null;
++  if(open(own)) return {d: own, n: daysUntil(own)};
++  if(open(legal)) return {d: legal, n: daysUntil(legal), last: true};
++  if(r.closes_on && r.closes_on > own && open(r.closes_on)) return {d: r.closes_on, n: daysUntil(r.closes_on), last: true};
++  return {d: [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own, closed: true};
++}
+ function dueOf(b, r){
+   const verb = DUE_VERB[kindFor(b, r)] || 'Due', own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
+   const est = /not confirmed/.test(r.deadline_basis || '') ? ' (an estimated rule: confirm it in the payer agreement)' : '';
+@@ -562,10 +573,13 @@ function dueOf(b, r){
+   // basis), the last day to file beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager). The
+   // words never say it was worked: under some of these rules nobody at the practice did anything (a payer forwarded the
+   // claim or said it paid, EMA shows the line settled; the review of 11 Dec 2026)
++  // Its day is the one every other row and every count above it uses (rowDay: our target while it is open), never the
++  // latest day still open: an item Today counts as closing this week says so (the review of 11 Dec 2026)
+   const again = (b.work_again || {})[r.state_rule];
+-  if(again){ const last = [own, legal, r.closes_on].filter(d => d && daysUntil(d) >= 0).sort().pop();
+-    return {l1: again === 'follow' ? 'Follow up now' : 'Check first', l2: last ? `file by ${shortDay(last)}` : '',
+-            cls: 'due-now', title: r.state_basis || (again === 'follow' ? 'Follow up with the payer: its next step says what to ask' : 'Check this before working it')}; }
++  if(again){ const day = rowDay(r);
++    const when = !day ? '' : day.closed ? `window closed ${shortDay(day.d)}` : `file by ${shortDay(day.d)}, ${day.last ? 'last chance' : left(day.n)}`;
++    return {l1: again === 'follow' ? 'Follow up now' : 'Check first', l2: when, cls: 'due-now', closed: !!(day && day.closed),
++            title: r.state_basis || (again === 'follow' ? 'Follow up with the payer: its next step says what to ask' : 'Check this before working it')}; }
+   // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
+   if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.closes_on || r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
+     const d = open.length ? open[open.length - 1] : days[days.length - 1];
+diff --git a/tests/worked_row_check.js b/tests/worked_row_check.js
+index 3f02c03e16a29b6b0fa69459d5e64d65375bc224..5e5d931d54524bb1ee00ee332460512c108e4984 100644
+--- a/tests/worked_row_check.js
++++ b/tests/worked_row_check.js
+@@ -50,11 +50,24 @@ const NOBODY = {
+                           state_basis: 'The payer paid as secondary less than it owes for the service in that role' }),
+ };
+ Object.assign(cases, NOBODY);
++// dates: the day a follow-up row names is the day the counts above it use (states.last_day: our target while it is open),
++// the same day the row of the same item under no such rule names, never the latest day still open (the review's row: our
++// target in 5 days, so Today counts it as closing this week, and the payer's own limit months later)
++const DATES = {
++  soon: { appeal_deadline: '2026-11-29', legal_deadline: '2027-06-30' },
++  last_chance: { appeal_deadline: '2026-11-01', legal_deadline: '2027-06-30' },
++  later_window: { appeal_deadline: '2026-10-01', legal_deadline: '2026-11-01', closes_on: '2026-12-15' },
++};
++for (const [k, d] of Object.entries(DATES)) {
++  cases['date_' + k] = row(Object.assign({ finding_id: 'd_' + k, signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS }, d));
++  cases['plain_' + k] = row(Object.assign({ finding_id: 'p_' + k, signal: 'SECONDARY_NOT_BILLED', state_rule: 'open' }, d));
++}
+ const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
+   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
+ const kind = h => { const m = h.match(/<span class="kind [^"]*">([^<]*)<\/span>/); return m ? m[1] : null; };
+ const out = {};
+-for (const [k, r] of Object.entries(cases)) { const h = ctx.rowHtml(BRIEF, r, {}); out[k] = { kind: kind(h), due: cell(h) }; }
++for (const [k, r] of Object.entries(cases)) { const h = ctx.rowHtml(BRIEF, r, {}); out[k] = { kind: kind(h), due: cell(h), closed: /data-closed="1"/.test(h) }; }
++const dayIn = t => { const m = String(t || '').match(/[A-Z][a-z]{2} \d{1,2}(, \d{4})?/); return m ? m[0] : null; };
+ const unesc = s => String(s || '').replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+ const checks = {
+   bill_open: out.bill_open.kind === label('bill') && /^Bill by Jan 15/.test(out.bill_open.due.l1),
+@@ -64,7 +77,11 @@ const checks = {
+   auth_open: out.auth_open.kind === label('auth') && /^Appeal by Jan 15/.test(out.auth_open.due.l1),
+   sent: /^Sent /.test(out.sent.due.l1),
+   // a window already closed is never offered as the day to file by
+-  closed_window: out.closed_window.due.l1 === 'Follow up now' && !/file by/.test(out.closed_window.due.l2),
++  closed_window: out.closed_window.due.l1 === 'Follow up now' && out.closed_window.due.l2 === 'window closed Oct 1' && out.closed_window.closed,
++  date_soon: out.date_soon.due.l2 === 'file by Nov 29, in 5 days',
++  date_last_chance: out.date_last_chance.due.l2 === 'file by Jun 30, 2027, last chance',
++  date_later_window: out.date_later_window.due.l2 === 'file by Dec 15, last chance',
++  same_day_as_its_plain_row: Object.keys(DATES).every(k => dayIn(out['date_' + k].due.l2) && dayIn(out['date_' + k].due.l2) === dayIn(out['plain_' + k].due.l1)),
+   chase_again: out.chase_again.kind === label('chase') && out.chase_again.due.l1 === 'Follow up now',
+   chase_answered: out.chase_answered.kind === label('follow') && out.chase_answered.due.l1 === 'Follow up now',
+   // nobody worked these: their rows and kinds say what is due, never that someone worked them
+-- 
+2.43.0
+

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 11:52:31 +0000
-Subject: [PATCH 8/9] Detection: an item listed before its second payer was
+Subject: [PATCH 08/10] Detection: an item listed before its second payer was
  read as Medicaid leaves by the Medicaid rule (SB16 review)
 
 The one Medicaid test (SB16, ema_reports.medicaid_payer) reads more names as Medicaid than detection's group kind did:

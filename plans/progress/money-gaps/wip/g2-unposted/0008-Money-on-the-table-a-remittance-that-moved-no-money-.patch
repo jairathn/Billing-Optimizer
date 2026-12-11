@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 10:35:33 +0000
-Subject: [PATCH 8/9] Money on the table: a remittance that moved no money is
+Subject: [PATCH 08/13] Money on the table: a remittance that moved no money is
  no part of a check judged whole (NP8 (3), review)
 
 The review of NP8 (3) found one place the fix did not reach. The audit's

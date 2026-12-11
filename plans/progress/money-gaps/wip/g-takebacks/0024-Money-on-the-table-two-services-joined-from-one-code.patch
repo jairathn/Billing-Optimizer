@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:45:55 +0000
+Subject: [PATCH 24/24] Money on the table: two services joined from one code
+ at one charge are paid again by the payment of their own amount (TB14)
+
+The third review's commit named a residual: when 11103 and 11104 were both answered as 11102 at the same charge ($100
+each), and the payer reversed both under 11102 and paid them again written without SVC06, the charge could not tell
+which service each payment again was. Every payment again joined the service of the takeback read first: both paid
+again, one service was settled twice and the other's $40 or $50 was counted taken back; one paid again, the wrong
+service could be read as paid. In World, both paid again, the audit listed $40 where detection lists no TAKEBACK.
+
+Now an answer since that two joined takebacks of one charge could both claim joins the service whose takeback was of
+its own amount, else the first one read, as before. A takeback's own join stands, and a payment again of neither
+amount (repriced) still cannot be told apart; the docstring names it. Two services of other charges, and one joined
+service, are read as before.
+
+Tests on the three stores in both orders of the reversals, and a World test that runs detection on the file and
+compact stores.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 35 ++++++++++++------
+ tests/test_audit_more_takebacks.py | 57 ++++++++++++++++++++++++++++++
+ 2 files changed, 81 insertions(+), 11 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 9f1bc2f0f3a001fefe317e32d2fc1204965557e6..dbc2ce3c625463ce77cab52de295bb70dd97cade 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7490,7 +7490,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     codes: a takeback that matches a payment of its payer under one other code of the same SVC01 exactly, with none of
+     its own amount before it under its own code, joins that payment's service, and never merges two services of a day;
+     beside another service of its own code, its payer's answers of that code since it at its charge join with it (the
+-    reprocessing's payment again, written without SVC06: TB14, _one_service, its reviews). W is the
++    reprocessing's payment again, written without SVC06), of its own amount first where two such takebacks share the
++    charge (TB14, _one_service, its reviews). W is the
+     usual amount for the code paid of the payer that has paid the service as primary since the first takeback (or under
+     such a key) by a payment that stands (one its payer took back after it is no payment again: nothing of that
+     payer stands, and its own payments say the price; an answer processed after another payer's, CARC 22 or 23 by the
+@@ -8008,18 +8009,22 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+     reprocessing's payment again, written without SVC06 as its reversal was, is the joined service paid again, never the
+     other service's (the third review of TB14). When the two services' charges are equal, a payment of the other service
+     repriced since (another amount) cannot be told from the joined one's and joins it, and the joined one's paid again at
+-    exactly the other's amount stays the other's: the charge tells them apart only when it differs. When one answer, any
+-    payer's, holds two payments of the other code before it, two services coded alike (two Mohs stages both answered as
+-    17311), the takeback is not joined (weighed against both, it would be hidden): it stays its own code's, what it took
+-    counted, and the other code's items hold it too. Two payments of the other code on two answers are one service paid
+-    twice, as detection's once.correction_net reads a duplicate returned (by its answers): joined as before. Returns the
+-    day's rows with their codes so joined (rows as _cov_takebacks reads them: code, paid on, paid, payer, filing
+-    indicator, plan, payer id, claim status, remittance, claim, date, SVC01, patient's share, units paid, line, charge,
+-    the payer's claim number) and {code: the codes whose items hold its line too (the codes joined into it, and the code
+-    a takeback left unjoined matched)}."""
++    exactly the other's amount stays the other's: the charge tells them apart only when it differs. Two services joined
++    from one code at one charge (11103 and 11104 both answered as 11102 at $100) are told apart by amount: an answer
++    since that both takebacks could claim joins the service whose takeback was of its own amount, else the first one
++    read (a payment again of neither amount, repriced, cannot be told apart: the fourth review of TB14). When one
++    answer, any payer's, holds two payments of the other code before it, two services coded alike (two Mohs stages both
++    answered as 17311), the takeback is not joined (weighed against both, it would be hidden): it stays its own code's,
++    what it took counted, and the other code's items hold it too. Two payments of the other code on two answers are one
++    service paid twice, as detection's once.correction_net reads a duplicate returned (by its answers): joined as
++    before. Returns the day's rows with their codes so joined (rows as _cov_takebacks reads them: code, paid on, paid,
++    payer, filing indicator, plan, payer id, claim status, remittance, claim, date, SVC01, patient's share, units paid,
++    line, charge, the payer's claim number) and {code: the codes whose items hold its line too (the codes joined into
++    it, and the code a takeback left unjoined matched)}."""
+     who = lambda r: _payer_key(r[3], r[6])       # noqa: E731
+     moves: dict[tuple, str] = {}
+     alone: dict[Any, str] = {}                  # a takeback's line -> the code whose service it joins alone
++    since: dict[Any, list] = defaultdict(list)  # an answer since a joined takeback -> [(its amount, its code)]
+     held: dict[str, set] = defaultdict(set)
+     for r in rows:
+         if r[2] >= 0 or r[0] is None or not r[11]:
+@@ -8044,10 +8049,18 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+             alone[r[14]] = other
+             for p in mine:
+                 if p[1] >= r[1] and abs(p[15]) == abs(r[15]) and (abs(p[15]), abs(p[2])) not in own:
+-                    alone.setdefault(p[14], other)
++                    since[p[14]].append((-r[2], other))
+             continue
+         into = r[11] if r[11] in (r[0], other) else other
+         moves[(r[0] if into == other else other, r[11])] = into
++    # an answer since that two joined takebacks of one charge could both claim (11103 and 11104 both answered as 11102
++    # at $100) joins the service whose takeback was of its own amount, else the first one read: the charge cannot tell
++    # them apart, and a payment again joined to the wrong one settled it twice while the other's money read as taken
++    # back (the fourth review of TB14). A takeback's own join stands
++    amount = {r[14]: abs(r[2]) for r in rows}
++    for lk, joins in since.items():
++        if lk not in alone:
++            alone[lk] = next((code for cents, code in joins if cents == amount.get(lk)), joins[0][1])
+     if not moves and not alone:
+         return rows, held
+     out = []
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index 640c45bf02c0005f04132f449cef6b05dcb0b3e9..cb5b8ae61f460b869d9b1b68a917910d9c88305b 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -637,6 +637,63 @@ def test_two_services_filed_under_another_code_and_taken_back_each_join_their_ow
+                                         ("gap", "ZZ00T0395|2026-03-02|11104", 4000, None)]
+ 
+ 
++@pytest.mark.parametrize("order", ["50_first", "40_first"])
++@pytest.mark.parametrize("repaid,want", [
++    ((50, 40), []),                                         # both paid again: nothing owed
++    ((50,), [("ZZ00T0397|2026-03-02|11104", 4000)]),        # 11103's $50 paid again: 11104's $40 is owed
++    ((40,), [("ZZ00T0397|2026-03-02|11103", 5000)]),        # 11104's $40 paid again: 11103's $50 is owed
++    ((), [("ZZ00T0397|2026-03-02|11103", 5000), ("ZZ00T0397|2026-03-02|11104", 4000)]),
++])
++def test_two_services_of_one_charge_paid_again_without_svc06_each_join_their_own(kind, order, repaid, want):
++    """The fourth review of TB14 (a residual the third review's commit named). As above, 11103 and 11104 both answered
++    as 11102 ($50 and $40, each charged $100) and reversed under 11102 with no SVC06, in either order; in the same
++    remittance Testcare paid them again under 11102 with no SVC06, at the $100 charge: $50, $40, both or neither. The
++    charge cannot tell the two services apart, so a payment again joins the service whose takeback was of its own
++    amount (it joined the one read first: both payments settled one service, and the other's money was counted taken
++    back)."""
++    c = kind.conn
++    keys = remit(c, PAID_ON, "ZZ00T0397C001", [line(c, "11102"), line(c, "11102", paid=50, charge=100),
++                                               line(c, "11102", paid=40, charge=100)])
++    billed_as(c, keys[1], "11103")
++    billed_as(c, keys[2], "11104")
++    taken = [back(c, "11102", paid=50, charge=100), back(c, "11102", paid=40, charge=100)]
++    tk = tk_of(c, remit(c, TAKEN_ON, "ZZ00T0397C001", taken if order == "50_first" else taken[::-1], status="22")[0])
++    if repaid:
++        add_claim(c, tk, "ZZ00T0397C001", [line(c, "11102", paid=x, charge=100) for x in repaid])
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert [(k, cents) for _l, k, cents, _f in takeback_rows(kind.conn)] == want
++
++
++@pytest.mark.parametrize("wkind", ["file", "compact"])
++@pytest.mark.parametrize("repaid,lines", [
++    (("50.00", "40.00"), []),
++    (("40.00",), [("listed", "taken_back_in_window", 5000)]),
++])
++def test_detection_and_the_audit_read_two_services_of_one_charge_paid_again_without_svc06_alike(tmp_path, wkind, repaid,
++                                                                                                lines):
++    """The fourth review of TB14, read by both. One answer paid C017's 11102 $90 (charged $150), and 11103 and 11104
++    both answered as 11102 (SVC06), $50 and $40, each charged $100; on Jun 10 Testcare reversed both under 11102 with
++    no SVC06 and, in the same remittance, paid them again so: both, or only the $40. Detection lists no TAKEBACK either
++    way. Both paid again, the audit counts nothing taken back (it listed $40); only the $40, it lists the $50 still
++    owed for 11103 (it listed $40, as if 11104's)."""
++    w = World(tmp_path, wkind)
++    bill = f"{WORLD_BILL}C017"
++    w.remit(clean_visits(1, 25, "11102", "150.00", "90.00") + clean_visits(30, 25, "11103", "100.00", "50.00")
++            + clean_visits(60, 25, "11104", "100.00", "40.00"), "20260301", **TESTCARE)
++    paid = (_svc_line("11102", "150.00", "90.00") + _svc_line("11102", "100.00", "50.00", "11103")
++            + _svc_line("11102", "100.00", "40.00", "11104"))
++    w.remit([_answer_as(bill, "1", "350.00", "180.00", paid, "12")], "20260520", **TESTCARE)
++    taken = _svc_line("11102", "-100.00", "-50.00") + _svc_line("11102", "-100.00", "-40.00")
++    again = "".join(_svc_line("11102", "100.00", x) for x in repaid)
++    total = f"{sum(float(x) for x in repaid):.2f}"
++    w.remit([_answer_as(bill, "22", "-200.00", "-90.00", taken, "12"),
++             _answer_as(bill, "1", f"{100 * len(repaid):.2f}", total, again, "12", ctl="PC2")], "20260610", **TESTCARE)
++    items, got = _both_read(w)
++    assert got == lines and "TAKEBACK" not in {signal for signal, _state in items}
++    w.store.close()
++
++
+ def test_an_answer_of_the_other_service_before_the_takeback_stays_that_services(kind):
+     """The third review of TB14, the date. Both services charged $100: on Mar 10 Testcare paid ZZ00T0394C001's 11102 $90 and
+     11103 answered as 11102 (SVC06 11103) $50. On Apr 1 it reversed 11102's $90 and denied it again in the same remittance
+-- 
+2.43.0
+

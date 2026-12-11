@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 06:48:12 +0000
-Subject: [PATCH 3/9] Audit: the patient named as the second payer is no payer
- to bill, by detection's own pattern (SB15)
+Subject: [PATCH 03/10] Audit: the patient named as the second payer is no
+ payer to bill, by detection's own pattern (SB15)
 
 EMA names the patient as the second payer on file (self pay, patient responsibility, cash, private pay, no insurance,
 uninsured). Detection's second-payer rule reads that name by its self-pay pattern and makes no item; the self-audit

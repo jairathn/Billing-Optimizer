@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:49:38 +0000
+Subject: [PATCH 11/11] The Worklist's code says once why the follow-ups group
+ by payer and which day their rows name
+
+Comments only (desk.js): the two lines above byPayerView said the same thing
+twice, and the follow-up row's comment still spoke of "the last day to file"
+after the row came to name the day its counts use. No behavior changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/static/desk.js | 13 ++++++-------
+ 1 file changed, 6 insertions(+), 7 deletions(-)
+
+diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
+index 0fec58b9c8f2fd70037e7f5e82585d4e1242f015..a918464ef1e14dd9872dad477dfa0f146828634e 100644
+--- a/remitwatch/static/desk.js
++++ b/remitwatch/static/desk.js
+@@ -65,9 +65,8 @@ const LOW_CHANCE = 0.35, HIGH_CHANCE = 0.75;
+ // their own (/api/desk tiles.owner), whose click lists them (OWNER_FILT, the API's OWNER_GO)
+ const OWNER_FILT = {owner:'only', state:'work_now,waiting', status:'all', deadline:'', sort:'value'};
+ const OWNER_TIP = "Contract questions for the owner: a payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees. The owner settles each once with the payer or the vendor; no biller appeals them, so they are in none of the counts beside this.";
+-// the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8)
+-// the views a biller works one payer at a time: the claims to chase, and the follow-ups (due on the Waiting list, or in Work
+-// now under the kind Follow up with the payer, insights.WORK_TYPES follow)
++// the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8): the claims to
++// chase, and the follow-ups (due on the Waiting list, or in Work now under the kind Follow up with the payer)
+ function byPayerView(f){ return f.kind === 'chase' || f.kind === 'follow' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
+ const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s write-off policy'],
+   ['st_expired','Expired','past every window'], ['cant_check','Can\'t be checked','the money reaches no source we read']];
+@@ -575,11 +574,11 @@ function dueOf(b, r){
+   if(!live) return {l1: r.status === 'appealed' && r.appealed_at ? `Sent ${shortDay(practiceDate(r.appealed_at))}` : String(STATUS_WORDS[r.status] || r.status), l2: '', cls: 'muted', title: ''};
+   // in Work now under a follow-up or a check first (b.work_again, states.WORK_AGAIN): what is due now, never the verb of its
+   // first problem ("Bill by", "Appeal by" over a second payer billed weeks ago); what happened on hover (the state's
+-  // basis), the last day to file beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager). The
++  // basis), the day to file by beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager). The
+   // words never say it was worked: under some of these rules nobody at the practice did anything (a payer forwarded the
+-  // claim or said it paid, EMA shows the line settled; the review of 11 Dec 2026)
+-  // Its day is the one every other row and every count above it uses (rowDay: our target while it is open), never the
+-  // latest day still open: an item Today counts as closing this week says so (the review of 11 Dec 2026)
++  // claim or said it paid, EMA shows the line settled). Its day is the one every other row and every count above it uses
++  // (rowDay: our target while it is open), never the latest day still open, so an item Today counts as closing this week
++  // says so (the review of 11 Dec 2026)
+   const again = (b.work_again || {})[r.state_rule];
+   if(again){ const day = rowDay(r);
+     const when = !day ? '' : day.closed ? `window closed ${shortDay(day.d)}` : `file by ${shortDay(day.d)}, ${day.last ? 'last chance' : left(day.n)}`;
+-- 
+2.43.0
+

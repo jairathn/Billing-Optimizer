@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 12:12:41 +0000
-Subject: [PATCH 21/22] Money on the table: the payer of a payment its
+Subject: [PATCH 21/24] Money on the table: the payer of a payment its
  company's reversal took by claim number answers as the taking payer
  (takebacks-2)
 

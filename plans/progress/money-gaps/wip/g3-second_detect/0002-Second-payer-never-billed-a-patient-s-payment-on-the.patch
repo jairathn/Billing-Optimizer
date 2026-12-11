@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:51:04 +0000
-Subject: [PATCH 2/6] Second payer never billed: a patient's payment on the
+Subject: [PATCH 02/10] Second payer never billed: a patient's payment on the
  claim no longer hides the line (SB10)
 
 EMA flags a line when a 'Patient' row was posted on the claim's own link

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 11:47:38 +0000
-Subject: [PATCH 1/3] An item the lists call a follow-up or a check first is
+Subject: [PATCH 01/11] An item the lists call a follow-up or a check first is
  never faxed in bulk
 
 The review of 11 Dec 2026, its first and worst defect. An item the trace

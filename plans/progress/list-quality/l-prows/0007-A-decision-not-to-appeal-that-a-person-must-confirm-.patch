@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:40:57 +0000
+Subject: [PATCH 07/11] A decision not to appeal that a person must confirm
+ says "Decide by" on its row, not "Appeal by"
+
+The review of 11 Dec 2026 (a gap it named). When EMA's billing note records
+a decision not to appeal with other work beside it, the item stays in Work
+now for a person to read (decided_no_appeal): its next step says "If that
+decision stands, Let go with that reason; if not, appeal by ...". Its row
+still said "Appeal by <date>", the verb of its first problem.
+
+Now its row says "Decide by <date>" (desk.js dueOf). Its kind stays its
+signal's, as the table of kinds decided (a person's decision is its own).
+docs/OPERATIONS.md says so.
+
+Tests: tests/worked_row_check.js. Break check: with the row undone it says
+"Appeal by"; restored, "Decide by".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md        | 3 ++-
+ remitwatch/static/desk.js | 5 ++++-
+ tests/worked_row_check.js | 4 ++++
+ 3 files changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index b064004551767ff4b7f54e979857b699e88c3ce2..0c02e44e216c27c67571fce48e1c426c560cf560 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -505,7 +505,8 @@ item leaves Work now as accepted. The Write-off policy page counts it every week
+ reason, with what is still inside a window; it is never also counted as given up without a decision, and the Results tab
+ closes it as a person's decision in EMA, not the owner's policy. The keywords decide this, never the AI. Words that only
+ state a fact about the payer ("no appeal rights", "not appealable"), work not done yet ("not yet appealed", "for now"), or
+-work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read.
++work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read;
++its row then says "Decide by" its last day, never "Appeal by".
+ Where the AI reads the notes, it can keep such a note on Work now (when it reads more in it), never take one off on its
+ own reading. A note read before Dec 3, 2026 is read by a person first, until the next A/R reads it again. Reopen in its
+ panel puts it back as To do; a payer's answer, a send of the claim or a newer note brings it back by itself. An item's
+diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
+index 906608178bbbc63fc38dcbb427087f6029ae227b..de51e19e65342e357e28fa84f5a8d37f7c37a1ef 100644
+--- a/remitwatch/static/desk.js
++++ b/remitwatch/static/desk.js
+@@ -560,7 +560,10 @@ function rowDay(r){
+   return {d: [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own, closed: true};
+ }
+ function dueOf(b, r){
+-  const verb = DUE_VERB[kindFor(b, r)] || 'Due', own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
++  // a decision not to appeal that EMA's note records beside other work is a person's to confirm (states.py
++  // decided_no_appeal in Work now: "If that decision stands, Let go; if not, appeal by ..."): never "Appeal by" over it
++  const decide = r.state_rule === 'decided_no_appeal' && r.work_state === 'work_now';
++  const verb = (decide ? 'Decide by' : DUE_VERB[kindFor(b, r)]) || 'Due', own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
+   const est = /not confirmed/.test(r.deadline_basis || '') ? ' (an estimated rule: confirm it in the payer agreement)' : '';
+   const live = !r.status || r.status === 'open' || r.status === 'in_progress';
+   const left = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+diff --git a/tests/worked_row_check.js b/tests/worked_row_check.js
+index 5e5d931d54524bb1ee00ee332460512c108e4984..eccde5d02078cdd036aaf140d9b5660c195b3677 100644
+--- a/tests/worked_row_check.js
++++ b/tests/worked_row_check.js
+@@ -35,6 +35,9 @@ const cases = {
+   chase_again: row({ finding_id: 'w7', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'follow_up_due', state_basis: BASIS }),
+   // the same claim answered since the work: a follow-up
+   chase_answered: row({ finding_id: 'w8', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'work_answered', state_basis: BASIS }),
++  // a decision not to appeal in EMA's note, with other work beside it: a person decides by the day, never "Appeal by"
++  decided: row({ finding_id: 'w9', signal: 'DENIED_MEDICAL_NECESSITY', actionable: 'appeal', carc: '50', state_rule: 'decided_no_appeal',
++                 state_basis: "EMA's billing note records a decision not to appeal (first on the A/R of Nov 2, 2026)" }),
+ };
+ // rules under which nobody at the practice did anything: never "worked" on the row or in its kind
+ const NOBODY = {
+@@ -84,6 +87,7 @@ const checks = {
+   same_day_as_its_plain_row: Object.keys(DATES).every(k => dayIn(out['date_' + k].due.l2) && dayIn(out['date_' + k].due.l2) === dayIn(out['plain_' + k].due.l1)),
+   chase_again: out.chase_again.kind === label('chase') && out.chase_again.due.l1 === 'Follow up now',
+   chase_answered: out.chase_answered.kind === label('follow') && out.chase_answered.due.l1 === 'Follow up now',
++  decided: /^Decide by Jan 15/.test(out.decided.due.l1),
+   // nobody worked these: their rows and kinds say what is due, never that someone worked them
+   nobody: Object.keys(NOBODY).every(k => out[k].due && !/worked/i.test(out[k].due.l1 + ' ' + out[k].due.l2)
+     && [label('follow'), label('check'), label('chase')].includes(out[k].kind) && !/work done|worked/i.test(out[k].kind)),
+-- 
+2.43.0
+

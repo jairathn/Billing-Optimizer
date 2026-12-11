@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:35:25 +0000
-Subject: [PATCH 4/6] Second payer never billed: a bill the map holds only as a
- conflict finds EMA's line by its posting (SB9, OB6)
+Subject: [PATCH 04/10] Second payer never billed: a bill the map holds only as
+ a conflict finds EMA's line by its posting (SB9, OB6)
 
 Where the claim map pairs no EMA claim with the remittance's bill (the payment voted for another bill than EMA's
 A/R names, so the map keeps the claim only as a conflict), the rule found no EMA line and the share was on no list.

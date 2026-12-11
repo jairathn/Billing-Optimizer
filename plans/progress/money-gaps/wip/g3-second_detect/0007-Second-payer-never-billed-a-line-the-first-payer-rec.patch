@@ -1,3 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:25:21 +0000
+Subject: [PATCH 07/10] Second payer never billed: a line the first payer
+ recoded is read on EMA's line of the code billed (SB13)
+
+The first payer's 835 names the code it paid (SVC01) and, where it recoded
+the line, the code billed beside it (SVC06). The rule keyed each service by
+the code paid, while EMA's charge holds the code billed, so a recoded line
+found no EMA line and its share was on no list (the first payer's downcode
+item on the line hid it from the audit).
+
+Now the rule keys each service by the code billed, as EMA's charge holds
+it, and the item keeps the code paid (its title names it). Another payer's
+answer naming the code paid with no code billed beside it answers the
+recoded service, unless the first payer answered another service of the
+bill and day billed with that code, or two recoded services were paid as
+it. Where EMA holds no line of the code billed (its charge corrected to the
+code paid after the answer), EMA's line of the code paid stands in, with
+the same two guards, as the rule read it before. A person's billed item is
+found by the code billed, keeps its own line, and is read on its own EMA
+claim's line of either code, for the second payer's answer and the
+patient's payment alike. Tests on the three store kinds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/detect.py                   | 120 +++++++++----
+ tests/test_detect_second_payer_more.py | 239 +++++++++++++++++++++++++
+ 2 files changed, 322 insertions(+), 37 deletions(-)
+
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb 100644
 --- a/remitwatch/detect.py
@@ -526,3 +557,6 @@ index 611694ecb58d3a530e3abe687c2901b1df157350..03a9699e89c3f97cccf2ac4893530593
 +                           late(D(2026, 5, 8))], [ar(8)])
 +    w.run("2026-05-10")
 +    assert w.snb() == [], w.snb()
+-- 
+2.43.0
+

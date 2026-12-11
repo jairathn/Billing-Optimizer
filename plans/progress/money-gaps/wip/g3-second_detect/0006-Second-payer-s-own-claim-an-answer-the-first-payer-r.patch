@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 11:43:06 +0000
-Subject: [PATCH 6/6] Second payer's own claim: an answer the first payer
+Subject: [PATCH 06/10] Second payer's own claim: an answer the first payer
  reversed still makes it a next payer's claim (NEW1)
 
 The review of the NEW1 commit found a hole in it. states.paid_proof marked

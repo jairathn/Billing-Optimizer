@@ -1,0 +1,88 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 804dd622b9f0df2bc1c89ffa44bf5f0812bb4e74..aef47df804c81a944b43b6446832e212a776c404 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6250,29 +6250,32 @@ class _Facts:
+ 
+     def void_takebacks(self) -> None:
+         """TB12: a payer's takeback of a payment whose claim the practice voided since answers the void, as detection reads
+-        it (detect._voided_services, read with the payment taken back: no TAKEBACK item). Each takeback is read against the
+-        payment it took back: its own payer's newest payment of the service on or before it (_one_payer). Never another
+-        payer's: the void of the wrong second payer's own claim withdraws nothing the first payer paid, and another payer's
+-        payment between the void and the takeback does not put the void before the payment taken back. A service whose
+-        every takeback took back a payment whose claim void_of reads voided is handed to dated (withdrawn_lines), which
+-        counts its takeback line apart. One takeback of a payment whose claim stands (detection lists that one), or with no
+-        payment of its payer on file to read it against, keeps the line counted."""
++        it (detect._voided_services, read with the payment taken back: no TAKEBACK item). Each takeback is read against
++        the payment it took back, as detection pairs a reversal with a payment: its own payer's payment of the service
++        on or before it (_one_payer), the one under the takeback's own claim id first, else the newest. Never another
++        payer's: the void of the wrong second payer's own claim withdraws nothing the first payer paid, and another
++        payer's payment between the void and the takeback does not put the void before the payment taken back. Nor the
++        payment of a voided duplicate when the payer took back the original's own payment, whose claim stands. A service
++        whose every takeback took back a payment whose claim void_of reads voided is handed to dated (withdrawn_lines),
++        which counts its takeback line apart. One takeback of a payment whose claim stands (detection lists that one),
++        or with no payment of its payer on file to read it against, keeps the line counted."""
+         if not self.has_835:
+             return
+         rows: dict[tuple, list] = defaultdict(list)
+-        for b, svc, code, day, cents, ck, payer, cfi in self.conn.execute(
+-                """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.ck, s.payer, s.cfi FROM temp.sc_svc s
++        for b, svc, code, day, cents, ck, payer, cfi, pcn in self.conn.execute(
++                """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.ck, s.payer, s.cfi, s.pcn FROM temp.sc_svc s
+                    JOIN (SELECT bill, svc, code FROM temp.sc_svc WHERE paid < 0 GROUP BY bill, svc, code) k
+                      ON k.bill = s.bill AND k.svc = s.svc AND k.code = s.code
+                    WHERE s.paid <> 0"""):
+             if b:
+-                rows[(b, str(svc)[:10], code)].append((str(day or ""), int(cents), ck, payer, cfi))
++                rows[(b, str(svc)[:10], code)].append((str(day or ""), int(cents), ck, payer, cfi, pcn))
+         for key, xs in rows.items():
+             voided = True
+-            for day, _cents, _ck, payer, cfi in (x for x in xs if x[1] < 0):
+-                # the payment this takeback took back: its payer's newest payment of the service on or before it
++            for day, _cents, _ck, payer, cfi, pcn in (x for x in xs if x[1] < 0):
++                # the payment this takeback took back: its payer's payment of the service on or before it, under the
++                # takeback's own claim id first (detection pairs a reversal so), else the newest
+                 p = max((x for x in xs if x[1] > 0 and x[0] <= day and _one_payer(x[3], x[4], payer, cfi)),
+-                        key=lambda x: (x[0], str(x[2])), default=None)
++                        key=lambda x: (x[5] == pcn, x[0], str(x[2])), default=None)
+                 me = next((c for c in self.claims_of(key[0]) if c[0] == p[2]), None) if p else None
+                 if not (me and self.void_of(key, me[1], p[0], _group_kind(p[3], p[4])[0], me[8])):
+                     voided = False
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index ca93b7177bfad76108fefee984a435c846516a5c..6793cd01571802942d5cd5914ef7f05e6af1e54b 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -485,6 +485,33 @@ def test_a_takeback_no_payment_of_its_payer_explains_keeps_the_line_counted(kind
+     assert (r["gap_n"], r.get("voided_n", 0)) == (1, 0)
+ 
+ 
++@pytest.mark.parametrize("send_payer, listed", [("TESTCARE HEALTH", False), ("TESTCARE", True)],
++                         ids=["sends_list_the_service_for_the_payer", "sends_name_the_payer_otherwise"])
++def test_a_takeback_is_read_against_the_payment_under_its_own_claim_id_first(kind, send_payer, listed):
++    """TB12's third review. TESTCARE paid the visit's claim (C001) $90 on Mar 10 and a duplicate of it (C002) $90 on Apr 1.
++    The practice voided the duplicate on Apr 5; TESTCARE took back C002's payment on Apr 20 (its answer to the void), then
++    C001's on May 1. Detection pairs a takeback with the payment under its own claim id first: C001 stands, so its takeback
++    is real, listed in Work now, and the audit counts the line as listed. Read against the payer's newest payment (C002's,
++    voided), the audit counted the line apart, off the table, while detection listed it. Where the claim files name the
++    payer so that the duplicate's void lists the service for its payer group, detection reads C001 voided too (no item),
++    and the audit counts the line apart."""
++    c = kind.conn
++    send(c, "K1", TBB + "C001", "2026-03-05", "1", payer=send_payer, svc=TB_SVC)
++    _paid(c, "2026-03-10", TBB + "C001", 90)
++    send(c, "K2", TBB + "C002", "2026-03-25", "1", payer=send_payer, svc=TB_SVC)
++    _paid(c, "2026-04-01", TBB + "C002", 90)
++    send(c, "K3", TBB + "C002", "2026-04-05", "8", payer=send_payer, svc=TB_SVC)
++    _taken(c, "2026-04-20", TBB + "C002", 90)
++    _taken(c, "2026-05-01", TBB + "C001", 90)
++    items, r = _takebacks(kind)
++    if listed:
++        assert items == [("TAKEBACK", "work_now")]
++        assert (r["gap_n"], r["listed_n"], r["listed_cents"], r.get("voided_n", 0)) == (0, 1, 9000, 0)
++    else:
++        assert items == []
++        assert (r["gap_n"], r.get("voided_n", 0), r.get("voided_cents", 0)) == (0, 1, 9000)
++
++
+ # ======================================================= DN10: a claim-level reason over a line put on the patient's share
+ def _claim_reason(c, pcn: str, carc: str = "16", dollars: float = 0.01) -> None:
+     """A reason the payer wrote at the claim's level only (no line named), on the newest answer of this claim id."""

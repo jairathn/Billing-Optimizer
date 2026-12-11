@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:41:53 +0000
+Subject: [PATCH 09/11] The rows' test writes its brief in its own folder,
+ never the machine's shared one
+
+The review of 11 Dec 2026 (a nit). tests/test_work_again.py wrote the brief
+its node check reads to TMPDIR or /tmp, which other checkouts' runs share
+(tests/conftest.py keeps every test's scratch files apart for that reason).
+It now writes it in the test's own tmp_path.
+
+Break check: the old test fails when TMPDIR names no folder; the new one
+passes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_work_again.py | 17 +++++++----------
+ 1 file changed, 7 insertions(+), 10 deletions(-)
+
+diff --git a/tests/test_work_again.py b/tests/test_work_again.py
+index 7c2386d2ef78a60654b508b329b183da40393604..9100d57142d1bfd9dece6e49f3c3f33585639940 100644
+--- a/tests/test_work_again.py
++++ b/tests/test_work_again.py
+@@ -342,11 +342,12 @@ def test_the_follow_up_kind_never_says_the_item_was_worked():
+     assert not re.search(r"(?i)\b(already|worked|work done)\b", words), words
+ 
+ 
+-def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
++def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover(tmp_path):
+     """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
+     tables: a second payer billed since says Follow up with the payer and Follow up now, the state's words on hover; a note
+     EMA holds says Check first; the same kinds with nothing done keep their first problem's kind and date; and no row under
+-    a rule nobody at the practice acted on says the item was worked."""
++    a rule nobody at the practice acted on says the item was worked. The brief is written in the test's own folder, never
++    the machine's shared one (other checkouts' runs use it too: tests/conftest.py)."""
+     node = shutil.which("node")
+     if not node:
+         pytest.skip("node is not installed")
+@@ -354,12 +355,8 @@ def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
+              "still_unanswered": sorted(states.STILL_UNANSWERED),
+              "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
+                         for k, v in insights.SIGNAL_LABELS.items()}}
+-    path = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"worked_row_brief_{os.getpid()}.json")
+-    with open(path, "w") as fh:
+-        json.dump(brief, fh)
+-    try:
+-        r = subprocess.run([node, os.path.join(HERE, "worked_row_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"), path],
+-                           capture_output=True, text=True, timeout=60)
+-    finally:
+-        os.remove(path)
++    path = tmp_path / "worked_row_brief.json"
++    path.write_text(json.dumps(brief))
++    r = subprocess.run([node, os.path.join(HERE, "worked_row_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"), str(path)],
++                       capture_output=True, text=True, timeout=60)
+     assert r.returncode == 0, r.stdout + r.stderr
+-- 
+2.43.0
+

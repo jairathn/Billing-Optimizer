@@ -1,0 +1,233 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:31:43 +0000
+Subject: [PATCH 05/11] The follow-up kind and its rows no longer say an item
+ was worked when nobody worked it
+
+The review of 11 Dec 2026. The kind was "Follow up on work done", its words
+said "Someone already worked this item", and every row under a follow-up or
+a check first said "worked before" beside its date. That showed on rows, in
+the export, in Ask and on Today. Under some of those rules nobody at the
+practice did anything: the archive's likely payment (check_first), EMA's
+settled line, a claim a payer forwarded that the carrier never paid, an
+informational remittance's money that never came, a payer's short payment as
+secondary, the archive's follow-up after a payer took its answer back.
+
+Now the kind is "Follow up with the payer", and its words say what is due:
+the payer owes an answer or gave one that needs working, and the item's next
+step says what happened and what to ask. The row says "Follow up now" or
+"Check first" and the last day to file, with what happened on hover, and no
+longer "worked before". docs/OPERATIONS.md says so.
+
+Tests: tests/test_work_again.py (the kind's words never say it was worked)
+and tests/worked_row_check.js (the review's five rows nobody worked, and the
+rows' new words). Break check: with the words undone both fail on the label,
+"worked before" and those five rows; restored, they pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md         | 16 +++++++++-------
+ remitwatch/insights.py     | 16 ++++++++++------
+ remitwatch/static/desk.js  | 12 +++++++-----
+ remitwatch/static/today.js |  2 +-
+ tests/test_work_again.py   | 19 ++++++++++++++++---
+ tests/worked_row_check.js  | 33 ++++++++++++++++++++++++++-------
+ 6 files changed, 69 insertions(+), 29 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 41fd72dd173464917bd8a5c8a9333f7b19c9a846..51b104ea6763c18f8c1739816f154ed656b9cd9d 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -325,13 +325,15 @@ A sweep of every listed item found items already worked or settled that the rule
+ - A whole-claim denial whose code the practice replaced on a corrected claim that the payer paid is done, recoded, when
+   every unpaid service on it was replaced that way.
+ - An item back in Work now after its work is listed under the work due now, never under its first problem's kind (the
+-  owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, or a
+-  payer's answer to the work, is "Follow up on work done"; a billing note RemitWatch cannot read, EMA showing the line
+-  settled or the patient paying what the payer put on the practice is "Check first". So is an item the trace put back on
+-  Work now (something happened on its claim since it was listed, and its wait passed or a payer answered since): its next
+-  step says what happened ("Check it before working it"), never the appeal of its first denial. Every list, count, Today's
+-  plan and the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was
+-  done on hover and the last day to file beside it. None of these is ever appealed in bulk. "Chase the payer" stays every
++  owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, a payer's
++  answer to the work, or a payer that said it paid or forwarded the claim and sent nothing, is "Follow up with the payer";
++  a billing note RemitWatch cannot read, EMA showing the line settled or the patient paying what the payer put on the
++  practice is "Check first". So is an item the trace put back on Work now (something happened on its claim since it was
++  listed, and its wait passed or a payer answered since): its next step says what happened ("Check it before working it"),
++  never the appeal of its first denial. Every list, count, Today's plan and the export say so, and the item's row says
++  "Follow up now" or "Check first" where its date goes, with what happened on hover and the last day to file beside it.
++  Neither says someone worked the item: under some of these rules nobody at the practice did anything (a payer forwarded
++  the claim, EMA shows the line settled). None of these is ever appealed in bulk. "Chase the payer" stays every
+   claim no payer ever answered, worked once or not: one sent again and still unanswered, or forwarded to a carrier that
+   never paid, is counted in Today's "Chase claims the payer never answered", and its row says "Follow up now".
+ 
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index b7115e8ab985981b1e9196bfeef4be3d566d2e0a..e33b8505388b5e8eb477dad04b909d8450094239 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -44,12 +44,16 @@ WORK_TYPES: list[dict] = [
+      "how": "EMA shows the claim sent and unpaid, and no answer from the payer has come back. Look it up on the payer's portal "
+             "(or call). Not on file: send it again within the first-filing limit (see the filing window on the item). Rejected: "
+             "correct it in EMA and send it again. Denied or paid: get the remittance or the EOB and work it here."},
+-    {"key": "follow", "label": "Follow up on work done", "needs": "The item's history, and the payer's portal or phone line",
+-     "short": "Done once and nothing came, or the payer answered: follow up.",
+-     # states.WORK_AGAIN: an item back in Work now after its work (route_of's 'call' route), whatever its signal's own kind
+-     "how": "Someone already worked this item (the claim sent again, an appeal, the second payer billed, a call) and the payer "
+-            "has not answered in its usual time, or answered and its answer needs working. Read what was done in the item's "
+-            "history, look the claim up on the payer's portal or call, then work the answer or record what you found."},
++    {"key": "follow", "label": "Follow up with the payer", "needs": "The item's history, and the payer's portal or phone line",
++     "short": "Ask the payer where it stands, or work its answer.",
++     # states.WORK_AGAIN: an item in Work now under a follow-up rule (route_of's 'call' route), whatever its signal's own
++     # kind. Not every one follows a person's work (a payer forwarded the claim or said it paid; the archive's reversal), so
++     # the words never say someone worked it (the review of 11 Dec 2026)
++     "how": "The payer owes an answer, or gave one that needs working. Work sent to it may have had no answer in its usual "
++            "time (a claim sent again, an appeal, the second payer billed, a call). It may have answered, paid short or taken "
++            "its answer back. Or it said it paid or forwarded the claim and nothing came. The item's next step says what "
++            "happened and what to ask: look the claim up on the payer's portal or call, then work the answer or record what "
++            "you found."},
+     {"key": "bill", "label": "Bill the second payer", "needs": "The first payer's remittance and the second payer's details in EMA",
+      "short": "Send the claim to the second payer.",
+      "how": "The first payer paid and left a share a second payer on file should pay, and nothing has come from it. Send the "
+diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
+index b8cdca972a77dc37bfe90082b205297970924b25..42058539f52fb730e78b0f3b724f7dec3e7f8b07 100644
+--- a/remitwatch/static/desk.js
++++ b/remitwatch/static/desk.js
+@@ -557,13 +557,15 @@ function dueOf(b, r){
+     return {l1: `Follow up ${shortDay(r.follow_up_on)}`, l2: n <= 0 ? 'due now' : left(n), cls: n <= 0 ? 'due-now' : '',
+             title: 'Waiting on the payer. Follow up on ' + shortDay(r.follow_up_on) + (r.state_basis ? ': ' + r.state_basis : '')}; }
+   if(!live) return {l1: r.status === 'appealed' && r.appealed_at ? `Sent ${shortDay(practiceDate(r.appealed_at))}` : String(STATUS_WORDS[r.status] || r.status), l2: '', cls: 'muted', title: ''};
+-  // back in Work now after its work (b.work_again, states.WORK_AGAIN): what is due now, never the verb of its first problem
+-  // ("Bill by", "Appeal by" over a second payer billed weeks ago); what was done and what came of it on hover (the state's
+-  // basis), the last day to file beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager)
++  // in Work now under a follow-up or a check first (b.work_again, states.WORK_AGAIN): what is due now, never the verb of its
++  // first problem ("Bill by", "Appeal by" over a second payer billed weeks ago); what happened on hover (the state's
++  // basis), the last day to file beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager). The
++  // words never say it was worked: under some of these rules nobody at the practice did anything (a payer forwarded the
++  // claim or said it paid, EMA shows the line settled; the review of 11 Dec 2026)
+   const again = (b.work_again || {})[r.state_rule];
+   if(again){ const last = [own, legal, r.closes_on].filter(d => d && daysUntil(d) >= 0).sort().pop();
+-    return {l1: again === 'follow' ? 'Follow up now' : 'Check first', l2: last ? `worked before; file by ${shortDay(last)}` : 'worked before',
+-            cls: 'due-now', title: r.state_basis || (again === 'follow' ? 'The work was done and nothing has come of it yet: follow up' : 'Check this before working it')}; }
++    return {l1: again === 'follow' ? 'Follow up now' : 'Check first', l2: last ? `file by ${shortDay(last)}` : '',
++            cls: 'due-now', title: r.state_basis || (again === 'follow' ? 'Follow up with the payer: its next step says what to ask' : 'Check this before working it')}; }
+   // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
+   if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.closes_on || r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
+     const d = open.length ? open[open.length - 1] : days[days.length - 1];
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index 3c781b10cb8fbb50e20aa332fc273cb2406af6d6..d8fe90434d5a1c17715b2c9a3471c4ee5b1e910a 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -64,7 +64,7 @@ async function goWorkFirst(filt, label){
+   openDetail(ids[0], {walk: true});
+ }
+ // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
+-// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); else by its signal (signalKindFor).
++// due now (b.work_again, from states.WORK_AGAIN: follow up with the payer, or check first); else by its signal (signalKindFor).
+ // A claim no payer ever answered stays "chase" while its follow-up has had no answer either (b.still_unanswered, from
+ // states.STILL_UNANSWERED), as Today's "Chase claims the payer never answered" counts it
+ function kindFor(b, r){
+diff --git a/tests/test_work_again.py b/tests/test_work_again.py
+index cb04f6822ced5f05108b0b23f118257b07b09e76..7c2386d2ef78a60654b508b329b183da40393604 100644
+--- a/tests/test_work_again.py
++++ b/tests/test_work_again.py
+@@ -4,7 +4,7 @@ An item back in Work now after its work was done takes the kind of work its stat
+ The owner, 11 Dec 2026: the practice manager kept meeting items on the lists that were "already worked". A second payer
+ billed weeks ago with no answer since was listed as "Bill the second payer, bill by ...", a denial with a billing note in EMA
+ that RemitWatch cannot read as "Get the authorization": the kind of work came from the item's signal alone, while its state
+-said a follow-up (route_of's 'call' route: "Follow up on work done", a kind of its own, so "Chase the payer" stays the
++said a follow-up (route_of's 'call' route: "Follow up with the payer", a kind of its own, so "Chase the payer" stays the
+ claims no payer ever answered) or a check first ('decide') was due. Now every list, count, export and row reads
+ the kind from the state rule where it names one (states.WORK_AGAIN): insights.work_type, insights.kind_sql, Today's work,
+ the Worklist's kind counts, the brief's work_again, and the rows (today.js kindFor, desk.js dueOf: tests/worked_row_check.js).
+@@ -330,10 +330,23 @@ def test_the_chase_step_counts_every_claim_no_payer_answered_worked_once_or_not(
+     assert b["still_unanswered"] == sorted(states.STILL_UNANSWERED)            # the rows' copy of the rule (today.js kindFor)
+ 
+ 
++def test_the_follow_up_kind_never_says_the_item_was_worked():
++    """The review of 11 Dec 2026: the kind was "Follow up on work done", and its words said "Someone already worked this
++    item", on rows, in the export, in Ask and on Today, though under some of its rules nobody at the practice did anything
++    (a payer forwarded the claim to a carrier that never paid, an informational remittance's money never came, a payer paid
++    short as secondary, the archive's follow-up after a payer took its answer back). Its words say what is due."""
++    import re
++    follow = next(t for t in insights.WORK_TYPES if t["key"] == "follow")
++    assert follow["label"] == "Follow up with the payer"
++    words = " ".join(str(follow[k]) for k in ("label", "short", "how", "needs"))
++    assert not re.search(r"(?i)\b(already|worked|work done)\b", words), words
++
++
+ def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
+     """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
+-    tables: a second payer billed since says Follow up on work done and Follow up now, the state's words on hover; a note EMA
+-    holds says Check first; the same kinds with nothing done keep their first problem's kind and date."""
++    tables: a second payer billed since says Follow up with the payer and Follow up now, the state's words on hover; a note
++    EMA holds says Check first; the same kinds with nothing done keep their first problem's kind and date; and no row under
++    a rule nobody at the practice acted on says the item was worked."""
+     node = shutil.which("node")
+     if not node:
+         pytest.skip("node is not installed")
+diff --git a/tests/worked_row_check.js b/tests/worked_row_check.js
+index ecc48232093752d50917eec1217c2d00959eadbf..3f02c03e16a29b6b0fa69459d5e64d65375bc224 100644
+--- a/tests/worked_row_check.js
++++ b/tests/worked_row_check.js
+@@ -1,9 +1,11 @@
+ // The owner, 11 Dec 2026 (invented data): items "already worked" kept reaching the practice manager. A Work row back in Work
+-// now after its work (a second payer billed since with no answer, a billing note in EMA RemitWatch cannot read) says what
+-// is due now: its kind of work is the one its state rule names (the brief's work_again, states.WORK_AGAIN), its date cell
+-// "Follow up now" (its kind Follow up on work done) or "Check first" with what was done on hover, never its first problem's
+-// kind and verb ("Bill the second
+-// payer", "Bill by"). Rows with nothing done keep theirs; a row a person sent says Sent.
++// now under a follow-up or a check (a second payer billed since with no answer, a billing note in EMA RemitWatch cannot
++// read) says what is due now: its kind of work is the one its state rule names (the brief's work_again, states.WORK_AGAIN),
++// its date cell "Follow up now" (its kind Follow up with the payer) or "Check first" with what happened on hover, never its
++// first problem's kind and verb ("Bill the second payer", "Bill by"). Rows with nothing done keep theirs; a row a person
++// sent says Sent. Neither the row nor its kind says the item was worked: under some of these rules nobody at the practice
++// did anything (the review of 11 Dec 2026: the archive's likely payment, EMA's settled line, a claim a payer forwarded
++// that the carrier never paid, an informational remittance's money that never came, a secondary's short payment).
+ // Usage: node worked_row_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
+ const fs = require('fs'), vm = require('vm'), path = require('path');
+ const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
+@@ -34,6 +36,20 @@ const cases = {
+   // the same claim answered since the work: a follow-up
+   chase_answered: row({ finding_id: 'w8', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'work_answered', state_basis: BASIS }),
+ };
++// rules under which nobody at the practice did anything: never "worked" on the row or in its kind
++const NOBODY = {
++  check_first: row({ finding_id: 'n1', signal: 'DENIED_MEDICAL_NECESSITY', actionable: 'appeal', carc: '50', state_rule: 'check_first',
++                     state_basis: 'The 835 archive shows it was probably paid already' }),
++  settled_in_ema: row({ finding_id: 'n2', signal: 'DENIED_AUTH', actionable: 'appeal', carc: '197', state_rule: 'settled_in_ema',
++                        state_basis: 'EMA shows this line settled: insurance paid $50.00, the patient paid $0.00, $0.00 open' }),
++  forwarded_late: row({ finding_id: 'n3', signal: 'FORWARDED_TO_CARRIER', actionable: 'review', state_rule: 'forwarded_late',
++                        state_basis: 'Forwarded to Plan B on Sep 20, 2026: nothing has come by Nov 4, 2026; ask Plan B for it' }),
++  payment_never_arrived: row({ finding_id: 'n4', signal: 'REMIT_NOT_POSTED', state_rule: 'payment_never_arrived',
++                               state_basis: "The payer's informational remittance reported this paid, but no payment came with it or after it" }),
++  second_role_short: row({ finding_id: 'n5', signal: 'UNDERPAID_VS_OWN_RATE', actionable: 'appeal', state_rule: 'second_role_short',
++                          state_basis: 'The payer paid as secondary less than it owes for the service in that role' }),
++};
++Object.assign(cases, NOBODY);
+ const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
+   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
+ const kind = h => { const m = h.match(/<span class="kind [^"]*">([^<]*)<\/span>/); return m ? m[1] : null; };
+@@ -43,14 +59,17 @@ const unesc = s => String(s || '').replace(/&#39;|&#x27;/g, "'").replace(/&quot;
+ const checks = {
+   bill_open: out.bill_open.kind === label('bill') && /^Bill by Jan 15/.test(out.bill_open.due.l1),
+   bill_again: out.bill_again.kind === label('follow') && out.bill_again.due.l1 === 'Follow up now'
+-    && /worked before; file by Jan 15/.test(out.bill_again.due.l2) && unesc(out.bill_again.due.title) === BASIS,
++    && /^file by Jan 15/.test(out.bill_again.due.l2) && unesc(out.bill_again.due.title) === BASIS,
+   auth_note: out.auth_note.kind === label('check') && out.auth_note.due.l1 === 'Check first' && unesc(out.auth_note.due.title) === NOTE,
+   auth_open: out.auth_open.kind === label('auth') && /^Appeal by Jan 15/.test(out.auth_open.due.l1),
+   sent: /^Sent /.test(out.sent.due.l1),
+   // a window already closed is never offered as the day to file by
+-  closed_window: out.closed_window.due.l1 === 'Follow up now' && out.closed_window.due.l2 === 'worked before',
++  closed_window: out.closed_window.due.l1 === 'Follow up now' && !/file by/.test(out.closed_window.due.l2),
+   chase_again: out.chase_again.kind === label('chase') && out.chase_again.due.l1 === 'Follow up now',
+   chase_answered: out.chase_answered.kind === label('follow') && out.chase_answered.due.l1 === 'Follow up now',
++  // nobody worked these: their rows and kinds say what is due, never that someone worked them
++  nobody: Object.keys(NOBODY).every(k => out[k].due && !/worked/i.test(out[k].due.l1 + ' ' + out[k].due.l2)
++    && [label('follow'), label('check'), label('chase')].includes(out[k].kind) && !/work done|worked/i.test(out[k].kind)),
+   // today.js's kindFor reads the same table
+   kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'follow' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
+     && ctx.kindFor(BRIEF, cases.bill_open) === 'bill' && ctx.kindFor(BRIEF, cases.chase_again) === 'chase'
+-- 
+2.43.0
+

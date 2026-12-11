@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:26:50 +0000
+Subject: [PATCH 08/10] Second payer tests: the year-end case is read past the
+ 30 days the practice takes to bill a second payer (SB9)
+
+The SB9 test of a year-end service read its item 26 days after the first
+payer's payment and asked for Work now. The list fixes of 11 Dec (branch
+list/patient, states.second_bill_wait) hold a second payer never billed
+in Waiting until 30 days after that payment, the time the practice takes
+to bill a second payer: merged with them, the test failed for a reason
+that is no fault of the rule it checks (the item was Waiting,
+second_bill_wait, with the right $30). It now reads the item 36 days
+after the payment, so it checks what it is about on this branch and after
+the merge alike (checked on a copy with those commits applied).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_detect_second_payer_more.py | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
+index 03a9699e89c3f97cccf2ac4893530593c4aa2c0e..04edc179a80f79e9ce9fa3233dda1729c1903bfe 100644
+--- a/tests/test_detect_second_payer_more.py
++++ b/tests/test_detect_second_payer_more.py
+@@ -856,13 +856,15 @@ def test_SB9_the_surgery_centers_facility_claim_is_never_taken(w):
+ 
+ 
+ def test_SB9_a_year_end_service_is_found_by_its_posting(w):
+-    """A visit on Dec 31, paid in January: the posting of the 835's payment finds the line across the year end."""
++    """A visit on Dec 31, paid in January: the posting of the 835's payment finds the line across the year end. (Read 36
++    days after the payment, past the 30 days the practice takes to bill a second payer, so that no wait for that billing
++    holds the item off Work now.)"""
+     dos = D(2025, 12, 31)
+     lines = [(dos.isoformat(), "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000})]
+     first_payer(w, 8, paid_on="2026-01-15", lines=lines, last=ME[0], first=ME[1])
+-    w.load(ema_claim(8, svc=dos, posted=D(2026, 1, 17)) + [late(D(2026, 2, 8))], [ar(8, svc=dos, aging=D(2026, 1, 17))])
++    w.load(ema_claim(8, svc=dos, posted=D(2026, 1, 17)) + [late(D(2026, 2, 18))], [ar(8, svc=dos, aging=D(2026, 1, 17))])
+     forced_conflict(w, 8)
+-    w.run("2026-02-10")
++    w.run("2026-02-20")
+     assert [x[:1] + x[4:] for x in w.snb()] == [("work_now", 3000, "99213", F.link_no(8))], w.snb()
+ 
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:39:10 +0000
+Subject: [PATCH 10/13] Money on the table: a number two payers used, whose EMA
+ check names neither, is one check (NP7, review)
+
+The review of NP7 found a way the split by payer hid money the audit used to
+count. Two payer groups' 835s carry one check number, and EMA's check under it
+names a payer group neither 835 has: say the company on one 835 and its
+Medicare Advantage plan in EMA. The ledger then chooses between the two 835s by
+date alone (the newest), and _whole_checks trusted that match first: EMA's
+money for the first payer paid the second payer's check in full, and the
+second payer's payment, which EMA never posted, went to the posted-elsewhere
+row instead of money to post.
+
+Now, when an EMA check under a number (reached by the ledger's match, C1's
+pair, or the number itself) names a payer group that none of the number's
+checks has, and the number holds two or more payer groups, the number's 835s
+are judged as one check, keyed (number, '*'), with all of EMA's money under
+it, as before checks were split by payer. Everywhere else the split by payer
+holds: a number one payer group used keeps its group's key, and an EMA check
+naming one of the number's groups is judged as before. EMA's checks are read
+once for this and for the money under each check.
+
+Tests: tests/test_audit_unposted_more.py (the review's case with the company's
+plan and with another group, its control, the three ways EMA's check reaches
+the number, and a one-payer guard), on the file store, the compact store and
+its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py           | 56 +++++++++++++++++--------
+ tests/test_audit_unposted_more.py | 68 +++++++++++++++++++++++++++++++
+ 2 files changed, 106 insertions(+), 18 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index e5fb73f7bcc1bdc56a7883c045ab2c90577af496..d141aeed11ed532c2a422fe45bb7ad392233e825 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7117,7 +7117,9 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     EMA's checks are keyed by the check's number and the payer group (ema_reports' groups for the 835's payer name and
+     for EMA's, compared by company where the two can spell a product apart: ema_checks._family), so a number another
+     payer used is another check; EMA's money under the number goes to the 835 the ledger matched it to (its trace_key,
+-    or C1's pair), else to the check of its own payer group, else to the number's only check. An 835 paid before
++    or C1's pair), else to the check of its own payer group, else to the number's only check. A number two payer groups'
++    835s carry, under which an EMA check names a group neither has, is one check (keyed (number, '*')): the ledger chose
++    between their 835s by date alone, so whose check EMA posted cannot be told. An 835 paid before
+     Production's first posting (`lo`) that no EMA check names is left out (the audit counts it unchecked: it may be an old
+     payment under a number the payer used again), unless an 835 of the check that stays was paid the same day (one check
+     split over two 835s). A remittance that moved no money (`info`, NP8 (3)) is no part of any check: what it reports paid
+@@ -7152,10 +7154,11 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     has_ema = _has_table(conn, "ema_checks")
+     ema_cols = set(_cols(conn, "ema_checks")) if has_ema else set()
+     pair = "pair_trace" if "pair_trace" in ema_cols else "NULL"
+-    named: set = set()                  # the 835s an EMA check names (the ledger's match, or C1's pair)
+-    if has_ema:
+-        named = {str(t) for (t,) in conn.execute(f"""SELECT trace_key FROM ema_checks WHERE trace_key IS NOT NULL
+-                                                     UNION SELECT {pair} FROM ema_checks WHERE {pair} IS NOT NULL""")}
++    grp = "payer_group" if "payer_group" in ema_cols else "NULL"
++    # EMA's checks (one row a check and payer: a small table): its number, payer, payer group, money and the 835 it names
++    ema_rows = conn.execute(f"SELECT check_no, payer, {grp}, COALESCE(ins_paid, 0), trace_key, {pair} FROM ema_checks"
++                            ).fetchall() if has_ema else []
++    named = {str(t) for r in ema_rows for t in r[4:] if t}      # the 835s an EMA check names (the ledger's match, or C1's pair)
+     numbers = {k for k, _f in keys}
+     members: dict[tuple, list] = defaultdict(list)      # every check of those numbers -> [(payment, its day)]
+     for tk, k, f, day in rows:
+@@ -7169,6 +7172,26 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+         for k, ms in members.items():
+             days = {day for tk, day in ms if day >= lo or tk in named or tk in want}
+             members[k] = [(tk, day) for tk, day in ms if day in days]
++    # a number two payer groups' 835s carry, under which an EMA check names a group neither has (say the company's Medicare
++    # Advantage plan in EMA, the company on the 835): the ledger chose between those 835s by date alone, so whose check EMA
++    # posted cannot be told. The number's 835s are judged as one check with all of EMA's money under it (NP7, review)
++    fams: dict[str, set] = defaultdict(set)
++    num_of: dict[str, str] = {}
++    for (n, f), ms in members.items():
++        if ms:
++            fams[n].add(f)
++            num_of.update((tk, n) for tk, _d in ms)
++    merged = set()
++    for chk, name, group, _ins, trace_key, pair_trace in ema_rows:
++        n = num_of.get(str(trace_key or "")) or num_of.get(str(pair_trace or "")) or check_key(chk)
++        if len(fams.get(n, ())) > 1 and family(name, group) not in fams[n]:
++            merged.add(n)
++    if merged:
++        joined: dict[tuple, list] = defaultdict(list)
++        for (n, f), ms in members.items():
++            joined[(n, "*") if n in merged else (n, f)] += ms
++        members = joined
++        keys = {(n, "*") if n in merged else (n, f) for n, f in keys}
+     check_of: dict[str, tuple] = {}     # every 835 of those numbers that stays -> its check (another payer's too)
+     by_number: dict[str, set] = defaultdict(set)
+     for k, ms in members.items():
+@@ -7192,19 +7215,16 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     finally:
+         conn.execute("DROP TABLE IF EXISTS temp.sc_wc")
+     posted: dict[tuple, int] = defaultdict(int)
+-    if has_ema:
+-        grp = "payer_group" if "payer_group" in ema_cols else "NULL"
+-        for chk, name, group, ins, trace_key, pair_trace in conn.execute(
+-                f"SELECT check_no, payer, {grp}, COALESCE(ins_paid, 0), trace_key, {pair} FROM ema_checks"):
+-            # the 835 the ledger matched it to (or C1 paired it with) decides its check; else its own payer's check of the
+-            # number, else the number's only check (a payer group the two vocabularies spell apart)
+-            k = check_of.get(str(trace_key or "")) or check_of.get(str(pair_trace or ""))
+-            if k is None:
+-                ks = by_number.get(check_key(chk)) or set()
+-                own = (check_key(chk), family(name, group))
+-                k = own if own in ks else min(ks) if len(ks) == 1 else None
+-            if k in keys:
+-                posted[k] += int(ins or 0)
++    for chk, name, group, ins, trace_key, pair_trace in ema_rows:
++        # the 835 the ledger matched it to (or C1 paired it with) decides its check; else its own payer's check of the
++        # number, else the number's only check (a payer group the two vocabularies spell apart, or a number judged as one)
++        k = check_of.get(str(trace_key or "")) or check_of.get(str(pair_trace or ""))
++        if k is None:
++            ks = by_number.get(check_key(chk)) or set()
++            own = (check_key(chk), family(name, group))
++            k = own if own in ks else min(ks) if len(ks) == 1 else None
++        if k in keys:
++            posted[k] += int(ins or 0)
+     for k, ms in members.items():
+         p = sum(paid.get(tk, 0) for tk, _d in ms)
+         short = p - posted.get(k, 0)
+diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
+index ed69506d71a2639298464341a797870aa49d0116..51701b5ea719464b012369fbc0d510122d68a8a1 100644
+--- a/tests/test_audit_unposted_more.py
++++ b/tests/test_audit_unposted_more.py
+@@ -6,6 +6,8 @@ each fixed in the audit's own rule (never detection's code):
+ - NP7: a check is one payer's. Its 835s and EMA's money under its number are keyed by the number and the payer group, so a
+   number another payer used is another check; an 835 paid before Production's first posting that no EMA check names is
+   left out (the audit counts it unchecked), unless another 835 of the check was paid the same day (one check split in two).
++  A number two payer groups used, whose EMA check names a group neither has, is one check: whose check EMA posted cannot
++  be told.
+ - NP12: a check is posted in full only within $1 (or over), never within C4's 0.5% share: a large check's short line goes
+   to the posted-elsewhere note only up to what EMA posted over the 835 on the check's other bills; the rest stays a line.
+ - NP-L (the line lookup): a line of money to post is listed and named only by an item that asks someone to post it (the
+@@ -378,6 +380,72 @@ def test_np7_emas_check_the_ledger_matched_to_another_payers_835_is_that_payers(
+     assert {k: (v["paid"], v["posted"]) for k, v in checks.items()} == {("PAPER0959", "=testcare health"): (9000, 0)}
+ 
+ 
++def two_payers_ema_names_neither(s, rows, pcns, *, ema_payer="Blue Cross Test Medicare Advantage"):
++    """BLUE CROSS TEST paid claim 23 $100 on paper number PAPER0779 (18 Mar), and OTHERPLAN HEALTH paid claim 24 $70 under
++    the same number (26 Mar). EMA posted the $100 on claim 23 under the number, naming `ema_payer`: by default the company's
++    Medicare Advantage plan, a payer group neither 835 has, so the ledger gives EMA's check the newest 835 of the number
++    (OTHERPLAN's). OTHERPLAN's $70 was never posted: money to post."""
++    out = {"posted": G.remit(s, trace="PAPER0779", paid_on="2026-03-18", method="CHK",
++                             claims=[{"pcn": F.claim_id(23), "lines": [G.ln("99213", 150, 100, [("CO", "45", 50)])]}]),
++           "other_payer": G.remit(s, trace="PAPER0779", paid_on="2026-03-26", method="CHK", payer=OTHER,
++                                  claims=[{"pcn": F.claim_id(24), "lines": [G.ln("99213", 150, 70, [("CO", "45", 80)])]}])}
++    rows += [G.charge(F.link_no(23), primary=ema_payer), G.charge(F.link_no(24), status="Payment Pending"),
++             G.pay(F.link_no(23), "PAPER0779", 100, posted=D(2026, 3, 22), payer=ema_payer, primary=ema_payer)]
++    pcns += [23, 24]
++    return out
++
++
++@pytest.mark.parametrize("ema_payer", ["Blue Cross Test Medicare Advantage", F.PAYERS["medicare"], F.PAYERS["bcbs"]],
++                         ids=["the_companys_ma_plan", "another_group", "control_the_835s_own_group"])
++def test_np7_a_number_two_payers_used_whose_ema_check_names_neither_keeps_the_money_never_posted(world, monkeypatch, ema_payer):
++    """(Review.) EMA's check under the number names a payer group neither 835 has: the ledger chose between the two payers'
++    835s by date alone, so whose check EMA posted cannot be told, and the number is judged as one check, as before checks
++    were split by payer. OTHERPLAN's $70 stays money to post (before: EMA's $100 paid OTHERPLAN's $70 check in full, and the
++    $70 went to the posted-elsewhere row, a gap no row showed). Control: EMA names BLUE CROSS TEST's own group, and the
++    split by payer holds. (The ledger's match decides the reason: OTHERPLAN's 835 is the one EMA's check names, so its $70
++    is posted short of it.)"""
++    o = one_run(world, monkeypatch, lambda s, r, p: two_payers_ema_names_neither(s, r, p, ema_payer=ema_payer))
++    reason = "check_not_posted"
++    if ema_payer != F.PAYERS["bcbs"]:
++        assert world.s.conn.execute("SELECT trace_key FROM ema_checks WHERE check_no = 'PAPER0779'").fetchone()[0] \
++            == o["tks"]["other_payer"]
++        reason = "posted_short"
++    assert o["gaps"] == [gap(24, 7000, reason)] and not moved(o)[0], (o["gaps"], o["elsewhere"])
++
++
++@pytest.mark.parametrize("via", ["trace_key", "pair", "number"])
++def test_np7_emas_check_naming_neither_payer_of_a_number_makes_the_number_one_check(kind, via):
++    """(Review.) Two payer groups' 835s carry PAPER0961, and EMA's check of it names a third group (the first payer's
++    company under its Medicare Advantage plan's name). The number's 835s are judged as one check holding all of EMA's money
++    under it, whichever way EMA's check reaches the number: the ledger's match (here a loose one, the number spelt with a
++    dash), C1's pair under another number, or the number alone."""
++    c = kind.conn
++    mine = paid_on_check(c, "PAPER0961", 961, 90)
++    theirs = paid_on_check(c, "PAPER0961", 962, 60, payer=OTHER)
++    if via == "pair":
++        ema_row(c, "PAPER0961X", "Testcare Medicare Advantage", 9000, pair=theirs)
++    elif via == "trace_key":
++        ema_row(c, "PAPER-0961", "Testcare Medicare Advantage", 9000, trace_key=theirs)
++    else:
++        ema_row(c, "PAPER0961", "Testcare Medicare Advantage", 9000)
++    kind.reopen()
++    of, checks = sc._whole_checks(kind.conn, [mine, theirs], "2026-08-01")
++    assert of == {mine: ("PAPER0961", "*"), theirs: ("PAPER0961", "*")}
++    assert {k: (v["paid"], v["posted"], v["short"]) for k, v in checks.items()} == {("PAPER0961", "*"): (15000, 9000, 6000)}
++
++
++def test_np7_a_number_one_payer_used_keeps_its_payer_group_whatever_group_emas_check_names(kind):
++    """A guard: one payer group's 835 under the number, EMA's check naming another group (two vocabularies): the check is
++    that payer's, keyed by its group, and holds EMA's money."""
++    c = kind.conn
++    tk = paid_on_check(c, "PAPER0963", 963, 90)
++    ema_row(c, "PAPER0963", "Testcare Medicare Advantage", 9000, trace_key=tk)
++    kind.reopen()
++    of, checks = sc._whole_checks(kind.conn, [tk], "2026-08-01")
++    assert of == {tk: ("PAPER0963", "=testcare health")}
++    assert [(v["paid"], v["posted"], v["full"]) for v in checks.values()] == [(9000, 9000, True)]
++
++
+ # ================================================ NP12: a check C4 lets pass within 0.5% keeps what it is short by
+ def big_check(s, rows, pcns, *, on_200: float = 460, on_201: float = 500, fee: float = 0):
+     """A $10,000 check of 20 claims, $500 each (bills 200 to 219, 99214). EMA posted it under its number: claim 200 at
+-- 
+2.43.0
+
