@@ -15,7 +15,8 @@ import pytest
 from remitwatch import detect, ema_reports as er
 from remitwatch.store import Store
 from tests import ema_fixtures as F
-from tests.test_states import SALT_HEX, charge, later, ledger, ln, load, new_store, pay, remit, state  # noqa: F401
+from tests.test_states import (SALT_HEX, charge, item, later, ledger, line_key, ln, load, new_store, pay, remit,  # noqa: F401
+                               state)
 from tests.test_taken_back_states import _paid_then_taken
 
 D = dt.date
@@ -177,3 +178,38 @@ def test_a_late_posting_whose_835_date_is_unknown_is_judged_as_any_other(kind, k
     kstore.conn.commit()
     st = _state(kind, kstore, "2026-05-18")
     assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
+
+
+def _paid_then_taken_at_year_end(s) -> None:
+    """Blue Cross pays a visit of November 20, 2025 $34.00 (check 1, December 1) and recoups it on its 835 of December 30,
+    2025 (check 2, the item)."""
+    sv = "2025-11-20"
+    tk = remit(s, trace=F.check_no(1), paid_on="2025-12-01",
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 34.00, [("CO", "45", 66.00), ("PR", "3", 50)], allowed=84.00, svc=sv)]}])
+    remit(s, trace=F.check_no(2), paid_on="2025-12-30", claims=[{"pcn": F.claim_id(9), "lines": [ln("99212", 90, 50, [("CO", "45", 40)], svc=sv)]}],
+          plb=[("WO", f"Q{F.claim_id(1)}/123456789012345", 34.00)])
+    item(s, signal="TAKEBACK", category="fees", actionable="review", title="99213 paid, then taken back", line_key=line_key(s, tk),
+         claim_key=f"{tk}-0", transaction_key=tk, service_date=sv, year="2025", payment_date="2025-12-30", paid_cents=3400,
+         expected_cents=3400, shortfall_cents=3400, carc=None, appeal_deadline="2027-12-29",
+         evidence={"taken_back": {"date": "2025-12-30", "cents": 3400, "payer": "BLUE CROSS TEST", "reasons": ["WO"]}, "reference": "WO"})
+
+
+@pytest.mark.parametrize("again,want", [(False, ("done", "repaid_after_takeback")), (True, ("work_now", "fees"))])
+def test_the_835_dates_are_compared_across_the_year_end(kind, kstore, ledger, tmp_path, again, want):
+    """The takeback's 835 is dated December 30, 2025; the paper repayment is posted January 5, 2026 and the takeback's own
+    recoupment late, January 8: done. With Blue Cross's 835 of January 2, 2026 (check 3) recouping $34.00 again, posted
+    January 3, before the repayment: that 835 is dated after the takeback, across the year end, so it counts: work now."""
+    sv = D(2025, 11, 20)
+    _paid_then_taken_at_year_end(kstore)
+    rows = [charge(F.link_no(1), svc=sv), pay(F.link_no(1), F.check_no(1), 34.00, svc=sv, posted=D(2025, 12, 3))]
+    if again:
+        remit(kstore, trace=F.check_no(3), paid_on="2026-01-02",
+              claims=[{"pcn": F.claim_id(8), "lines": [ln("99212", 90, 50, [("CO", "45", 40)], svc=sv.isoformat())]}],
+              plb=[("WO", f"Q{F.claim_id(1)}/123456789012399", 34.00)])
+        rows.append(pay(F.link_no(1), F.check_no(3), -34.00, svc=sv, posted=D(2026, 1, 3)))
+    rows += [pay(F.link_no(1), "PAPER-778", 34.00, svc=sv, posted=D(2026, 1, 5)),
+             pay(F.link_no(1), F.check_no(2), -34.00, svc=sv, posted=D(2026, 1, 8)),
+             charge(F.link_no(99), cpt="99212", patient=3, svc=D(2025, 12, 20), posted=D(2026, 1, 9), status="Payment Pending")]
+    load(kstore, ledger, tmp_path, rows)
+    st = _state(kind, kstore, "2026-01-10")
+    assert (st["work_state"], st["rule"]) == want, (st["rule"], st["state_basis"])
