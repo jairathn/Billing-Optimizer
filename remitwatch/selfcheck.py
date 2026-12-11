@@ -5411,11 +5411,13 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
 # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
 # holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
 # write-off on a claim EMA shows voided while its charge stays on the line and no item lists it (voided: its usual
-# payment, and the charge of the lines no usual payment sizes)
+# payment, and the charge of the lines no usual payment sizes), a Medicaid second payer's denial with no Medicaid rate on
+# file for the code and no item that holds it (medicaid_second: its charge)
 NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
-                "not_chased_n", "not_chased_cents", "voided_n", "voided_cents", "voided_charge_cents")
+                "not_chased_n", "not_chased_cents", "voided_n", "voided_cents", "voided_charge_cents",
+                "medicaid_second_n", "medicaid_second_charge_cents")
 PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
 PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
 WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
@@ -6507,9 +6509,13 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     day; a line past it is counted past its window. The payer is the one that denied, whose name EMA posted the first
     denial's reasons under (_Facts.denier), never EMA's primary payer when that is another payer group: its window, its
     usual payment and its rules size and date the line. When that payer is Medicaid as the second payer on file, it owes
-    nothing beyond its own rate (the answer key's R3, as detection's C5 reads it): the line counts only where Medicaid's
-    usual payment is above what came in, and the share the first payer left is never read as the patient's there (a
-    Medicaid member is never billed for it). Its reasons are read as the denial rule reads them (CO-42 and B6 are
+    nothing beyond its own rate (the answer key's R3): the line counts, at Medicaid's usual payment less what came in,
+    only where that usual payment is above what came in, and the share the first payer left is never read as the
+    patient's there (a Medicaid member is never billed for it); with no Medicaid rate on file for the code what it owes
+    is not known, so the line is counted apart with its charge (medicaid_second: inside its window, when no item holds
+    it), never sized by a guess and never dropped. Detection's C5 leaves out every such denial, whatever Medicaid's rate
+    (second_payer_medicaid), so a line counted at Medicaid's rate is a gap with no item unless an 835's item holds it:
+    C5's miss, or the owner's question on R3. Its reasons are read as the denial rule reads them (CO-42 and B6 are
     routine: a line with only routine reasons is no denial); what the payer allowed onto the patient's share (the 835's
     PR 1-3 of its answers, or what EMA's allowed amount leaves beyond the insurance money) is the patient's, never the
     payer's: with what came in it settles the line at 80% of the usual amount, and an open line is worth what both
@@ -6545,7 +6551,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         if dgrp and not _same_payer(dgrp, grp):
             sgrp, skind = facts.group_of(e.get("second"))
             # Medicaid, the second payer on file, denied the share the first payer left: it owes nothing beyond its own
-            # rate (the answer key's R3), as detection's C5 leaves the line out (second_payer_medicaid)
+            # rate (the answer key's R3). Detection's C5 leaves out every such line whatever that rate (second_payer_medicaid)
             second_medicaid = bool(sgrp) and _same_payer(dgrp, sgrp) and "medicaid" in (skind, dkind)
             grp, kind, payer, plan = dgrp, dkind or "other", by, None
         if facts.policy(grp, key[2]) or key[2] == "99024":
@@ -6558,8 +6564,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         # the money in: EMA's, or the 835s' when they show more (a payment EMA never posted, or one too recent to check)
         r835 = facts.paid_net(key) or 0
         got = max(int(e["ins_paid"]), r835)
-        if second_medicaid and not (usual and usual > got):
-            continue                            # nothing beyond Medicaid's rate: none on file, or the first payer paid it
+        if second_medicaid and usual and usual <= got:
+            continue                            # nothing beyond Medicaid's rate: the first payer paid it
         # what the payer allowed onto the patient's share: the patient's to pay, never the payer's. The share the first payer
         # left (EMA's allowed amount beyond the insurance money) is what Medicaid as the second payer covers up to its rate,
         # never the member's to pay (the answer key's R3): only Medicaid's own patient share counts there
@@ -6620,6 +6626,13 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
             # item lists it (detection's C5 leaves voided lines out): counted apart in its row, never a gap with no item and
             # never dropped; past its window it is counted past its window, as any line is
             facts.note("auto_written_off_appealable", voided_n=1, voided_cents=cents, voided_charge_cents=0 if usual else amount)
+            continue
+        if held is None and second_medicaid and not usual and deadline >= facts.today:
+            # Medicaid as the second payer pays the share the first payer left only up to its own rate, and no Medicaid rate
+            # for the code is on file to say what is left: never sized by a guess and never dropped (hole 1), counted apart
+            # in its row with its charge (C5 lists none of these); a line an item holds keeps that holding, and one past its
+            # window is counted past its window, as any line is
+            facts.note("auto_written_off_appealable", medicaid_second_n=1, medicaid_second_charge_cents=amount)
             continue
         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
         # what is left beyond it: _one_per_kind)
@@ -8407,6 +8420,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
         out.append(f"{_lines_word(r['voided_n'])} written off on claims EMA shows as voided while the charge stays on the line "
                    f"({_late_words(r['voided_n'], r['voided_cents'], r['voided_charge_cents'], 'lines with none')}): no item lists "
                    "them. Check each claim in EMA: send it again if it was voided by mistake, or reverse its charge. Not counted.")
+    if r.get("medicaid_second_n"):
+        out.append(f"{_lines_word(r['medicaid_second_n'])} denied by Medicaid as the second payer, with no Medicaid rate on file "
+                   f"for the code ({_dollars(r['medicaid_second_charge_cents'])} charged): Medicaid pays what the first payer left "
+                   "only up to its own rate, so what it owes is not known. Check Medicaid's fee schedule. Not counted.")
     if r.get("to_patient_n"):
         out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
                    "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")

@@ -3,10 +3,10 @@ The weekly self-audit's rule for EMA's automatic write-offs (auto_written_off_ap
 as detection and the owner's decisions read the same lines (plans/progress/money-gaps.md, the write-off kind's AW6a,
 AW6c, AW9b, AW8 (ii), AW9a, AW2 and AW10 and the denial kind's DN8): an accepted payer-policy pattern holds its lines,
 for every reason the evidence of the decided pattern named; a write-off pattern that names a modifier holds the lines
-billed with it; the payer who denied dates and sizes the line; a Medicaid second payer owes nothing beyond its rate, and
-the share it covers is never the member's; the item under the bill of the 835 EMA posted on a line holds it when the
-A/R names another claim id; the window runs from that 835's payment date; and a claim EMA voided with its charge kept is
-counted apart, never a gap.
+billed with it; the payer who denied dates and sizes the line; a Medicaid second payer owes nothing beyond its rate, the
+share it covers is never the member's, and its denial with no Medicaid rate on file is counted apart, never dropped; the
+item under the bill of the 835 EMA posted on a line holds it when the A/R names another claim id; the window runs from
+that 835's payment date; and a claim EMA voided with its charge kept is counted apart, never a gap.
 
 Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
 builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
@@ -455,11 +455,12 @@ KYM = dict(payer="Kentucky Medicaid", payer_id="KYM01")
 def test_a_medicaid_second_payers_denial_of_the_first_payers_share_is_counted_only_up_to_medicaids_rate(kind):
     """Blue Cross (first) allowed a visit and put it all on the deductible; Kentucky Medicaid, the second payer on file,
     denied that share CO-16 and EMA wrote it off. A Medicaid second payer owes nothing beyond its own rate (the answer key's
-    R3; ema_checks C5 leaves the line out as second_payer_medicaid): with no Medicaid rate on file for the code (a 99212)
-    nothing is owed; where Medicaid's usual amount ($50 for a 99213) is above what the first payer paid ($0), it is counted
-    at Medicaid's rate, and where the first payer paid that much ($50) nothing is left. Another second payer's denial
-    (Otherplan: sized by its usual amount, or with no usual on file counted with its charge) and Medicaid's own denial as
-    the first payer still count."""
+    R3): where Medicaid's usual amount ($50 for a 99213) is above what the first payer paid ($0), it is counted at
+    Medicaid's rate (a gap with no item: ema_checks C5 leaves out every such line as second_payer_medicaid), and where the
+    first payer paid that much ($50) nothing is left; with no Medicaid rate on file for the code (a 99212) what Medicaid
+    owes is not known, so the line is counted apart in the denials row with its charge, never a gap and never dropped.
+    Another second payer's denial (Otherplan: sized by its usual amount, or with no usual on file counted with its charge)
+    and Medicaid's own denial as the first payer still count."""
     c = kind.conn
     for code in ("99212", "99213"):
         usual(c, code=code, **BC, start=400 if code == "99213" else 440)
@@ -478,6 +479,8 @@ def test_a_medicaid_second_payers_denial_of_the_first_payers_share_is_counted_on
     got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
     assert got == [("ZZ00T0672|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0674|2026-03-02|99213", 9000, "Otherplan Health"),
                    ("ZZ00T0675|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0676|2026-03-02|99212", 0, "Otherplan Health")]
+    d = audit(kind.conn, TODAY)["rows"]["denials"]
+    assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (1, 9000)
 
 
 def test_a_medicaid_second_payers_share_is_never_read_as_the_patients(kind):
@@ -485,7 +488,8 @@ def test_a_medicaid_second_payers_share_is_never_read_as_the_patients(kind):
     of it on the deductible (bill 681's 99213) or paid $20 and put $70 on it (bill 682); Kentucky Medicaid, the second payer
     on file, denied that share. For Medicaid as the second payer the share is never the patient's (a member is never billed
     for it: the answer key's R3), so it never settles the line: Medicaid's denial counts at Medicaid's rate less what came
-    in ($50, $30). With no Medicaid rate on file for the code (bill 683's 99212) nothing is owed, as before."""
+    in ($50, $30). With no Medicaid rate on file for the code (bill 683's 99212) what Medicaid owes is not known: the line
+    is counted apart with its charge, never a gap and never dropped."""
     c = kind.conn
     usual(c, code="99213", **BC, start=400)
     usual(c, code="99213", paid=50, start=420, **KYM)
@@ -494,6 +498,8 @@ def test_a_medicaid_second_payers_share_is_never_read_as_the_patients(kind):
                     secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000 - paid, POSTED),))
     got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
     assert got == [("ZZ00T0681|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0682|2026-03-02|99213", 3000, "Medicaid KY")]
+    d = audit(kind.conn, TODAY)["rows"]["denials"]
+    assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (1, 9000)
 
 
 def test_medicaids_denial_counts_when_medicaid_is_not_the_second_payer_on_file(kind):
@@ -507,6 +513,36 @@ def test_medicaids_denial_counts_when_medicaid_is_not_the_second_payer_on_file(k
                 reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000, POSTED),))
     got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
     assert got == [("ZZ00T0677|2026-03-02|99212", 0, "Medicaid KY"), ("ZZ00T0678|2026-03-02|99212", 0, "Medicaid KY")]
+
+
+def test_a_medicaid_second_payers_denial_with_no_medicaid_rate_on_file_is_counted_apart_never_dropped(kind):
+    """Kentucky Medicaid, the second payer on file, denied CO-16 the $90 Blue Cross allowed of a 99212 and put on the
+    deductible, and EMA wrote it off. Medicaid pays that share only up to its own rate, and no Medicaid rate for 99212 is on
+    file: what it owes is not known, so the line is never sized by a guess and never dropped. With no item that holds it
+    (bill 811: detection's C5 lists none of these) it is counted apart in the denials row with its charge, and the row says
+    to check Medicaid's fee schedule. An item that lists it keeps it listed, with its charge (bill 812), and a line past its
+    window is counted past its window, with its charge (bill 813, a service of March 2025: Medicaid's window closed on
+    March 3, 2026)."""
+    c = kind.conn
+    for n, svc, day in ((811, "2026-03-02", POSTED), (812, "2026-03-02", POSTED), (813, "2025-03-03", "2025-03-20")):
+        written_off(c, n, svc=svc, code="99212", payer=BC_EMA, charges=15000, written=9000, allowed=9000, posted=day,
+                    secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "information", "Kentucky Medicaid", 9000, day),))
+    add_item(c, f"{812:024d}", signal="DENIED_MISSING_INFO", patient_control_number="ZZ00T0812C001", procedure_code="99212",
+             payer_group="Medicaid KY", payer_kind="medicaid", payer_name="KENTUCKY MEDICAID", carc="16")
+    kind.reopen()
+    a = audit(kind.conn, TODAY)
+    mine = {lst: [(x["key"], x["cents"], x["sized"], x["charge_cents"], x["finding_id"]) for x in gaps(kind.conn, lst=lst)
+                  if x["category"] == CAT] for lst in ("gap", "listed", "held", "past_window")}
+    assert mine == {"gap": [], "listed": [("ZZ00T0812|2026-03-02|99212", 0, 0, 9000, f"{812:024d}")], "held": [],
+                    "past_window": [("ZZ00T0813|2025-03-03|99212", 0, 0, 9000, None)]}
+    p = a["past_window"]["denials"]
+    assert (p["n"], p["unsized_n"], p["unsized_charge_cents"]) == (1, 1, 9000)
+    d = a["rows"]["denials"]
+    assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (1, 9000)
+    words = " ".join(next(x for x in sc.money_table(kind.conn, TODAY)["latest"]["rows"] if x["key"] == "denials")["notes"])
+    assert ("1 line denied by Medicaid as the second payer, with no Medicaid rate on file for the code ($90 charged): "
+            "Medicaid pays what the first payer left only up to its own rate, so what it owes is not known. Check Medicaid's "
+            "fee schedule. Not counted.") in words
 
 
 # ============================================================================== AW9a: the bill of the 835 EMA posted on the line
