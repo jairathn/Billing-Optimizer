@@ -94,6 +94,20 @@ def test_a_note_written_after_medicares_answer_waits_a_month_as_any_such_note(st
     assert (later_["work_state"], later_["rule"], later_["appeal_block"]) == ("work_now", "note_unread", "note"), later_["state_basis"]
 
 
+def test_a_note_written_near_the_end_of_medicares_window_never_holds_the_item_past_it(store, ledger, tmp_path):
+    """The review of 11 Dec 2026 (M3): a note written after the denial holds the item a month, but never past the margin
+    before Medicare's last window, as any follow-up of work nobody can confirm (states.margin_cap). A note dated 8 days before
+    the window closes is read now, on Work now, while the window is open; it is never Waiting until after the window. A
+    note written earlier still holds the item its month (the test above)."""
+    _world(store, ledger, tmp_path, kind="", note_date="2026-07-15", ar_day=D(2026, 7, 17))
+    store.conn.execute("UPDATE ema_ar SET note_kind=NULL")
+    store.conn.commit()
+    st = _state(store, "2026-07-18")
+    assert (st["work_state"], st["rule"], st["appeal_block"]) == ("work_now", "note_unread", "note"), \
+        (st["work_state"], st["rule"], st["follow_up_on"], st["state_basis"])
+    assert "Jul 23, 2026" in st["state_basis"], st["state_basis"]
+
+
 def test_without_a_note_the_owners_rule_for_medicares_denial_stands(store, ledger, tmp_path):
     _world(store, ledger, tmp_path, note=None)
     st = _state(store)

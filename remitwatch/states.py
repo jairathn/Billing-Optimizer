@@ -7616,12 +7616,14 @@ def note_of_answered_send(fx: dict, e: dict) -> dict | None:
 
 
 def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired, past_all: bool, *, then: str = "",
-                    extra: Sequence[dict] = ()) -> dict:
+                    extra: Sequence[dict] = (), hold_by: str | None = None) -> dict:
     """An item whose only work is a billing note RemitWatch cannot read (an A/R reader that does not classify notes) or
     a follow-up date a person set in EMA: never 'nobody has worked it'. A follow-up date still ahead holds the item until
     that day; one that passed is a follow-up due; a note alone is read first, and never appealed in bulk. `then`: the
     words of the work the note's reading leads to, after a note's own words (Medicare's open denial, _medicare_open);
-    `extra`: that work's evidence rows, kept beside the note's."""
+    `extra`: that work's evidence rows, kept beside the note's; `hold_by`: the last day of the window that work is open
+    under, before which a note's month ends at the latest (margin_cap: Medicare's last window, the review of 11 Dec 2026,
+    M3: a note written a week before it closed held the item Waiting until after it had)."""
     notes = [e for e in work_ev if e["kind"] == "note"]
     fus = [e for e in work_ev if e["kind"] == "follow_up"]
     note = max(notes, key=lambda e: e.get("date") or "") if notes else None
@@ -7652,6 +7654,8 @@ def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired
     # first A/R may be older than the denial
     held = (_add(note["date"], NOTE_HOLD_DAYS) if note and note.get("date") and note.get("dated_by") != "first_report" and pay_day
             and note["date"] > pay_day else None)
+    if held and hold_by:
+        held = margin_cap(held, note["date"], hold_by)
     if held and held >= today and not (fu and fu["follow_up"] >= held) and fx["item"].get("signal") not in CLAIM_SIGNALS:
         # C20: a note written after the denial is a person's work of a kind RemitWatch cannot read: it waits a month from the
         # note's date for that work to show, then a person reads the note first
@@ -7869,7 +7873,7 @@ def _medicare_open(res: dict, fx: dict, a: dict, ag: str, text: str, closes: str
     open_, _closed = answer_window_words(ag, res.get("answer_window"))
     tail = f"; {open_} {day(closes)}" if closes and today <= closes else ""
     if notes:
-        return _note_or_follow(res, fx, list(notes), today, put, None, False, then=f"{stands}: {act}", extra=rows)
+        return _note_or_follow(res, fx, list(notes), today, put, None, False, then=f"{stands}: {act}", extra=rows, hold_by=mw["date"])
     head, short, core = f"{text}; {ag} {said} on {day(a['date'])}", f"{ag} {said} on {day(a['date'])}", f". {stands}: {act}"
     # the other payer's open window comes before the crossover's sentence (that sentence is the evidence row's own words):
     # a window nothing else in the drawer names is never cut first (review 2, mw2-2)
