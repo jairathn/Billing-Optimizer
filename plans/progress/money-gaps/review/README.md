@@ -66,6 +66,11 @@ Not verified yet, as above.
 - denials_writeoffs-3 (low, counts money not there; 37795dc0). The G2211 question that holds a written-off line is
   found by EMA's payer name; in the many-payer groups, where the 835's name is part of the key, a differently spelled
   EMA name leaves the line a gap.
+  Confirmed on 11 Dec by a test written by hand at 0a348cbd (step 5 of the progress file): with the 835 that denied the
+  G2211 on file and EMA naming the administrator another way, the line is a gap on the file, compact and image stores;
+  with no 835 on file it is a gap as it should be. `drafts/denials_writeoffs-3.diff` holds the test and a fix (the payer
+  as the service's newest 835 answer of the line's group names it, EMA's name only when none is on file): with it the
+  holdings file passes (286), without it the three new cases fail. To apply on the merged head, then the audit's tests.
 - Judged right: 4e6fc6cf, b0a0812e, 7dbe2a51.
 - Drafts, untested and unreviewed: two agents of a workflow run of 10 Dec (07:30 and 07:40 UTC) left fixes for -1 and
   -2 uncommitted in their worktrees at 0a348cbd; they were saved at 18:40 as `drafts/denials_writeoffs-1.diff` (EMA's

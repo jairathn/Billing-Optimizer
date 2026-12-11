@@ -19,3 +19,10 @@ ids or dates of one claim. Run each with `python3 -I -B`, never from inside the 
   overcounted on 8 Dec (fixed in 956a2ed).
 - `paid_elsewhere_stages.py TREE WORLD`: how many Work now denials pass each step of states._paid_elsewhere (the rule
   paid_on_corrected_claim reads), to see where candidates drop out.
+- `list_check.py TREE WORLD LEDGER [TODAY]`: an independent check of the billers' Work now (the owner's line left out),
+  without the app's own state rules: for each item, the signs a biller finds in EMA before working it (the patient paid
+  it, on the line or that day on a line the ledger could not tie to a claim; the gap is the patient's share on the 835; a
+  billing note, an EMA claim action, a claim sent again or a later remittance after the payer's answer; EMA's line closed
+  or moved to the patient) and whether the claim can be found in EMA (a claim id in EMA's shape, a name on the
+  remittance, EMA's own link). Counts and dollars by sign and by signal. A sign is a lead to read, not a verdict: each
+  one that is common gets read on a few items, then a rule and its tests.
