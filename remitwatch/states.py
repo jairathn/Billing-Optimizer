@@ -195,7 +195,8 @@ COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE})
 CALL_RULES = ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
               "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
               "new_claim_denied_in_ema", CORRECTED_SHORT_RULE)
-DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid")
+DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid",
+                "post_backed_out", "post_charge_voided")
 # The kind of work (insights.WORK_TYPES) an item takes while it is in Work now under one of these rules, in place of the
 # kind its signal names (insights.work_type): every list, count, export and row says what is due now, never the item's
 # first problem. A call is "follow", a kind of its own: "chase" stays the claims no payer ever answered (Today's "Chase
@@ -3718,7 +3719,7 @@ CONTRACTUAL_CARCS = frozenset({"45", "253", "144", "59", "131", "94", "237", "2"
 COB_CARCS = frozenset({"22"})
 CHECK_HINTS = ("Possibly paid", "Processed on claim", "Partly paid")
 # work-now rules whose next step is a check before anything else: never a packet, a fax or a bulk appeal
-CHECK_RULES = ("check_first", "settled_in_ema", "note_says_paid")
+CHECK_RULES = ("check_first", "settled_in_ema", "note_says_paid", "post_backed_out", "post_charge_voided")
 # what an item whose billing note says the payer paid says (the note reader, the owner's decision of 2 Dec 2026)
 NOTE_PAID_WORDS = "A note says it was paid; EMA does not show the payment yet: check EMA"
 # appeal_block for a work-now item whose next step is not an appeal (unit B's bulk SQL reads appeal_block IS NULL): its
@@ -4855,6 +4856,54 @@ def overpaid_state(f: dict, today: str) -> tuple | None:
     return ("work_now", "overpaid_refund", f"{lead}, and {payer} has not taken it back in {OVERPAID_WAIT_DAYS} days: refund it, "
             "or post it again if it was owed (owner)", row, None)
 
+
+
+def backed_out_state(f: dict) -> tuple | None:
+    """The judge read of 11 Dec 2026: a REMIT_NOT_POSTED item whose every claim it names (ema_checks' evidence
+    'missing_claims', all of them) EMA posted in full under the payment's own check and a person later reversed there,
+    with no 835 of the payer behind the reversal and the claim still open (ema_checks._person_back_out). Nothing was left
+    unposted: a person took it back, perhaps for a refund to the payer, perhaps by mistake, and only EMA's history says
+    which. So it is a check first (post_backed_out, route 'decide', Check first), never "post it" blind: (state, rule,
+    basis, rows) for put(), or None for any other item. The claims named must hold the item's whole amount (an offset of
+    another check, or another kind of shortfall, keeps it a payment to post, each claim named in its own step)."""
+    e = _ev(f)
+    ms = [m for m in e.get("missing_claims") or [] if isinstance(m, dict)]
+    if not ms or int(e.get("missing_claims_n") or 0) != len(ms) or any(m.get("how") != "backed_out" for m in ms):
+        return None
+    cents = sum(int(m.get("cents") or 0) for m in ms)
+    if abs(cents - int(f.get("shortfall_cents") or 0)) > 100:
+        return None
+    payer = f.get("payer_name") or f.get("payer_group") or "the payer"
+    last = max(str(m.get("backed_out_on") or "") for m in ms)
+    which = (f"claim {ms[0].get('claim')}" if len(ms) == 1 and ms[0].get("claim") else f"{len(ms)} claims")
+    basis = (f"A person reversed {usd(cents)} of {payer}'s payment in EMA under its own check ({which}, last on {day(last)}), and no 835 "
+             f"took it back: check for a refund to {payer} before posting it again")
+    rows = [{"source": "production", "kind": "proof", "date": str(m.get("backed_out_on") or "") or None,
+             "text": f"EMA: {usd(m.get('backed_out_cents'))} taken back under the payment's own check on claim {m.get('claim') or '?'}"}
+            for m in ms]
+    return ("work_now", "post_backed_out", basis, rows)
+
+
+def voided_charge_state(f: dict) -> tuple | None:
+    """The judge read of 11 Dec 2026: a REMIT_NOT_POSTED item whose every claim it names (ema_checks' evidence
+    'missing_claims', all of them) has no EMA claim on file, and EMA voided its charge for each service the payment paid
+    there (ema_checks._voided_charges). There is nothing in EMA to post the money to: whether the service was the
+    practice's to bill is a person's decision (reinstate the charge and post every payment of it, or refund them), so it
+    is post_charge_voided (route 'decide', Check first), never "post it": (state, rule, basis, rows) for put(), or None
+    for any other item. The claims must hold the item's whole amount."""
+    e = _ev(f)
+    ms = [m for m in e.get("missing_claims") or [] if isinstance(m, dict)]
+    if not ms or int(e.get("missing_claims_n") or 0) != len(ms) or any(m.get("how") != "voided" for m in ms):
+        return None
+    if abs(sum(int(m.get("cents") or 0) for m in ms) - int(f.get("shortfall_cents") or 0)) > 100:
+        return None
+    payer = f.get("payer_name") or f.get("payer_group") or "the payer"
+    which = (f"claim {ms[0].get('claim')}" if len(ms) == 1 and ms[0].get("claim") else f"{len(ms)} claims")
+    basis = (f"EMA voided its charge for the service {payer} paid ({which}): decide whether it was the practice's to bill, then "
+             "reinstate the charge and post the payment, or refund it")
+    rows = [{"source": "production", "kind": "proof", "date": str(m.get("last_posted") or "") or None,
+             "text": f"EMA: the charge on EMA claim {m.get('ema_claim') or '?'} voided, for claim {m.get('claim') or '?'}"} for m in ms]
+    return ("work_now", "post_charge_voided", basis, rows)
 
 
 def _patient_paid_may_settle(fx: dict) -> bool:
@@ -6567,6 +6616,12 @@ def _decide(fx: dict, today: str) -> dict:
             # it back, then decide the refund. Never "post it"
             res["appeal_block"] = "credit"
             return put(*op)
+        bo = backed_out_state(f) or voided_charge_state(f)
+        if bo:
+            # the judge read of 11 Dec 2026: a person reversed the payment's money in EMA under its own check, the claim still
+            # open and no 835 behind the reversal (check for a refund first), or EMA voided the charge the payment paid
+            # (decide: reinstate it and post, or refund): route 'decide', Check first
+            return put(*bo)
         res["appeal_block"] = "post"
         return put("work_now", "post_payment", "The 835 paid this and EMA never posted it")
     if sig == "CREDIT_BALANCE":
