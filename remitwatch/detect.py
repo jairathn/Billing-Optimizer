@@ -4691,6 +4691,54 @@ class Detector:
                 return {"code": o.get("procedure_code"), "paid_cents": int(o.get("paid_cents") or 0), "remark": sorted(said)[0]}
         return None
 
+    def earlier_global(self, l: dict) -> dict | None:
+        """The patient's newest earlier surgery whose global period covers the line's date: a procedure with a 10- or 90-day
+        global period (codes.GLOBAL_DAYS) on the patient's other claims or the same one, done 1 to that many days before,
+        which the payer paid or allowed (stakes.postop_of's reading of a global period): {'code', 'date', 'global_days'}; else
+        None. A procedure denied CO-97 with M144 inside one is the modifier 79 question; with none on file it is a procedure
+        bundled into a surgery of the same day, for which payers use M144 too (review of 11 Dec 2026). Kept in the item's
+        evidence ('global_of'), so the dashboard's copy, which holds only the claims of the bills with items, reads the same."""
+        dos = l.get("service_date")
+        if not dos:
+            return None
+        rows = self._m144_people().get(l["claim_key"], []) + [o for o in self.lines_by_claim.get(l["claim_key"], ())
+                                                             if o["line_key"] != l["line_key"]]
+        best = None
+        for x in rows:
+            g = GLOBAL_DAYS.get(x.get("procedure_code"))
+            if g not in (10, 90) or "26" in (x.get("modifiers_list") or ()):
+                continue
+            n = _days_between(x.get("service_date"), dos)
+            if n is None or not 1 <= n <= g or not ((x.get("paid_cents") or 0) > 0 or (x.get("allowed_cents") or 0) > 0):
+                continue
+            if best is None or (x.get("service_date") or "") > (best.get("service_date") or ""):
+                best = x
+        if best is None:
+            return None
+        return {"code": best.get("procedure_code"), "date": best.get("service_date"), "global_days": GLOBAL_DAYS.get(best.get("procedure_code"))}
+
+    def _with_global_of(self, l: dict, top: str | None, rarcs, ev: dict) -> dict:
+        """A bundled procedure's evidence, with the earlier surgery whose global period covers its date (earlier_global) where
+        the payer said M144 with CO-97: the story argues modifier 79 only then (story._global_period_remarks)."""
+        if top == "97" and "M144" in set(rarcs or ()):
+            g = self.earlier_global(l)
+            if g:
+                return dict(ev, global_of=g)
+        return ev
+
+    def _m144_people(self) -> dict[str, list]:
+        """{claim key: the same patient's lines on the patient's other claims} for the claims with a line answered with M144
+        (stakes.patient_claims: the same member id and first name), built once a run for those claims only."""
+        got = self.__dict__.get("_m144_people_of")      # (a name of its own: the method's name would shadow it)
+        if got is not None:
+            return got
+        want = sorted({x["claim_key"] for x in self.lines if "M144" in (self.rem.get(x["line_key"]) or ())})
+        out: dict[str, list] = {}
+        self.__dict__["_m144_people_of"] = out
+        for ck, others in stakes.patient_claims(self, want, "m144_pp").items():
+            out[ck] = [x for other in others for x in self.lines_by_claim.get(other, ())]
+        return out
+
     def paid_as_billed(self, l: dict, top: str | None, rarcs) -> dict | None:
         """The payer's own record for a modifier denial (CO-16 with N822 and the like): its other lines of the same code
         family with the same modifiers that it denied with the same reason and remark, then paid on a later answer as billed
@@ -7235,7 +7283,8 @@ class Detector:
                             ttl, ev_b["postop"] = stakes.postop_title(code, post), post
                         self._emit(sig, "bundling", sev, act, ttl, l, exp, exp, top, rarc, ev_b)
                     elif code in ADD_ON_CODES:
-                        self._emit("ADDON_BUNDLED", "bundling", "high", "appeal", f"Add-on {code} paid $0 as bundled (add-ons are payable with their primary)", l, exp, exp, top, rarc, {"basis": basis})
+                        self._emit("ADDON_BUNDLED", "bundling", "high", "appeal", f"Add-on {code} paid $0 as bundled (add-ons are payable with their primary)", l, exp, exp, top, rarc,
+                                   self._with_global_of(l, top, rarcs, {"basis": basis}))
                     else:
                         comp = sorted({o["procedure_code"] for o in self.lines_by_claim[l["claim_key"]] if o["line_key"] != l["line_key"] and o.get("procedure_code")})
                         twin = self.global_79_twin(l, top, rarcs, mods)
@@ -7249,7 +7298,8 @@ class Detector:
                                        {"basis": basis, "same_day_codes": comp, "global_79": twin}, id_signal="PROCEDURE_BUNDLED")
                         else:
                             self._emit("PROCEDURE_BUNDLED", "bundling", "high" if (exp or 0) >= 10000 else "medium", "appeal",
-                                       f"{code} bundled into another same-day service ({top})", l, exp, exp, top, rarc, {"basis": basis, "same_day_codes": comp})
+                                       f"{code} bundled into another same-day service ({top})", l, exp, exp, top, rarc,
+                                       self._with_global_of(l, top, rarcs, {"basis": basis, "same_day_codes": comp}))
                     self._emit = emit
                     continue
                 if top in INFO_CARCS:

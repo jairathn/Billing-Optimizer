@@ -315,3 +315,23 @@ def test_a_same_day_bundle_denied_with_n525_keeps_the_79_argument(tmp_path, kind
     words = _words(_bundle_step(w))
     assert "CO-97 with N525 puts 11305 inside another surgery's global period" in words and "the right modifier is 79" in words, words
     w.store.close()
+
+
+def test_the_dashboards_copy_argues_79_for_m144_inside_an_earlier_surgerys_global_period(tmp_path):
+    """The earlier surgery is on a bill of its own with no item, so the serverless dashboard's copy, which holds only the
+    claims of the bills with items, does not have it: detection keeps it in the item's evidence ('global_of'), and the copy
+    argues modifier 79 as the server does."""
+    from tests.test_story import dashboard_copy
+    w = World(tmp_path, "file")
+    _graft_days(w, PLAN, graft_mods="")
+    w.run(today=TODAY)
+    f = _item(w)
+    assert json.loads(f["evidence"])["global_of"] == {"code": "15220", "date": "2026-03-02", "global_days": 90}, f["evidence"]
+    server = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
+    copy = dashboard_copy(w.store, tmp_path)
+    assert not copy.conn.execute("SELECT 1 FROM claims WHERE patient_control_number=?", (FIRST,)).fetchall()
+    there = story.next_step(copy.conn, f["finding_id"], today=TODAY)
+    assert there["action"] == server["action"], there["action"]
+    assert "CO-97 with M144 puts 15002 inside another surgery's global period" in there["action"], there["action"]
+    copy.close()
+    w.store.close()

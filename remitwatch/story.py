@@ -2345,26 +2345,20 @@ def _surgery_days(conn: sqlite3.Connection, f: dict, days: list) -> set:
     return out
 
 
-GLOBAL_PERIOD_DAYS = 90         # the longest global period (codes.GLOBAL_DAYS): an earlier surgery further back covers nothing
-
-
-def _global_period_remarks(conn: sqlite3.Connection | None, f: dict) -> list[str]:
+def _global_period_remarks(f: dict) -> list[str]:
     """The payer's words that put a procedure denied as bundled (CO-97) inside another surgery's global period, where they
     do: N525 (not covered within the global period of another service) always; M144 (pre- and post-operative care is in the
-    surgery's payment) only where an earlier surgery on file has a global period that covers the date (_surgery_days), for a
-    payer also uses it for a procedure bundled into a surgery of the same day. For these the question is modifier 79 (an
-    unrelated procedure in an earlier surgery's postoperative period); for a same-day bundle it is a separate lesion or site
-    (59 or XS) (review of 11 Dec 2026: every M144 was told 79 was right). Without the store (conn None), M144 counts for
-    nothing."""
+    surgery's payment) only where detection found an earlier surgery of the patient whose global period covers the date
+    (evidence 'global_of', detect.Detector.earlier_global, read the same on the dashboard's copy), for a payer also uses it
+    for a procedure bundled into a surgery of the same day. For these the question is modifier 79 (an unrelated procedure in
+    an earlier surgery's postoperative period); for a same-day bundle it is a separate lesion or site (59 or XS) (review of
+    11 Dec 2026: every M144 was told 79 was right)."""
     if str(f.get("carc") or "") != "97":
         return []
     said = sorted({x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()} & {"N525", "M144"})
     if "N525" in said:
         return said
-    if not said or conn is None or not f.get("service_date"):
-        return []
-    earlier = [S._add(f["service_date"], -n) for n in range(1, GLOBAL_PERIOD_DAYS + 1)]
-    return said if _surgery_days(conn, f, [d for d in earlier if d]) else []
+    return said if said and isinstance(S._ev(f).get("global_of"), dict) else []
 
 
 def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str], str]:
@@ -2447,7 +2441,7 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
                 f"shows a distinct site, if the payer takes one instead; if the strap was part of the surgery's own care, let it go. Do "
                 "not bill the patient: the denial is the practice's (group CO).")
     if sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
-        said = _global_period_remarks(conn, f)
+        said = _global_period_remarks(f)
         if said:
             # N525, and M144 with an earlier surgery's global period on file over the date (_global_period_remarks; the judge
             # read of 11 Dec 2026): the modifier 79 question, never NCCI. Medicare Part B takes no corrected claim
