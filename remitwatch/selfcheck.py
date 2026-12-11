@@ -6497,9 +6497,11 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     only reason is timely filing waits for its proof (_cov_timely); a pattern the owner's write-off policy accepts is held
     by that decision (the pattern names the first modifier the 835 billed the line with, none with no 835 line:
     _Facts.first_mod), as is a code the owner accepted as the payer's policy for that date of service when the pattern's
-    evidence named every reason of the line (_Facts.policy_holds). G2211 and the post-op visit are read as the denial
-    rule reads them (no money beside a visit with modifier 25, or for 99024; the owner's G2211 question holds its payer's
-    G2211). Dated by the payer's window from its remittance, as detection dates the 835's item: the 835's payment date
+    evidence named every one of the payer's denial reasons on the line, read as the denial rule reads a remittance's: the
+    money for a next payer (209), the reporting code (246) and an adjustment of EMA's own are none (_Facts.policy_holds).
+    G2211 and the post-op visit are read as the denial rule reads them (no money beside a visit with modifier 25, or for
+    99024; the owner's G2211 question holds its payer's G2211). Dated by the payer's window from its remittance, as
+    detection dates the 835's item: the 835's payment date
     when the check EMA posted on that day under the payer that denied is matched exactly to an 835 that answered the
     service (the line's own, or the same patient's under another bill: _Facts.posted_835; the newest of two), else that
     day; a line past it is counted past its window. The payer is the one that denied, whose name EMA posted the first
@@ -6605,7 +6607,12 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         # the write-off pattern names the line's first modifier, as detection's item for it does: a pattern for '59' holds a
         # line billed with 59, and the pattern with none never holds it (read only when the owner accepted any pattern)
         mod = facts.first_mod(key) if held is None and facts.accepts else ""
-        if held is None and (any(facts.accepted(grp, key[2], mod, c) for c in top) or facts.policy_holds(grp, key[2], key[1], top)):
+        # the payer-policy hold reads the payer's denial reasons only, as the denial rule reads a remittance's: the money for
+        # a next payer (209), the reporting code (246) and EMA's own adjustment kinds are no denial, and no evidence names an
+        # EMA kind (detection takes the line off the lists whatever they are)
+        denied_for = [c for c, cls in sorted(rs) if c not in ROUTINE_CARCS and c not in EXCLUDED_DENIAL_CARCS and cls != "ema_kind"]
+        if held is None and (any(facts.accepted(grp, key[2], mod, c) for c in top)
+                             or facts.policy_holds(grp, key[2], key[1], denied_for)):
             held = "reason"                     # a pattern the owner's write-off or payer policy accepts: the owner decided
         if held is None and e["status"] == {"void"} and deadline >= facts.today:
             # EMA's newest status says the claim was voided while its charge stays on the line (EMA contradicting itself: a

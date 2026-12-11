@@ -258,6 +258,28 @@ def test_a_payer_policy_holds_by_the_evidence_of_the_pattern_whose_decision_appl
     assert got["held"] == [(k16, CAT, 15000), (k96, CAT, 15000)] and not got["gap"]
 
 
+def test_a_payer_policy_reads_a_write_offs_reasons_as_the_denial_rule_reads_a_remittances(kind):
+    """The hold reads only the payer's denial reasons of a write-off, as the denial rule reads a remittance's: never the
+    money for a next payer (CO-209), the reporting code (CO-246), a routine reduction (CO-42) or an adjustment of EMA's own
+    (no reason group: no evidence ever names one). Blue Cross's 77600 pattern is accepted with CO-96 named. EMA wrote off
+    Blue Cross's denial with CO-96 and CO-209 on bill 851, and Blue Cross's 835 denied bill 852 with the same two reasons:
+    both are held, as detection takes both off the lists (fold_payer_policy, C5). So are EMA's write-offs of CO-96 beside
+    CO-246 (bill 853), CO-42 (bill 854) and EMA's 'Small Balance' (bill 855). CO-96 beside CO-16, a denial reason the
+    evidence never named, still counts (bill 856)."""
+    c = kind.conn
+    usual(c, code="77600", paid=150, charge=400, **BC)
+    for n, other in ((851, ("CO", "209", "other")), (853, ("CO", "246", "noncovered")), (854, ("CO", "42", "other")),
+                     (855, ("", "Small Balance", "ema_kind")), (856, ("CO", "16", "information"))):
+        written_off(c, n, reasons=(("CO", "96", "noncovered"), other))
+    remit(c, POSTED, "ZZ00T0852C001", [("77600", 400, 0, [("CO", "96", 300), ("CO", "209", 100)], "2026-03-02")], **BC)
+    want = {n: (f"ZZ00T{n:04d}|2026-03-02|77600", "denial_in_window" if n == 852 else CAT, 15000) for n in range(851, 857)}
+    assert lines_of(kind)["gap"] == [want[n] for n in range(851, 857)]
+    decide(kind.conn, PERIOD)
+    evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ())})
+    got = lines_of(kind)
+    assert got["held"] == [want[n] for n in range(851, 856)] and got["gap"] == [want[856]]
+
+
 # ------------------------------------------------------------------------------------------------ the worlds, end to end
 P = F.PAYERS
 MC = "MEDICARE PART B TEST"
