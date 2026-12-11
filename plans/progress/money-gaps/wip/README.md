@@ -1,4 +1,4 @@
-# Work in progress, checkpoint of 11 Dec 2026, 11:20 UTC: the list fixes in review, the merges under way
+# Work in progress, checkpoint of 11 Dec 2026, 12:25 UTC: reviews closing, round 3 building, the first merge in review
 
 Thirteen builders worked on the fixes marked next in the catalog, one group each, in their own worktrees made at the
 branch head 0a348cbd; ten of them left work. A usage limit stopped them all at about 06:00 UTC on 10 Dec; four runs
@@ -47,6 +47,8 @@ Round 1b finished at 09:05 (`results/round1b.json`): short payments accepted; wr
 At 10:05: g-takebacks 16 and 2 (its fourth round), g-detection 8 and 2, g-denials 11 and 2 (their third round), g2-unanswered 12 and 0, g2-unposted 5 and 2 (round 2, audit groups), the others as before; the list fixes l-unposted 5 and 5, l-story 7 and 0, l-states 14 and 3, l-amounts 5 and 5, l-patient 5 and 7. A merger works in the merge worktree on write-offs and short payments (merge-groups, the session's own), with a review of every resolution; the checkpoints leave that worktree alone until it is done.
 
 At 11:20: g-takebacks 20 and 0 (its fourth round committed, its review running), g-detection 9 and 0, g-denials 13 and 0 (their third round committed; denials' third review running), g2-unanswered 14 and 0, g2-unposted 9 and 0 (round 2's audit groups built, their reviews running), the others as before; the list fixes l-unposted 9 and 0, l-story 7 and 8, l-states 21 and 1, l-amounts 8 and 0, l-patient 10 and 0 (all but the last builder done, their reviews starting). The review of the row fix (round1a_fix2) asks for a fix to states.WORK_AGAIN; it is answered with the list fixes' merge. The merger still works on write-offs and short payments.
+
+At 12:25: g-takebacks 22 and 0 (its fifth round, answering the fourth review's two open verdicts on takebacks-2, running; TB14 accepted), g-detection 9 and 0 and g-denials 13 and 0 (their third reviews running), g2-unanswered 20 and 0 and g2-unposted 9 and 0 (answering their reviews), g3-second_audit 9 and 0 and g3-second_detect 6 and 2 (round 3, restarted at 11:25 with a note on the list fixes that touch the second payer's rule), the others as before; the list fixes l-unposted 11 and 5, l-story 10 and 4, l-states 23 and 0, l-amounts 13 and 0, l-patient 10 and 0, l-prows 3 and 6 (the answer to the row fix's review). The merger merged write-offs and short payments on merge/money-gaps (6baa0a1, 8967128, docs f18ecc7); its review is running. verify_unread.js (the earlier review's findings on short payments and denials and write-offs) is running.
 
 ## What each folder holds
 

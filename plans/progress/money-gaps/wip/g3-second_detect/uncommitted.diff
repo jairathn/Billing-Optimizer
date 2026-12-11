@@ -273,10 +273,10 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
          # the first payer's own payment, or, for a crossover that names no carrier, the patient's one line of the date and
          # code (SB9, OB6: the share was on no list)
 diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
-index 663fbb7454e45d8bc6d23d4eed921b41782ff504..5aeae9154e512c4e0e9c7200d11b7404951c8adb 100644
+index 611694ecb58d3a530e3abe687c2901b1df157350..03a9699e89c3f97cccf2ac4893530593c4aa2c0e 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -15,6 +15,9 @@ test's name), each turned into the behaviour the rules have now:
+@@ -16,6 +16,9 @@ test's name), each turned into the behaviour the rules have now:
    name where EMA's row has one); for a crossover that names no carrier and whose payment no posting shows, the patient's
    one EMA line of the date and code.
  - Found on the way: the item's title names the item's own code (it named the code of the last line the rule read).
@@ -286,7 +286,7 @@ index 663fbb7454e45d8bc6d23d4eed921b41782ff504..5aeae9154e512c4e0e9c7200d11b7404
  
  Every row is invented (tests/ema_fixtures.py, the builders of tests/test_ema_wiring.py): ZZ00T bills, invented checks,
  payers and patients. EMA's reports go through the real readers and the posting ledger, the Detector runs as the cycle
-@@ -869,3 +872,239 @@ def test_the_items_title_names_its_own_code_never_the_last_line_the_rule_read(w,
+@@ -907,3 +910,239 @@ def test_the_items_title_names_its_own_code_never_the_last_line_the_rule_read(w,
          w.run("2026-05-10")
      got = [(f["procedure_code"], f["title"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
      assert [(c, t.split(":")[0]) for c, t in got] == [("99213", "99213")], got

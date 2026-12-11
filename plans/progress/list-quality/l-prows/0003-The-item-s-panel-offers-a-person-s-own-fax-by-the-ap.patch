@@ -1,0 +1,306 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:16:11 +0000
+Subject: [PATCH 3/3] The item's panel offers a person's own fax by the appeal
+ it is about, as the server sends it
+
+The review of 11 Dec 2026. The panel's fax box, the preview of a rate
+letter, the packet's button and the note's fold went by the kind the lists
+show, while the server's send goes by the signal's (api.appeals_send). So:
+- an appeal whose every fax failed lost "Send the appeal again" once its
+  follow-up day passed (follow_up_due, block 'call', which the page's own
+  SENT_BLOCKS lists for exactly this), though the server still sends it;
+- an open item the trace put back (a store analysed before its block) lost
+  "Appeal by fax";
+- a rate letter under such a rule was told "Build the packet first", which
+  a rate letter never has.
+
+Now every fax path in the panel reads the kind its signal names
+(today.js signalKindFor; kindFor uses it for every item not back in Work now
+after its work). The lists, the counts and a bulk send of ticked rows still
+go by what is due now, and a block still decides: an item whose next step is
+a check offers no fax. docs/OPERATIONS.md says so.
+
+Tests: tests/fax_kind_check.js through tests/test_fax.py (invented rows; the
+packet's button and the note's fold pinned in the source), and
+tests/test_api_review.py (the server sends that appeal again).
+tests/test_ema_pages.py stands in the new function where it loads faxes.js
+alone. Break check: with the pages undone the node check fails on exactly
+the three cases above; restored, it passes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md            |  3 +-
+ remitwatch/static/faxes.js    |  6 ++--
+ remitwatch/static/features.js |  5 +--
+ remitwatch/static/index.html  |  2 +-
+ remitwatch/static/today.js    | 12 +++++--
+ tests/fax_kind_check.js       | 65 +++++++++++++++++++++++++++++++++++
+ tests/test_api_review.py      | 11 ++++++
+ tests/test_ema_pages.py       |  3 +-
+ tests/test_fax.py             | 41 ++++++++++++++++++++++
+ 9 files changed, 139 insertions(+), 9 deletions(-)
+ create mode 100644 tests/fax_kind_check.js
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 764d866c90379865f538ceb12cfc78c6ee31b115..39d086ac2f9d461923d5b9b1ea4d5041abd8f15e 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1130,7 +1130,8 @@ An item that cannot go is held, with why:
+ 
+ Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed. Nor is an item the lists
+ call "Follow up" or "Check first" ever faxed in bulk, even from a list drawn before the newest analysis: its panel says
+-what to do first.
++what to do first. A person's own fax from an item's panel goes by the appeal the item is about, whatever the lists call it
++now: an appeal whose every fax failed is offered "Send the appeal again" once its follow-up came due too.
+ 
+ **Setting up the line (once).** The service is SRFax (srfax.com): HIPAA plans, a business associate agreement for healthcare accounts, sending and receiving by an API. Sign up for a plan with a fax number, sign its business associate agreement, then set in the host's settings and redeploy:
+ 
+diff --git a/remitwatch/static/faxes.js b/remitwatch/static/faxes.js
+index 117a95b5abb872de4e728708f57ff83dda7299c7..eda70a3679243d6bd49bd72818947543ba643128 100644
+--- a/remitwatch/static/faxes.js
++++ b/remitwatch/static/faxes.js
+@@ -2,7 +2,7 @@
+    appealable", the Faxes page (the payers' numbers, what went out, what came in, the follow-ups due), the item's faxes
+    in its panel, and the suggested templates on Bigger wins (remitwatch.lessons).
+    Loaded after features.js and uses the helpers of index.html and features.js ($, api, post, esc, money, money2, state,
+-   render, openDetail, kindFor, pl). */
++   render, openDetail, signalKindFor, pl). */
+ 
+ const FAX_KINDS = new Set(['note','rule','rate']);
+ // a stored moment's day where the practice is (today.js practiceDate), as the server says it; as written without it
+@@ -237,7 +237,9 @@ async function appealEverything(opts){
+ 
+ // ---------------------------------------------------------------- the item's panel
+ function faxDrawerHtml(f, r){
+-  const kind = state.brief ? kindFor(state.brief, f) : '';
++  // a person's own fax goes by the kind its signal names, as the server's send does, whatever the lists call it now (an
++  // appeal sent again once its follow-up came due; an item a person sends after checking it): today.js signalKindFor
++  const kind = state.brief ? signalKindFor(state.brief, f) : '';
+   const list = r.faxes || [], line = !!(state.meta && state.meta.fax);
+   const outs = list.filter(x => x.direction !== 'in');
+   // an appeal whose every try failed (a busy line, a number replaced since) can be sent again, to the number saved now
+diff --git a/remitwatch/static/features.js b/remitwatch/static/features.js
+index 54f5129274a75e04cd0b5992fbd30231ebd15668..97dcdc97e7a41fc3c508dff39e7552269b2e65f8 100644
+--- a/remitwatch/static/features.js
++++ b/remitwatch/static/features.js
+@@ -961,7 +961,7 @@ function xpBind(f, x, r, d, done){
+   const fold = id => { const el = d.querySelector(id); if(el){ el.open = true; el.scrollIntoView({block:'start'}); } };
+   const eraText = (nx.steps || []).find(s => /ERA of the check/.test(s)) || '';
+   const act = {
+-    build_packet: () => { if(d.querySelector('#noteGo') && ['note'].includes(kindFor(state.brief || {}, f))) fold('#builderFold'); else { const b = d.querySelector('#btnAppeal'); if(b) b.click(); else fold('#builderFold'); } },
++    build_packet: () => { if(d.querySelector('#noteGo') && ['note'].includes(signalKindFor(state.brief || {}, f))) fold('#builderFold'); else { const b = d.querySelector('#btnAppeal'); if(b) b.click(); else fold('#builderFold'); } },
+     attach_note: () => { fold('#builderFold'); const i = d.querySelector('#noteFile'); if(i) i.focus(); },
+     find_note: () => { fold('#builderFold'); if(d.querySelector('#noteEma')) noteFromEma(f.finding_id, d); },
+     // the note goes in here, in the item's own appeal step (review d-6): its fold opens and its file field takes the focus;
+@@ -1103,7 +1103,8 @@ async function xpAccept(f, nx, err, say, d){
+ // is to the payer's confirmed number. A hold comes back in words, with the one answer a person may give where there is one
+ // (still unpaid in EMA; the code went out as billed).
+ async function xpFaxPreview(f, packets, d){
+-  const pk = (packets || [])[0], kind = state.brief ? kindFor(state.brief, f) : '';
++  // a rate request goes as its letter alone, by the kind its signal names (today.js signalKindFor), as the server sends it
++  const pk = (packets || [])[0], kind = state.brief ? signalKindFor(state.brief, f) : '';
+   if(!pk && kind !== 'rate'){
+     const b = d && d.querySelector('#builderFold'); if(b){ b.open = true; b.scrollIntoView({block:'start'}); }
+     const m = d && d.querySelector('#fxOneMsg'); const text = 'Build the packet first (below), so you can read it before it goes.';
+diff --git a/remitwatch/static/index.html b/remitwatch/static/index.html
+index 3256d0a7effcf9b55acaf91ce4b06c185fa6efbf..96ba02986324d4517e9f51d7a44fcc0d83c2e0ac 100644
+--- a/remitwatch/static/index.html
++++ b/remitwatch/static/index.html
+@@ -645,7 +645,7 @@ function xpFill(f, r, x, d, id, seq){
+     panelBindNav(f, d);
+     // Let go asks why in the panel (a reason as a chip or in words), never in a browser box; saved, the next item opens
+     const lg = slot.querySelector('#letGoNext'); if(lg) lg.onclick = () => { if(!lg.disabled && !walkGuarded()) stOpen(f, d, seq, 'dismissed'); };
+-    const kind = state.brief ? kindFor(state.brief, f) : '', b = d.querySelector('#builderFold');
++    const kind = state.brief ? signalKindFor(state.brief, f) : '', b = d.querySelector('#builderFold');      // its appeal's own kind (today.js)
+     if(b && kind === 'note' && ['open','in_progress'].includes(f.status)) b.open = true;      // no next step to open it: open as before
+   } else {
+     state.detailX = x;
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index 4856fc6707840a38cf8336daee456618016481cf..8e1e0d8b79f6c056c62308291c17cf311ae2ab9a 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -64,13 +64,21 @@ async function goWorkFirst(filt, label){
+   openDetail(ids[0], {walk: true});
+ }
+ // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
+-// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); a whole claim denied by its action and reason
++// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); else by its signal (signalKindFor)
+ function kindFor(b, r){
+   const again = ((b && b.work_again) || {})[r.state_rule];
+   if(again) return again;
++  return signalKindFor(b, r);
++}
++// the kind its signal names, whatever its state says is due now (insights.work_type with no state rule): a whole claim
++// denied by its action and reason. A person's own appeal by fax goes by it, as the server's send does (api.appeals_send):
++// the item's panel offers its fax, its packet and its letter's preview by it, so an appeal sent again after every fax
++// failed, or a letter a person sends after checking the item, is never refused by the page while the server takes it
++// (the review of 11 Dec 2026). The lists, the counts and a bulk send go by kindFor.
++function signalKindFor(b, r){
+   if(r.signal === 'CLAIM_DENIED_UNPAID'){
+     if(r.actionable === 'correct_and_resubmit') return 'fix';
+-    const ck = b.claim_kinds || {};
++    const ck = (b && b.claim_kinds) || {};
+     return Object.keys(ck).find(k => (ck[k]||[]).includes(String(r.carc||''))) || 'check';
+   }
+   const lb = labelOf(b, r.signal);
+diff --git a/tests/fax_kind_check.js b/tests/fax_kind_check.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..c92b289e68f678c5870fa2c3c255c796514b2d06
+--- /dev/null
++++ b/tests/fax_kind_check.js
+@@ -0,0 +1,65 @@
++// The item's panel offers a person's own fax by the kind its signal names, as the server's send does (api.appeals_send),
++// whatever the lists call the item now (the review of 11 Dec 2026; invented data):
++// - "Send the appeal again" for an appeal whose every fax failed, also once its follow-up came due (follow_up_due, block
++//   'call', which faxes.js SENT_BLOCKS lists for exactly this);
++// - "Appeal by fax" for an open item a store analysed before its block holds under the trace's rule (no block);
++// - the preview of a rate letter, which needs no packet, whatever the state rule (features.js xpFaxPreview).
++// A block still decides (an item whose next step is a check offers no fax), and the lists still call these items a
++// follow-up or a check first (today.js kindFor): only the fax paths go by the signal (signalKindFor).
++// Usage: node fax_kind_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
++const fs = require('fs'), vm = require('vm'), path = require('path');
++const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
++const html = read('index.html');
++const grab = (src, re) => { const m = src.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
++const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc = [^\n]*\n/, /const SIGNAL_HELP = \{[\s\S]*?\n\};/].map(re => grab(html, re)).join('\n');
++const BRIEF = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
++const els = {};
++const el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', className: '', open: false, dataset: {},
++  classList: { add() {}, remove() {}, contains: () => true }, scrollIntoView() {}, querySelector: q => el(q.replace('#', '')),
++  querySelectorAll: () => [] });
++const ctx = { console, state: { brief: BRIEF, meta: { fax: true } }, api: async () => ({ letter: 'LETTER' }), post: async () => ({}),
++              render: async () => {}, openDetail: () => {}, closeDetail: () => {}, showPhi: () => false, $: q => el(q.replace('#', '')) };
++vm.createContext(ctx);
++for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js'), read('faxes.js')]) vm.runInContext(src, ctx);
++
++const failed = { faxes: [{ direction: 'out', status: 'failed', number: '8005550142', created_at: '2026-10-01T10:00:00' }] };
++const none = { faxes: [] };
++const base = { finding_id: 'z1', signal: 'EM_BUNDLED_MOD25', actionable: 'appeal', carc: '97', claim_key: 'k1', payer_group: 'Plan A' };
++const item = x => Object.assign({}, base, x);
++const cases = {
++  // its failed fax's Marked Sent, inside the payer's time: waiting
++  again_waiting: [item({ status: 'appealed', state_rule: 'work_waiting', appeal_block: 'waiting' }), failed],
++  // the same appeal once its follow-up day passed: follow_up_due, block 'call'
++  again_due: [item({ status: 'appealed', state_rule: 'follow_up_due', appeal_block: 'call' }), failed],
++  // an open item the trace put back, as a store analysed before its block holds it
++  open_touched: [item({ status: 'open', state_rule: 'touched_answered', appeal_block: null }), none],
++  open_plain: [item({ status: 'open', state_rule: 'open', appeal_block: null }), none],
++  // the same item as the analysis now leaves it: its next step is a check, so no fax beside it
++  open_checked: [item({ status: 'open', state_rule: 'touched_answered', appeal_block: 'check_first' }), none],
++};
++const out = {};
++for (const [k, [f, r]] of Object.entries(cases)) {
++  const h = ctx.faxDrawerHtml(f, r);
++  out[k] = { again: /Send the appeal again/.test(h), fax: /Appeal by fax/.test(h), listed_as: ctx.kindFor(BRIEF, f) };
++}
++const d = { querySelector: q => el('d_' + q.replace('#', '')) };
++(async () => {
++  for (const rule of ['open', 'touched_unsettled', 'follow_up_due']) {
++    for (const k of Object.keys(els)) delete els[k];
++    const f = { finding_id: 'r1', signal: 'UNDERPAID_VS_OWN_RATE', actionable: 'appeal', status: 'open', state_rule: rule, payer_group: 'Plan A',
++                shortfall_cents: 4000, claim_key: 'k1' };
++    await ctx.xpFaxPreview(f, [], d);
++    out['rate_' + rule] = { asked_for_a_packet: /Build the packet first/.test(el('d_fxOneMsg').textContent + el('d_xpErr').textContent),
++                            preview_open: /Send the fax/.test(el('modalBox').innerHTML) };
++  }
++  const checks = {
++    again_waiting: out.again_waiting.again && !out.again_waiting.fax,
++    again_due: out.again_due.again && out.again_due.listed_as === 'follow',
++    open_touched: out.open_touched.fax && out.open_touched.listed_as === 'check',
++    open_plain: out.open_plain.fax && out.open_plain.listed_as === 'note',
++    open_checked: !out.open_checked.fax && !out.open_checked.again,
++    rate_letters: ['open', 'touched_unsettled', 'follow_up_due'].every(k => out['rate_' + k].preview_open && !out['rate_' + k].asked_for_a_packet),
++  };
++  console.log(JSON.stringify({ out, checks }));
++  process.exit(Object.values(checks).every(Boolean) ? 0 : 1);
++})().catch(e => { console.error(e); process.exit(1); });
+diff --git a/tests/test_api_review.py b/tests/test_api_review.py
+index e71aa45751d23f1c89c7de4ed48fa85a9a89c20d..73fc5ea9a85e80f288fb049cc34a8819b0a79208 100644
+--- a/tests/test_api_review.py
++++ b/tests/test_api_review.py
+@@ -822,6 +822,17 @@ def test_send_again_still_goes_when_it_waits_only_on_its_own_failed_fax(site, mo
+     assert r["status"] == "sent" and len(site.line.sent) == 1, r
+ 
+ 
++def test_send_again_still_goes_once_its_follow_up_came_due(site, monkeypatch):  # noqa: F811
++    """The review of 11 Dec 2026: once the follow-up day of an appeal whose every fax failed has passed, the run gives it
++    follow_up_due with the 'call' block, and the lists call it a follow-up. A person's own second try still goes (it is
++    sent by its signal's kind): the panel offers it too (tests/fax_kind_check.js)."""
++    fid = _ready_to_fax(site, monkeypatch, status="appealed", appealed_at="2026-10-01T10:00:00+00:00", work_state="work_now",
++                        appeal_block="call", state_rule="follow_up_due", follow_up_on="2026-11-01")
++    _failed_try(site.db, fid)
++    r = site.c.post("/api/appeals/send", json={"finding_id": fid}, headers=XHR).json()
++    assert r["status"] == "sent" and len(site.line.sent) == 1, r
++
++
+ @pytest.mark.parametrize("block", ["settled_in_ema", "likely_paid"])
+ def test_a_line_ema_shows_settled_or_the_archive_shows_likely_paid_goes_only_after_a_person_checked(site, monkeypatch, block):  # noqa: F811
+     """Review C1 (medium): the one-item send held only paid, credit, reprocessed and waiting; a line EMA shows settled, or
+diff --git a/tests/test_ema_pages.py b/tests/test_ema_pages.py
+index 27500b44f22e05310c2890a23199c7eca2cd096e..4bbc0a9113befc75d89d23e3049837d81afac9a5 100644
+--- a/tests/test_ema_pages.py
++++ b/tests/test_ema_pages.py
+@@ -1176,7 +1176,8 @@ vm.runInContext(read('faxes.js'), ctx);
+   const fax = (block) => ctx.faxDrawerHtml({ finding_id: 'z', signal: 'X', status: 'appealed', claim_key: 'k', appeal_block: block },
+                                             { faxes: [{ direction: 'out', status: 'failed', number: '8005550142', created_at: '2026-05-01T10:00:00' }] });
+   ctx.state.brief = { labels: { X: { work: 'rate' } }, work_types: [] };
+-  vm.runInContext("kindFor = (b, r) => 'rate'", ctx);
++  // the kind a person's own fax goes by (today.js signalKindFor, not loaded here): the signal's, a rate letter
++  vm.runInContext("signalKindFor = (b, r) => 'rate'", ctx);
+   out.again_waiting = fax('waiting'); out.again_paid = fax('paid');
+   // no bulk button while bulk appeals are paused
+   ctx.state.meta.bulk_appeal = false; out.bulk_off = vm.runInContext('bulkOn()', ctx);
+diff --git a/tests/test_fax.py b/tests/test_fax.py
+index b52208e7e583ffcb19e3f6961cf2ef7f6147fc2d..f65519c6e04a188021e8d7b35dd6b619bd013e1e 100644
+--- a/tests/test_fax.py
++++ b/tests/test_fax.py
+@@ -1576,3 +1576,44 @@ def test_a_follow_up_never_sends_again_a_note_taken_back(site):
+     assert r[note_id]["status"] == "held" and "taken back" in r[note_id]["reason"]
+     assert r[rate]["status"] == "sent"                  # the rate letter rests on no note: its request goes
+     assert not any("UPLOADED" in pdf_text(s["pdf"]) for s in line.to(PAYER_FAX)[2:])
++
++
++# --------------------------------------------------------------------------- the item's panel: a person's own fax
++def _panel_brief(tmp_path) -> str:
++    """The parts of the brief the item's panel reads (insights.brief), from the server's own tables, written for node."""
++    from remitwatch import insights, states
++    b = {"today": "2026-11-24", "work_types": insights.WORK_TYPES, "work_again": states.WORK_AGAIN,
++         "claim_kinds": {k: sorted(v) for k, v in insights.CLAIM_KIND_CARCS.items()},
++         "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
++                    for k, v in insights.SIGNAL_LABELS.items()}}
++    p = tmp_path / "brief.json"
++    p.write_text(json.dumps(b))
++    return str(p)
++
++
++def test_the_panel_offers_a_persons_own_fax_by_the_kind_its_signal_names(tmp_path):
++    """The review of 11 Dec 2026: the panel's fax box, the preview of a rate letter, the packet's button and the note's fold
++    went by the kind the lists show, while the server's send goes by the signal's (api.appeals_send). An appeal whose
++    every fax failed lost "Send the appeal again" once its follow-up came due, an open item the trace held lost "Appeal by
++    fax", and a rate letter under such a rule was told to build a packet it never has. tests/fax_kind_check.js, invented
++    rows; the server's half: tests/test_api_review.py (the appeal sent again once its follow-up came due)."""
++    import os
++    import shutil
++    import subprocess
++    node = shutil.which("node")
++    if not node:
++        pytest.skip("node is not installed")
++    here = os.path.dirname(os.path.abspath(__file__))
++    static = os.path.join(os.path.dirname(here), "remitwatch", "static")
++    r = subprocess.run([node, os.path.join(here, "fax_kind_check.js"), static, _panel_brief(tmp_path)], capture_output=True, text=True,
++                       timeout=120)
++    assert r.returncode == 0, r.stdout + r.stderr
++    # the packet's button (it opens the note's fold for an appeal with the note) and the note's fold opened where no next
++    # step is shown live in the panel's page: they read the signal's kind too, never the lists'
++    import re
++    src = {n: open(os.path.join(static, n), encoding="utf-8").read() for n in ("features.js", "index.html", "faxes.js")}
++    assert "build_packet: () => { if(d.querySelector('#noteGo') && ['note'].includes(signalKindFor(state.brief || {}, f)))" in src["features.js"]
++    preview = src["features.js"][src["features.js"].index("async function xpFaxPreview"):][:400]
++    assert "kind = state.brief ? signalKindFor(state.brief, f) : ''" in preview
++    assert "const kind = state.brief ? signalKindFor(state.brief, f) : '', b = d.querySelector('#builderFold');" in src["index.html"]
++    assert not re.search(r"(?<![A-Za-z])kindFor\(", src["faxes.js"])
+-- 
+2.43.0
+

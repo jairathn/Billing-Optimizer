@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 11:58:12 +0000
+Subject: [PATCH 9/9] Tests: a spending account amount above zero adds to a
+ second payer's share on both sides (SB14 review)
+
+SB14 reads a second payer's share as PR 1, 2, 3 and 187 net, as detection does. Its tests set part or all of the share
+off with PR-187 below zero; none read PR-187 above zero, the direction in which the audit counts more than it did, so a
+rule that took only the account's offsets would have passed them all.
+
+Now the audit's rule, on the file store, the compact store and its image, counts the $40 net of $30 coinsurance and $10
+on PR-187 above zero, at most EMA's balance; and end to end detection lists the same $40 and the audit counts it listed
+with detection's item. With the share read by PR 1-3 alone (the rule before SB14) every new case fails.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_second_payer_more.py | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index 7c2ed5c23eb85a54466d59097d20aa3fd8d94294..7e5c6e9e512e68b13f9ccdf24efc67f5cf0525b1 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -129,6 +129,18 @@ def test_SB14_a_reprocessing_that_moved_the_share_to_the_account_leaves_nothing(
+     assert lines(kind.conn) == EMPTY
+ 
+ 
++@pytest.mark.parametrize("balance,want", [(5000, [4000]), (3500, [3500])])
++def test_SB14_a_spending_account_amount_above_zero_adds_to_the_share(kind, balance, want):
++    """The 835 put $10 on PR-187 above zero (more of the patient's share for the spending account, nothing set off):
++    the share is PR 1-3 and 187 net, $40, as detection's owed reads it (detect.SNB_SHARE), never more than EMA's
++    balance. Read by PR 1-3 alone it was $30."""
++    c = kind.conn
++    first(c, 8, adjs=[("CO", "45", 30), ("PR", "2", 30), ("PR", "187", 10)], paid=80)
++    ema(c, 8, ins_paid=8000, balance=balance)
++    kind.reopen()
++    assert cents_of(lines(kind.conn)) == want
++
++
+ # ----------------------------------------------------------------------------- SB6: the patient paid the share
+ @pytest.mark.parametrize("pat,balance,want", [
+     (3000, 3000, []),           # the patient paid the share; EMA's $30 open is the first payer's write-down, never posted
+@@ -776,6 +788,19 @@ def test_SB14_an_offset_of_part_of_the_share_leaves_both_sides_the_same_rest(w):
+                                                                     1000)], got
+ 
+ 
++def test_SB14_a_spending_account_amount_above_zero_is_the_same_share_on_both_sides(w):
++    """PR-187 of $10 above zero beside the $30 coinsurance (paid $80): detection's owed is the $40 net, EMA's balance $40
++    (the plan's $80 and its CO-45 posted); the audit counts the same $40 listed with detection's item."""
++    first_payer(w, 8, lines_=[(S, "99213", 150, 80, [("CO", "45", 30), ("PR", "2", 30), ("PR", "187", 10)],
++                               {"allowed_cents": 12000})])
++    w.load(ema_claim(8, paid=80) + [late(D(2026, 5, 8))], [ar(8, current=40)])
++    w.run(TODAY)
++    assert [(x[0], x[4]) for x in w.snb()] == [("work_now", 4000)], w.snb()
++    got, _ = w.audit(TODAY)
++    assert got["gap"] == [] and [x[:4] for x in got["listed"]] == [("2026-03-02|99213", "secondary_not_billed", "second_payer",
++                                                                    4000)], got
++
++
+ def test_SB14_on_a_crossover_the_offset_share_is_no_open_balance(w):
+     """OB8's mirror: Medicare crossed the claim over with $18 coinsurance the spending account set off (PR-187); after
+     the crossover's 45 days neither side counts it."""
+-- 
+2.43.0
+

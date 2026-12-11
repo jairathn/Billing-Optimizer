@@ -1,0 +1,243 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:00:17 +0000
+Subject: [PATCH 2/3] "Appeal everything appealable" names every letter it
+ leaves out, a follow-up or a check first among them
+
+The review of 11 Dec 2026. The bulk view picked its items by the kind the
+lists show, so an item back in Work now after its work was neither listed
+nor on the Left out line. A rate letter EMA shows settled was named
+nowhere, and "likely paid" could no longer appear: the item vanished from
+the view.
+
+Now the view picks the items a letter settles by the kind their signal
+names, as a person's own fax goes (api._appealable_cond; the Faxes page's
+payers too). The bulk rule leaves out what the lists call a follow-up or a
+check first (api._bulk_rule), and the Left out line names each one under a
+reason of its own: "follow-up due" or "check first". A block that says more
+says it (settled in EMA, likely paid). docs/OPERATIONS.md says so.
+
+Tests: tests/test_work_again.py (every open letter in its window is listed
+or left out with why, on both hosts, the line's words and counts),
+tests/test_api_review.py (the fax world: settled in EMA, the trace's item,
+a follow-up due). Break check: with the code undone the 5 new cases fail
+(the items were in neither list); restored, they pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md       |  2 +-
+ remitwatch/api.py        | 54 ++++++++++++++++++++++++----------------
+ tests/test_api_review.py | 13 ++++++++++
+ tests/test_work_again.py | 39 +++++++++++++++++++++++++++++
+ 4 files changed, 85 insertions(+), 23 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 4f3d977a8543a24d5a6197c1e37e0cfadecc2276..764d866c90379865f538ceb12cfc78c6ee31b115 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1107,7 +1107,7 @@ server's: on the Vercel site the page says so, and the exports keep going to the
+ 
+ With a fax line connected, an appeal goes to the payer in one click and is chased until the claim is paid or decided.
+ 
+-**One click.** On any list (the Worklist, a claim page), tick the items, or the box at the top of the list for all of them, and press **Appeal by fax**. Or press **Appeal everything appealable** at the top of the Worklist (or the Faxes page): every open item an appeal letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. For each item the site:
++**One click.** On any list (the Worklist, a claim page), tick the items, or the box at the top of the list for all of them, and press **Appeal by fax**. Or press **Appeal everything appealable** at the top of the Worklist (or the Faxes page): every open item an appeal letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. A Left out line names every such item it does not send, with why (paid, waiting, settled in EMA, likely paid, a follow-up due, check first and the rest), each opening its panel. For each item the site:
+ 
+ 1. reads the visit note from EMA where the appeal rests on it (a medical necessity or level denial, a bundled visit, a bundled procedure);
+ 2. has Claude review the note and write the paragraphs that justify the claim, quoting the note;
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index 06e70ee30c8f4b4fe88aa5f2b7bffb7da2213167..60404eb4fd22e83ab93692cf67a603e4ade9df05 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -5725,13 +5725,15 @@ def _record_action(action: dict) -> None:
+ 
+ 
+ def _appealable_cond() -> tuple[str, list]:
+-    """The items an appeal letter settles (remitwatch.fax.APPEALABLE), as a condition on the findings table."""
++    """The items an appeal letter settles (remitwatch.fax.APPEALABLE), as a condition on the findings table: by the kind
++    their signal names, as a person's own fax goes (appeals_send), whatever their state says is due now. An item the lists
++    call a follow-up or a check first (states.WORK_AGAIN) is one of them still: the bulk rule leaves it out and the Left
++    out line names it (api._bulk_rule, _left_out_reason), never silently (the review of 11 Dec 2026)."""
+     from . import fax
+     from .insights import kind_sql
+     parts, params = [], []
+-    cols = _columns()
+     for k in fax.APPEALABLE:
+-        c, p = kind_sql(k, cols)
++        c, p = kind_sql(k)
+         parts.append(c)
+         params += p
+     return "(" + " OR ".join(parts) + ")", params
+@@ -6371,12 +6373,16 @@ CHECK_FIRST = ("settled_in_ema", "likely_paid", "note_paid")
+ EMA_SHOWS_PAID = ("paid_after", "no_balance")
+ CLOSED_STATES = {"done": "it was found paid or settled", "accepted": "it is accepted (let go, lost, or the owner's write-off policy)",
+                  "expired": "every window to appeal it has closed"}
++# an item back in Work now after its work (states.WORK_AGAIN), by the kind of work due now: why a bulk appeal leaves it out
++AGAIN_WORDS = {"follow": "a follow-up with the payer is due on it first (its panel says what to ask)",
++               "check": "a person checks it first (its panel says what to check)"}
+ # why an open item a letter settles is not on the bulk list, in the "Left out" line's words and order
+ LEFT_OUT = (("paid", "paid"), ("waiting", "waiting"), ("credit", "credit"), ("reprocessed", "reprocessed"), ("settled", "settled in EMA"),
+-            ("likely_paid", "likely paid"), ("never_payable", "never payable under the payer's rule"), ("no_date", "no filing date"),
+-            ("no_state", "state not worked out yet"), ("other", "other"))
++            ("likely_paid", "likely paid"), ("never_payable", "never payable under the payer's rule"), ("follow_up", "follow-up due"),
++            ("check_first", "check first"), ("no_date", "no filing date"), ("no_state", "state not worked out yet"), ("other", "other"))
+ LEFT_OUT_WORDS = dict(BLOCK_WORDS, settled="EMA shows it settled: find which payer paid", no_date="no filing date on file: its panel says what to check",
+-                      no_state="the run has not worked out its state yet", other="not an item to appeal now")
++                      no_state="the run has not worked out its state yet", other="not an item to appeal now",
++                      follow_up=AGAIN_WORDS["follow"], check_first=AGAIN_WORDS["check"])
+ 
+ 
+ def _bulk_ready(cols: set[str]) -> bool:
+@@ -6384,11 +6390,6 @@ def _bulk_ready(cols: set[str]) -> bool:
+     return {"work_state", "appeal_block"} <= cols
+ 
+ 
+-# an item back in Work now after its work (states.WORK_AGAIN), by the kind of work due now: why a bulk appeal leaves it out
+-AGAIN_WORDS = {"follow": "a follow-up with the payer is due on it first (its panel says what to ask)",
+-               "check": "a person checks it first (its panel says what to check)"}
+-
+-
+ def _bulk_rule(cols: set[str]) -> str:
+     """BULK_RULE on the copy at hand, and never an item back in Work now after its work (states.WORK_AGAIN: the lists call
+     it a follow-up or a check first, whatever its signal), where the copy keeps the state rule; a copy without it lists
+@@ -6404,7 +6405,10 @@ def _bulk_rule(cols: set[str]) -> str:
+ def _left_out_reason(r: dict) -> str:
+     """Why an open item an appeal letter would settle is not on the bulk list (LEFT_OUT): paid, waiting, credit,
+     reprocessed, settled (EMA shows the line settled, or the patient paid it), likely paid (the archive), never payable
+-    under the payer's published rule (the owner's decision 4), no filing date, no state worked out yet, or other."""
++    under the payer's published rule (the owner's decision 4), a follow-up or a check first due on it (back in Work now
++    after its work, states.WORK_AGAIN: the lists call it that whatever its signal), no filing date, no state worked out
++    yet, or other."""
++    from .states import WORK_AGAIN
+     block = r.get("appeal_block")
+     if block in ("paid", "credit", "reprocessed", "waiting", "likely_paid", "never_payable"):
+         return block
+@@ -6417,6 +6421,9 @@ def _left_out_reason(r: dict) -> str:
+         return "waiting"
+     if r.get("category") == "refund" or r.get("signal") == "CREDIT_BALANCE":
+         return "credit"
++    again = WORK_AGAIN.get(str(r.get("state_rule") or ""))
++    if again:
++        return "follow_up" if again == "follow" else "check_first"
+     if r.get("work_state") is None:
+         return "no_state"
+     if not r.get("appeal_deadline"):
+@@ -6744,12 +6751,12 @@ def _yes_ai(v: Any) -> bool:
+ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit: int = Query(2000, ge=1, le=5000), family: Optional[str] = None,
+                        flag: Optional[str] = None, _: str = Depends(require_auth)):
+     """What "Appeal everything appealable" sends: unit B's rule exactly (BULK_RULE: open, work now, nothing blocking an
+-    appeal, an appeal by its action, inside its window, no refund and no claim to chase, fix, post, bill or decide) for the
+-    items an appeal letter settles, soonest window first; each is checked again against its own next step when it is sent.
+-    With it, what is left out and why ("Left out: N items (paid M, waiting K, credit C, reprocessed R)", each item listed)
+-    and what stands in the way (payers with no fax number yet, the fax line, the practice's details, EMA). `family`: the
+-    Worklist's Service filter, so the list is the services the page shows (an unknown one is a 400); `flag`: its Flags
+-    filter (remitwatch.flags), the same way."""
++    appeal, an appeal by its action, inside its window, no refund and no claim to chase, fix, post, bill or decide, and
++    nothing the lists call a follow-up or a check first: _bulk_rule) for the items an appeal letter settles, soonest window
++    first; each is checked again against its own next step when it is sent. With it, what is left out and why ("Left out:
++    N items (paid M, waiting K, credit C, reprocessed R)", each item listed) and what stands in the way (payers with no fax
++    number yet, the fax line, the practice's details, EMA). `family`: the Worklist's Service filter, so the list is the
++    services the page shows (an unknown one is a 400); `flag`: its Flags filter (remitwatch.flags), the same way."""
+     from . import fax, modmed
+     from .insights import work_type
+     fam = _family_sql(family, _columns())       # refused before anything else, paused or not
+@@ -6764,15 +6771,18 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
+     chosen = ([payer] if payer else []) + (list(fam[1]) if fam else [])
+     today = _day(0)
+     if _bulk_ready(cols):
++        bulk, rule = _bulk_rule(cols), ("state_rule" if "state_rule" in cols else "NULL")
+         items = rows(f"""SELECT finding_id, payer_group, signal, actionable, carc, shortfall_cents, appeal_deadline FROM findings
+-                         WHERE {cond} AND {BULK_RULE} AND claim_key IS NOT NULL{by_choice}
++                         WHERE {cond} AND {bulk} AND claim_key IS NOT NULL{by_choice}
+                          ORDER BY appeal_deadline, COALESCE(shortfall_cents, 0) DESC, finding_id LIMIT ?""",
+                       (*params, today, *chosen, limit))
+-        # the open items in their windows a letter would settle that the rule leaves out, each with why
+-        out_rows = rows(f"""SELECT finding_id, payer_group, signal, category, shortfall_cents, appeal_deadline, work_state, appeal_block FROM findings
++        # the open items in their windows a letter would settle that the rule leaves out, each with why (an item the lists
++        # call a follow-up or a check first among them, by its state rule)
++        out_rows = rows(f"""SELECT finding_id, payer_group, signal, category, shortfall_cents, appeal_deadline, work_state, appeal_block,
++                                   {rule} AS state_rule FROM findings
+                             WHERE {cond} AND status IN ('open','in_progress') AND COALESCE(stale,0)=0
+                             AND (appeal_deadline IS NULL OR appeal_deadline >= ?){by_choice}
+-                            AND NOT COALESCE(({BULK_RULE} AND claim_key IS NOT NULL), 0)
++                            AND NOT COALESCE(({bulk} AND claim_key IS NOT NULL), 0)
+                             ORDER BY COALESCE(shortfall_cents, 0) DESC, finding_id""",
+                         (*params, today, *chosen, today))
+     else:
+diff --git a/tests/test_api_review.py b/tests/test_api_review.py
+index 2800302a3442e02982841e138e029c76facf1d23..e71aa45751d23f1c89c7de4ed48fa85a9a89c20d 100644
+--- a/tests/test_api_review.py
++++ b/tests/test_api_review.py
+@@ -854,6 +854,19 @@ def test_a_bulk_send_never_faxes_an_item_the_lists_call_a_follow_up_or_a_check(s
+     assert r["status"] == "sent" and len(site.line.sent) == 1, r
+ 
+ 
++@pytest.mark.parametrize("rule,block,reason", [("settled_in_ema", "settled_in_ema", "settled"), ("touched_answered", None, "check_first"),
++                                               ("follow_up_due", "call", "follow_up")])
++def test_the_bulk_lists_left_out_line_names_an_open_letter_the_lists_call_a_follow_up_or_a_check(site, monkeypatch, rule, block, reason):  # noqa: F811
++    """The review of 11 Dec 2026: "Appeal everything appealable" names what it leaves out and why. The fax world's rate
++    letter, EMA showing its line settled, or put back by the trace (a store analysed before its block), or its follow-up
++    due, was neither listed nor left out: it vanished from the view. It is left out, with why."""
++    fid = _ready_to_fax(site, monkeypatch, status="open", work_state="work_now", appeal_block=block, state_rule=rule)
++    a = site.c.get("/api/appeals/appealable").json()
++    assert fid not in {i["finding_id"] for i in a["items"]}
++    left = {i["finding_id"]: i["reason"] for i in a["left_out"]["items"]}
++    assert left.get(fid) == reason, (rule, a["left_out"]["line"])
++
++
+ def test_one_item_inside_the_payers_own_limit_is_sent_from_its_panel(site, monkeypatch):  # noqa: F811
+     """Review C1 (high), orchestrator decision 2: an item past its safe date but inside the payer's own limit is appealed
+     one at a time from its panel; the send held it as expired on the safe date alone. Past both dates it is held, and the
+diff --git a/tests/test_work_again.py b/tests/test_work_again.py
+index a287d0101e9a1430b904e61118d336f117568e48..b41e8330cc02df7a855a066811073ccbaee22191 100644
+--- a/tests/test_work_again.py
++++ b/tests/test_work_again.py
+@@ -206,6 +206,45 @@ def test_an_item_the_lists_call_a_follow_up_or_a_check_is_never_appealed_in_bulk
+     assert listed == {"F-again-00"}
+ 
+ 
++def _left_world(conn) -> None:
++    """_again_world, and two rate letters whose blocks say more than their rule: EMA shows the line settled
++    (settled_in_ema), the archive shows it likely paid (check_first)."""
++    _again_world(conn)
++    for fid, rule, block in (("F-settled", "settled_in_ema", "settled_in_ema"), ("F-likely", "check_first", "likely_paid")):
++        add_item(conn, fid, signal="UNDERPAID_VS_OWN_RATE", category="underpayment", actionable="appeal", carc="45", state_rule=rule,
++                 appeal_block=block, appeal_deadline="2027-03-01", shortfall_cents=500, claim_key=f"CK-{fid}",
++                 patient_control_number="ZZ00T0999C001")
++
++
++@pytest.fixture(params=["server", "serverless"])
++def left_site(request, tmp_path, monkeypatch):
++    return _site(request.param, tmp_path, monkeypatch, _left_world)
++
++
++def test_the_bulk_lists_left_out_line_names_every_item_a_letter_would_settle(left_site):
++    """The review of 11 Dec 2026: "Appeal everything appealable" picked its items by the kind the lists show, so an item
++    back in Work now after its work was neither listed nor on the Left out line: a rate letter EMA shows settled was named
++    nowhere, and "likely paid" could no longer appear. The view picks by the kind the item's signal names, as a person's own
++    fax does: every open letter in its window is listed or left out with why, and one the lists call a follow-up or a check
++    first is left out under a reason of its own (a block that says more, settled or likely paid, says it)."""
++    from remitwatch import api
++    a = left_site.get("/api/appeals/appealable").json()
++    listed = {i["finding_id"] for i in a["items"]}
++    left = {i["finding_id"]: i for i in a["left_out"]["items"]}
++    rules = ["open"] + sorted(states.WORK_AGAIN)
++    assert listed == {"F-again-00"} and not listed & set(left)
++    want = {f"F-again-{i:02d}": ("follow_up" if states.WORK_AGAIN[r] == "follow" else "check_first") for i, r in enumerate(rules) if i}
++    want.update({"F-settled": "settled", "F-likely": "likely_paid"})
++    assert {k: v["reason"] for k, v in left.items()} == want
++    assert all(v["words"] == api.LEFT_OUT_WORDS[v["reason"]] for v in left.values())
++    n_follow = sum(1 for r in rules[1:] if states.WORK_AGAIN[r] == "follow")
++    n_check = len(rules) - 1 - n_follow
++    lo = a["left_out"]
++    assert (lo["n"], lo["follow_up"], lo["check_first"], lo["settled"], lo["likely_paid"]) == (len(want), n_follow, n_check, 1, 1)
++    assert lo["line"] == (f"Left out: {len(want)} items (settled in EMA 1, likely paid 1, follow-up due {n_follow}, "
++                          f"check first {n_check})")
++
++
+ def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_now(client):
+     ids = lambda kind: sorted(r["finding_id"] for r in client.get(f"/api/findings?kind={kind}&limit=50").json()["items"])  # noqa: E731
+     assert ids("bill") == ["F-bill-open"]
+-- 
+2.43.0
+

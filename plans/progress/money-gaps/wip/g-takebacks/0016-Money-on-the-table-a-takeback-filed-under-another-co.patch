@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 09:47:37 +0000
-Subject: [PATCH 16/20] Money on the table: a takeback filed under another code
+Subject: [PATCH 16/22] Money on the table: a takeback filed under another code
  is paid again by its reprocessing written without SVC06 (TB14)
 
 A payer that reprocesses a service it had filed under another code (11103 answered as 11102, SVC06 11103) writes the

@@ -1,0 +1,145 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 11:43:01 +0000
+Subject: [PATCH 15/20] Money on the table: a line never answered is dated by
+ its plan's limit as well as its payer's (NA2)
+
+The review of 7574823 found that dating a line by G8's call dropped the plan the audit read before: a plan whose
+name says its state (Anthem Kentucky Medicaid, or EMA's '<plan> Medicaid of Ky') was given the payer's 90 days instead
+of the plan's year, so a claim the plan still takes was counted past its window, the money lost.
+
+ema_checks.never_answered_dates now takes the plan beside the payer's name, and both the first-filing limit and the
+appeal window are looked up by both (those known only). The self-audit passes EMA's plan, as it did before. G8 still
+passes the payer's name only, so its dates are unchanged; an item it ends early now shows as a gap held as expired.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/ema_checks.py            | 17 ++++++++---
+ remitwatch/selfcheck.py             |  7 +++--
+ tests/test_audit_unanswered_more.py | 47 +++++++++++++++++++++++++++++
+ 3 files changed, 64 insertions(+), 7 deletions(-)
+
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 1d05bdf4c98014de40fae3975df446fc996c37a9..39f642985d252456c5fc34294ab569e81cb37794 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -2120,10 +2120,13 @@ def sent_due(groups: dict, grp: str | None, svc: str | None, sent: str | None) -
+ 
+ 
+ def never_answered_dates(grp: str | None, kind: str | None, svc: str | None, payer: str | None, charged: str | None,
+-                         due: str | None, *, reached: bool = True) -> dict:
++                         due: str | None, *, reached: bool = True, plan: str | None = None) -> dict:
+     """The dates of a claim no payer answered, as G8 (unanswered_claims) dates its item; the self-audit dates its lines of
+     money never answered by the same call (selfcheck._cov_unanswered), so the two never drift apart. From the date of
+-    service: the first-filing limit (file_by: codes.filing_rule with the payer's name) and its words (limit), the shortest
++    service: the first-filing limit (file_by: codes.filing_rule with the payer's name, and with the plan's name where the
++    caller gives it: a plan's name can say its state where the payer's does not, as EMA names a plan '<plan> Medicaid of
++    Ky', and Anthem's Kentucky Medicaid plan takes a claim for a year where its other plans take 90 days; G8 gives only the
++    payer's name, the self-audit gives both) and its words (limit), the shortest
+     common limit where the payer's own is not known (early), and the payer's own last day where it is later than file_by
+     (legal: Medicare's moves off a weekend or Federal holiday). A claim charged on time (`charged`: the day it first went
+     out as far as the caller knows, by the earliest limit, else by file_by: G8 gives its first charge posting, the
+@@ -2135,15 +2138,19 @@ def never_answered_dates(grp: str | None, kind: str | None, svc: str | None, pay
+     claim that first went out after the limit, or that never reached the payer, has no answer to dispute. 'last': the last day
+     its item is worked (states.windows: its date, the payer's own limit and the first-filing limit, the latest of them);
+     the item expires the day after."""
+-    rule_f = filing_rule(grp, kind, payer_name=payer)
+-    file_by, limit = _filing(grp, kind, svc, payer)
++    # the plan facts both windows are looked up by (those known only): the plan's state is read from its name as every
++    # window rule reads it (codes.plan_state), so a line is never given another plan's limit (review of 7574823)
++    facts = {k: v for k, v in (("payer_name", payer), ("plan", plan)) if v}
++    rule_f = filing_rule(grp, kind, **facts)
++    file_by = (window_end(svc, rule_f) if svc else None) or _add(svc, rule_f["days"])
++    limit = rule_f["label"] + ("" if rule_f["verified"] else ", not confirmed against the payer's current manual")
+     early = _add(svc, rule_f["earliest"]) if rule_f.get("earliest") else None
+     first_legal = _legal_deadline(svc, rule_f)
+     legal = first_legal if first_legal and file_by and first_legal > file_by else None
+     deadline, ap = file_by, None
+     timely = bool(reached and kind != "medicare" and file_by and charged and charged <= (early or file_by))
+     if timely:
+-        ap = appeal_rule(grp, kind, payer_name=payer)     # the plan's state by its name, as the 837 pass reads it (fx-windows r2-1)
++        ap = appeal_rule(grp, kind, **facts)     # the plan's state by its name, as the 837 pass reads it (fx-windows r2-1)
+         start = max(file_by, due or file_by)
+         deadline = _add(start, ap["days"])
+         legal = _legal_deadline(start, ap)
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index b886839089256d86afe991fe5c7eedb70d7e6f07..537246061dd5980e80af76bae466cb5dd1ba81d9 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6611,9 +6611,12 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+             known_to = facts.fresh()["production_as_of"] or facts.today
+         # on time by the day it first went out, as P1 and P2 judge a claim that went out (its first send, any of the bill's
+         # claim ids): a charge EMA posted on time proves no filing, so a claim first sent past the limit is dated by it.
+-        # A claim EMA alone knows is judged by its first charge, as G8 judges it
++        # A claim EMA alone knows is judged by its first charge, as G8 judges it. Its limits are its plan's as well as its
++        # payer's (EMA's plan names a state the payer's name may not: Anthem's Kentucky Medicaid plan takes a claim for a
++        # year, its other plans for 90 days), as the audit read them before it dated its lines by G8's call: G8 reads the
++        # payer's name only, so an item it ends early shows here as a gap held as expired, never as money lost
+         deadline = never_answered_dates(grp, kind, key[1], e["payer"], sent[0] if sent else fc, due or None,
+-                                        reached=reached)["last"]
++                                        reached=reached, plan=e.get("plan"))["last"]
+         usual = facts.usual.get((e["group"], key[2]))
+         amount = min(int(e["balance"]), int(e["charges"])) if e["charges"] > 0 else int(e["balance"])
+         cents = max(0, min(amount, int(usual) - max(0, int(e["ins_paid"])))) if usual else 0
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index bbf8f75f5e2446a84008e79f732006b0cddb6e39..8c3c8b252e43a6a5830aa9906e26b29f02b605c0 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -248,6 +248,53 @@ def test_NA2_guard_a_claim_charged_on_time_stays_a_gap_to_the_payers_own_last_da
+     assert a["rows"]["never_answered"]["gap_n"] == 3
+ 
+ 
++# Anthem's Medicaid plans as EMA names them: the payer says no state, the plan's name does (codes.plan_state). Kentucky's
++# plan takes a claim for 365 days from the service, Anthem's other Medicaid plans for 90 (codes.FILING_RULES)
++AMD = dict(BCT, payer_kind="medicaid", primary_payer="ANTHEM MEDICAID")
++
++
++def test_NA2_the_helper_dates_a_claim_by_its_plans_limit_where_the_payers_name_says_no_state():
++    """Given the plan, the helper reads its state as the window rules do: Anthem Kentucky Medicaid's year from a service of
++    Jan 5, 2026 runs to Jan 5, 2027, so a claim first charged on Apr 20 was on time, and its date runs the plan's appeal
++    window past that year (90 days, and Kentucky's 125 days in law: May 10, 2027). EMA's own way of naming the plan ('<plan>
++    Medicaid of Ky') says the same. With no plan, an empty one, or one that names no state, the payer's name alone gives
++    Anthem Medicaid's 90 days: the claim was charged late and is dated Apr 5, 2026, as G8 dates its item."""
++    for plan in ("ANTHEM KENTUCKY MEDICAID", "TESTPLAN MEDICAID OF KY"):
++        nd = ec.never_answered_dates("Anthem / BCBS", "medicaid", "2026-01-05", "ANTHEM MEDICAID", "2026-04-20", "2026-06-04",
++                                     plan=plan)
++        assert (nd["file_by"], nd["timely"], nd["deadline"], nd["legal"], nd["last"]) == (
++            "2027-01-05", True, "2027-04-05", "2027-05-10", "2027-05-10"), (plan, nd)
++        assert "Kentucky" in nd["limit"] and "Kentucky" in nd["ap"]["label"], nd
++    for plan in (None, "", "ANTHEM MEDICAID PLAN"):
++        nd = ec.never_answered_dates("Anthem / BCBS", "medicaid", "2026-01-05", "ANTHEM MEDICAID", "2026-04-20", "2026-06-04",
++                                     plan=plan)
++        assert (nd["file_by"], nd["timely"], nd["last"]) == ("2026-04-05", False, "2026-04-05"), (plan, nd)
++    # the plan alone, with no payer's name, gives its state too
++    nd = ec.never_answered_dates("Anthem / BCBS", "medicaid", "2026-01-05", None, "2026-04-20", "2026-06-04",
++                                 plan="ANTHEM KENTUCKY MEDICAID")
++    assert (nd["file_by"], nd["last"]) == ("2027-01-05", "2027-05-10"), nd
++
++
++def test_NA2_a_line_of_a_plan_whose_name_gives_its_state_is_dated_by_that_plans_limit(kind):
++    """EMA names the payer Anthem Medicaid and the plan Anthem Kentucky Medicaid (or, its own way, '<plan> Medicaid of Ky'):
++    a claim of Jan 5, 2026 first charged on Apr 20 is inside Kentucky's year, so on Jun 25, 2026 its line is a gap to the
++    last day of the plan's appeal window, May 10, 2027 (before: the plan was not read, and the line was past its window on
++    Apr 5, 2026, the money counted lost while the plan still takes the claim). The same plan's claim first charged after its
++    year (service Apr 20, 2025, charged Apr 27, 2026) is dated by that year and past its window. A line whose plan names no
++    state keeps the payer's 90 days."""
++    c = kind.conn
++    ky = open_line(c, 731, "2026-01-05", "2026-04-20", AMD, plan="ANTHEM KENTUCKY MEDICAID", start=5700)
++    own = open_line(c, 732, "2026-01-05", "2026-04-20", AMD, plan="TESTPLAN MEDICAID OF KY", start=5710)
++    late = open_line(c, 733, "2025-04-20", "2026-04-27", AMD, plan="ANTHEM KENTUCKY MEDICAID", start=5720)
++    none = open_line(c, 734, "2026-01-05", "2026-04-20", AMD, plan="ANTHEM MEDICAID PLAN", start=5730)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-25")
++    assert [where(kind.conn, k) for k in (ky, own)] == [("gap", "2027-05-10", 9000)] * 2
++    assert where(kind.conn, late) == ("past_window", "2026-04-20", 9000)
++    assert where(kind.conn, none) == ("past_window", "2026-04-05", 9000)
++    assert a["rows"]["never_answered"]["gap_n"] == 2
++
++
+ # ============================================================================== NA3: due as detection works it out
+ def production(c, as_of: str) -> None:
+     """EMA's Production report on file, read through `as_of`."""
+-- 
+2.43.0
+

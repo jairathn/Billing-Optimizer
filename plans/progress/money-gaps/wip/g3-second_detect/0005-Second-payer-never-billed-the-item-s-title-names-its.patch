@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:36:32 +0000
-Subject: [PATCH 5/5] Second payer never billed: the item's title names its own
+Subject: [PATCH 5/6] Second payer never billed: the item's title names its own
  code
 
 The title of a SECONDARY_NOT_BILLED item named the code left over from the rule's first pass over every 835 line,

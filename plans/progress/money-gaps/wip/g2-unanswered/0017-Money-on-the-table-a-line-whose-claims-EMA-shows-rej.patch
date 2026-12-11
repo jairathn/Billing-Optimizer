@@ -1,0 +1,147 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 11:59:28 +0000
+Subject: [PATCH 17/20] Money on the table: a line whose claims EMA shows
+ rejected waits for no answer (NA3)
+
+The review of 7bf4028 found that the audit's waiting branch also held a claim EMA shows rejected before the payer
+as billed and not yet due an answer. Detection never waits on a rejected claim: P1 and C3f list it at once, and G8
+leaves it to them. So a rejected claim no item listed (its status too old for C3f, NA7) was counted apart as waiting,
+on no list and in no gap.
+
+A line every one of whose claims is rejected, by each claim's newest status, is now never counted apart as waiting,
+and never named as a gap the feeds cannot check yet (no answer is awaited): it is a gap dated by the limit, or listed
+by its item. A claim EMA shows never sent keeps waiting, as P1 waits for it against the day the exports reach.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py             | 22 ++++++++-----
+ tests/test_audit_unanswered_more.py | 50 +++++++++++++++++++++++++++++
+ 2 files changed, 64 insertions(+), 8 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index b2450c395020a5d99292485f635e95e072480c65..746db71ed3ac10b753ecf3b66eed5b56b005c500 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6591,11 +6591,12 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     claim: _Facts.claim_classes), ends with the limit; one sent on time runs the payer's appeal window past it; NA2). A
+     line past that day is counted past its window. Worth the payer's usual payment, up to EMA's amount (said beside it:
+     the owner's choice 2); with no usual payment on file it is counted with EMA's amount as its charge (in the lines, not
+-    in the dollars). Counted apart,
+-    never a line: a line not yet due that no item lists (waiting), and a copy of a service its payer answered on another
+-    of EMA's claims, in EMA or in an 835 EMA never posted (copy, NA6: _Facts.copies). A line due by today whose due day
+-    the feeds on file do not reach is a gap named as one they cannot check yet (feed_behind). A G2211 beside a visit its
+-    payer answered billed with modifier 25 that day is no money, as the denial rule reads it (MLN Matters MM13473, NA1c)."""
++    in the dollars). Counted apart, never a line: a line not yet due that no item lists (waiting; never one every one of
++    whose claims EMA shows rejected before the payer, which awaits no answer: detection lists it at once), and a copy of a
++    service its payer answered on another of EMA's claims, in EMA or in an 835 EMA never posted (copy, NA6:
++    _Facts.copies). A line due by today whose due day the feeds on file do not reach is a gap named as one they cannot
++    check yet (feed_behind; never a rejected claim's). A G2211 beside a visit its payer answered billed with modifier 25
++    that day is no money, as the denial rule reads it (MLN Matters MM13473, NA1c)."""
+     from .ema_checks import g8_due, never_answered_dates, sent_due
+     turn = meta_get(facts.conn, "ema:turnaround", {}) or {}
+     groups = (turn.get("groups") or {}) if isinstance(turn, dict) else {}
+@@ -6634,6 +6635,10 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+         # its item, and one the A/R shows rejected stayed on the table after C3f's item had expired
+         mine = {classes.get((int(lk), key[1], key[2])) or "none" for lk in e["links"]}
+         reached = not mine <= {"rejected", "not_sent"}
++        # every one of its claims rejected before the payer: no answer is awaited, so the line never waits on detection's
++        # clock (P1 and C3f list a rejected claim at once, and G8 leaves it to them: NA3, review of 7bf4028). A claim never
++        # sent keeps waiting: P1 waits for an unsent claim against the day EMA's exports reach
++        rejected = mine <= {"rejected"}
+         fc = e["first_charge"]
+         # the day its answer is due, by detection's own clock (NA3): a bill that went out (an 837, or EMA's exports'
+         # submission date) is due its newest send's answer NO_ANSWER_DAYS after that send, or the payer's 95th percentile
+@@ -6660,7 +6665,7 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+         if usual and cents <= 0:
+             continue
+         held = _held(idx, key) or _covered(idx["bill"].get(key[0]))
+-        if not held and deadline and deadline >= facts.today and due > facts.today:
++        if not held and not rejected and deadline and deadline >= facts.today and due > facts.today:
+             # not yet due by the clock detection waits by: counted apart with its dollars, neither a gap nor dropped (it is
+             # a line once due). Before, the audit waited the 835s' service-to-answer time from EMA's first charge, judged
+             # against today, and counted a claim sent again, sent late or slow to answer as a gap detection would not list
+@@ -6671,8 +6676,9 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+                           "month": key[1][:7], "cents": cents, "deadline": deadline, "held": held, "sized": bool(usual),
+                           "charge_cents": amount, "basis": "ema",
+                           # due by today but the feeds on file stop before its due day: a gap that cannot be checked yet
+-                          # (named so; never waiting forever on a stalled feed, never dropped: the owner's rule 3)
+-                          "behind": bool(not known_to or due > known_to)})
++                          # (named so; never waiting forever on a stalled feed, never dropped: the owner's rule 3). A
++                          # rejected claim awaits no answer, so no feed is behind it: a gap no item works
++                          "behind": bool(not rejected and (not known_to or due > known_to))})
+         if ln:
+             out.append(ln)
+     return out
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index ae3322a1a5e8ceb09263042d0d338e55027c7cc8..9c447cf37b17333eb9ee2c9091a9c99dc4fdf463 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -485,6 +485,30 @@ def test_NA3_the_audit_waits_g8s_charge_to_answer_time_not_the_835s_service_to_a
+     assert where(kind.conn, year_end) is None and a["rows"]["never_answered"]["waiting_n"] == 1
+ 
+ 
++def test_NA3_a_claim_ema_shows_rejected_waits_for_no_answer(kind):
++    """A claim EMA shows rejected before the payer (service May 28, 2026, charged May 30) waits for no answer: detection
++    lists a rejected claim at once (P1 and C3f; G8 leaves it to them). On Jun 10, with no item listing it, its line is a gap
++    with no item, dated by Blue Cross's limit (Aug 26): never counted apart as not yet due, and never named as a gap the
++    feeds cannot check yet (before: counted apart, waiting for an answer due Jul 14). So is one Production calls pending and
++    the A/R, newer, Rejected. A claim EMA shows never sent keeps waiting (P1 waits for an unsent claim against the exports'
++    day), and so does a service whose rejected claim went out again on another EMA claim."""
++    c = kind.conn
++    rejected = open_line(c, 905, "2026-05-28", "2026-05-30", BCT, status_class="rejected", start=7200)
++    by_ar = open_line(c, 906, "2026-05-28", "2026-05-30", BCT, start=7210)
++    ar_status(c, 1, 906, "Rejected", as_of="2026-06-08")
++    unsent = open_line(c, 907, "2026-05-28", "2026-05-30", BCT, status_class="not_sent", start=7220)
++    again = open_line(c, 908, "2026-05-28", "2026-05-30", BCT, status_class="rejected", start=7230)
++    ema_line(c, 909, svc="2026-05-28", cpt="99213", bill="ZZ00T0908", first_charge_posted="2026-06-02", **BCT)
++    production(c, "2026-06-09")
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert [where(kind.conn, k) for k in (rejected, by_ar)] == [("gap", "2026-08-26", 9000)] * 2
++    assert [where(kind.conn, k) for k in (unsent, again)] == [None, None]
++    r = a["rows"]["never_answered"]
++    assert (r["gap_n"], r["waiting_n"], r["waiting_cents"]) == (2, 2, 18000)
++    assert holding(a) == {"no_item": (2, 18000)}
++
++
+ # ============================================================================== NA5: a claim item lists its EMA claim
+ def test_NA5_an_837_claims_item_lists_the_ema_claim_it_names_where_ema_knows_no_bill(kind):
+     """EMA claim 308 carries no claim id (no A/R row, no 835): the audit keys its line by the EMA claim number. Detection's
+@@ -1080,6 +1104,32 @@ def test_side_by_side_NA3_a_claim_ema_alone_knows_waits_g8s_time_from_its_charge
+     assert (ln["list"], ln["signal"]) == ("listed", "NO_ANSWER")
+ 
+ 
++@pytest.mark.parametrize("today", ["2026-06-10", "2026-06-20"])
++def test_side_by_side_NA3_a_claim_ema_shows_rejected_waits_for_no_answer(w, today):
++    """EMA's A/R and Production call Blue Cross claim 342 Rejected as of May 30, 2026, the day it was charged (service May
++    28): it never reached the payer, and no answer is awaited. On Jun 10 C3f lists it at once (REJECTED_PRE_PAYER, dated by
++    the limit, Aug 26) and the audit's line is listed by that item. On Jun 20 the status is three weeks old: C3f lists a
++    rejected claim only while its status is at most 14 days old, and G8 never lists one, so no item lists it (NA7, for
++    detection). The audit's line is then a gap with no item, dated by the limit, never counted apart as waiting for an
++    answer due Jul 14 (before: waiting, the money on no list and in no gap); listed by its item if one lists it."""
++    usual_835(w.s, "99213", 80, 150, base=1520)
++    lk = F.link_no(342)
++    rows = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 5, 28), posted=D(2026, 5, 30), status="Rejected")]
++    ar = [F.ar_row(claim=F.claim_id(342), link=lk, status="Rejected", current=150, aging=D(2026, 5, 30), svc=D(2026, 5, 28))]
++    w.load(rows + other_activity(D(2026, 5, 30), base=1530), ar)
++    w.run(today)
++    o = observe(w, today)
++    it = claim_items(o)
++    ln = line(o, "ZZ00T0342|2026-05-28|99213")
++    assert ln is not None and (ln["deadline"], ln["cents"], o["row"]["waiting_n"]) == ("2026-08-26", 8000, 0), (ln, o["row"])
++    if today == "2026-06-10":
++        assert [(x["signal"], x["work_state"], last_day(x)) for x in it] == [("REJECTED_PRE_PAYER", "work_now", "2026-08-26")]
++    if it:
++        assert (ln["list"], ln["finding_id"]) == ("listed", it[0]["finding_id"])
++    else:
++        assert ln["list"] == "gap" and o["holding"] == {"no_item": (1, 8000)}, o["holding"]
++
++
+ @pytest.mark.parametrize("with_ar", [False, True])
+ def test_side_by_side_NA5_the_837_claims_item_lists_its_ema_claims_line(w, with_ar):
+     """An 837 to Anthem (ZZ00T0308C001, 99213 $150 on Feb 2, 2026) that no 835 answers; EMA claim 308 charged it. Detection's
+-- 
+2.43.0
+

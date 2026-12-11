@@ -1,0 +1,264 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 39d086ac2f9d461923d5b9b1ea4d5041abd8f15e..41fd72dd173464917bd8a5c8a9333f7b19c9a846 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -331,8 +331,9 @@ A sweep of every listed item found items already worked or settled that the rule
+   Work now (something happened on its claim since it was listed, and its wait passed or a payer answered since): its next
+   step says what happened ("Check it before working it"), never the appeal of its first denial. Every list, count, Today's
+   plan and the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was
+-  done on hover and the last day to file beside it. None of these is ever appealed in bulk. "Chase the payer" stays the
+-  claims no payer ever answered.
++  done on hover and the last day to file beside it. None of these is ever appealed in bulk. "Chase the payer" stays every
++  claim no payer ever answered, worked once or not: one sent again and still unanswered, or forwarded to a carrier that
++  never paid, is counted in Today's "Chase claims the payer never answered", and its row says "Follow up now".
+ 
+ ### Skin substitutes (the label, and the owner's policy)
+ 
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index 16e8d5097dfdff32d8410559e2adaa0e9dec72f1..b7115e8ab985981b1e9196bfeef4be3d566d2e0a 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -190,12 +190,19 @@ SHORT_LABELS: dict[str, str] = {
+ 
+ 
+ def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None) -> str:
+-    """The kind of work an item takes (WORK_TYPES): what is due now when its state says the work was done and it is back
+-    in Work now (states.WORK_AGAIN: a follow-up, or a check first), else what its signal's problem takes. `rule` is the
+-    item's state rule as the run stored it (findings.state_rule); kind_sql reads it the same way."""
+-    from .states import WORK_AGAIN
+-    if rule and rule in WORK_AGAIN:
++    """The kind of work an item takes (WORK_TYPES): what is due now when its state says it is back in Work now after its
++    work (states.WORK_AGAIN: a follow-up, or a check first), else what its signal's problem takes. A claim no payer ever
++    answered stays "chase" while its follow-up has had no answer either (states.STILL_UNANSWERED). `rule` is the item's
++    state rule as the run stored it (findings.state_rule); kind_sql reads it the same way."""
++    from .states import STILL_UNANSWERED, WORK_AGAIN
++    own = _signal_kind(signal, actionable, carc)
++    if rule and rule in WORK_AGAIN and not (own == "chase" and rule in STILL_UNANSWERED):
+         return WORK_AGAIN[rule]
++    return own
++
++
++def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
++    """The kind of work its signal names (work_type with no state rule)."""
+     if signal in CLAIM_DENIALS:
+         if actionable == "correct_and_resubmit":
+             return "fix"
+@@ -208,18 +215,23 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
+ def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
+     """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted. `cols`, the
+     findings table's columns: where it keeps state_rule, an item back in Work now after its work (states.WORK_AGAIN) is of
+-    the kind its rule names, never of its signal's, as work_type reads it; a store without the column goes by the signal."""
++    the kind its rule names, never of its signal's, as work_type reads it, but a claim no payer ever answered keeps
++    "chase" under a rule that still means no answer (states.STILL_UNANSWERED); a store without the column goes by the
++    signal."""
+     base, params = _signal_kind_sql(kind)
+     if not cols or "state_rule" not in cols:
+         return base, params
+-    from .states import WORK_AGAIN
++    from .states import STILL_UNANSWERED, WORK_AGAIN
+     again = sorted(WORK_AGAIN)
+     mine = sorted(r for r, k in WORK_AGAIN.items() if k == kind)
+-    out = f"({base} AND COALESCE(state_rule,'') NOT IN ({','.join('?' * len(again))}))"
+-    params = params + again
++    still, chase = sorted(STILL_UNANSWERED), sorted(sg for sg, k in SIGNAL_WORK.items() if k == "chase")
++    # kept by its signal: no such rule, or a claim nobody answered whose rule still means no answer (never NULL: COALESCE)
++    keep = (f"(COALESCE(state_rule,'') IN ({','.join('?' * len(still))}) AND COALESCE(signal,'') IN ({','.join('?' * len(chase))}))")
++    out = f"({base} AND (COALESCE(state_rule,'') NOT IN ({','.join('?' * len(again))}) OR {keep}))"
++    params = params + again + still + chase
+     if mine:
+-        out = f"({out} OR COALESCE(state_rule,'') IN ({','.join('?' * len(mine))}))"
+-        params += mine
++        out = f"({out} OR (COALESCE(state_rule,'') IN ({','.join('?' * len(mine))}) AND NOT {keep}))"
++        params += mine + still + chase
+     return out, params
+ 
+ 
+@@ -228,6 +240,11 @@ def _work_again() -> dict[str, str]:
+     return dict(WORK_AGAIN)
+ 
+ 
++def _still_unanswered() -> list[str]:
++    from .states import STILL_UNANSWERED
++    return sorted(STILL_UNANSWERED)
++
++
+ def _rule_col(conn: sqlite3.Connection) -> str:
+     """findings.state_rule as SQL, or NULL on a store or copy that does not keep it yet (work_type then goes by the signal)."""
+     return "state_rule" if "state_rule" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
+@@ -1419,5 +1436,6 @@ def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
+             "statuses": STATUS_LABELS,
+             "claim_kinds": {k: sorted(v) for k, v in CLAIM_KIND_CARCS.items()},
+             # an item back in Work now after its work: the kind its state rule names (states.WORK_AGAIN, work_type), for
+-            # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf)
+-            "work_again": _work_again()}
++            # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf); and the rules under which a
++            # claim no payer ever answered stays "chase" (states.STILL_UNANSWERED)
++            "work_again": _work_again(), "still_unanswered": _still_unanswered()}
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 1d7a6f2d087e0a1b7d5793d98bd84fc2e09983f0..9feaf1a2c9bb7f0c08884d7f4a2ea4a04a31e8b8 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -209,6 +209,13 @@ DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_
+ # shown as "Bill the second payer, bill by ...". Each rule here is given with Work now only (decided_no_appeal, given with
+ # Accepted too, is left out: a person's decision is its own kind).
+ WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}}
++# The call rules under which no answer has come yet: work went to the payer (the claim sent again, a call, a follow-up a
++# person recorded) or a payer forwarded the claim to a carrier, and nothing came back in the payer's usual time. A claim no
++# payer ever answered (its signal's own kind is "chase": sent and never answered, forwarded and never paid) stays "Chase
++# the payer" under them (insights.work_type, kind_sql, the brief's still_unanswered for the rows), so Today's "Chase claims
++# the payer never answered" counts every such claim, worked once or not; its row still says "Follow up now". The review of
++# 11 Dec 2026: a claim sent again per EMA and still unanswered had left that step for a kind no step of Today's plan lists
++STILL_UNANSWERED = frozenset({"work_stale", "follow_up_due", "forwarded_late", "person_reported_follow_up"})
+ BILLED_PATIENT = "Billed the patient"
+ DONE_NOTE = "Done"
+ PATIENT_WAIT_DAYS = 60
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index 8e1e0d8b79f6c056c62308291c17cf311ae2ab9a..3c781b10cb8fbb50e20aa332fc273cb2406af6d6 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -64,11 +64,13 @@ async function goWorkFirst(filt, label){
+   openDetail(ids[0], {walk: true});
+ }
+ // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
+-// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); else by its signal (signalKindFor)
++// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); else by its signal (signalKindFor).
++// A claim no payer ever answered stays "chase" while its follow-up has had no answer either (b.still_unanswered, from
++// states.STILL_UNANSWERED), as Today's "Chase claims the payer never answered" counts it
+ function kindFor(b, r){
+-  const again = ((b && b.work_again) || {})[r.state_rule];
+-  if(again) return again;
+-  return signalKindFor(b, r);
++  const own = signalKindFor(b, r), again = ((b && b.work_again) || {})[r.state_rule];
++  if(!again || (own === 'chase' && ((b && b.still_unanswered) || []).includes(r.state_rule))) return own;
++  return again;
+ }
+ // the kind its signal names, whatever its state says is due now (insights.work_type with no state rule): a whole claim
+ // denied by its action and reason. A person's own appeal by fax goes by it, as the server's send does (api.appeals_send):
+@@ -81,7 +83,7 @@ function signalKindFor(b, r){
+     const ck = (b && b.claim_kinds) || {};
+     return Object.keys(ck).find(k => (ck[k]||[]).includes(String(r.carc||''))) || 'check';
+   }
+-  const lb = labelOf(b, r.signal);
++  const lb = labelOf(b || {}, r.signal);
+   return lb.work || ({correct_and_resubmit:'fix', appeal:'rule'}[r.actionable] || 'check');
+ }
+ const pl = (n, one, many) => `${Number(n||0).toLocaleString()} ${Number(n) === 1 ? one : (many || one + 's')}`;
+diff --git a/tests/test_work_again.py b/tests/test_work_again.py
+index b41e8330cc02df7a855a066811073ccbaee22191..cb04f6822ced5f05108b0b23f118257b07b09e76 100644
+--- a/tests/test_work_again.py
++++ b/tests/test_work_again.py
+@@ -81,10 +81,32 @@ def test_the_kind_of_work_follows_the_state_rule(rule):
+     want = states.WORK_AGAIN.get(rule or "") or "bill"
+     assert insights.work_type("SECONDARY_NOT_BILLED", None, None, rule) == want
+     assert insights.work_type("DENIED_AUTH", "appeal", "197", rule) == (states.WORK_AGAIN.get(rule or "") or "auth")
++    # a claim no payer ever answered (sent and never answered; forwarded and never paid) stays "chase" while its follow-up
++    # has had no answer either; answered since, or a check first, it takes what is due now
++    for sig in ("NO_ANSWER", "FORWARDED_TO_CARRIER"):
++        got = insights.work_type(sig, "review", None, rule)
++        assert got == ("chase" if (rule or "") in states.STILL_UNANSWERED or (rule or "") not in states.WORK_AGAIN
++                       else states.WORK_AGAIN[rule]), (sig, rule)
++
++
++def test_the_rules_that_still_mean_no_answer_are_follow_ups():
++    """The review of 11 Dec 2026: a claim no payer answered, sent again per EMA and still unanswered (follow_up_due), had
++    left "Chase the payer" for "Follow up on work done", so Today's "Chase claims the payer never answered" no longer
++    counted it. The rules that still mean no answer are follow-ups ('call') that keep such a claim under "chase"; an answer
++    since (work_answered) or a check first never does."""
++    assert states.STILL_UNANSWERED == {"work_stale", "follow_up_due", "forwarded_late", "person_reported_follow_up"}
++    assert all(states.WORK_AGAIN[r] == "follow" for r in states.STILL_UNANSWERED)
++    assert insights.work_type("NO_ANSWER", "review", None, "follow_up_due") == "chase"
++    assert insights.work_type("FORWARDED_TO_CARRIER", "review", None, "forwarded_late") == "chase"
++    assert insights.work_type("NO_ANSWER", "review", None, "work_answered") == "follow"
++    assert insights.work_type("NO_ANSWER", "review", None, "note_unread") == "check"
++    # a second payer billed and never answered is a follow-up, never a claim nobody answered
++    assert insights.work_type("SECONDARY_NOT_BILLED", None, None, "follow_up_due") == "follow"
+ 
+ 
+ # --------------------------------------------------------------------------------------- a count opens what it counted
+ SIGNALS = [("SECONDARY_NOT_BILLED", None, None), ("DENIED_AUTH", "appeal", "197"), ("NO_ANSWER", "review", None),
++           ("FORWARDED_TO_CARRIER", "review", None),
+            ("CLAIM_DENIED_UNPAID", "correct_and_resubmit", "16"), ("CLAIM_DENIED_UNPAID", "appeal", "197"),
+            ("CLAIM_DENIED_UNPAID", "appeal", "999"), ("NOT_A_KNOWN_SIGNAL", "appeal", None), ("NOT_A_KNOWN_SIGNAL", None, None),
+            ("EM_BUNDLED_MOD25", "appeal", "97"), ("REMIT_NOT_POSTED", None, None), (None, None, None)]
+@@ -270,6 +292,44 @@ def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_no
+     assert by_kind == sorted([(labels["bill"], "11.00"), (labels["follow"], "22.00"), (labels["check"], "44.00"), (labels["auth"], "88.00")])
+ 
+ 
++def _chase_world(conn) -> None:
++    """Claims no payer ever answered: one nobody worked; one sent again per EMA's A/R and still unanswered (its follow-up
++    due); one a payer forwarded to a carrier that never paid (forwarded_late); and one a payer answered since the work
++    (work_answered: a follow-up, never a claim nobody answered). Beside them, a second payer billed and never answered."""
++    common = dict(category="denial", actionable="review", carc=None, status="open", work_state="work_now", appeal_deadline="2027-06-01")
++    add_item(conn, "F-na-open", signal="NO_ANSWER", state_rule="open", shortfall_cents=4400, patient_control_number="ZZ00T0023C001", **common)
++    add_item(conn, "F-na-worked", signal="NO_ANSWER", state_rule="follow_up_due", appeal_block="call", shortfall_cents=3300,
++             patient_control_number="ZZ00T0022C001", **common)
++    add_item(conn, "F-fwd-late", signal="FORWARDED_TO_CARRIER", state_rule="forwarded_late", appeal_block="call", shortfall_cents=2200,
++             patient_control_number="ZZ00T0024C001", **common)
++    add_item(conn, "F-na-answered", signal="NO_ANSWER", state_rule="work_answered", appeal_block="call", shortfall_cents=1100,
++             patient_control_number="ZZ00T0025C001", **common)
++    add_item(conn, "F-bill-due", signal="SECONDARY_NOT_BILLED", state_rule="follow_up_due", appeal_block="call", shortfall_cents=500,
++             patient_control_number="ZZ00T0026C001", **dict(common, actionable="bill"))
++
++
++@pytest.fixture(params=["server", "serverless"])
++def chase_site(request, tmp_path, monkeypatch):
++    return _site(request.param, tmp_path, monkeypatch, _chase_world)
++
++
++def test_the_chase_step_counts_every_claim_no_payer_answered_worked_once_or_not(chase_site):
++    """The review of 11 Dec 2026: Today's "Chase claims the payer never answered" (api._no_answer_summary, the kind
++    "chase") counted 1 of 2 never-answered claims: one sent again per EMA and still unanswered had moved to "Follow up on
++    work done", which no step of Today's plan lists, and a claim a payer forwarded that the carrier never paid had left
++    too. Every claim no payer answered is counted and listed there, on both hosts; one answered since is a follow-up."""
++    b = chase_site.get("/api/brief").json()
++    assert (b["no_answer"]["chase"]["n"], b["no_answer"]["chase"]["cents"]) == (3, 4400 + 3300 + 2200)
++    chase = {r["finding_id"] for r in chase_site.get("/api/findings?kind=chase&status=open,in_progress&deadline=valid&limit=50").json()["items"]}
++    assert chase == {"F-na-open", "F-na-worked", "F-fwd-late"}
++    follow = {r["finding_id"] for r in chase_site.get("/api/findings?kind=follow&limit=50").json()["items"]}
++    assert follow == {"F-na-answered", "F-bill-due"}
++    kinds = {k["key"]: k["n"] for k in chase_site.get("/api/worklist/counts").json()["kinds"] if k["n"]}
++    assert kinds == {"chase": 3, "follow": 2}
++    assert {t["key"]: t["n"] for t in b["work"]["types"]} == {"chase": 3, "follow": 2}
++    assert b["still_unanswered"] == sorted(states.STILL_UNANSWERED)            # the rows' copy of the rule (today.js kindFor)
++
++
+ def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
+     """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
+     tables: a second payer billed since says Follow up on work done and Follow up now, the state's words on hover; a note EMA
+@@ -278,6 +338,7 @@ def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
+     if not node:
+         pytest.skip("node is not installed")
+     brief = {"today": TODAY, "work_types": insights.WORK_TYPES, "claim_kinds": {}, "work_again": states.WORK_AGAIN,
++             "still_unanswered": sorted(states.STILL_UNANSWERED),
+              "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
+                         for k, v in insights.SIGNAL_LABELS.items()}}
+     path = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"worked_row_brief_{os.getpid()}.json")
+diff --git a/tests/worked_row_check.js b/tests/worked_row_check.js
+index 2cab09995ebf9685afc81c6322f708069c196b6d..ecc48232093752d50917eec1217c2d00959eadbf 100644
+--- a/tests/worked_row_check.js
++++ b/tests/worked_row_check.js
+@@ -29,6 +29,10 @@ const cases = {
+   sent: row({ finding_id: 'w5', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, status: 'appealed',
+               appealed_at: '2026-11-02T15:00:00+00:00' }),
+   closed_window: row({ finding_id: 'w6', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, appeal_deadline: '2026-10-01' }),
++  // a claim no payer ever answered, sent again and still unanswered: Chase the payer (Today's step counts it), due now
++  chase_again: row({ finding_id: 'w7', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'follow_up_due', state_basis: BASIS }),
++  // the same claim answered since the work: a follow-up
++  chase_answered: row({ finding_id: 'w8', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'work_answered', state_basis: BASIS }),
+ };
+ const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
+   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
+@@ -45,9 +49,12 @@ const checks = {
+   sent: /^Sent /.test(out.sent.due.l1),
+   // a window already closed is never offered as the day to file by
+   closed_window: out.closed_window.due.l1 === 'Follow up now' && out.closed_window.due.l2 === 'worked before',
++  chase_again: out.chase_again.kind === label('chase') && out.chase_again.due.l1 === 'Follow up now',
++  chase_answered: out.chase_answered.kind === label('follow') && out.chase_answered.due.l1 === 'Follow up now',
+   // today.js's kindFor reads the same table
+   kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'follow' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
+-    && ctx.kindFor(BRIEF, cases.bill_open) === 'bill',
++    && ctx.kindFor(BRIEF, cases.bill_open) === 'bill' && ctx.kindFor(BRIEF, cases.chase_again) === 'chase'
++    && ctx.kindFor(BRIEF, cases.chase_answered) === 'follow',
+ };
+ console.log(JSON.stringify({ out, checks }));
+ process.exit(Object.values(checks).every(Boolean) ? 0 : 1);

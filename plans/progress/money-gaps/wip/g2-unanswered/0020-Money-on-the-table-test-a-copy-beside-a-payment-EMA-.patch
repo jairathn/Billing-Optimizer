@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:18:08 +0000
+Subject: [PATCH 20/20] Money on the table: test a copy beside a payment EMA
+ shows taken back, with detection (NA6)
+
+EMA keeps the allowed amount and the write-down it posted with a payment after the payment is taken back, so a claim
+whose payment no longer stands still shows them. G8 lists the open claim of the same visit (nothing paid stands on
+another claim), and the audit now lists its line by that item: an allowed amount or a write-down taken for payment
+would count the line apart as a copy while G8 works it. On the file store, the compact store and its image, with
+invented data, the rule's own figures and the real detection side by side.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_unanswered_more.py | 49 +++++++++++++++++++++++++++++
+ 1 file changed, 49 insertions(+)
+
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index c8fc876ca39e31af41e6bac1b1304d673a86672f..ca9fe06a4c3461598e6c4f0f8cb26b61df332c58 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -756,6 +756,26 @@ def test_NA6_guard_a_claim_whose_answer_with_nothing_paid_an_835_shows_is_the_an
+     assert (r["gap_n"], r["copy_n"], r["copy_cents"]) == (0, 1, 15000)
+ 
+ 
++def test_NA6_a_payment_ema_shows_taken_back_on_the_other_claim_leaves_its_copy_a_line(kind):
++    """EMA shows Blue Cross paid the visit $80 on claim 373 and took it back: nothing paid now, while the allowed amount and
++    the write-down EMA posted with the payment still stand, and no 835 is on file. G8 lists the open claim 374 (nothing paid
++    on another claim: it may be the claim sent again after the takeback), and the audit's takeback rule reads the 835s only,
++    so 374 stays a gap of $90, never counted apart as a copy of a payment that no longer stands. Beside a payment that
++    stands (375 paid $80), the open claim 376 is the copy."""
++    c = kind.conn
++    usual(c, payer="BLUE CROSS TEST", payer_id="BC001", start=5280)
++    answered_unpaid(c, 373, 96, ins_answer_rows=2, allowed=8000, contractual=7000, balance=8000, status_class="pending")
++    rebill = visit(c, 374, 96)
++    visit(c, 375, 97, answered=True)
++    copy = visit(c, 376, 97)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, rebill)[::2] == ("gap", 9000)
++    assert where(kind.conn, copy) is None
++    r = a["rows"]["never_answered"]
++    assert (r["gap_n"], r["copy_n"], r["copy_cents"]) == (1, 1, 15000)
++
++
+ # ============================================================================== NA10: an 835 line dated by its period
+ def period_remit(c, n: int, svc: str, *, end: str | None = None, statement: tuple | None = None, period: bool = True) -> str:
+     """Blue Cross's 835 of Mar 28, 2026 for claim ZZ00T<n>C001: one 99213 line, $150, paid $80 (CO-45 $70), with no date of
+@@ -1299,6 +1319,35 @@ def test_side_by_side_NA6_a_visit_denied_in_ema_alone_leaves_its_other_claim_lis
+     assert o["row"]["copy_n"] == 0
+ 
+ 
++def test_side_by_side_NA6_a_payment_ema_shows_taken_back_leaves_its_other_claim_listed_by_g8(w):
++    """Blue Cross paid the visit $80 on EMA claim 373 (allowed $80, $70 written down) and EMA posted the $80 taken back on
++    Apr 20, 2026, with no 835 on file: EMA keeps the allowed amount and the write-down, nothing paid. EMA claim 374, the same
++    visit charged on Apr 2, was never answered: nothing paid stands on another claim, so G8 lists 374, and the audit's line
++    is listed by that item, never counted apart as a copy of a payment that no longer stands (an allowed amount or a
++    write-down taken for payment would count it apart while G8 works it)."""
++    svc = D(2026, 3, 2)
++    a, b = F.link_no(373), F.link_no(374)
++    usual_835(w.s, "99213", 80, 150, base=1460)
++    rows = [wiring.charge(a, cpt="99213", amount=150, svc=svc, posted=D(2026, 3, 4), status="Payment Pending"),
++            wiring.pay(a, F.check_no(373), 80, cpt="99213", svc=svc, posted=D(2026, 3, 31), allowed=80, status="Payment Pending"),
++            wiring.adj(a, "CO-45", 70, cpt="99213", svc=svc, posted=D(2026, 3, 31), contractual=True, status="Payment Pending"),
++            wiring.pay(a, F.check_no(374), -80, cpt="99213", svc=svc, posted=D(2026, 4, 20), status="Payment Pending"),
++            wiring.charge(b, cpt="99213", amount=150, svc=svc, posted=D(2026, 4, 2), status="Payment Pending")]
++    rows += other_activity(D(2026, 6, 1), base=1470)
++    ar = [F.ar_row(claim=F.claim_id(n), link=lk, status="Payment Pending", current=cur, aging=D(2026, 6, 1), svc=svc)
++          for n, lk, cur in ((373, a, 80), (374, b, 150))]
++    w.load(rows, ar)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    held = w.s.conn.execute("SELECT ins_paid, allowed, contractual FROM ema_lines WHERE link = ?", (a,)).fetchone()
++    assert tuple(held) == (0, 8000, 7000), tuple(held)
++    na = [x for x in claim_items(o) if x["ema_link"] == b]
++    assert [(x["signal"], x["work_state"]) for x in na] == [("NO_ANSWER", "work_now")], na
++    ln = line(o, "ZZ00T0374|2026-03-02|99213")
++    assert ln is not None and (ln["list"], ln["finding_id"], ln["cents"]) == ("listed", na[0]["finding_id"], 8000), ln
++    assert o["row"]["copy_n"] == 0
++
++
+ def test_side_by_side_NA6_guard_a_visit_denied_in_an_835_is_counted_once_by_its_denial(w):
+     """Blue Cross's 835 denied the visit on claim ZZ00T0363C001 (CO-50, nothing paid) and EMA posted that denial, the $150
+     written off; EMA claim 364, the same visit charged again, was never answered. Detection lists the denial and nothing for
+-- 
+2.43.0
+

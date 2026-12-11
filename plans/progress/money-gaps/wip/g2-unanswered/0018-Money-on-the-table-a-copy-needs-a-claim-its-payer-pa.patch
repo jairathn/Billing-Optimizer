@@ -1,0 +1,216 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:08:52 +0000
+Subject: [PATCH 18/20] Money on the table: a copy needs a claim its payer paid
+ in EMA or answered in an 835 (NA6)
+
+The review of 032c6f7 found that EMA's side of the copy rule took any answer EMA showed as the answered service: a
+denial, a lone reason or an adjustment with nothing paid. G8 skips a claim only for money its payer paid on another
+of EMA's claims, so the claim sent again for a visit denied in EMA alone, which G8 lists, was counted apart as a copy,
+'not money to recover', and where G8 does not run it was on no list and in no gap.
+
+EMA's answer now makes the other claim the answered service only where its payer paid it there, as G8 and P1 and P2
+read a service paid under another claim or bill. An 835 answer is still read, posted by EMA or not, so a visit an 835
+denied stays counted once, by its denial, with its other claim a copy. A claim EMA shows answered with nothing paid
+and no 835 answer is neither the answered service nor an open line. An allowed amount or a write-down with nothing
+paid is not taken as payment: G8 lists the claim beside it, and a write-down alone can be a denial whose corrected
+claim is live money.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py             |  33 ++++++---
+ tests/test_audit_unanswered_more.py | 109 ++++++++++++++++++++++++++++
+ 2 files changed, 131 insertions(+), 11 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 746db71ed3ac10b753ecf3b66eed5b56b005c500..922172b705fc615916f8001fefca11dff24df2a4 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6037,12 +6037,15 @@ class _Facts:
+ 
+     def copies(self) -> set[tuple]:
+         """The EMA lines (link, date, code) no payer answered that copy a line of another of EMA's claims for the same
+-        patient (EMA's name key), date and code, which a payer of the same group answered: in EMA, or in an 835 EMA never
+-        posted (its first payer's answer to that claim's bill, date and code, from a payer of that group); the charge within
+-        2% and the same part of the service (26, TC or the whole, as ema_checks.line_parts reads it). Each answered line
+-        takes one copy, so of two open claims beside one answered, the second (a second service that day) stays open. One
+-        pass over EMA's lines through an indexed temp table of the patient-day-codes on two claims or more (the compact
+-        store keeps no index on the name key)."""
++        patient (EMA's name key), date and code, which a payer of the same group answered: paid it in EMA, as G8 reads a
++        service paid on another of EMA's claims, or answered it in an 835, posted or not (its first payer's answer to that
++        claim's bill, date and code, from a payer of that group); the charge within 2% and the same part of the service
++        (26, TC or the whole, as ema_checks.line_parts reads it). A claim EMA shows answered with nothing paid that no 835
++        answers (a denial, a reason or an adjustment posted in EMA alone) is neither: no answered service (the open claim
++        may be that claim sent again, live money G8 lists) and no line no payer answered. Each answered line takes one
++        copy, so of two open claims beside one answered, the second (a second service that day) stays open. One pass over
++        EMA's lines through an indexed temp table of the patient-day-codes on two claims or more (the compact store keeps
++        no index on the name key)."""
+         if self._copies is not None:
+             return self._copies
+         self._copies = set()
+@@ -6060,21 +6063,29 @@ class _Facts:
+             # EMA's lines on the outside (CROSS JOIN keeps that order): each probes the small indexed table once
+             got = c.execute(
+                     f"""SELECT l.name_key, l.svc, l.cpt, l.link, l.payer_group, COALESCE(l.charges, 0), {line_answered_sql('l')},
+-                               l.bill
++                               l.bill, COALESCE(l.ins_paid, 0)
+                         FROM ema_lines l CROSS JOIN temp.sc_dup d
+                         WHERE d.name_key = l.name_key AND d.svc = l.svc AND d.cpt = l.cpt AND l.svc >= ?""",
+                     (SERVICE_FROM,)).fetchall()
+         finally:
+             c.execute("DROP TABLE IF EXISTS temp.sc_dup")
+-        for nk, svc, cpt, link, grp, charge, answered, bill in got:
++        for nk, svc, cpt, link, grp, charge, in_ema, bill, paid in got:
+             day = str(svc)[:10]
++            # EMA's answer makes the claim the answered service only where its payer paid it there, as G8 reads a service
++            # paid on another of EMA's claims (_paid_on_another_claim) and P1 and P2 one paid under another bill (review of
++            # 032c6f7: before, any answer EMA showed, so the claim sent again for a visit denied in EMA alone, which G8
++            # lists, was counted apart as a copy, on no list and in no gap)
++            answered = int(paid or 0) > 0
+             if not answered:
+-                # the answer may be in an 835 EMA never posted: the first payer's answer to this claim's own service (its
+-                # bill, date and code, as the audit keys its lines), from a payer of the claim's group. Before, only EMA's
+-                # answers were read, so a copy beside a payment to post was counted twice: to post, and never answered (NA6)
++                # the answer may be in an 835, EMA's posting of it or one EMA never posted: the first payer's answer to this
++                # claim's own service (its bill, date and code, as the audit keys its lines), from a payer of the claim's
++                # group, which G8 reads by its 835 test and the denial rule counts. Before, only EMA's answers were read, so
++                # a copy beside a payment to post was counted twice: to post, and never answered (NA6)
+                 key = (bill or self.bill_of_link.get(int(link)) or f"link:{link}", day, cpt or "")
+                 answered = any(st in FIRST_ANSWER and _same_payer(_group_kind(py, cf)[0], grp)
+                                for _d, _p, st, py, cf, _pr, _lk in self.answers(key))
++            if in_ema and not answered:
++                continue            # answered in EMA alone with nothing paid: neither the answered service nor an open line
+             same[(nk, day, cpt)].append((int(link), grp, int(charge or 0), bool(answered)))
+         pp = line_parts(c, [(lk, k[1], k[2]) for k, rows in same.items() for lk, *_x in rows]) if same else {}
+         for (_nk, svc, cpt), rows in same.items():
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index 9c447cf37b17333eb9ee2c9091a9c99dc4fdf463..c8fc876ca39e31af41e6bac1b1304d673a86672f 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -703,6 +703,59 @@ def test_NA6_guard_an_835_answer_of_another_payer_another_code_or_a_later_payer_
+     assert a["rows"]["never_answered"]["copy_n"] == 0
+ 
+ 
++def answered_unpaid(c, link: int, nk: int, **kw) -> None:
++    """EMA claim `link` (bill ZZ00T<link>) of a patient (name key `nk`): Blue Cross's 99213 $150 of Mar 2, 2026 that its payer
++    answered in EMA with nothing paid (a reason posted on it; kw: what else EMA holds on the line)."""
++    row = dict(svc="2026-03-02", cpt="99213", bill=f"ZZ00T{link:04d}", name_key=nk, charges=15000, ins_charges=15000,
++               ins_paid=0, balance=15000, ins_answer_rows=1, first_charge_posted="2026-03-03", status_class="denied")
++    row.update(kw)
++    ema_line(c, link, **dict(BCT, **row))
++
++
++def test_NA6_a_claim_its_payer_answered_in_ema_with_nothing_paid_leaves_its_copy_a_line(kind):
++    """The other claim is the answered service where its payer paid it in EMA, as G8 reads a service paid on another of
++    EMA's claims, or where an 835 shows its first payer's answer. Blue Cross answered the visit in EMA alone, nothing paid:
++    on claim 361 a denial reason with the $150 left open, on 364 the $150 written off, on 366 $80 allowed to the patient's
++    deductible. EMA claims 362, 365 and 367 (the same patient, date, code and charge, never answered) are each a gap of $90,
++    as G8 lists each (the claim sent again may be live money): never counted apart as a copy. Before: copies, on no list
++    and in no gap. A claim answered with nothing paid is no line no payer answered either: beside a claim the payer paid
++    (372), the open claim 371 is the copy, not left a gap by an answered claim (370) read as open."""
++    c = kind.conn
++    usual(c, payer="BLUE CROSS TEST", payer_id="BC001", start=5260)
++    answered_unpaid(c, 361, 91)
++    reason = visit(c, 362, 91)
++    answered_unpaid(c, 364, 92, noncontractual=15000, balance=0)
++    written_off = visit(c, 365, 92)
++    answered_unpaid(c, 366, 93, allowed=8000, contractual=7000, balance=8000, status_class="paid")
++    deductible = visit(c, 367, 93)
++    answered_unpaid(c, 370, 94)
++    copy = visit(c, 371, 94)
++    visit(c, 372, 94, answered=True)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert [where(kind.conn, k)[::2] for k in (reason, written_off, deductible)] == [("gap", 9000)] * 3
++    assert where(kind.conn, copy) is None
++    r = a["rows"]["never_answered"]
++    assert (r["gap_n"], r["copy_n"], r["copy_cents"]) == (3, 1, 15000)
++
++
++def test_NA6_guard_a_claim_whose_answer_with_nothing_paid_an_835_shows_is_the_answered_service(kind):
++    """Blue Cross denied the visit on claim ZZ00T0368C001 in an 835 (CO-50, nothing paid), and EMA posted that denial: G8
++    skips the open claim 369 (its 835 test reads the patient, date and code), and the denial rule counts the denied money.
++    369 stays a copy, counted apart, so the service's money is counted once, never also a gap of money no payer answered."""
++    c = kind.conn
++    usual(c, payer="BLUE CROSS TEST", payer_id="BC001", start=5270)
++    answered_unpaid(c, 368, 95, noncontractual=15000, balance=0)
++    remit(c, "2026-03-28", "ZZ00T0368C001", [("99213", 150, 0, [("CO", "50", 150)], "2026-03-02")], payer="BLUE CROSS TEST",
++          payer_id="BC001")
++    copy = visit(c, 369, 95)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert where(kind.conn, copy) is None
++    r = a["rows"]["never_answered"]
++    assert (r["gap_n"], r["copy_n"], r["copy_cents"]) == (0, 1, 15000)
++
++
+ # ============================================================================== NA10: an 835 line dated by its period
+ def period_remit(c, n: int, svc: str, *, end: str | None = None, statement: tuple | None = None, period: bool = True) -> str:
+     """Blue Cross's 835 of Mar 28, 2026 for claim ZZ00T<n>C001: one 99213 line, $150, paid $80 (CO-45 $70), with no date of
+@@ -1218,6 +1271,62 @@ def test_side_by_side_NA6_a_copy_of_a_visit_an_835_answered_that_ema_never_poste
+     assert (o["row"]["gap_n"], o["row"]["copy_n"], o["row"]["copy_cents"]) == (0, 1, 15000)
+ 
+ 
++@pytest.mark.parametrize("how", ["reason", "written_off"])
++def test_side_by_side_NA6_a_visit_denied_in_ema_alone_leaves_its_other_claim_listed_by_g8(w, how):
++    """Blue Cross denied the visit on EMA claim 361 in EMA alone: a $0 row under its check with a CO-50 reason, the $150 left
++    open (or written off), no 835 on file. EMA claim 362, the same patient, date, code and charge, was charged later and
++    never answered: nothing was paid on 361 and no 835 names the visit, so G8 lists 362 (it may be the denied claim sent
++    again). The audit's line is listed by that item, never counted apart as a copy of 361. Before: a copy, '$150 a balance
++    to take off in EMA, not money to recover', and no line for the service at all."""
++    svc = D(2026, 3, 2)
++    a, b = F.link_no(361), F.link_no(362)
++    usual_835(w.s, "99213", 80, 150, base=1400)
++    rows = [wiring.charge(a, cpt="99213", amount=150, svc=svc, posted=D(2026, 3, 4), status="Denied"),
++            wiring.pay(a, F.check_no(361), 0, cpt="99213", svc=svc, posted=D(2026, 3, 31), reason="CO-50", status="Denied"),
++            wiring.adj(a, "CO-50", 150 if how == "written_off" else 0, cpt="99213", svc=svc, posted=D(2026, 3, 31),
++                       status="Denied"),
++            wiring.charge(b, cpt="99213", amount=150, svc=svc, posted=D(2026, 4, 2), status="Payment Pending")]
++    rows += other_activity(D(2026, 6, 1), base=1410)
++    ar = [F.ar_row(claim=F.claim_id(n), link=lk, status=st, current=150, aging=D(2026, 6, 1), svc=svc)
++          for n, lk, st in ((361, a, "Denied"), (362, b, "Payment Pending"))]
++    w.load(rows, ar)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    na = [x for x in claim_items(o) if x["ema_link"] == b]
++    assert [(x["signal"], x["work_state"]) for x in na] == [("NO_ANSWER", "work_now")], na
++    ln = line(o, "ZZ00T0362|2026-03-02|99213")
++    assert ln is not None and (ln["list"], ln["finding_id"], ln["cents"]) == ("listed", na[0]["finding_id"], 8000), ln
++    assert o["row"]["copy_n"] == 0
++
++
++def test_side_by_side_NA6_guard_a_visit_denied_in_an_835_is_counted_once_by_its_denial(w):
++    """Blue Cross's 835 denied the visit on claim ZZ00T0363C001 (CO-50, nothing paid) and EMA posted that denial, the $150
++    written off; EMA claim 364, the same visit charged again, was never answered. Detection lists the denial and nothing for
++    364 (G8's 835 test reads the patient, date and code). The audit counts the denied money once, on 363, listed by that
++    item, and 364 apart as a copy: never also a gap of money no payer answered."""
++    svc = D(2026, 3, 2)
++    a, b = F.link_no(363), F.link_no(364)
++    usual_835(w.s, "99213", 80, 150, base=1440)
++    last, first = F.x12_name(0)
++    wiring.remit(w.s, trace=F.check_no(363), paid_on="2026-03-28", claims=[
++        {"pcn": F.claim_id(363), "last": last, "first": first, "lines": [(svc.isoformat(), "99213", 150, 0, [("CO", "50", 150)])]}])
++    rows = [wiring.charge(a, cpt="99213", amount=150, svc=svc, posted=D(2026, 3, 4), status="Denied"),
++            wiring.pay(a, F.check_no(363), 0, cpt="99213", svc=svc, posted=D(2026, 3, 31), reason="CO-50", status="Denied"),
++            wiring.adj(a, "CO-50", 150, cpt="99213", svc=svc, posted=D(2026, 3, 31), status="Denied"),
++            wiring.charge(b, cpt="99213", amount=150, svc=svc, posted=D(2026, 4, 2), status="Payment Pending")]
++    rows += other_activity(D(2026, 6, 1), base=1450)
++    ar = [F.ar_row(claim=F.claim_id(n), link=lk, status=st, current=150, aging=D(2026, 6, 1), svc=svc)
++          for n, lk, st in ((363, a, "Denied"), (364, b, "Payment Pending"))]
++    w.load(rows, ar)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    assert claim_items(o) == []
++    denied = [x for x in o["lines"] if x["key"] == "ZZ00T0363|2026-03-02|99213"]
++    assert [(x["list"], x["signal"]) for x in denied] == [("listed", "DENIED_MEDICAL_NECESSITY")], denied
++    assert line(o, "ZZ00T0364|2026-03-02|99213") is None
++    assert (o["row"]["gap_n"], o["row"]["copy_n"], o["row"]["copy_cents"]) == (0, 1, 15000)
++
++
+ @pytest.mark.parametrize("early_check", [False, True])
+ def test_side_by_side_NA10_a_period_dated_answer_is_read_as_detection_reads_it(w, early_check):
+     """Blue Cross's 835 for ZZ00T0314C001 pays its one 99213 $80, dated by its one-day service period only (no DTM*472), and
+-- 
+2.43.0
+

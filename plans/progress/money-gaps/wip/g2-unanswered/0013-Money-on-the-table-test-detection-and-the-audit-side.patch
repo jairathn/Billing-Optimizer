@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 10:04:59 +0000
-Subject: [PATCH 13/14] Money on the table: test detection and the audit side
+Subject: [PATCH 13/20] Money on the table: test detection and the audit side
  by side for money never answered (NA2, NA3, NA5, NA6, NA10, NA1c)
 
 The reproductions of the never-answered catalog are now tests of the fixed

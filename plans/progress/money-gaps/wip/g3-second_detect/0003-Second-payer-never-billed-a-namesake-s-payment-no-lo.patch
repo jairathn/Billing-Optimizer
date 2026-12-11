@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:53:26 +0000
-Subject: [PATCH 3/5] Second payer never billed: a namesake's payment no longer
+Subject: [PATCH 3/6] Second payer never billed: a namesake's payment no longer
  answers the line (SB12, OB4)
 
 The rule found the patient's other EMA claims of the date and code by the

@@ -1,5 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 11:33:32 +0000
+Subject: [PATCH 7/9] Audit: a second payer's waits count from the first
+ payer's newest 835, and a remittance that names the carrier is a crossover
+ (SB17, OB7)
+
+Two ways the self-audit counted a next payer's line on another day than detection. The first payer paid with claim
+status 1 and named the carrier it sent the claim on to (NM1*TT): detection reads a crossover and waits the carrier's
+usual 45 days, while the audit read only status 19, counted the line after 30 days as a second payer never billed and
+held it nowhere for about two weeks (SB17). And the audit counted both waits from EMA's posting of the first payer's
+payment, days or weeks after the 835, or from the first posting when the payer later reversed and paid again in a
+reprocessing EMA never posted, while detection counts them from the first payer's newest remittance (OB7).
+
+The audit's rule (selfcheck._cov_secondary) now counts the 30 days, the crossover's 45 days and the second payer's limit
+from one day: the first payer's newest own 835 payment on the service (_first_paid_on), EMA's posting only where no 835
+of its paid the service. A line is crossed over when any status 19 is on the service or a payment of the first payer's
+(status 1 or 19, more than $0) came on a remittance that names a carrier (_Facts.names_carrier, from the claim's
+crossover carrier in temp.sc_svc). A carrier named on a remittance that paid nothing of the service, or on a reversal
+that pays a takeback back, makes no crossover: detection never dates a share from either.
+
+The audit can count a line on a day it did not before (a first payer's 835 more than 30 days old that EMA posted
+later), and counts a crossover's line some days later than before; it never loses one.
+
+Tests on invented data, on the file store, the compact store and its image: a status 1 remittance naming the carrier
+on its 44th and 45th day, a blank carrier, a carrier on a $0 remittance and on a reversal, the 30 days from the 835 and
+from a newer reprocessing, a payment EMA took back, the crossover's 45 days from a reprocessing EMA never posted and over
+a year end; and end to end with detection (the carrier named, the 30 days, the reprocessing). Each part broken on
+purpose and seen to fail (no carrier test, the carrier on any status, the carrier on a $0 line, EMA's posting first).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py               |  63 ++++++----
+ tests/test_audit_second_payer_more.py | 163 ++++++++++++++++++++++++++
+ 2 files changed, 200 insertions(+), 26 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 446946aab5c91488661e9b8236df83d6469e9943..b2158d56caafe98f71df89d3e2bec14fd2449712 100644
+index 446946aab5c91488661e9b8236df83d6469e9943..2334605acdc75b37acc4e630f318c1a3ba16a39e 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5913,7 +5913,8 @@ class _Facts:
@@ -12,23 +49,25 @@ index 446946aab5c91488661e9b8236df83d6469e9943..b2158d56caafe98f71df89d3e2bec14f
                               FROM lines l JOIN claims c ON c.claim_key = l.claim_key
                               JOIN transactions t ON t.transaction_key = l.transaction_key
                               WHERE COALESCE(t.superseded, 0) = 0 AND l.service_date >= ?""", (SERVICE_FROM,))
-@@ -5975,6 +5976,15 @@ class _Facts:
+@@ -5975,6 +5976,17 @@ class _Facts:
                                      LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
                                      WHERE s.bill = ? AND s.svc = ? AND s.code = ?""", key).fetchall()
  
 +    def names_carrier(self, key: tuple) -> bool:
 +        """Whether a payment on a service (status 1 or 19, more than $0) came on a remittance that names the carrier the
 +        payer sent the claim on to (NM1*TT): the payer crossed the claim over itself, as detection reads a crossover
-+        (Detector.crossover_carrier), whatever the claim's status says."""
++        (Detector.crossover_carrier, on the payment the share is dated from), whatever the claim's status says. A
++        remittance that paid nothing of the service, or a reversal (status 22) that pays a takeback back, names a carrier
++        on no payment of it: detection never dates a share from either."""
 +        if not self.has_835:
 +            return False
 +        return self.conn.execute("""SELECT 1 FROM temp.sc_svc WHERE bill = ? AND svc = ? AND code = ? AND carrier = 1
-+                                    AND paid > 0 LIMIT 1""", key).fetchone() is not None
++                                    AND paid > 0 AND st IN ('1', '19') LIMIT 1""", key).fetchone() is not None
 +
      def patient_share(self, key: tuple, group: str) -> int:
          """What a payer group's answers to a service put on the patient's share (PR 1-3, a reversal's own taken back), as
          the run's 835 table keys it: the patient's to pay, never the payer's."""
-@@ -7126,21 +7136,23 @@ def _first_paid_on(ans: list, own_group: Any, own_kind: Any) -> str | None:
+@@ -7126,21 +7138,23 @@ def _first_paid_on(ans: list, own_group: Any, own_kind: Any) -> str | None:
  
  
  def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
@@ -63,7 +102,7 @@ index 446946aab5c91488661e9b8236df83d6469e9943..b2158d56caafe98f71df89d3e2bec14f
      conn = facts.conn
      if not _has_table(conn, "ema_line_payments"):
          return []
-@@ -7169,13 +7181,11 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7169,13 +7183,11 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
              # one's either. Detection's rule reads the name by the same pattern, its spaces made single
              continue
          own_group, own_kind = e["group"], e["kind"]
@@ -82,7 +121,7 @@ index 446946aab5c91488661e9b8236df83d6469e9943..b2158d56caafe98f71df89d3e2bec14f
          if not paid_on or (_days(paid_on, facts.today) or 0) < 30:
              continue
          # an answer on the line from a payer other than the primary, as the product reads one (detect._ema_lines_for): a
-@@ -7196,8 +7206,6 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7196,8 +7208,6 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
                          roles.add("other")
          if roles - {"primary"}:
              continue
@@ -91,7 +130,7 @@ index 446946aab5c91488661e9b8236df83d6469e9943..b2158d56caafe98f71df89d3e2bec14f
          if any(st in ("2", "3", "20", "21") or (p > 0 and not _own_payer(*_group_kind(py, cfi), own_group, own_kind))
                 for _d, p, st, py, cfi, _pr, _lk in ans):
              continue
-@@ -7211,14 +7219,15 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7211,14 +7221,15 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
          if _same_payer(sgrp, own_group) or any(p > 0 and st in ("1", "19") and _same_payer(sgrp, _group_kind(py, cfi)[0])
                                                 for _d, p, st, py, cfi, _pr, _lk in ans):
              continue
@@ -290,3 +329,6 @@ index ba8e06250fc9902a0f3ff9821892417ca0f7a3f3..c379f4251454df2c748b8912bb29b55d
 +    got, _ = w.audit("2026-06-30")
 +    assert got == {**EMPTY, "listed": [("2026-03-02|99213", "open_balance_in_window", "crossover_no_answer", 1800,
 +                                        ("work_now", "open", "SECONDARY_NOT_BILLED"))]}, got
+-- 
+2.43.0
+

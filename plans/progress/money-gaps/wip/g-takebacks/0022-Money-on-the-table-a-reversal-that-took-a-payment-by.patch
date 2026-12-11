@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:21:59 +0000
+Subject: [PATCH 22/22] Money on the table: a reversal that took a payment by
+ claim number undoes that payment, never its own new answer beside it
+ (takebacks-2)
+
+TB10 reads which of the taking payer's answers still stand by pairing each reversal with one answer of its own payer.
+A reversal under another id and name of the payer's company that took the payment by the claim number it names
+(Wausau for UMR) has no answer of its own payer to pair with but the new answer its own remittance carries beside it.
+That answer was read as undone, so no new answer stood: a $0 CO-50 beside the reversal left a takeback line where the
+denial rule's line belongs, and a PR-204 beside it a $90 gap ($117.60 in the World test, where detection lists the
+plan's exclusion on the patient as can't check). The review's prototype left both so.
+
+Now the payment that what stands of the service paired with the reversal by claim number is weighed beside its own
+payer's answers, as the states pair a reversal (the reasons it negates, the payment it takes back, an answer dated
+before it): the reversal undoes UMR's payment, and Wausau's new answer stands for TB10. A denial no usual amount of
+Wausau's sizes keeps what was taken as the line, listed by the denial's item, as TB10 does for any unsized denial.
+The deductible beside the reversal stays the patient's, as before.
+
+Tests on the three stores, and World tests that run detection on the file and compact stores.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 29 +++++++++++------
+ tests/test_audit_more_takebacks.py | 50 ++++++++++++++++++++++++++++++
+ 2 files changed, 69 insertions(+), 10 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 1f559cccc5504e3c7a26f2a028fd2f844f506082..eb259acd5d36a5507e064b044564aa69a91aa52d 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7534,8 +7534,9 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     it, as detection's ledger pairs it (Wausau for UMR: _what_stands, the third review of takebacks-2), and the payer of
+     the payment one of the taking payer's takebacks took so answers the service as the taking payer, in the share moved
+     and in TB10: UMR's new answer onto the deductible after Wausau's reversal is the patient's, as detection reads it as
+-    the work (the fourth review). The filing indicator's payer group sets only the usual amount, the window and the
+-    group the line names (the window and the group by the payment the newest takeback took)."""
++    the work, and in TB10 the reversal undoes that payment, never Wausau's own new answer beside it (the fourth
++    review). The filing indicator's payer group sets only the usual amount, the window and the group the line names
++    (the window and the group by the payment the newest takeback took)."""
+     if not facts.has_835:
+         return []
+     conn = facts.conn
+@@ -7675,8 +7676,9 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         # the same payer: detect._taken_back_items), so the money is the denial rule's, judged by its reading of EMA, the
+         # patient's share and the denial's own window, and held by the denial's own items. One that put the service on the
+         # patient (PR-204 not covered by the plan, PR-96) is the patient's money, counted apart as the share a new answer
+-        # moved is (TB10). The taking payer's answers are its takers' (the fourth review of takebacks-2)
+-        again = _redenied(d["rows"], takers, why)
++        # moved is (TB10). The taking payer's answers are its takers', and a reversal that took a payment of its company
++        # by claim number undoes that payment, never its own new answer beside it (the fourth review of takebacks-2)
++        again = _redenied(d["rows"], takers, why, {t[14]: p[14] for t, p in by_number})
+         if again == "denial" and facts.denied_sized("|".join(key)):
+             continue
+         if again == "patient":
+@@ -7881,19 +7883,25 @@ def _answer_reasons(conn: sqlite3.Connection, answers: set[tuple]) -> dict[str,
+     return {lk: own.get(lk) or claim.get(ck) or [] for lk, ck in answers if lk}
+ 
+ 
+-def _standing(rows: list[tuple], why: dict) -> list[tuple]:
++def _standing(rows: list[tuple], why: dict, paired: dict | None = None) -> list[tuple]:
+     """The answers of one code that still stand (rows as _cov_takebacks reads them): neither a reversal (claim status 22)
+     nor an answer a reversal undid. Each reversal, oldest first, undoes one answer of its own payer (by payer id, else
+     name: _same_payer, whatever filing indicator either names, as a reversal is paired with a payment; the review of
+     takebacks-2) with the same charge, given on or before it and not undone yet: the one whose reasons it negates exactly
+     first, then the one whose payment it takes back, then one given before it over one of its own day, then the newest (as
+-    the states pair them: states._pair_reversals). A payer's reversal never undoes another payer's answer."""
++    the states pair them: states._pair_reversals). A payer's reversal never undoes another payer's answer, except the
++    payment of its company it took by the claim number it names (`paired`: {the reversal's line: that payment's line},
++    _what_stands, as detection's ledger and the states pair them), which it weighs beside its own payer's answers: so
++    Wausau's reversal of UMR's payment undoes that payment, never Wausau's own new answer beside it in the same
++    remittance (the fourth review of takebacks-2)."""
+     who = lambda r: _payer_key(r[3], r[6])       # noqa: E731
+     undone: set[int] = set()
++    paired = paired or {}
+     for x in sorted((r for r in rows if r[7] == "22"), key=lambda r: (r[1], str(r[14] or ""))):
+         mirror = sorted((g, c, -a) for g, c, a in why.get(x[14], []))
++        took = paired.get(x[14])
+         cands = [i for i, o in enumerate(rows) if i not in undone and o[7] != "22" and o[1] <= x[1]
+-                 and _same_payer(who(o), who(x)) and abs(o[15]) == abs(x[15])]
++                 and (_same_payer(who(o), who(x)) or (took is not None and o[14] == took)) and abs(o[15]) == abs(x[15])]
+         if cands:
+             undone.add(max(cands, key=lambda i: (bool(mirror) and sorted(why.get(rows[i][14], [])) == mirror,
+                                                  rows[i][2] == -x[2], rows[i][1] < x[1], rows[i][1], str(rows[i][14] or ""))))
+@@ -7944,7 +7952,7 @@ def _second_shares_owed_nothing(rows: list[tuple], why: dict) -> list[tuple]:
+     return [r for r in rows if r[14] not in drop] if drop else rows
+ 
+ 
+-def _redenied(rows: list[tuple], takers: list[tuple], why: dict) -> str | None:
++def _redenied(rows: list[tuple], takers: list[tuple], why: dict, paired: dict | None = None) -> str | None:
+     """TB10: how the payer that took a service's payment back (its _payer_key: by payer id, else name, never the filing
+     indicator, so a reversal that names none beside a new answer under the plan's own is one payer's: the review of
+     takebacks-2; with the payer of a payment one of its takebacks took by claim number within its company, so UMR's new
+@@ -7954,13 +7962,14 @@ def _redenied(rows: list[tuple], takers: list[tuple], why: dict) -> str | None:
+     denies the service by a reason the denial rule counts (_denies); 'patient' when such an answer puts it on the
+     patient instead (PR, a reason other than the deductible, coinsurance and copay, 1 to 3, which the takeback rule
+     reads as a share moved), denying nothing on the practice; else None (paid again, no new answer, its new answer
+-    undone, a copy of the payment, CO-18 or B13, or a $0 answer with only a routine reason: the takeback stands)."""
++    undone, a copy of the payment, CO-18 or B13, or a $0 answer with only a routine reason: the takeback stands).
++    `paired`: the payments its reversals took by claim number within their company, which they undo (_standing)."""
+     mine = [r for r in rows if _of_payers(r, takers)]
+     pays = [r[1] for r in mine if r[2] > 0]
+     takes = [r[1] for r in mine if r[2] < 0]
+     if not takes:
+         return None
+-    stand = _standing(mine, why)
++    stand = _standing(mine, why, paired)
+     if not stand:
+         return None
+     last = max(r[1] for r in stand)
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index c5d7b40903c6cca37426b638e663f8effb36fc92..65f4accac06641a367894cf736eb2c920bd5d118 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -1278,6 +1278,56 @@ def test_detection_and_the_audit_read_the_paying_payers_new_answer_after_its_com
+     w.store.close()
+ 
+ 
++@pytest.mark.parametrize("after,want,to_patient", [
++    ("co50", [("denial_in_window", 9000)], 0),   # $0, CO-50 beside the reversal: its denial is the money
++    ("pr204", [], 9000),                         # $0, PR-204 beside it: the patient's, counted apart
++    ("deductible", [], 9000),                    # the deductible beside it: the patient's, as before
++])
++def test_a_new_answer_beside_a_reversal_by_claim_number_stands(kind, after, want, to_patient):
++    """The fourth review of takebacks-2, TB10 beside the reversal. UMR paid $90 on Mar 10 (PC300B); on May 1 Wausau
++    reversed it naming PC300B and, in the same remittance, answered the service again itself: $0 with CO-50, PR-204 or
++    the deductible. The reversal undoes the payment it took by claim number, as the states pair it (the reasons it
++    negates, the payment it takes back), never its own new answer beside it: that answer stands, and TB10 reads it (its
++    denial the denial rule's line, its PR-204 the patient's). Read as undoing its own new answer, no answer stood: the
++    takeback stood beside the denial, and the PR-204 was a $90 gap."""
++    c = kind.conn
++    usual(c, payer=WAUSAU["payer"], payer_id=WAUSAU["payer_id"])
++    claim_number(c, remit(c, PAID_ON, "ZZ00T0423C001", [line(c)], **UMR)[0], "PC300B")
++    rev = remit(c, TAKEN_ON, "ZZ00T0423C001", [back(c)], status="22", **WAUSAU)[0]
++    claim_number(c, rev, "PC300B")
++    adj = {"co50": [("CO", "50", 150)], "pr204": [("PR", "204", 150)],
++           "deductible": [("PR", "1", 90), ("CO", "45", 60)]}
++    add_claim(c, tk_of(c, rev), "ZZ00T0423C001", [("99213", 150, 0, adj[after], SVC_DAY)], **WAUSAU)
++    kind.reopen()
++    a = audit(kind.conn, ON)
++    assert [(x["category"], x["cents"]) for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0423")] == want
++    r = a["rows"]["takebacks"]
++    assert (r.get("to_patient_n") or 0, r.get("to_patient_cents") or 0) == ((1, to_patient) if to_patient else (0, 0))
++
++
++@pytest.mark.parametrize("wkind", ["file", "compact"])
++@pytest.mark.parametrize("after,want", [
++    ("pr204", ([("DENIED_PLAN_EXCLUSION", "cant_check")], [])),
++    ("co50", ([("DENIED_MEDICAL_NECESSITY", "work_now")], [("listed", "taken_back_in_window", 11760)])),
++])
++def test_detection_and_the_audit_read_a_new_answer_beside_a_reversal_by_claim_number_alike(tmp_path, wkind, after,
++                                                                                            want):
++    """The fourth review of takebacks-2, read by both. UMR paid C024's visit $117.60 on May 20 (PC300B); on Jun 10
++    Wausau's own remittance carried its reversal naming PC300B and its own new answer of the visit, $0 with PR-204 or
++    CO-50. Detection reads the new answer as the work: the plan's exclusion on the patient, or the denial in Work now.
++    The audit reads it as TB10 does: the PR-204 is the patient's, no line (a $117.60 gap before); the CO-50 is a denial
++    no usual amount of Wausau's sizes, so what was taken stays the line, listed by the denial's item."""
++    w = World(tmp_path, wkind)
++    pcn = f"{WORLD_BILL}C024"
++    w.remit(clean_visits(1, 25, "99214", "223.65", "117.60"), "20260301", **UMR)
++    w.remit([visit_paid(pcn, payer_ctl="PC300B")], "20260520", **UMR)
++    cas = "CAS*PR*204*223.65~" if after == "pr204" else "CAS*CO*50*223.65~"
++    again = _answer_as(pcn, "1", "223.65", "0.00", sv("99214", "223.65", "0.00", 1, cas), "12", ctl="PC300C")
++    w.remit([visit_reversed(pcn, payer_ctl="PC300B"), again], "20260610", **WAUSAU)
++    assert _both_read(w) == want
++    w.store.close()
++
++
+ # ============ the third review of takebacks-2: a takeback dated by the filing indicator of the payment it took back
+ def dated_rows(c, bill: str) -> list[tuple]:
+     """The takeback lines of a bill in every list, with their deadlines: (list, key, cents, deadline)."""
+-- 
+2.43.0
+

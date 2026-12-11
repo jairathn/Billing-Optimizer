@@ -1,0 +1,406 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 11:47:38 +0000
+Subject: [PATCH 1/3] An item the lists call a follow-up or a check first is
+ never faxed in bulk
+
+The review of 11 Dec 2026, its first and worst defect. An item the trace
+(remitwatch.hindsight) put back on Work now, after its wait or on a payer's
+answer since something was done on the claim, kept its signal's route. A
+medical necessity denial there had no appeal block, passed the bulk rule, and
+its next step said "Appeal to ...", while every list called it a check first.
+A bulk send (a ticked row on a page drawn before the run) re-checked only the
+bulk rule, so the item could be faxed.
+
+Now:
+- states.route_of sends the trace's two Work now rules to a decision (their
+  own words: "Check it before working it"). The run gives them the
+  check_first block (ROUTE_BLOCKS), the panel offers no appeal, and their
+  kind of work is "Check first" (states.WORK_AGAIN, both 'check').
+- Their next step is what the trace found, then the item's own work
+  (story._decide_choices).
+- A bulk send refuses every rule of states.WORK_AGAIN where the copy keeps
+  the state rule (api._bulk_rule), and says why.
+
+docs/OPERATIONS.md says so.
+
+Tests: tests/test_work_again.py (every rule of the table takes a route that
+blocks a bulk appeal; a bulk send under each rule is held, on both hosts),
+tests/test_trace_net.py (a full run on both stores), tests/test_api_review.py
+(the fax world: nothing goes out under such a rule; the same letter under no
+rule goes). Break check: with the code undone the 13 new cases fail (the send
+got past every bulk gate; the item had no block); restored, they pass.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md       | 13 ++++---
+ remitwatch/api.py        | 26 ++++++++++++--
+ remitwatch/states.py     | 25 +++++++------
+ remitwatch/story.py      | 14 ++++++++
+ tests/test_api_review.py | 20 +++++++++++
+ tests/test_trace_net.py  | 37 +++++++++++++++++--
+ tests/test_work_again.py | 77 +++++++++++++++++++++++++++++++++++-----
+ 7 files changed, 183 insertions(+), 29 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 60838975f9cf62819901050684ae78468a360575..4f3d977a8543a24d5a6197c1e37e0cfadecc2276 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -327,9 +327,12 @@ A sweep of every listed item found items already worked or settled that the rule
+ - An item back in Work now after its work is listed under the work due now, never under its first problem's kind (the
+   owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, or a
+   payer's answer to the work, is "Follow up on work done"; a billing note RemitWatch cannot read, EMA showing the line
+-  settled or the patient paying what the payer put on the practice is "Check first". Every list, count, Today's plan and
+-  the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was done on
+-  hover and the last day to file beside it. "Chase the payer" stays the claims no payer ever answered.
++  settled or the patient paying what the payer put on the practice is "Check first". So is an item the trace put back on
++  Work now (something happened on its claim since it was listed, and its wait passed or a payer answered since): its next
++  step says what happened ("Check it before working it"), never the appeal of its first denial. Every list, count, Today's
++  plan and the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was
++  done on hover and the last day to file beside it. None of these is ever appealed in bulk. "Chase the payer" stays the
++  claims no payer ever answered.
+ 
+ ### Skin substitutes (the label, and the owner's policy)
+ 
+@@ -1125,7 +1128,9 @@ An item that cannot go is held, with why:
+ - the remittances are more than two weeks behind (No appeal on old data, above): "Still unpaid in EMA: fax it anyway";
+ - the letter still has blanks, the practice's details are missing, or this site is not the one that sends faxes.
+ 
+-Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed.
++Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed. Nor is an item the lists
++call "Follow up" or "Check first" ever faxed in bulk, even from a list drawn before the newest analysis: its panel says
++what to do first.
+ 
+ **Setting up the line (once).** The service is SRFax (srfax.com): HIPAA plans, a business associate agreement for healthcare accounts, sending and receiving by an API. Sign up for a plan with a fax number, sign its business associate agreement, then set in the host's settings and redeploy:
+ 
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index f38b2d5306b7b8b205ca288313dd4135f6040725..06e70ee30c8f4b4fe88aa5f2b7bffb7da2213167 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -6384,6 +6384,23 @@ def _bulk_ready(cols: set[str]) -> bool:
+     return {"work_state", "appeal_block"} <= cols
+ 
+ 
++# an item back in Work now after its work (states.WORK_AGAIN), by the kind of work due now: why a bulk appeal leaves it out
++AGAIN_WORDS = {"follow": "a follow-up with the payer is due on it first (its panel says what to ask)",
++               "check": "a person checks it first (its panel says what to check)"}
++
++
++def _bulk_rule(cols: set[str]) -> str:
++    """BULK_RULE on the copy at hand, and never an item back in Work now after its work (states.WORK_AGAIN: the lists call
++    it a follow-up or a check first, whatever its signal), where the copy keeps the state rule; a copy without it lists
++    every item by its signal, as every list there does. The rules are code's own names, written into the SQL; one '?'
++    (today), as BULK_RULE. The review of 11 Dec 2026: a page drawn before a run could fax such an item in bulk."""
++    if "state_rule" not in cols:
++        return BULK_RULE
++    from .states import WORK_AGAIN
++    names = ",".join("'" + r + "'" for r in sorted(WORK_AGAIN))
++    return f"{BULK_RULE} AND COALESCE(state_rule,'') NOT IN ({names})"
++
++
+ def _left_out_reason(r: dict) -> str:
+     """Why an open item an appeal letter would settle is not on the bulk list (LEFT_OUT): paid, waiting, credit,
+     reprocessed, settled (EMA shows the line settled, or the patient paid it), likely paid (the archive), never payable
+@@ -6477,11 +6494,14 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
+         return held("no_remittance", NO_REMITTANCE_MESSAGE)
+     if body.get("bulk"):
+         # the bulk list's rule, read again on the item as it is now, and the item's own next step (unit B's rule and unit
+-        # D's appeal_ok): a paid, settled, credited, reprocessed or waiting line is never appealed in bulk
++        # D's appeal_ok): a paid, settled, credited, reprocessed or waiting line is never appealed in bulk, nor one the lists
++        # call a follow-up or a check first (states.WORK_AGAIN), whatever its signal
+         cols = _columns()
+-        ok = _bulk_ready(cols) and one(f"SELECT 1 FROM findings WHERE finding_id=? AND {BULK_RULE}", (fid, _day(0))) is not None
++        ok = _bulk_ready(cols) and one(f"SELECT 1 FROM findings WHERE finding_id=? AND {_bulk_rule(cols)}", (fid, _day(0))) is not None
+         if not ok:
+-            why = BLOCK_WORDS.get(f.get("appeal_block") or "") or (
++            from .states import WORK_AGAIN
++            again_kind = WORK_AGAIN.get(str(f.get("state_rule") or "")) if "state_rule" in cols else None
++            why = BLOCK_WORDS.get(f.get("appeal_block") or "") or AGAIN_WORDS.get(again_kind or "") or (
+                 "it is not an open item to work now inside its window" if _bulk_ready(cols) else "this site has not worked out the items' states yet")
+             return held("left_out", f"Not sent in bulk: {why}.")
+         fine, why = _appeal_ok_now(fid)
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 61d2d76f498bb0c608a217a961fdd92bd64ff0a3..1d7a6f2d087e0a1b7d5793d98bd84fc2e09983f0 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -189,23 +189,26 @@ RATE_KEPT_SIZES = frozenset({CORRECTED_REST})
+ # state rules the dashboard's copy cannot decide again: it keeps no keyed name to tie another claim's answer to the
+ # patient (ema_reports.KEY_COLUMNS, no key salt), so its panel shows the state the run stored (story._state_of)
+ COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE})
+-# The Work now rules whose work is a call (route_of's 'call' route: the work was done and nothing came, or a payer answered
+-# it) and those a person decides first ('decide': EMA shows it settled, a note RemitWatch cannot read, the patient paid what
+-# the payer put on the practice)
++# The Work now rules whose work is a call (route_of's 'call' route: work went to the payer and nothing came, or a payer
++# answered it, or the payer said it paid or forwarded the claim and nothing came) and those a person decides first
++# ('decide': EMA shows it settled, a note RemitWatch cannot read, the patient paid what the payer put on the practice, and
++# remitwatch.hindsight's two Work now rules, whose words are "Check it before working it": something happened on the claim
++# since it was listed and the wait for its answer passed (touched_unsettled), or a payer answered after it
++# (touched_answered)). Every route here is in ROUTE_BLOCKS, so a run gives each such item an appeal_block and no bulk
++# appeal takes it (the review of 11 Dec 2026: hindsight's two kept their signal's appeal route and went out in bulk)
+ CALL_RULES = ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
+               "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
+               "new_claim_denied_in_ema", CORRECTED_SHORT_RULE)
+-DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid")
++DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid",
++                "touched_unsettled", "touched_answered")
+ # The kind of work (insights.WORK_TYPES) an item takes while it is in Work now under one of these rules, in place of the
+ # kind its signal names (insights.work_type): every list, count, export and row says what is due now, never the item's
+ # first problem. A call is "follow", a kind of its own: "chase" stays the claims no payer ever answered (Today's "Chase
+-# claims the payer never answered" opens exactly those). The owner, 11 Dec 2026: the practice manager kept meeting items "already worked" on the lists; a second
+-# payer billed six weeks ago with no answer since was shown as "Bill the second payer, bill by ...". Each rule here is given
+-# with Work now only (decided_no_appeal, given with Accepted too, is left out: a person's decision is its own kind), and
+-# remitwatch.hindsight's two Work now rules join them: the wait after a person's activity passed (touched_unsettled), and a
+-# payer answered after it (touched_answered).
+-WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, "touched_unsettled": "follow",
+-                              **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}, "touched_answered": "check"}
++# claims the payer never answered" opens exactly those). A decision is "check". The owner, 11 Dec 2026: the practice
++# manager kept meeting items "already worked" on the lists; a second payer billed six weeks ago with no answer since was
++# shown as "Bill the second payer, bill by ...". Each rule here is given with Work now only (decided_no_appeal, given with
++# Accepted too, is left out: a person's decision is its own kind).
++WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}}
+ BILLED_PATIENT = "Billed the patient"
+ DONE_NOTE = "Done"
+ PATIENT_WAIT_DAYS = 60
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index c44e30cdeebc40f2d849f58c8358b1f05f011634..1609d8d14f4c10d054cf0b40c1a4302c8798f2ca 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -3783,6 +3783,20 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+         return (f"Read EMA's billing note on this claim first ({_lower(st.get('state_basis') or '')}): if it records an appeal, a call or a "
+                 "resubmission, Log what happened > The payer is working on it, with what the note says; if it records a decision not to appeal, "
+                 f"Let go with that reason; otherwise {what}.", [], "Biller", ["open_in_ema", "log_outcome", "let_go", "copy_instructions"])
++    if rule in ("touched_unsettled", "touched_answered"):
++        # remitwatch.hindsight's two Work now rules: something happened on the claim since it was listed, and its words say
++        # what and what came of it ("Check it before working it"). A person checks that first (states.route_of: decide,
++        # never a bulk appeal); the work after it is the item's own, as if nobody had worked it, or the payer's new answer
++        if rule == "touched_answered":
++            then = "work the payer's new answer as the step says"
++        else:
++            nxt = S.route_of(fx, dict(st, rule="open", route=None), conn)
++            then = {"appeal": "appeal it", "corrected": "send the corrected claim", "rate": "ask the payer to reprocess it",
++                    "call": "ask the payer where it stands", "cob": "find the plan that pays first"}.get(nxt, "work it")
++        return ((st.get("state_basis") or "Something happened on this claim since it was listed. Check it before working it.").strip(),
++                ["Open the claim in EMA (and the payer's portal): read what was done on it since it was listed, and any answer since.",
++                 f"If that settled it, close it with what settled it (Log what happened); if not, {then}."],
++                "Biller", ["open_in_ema", "copy_instructions", "log_outcome", "let_go"])
+     late = st.get("late_window") if rule in LATE_RULES else None
+     if late and late.get("process") == "reopening":
+         other = _open_answer(st, today)
+diff --git a/tests/test_api_review.py b/tests/test_api_review.py
+index 3025c4f02617e08c7fa35b6a30f016fae008505d..2800302a3442e02982841e138e029c76facf1d23 100644
+--- a/tests/test_api_review.py
++++ b/tests/test_api_review.py
+@@ -834,6 +834,26 @@ def test_a_line_ema_shows_settled_or_the_archive_shows_likely_paid_goes_only_aft
+     assert r["status"] == "sent" and len(site.line.sent) == 1, r
+ 
+ 
++@pytest.mark.parametrize("rule", ["touched_answered", "touched_unsettled", "follow_up_due", "note_unread"])
++def test_a_bulk_send_never_faxes_an_item_the_lists_call_a_follow_up_or_a_check(site, monkeypatch, rule):  # noqa: F811
++    """The review of 11 Dec 2026 (its first and worst defect): an item every list calls a follow-up or a check first
++    (states.WORK_AGAIN) was faxed by a bulk send, a ticked row on a page drawn before the run: the send re-checked only the
++    bulk rule, and hindsight's two rules left the item no appeal_block. The rate letter of the fax world, held under such a
++    rule with no block (hindsight's two, a follow-up, a check; tests/test_work_again.py sends every rule of the table on
++    both hosts), is never faxed in bulk; under no such rule the same letter goes."""
++    from remitwatch import states
++    assert rule in states.WORK_AGAIN
++    fid = _ready_to_fax(site, monkeypatch, status="open", work_state="work_now", appeal_block=None, state_rule=rule)
++    r = site.c.post("/api/appeals/send", json={"finding_id": fid, "bulk": True}, headers=XHR).json()
++    assert (r["status"], r.get("code")) == ("held", "left_out") and site.line.sent == {}, (rule, r)
++    conn = sqlite3.connect(site.db)
++    conn.execute("UPDATE findings SET state_rule='open' WHERE finding_id=?", (fid,))
++    conn.commit()
++    conn.close()
++    r = site.c.post("/api/appeals/send", json={"finding_id": fid, "bulk": True}, headers=XHR).json()
++    assert r["status"] == "sent" and len(site.line.sent) == 1, r
++
++
+ def test_one_item_inside_the_payers_own_limit_is_sent_from_its_panel(site, monkeypatch):  # noqa: F811
+     """Review C1 (high), orchestrator decision 2: an item past its safe date but inside the payer's own limit is appealed
+     one at a time from its panel; the send held it as expired on the safe date alone. Past both dates it is held, and the
+diff --git a/tests/test_trace_net.py b/tests/test_trace_net.py
+index 1593f652fa568d5a4389a5b16d45e77717e5dc35..64a9abd802e8dbe91dac52c1fd209835540acf3d 100644
+--- a/tests/test_trace_net.py
++++ b/tests/test_trace_net.py
+@@ -53,12 +53,13 @@ def world(kind, tmp_path, monkeypatch):
+ 
+ 
+ def open_denial(store, ledger, tmp_path, extra=(), *, svc=SVC, denied_on="2026-03-28", posted=D(2026, 3, 31), as_of=D(2026, 5, 1),
+-                aging=D(2026, 4, 25)):
++                aging=D(2026, 4, 25), reason="16"):
+     """Claim 1 (EMA claim 1): a 99213 charged $150, denied by Blue Cross on Mar 28 (835 trace 1, paid $0, CO-16). EMA
+     posted the $0 answer on Mar 31 and left the $150 open. A later charge on EMA claim 99 carries Production's as_of to
+-    May 1. The A/R pairs claim 1 with EMA claim 1. (The keywords move the service, the denial and the reports' dates.)"""
++    May 1. The A/R pairs claim 1 with EMA claim 1. (The keywords move the service, the denial and the reports' dates, and
++    the denial's reason: CO-50, medical necessity, is an appeal with the visit note.)"""
+     remit(store, trace=F.check_no(1), paid_on=denied_on,
+-          claims=[{"pcn": F.claim_id(1), "lines": [(svc.isoformat(), "99213", 150, 0, [("CO", "16", 150)])]}])
++          claims=[{"pcn": F.claim_id(1), "lines": [(svc.isoformat(), "99213", 150, 0, [("CO", reason, 150)])]}])
+     rows = [charge(F.link_no(1), svc=svc), pay(F.link_no(1), F.check_no(1), 0, svc=svc, posted=posted),
+             charge(F.link_no(99), cpt="99212", patient=3, svc=D(2026, 3, 20), posted=as_of, status="Payment Pending")]
+     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=150, current=0, aging=aging, svc=svc)]
+@@ -183,6 +184,36 @@ def test_worked_then_denied_again_in_ema_is_work_now_with_that_answer_and_the_ne
+                                  "level, or send a corrected claim if the denial names something to fix.")
+ 
+ 
++@pytest.mark.parametrize("how", ["back", "answered"])
++def test_an_item_the_trace_put_back_is_checked_first_and_never_appealed_in_bulk(world, tmp_path, how):
++    """The review of 11 Dec 2026: a medical necessity denial (its own route an appeal with the visit note) that the trace put
++    back on Work now, after the wait (touched_unsettled) or on the payer's answer since the activity (touched_answered),
++    kept its appeal route: no appeal_block, on "Appeal everything appealable" and its bulk send, its next step "Appeal to
++    ...", while every list called it a check first. Its words say "Check it before working it": the route is a decision
++    (states.route_of), so the run blocks a bulk appeal (states.ROUTE_BLOCKS), and its next step says what happened."""
++    store, lg = world
++    if how == "back":
++        open_denial(store, lg, tmp_path, [worked()], reason="50")
++        run(store, today="2026-05-03")
++        today = "2026-06-03"
++    else:
++        open_denial(store, lg, tmp_path, [worked()] + ema_answer(D(2026, 4, 20), reason="50"), reason="50")
++        today = "2026-05-03"
++    run(store, today=today)
++    it = the_item(store)
++    assert (it["signal"], it["work_state"], it["state_rule"]) == (
++        "DENIED_MEDICAL_NECESSITY", "work_now", hindsight.RULE_BACK if how == "back" else hindsight.RULE_ANSWERED)
++    assert it["appeal_block"] == "check_first"
++    assert store.conn.execute(f"SELECT 1 FROM findings WHERE finding_id=? AND {api.BULK_RULE}", (it["finding_id"], today)).fetchone() is None
++    nxt = story.next_step(store.conn, it["finding_id"], today=today)
++    assert nxt["route"] == "decide" and nxt["appeal_ok"] is False, nxt
++    assert not {"build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
++    # the step is what the trace found ("Check it before working it"), never the appeal of the first denial
++    assert nxt["action"] == it["state_basis"], (nxt["action"], it["state_basis"])
++    from remitwatch import insights
++    assert insights.work_type(it["signal"], it["actionable"], it["carc"], it["state_rule"]) == "check"
++
++
+ REST_CHECK = "555002016"         # the check of Blue Cross's answer of Apr 20 (denied_again's trace for CO-16)
+ 
+ 
+diff --git a/tests/test_work_again.py b/tests/test_work_again.py
+index 5073c8d1928c72ae4758ed45ebab85fe4c215aa2..a287d0101e9a1430b904e61118d336f117568e48 100644
+--- a/tests/test_work_again.py
++++ b/tests/test_work_again.py
+@@ -35,8 +35,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
+ 
+ # ---------------------------------------------------------------------------------------------------------- the table
+ def test_the_table_names_what_route_of_names_for_each_rule():
+-    """WORK_AGAIN is route_of's own word for these rules: a 'call' rule is a follow-up on work done, a 'decide' rule a check
+-    first. A person's decision not to appeal (also given with Accepted) keeps its signal's kind."""
++    """WORK_AGAIN is route_of's own word for these rules: a 'call' rule is a follow-up, a 'decide' rule a check first. A
++    person's decision not to appeal (also given with Accepted) keeps its signal's kind."""
+     item = {"item": {"signal": "DENIED_AUTH", "category": "denial"}}
+     for rule in states.CALL_RULES:
+         assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "call", rule
+@@ -45,13 +45,37 @@ def test_the_table_names_what_route_of_names_for_each_rule():
+         assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "decide", rule
+         assert states.WORK_AGAIN.get(rule) == (None if rule == "decided_no_appeal" else "check"), rule
+     from remitwatch import hindsight
+-    assert states.WORK_AGAIN[hindsight.RULE_BACK] == "follow" and states.WORK_AGAIN[hindsight.RULE_ANSWERED] == "check"
++    # the trace's two Work now rules say "Check it before working it": a decision first, never their signal's appeal
++    assert {hindsight.RULE_BACK, hindsight.RULE_ANSWERED} <= set(states.DECIDE_RULES)
++    assert states.WORK_AGAIN[hindsight.RULE_BACK] == "check" and states.WORK_AGAIN[hindsight.RULE_ANSWERED] == "check"
+     # never "chase": that kind is the claims no payer ever answered, and Today's step for them opens exactly that kind
+     assert "chase" not in set(states.WORK_AGAIN.values())
+     kinds = {t["key"] for t in insights.WORK_TYPES}
+     assert set(states.WORK_AGAIN.values()) <= kinds
+ 
+ 
++# an appeal with the visit note, a rate letter, a coding-rule appeal, an authorization: their own routes are an appeal, a rate
++# request, an appeal and a decision
++OWN_ROUTES = [{"signal": "DENIED_MEDICAL_NECESSITY", "category": "denial", "actionable": "appeal", "carc": "50"},
++              {"signal": "UNDERPAID_VS_OWN_RATE", "category": "underpayment", "actionable": "appeal"},
++              {"signal": "PROCEDURE_BUNDLED", "category": "bundling", "actionable": "appeal", "carc": "97"},
++              {"signal": "DENIED_AUTH", "category": "denial", "actionable": "appeal", "carc": "197"}]
++
++
++@pytest.mark.parametrize("rule", sorted(states.WORK_AGAIN))
++def test_every_rule_the_lists_call_a_follow_up_or_a_check_takes_a_route_no_bulk_appeal_takes(rule):
++    """The review of 11 Dec 2026: hindsight's two Work now rules kept their signal's route (an appeal, a rate letter), so the
++    run gave them no appeal_block and "Appeal everything appealable" could fax an item every list calls a follow-up or a
++    check first. Every rule of the table takes the route its kind names ('call' for a follow-up, 'decide' for a check), and
++    that route is one a run blocks a bulk appeal by (states.ROUTE_BLOCKS), whatever the item's signal."""
++    want = {"follow": "call", "check": "decide"}[states.WORK_AGAIN[rule]]
++    for f in OWN_ROUTES:
++        assert states.route_of({"item": f}, {"work_state": "work_now", "rule": rule}) == want, (rule, f["signal"])
++    assert want in states.ROUTE_BLOCKS
++    # the same items under no such rule keep their own routes, appeals included (the case above is the rule's doing)
++    assert [states.route_of({"item": f}, {"work_state": "work_now", "rule": "open"}) for f in OWN_ROUTES] == ["appeal", "rate", "appeal", "decide"]
++
++
+ @pytest.mark.parametrize("rule", sorted(states.WORK_AGAIN) + [None, "", "open", "open_late", "decided_no_appeal", "no_such_rule"])
+ def test_the_kind_of_work_follows_the_state_rule(rule):
+     want = states.WORK_AGAIN.get(rule or "") or "bill"
+@@ -119,21 +143,21 @@ def _pin_day(monkeypatch) -> None:
+     monkeypatch.setattr(runtime, "_utc_now", lambda: dt.datetime.fromisoformat(TODAY + "T17:00:00+00:00"))
+ 
+ 
+-@pytest.fixture(params=["server", "serverless"])
+-def client(request, tmp_path, monkeypatch):
++def _site(host: str, tmp_path, monkeypatch, world):
++    """The API on `world`'s invented rows: the server's file store, or the serverless site's dashboard copy."""
+     from fastapi.testclient import TestClient
+ 
+     from remitwatch import api, cloud
+-    if request.param == "server":
++    if host == "server":
+         k = Kind("file", tmp_path)
+-        _world(k.conn)
++        world(k.conn)
+         path = str(tmp_path / "s.sqlite")
+         k.store.close()
+         monkeypatch.setattr(api, "DB_PATH", path)
+     else:
+         from remitwatch.state import LocalState
+         k = Kind("compact", tmp_path)
+-        _world(k.conn)
++        world(k.conn)
+         root = tmp_path / "state"
+         cloud.save_serving(LocalState(str(root)), k.conn)
+         k.store.close()
+@@ -145,6 +169,43 @@ def client(request, tmp_path, monkeypatch):
+     return TestClient(api.app)
+ 
+ 
++@pytest.fixture(params=["server", "serverless"])
++def client(request, tmp_path, monkeypatch):
++    return _site(request.param, tmp_path, monkeypatch, _world)
++
++
++XHR = {"X-Requested-With": "remitwatch"}
++
++
++def _again_world(conn) -> None:
++    """A rate letter the bulk rule would take (open, Work now, nothing blocking, inside its window) under each rule the
++    lists call a follow-up or a check first, as a store analysed before its block was given holds it (or a person's
++    decision that gave none), and the same letter under no such rule."""
++    for i, rule in enumerate(["open"] + sorted(states.WORK_AGAIN)):
++        add_item(conn, f"F-again-{i:02d}", signal="UNDERPAID_VS_OWN_RATE", category="underpayment", actionable="appeal", carc="45",
++                 state_rule=rule, appeal_block=None, appeal_deadline="2027-03-01", shortfall_cents=1000 + i,
++                 claim_key=f"CK-again-{i:02d}", patient_control_number=f"ZZ00T{i:04d}C001")
++
++
++@pytest.fixture(params=["server", "serverless"])
++def again_site(request, tmp_path, monkeypatch):
++    return _site(request.param, tmp_path, monkeypatch, _again_world)
++
++
++def test_an_item_the_lists_call_a_follow_up_or_a_check_is_never_appealed_in_bulk(again_site):
++    """The review of 11 Dec 2026 (its first and worst defect): a bulk send re-checked only the bulk rule, so a ticked row on a
++    page drawn before a run could fax an item every list now calls a follow-up or a check first. The send refuses every
++    rule of states.WORK_AGAIN where the copy keeps the rule, on both hosts, with why; the bulk list never offers them."""
++    from remitwatch import api
++    rules = ["open"] + sorted(states.WORK_AGAIN)
++    for i, rule in enumerate(rules[1:], start=1):
++        r = again_site.post("/api/appeals/send", json={"finding_id": f"F-again-{i:02d}", "bulk": True}, headers=XHR).json()
++        assert (r["status"], r["code"]) == ("held", "left_out"), (rule, r)
++        assert r["reason"] == f"Not sent in bulk: {api.AGAIN_WORDS[states.WORK_AGAIN[rule]]}.", (rule, r)
++    listed = {i["finding_id"] for i in again_site.get("/api/appeals/appealable").json()["items"]}
++    assert listed == {"F-again-00"}
++
++
+ def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_now(client):
+     ids = lambda kind: sorted(r["finding_id"] for r in client.get(f"/api/findings?kind={kind}&limit=50").json()["items"])  # noqa: E731
+     assert ids("bill") == ["F-bill-open"]
+-- 
+2.43.0
+

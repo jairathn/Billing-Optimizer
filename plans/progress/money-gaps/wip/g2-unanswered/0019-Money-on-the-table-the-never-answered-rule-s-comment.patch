@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:15:34 +0000
+Subject: [PATCH 19/20] Money on the table: the never-answered rule's comments
+ name their items, and its status read keeps a temp table of its own (NA2,
+ NA3, NA6)
+
+The comments of the three fixes named the commits they mended, which a patch applied elsewhere renames: they now name
+the items (NA2, NA3, NA6), as the rest of the rule does. The claims' status read (_Facts.claim_classes) builds its
+temporary table under a name no other rule uses (sc_nastat): the conservation check's sc_cls lives on the ledger's
+connection, so nothing clashed, but one name for two shapes reads as one table. No figure changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/ema_checks.py |  2 +-
+ remitwatch/selfcheck.py  | 20 ++++++++++----------
+ 2 files changed, 11 insertions(+), 11 deletions(-)
+
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 39f642985d252456c5fc34294ab569e81cb37794..b08097a54ddcff173f7892a5e3983dd8b0cbd87c 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -2139,7 +2139,7 @@ def never_answered_dates(grp: str | None, kind: str | None, svc: str | None, pay
+     its item is worked (states.windows: its date, the payer's own limit and the first-filing limit, the latest of them);
+     the item expires the day after."""
+     # the plan facts both windows are looked up by (those known only): the plan's state is read from its name as every
+-    # window rule reads it (codes.plan_state), so a line is never given another plan's limit (review of 7574823)
++    # window rule reads it (codes.plan_state), so a line is never given another plan's limit (NA2)
+     facts = {k: v for k, v in (("payer_name", payer), ("plan", plan)) if v}
+     rule_f = filing_rule(grp, kind, **facts)
+     file_by = (window_end(svc, rule_f) if svc else None) or _add(svc, rule_f["days"])
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 922172b705fc615916f8001fefca11dff24df2a4..47de77ecfb922d8420494a81874ff7ebdfb3e093 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6072,9 +6072,9 @@ class _Facts:
+         for nk, svc, cpt, link, grp, charge, in_ema, bill, paid in got:
+             day = str(svc)[:10]
+             # EMA's answer makes the claim the answered service only where its payer paid it there, as G8 reads a service
+-            # paid on another of EMA's claims (_paid_on_another_claim) and P1 and P2 one paid under another bill (review of
+-            # 032c6f7: before, any answer EMA showed, so the claim sent again for a visit denied in EMA alone, which G8
+-            # lists, was counted apart as a copy, on no list and in no gap)
++            # paid on another of EMA's claims (_paid_on_another_claim) and P1 and P2 one paid under another bill (NA6:
++            # before, any answer EMA showed, so the claim sent again for a visit denied in EMA alone, which G8 lists, was
++            # counted apart as a copy, on no list and in no gap)
+             answered = int(paid or 0) > 0
+             if not answered:
+                 # the answer may be in an 835, EMA's posting of it or one EMA never posted: the first payer's answer to this
+@@ -6114,18 +6114,18 @@ class _Facts:
+         newest = claim_statuses(self.conn, links=links)
+         out: dict[tuple, str] = {}
+         c = self.conn
+-        c.execute("DROP TABLE IF EXISTS temp.sc_cls")
+-        c.execute("CREATE TEMP TABLE sc_cls (link INTEGER PRIMARY KEY)")
++        c.execute("DROP TABLE IF EXISTS temp.sc_nastat")
++        c.execute("CREATE TEMP TABLE sc_nastat (link INTEGER PRIMARY KEY)")
+         try:
+-            c.executemany("INSERT INTO temp.sc_cls VALUES (?)", [(x,) for x in links])
++            c.executemany("INSERT INTO temp.sc_nastat VALUES (?)", [(x,) for x in links])
+             # the claim numbers on the outside (CROSS JOIN keeps that order): each probes EMA's lines by their key
+-            for lk, svc, cpt, cls in c.execute("""SELECT l.link, l.svc, l.cpt, l.status_class FROM temp.sc_cls x
++            for lk, svc, cpt, cls in c.execute("""SELECT l.link, l.svc, l.cpt, l.status_class FROM temp.sc_nastat x
+                                                   CROSS JOIN ema_lines l WHERE l.link = x.link"""):
+                 k = (int(lk), str(svc)[:10], cpt or "")
+                 if k in want:
+                     out[k] = (newest.get(int(lk)) or {}).get("class") or cls or "none"
+         finally:
+-            c.execute("DROP TABLE IF EXISTS temp.sc_cls")
++            c.execute("DROP TABLE IF EXISTS temp.sc_nastat")
+         return out
+ 
+     def fresh(self) -> dict:
+@@ -6647,8 +6647,8 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+         mine = {classes.get((int(lk), key[1], key[2])) or "none" for lk in e["links"]}
+         reached = not mine <= {"rejected", "not_sent"}
+         # every one of its claims rejected before the payer: no answer is awaited, so the line never waits on detection's
+-        # clock (P1 and C3f list a rejected claim at once, and G8 leaves it to them: NA3, review of 7bf4028). A claim never
+-        # sent keeps waiting: P1 waits for an unsent claim against the day EMA's exports reach
++        # clock (P1 and C3f list a rejected claim at once, and G8 leaves it to them: NA3). A claim never sent keeps
++        # waiting: P1 waits for an unsent claim against the day EMA's exports reach
+         rejected = mine <= {"rejected"}
+         fc = e["first_charge"]
+         # the day its answer is due, by detection's own clock (NA3): a bill that went out (an 837, or EMA's exports'
+-- 
+2.43.0
+

@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 11:43:06 +0000
+Subject: [PATCH 6/6] Second payer's own claim: an answer the first payer
+ reversed still makes it a next payer's claim (NEW1)
+
+The review of the NEW1 commit found a hole in it. states.paid_proof marked
+the claim to a next payer only by the first payer's answers that still
+stand. When the first payer reversed its answer after EMA's report read
+the claim's status and paid the claim again (a reprocessing), nothing
+marked the claim as a next payer's any more, and the claim to the second
+payer was closed done 'paid_later_835' on the first payer's new payment:
+the wrong closure NEW1 was meant to stop.
+
+Now an answer the first payer gave by the item's own day makes the claim a
+next payer's whether or not it was reversed since: only the item's own
+payer's payment settles it. The share that sizes the floor is read from
+the answers that stand, else from those reversed. Tests on the three store
+kinds: the reversal and new answer leave the claim item on Work now, and
+the second payer's own payment after them still closes it with its own
+proof.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/states.py                   | 10 +++++--
+ tests/test_detect_second_payer_more.py | 40 +++++++++++++++++++++++++-
+ 2 files changed, 46 insertions(+), 4 deletions(-)
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 260586cc25bc0bf89eacfbd7f989add2ea6f959b..cb6e766d041c5fd7669c16034acd262032010ea7 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -3273,9 +3273,13 @@ def paid_proof(fx: dict) -> dict | None:
+     # the claim to a next payer: another payer group answered the claim as first payer by the item's own day (a payment,
+     # or a share it left to the patient), so the claim item is the second (or third) payer's claim for what that answer
+     # left. Only its own payer's payment settles it: the first payer's payment, or that payer paying again later, never
+-    # answers the claim to the next payer (NEW1)
+-    first_answers = [x for x in stand if x["status"] in ("1", "19") and (x["date"] or "") <= after and not _same_payer(row_group(x)[0], denier)
+-                     and ((x["paid"] or 0) > 0 or any(g == "PR" and a > 0 for g, _c, a in x["adj"]))] if whole_claim and after else []
++    # answers the claim to the next payer (NEW1). An answer that payer reversed since made the claim a next payer's all the
++    # same: its new answer after the item's day is still the first payer's money (the share is read from the answers that
++    # stand, else from those reversed)
++    def first_answer(x: dict) -> bool:
++        return (x["status"] in ("1", "19") and (x["date"] or "") <= after and not _same_payer(row_group(x)[0], denier)
++                and ((x["paid"] or 0) > 0 or any(g == "PR" and a > 0 for g, _c, a in x["adj"])))
++    first_answers = ([x for x in stand if first_answer(x)] or [x for x in rows if first_answer(x)]) if whole_claim and after else []
+     next_payer = bool(first_answers)
+     if later_paid and cat in MONEY:
+         paid = sum(x["paid"] or 0 for x in later_paid)
+diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
+index 663fbb7454e45d8bc6d23d4eed921b41782ff504..611694ecb58d3a530e3abe687c2901b1df157350 100644
+--- a/tests/test_detect_second_payer_more.py
++++ b/tests/test_detect_second_payer_more.py
+@@ -5,7 +5,8 @@ test's name), each turned into the behaviour the rules have now:
+ 
+ - NEW1: the second payer's own claim (REJECTED_PRE_PAYER or NOT_SENT for it) is never closed by the FIRST payer's
+   payment, made before that claim was even sent. A claim item with no date of its own is dated from the day EMA's
+-  report read its status.
++  report read its status. An answer the first payer reversed since still makes the claim a next payer's: the first
++  payer's new answer is its own money again (the review of the earlier builders' work).
+ - SB10: a 'Patient' row EMA posted on the claim's own link flags EMA's line (flag 16), and the rule no longer drops it:
+   only a product line (flag 1) has no second payer. The patient's payment there is in the line's patient money already.
+ - SB12 and OB4: another patient of the same keyed name, seen the same day for the same code and paid by another payer,
+@@ -319,6 +320,43 @@ def test_NEW1_the_first_payer_left_all_to_the_deductible_and_paid_later(w, statu
+     assert [x[:3] + (x[4],) for x in got] == [(CLAIM_SIG[status], "99213", "work_now", "Cigna")], claim_items(w)
+ 
+ 
++def first_reversed(w, n, *, on="2026-05-09"):
++    """One remittance of the first payer's on `on`: it reverses its answer of Apr 1 to claim n (status 22: the $90 paid,
++    CO-45 $30 and PR-2 $30 taken back) and answers the claim again as before (status 1, $90 paid, the $30 coinsurance)."""
++    line = (S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000})
++    back = (S, "99213", -150, -90, [("CO", "45", -30), ("PR", "2", -30)], {"allowed_cents": -12000})
++    remit(w.s, trace=F.check_no(300 + n), paid_on=on,
++          claims=[{"pcn": F.claim_id(n), "last": "SAMPLE", "first": "DELTA", "status": "22", "lines": [back]},
++                  {"pcn": F.claim_id(n), "last": "SAMPLE", "first": "DELTA", "status": "1", "lines": [line]}])
++
++
++@pytest.mark.parametrize("status", ["Rejected", "Batched for Printing"])
++def test_NEW1_the_first_payers_answer_reversed_and_paid_again_after_the_status_is_no_answer_of_the_second_payers_claim(w, status):
++    """Blue Cross paid on Apr 1, and on May 9, after the report of May 8, reversed that answer and paid the claim again
++    (status 22, then 1, $90). The answer it reversed made the claim to Cigna a next payer's claim all the same: Blue Cross's
++    new payment is its own money again, never Cigna's answer. The item stays Work now (it was closed done 'paid_later_835'
++    on that payment: the answer that made the claim a next payer's no longer stood, so nothing marked it one)."""
++    first_payer(w, 8)
++    first_reversed(w, 8)
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], second_ar(8, status))
++    w.run("2026-05-10")
++    got = [x for x in claim_items(w) if x[0] == CLAIM_SIG[status]]
++    assert [x[:3] + (x[4],) for x in got] == [(CLAIM_SIG[status], "99213", "work_now", "Cigna")], claim_items(w)
++
++
++def test_NEW1_after_a_reversal_the_second_payers_own_payment_still_closes_its_claim(w):
++    """The control: the same reversal and new answer from Blue Cross, and Cigna's own 835 then pays its $30 as second payer
++    (May 11): Cigna's payment settles its claim (done, paid_later_835), its proof Cigna's."""
++    first_payer(w, 8)
++    first_reversed(w, 8)
++    second_paid(w, 8, 30, on="2026-05-11")
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], second_ar(8, "Batched for Printing"))
++    w.run("2026-05-12")
++    got = [x for x in claim_items(w) if x[0] == "NOT_SENT"]
++    assert [x[:4] for x in got] == [("NOT_SENT", "99213", "done", "paid_later_835")], claim_items(w)
++    assert "CIGNA" in (w.items("signal = 'NOT_SENT'")[0]["state_basis"] or "").upper()
++
++
+ @pytest.mark.parametrize("status", ["Rejected", "Batched for Printing"])
+ def test_NEW1_a_second_payers_earlier_answer_makes_no_next_payers_claim_of_the_first_payers(w, status):
+     """The claim to Blue Cross as primary (its own coverage Rejected, or in the print batch, on May 8); Cigna had answered
+-- 
+2.43.0
+

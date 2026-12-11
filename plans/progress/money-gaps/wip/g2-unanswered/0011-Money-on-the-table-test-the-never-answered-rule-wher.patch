@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 09:58:18 +0000
-Subject: [PATCH 11/14] Money on the table: test the never-answered rule where
+Subject: [PATCH 11/20] Money on the table: test the never-answered rule where
  no feed can show an answer (NA3)
 
 Two parts of the rule that waits for a payer's answer by detection's clock
