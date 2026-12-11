@@ -331,8 +331,9 @@ A sweep of every listed item found items already worked or settled that the rule
   Work now (something happened on its claim since it was listed, and its wait passed or a payer answered since): its next
   step says what happened ("Check it before working it"), never the appeal of its first denial. Every list, count, Today's
   plan and the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was
-  done on hover and the last day to file beside it. None of these is ever appealed in bulk. "Chase the payer" stays the
-  claims no payer ever answered.
+  done on hover and the last day to file beside it. None of these is ever appealed in bulk. "Chase the payer" stays every
+  claim no payer ever answered, worked once or not: one sent again and still unanswered, or forwarded to a carrier that
+  never paid, is counted in Today's "Chase claims the payer never answered", and its row says "Follow up now".
 
 ### Skin substitutes (the label, and the owner's policy)
 

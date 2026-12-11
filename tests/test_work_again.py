@@ -81,10 +81,32 @@ def test_the_kind_of_work_follows_the_state_rule(rule):
     want = states.WORK_AGAIN.get(rule or "") or "bill"
     assert insights.work_type("SECONDARY_NOT_BILLED", None, None, rule) == want
     assert insights.work_type("DENIED_AUTH", "appeal", "197", rule) == (states.WORK_AGAIN.get(rule or "") or "auth")
+    # a claim no payer ever answered (sent and never answered; forwarded and never paid) stays "chase" while its follow-up
+    # has had no answer either; answered since, or a check first, it takes what is due now
+    for sig in ("NO_ANSWER", "FORWARDED_TO_CARRIER"):
+        got = insights.work_type(sig, "review", None, rule)
+        assert got == ("chase" if (rule or "") in states.STILL_UNANSWERED or (rule or "") not in states.WORK_AGAIN
+                       else states.WORK_AGAIN[rule]), (sig, rule)
+
+
+def test_the_rules_that_still_mean_no_answer_are_follow_ups():
+    """The review of 11 Dec 2026: a claim no payer answered, sent again per EMA and still unanswered (follow_up_due), had
+    left "Chase the payer" for "Follow up on work done", so Today's "Chase claims the payer never answered" no longer
+    counted it. The rules that still mean no answer are follow-ups ('call') that keep such a claim under "chase"; an answer
+    since (work_answered) or a check first never does."""
+    assert states.STILL_UNANSWERED == {"work_stale", "follow_up_due", "forwarded_late", "person_reported_follow_up"}
+    assert all(states.WORK_AGAIN[r] == "follow" for r in states.STILL_UNANSWERED)
+    assert insights.work_type("NO_ANSWER", "review", None, "follow_up_due") == "chase"
+    assert insights.work_type("FORWARDED_TO_CARRIER", "review", None, "forwarded_late") == "chase"
+    assert insights.work_type("NO_ANSWER", "review", None, "work_answered") == "follow"
+    assert insights.work_type("NO_ANSWER", "review", None, "note_unread") == "check"
+    # a second payer billed and never answered is a follow-up, never a claim nobody answered
+    assert insights.work_type("SECONDARY_NOT_BILLED", None, None, "follow_up_due") == "follow"
 
 
 # --------------------------------------------------------------------------------------- a count opens what it counted
 SIGNALS = [("SECONDARY_NOT_BILLED", None, None), ("DENIED_AUTH", "appeal", "197"), ("NO_ANSWER", "review", None),
+           ("FORWARDED_TO_CARRIER", "review", None),
            ("CLAIM_DENIED_UNPAID", "correct_and_resubmit", "16"), ("CLAIM_DENIED_UNPAID", "appeal", "197"),
            ("CLAIM_DENIED_UNPAID", "appeal", "999"), ("NOT_A_KNOWN_SIGNAL", "appeal", None), ("NOT_A_KNOWN_SIGNAL", None, None),
            ("EM_BUNDLED_MOD25", "appeal", "97"), ("REMIT_NOT_POSTED", None, None), (None, None, None)]
@@ -270,6 +292,44 @@ def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_no
     assert by_kind == sorted([(labels["bill"], "11.00"), (labels["follow"], "22.00"), (labels["check"], "44.00"), (labels["auth"], "88.00")])
 
 
+def _chase_world(conn) -> None:
+    """Claims no payer ever answered: one nobody worked; one sent again per EMA's A/R and still unanswered (its follow-up
+    due); one a payer forwarded to a carrier that never paid (forwarded_late); and one a payer answered since the work
+    (work_answered: a follow-up, never a claim nobody answered). Beside them, a second payer billed and never answered."""
+    common = dict(category="denial", actionable="review", carc=None, status="open", work_state="work_now", appeal_deadline="2027-06-01")
+    add_item(conn, "F-na-open", signal="NO_ANSWER", state_rule="open", shortfall_cents=4400, patient_control_number="ZZ00T0023C001", **common)
+    add_item(conn, "F-na-worked", signal="NO_ANSWER", state_rule="follow_up_due", appeal_block="call", shortfall_cents=3300,
+             patient_control_number="ZZ00T0022C001", **common)
+    add_item(conn, "F-fwd-late", signal="FORWARDED_TO_CARRIER", state_rule="forwarded_late", appeal_block="call", shortfall_cents=2200,
+             patient_control_number="ZZ00T0024C001", **common)
+    add_item(conn, "F-na-answered", signal="NO_ANSWER", state_rule="work_answered", appeal_block="call", shortfall_cents=1100,
+             patient_control_number="ZZ00T0025C001", **common)
+    add_item(conn, "F-bill-due", signal="SECONDARY_NOT_BILLED", state_rule="follow_up_due", appeal_block="call", shortfall_cents=500,
+             patient_control_number="ZZ00T0026C001", **dict(common, actionable="bill"))
+
+
+@pytest.fixture(params=["server", "serverless"])
+def chase_site(request, tmp_path, monkeypatch):
+    return _site(request.param, tmp_path, monkeypatch, _chase_world)
+
+
+def test_the_chase_step_counts_every_claim_no_payer_answered_worked_once_or_not(chase_site):
+    """The review of 11 Dec 2026: Today's "Chase claims the payer never answered" (api._no_answer_summary, the kind
+    "chase") counted 1 of 2 never-answered claims: one sent again per EMA and still unanswered had moved to "Follow up on
+    work done", which no step of Today's plan lists, and a claim a payer forwarded that the carrier never paid had left
+    too. Every claim no payer answered is counted and listed there, on both hosts; one answered since is a follow-up."""
+    b = chase_site.get("/api/brief").json()
+    assert (b["no_answer"]["chase"]["n"], b["no_answer"]["chase"]["cents"]) == (3, 4400 + 3300 + 2200)
+    chase = {r["finding_id"] for r in chase_site.get("/api/findings?kind=chase&status=open,in_progress&deadline=valid&limit=50").json()["items"]}
+    assert chase == {"F-na-open", "F-na-worked", "F-fwd-late"}
+    follow = {r["finding_id"] for r in chase_site.get("/api/findings?kind=follow&limit=50").json()["items"]}
+    assert follow == {"F-na-answered", "F-bill-due"}
+    kinds = {k["key"]: k["n"] for k in chase_site.get("/api/worklist/counts").json()["kinds"] if k["n"]}
+    assert kinds == {"chase": 3, "follow": 2}
+    assert {t["key"]: t["n"] for t in b["work"]["types"]} == {"chase": 3, "follow": 2}
+    assert b["still_unanswered"] == sorted(states.STILL_UNANSWERED)            # the rows' copy of the rule (today.js kindFor)
+
+
 def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
     """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
     tables: a second payer billed since says Follow up on work done and Follow up now, the state's words on hover; a note EMA
@@ -278,6 +338,7 @@ def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
     if not node:
         pytest.skip("node is not installed")
     brief = {"today": TODAY, "work_types": insights.WORK_TYPES, "claim_kinds": {}, "work_again": states.WORK_AGAIN,
+             "still_unanswered": sorted(states.STILL_UNANSWERED),
              "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
                         for k, v in insights.SIGNAL_LABELS.items()}}
     path = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"worked_row_brief_{os.getpid()}.json")

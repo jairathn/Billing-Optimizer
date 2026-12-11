@@ -209,6 +209,13 @@ DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_
 # shown as "Bill the second payer, bill by ...". Each rule here is given with Work now only (decided_no_appeal, given with
 # Accepted too, is left out: a person's decision is its own kind).
 WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}}
+# The call rules under which no answer has come yet: work went to the payer (the claim sent again, a call, a follow-up a
+# person recorded) or a payer forwarded the claim to a carrier, and nothing came back in the payer's usual time. A claim no
+# payer ever answered (its signal's own kind is "chase": sent and never answered, forwarded and never paid) stays "Chase
+# the payer" under them (insights.work_type, kind_sql, the brief's still_unanswered for the rows), so Today's "Chase claims
+# the payer never answered" counts every such claim, worked once or not; its row still says "Follow up now". The review of
+# 11 Dec 2026: a claim sent again per EMA and still unanswered had left that step for a kind no step of Today's plan lists
+STILL_UNANSWERED = frozenset({"work_stale", "follow_up_due", "forwarded_late", "person_reported_follow_up"})
 BILLED_PATIENT = "Billed the patient"
 DONE_NOTE = "Done"
 PATIENT_WAIT_DAYS = 60

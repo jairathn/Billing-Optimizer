@@ -29,6 +29,10 @@ const cases = {
   sent: row({ finding_id: 'w5', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, status: 'appealed',
               appealed_at: '2026-11-02T15:00:00+00:00' }),
   closed_window: row({ finding_id: 'w6', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, appeal_deadline: '2026-10-01' }),
+  // a claim no payer ever answered, sent again and still unanswered: Chase the payer (Today's step counts it), due now
+  chase_again: row({ finding_id: 'w7', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'follow_up_due', state_basis: BASIS }),
+  // the same claim answered since the work: a follow-up
+  chase_answered: row({ finding_id: 'w8', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'work_answered', state_basis: BASIS }),
 };
 const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
@@ -45,9 +49,12 @@ const checks = {
   sent: /^Sent /.test(out.sent.due.l1),
   // a window already closed is never offered as the day to file by
   closed_window: out.closed_window.due.l1 === 'Follow up now' && out.closed_window.due.l2 === 'worked before',
+  chase_again: out.chase_again.kind === label('chase') && out.chase_again.due.l1 === 'Follow up now',
+  chase_answered: out.chase_answered.kind === label('follow') && out.chase_answered.due.l1 === 'Follow up now',
   // today.js's kindFor reads the same table
   kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'follow' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
-    && ctx.kindFor(BRIEF, cases.bill_open) === 'bill',
+    && ctx.kindFor(BRIEF, cases.bill_open) === 'bill' && ctx.kindFor(BRIEF, cases.chase_again) === 'chase'
+    && ctx.kindFor(BRIEF, cases.chase_answered) === 'follow',
 };
 console.log(JSON.stringify({ out, checks }));
 process.exit(Object.values(checks).every(Boolean) ? 0 : 1);
