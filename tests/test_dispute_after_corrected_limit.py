@@ -260,3 +260,69 @@ def test_the_packet_is_a_dispute_as_billed_past_the_limit_and_the_correction_ins
     else:
         assert "corrected claim (frequency code 7)" in (p["corrected_claim_instructions"] or ""), p["corrected_claim_instructions"]
     w.store.close()
+
+
+def _send_site(w: World, host: str, tmp_path, monkeypatch, today: str):
+    """The API on the analysed store as each host serves it (the server's store file; the serverless host's dashboard copy of
+    the compact store), on `today` where the practice is, with the practice's details filled in and a fax line set up."""
+    import datetime as dt
+
+    from fastapi.testclient import TestClient
+
+    from remitwatch import api, appeals, cloud, fax, runtime
+    from tests.fake_fax import FakeLine
+    w.store.conn.commit()
+    if host == "server":
+        monkeypatch.setattr(api, "DB_PATH", str(tmp_path / "s.sqlite"))
+    else:
+        from remitwatch.state import LocalState
+        root = tmp_path / "state"
+        cloud.save_serving(LocalState(str(root)), w.store.conn)
+        monkeypatch.setenv("REMITWATCH_MODE", "serverless")
+        monkeypatch.setenv("REMITWATCH_STATE_DIR", str(root))
+        monkeypatch.setattr(cloud, "SERVING_COPY", cloud.ServingCopy())
+    w.store.close()
+    monkeypatch.setattr(runtime, "_utc_now", lambda: dt.datetime.fromisoformat(today + "T17:00:00+00:00"))
+    monkeypatch.setattr(api, "SHOW_PHI", False)
+    for k, v in {"name": "Test Dermatology", "address": "1 Main St, Anytown KY", "tin": "61-0000000", "npi": "1999999999",
+                 "phone": "(270) 555-0100", "fax": "(270) 555-0101", "email": "billing@example.org"}.items():
+        monkeypatch.setitem(appeals.PRACTICE, k, v)
+    line = FakeLine()
+    monkeypatch.setattr(fax, "provider", lambda env=None: line)
+    monkeypatch.setattr(fax, "configured", lambda env=None: True)
+    return TestClient(api.app)
+
+
+def _send(c, fid: str) -> dict:
+    # the remittances here are months older than the day pinned: a person's "still unpaid in EMA" lets the send go on
+    return c.post("/api/appeals/send", json={"finding_id": fid, "stale_ok": True}, headers={"X-Requested-With": "remitwatch"}).json()
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_the_fax_from_the_panel_takes_the_dispute_past_the_corrected_claim_limit(host, tmp_path, monkeypatch):
+    """The step past the corrected-claim limit is a dispute with its packet and the payer's fax: "Send to payer" works it as
+    one (the kind of work the item's later window names), never holding it as a corrected claim to send from EMA. Here it
+    stops only at the payer's fax number, which nobody has saved yet."""
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _surgery_day(w)
+    w.run(today=LATE)
+    fid = _item(w)["finding_id"]
+    r = _send(_send_site(w, host, tmp_path, monkeypatch, LATE), fid)
+    assert (r["status"], r["kind"], r["code"]) == ("held", "note", "no_number"), r
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_the_fax_from_the_panel_holds_an_appeal_past_its_window_as_a_corrected_claim(host, tmp_path, monkeypatch):
+    """The other way round: an appeal's denial past its window to appeal, open only under its payer's corrected-claim limit,
+    takes a corrected claim from EMA. No appeal is faxed for it, whatever the payer's later limit."""
+    from tests.test_corrected_claim_limit_late import LATE as LATE_FIX
+    from tests.test_corrected_claim_limit_late import _item as _visit_item
+    from tests.test_corrected_claim_limit_late import _postop_visit
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _postop_visit(w)
+    w.run(today=LATE_FIX)
+    f = _visit_item(w)
+    assert (f["state_rule"], f["late_kind"]) == ("open_late", "corrected"), f["state_basis"]
+    r = _send(_send_site(w, host, tmp_path, monkeypatch, LATE_FIX), f["finding_id"])
+    assert (r["status"], r["kind"], r["code"]) == ("held", "fix", "not_appealable"), r
+    assert r["reason"] == "This one is corrected in EMA and sent again as a claim, not appealed.", r

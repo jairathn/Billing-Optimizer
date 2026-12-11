@@ -6449,6 +6449,18 @@ def _vouch(f: dict) -> dict | None:
         conn.close()
 
 
+def _letter_kind(f: dict) -> str:
+    """The kind of work (insights.work_type) a fax from the item's panel or the bulk list is checked against: its signal's,
+    or, for an item open only under a later window (states' open_late), that window's, as every list reads it: a corrected
+    claim's denial past its corrected-claim limit is a dispute a letter carries, and an appeal's denial past its window to
+    appeal is a corrected claim sent from EMA, never an appeal (review of 11 Dec 2026). A rule that puts an item back in Work
+    now for a check or a follow-up (states.WORK_AGAIN) is not read here: the send's own holds stop such an item (its
+    appeal_block), and a person's "Checked: still unpaid" lifts them."""
+    from .insights import work_type
+    rule = f.get("state_rule")
+    return work_type(f.get("signal"), f.get("actionable"), f.get("carc"), rule if rule == "open_late" else None, f.get("late_kind"))
+
+
 @app.post("/api/appeals/send", dependencies=[Depends(require_xhr)])
 def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth), request: Request = None):
     """One item all the way to the payer: the visit note from EMA where the appeal rests on it (Claude reviews it and
@@ -6465,8 +6477,7 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
         raise HTTPException(400, "finding_id is required")
     detail = finding_detail(fid, "ok")
     f = detail["finding"]
-    from .insights import work_type
-    kind = work_type(f.get("signal"), f.get("actionable"), f.get("carc"))
+    kind = _letter_kind(f)
     out = {"finding_id": fid, "payer_group": f.get("payer_group"), "cents": f.get("shortfall_cents"), "kind": kind}
 
     def held(code: str, reason: str, **kw) -> dict:
@@ -6734,7 +6745,6 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
     Worklist's Service filter, so the list is the services the page shows (an unknown one is a 400); `flag`: its Flags
     filter (remitwatch.flags), the same way."""
     from . import fax, modmed
-    from .insights import work_type
     fam = _family_sql(family, _columns())       # refused before anything else, paused or not
     fl = _flag_sql(flag)
     if not bulk_appeals_on():
@@ -6747,7 +6757,9 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
     chosen = ([payer] if payer else []) + (list(fam[1]) if fam else [])
     today = _day(0)
     if _bulk_ready(cols):
-        items = rows(f"""SELECT finding_id, payer_group, signal, actionable, carc, shortfall_cents, appeal_deadline FROM findings
+        # each item's kind as the send checks it (_letter_kind): a later window the store keeps names it
+        late = ", ".join(c if c in cols else f"NULL AS {c}" for c in ("state_rule", "late_kind"))
+        items = rows(f"""SELECT finding_id, payer_group, signal, actionable, carc, shortfall_cents, appeal_deadline, {late} FROM findings
                          WHERE {cond} AND {BULK_RULE} AND claim_key IS NOT NULL{by_choice}
                          ORDER BY appeal_deadline, COALESCE(shortfall_cents, 0) DESC, finding_id LIMIT ?""",
                       (*params, today, *chosen, limit))
@@ -6774,7 +6786,7 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
     for i in items:
         if i["finding_id"] in sent:
             continue
-        k = work_type(i["signal"], i["actionable"], i["carc"])
+        k = _letter_kind(i)
         pg = i["payer_group"] or ""
         # a group of many insurers keeps no number: its appeals are faxed by hand (fax.shared_group); a payer that files no
         # faxed first-level appeal (fax.no_fax) gets them on its portal or by mail
