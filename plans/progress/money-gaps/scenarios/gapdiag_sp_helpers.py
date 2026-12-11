@@ -170,9 +170,16 @@ def yard(w: World, today: str, pcns: list[str]) -> list[dict]:
 
 
 def short_lines(conn: sqlite3.Connection) -> list[tuple]:
-    """The lines the audit's short-pay rule reads (SHORT_PAY_SQL), for a look at what it judged."""
-    sc._b6_table(conn)          # SHORT_PAY_SQL reads the allowed amount beside temp.sc_b6
-    return conn.execute(sc.SHORT_PAY_SQL, (sc.SERVICE_FROM,)).fetchall()
+    """The lines the audit's short-pay rule reads (SHORT_PAY_SQL), for a look at what it judged: beside the tables it reads
+    (the allowed amounts, the places of service and the later procedures), built as the rule builds them
+    (_short_pay_tables) and dropped after."""
+    from remitwatch import codes
+    sc._short_pay_tables(conn, codes.MPPR_CODES)
+    try:
+        return conn.execute(sc.SHORT_PAY_SQL, (sc.SERVICE_FROM,)).fetchall()
+    finally:
+        for tb in sc.SHORT_PAY_TABLES:
+            conn.execute(f"DROP TABLE IF EXISTS temp.{tb}")
 
 
 def show(name: str, kind: str, a: dict, its: list[dict], extra: dict | None = None) -> str:

@@ -562,8 +562,8 @@ SHORT_KEY = f"{SHORT_BILL}|{SHORT_SVC}|99214"
 
 
 def _short_paid(c) -> str:
-    """Bill 601's 99214 paid $110 where the payer's own rate is $120 (ten lines at $120): $10 short. Its line key."""
-    usual(c, code="99214", paid=120, charge=200, n=10, start=610)
+    """Bill 601's 99214 paid $110 where the payer's own rate is $120 (twenty lines at $120): $10 short. Its line key."""
+    usual(c, code="99214", paid=120, charge=200, n=20, start=610)
     return remit(c, "2026-09-01", SHORT_BILL + "C001", [("99214", 200, 110, [("CO", "45", 90)], SHORT_SVC)])[0]
 
 

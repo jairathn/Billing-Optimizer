@@ -309,12 +309,12 @@ def test_a_takeback_paid_again_is_judged_by_the_paying_payers_usual_amount(kind,
 
 
 def test_a_takeback_paid_again_short_of_the_rate_is_one_line_of_money(kind):
-    """$90 paid, taken back on May 1, and paid again $30 by the same payer, whose rate for the code is $90 on ten lines.
+    """$90 paid, taken back on May 1, and paid again $30 by the same payer, whose rate for the code is $90 on twenty lines.
     The takeback rule finds $60 not paid again, and the short-payment rule finds the repayment $60 short of the rate: the
     same dollars of the same payer on one service. The money table counts them once, as a takeback (the first rule of
     CATEGORY_ORDER), never $120."""
     c = kind.conn
-    usual(c, n=10, paid=90)
+    usual(c, n=20, paid=90)
     _paid_then_taken(c)
     remit(c, "2026-05-20", "ZZ00T0021C001", [("99213", 150, 30, [("CO", "45", 120)], "2026-03-02")])
     kind.reopen()
@@ -1574,7 +1574,7 @@ def _short_gaps(kind, today: str = SP_TODAY) -> tuple:
 
 
 B6_CASES = {
-    # case: (paid, AMT*B6, the line's adjustments, the gap it leaves); the payer's rate is $90 on ten lines
+    # case: (paid, AMT*B6, the line's adjustments, the gap it leaves); the payer's rate is $90 on twenty lines
     "b6_the_true_allowed_amount": (50, 90, [("CO", "45", 60), ("PR", "3", 40)], 0),
     "b6_repeats_the_payment_beside_a_copay": (50, 50, [("CO", "45", 60), ("PR", "3", 40)], 0),
     "b6_repeats_it_and_the_payer_allowed_less": (50, 50, [("CO", "45", 70), ("PR", "3", 30)], 1000),
@@ -1590,7 +1590,7 @@ def test_an_allowed_amount_that_only_repeats_the_payment_beside_the_patients_sha
     as $40 short. Read as detection reads it, a payer that allowed $80 ($70 contractual) left $10, and a line with no
     patient share is read as it stands."""
     c = kind.conn
-    usual(c, n=10, paid=90)
+    usual(c, n=20, paid=90)
     paid, b6, adj, gap = B6_CASES[case]
     _paid_line(c, 31, paid, adj, allowed=b6)
     got, lines = _short_gaps(kind)
@@ -1611,7 +1611,7 @@ def test_the_payers_rate_is_read_from_what_it_allowed_beside_the_patients_share(
 
 
 CHARGE_CASES = {
-    # case: (charge, allowed, the gap it leaves); the payer's rate is $90 on ten lines
+    # case: (charge, allowed, the gap it leaves); the payer's rate is $90 on twenty lines
     "allowed_its_whole_charge": (80, 80, 0),
     "short_only_up_to_the_charge": (85, 80, 500),
     "charge_above_the_rate": (150, 80, 1000),
@@ -1624,7 +1624,7 @@ def test_a_charge_below_the_payers_rate_caps_what_it_owes(kind, case):
     is below the rate: the owner's CHARGE_BELOW_RATE question, nothing to appeal), and one charged $85 and allowed $80 is
     $5 short, never $10. Detection caps the rate at the line's charge; the audit does the same."""
     c = kind.conn
-    usual(c, n=10, paid=90)
+    usual(c, n=20, paid=90)
     charge, allowed, gap = CHARGE_CASES[case]
     _paid_line(c, 32, allowed, [("CO", "45", charge - allowed)] if charge > allowed else [], charge=charge)
     got, lines = _short_gaps(kind)
@@ -1688,7 +1688,7 @@ def test_a_line_the_payer_split_is_judged_by_its_pieces_together(kind, case):
     and kept whichever came first: $20 or $70 short. Together, nothing is owed; pieces of $70 and $10 leave $10. Two lines
     with their own control numbers are two services: a visit paid $70 beside one paid $90 is $20 short."""
     c = kind.conn
-    usual(c, n=10, paid=90)
+    usual(c, n=20, paid=90)
     pieces, alike, gap = SPLIT_CASES[case]
     for i, (charge, allowed) in enumerate(pieces):
         _paid_line(c, 36, allowed, [("CO", "45", charge - allowed)], charge=charge, lcn="1" if alike else str(i + 1))
@@ -1711,7 +1711,7 @@ def test_a_short_payment_ema_shows_paid_in_full_is_no_money(kind, case):
     no balance (states: paid_in_full_ema). Nothing is owed. With $10 from the patient, or a balance left, or two lines
     of the code on EMA's claim (its charges twice the line's), the $20 stays."""
     c = kind.conn
-    usual(c, n=10, paid=90)
+    usual(c, n=20, paid=90)
     pat, bal, charges, gap = EMA_PAID[case]
     _paid_line(c, 37, 70, [("CO", "45", 80)])
     ema_line(c, 37, svc=SP_SVC, bill="ZZ00T0037", charges=charges, ins_charges=charges, ins_paid=7000, pat_paid_joined=pat,
@@ -1744,7 +1744,8 @@ MA_PLAN = "TEST MEDICARE ADVANTAGE PPO"
 
 
 def test_a_plan_its_contract_class_names_medicare_advantage_is_read_at_that_rate(kind):
-    """A payer's commercial visits are allowed $120 (forty lines) and its Medicare Advantage visits $95 (ten filed CLP06 16).
+    """A payer's commercial visits are allowed $120 (forty lines) and its Medicare Advantage visits $95 (twenty filed CLP06
+    16).
     A visit filed as commercial (CI) whose contract class (REF*CE) names a Medicare Advantage plan is allowed $95: the
     plan's rate, read in the payer's Medicare Advantage base as detection reads it (insurer_key.product_of): no item and
     no money. The audit read it in the commercial group and counted $25. A second such visit allowed $85 is $10 short of
@@ -1752,7 +1753,7 @@ def test_a_plan_its_contract_class_names_medicare_advantage_is_read_at_that_rate
     plan's own: the base's rate decides.)"""
     c = kind.conn
     usual(c, n=40, paid=120)
-    for i in range(10):
+    for i in range(20):
         _plan_line(c, 500 + i, 95, cfi="16", paid_on="2026-02-05", svc="2026-02-01")
     _plan_line(c, 31, 95, plan=MA_PLAN)
     _plan_line(c, 34, 85, plan=MA_PLAN)

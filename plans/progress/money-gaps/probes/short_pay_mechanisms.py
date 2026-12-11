@@ -29,14 +29,20 @@ for key, cents in conn.execute("""SELECT key, cents FROM selfcheck_audit_items
                                   WHERE audit_id = ? AND list = 'gap' AND category = 'short_vs_payer_rate'""", (aid,)):
     gap[tuple(str(key).split("|")[:3])] = int(cents or 0)
 
-# the audit's own lines behind each gap key (SHORT_PAY_SQL, one pass)
+# the audit's own lines behind each gap key (SHORT_PAY_SQL, one pass), beside the tables it reads: the allowed amounts, the
+# places of service and the later procedures, built as the rule builds them (_short_pay_tables) and dropped after
 rows = defaultdict(list)
-sc._b6_table(conn)          # SHORT_PAY_SQL reads the allowed amount beside temp.sc_b6
-for lk, pcn, svc, code, paid_on, name, cfi, allowed, paid, mods, plan, pid, *_rest in conn.execute(sc.SHORT_PAY_SQL, (sc.SERVICE_FROM,)):
-    k = (sc.bill_of(pcn), str(svc)[:10], code)
-    if k in gap and not (mods and mods not in ("[]", "")) and allowed > 0:
-        rows[k].append({"line_key": lk, "allowed": allowed, "paid": paid, "payer": name, "cfi": cfi, "plan": plan,
-                        "paid_on": paid_on})
+sc._short_pay_tables(conn, codes.MPPR_CODES)
+try:
+    read = conn.execute(sc.SHORT_PAY_SQL, (sc.SERVICE_FROM,))
+    for lk, pcn, svc, code, paid_on, name, cfi, allowed, paid, mods, plan, pid, *_rest in read:
+        k = (sc.bill_of(pcn), str(svc)[:10], code)
+        if k in gap and not (mods and mods not in ("[]", "")) and allowed > 0:
+            rows[k].append({"line_key": lk, "allowed": allowed, "paid": paid, "payer": name, "cfi": cfi, "plan": plan,
+                            "paid_on": paid_on})
+finally:
+    for tb in sc.SHORT_PAY_TABLES:
+        conn.execute(f"DROP TABLE IF EXISTS temp.{tb}")
 
 # the lines the claim-standing items name (their evidence's line_keys): the owner's work and the repricing requests
 held_by_pattern = {}

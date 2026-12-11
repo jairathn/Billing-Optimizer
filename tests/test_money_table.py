@@ -91,7 +91,7 @@ def world(c) -> None:
     lk3 = denial(c, 3)
     add_item(c, "F-held", line_key=lk3, patient_control_number="ZZ00T0003C001", service_date=SVC, payment_date="2026-10-01",
              status="dismissed", work_state="accepted")
-    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 10)
+    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 20)
     short = remit(c, "2026-10-01", "ZZ00T0005C001", [("99214", 200, 110, [("CO", "45", 90)], SVC)])[0]
     remit(c, "2026-10-01", "ZZ00T0006C001", [("99212", 80, 50, [("CO", "45", 30)], SVC)])
     ema_check(c, "CHK-A", "2026-06-01", "2026-06-01")
