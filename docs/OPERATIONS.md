@@ -415,8 +415,11 @@ A sweep of every listed item found items already worked or settled that the rule
   of 11 Dec 2026: a visit eight days after a flap repair, listed as "work its answer"). Its step says nothing is owed: keep
   the write-off as contractual and do not bill the patient; if the visit note shows a problem unrelated to the surgery,
   dispute the denial with the note. Another change on the claim sent again, a procedure outside its global period, and a
-  procedure the same day keep the answer to work. The serverless site's drawer shows the state the analysis stored: its
-  copy keeps no member id to find the patient's surgery.
+  procedure the same day keep the answer to work. Only an answer to the claim sent again counts: a remittance of a claim
+  the payer received on or after the day it went, or EMA's posting of a check no remittance on file carries. EMA's posting
+  of the first denial, made after the claim went again, repeats that first remittance and answers nothing (the review of
+  11 Dec 2026). The serverless site's drawer shows the state the analysis stored: its copy keeps no member id to find the
+  patient's surgery.
 
 ### Skin substitutes (the label, and the owner's policy)
 

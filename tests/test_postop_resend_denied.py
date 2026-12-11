@@ -51,14 +51,17 @@ def _send(s, *, day: str, freq: str = "1", lines=(("99213", None, 1),)) -> None:
     s.conn.commit()
 
 
-def _world(s, ledger, tmp_path, *, resend=(("99213", "24", 1),), surgery_days_before: int = 8, same_day: bool = False) -> None:
+def _world(s, ledger, tmp_path, *, resend=(("99213", "24", 1),), surgery_days_before: int = 8, same_day: bool = False,
+           resend_day: int = 26, first_posted: D = D(2025, 3, 26), answered: bool = True, by_835: bool = False) -> None:
     """The visit's claim went on day 2; Blue Cross paid the patient's skin graft (a 90-day global) on another claim and denied
-    the visit (CO-97) on day 21; the claim went again on day 26 (`resend`); Blue Cross's answer to it reached EMA on day 42
-    (CO-97, the line closed)."""
+    the visit (CO-97) on day 21, posted in EMA on `first_posted`; the claim went again on day `resend_day` (`resend`); with
+    `answered`, Blue Cross's answer to it reached EMA on day 42 (CO-97, the line closed), else nothing answered it and EMA
+    closed the line with the first answer's posting. by_835: that answer's 835 is on file too (dated day 40, the claim
+    received on the resend's day), and EMA's posting is of its check."""
     svc = VISIT.isoformat()
     surgery = (VISIT - dt.timedelta(days=surgery_days_before)).isoformat()
     _send(s, day=dd(2))
-    _send(s, day=dd(26), freq="7", lines=resend)
+    _send(s, day=dd(resend_day), freq="7", lines=resend)
     other = [ln("15260", 1350, 815, [("CO", "45", 535)], svc=surgery, lcn="1")]
     if same_day:
         other.append(ln("11102", 160, 95, [("CO", "45", 65)], svc=svc, lcn="2"))
@@ -70,12 +73,18 @@ def _world(s, ledger, tmp_path, *, resend=(("99213", "24", 1),), surgery_days_be
          charge_cents=12500, expected_cents=6610, shortfall_cents=6610, payment_date=dd(21), service_date=svc,
          appeal_deadline=dd(751), deadline_basis="Anthem: two years from the remittance", claim_key=f"{tk}-1", transaction_key=tk,
          evidence={"codes": ["99213"], "unpaid": [["99213", svc]]})
-    load(s, ledger, tmp_path, [charge(F.link_no(1), cpt="99213", amount=125, svc=VISIT, status="Resolved/Other"),
-                               pay(F.link_no(1), F.check_no(1), 0, cpt="99213", svc=VISIT, posted=D(2025, 3, 26), reason="CO-97"),
-                               pay(F.link_no(1), F.check_no(5), 0, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), reason="CO-97"),
-                               adj(F.link_no(1), "CO-97", 125, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), check=F.check_no(5),
-                                   contractual=True),
-                               later(posted=D(2026, 5, 18))])
+    if by_835:
+        remit(s, trace=F.check_no(5), paid_on=dd(40), claims=[
+            {"pcn": F.claim_id(1), "status": "4", "received": dd(resend_day), "pccn": "PCN-W", "freq": "7",
+             "lines": [ln("99213", 125, 0, [("CO", "97", 125)], svc=svc, lcn="1", mods="24")]}])
+    rows = [charge(F.link_no(1), cpt="99213", amount=125, svc=VISIT, status="Resolved/Other"),
+            pay(F.link_no(1), F.check_no(1), 0, cpt="99213", svc=VISIT, posted=first_posted, reason="CO-97")]
+    if answered:
+        rows += [pay(F.link_no(1), F.check_no(5), 0, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), reason="CO-97"),
+                 adj(F.link_no(1), "CO-97", 125, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), check=F.check_no(5), contractual=True)]
+    else:
+        rows.append(adj(F.link_no(1), "CO-97", 125, cpt="99213", svc=VISIT, posted=first_posted, check=F.check_no(1), contractual=True))
+    load(s, ledger, tmp_path, rows + [later(posted=D(2026, 5, 18))])
 
 
 def _state(s) -> dict:
@@ -100,6 +109,30 @@ def test_another_change_a_surgery_outside_its_global_or_one_that_day_keep_the_an
     x = _state(store)
     assert x["rule"] != "included_in_global", (case, x["rule"], x["state_basis"])
     assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (case, x["rule"], x["state_basis"])
+
+
+def test_the_resends_own_835_denied_again_still_closes_it_with_its_posting_late(store, ledger, tmp_path):
+    """The answer to the resend on an 835 of its own (the claim received the day it went), whose check EMA posted two weeks
+    later: still the payer's answer to the resend, and the visit is included in the global period. The first answer posted
+    after the resend is not read as it either way."""
+    _world(store, ledger, tmp_path, by_835=True, first_posted=D(2025, 4, 2))
+    x = _state(store)
+    assert (x["work_state"], x["rule"]) == ("done", "included_in_global"), (x["rule"], x["state_basis"])
+    assert "denied again on Apr 12, 2025 (CO-97)" in x["state_basis"], x["state_basis"]
+    assert next(r for r in x["evidence"] if r["date"] == dd(40))["source"] == "835", x["evidence"]
+
+
+@pytest.mark.parametrize("case", ["first_answer_posted_late", "resent_before_the_first_answer"])
+def test_the_first_answer_is_never_the_answer_to_the_claim_sent_again(store, ledger, tmp_path, case):
+    """The review of 11 Dec 2026 (H2): only an 835 of a claim the payer received on or after the resend, or EMA's posting
+    of a check no 835 on file carries, answers the resend. EMA's late posting of the first remittance (its 835 dated before
+    the resend), and the first answer of a claim received before the resend, are no answer to it: nothing answered the claim
+    sent again, so the visit is never closed as included in the global period on them."""
+    kw = {"first_answer_posted_late": dict(first_posted=D(2025, 4, 5), answered=False),
+          "resent_before_the_first_answer": dict(resend_day=10, answered=False)}[case]
+    _world(store, ledger, tmp_path, **kw)
+    x = _state(store)
+    assert x["rule"] != "included_in_global" and x["work_state"] != "done", (case, x["work_state"], x["rule"], x["state_basis"])
 
 
 @pytest.mark.parametrize("host", ["server", "dashboard copy"])

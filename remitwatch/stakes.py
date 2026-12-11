@@ -1844,11 +1844,56 @@ def _only_24_added(before: list, after: list, code: str, dos: str) -> bool:
     return "24" not in mods(bv[0][2]) and mods(av[0][2]) == mods(bv[0][2]) | {"24"} and av[0][3] == bv[0][3]
 
 
+def _answers_to_send(fx: dict, sent: str) -> list[dict]:
+    """The item's payer's answers to a claim the practice sent on `sent`, as states._payer_answers_after gives answers
+    ({'date', 'source', 'paid', 'status', 'codes'}): an 835 of a claim the payer received on or after that day (one whose 835
+    gives no received date: of a claim other than the item's own answer, dated after the send), EMA's postings of a check no
+    835 on file carries (an answer that reached EMA only), and the reasons EMA posted on the line the day it posted such a
+    check. EMA's posting of a check an 835 on file carries repeats that 835, which is read by its own received date: a first
+    denial EMA posted after the claim was sent again, or the first answer of a claim the payer received before the resend, is
+    no answer to the resend (the review of 11 Dec 2026, H2: such a posting had closed the visit as included in the global
+    period while nothing had answered the claim sent again)."""
+    from .settled import same_company
+    from .states import PATIENT_SHARE, _grp_kind, row_group
+    f = fx["item"]
+    grp = f.get("payer_group")
+
+    def ours(group: Any) -> bool:
+        return not group or not grp or same_company(group, grp)
+    out = []
+    for x in fx["r835"]["rows"]:
+        recv, when = str(x.get("received") or "")[:10], str(x.get("date") or "")[:10]
+        if not when or not ours(row_group(x)[0]):
+            continue
+        if (recv and recv >= sent) or (not recv and when > sent and x.get("claim_key") != f.get("claim_key")):
+            out.append({"date": when, "source": "835", "paid": x.get("paid") or 0, "status": x.get("status"),
+                        "codes": [f"{g}-{c}" for g, c, _a in x.get("adj") or [] if g != "PR" or c not in PATIENT_SHARE]})
+    ema_only: set = set()       # (link, svc, cpt, day): the payer's check no 835 on file carries, posted on that line that day
+    for p in fx["ema"]["pays"]:
+        posted = str(p.get("posted") or "")[:10]
+        if posted <= sent or not (p.get("cents") or p.get("check")) or p.get("in_835"):
+            continue
+        if not ours(p.get("group") or (_grp_kind(p["payer"])[0] if p.get("payer") else None)):
+            continue            # another payer's posting (the patient's second payer) answers nothing of this payer's
+        ema_only.add((p.get("link"), p.get("svc"), p.get("cpt"), posted))
+        out.append({"date": posted, "source": "production", "paid": p.get("cents") or 0, "status": None, "codes": []})
+    for z in fx["ema"]["reasons"]:
+        if z.get("grp") in ("", "PR", None) or z.get("cls") in ("routine", "none", "patient", "ema_kind"):
+            continue
+        # a reason EMA posted that day with such a check is that answer's; one posted on another day is a person's adjustment
+        days = sorted(d for d in {str(z.get("first") or "")[:10], str(z.get("last") or "")[:10]}
+                      if d and (z.get("link"), z.get("svc"), z.get("cpt"), d) in ema_only)
+        if days:
+            out.append({"date": days[-1], "source": "production", "paid": 0, "status": None, "codes": [f"{z['grp']}-{z['code']}"]})
+    return sorted(out, key=lambda a: (a["date"], a.get("status") != "22", a["paid"]))
+
+
 def _postop_resend_denied(fx, j, today, put, res, past_all):
     """K9 when detection gave the visit no post-op reading of its own (a whole claim's denial of it, say): the visit lies in
     the global period of the patient's procedure a payer paid or allowed (_postop_facts), the practice sent the claim again
     with modifier 24 on the visit as its only change (the 837s), and the payer denied it again the same way, paying nothing
-    (its 835, or EMA's posting of its answer). The visit is post-op care, part of the surgery's payment: done, included in the
+    (_answers_to_send: an 835 of the claim received since it went, or EMA's posting of a check no 835 on file carries; never
+    EMA's late posting of the first denial). The visit is post-op care, part of the surgery's payment: done, included in the
     global period (the judge's reads of 11 Dec 2026: a visit eight days after a flap repair, its corrected claim with 24
     denied again CO-97, listed as "work its answer"). Not where the payer paid since, or the resend changed anything else."""
     post = j.get("postop")
@@ -1871,9 +1916,7 @@ def _postop_resend_denied(fx, j, today, put, res, past_all):
                    and _only_24_added(answered["lines"], s["lines"], code, dos)), None)
     if resend is None:
         return None
-    from .states import _payer_answers_after, _same_payer
-    after = [a for a in _payer_answers_after(fx, resend["date"]) if a.get("status") != "22"
-             and (not a.get("group") or _same_payer(a.get("group"), f.get("payer_group")))]
+    after = [a for a in _answers_to_send(fx, resend["date"]) if a.get("status") != "22"]
     if not after or any((a.get("paid") or 0) > 0 for a in after):
         return None
     denied = [a for a in after if any(str(c).split("-")[-1] in (BUNDLE_CARCS | {"B20"}) for c in a.get("codes") or [])]
