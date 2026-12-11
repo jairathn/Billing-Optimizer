@@ -1,0 +1,191 @@
+{
+ "script": "merge-groups (scratch/workflows/merge-groups-wf_b465016d-909.js) with args branches g-writeoffs (round1b.json, writeoffs) and g-short_payments (round1b.json, short_payments)",
+ "run": "wf_b465016d-909",
+ "note": "Finished at 15:45 on 11 Dec: merged, reviewed, answered, reviewed again. The second review's two mediums are open (see the merge commit on wip).",
+ "agents_finished": 4,
+ "stopped_before_finishing": [],
+ "result": [
+  {
+   "label": "merge",
+   "value": {
+    "merges": [
+     {
+      "sha": "6baa0a138588a717d8779bf529b8ee3f8b562dc5",
+      "branch": "g-writeoffs"
+     },
+     {
+      "sha": "8967128912978cf7884ea9a8ec1662dfa79ad975",
+      "branch": "g-short_payments"
+     }
+    ],
+    "conflicts": [
+     {
+      "file": "remitwatch/selfcheck.py",
+      "where": "_line_entries / _more_entries (the text after WHOLE_CLAIM_HELD); merge of g-writeoffs",
+      "how": "Holdings split _line_entries into _more_entries (items about a line by category; a whole-claim denial holds only the services its evidence lists, via _whole_entries) and _live (a stale person's decision holds only the work it was about). The write-off group added its 'alt' items to the old _line_entries: the same service under the bill of the 835 EMA posted on the line. Kept holdings' structure and moved the alt items into a new _alt_entries. It returns that bill's items of the service, plus that bill's whole-claim denial through _whole_entries (only when the item's evidence lists the service, and only for WHOLE_CLAIM_HELD categories). _line_entries passes _more_entries + _alt_entries through _live, so the alt items hold the line 'as they hold the 835's own line' under both groups' rules. The docstrings of _line_entries and _live name both. The AW9a world test, the holdings tests and the takeback tests all pass unchanged.",
+      "contradicted": false
+     },
+     {
+      "file": "remitwatch/selfcheck.py",
+      "where": "_second_denials (the line dict and its hold); merge of g-writeoffs",
+      "how": "Both kept. The line carries holdings' denied_on (the second payer's answer day, which a stale decision must reach), then the write-off group's check runs: the owner's accepted policy of the second payer holds it when its evidence named every reason in `said` (the new 'said' keyword argument and 'ck' unpacking kept). Then facts.dated.",
+      "contradicted": false
+     },
+     {
+      "file": "remitwatch/selfcheck.py",
+      "where": "_cov_auto_writeoffs (after reached()/posted_835: the hold, the G2211 name, the line dict); merge of g-writeoffs",
+      "how": "Name clash: holdings added a local string `posted = den_first` for the denial's day, but the write-off group's `posted` is the dict facts.posted_835(...) read on every later line, so keeping both would crash on the second line. Holdings' day is renamed posted_on. The hold and the line carry both denied_on (holdings) and alt (write-offs). The G2211 question takes the denying payer's name (AW9b). The modifier, payer-policy (denied_for), void and Medicaid-second-payer rules follow the holding unchanged. One interaction resolved by both intents: denied_on is 'the newest 835 answer on or before EMA's posting'. It now also reads the answer of the same patient's 835 under the other bill that EMA posted on the line, because that answer is the line's denial, as the line's own 835 is in the holdings test test_a_stale_decision_holds_the_write_off_emas_posting_made_after_it_of_the_denial_it_decided. Without this, a person's decision on the other bill's item made before EMA posted the denial would leave a false $ gap. New test tests/test_audit_more_writeoffs.py::test_a_stale_decision_on_the_item_under_the_bill_of_the_835_ema_posted_holds_its_write_off (3 cases on the file, compact and image stores). Break check: with the alt answers removed from denied_on, its 2 held cases fail on all 3 stores (6 failures, a $100 gap with no item); restored and checked with cmp. The test file's header was updated to name the case.",
+      "contradicted": false
+     },
+     {
+      "file": "remitwatch/selfcheck.py",
+      "where": "NOTE_FIGURES and its comment; merge of g-short_payments",
+      "how": "Both groups added figures a rule counts apart: the write-offs' voided_n, voided_cents, voided_charge_cents, medicaid_second_n and medicaid_second_charge_cents, and the short payments' no_facility_rate_n, no_facility_rate_cents, thin_rate_n and thin_rate_cents. Kept all of them, the write-offs' first, and the comment names each. _row_notes merged by itself, each group's sentences in its own row (denials, short payments). No merged group's test builds a short payment on a rate of fewer than 20 lines (the holdings review's tests use tests/test_audit_holdings._short_paid, which this branch moves to 20), so no test world needed changing.",
+      "contradicted": false
+     }
+    ],
+    "docs_commit": "f18ecc7bb1af0cc231147ff06e98ca429491862b",
+    "tests_run": "All runs used the given command (Python 3.13.18 / SQLite 3.53.1, live-feed variables unset, REMITWATCH_PRIVATE_WORDS=/nonexistent), in 4 parallel shards from the m-merge worktree.\n\nThe one failure in every run is tests/test_docs.py::test_private_words_stay_out_of_the_repository. It reads REMITWATCH_PRIVATE_WORDS and raises FileNotFoundError on /nonexistent. It already failed on the merge branch before any merge, so the merges did not cause it. With the variable unset, tests/test_docs.py gives 41 passed, 1 skipped (that scan).\n\nResults:\n- Baseline before merging (fb18d46, 25 files: the audit grep set plus the merged groups' test files and test_docs): 2483 passed, 1 failed (the scan).\n- After merge 1 (6baa0a1, 26 files: the grep set re-run, tests/test_audit_more_writeoffs.py, tests/test_audit_review_holdings.py, tests/test_taken_back_late_posting.py, tests/test_insights.py, tests/test_work_again.py, tests/test_docs.py): 2558 passed, 1 failed (the scan). The 75 more are the write-off file's 66 plus the new test's 9.\n- Merge 1's new test: 9 passed. With the fix broken on purpose, 6 failed for the stated reason; the code was restored and checked with cmp.\n- Three shards of the first merge-1 run were stopped by SIGTERM from outside, at 0 failures so far; their 19 files were rerun in full.\n- After merge 2 (8967128, 27 files: the above plus tests/test_audit_more_short_payments.py and the five test files the short-payments branch changed): 2837 passed, 1 failed (the scan). The 279 more are the short-payment file's.\n- After the docs commit (f18ecc7, the same 27 files): 2837 passed, 1 failed (the scan).\n- Extra, on f18ecc7, for tests/test_audit_more_writeoffs.py, tests/test_audit_more_short_payments.py and tests/test_audit_review_holdings.py:\n  - Python 3.12.3 / SQLite 3.45.1: 768 passed.\n  - Python 3.11.1 / SQLite 3.40.0: 510 passed, 252 skipped (image cases), 6 errors. All 6 are the write-off file's compact-store world fixtures calling Connection.serialize, which that build lacks; CLAUDE.md allows this, and the write-off review documented these same 6.\n- The pinned-requirements venv and the node checks were not run (no static pages changed).\n\nDocs commit f18ecc7:\n- docs/OPERATIONS.md, Money on the table, now carries each item's doc sentence: the write-off rule in Denials (AW9b, AW2, AW8 (ii), AW10, AW9a with the merge's denial day); the modifier and the payer's-rule holding in 'The four denial codes it left out' (AW6c, AW6a with DN8); and SP6, SP8 and SP3 in Short payments.\n- The internal names 'the answer key's R3' and 'C5's miss' are put in plain words.\n- selfcheck.NEW_RULES_WORDS['4'] is extended with the merged rules that add lines (AW9b, AW2, AW6c, AW8 (ii), SP3, SP8). Version 4 is unreleased: origin/main has AUDIT_VERSION 3. The words have no em dashes and no underscores, which the alert-title tests check.\n\nLeft for the orchestrator (outside this step): the catalog status updates in plans/progress/money-gaps.md that both reviews asked for. The open leftovers the reviews list stay open, for example the AW9a double count under two keys, and _second_denials having no Medicaid rate cap (probe P1).\n\nNothing was pushed, no other worktree or checkout was touched, and the worktree is clean at f18ecc7.",
+    "head": "f18ecc7bb1af0cc231147ff06e98ca429491862b"
+   }
+  },
+  {
+   "label": "review:merge",
+   "value": {
+    "verdict": "fix",
+    "findings": [
+     {
+      "id": "merge1-alt-double-gap",
+      "severity": "medium",
+      "summary": "Merge 1 (g-writeoffs) does two new things for the 'alt' items, the items under the bill of the 835 whose check EMA posted on the line. It reads them through _live together with the line's own items, and it adds that bill's 835 answer to denied_on. Each reading is defensible line by line under holdings' rule. But where that bill's own 835 denial line is already a gap, EMA's write-off under the A/R's claim id now becomes a second gap for the same service. The builder called AW9a's double count under two keys 'pre-existing, not widened'. The merge widens it to cases where each side's gap figure held the money once. Neither direction is pinned by a test.",
+      "where": "remitwatch/selfcheck.py:5234 (_line_entries passes _more_entries + _alt_entries through _live) and :6817-6819 (_cov_auto_writeoffs denied_on reads the other bill's posted answers)",
+      "scenario": "p2: claim ZZ00T0681C001's own 835 denied 11102 on Mar 10, and a person let its item go on Mar 15 (stale). The same patient's claim under bill 691 was denied on Mar 20; EMA posted that check on line 681 on Mar 28 and wrote it off. Bill 691 has no item. Merged head: gaps are write-off 681 $100 and denial 691 $100, gaps_cents 20000. Write-off side 809ee7c and holdings side fb18d46: the write-off is held by the Let go and denial 691 is a gap, gaps_cents 10000. p4: bill 691's item is current and was closed by RemitWatch ('Paid on a later remittance'), and a person let line 681's own item go on Mar 30, after every answer. Merged head: gaps_cents 20000, both lines naming item 691. Both sides: 10000. Same on the file, compact and image stores. Untested: reading the alt items through _live on their own lets all 75 write-off tests pass and returns p4 to held; reading the other bill's answer only when the line's own bill has none lets all 75 pass and returns p2 to held. Fix: count the service once. One way is the AW9a builder's follow-up: key the write-off line under the 835's bill when one same-patient bill was posted on it, or leave the money to that bill's denial line when the denial rule counts it there. Add p2 and p4 as tests on the three stores, each expecting one $100 gap. If the per-line reading is kept, pin p2 and p4 as they are and record the wider double count in the catalog. Probes: /tmp/claude-0/s/930212557688/scratchpad/merge_review/probes/test_probe_merge1.py (test_p2_all_lists, test_p4_all_lists; run with RW_TREE=<tree>)."
+     },
+     {
+      "id": "merge1-alt-whole-untested",
+      "severity": "low",
+      "summary": "The resolution reads the other bill's whole-claim denial through _whole_entries, so it holds the line only when its evidence lists the service, as holdings-1 does on the line's own bill. This is right by both intents, but it changes the write-off side's AW9a result and no test pins it.",
+      "where": "remitwatch/selfcheck.py:5214 (_alt_entries)",
+      "scenario": "Break: _alt_entries changed back to the write-off side's unfiltered read of idx['whole'][bill]. test_audit_more_writeoffs.py, test_audit_review_holdings.py, test_audit_holdings.py and test_audit_holdings_ema.py still give 770 passed. Probe p1: bill 691's CLAIM_DENIED_UNPAID item, whose evidence lists only 11104, leaves line 681 a $100 gap with no item on the merged head, while the write-off side lists it by that item. With evidence listing 11102, or listing nothing, both list it. Add p1's three cases as a test on the three stores."
+     },
+     {
+      "id": "catalog-not-updated",
+      "severity": "low",
+      "summary": "Both re-reviews asked the merger to update the catalog at merge, and it was not done. It still marks SP3, SP6 and SP8 'next', AW2 'Next' and AW10 'part built'. It has no status for AW6a, AW6c, AW9a, AW9b, AW8 (ii) or DN8's left part. It lacks the builder's AW8 (ii) text and the reviewers' leftovers: the plan-rate cases (a) and (b), the multi-unit count of the five lines, PA/NP lines in the 60% share, office rates read for the line's year only, _second_denials' missing Medicaid cap (P1), the reversed-reason follow-up (P2), and the alt line's past-window finding id.",
+      "where": "plans/progress/money-gaps.md:385-414",
+      "scenario": "A later session reads SP3, SP6 and SP8 as still to build, and the reviewers' leftovers exist only in results/round1b.json."
+     },
+     {
+      "id": "audit-version-comment",
+      "severity": "low",
+      "summary": "The comment above AUDIT_VERSION still describes version 4 as only the allowed-amount (B6) reading. NEW_RULES_WORDS['4'] now also names holdings' rules, the denying payer, the window from its remittance, the modifier, the Medicaid rate, the setting and a later procedure's share.",
+      "where": "remitwatch/selfcheck.py:5578-5584",
+      "scenario": "Someone deciding whether a new rule needs version 5 reads a version 4 that seems to hold one rule."
+     },
+     {
+      "id": "sp-probes-broken",
+      "severity": "low",
+      "summary": "After the short-payment merge, SHORT_PAY_SQL joins temp.sc_pos and temp.sc_mppr. The judge-read probes still build only temp.sc_b6 before running it. The SP reviewer asked for sc._short_pay_tables(conn, codes.MPPR_CODES), with sc.SHORT_PAY_TABLES dropped after.",
+      "where": "plans/progress/money-gaps/probes/short_pay_mechanisms.py:34; plans/progress/money-gaps/scenarios/gapdiag_sp_helpers.py:174",
+      "scenario": "Checked on a blank store at f18ecc7: sc._b6_table(conn) followed by conn.execute(sc.SHORT_PAY_SQL, ...) raises 'OperationalError: no such table: temp.sc_pos'."
+     }
+    ],
+    "tests_run": "Worktree checked out detached at f18ecc7. Nothing was committed or changed; probes and break checks ran on exported trees under /tmp/claude-0/s/930212557688/scratchpad/merge_review/.\n\nTest runs:\n- Python 3.13.18 / SQLite 3.53.1, the given command (live-feed variables unset, REMITWATCH_PRIVATE_WORDS=/nonexistent), 27 files: every test file either side added or changed, every file naming self_audit/_cov_/short_payments/SHORT_PAY/AUDIT_VERSION, and tests/test_docs.py. Result: 2837 passed, 1 failed. The failure is test_private_words_stay_out_of_the_repository (FileNotFoundError: /nonexistent), the same as the merger reported.\n- tests/test_docs.py with that variable unset: 41 passed, 1 skipped (the scan).\n- Python 3.12.3 / SQLite 3.45.1, test_audit_more_writeoffs.py, test_audit_more_short_payments.py and test_audit_review_holdings.py: 768 passed.\n- Python 3.11.1 / SQLite 3.40.0, the same 3 files: 510 passed, 252 skipped, 6 errors. All 6 are the known missing Connection.serialize in the compact-world kstore fixture.\n\nMerge resolutions read with git show --remerge-diff:\n- Merge 1 changes selfcheck.py the same way as base..809ee7c, apart from the conflict areas.\n- Merge 2 changes the files the same way as base..d2b03c4, apart from NOTE_FIGURES.\n- No conflict markers remain. The name `posted` is bound once in _cov_auto_writeoffs.\n- _second_denials and _cov_denials carry both sides' keys.\n\nBreak checks:\n1. The other bill's answers removed from denied_on: the merger's new test fails 6 of 9, as the merger said.\n2. The other bill's whole-claim denial read unfiltered: 770 passed across 4 files (finding 2).\n3. The alt items read through _live on their own: 75 of 75 write-off tests pass (finding 1, p4).\n4. The other bill's answer read only when the line's own bill has none: 75 of 75 pass (finding 1, p2).\n\nProbes (probes/test_probe_merge1.py, test_probe_merge2.py), run on the merged head, 809ee7c and fb18d46, on file, compact and image stores:\n- p1: the other bill's whole-claim item lists another service (gap on merged, listed on the write-off side), lists this service (listed), or lists none (listed).\n- p2 and p4: a double gap on merged ($200, against $100 on each side).\n- p3: a decision on the posted denial holds, and the newer unposted answer's money is counted once, on bill 691's line.\n- p5: a decision made between the 835 and EMA's posting holds.\n- p6 (merge 2): a voided write-off and a short payment on a thin rate in one audit. Each figure lands once, in its own row and in the totals, with both rows' words.\n\nDocs: each merged rule (AW6a, AW6c, AW9b, AW2, AW8 (ii), AW10, AW9a with the merge's day of a denial, SP3, SP6, SP8) is said once in OPERATIONS.md in plain English, and the docs match the code's constants (8, 20, 60%, 5). No em dashes or non-ASCII characters appear in the merges' added lines. NEW_RULES_WORDS['4'] is extended, and origin/main is still at AUDIT_VERSION 3."
+   }
+  },
+  {
+   "label": "fix:merge",
+   "value": {
+    "merges": [
+     {
+      "sha": "6baa0a138588a717d8779bf529b8ee3f8b562dc5",
+      "branch": "g-writeoffs"
+     },
+     {
+      "sha": "8967128912978cf7884ea9a8ec1662dfa79ad975",
+      "branch": "g-short_payments"
+     }
+    ],
+    "conflicts": [
+     {
+      "file": "remitwatch/selfcheck.py",
+      "where": "_line_entries / _more_entries / _live, with the write-off group's new _alt_entries (merge 6baa0a1)",
+      "how": "At the merge, the holdings split (_more_entries, _whole_entries, _live) was kept, and the write-off group's alt items were read through _live together with _more_entries. The other bill's whole-claim denial is read only when its evidence lists the service. Follow-up ee6ef83 (review merge1-alt-double-gap, medium): EMA's write-off and the alt bill's own 835 line are one service's money and are now counted once in _one_per_kind (_one_service). The kept line is a gap when either rule's reading is one, else the write-off line. It carries the other bill's key ('also'), so the new-gap flag, new_gaps and _mail_tokens see the same line under either bill. found gains the alt identities, and an 835 claim EMA posted on two of its own lines is never merged. Follow-up a59032f (merge1-alt-whole-untested) pins the whole-claim filter.",
+      "contradicted": false
+     },
+     {
+      "file": "remitwatch/selfcheck.py",
+      "where": "_second_denials (merge 6baa0a1)",
+      "how": "Both kept: the line carries its denial's day for a stale decision (holdings), and the owner's accepted policy of the second payer holds it (write-offs).",
+      "contradicted": false
+     },
+     {
+      "file": "remitwatch/selfcheck.py",
+      "where": "_cov_auto_writeoffs: posted/posted_on, denied_on, alt, the G2211 payer name (merge 6baa0a1)",
+      "how": "Holdings' 'posted' day was renamed 'posted_on'. The line keeps denied_on (holdings) and its alt keys (write-offs), and the G2211 question reads the denying payer. The denial's day also reads the alt bill's 835 answer. Read with the alt items through _live, this made a second gap where the alt bill's own denial line was already a gap: the review's p2 and p4 gave $200 of gaps, against $100 on each side. Since ee6ef83 each is one $100 gap on the file, compact and image stores. The write-off docstring and docs/OPERATIONS.md say so.",
+      "contradicted": false
+     },
+     {
+      "file": "remitwatch/selfcheck.py",
+      "where": "_cov_auto_writeoffs line dict and the 'hold' passed to _line_entries (merge 6baa0a1)",
+      "how": "Both sides' keys kept: denied_on and g2211, and alt.",
+      "contradicted": false
+     },
+     {
+      "file": "remitwatch/selfcheck.py",
+      "where": "NOTE_FIGURES and its comment (merge 8967128)",
+      "how": "All four groups of figures kept, the write-offs' first (voided, medicaid_second, then no_facility_rate, thin_rate), with the comment naming each. _row_notes merged by itself.",
+      "contradicted": false
+     }
+    ],
+    "tests_run": "Command for all runs: live-feed variables unset, REMITWATCH_PRIVATE_WORDS=/nonexistent, -p no:cacheprovider -o tmp_path_retention_policy=failed.\n\nPython 3.13.18 with SQLite 3.53.1, 27 files: the 23 the grep names, tests/test_docs.py, test_insights, test_taken_back_late_posting and test_work_again (the same list as the review's). Run on the tested code; after the run only comments, notes and a probe's layout changed. Result: 2873 passed, 1 failed. The failure is test_docs::test_private_words_stay_out_of_the_repository, which cannot open /nonexistent, as at f18ecc7 (2837 passed there). The 36 more are the new cases.\n\nOn the head 3fcae87:\n- tests/test_audit_more_writeoffs.py plus tests/test_docs.py: 152 passed, 1 failed (that same scan).\n- tests/test_docs.py with REMITWATCH_PRIVATE_WORDS=/root/rw-priv/words/core_small_ok.txt: 42 passed. The scan alone was re-run on the head and passed.\n\ntests/test_audit_more_writeoffs.py in the other environments:\n- Pinned venv: 111 passed.\n- Python 3.12.3 with SQLite 3.45.1: 111 passed.\n- Python 3.11.1 with SQLite 3.40.0: 72 passed, 33 skipped, 6 errors. All 6 are compact-store worlds that need Connection.serialize, the same 6 as at f18ecc7 (48 passed, 21 skipped there).\n\nThe four files the review names (writeoffs, review_holdings, holdings, holdings_ema), before the last tests were added: 800 passed.\n\nThe new tests against f18ecc7's selfcheck.py: 33 of 36 fail. The 3 that pass are the two-units control.\n\nBreak checks, each restored and compared:\n- no merge: 33 fail\n- the write-off line kept whatever the other line's state: 9\n- alt identities left out of found: 3\n- the two-units guard dropped: 3\n- _ident in place of _idents, in each of its 3 readers and in _idents itself: 3 each\n- the alt bill's unfiltered whole-claim read: 3\n\nThe review's probes on the fixed tree: p2_all and p4_all each give one $100 gap (gaps_cents 10000). The SP probes: short_lines runs on blank file and compact stores and leaves no temp table. short_pay_mechanisms.py runs to its JSON on an audited blank store; at f18ecc7 it fails with 'no such table: temp.sc_pos'.\n\nNew commits:\n- ee6ef83: the medium finding, with its tests and docs\n- a59032f: the p1 test\n- 2800077: the AUDIT_VERSION comment\n- 714a3bb: the SP probes\n- 3fcae87: the catalog statuses and leftovers\n\nChoice made: the reviewer offered keying the write-off under the 835's bill, so the write-off's reading decides. Its test world denied_again shows why the gap-first rule was used instead: that keying would hide a newer denial of that bill that nobody decided. The leftover, a false gap when only the write-off's reading finds an item, is the same as before the merge and is recorded in the catalog.",
+    "head": "3fcae87313536c7cc418d0086e6d84d6e7c1d82f",
+    "docs_commit": "3fcae87313536c7cc418d0086e6d84d6e7c1d82f"
+   }
+  },
+  {
+   "label": "review2:merge",
+   "value": {
+    "verdict": "fix",
+    "findings": [
+     {
+      "id": "r2-flagged-payer-name-in-tree",
+      "severity": "medium",
+      "summary": "The write-off re-review flagged a payer name as a possible practice alias and asked that it 'never enter the development branch'. The squash of 28e213d took it out of the merged series, but the reviewed head's tree still holds it: plans/progress/money-gaps/wip/results/round1b.json quotes it four times, in the reviewers' own text. fb18d46 saved that file. It is the merge branch's commit just before merge 1, and the wip checkpoints carried the name from 19dbf23 on. Neither merge adds the name and no commit message holds it, so 6baa0a1's 'no commit of it carries the possible practice alias' is true of the merged series. But merging this branch to main would publish the name in the public repository, against CLAUDE.md's rule of no payer alias specific to the practice. main's tree does not hold it today.",
+      "where": "plans/progress/money-gaps/wip/results/round1b.json:1019, 1079, 1141, 1201 (added by fb18d46)",
+      "scenario": "I copied the name from round1b.json's own quote into a word list kept outside the repository, then deleted the list after use. With that list, tests/test_docs.py::test_private_words_stay_out_of_the_repository fails at 3fcae87 with 'plans/progress/money-gaps/wip/results/round1b.json: word on line 1 of the list'. git grep finds the name in the tree of every commit from 19dbf23 to 3fcae87, and in no commit message. Fix with a new commit that writes the repository's masked form ('<plan> Medicaid of Ky') in the four quotes. Rewriting fb18d46 and the checkpoints stays the owner's call."
+     },
+     {
+      "id": "r2-one-key-newer-denial-held",
+      "severity": "medium",
+      "summary": "On the write-off's own key, R20 keeps EMA's write-off ahead of the 835's denial line whatever either line's holding. So when the write-off is held, a newer denial of the line's own bill that nobody decided is hidden. The merge's AW9a reading lets a decision on the other bill's item hold the write-off: it reads that bill's items through _live and takes that bill's answer as the denial's day. That decision can now hide the newer own-bill denial too. ee6ef83's rule (the line is a gap when either reading is one) applies only across two bills. As a result, the same undecided newer denial is a gap when it is under the other bill (the denied_again test) and hidden when it is under the line's own bill. The catalog records this under AW9's Left ('the holdings group's to look at'), but no test pins it and the page does not name it. It loses no money against the write-off side, which also counts $0. The holdings side has the same-bill form: probe pa_same_bill counts $0 on every tree.",
+      "where": "remitwatch/selfcheck.py:5723 (_one_per_kind: first.setdefault in _rank order), with _cov_auto_writeoffs' denied_on (6873) and _alt_entries (5203)",
+      "scenario": "Probe test_pa_newer_own_denial_nobody_decided_beside_a_decision_on_the_other_bill. Bill 691 denied 11102 on Mar 20, and EMA posted that check on line 681 on Mar 28 and wrote it off. A person let bill 691's item go on Mar 25. Bill 681's own 835 denied the service again on Apr 5, with no item and no decision. Holdings side fb18d46: one $100 gap (ZZ00T0681, the write-off). 809ee7c, 6baa0a1 and 3fcae87: $0 of gaps, the write-off held by item 691. The results are the same on the file, compact and image stores. I tried a plain gap-first tie-break on one key on a scratch copy. It gives the $100 gap but leaves the other bill's held line counted beside it, two lines for one service. So a real fix must carry the write-off's alt keys to the line it keeps. At the least, pin the current outcome with a test and name the case on the page."
+     },
+     {
+      "id": "r2-past-window-reverse-double-count",
+      "severity": "low",
+      "summary": "ee6ef83 counts the service once when the 835's line under the other bill is past its window and the write-off is inside its own. The reverse case is not handled. The write-off can be past its window while the 835's line is still inside its own, because that bill was denied again later and its window runs later. The service is then a $100 gap on the table and another $100 past its window. This happens on every tree (both sides, 6baa0a1 and the head) and on every store kind. The merges do not widen it, but the catalog does not record it, and docs/OPERATIONS.md now says the two are 'counted once'.",
+      "where": "remitwatch/selfcheck.py:5797 (_past_window checks only the past line's own identity; the write-off's past tuple carries no alt keys) and 5694",
+      "scenario": "Probe test_pb_write_off_past_its_window_beside_the_835s_line_inside_its_own. Bill 691 was denied Mar 20 2026, and EMA posted that check on line 681 the day it wrote the line off, so the write-off's window runs from Mar 20. Bill 691 was denied again Sep 1 2026. On 2026-10-01 the head counts one $100 gap where every other tree counts $200, so the fix works there. On 2028-04-01 the head and every other tree count a gap (ZZ00T0691, denial_in_window, $100) and a past-window line (ZZ00T0681, auto_written_off_appealable, $100). Fix: carry the alt keys on the write-off's past entry and skip it when an alt identity is in inwin. Otherwise, record the case under AW9's Left and soften the docs."
+     },
+     {
+      "id": "r2-merged-line-decided-over-listed",
+      "severity": "low",
+      "summary": "When neither reading is a gap, _one_service keeps the line that comes first in CATEGORY_ORDER. Suppose the write-off is held by a person's decision on its own bill's current item, and the 835's line is listed by the other bill's item in Work now. The write-off wins, so the one line is 'held by reason', and the service drops out of the listed figure and the coverage share. Every other tree shows the 835's line listed and the write-off held. No dollars move, but a service that a Work now item lists is reported as decided.",
+      "where": "remitwatch/selfcheck.py:5700 (_one_service's keep)",
+      "scenario": "Probe test_pe_own_bill_decided_current_and_the_other_bills_item_in_work_now. Bill 681's own item is current (the rules still raise it), and a person let it go on Mar 30. Bill 691's item is in Work now. Head: listed 0, held 1 (ZZ00T0681 by item 681), coverage lines 1, share None. 809ee7c, fb18d46 and 6baa0a1: listed 1 (ZZ00T0691 by item 691) and held 1, share 1.0. The results are the same on the three stores. Fix: prefer listed over decided among lines that are not gaps, or say the choice in the docstring and the docs."
+     },
+     {
+      "id": "r2-docs-one-service",
+      "severity": "low",
+      "summary": "docs/OPERATIONS.md's general rule ('One service, several kinds of money') still says that two rules' lines on one service are one line, 'of the first rule in the audit's order', and that 'each line is listed, decided or a gap by the items on its own service'. Only the Denials paragraph states the new exception for one service under two bills: the one line is a gap when either reading is one, and it is read with both bills' items. That paragraph's two-unit sentence ('each of EMA's lines stays its own line, and so does the 835's') does not say that each unit is then counted twice, which the catalog records as a leftover.",
+      "where": "docs/OPERATIONS.md:734-744 and :789",
+      "scenario": "A reader of the general paragraph expects R20's order to decide every merge of one service. For the 835's line under the other bill it does not: the denied_again and own_item tests keep the 835's line, not the write-off. In test_the_835s_line_of_two_units_ema_posted_on_two_of_its_lines_stays_its_own_line, $400 of lines stand for two units worth $200: W681 is a $100 gap, D691 a $200 gap and W682 is listed at $100. The paragraph just before says 'counted once'."
+     }
+    ],
+    "tests_run": "Review set-up: checked out 3fcae87 detached. The worktree stayed clean and nothing was committed.\n\nWhat I compared: I read the remerge diffs of 6baa0a1 and 8967128 against each side's series since 0a348cb (fb18d46, 809ee7c, d2b03c4) and against round1b's re-reviews. Every line either side added is in the head or is explained by a stated resolution. The merged write-off series has the same tree as b0aad90 and matches it commit for commit by patch-id; 81e39f1 is the requested squash. The SP side's tree is bbba3a43, as its re-review says.\n\nSuite: the 23 files grep'd by name, plus test_insights, test_taken_back_late_posting, test_work_again and test_docs, 2874 tests in all. Live-feed variables were unset and REMITWATCH_PRIVATE_WORDS=/nonexistent.\n- Python 3.13.18 with SQLite 3.53.1: 2873 passed, 1 failed.\n- The pinned venv: 2873 passed, 1 failed.\n- Python 3.12.3 with SQLite 3.45.1: 2873 passed, 1 failed.\n- In each of those three runs the one failure is test_private_words, a FileNotFoundError on /nonexistent.\n- Python 3.11.1 with SQLite 3.40.0: 2075 passed, 630 skipped, 75 failed, 94 errors. I parsed all 169: 168 are the missing Connection.serialize and 1 is the word list.\n- tests/test_docs.py with the word list unset: 41 passed, 1 skipped.\n- node tests/calc_model_check.js and lab_review_check.js pass. The merges do not change static/.\n\nThe first review's five findings are all fixed:\n- merge1-alt-double-gap is fixed by ee6ef83. The first review's own p2_all and p4_all probes now give one $100 gap on the file, compact and image stores. My new probes count one line where both sides counted $200 to $300: no item on either bill, two other bills, and closed by RemitWatch.\n- Break checks on a scratch export, each one restored byte for byte, are all caught by the new tests: no merge 33 failures; keeping the write-off whatever its state 9; found without the other bill 3; no two-unit guard 3; _idents with the own bill only 3; each of its three readers 3; denied_on without the other bill's answer 12; the other bill's answer only when there is no own answer 3; the other bill's items read outside _live 6; the unfiltered whole-claim read 3.\n- merge1-alt-whole-untested is fixed by a59032f.\n- catalog-not-updated is fixed by 3fcae87: every status, the builder's AW8 (ii) text, and every leftover both re-reviews listed.\n- audit-version-comment is fixed by 2800077.\n- sp-probes-broken is fixed by 714a3bb: short_lines runs on blank file and compact stores and leaves no temporary table, where the old way still stops at temp.sc_pos.\n\nDocs: each merged rule is said once in docs/OPERATIONS.md. No added line has an em dash or a non-ASCII character. NEW_RULES_WORDS['4'] is extended, and main is still at version 3.\n\nFiles:\n- Probes: /tmp/claude-0/s/930212557688/scratchpad/merge_review2/probes/test_probe_r2.py, with wo_helpers.py and conftest.py beside it. Run with /tmp/claude-0/s/930212557688/scratchpad/merge_review2/run_probe.sh followed by the tree and test_probe_r2.py. The first review's probe files are copied beside it.\n- Probe results for the head, 6baa0a1, 809ee7c and fb18d46 on all three stores: /tmp/claude-0/s/930212557688/scratchpad/merge_review2/logs/probes_r2_all.log\n- Break checks: /tmp/claude-0/s/930212557688/scratchpad/merge_review2/brk_run.py\n- Suite logs: /tmp/claude-0/s/930212557688/scratchpad/merge_review2/logs/py313_head.log, py312_head.log, pinned_head.log, py311_head.log and test_docs_unset.log\n- Comparison trees: /tmp/claude-0/s/930212557688/scratchpad/merge_review2/trees/"
+   }
+  }
+ ]
+}
