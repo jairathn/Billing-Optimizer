@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:58:32 +0000
-Subject: [PATCH 02/10] Audit: a claim's reason never denies a line put on the
+Subject: [PATCH 02/11] Audit: a claim's reason never denies a line put on the
  patient's share (DN10)
 
 A payer can write a reason at the claim's level only (CO-16, say) on an

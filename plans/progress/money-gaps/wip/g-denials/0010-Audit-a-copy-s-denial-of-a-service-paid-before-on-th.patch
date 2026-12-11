@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 03:46:24 +0000
-Subject: [PATCH 10/10] Audit: a copy's denial of a service paid before on the
+Subject: [PATCH 10/11] Audit: a copy's denial of a service paid before on the
  patient's other bill is settled (DN4)
 
 The visit billed twice: paid on one bill, then denied on the other as a copy

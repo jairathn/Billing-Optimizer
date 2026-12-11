@@ -1,0 +1,270 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 06:21:32 +0000
+Subject: [PATCH 11/11] Audit and states: a claim file sent before the denial
+ is no new bill of a charge a person removed (DN9)
+
+The audit's reading of a charge EMA took off a denied claim (charge_off) took
+any claim file of the bill under another claim id as the service billed
+again, whatever its date. EMA gives each submission of a bill its own claim
+id (C001, C002...), so the claim's own first submission, sent before a resend
+the payer denied again, read as a move: the charge a person then removed in
+EMA was counted apart, off the table, instead of held by that person's
+decision. The states read it the same way (settled._rebill): they closed the
+item as charge_moved, citing a claim file dated before the denial, and the
+person's write-off left the owner's report of staff write-offs.
+
+Now a claim file under another claim id is the service billed again only
+when it was sent on or after the denial (the audit: the denial's day, passed
+from withdrawn to charge_off; the states: the item's answer). Before it, the
+charge a person removed is held by that decision in the audit and done as
+charge_removed, on the owner's report, in the states: the two agree. A claim
+file sent the day of the denial or later still reads as moved, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py          | 18 ++++---
+ remitwatch/settled.py            | 10 +++-
+ tests/test_audit_more_denials.py | 87 ++++++++++++++++++++++++++++++++
+ tests/test_guard_a_settled.py    | 29 +++++++++++
+ 4 files changed, 136 insertions(+), 8 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 5d82882025b35bd2e523ba3bceb9f5aaef537069..a8426f36dcc12dd290aed2d525da488a11eeb8c7 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6112,13 +6112,14 @@ class _Facts:
+         e = self.ema.get(key)
+         return bool(e) and e["status"] == {"void"} and e["charges"] <= 0
+ 
+-    def charge_off(self, key: tuple, pcn: Any, carc: Any) -> str | None:
++    def charge_off(self, key: tuple, pcn: Any, carc: Any, since: str) -> str | None:
+         """EMA took a denied service's charge off its claim, as the states read it (settled.charge_reversed): every EMA line
+         of the service holds no charge, no units, no money and no adjustment, and carried the charge first (or the payer's
+         reason named another payer: the visit billed on another claim to the right one). 'moved' when the service is billed
+         again (the same patient's line of the day and code on another EMA claim with a charge, or a claim file of the bill
+-        under another claim id listing it, not a void: settled._rebill); else 'removed' where every line carried the charge
+-        first (a person removed it: on the owner's report of staff write-offs); else None."""
++        under another claim id listing it, not a void, sent on or after the denial's day `since`: settled._rebill); else
++        'removed' where every line carried the charge first (a person removed it: on the owner's report of staff
++        write-offs); else None."""
+         e = self.ema.get(key)
+         if not e or e["charges"] != 0:
+             return None
+@@ -6139,7 +6140,12 @@ class _Facts:
+                     """SELECT 1 FROM ema_lines WHERE person = ? AND svc = ? AND cpt = ? AND link <> ? AND COALESCE(charges, 0) > 0
+                        LIMIT 1""", (person, svc, cpt, link)).fetchone():
+                 return "moved"
+-        if any(x != pcn and freq != "8" and (key[2], key[1]) in svcs for _day, freq, x, _r, _g, svcs in self.sends_of(key[0])):
++        # EMA gives each submission of a bill its own claim id (C001, C002...): a claim file sent before the denial is an
++        # earlier submission of the claim (its first one, before a resend the payer denied again), never the service billed
++        # again after the denial. Read as a move, a charge a person removed would be counted apart, off the table, instead
++        # of held by that person's decision
++        if any(x != pcn and freq != "8" and day >= (since or "") and (key[2], key[1]) in svcs
++               for day, freq, x, _r, _g, svcs in self.sends_of(key[0])):
+             return "moved"
+         return "removed" if all(first for _l, _s, _c, _ch, _u, first, *_x in lines) else None
+ 
+@@ -6195,7 +6201,7 @@ class _Facts:
+         answer is the payer's answer to the practice's void (frequency 8: detection makes no item of it, T-N5), when the
+         payer answered a void of the same claim id after it and nothing on the bill was answered since but a void or a
+         reversal (archive rule h), or when the practice voided the claim since (void_of); 'moved' or 'removed' when EMA
+-        took the charge off the claim (charge_off); None otherwise."""
++        took the charge off the claim (charge_off, a new bill read from the denial's day `since`); None otherwise."""
+         cls = self.claims_of(key[0])
+         me = next((x for x in cls if x[0] == ck), None)
+         if me is None:
+@@ -6221,7 +6227,7 @@ class _Facts:
+                 return "voided"
+         if self.void_of(key, me[1], since, grp, me[8]):
+             return "voided"
+-        return self.charge_off(key, me[1], carc)
++        return self.charge_off(key, me[1], carc, since)
+ 
+     def unvoided(self, ln: dict, how: str | None) -> dict | None:
+         """A line as the practice's withdrawal leaves it (DN9, TB12): a service it voided, or whose charge EMA voided or
+diff --git a/remitwatch/settled.py b/remitwatch/settled.py
+index 21de9f4da9d0ce53ee94115bc1b4986e19f5b9b0..0a9c4f9864fe57cc71ca609eb0f1d7a054db2014 100644
+--- a/remitwatch/settled.py
++++ b/remitwatch/settled.py
+@@ -329,7 +329,8 @@ MOVED_CARCS = frozenset(S.OTHER_PAYER_CARCS | {"24", "B15", "26", "27", "31", "2
+ 
+ def _rebill(fx: dict, conn: sqlite3.Connection | None, lines: list[dict]) -> dict | None:
+     """A new bill of a service EMA took off this claim: the same patient's line of the same day and code on another EMA
+-    claim, or an 837 of the bill under another claim id carrying it."""
++    claim, or an 837 of the bill under another claim id carrying it, sent on or after the item's answer (one sent before
++    it is an earlier submission of the claim, never a new bill)."""
+     f = fx["item"]
+     if conn is not None and S._table(conn, "ema_lines"):
+         for ln in lines:
+@@ -351,8 +352,13 @@ def _rebill(fx: dict, conn: sqlite3.Connection | None, lines: list[dict]) -> dic
+                                 f"{_usd(o[4])} open)"}
+     pcn = f.get("patient_control_number")
+     keys = _keys(f)
++    # EMA gives each submission of a bill its own claim id (C001, C002...): an 837 sent before the payer's answer is an
++    # earlier submission of the claim (its first one, before a resend the payer denied again), never the service billed
++    # again after the answer. Read as a move, a charge a person removed would leave the owner's report of staff write-offs
++    after = str(f.get("payment_date") or "")[:10]
+     for s in sorted(fx.get("s837") or [], key=lambda s: s["date"], reverse=True):
+-        if s["claim_id"] != pcn and s.get("freq") != "8" and (not keys or keys & {(str(a)[:10], b) for a, b in s["services"]}):
++        if s["claim_id"] != pcn and s.get("freq") != "8" and s["date"] >= after \
++                and (not keys or keys & {(str(a)[:10], b) for a, b in s["services"]}):
+             return {"source": "837", "kind": "rebill", "date": s["date"],
+                     "text": f"Billed again on {_day(s['date'])} under another claim id (837 claim file to {s.get('payer') or 'a payer'})"}
+     return None
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index 3b4bc6b4426c30846bec436d13bc4cf198c64fcf..ed5adc35e19434cc6dc2a280196c7b4e383949eb 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -254,6 +254,66 @@ def test_a_line_that_never_carried_the_charge_is_moved_only_on_a_moved_reason_an
+     assert _apart(_row(kind)) == ((0, 0, 1, 9000) if moved else (1, 9000, 0, 0))
+ 
+ 
++RESENT = ("2026-09-22", "2026-09-28", "2026-10-02", "2026-10-10")     # C001 sent, C001 denied, C002 sent, C002 denied
++
++
++def _resent_then_removed(c, third: str | None = None, first_file: bool = True, svc: str = SVC, days: tuple = RESENT,
++                         posted: tuple = ("2026-09-21", "2026-10-20", "2026-11-20")) -> None:
++    """The claim's first submission (C001, its claim file sent Sep 22) denied CO-16 on Sep 28, sent again as C002 (Oct 2)
++    and denied again on Oct 10; then a person took the charge off in EMA (no charge, no units and no money left on the
++    line, which carried the charge first: `posted`, its first and newest posting and the report's day). `first_file`: C001's
++    claim file is on file. `third`: the day a claim file under a third claim id of the bill (C003) listed the service."""
++    sent1, denied1, sent2, denied2 = days
++    usual(c)
++    if first_file:
++        send(c, "K1", CLAIM, sent1, "1", svc=svc)
++    remit(c, denied1, CLAIM, [("99213", 150, 0, [("CO", "16", 150)], svc)])
++    send(c, "K2", BILL + "C002", sent2, "1", svc=svc)
++    remit(c, denied2, BILL + "C002", [("99213", 150, 0, [("CO", "16", 150)], svc)])
++    if third:
++        send(c, "K3", BILL + "C003", third, "1", svc=svc)
++    _ema(c, svc=svc, claim_id=BILL + "C002", first_charge_posted=posted[0], last_posted=posted[1], as_of=posted[2])
++
++
++@pytest.mark.parametrize("first_file, third, moved", [
++    (True, None, False),                    # C001's own claim file, sent before the denial: the claim's earlier submission
++    (False, None, False),                   # the same without it on file
++    (True, "2026-10-09", False),            # a claim file under another claim id sent the day before the denial
++    (True, "2026-10-10", True),             # one sent the day of the denial: the service billed again
++    (True, "2026-10-15", True),             # or later
++], ids=["first_submissions_claim_file", "no_claim_file_before", "another_claim_id_before_the_denial",
++        "another_claim_id_the_day_of_the_denial", "another_claim_id_after_the_denial"])
++def test_a_charge_removed_after_a_resend_is_held_never_moved_by_a_claim_file_sent_before_the_denial(kind, first_file, third,
++                                                                                                      moved):
++    """EMA gives each submission of a bill its own claim id (C001, C002...): the claim's first submission's claim file is
++    no new bill of the service the payer denied again after the resend. Only a claim file of the bill under another claim
++    id sent on or after the denial is the service billed again (moved: counted apart). Before it, the charge a person
++    removed in EMA is that person's decision (charge_removed, on the owner's report of staff write-offs): held, never
++    counted apart and never a gap."""
++    c = kind.conn
++    _resent_then_removed(c, third, first_file)
++    r = _row(kind)
++    if moved:
++        assert (r["gap_n"], r["held_n"], r["voided_n"], r["voided_cents"]) == (0, 0, 1, 9000)
++        return
++    assert (r["gap_n"], r["held_n"], r["held_cents"], r.get("voided_n", 0)) == (0, 1, 9000, 0)
++    assert [x["key"] for x in gaps(kind.conn, "denials", "held")] == [KEY]
++
++
++@pytest.mark.parametrize("third, moved", [("2026-12-30", False), ("2027-01-02", True)])
++def test_a_charge_removed_after_a_resend_across_a_years_end(kind, third, moved):
++    """The same across a year's end: C001 sent Dec 16 and denied Dec 22, C002 sent Dec 28 and denied Dec 31, the charge
++    taken off in EMA on Jan 10. A claim file under a third claim id sent Dec 30 is no new bill (held); one sent Jan 2 is
++    (counted apart)."""
++    c = kind.conn
++    svc = "2026-12-15"
++    _resent_then_removed(c, third, svc=svc, days=("2026-12-16", "2026-12-22", "2026-12-28", "2026-12-31"),
++                         posted=("2026-12-15", "2027-01-10", "2027-01-20"))
++    r = _row(kind, "2027-02-01")
++    assert (r["gap_n"], r["held_n"], r["held_cents"], r.get("voided_n", 0), r.get("voided_cents", 0)) == \
++        ((0, 0, 0, 1, 9000) if moved else (0, 1, 9000, 0, 0))
++
++
+ # ======================================================== detection and the audit read the same void (both store kinds)
+ def test_detection_closes_the_voided_denial_and_the_audit_counts_it_apart(kind):
+     c = kind.conn
+@@ -274,6 +334,33 @@ def test_detection_makes_no_takeback_of_a_voided_claims_payment_and_the_audit_co
+     assert _apart(_row(kind, TB_TODAY, "takebacks")) == (0, 0, 1, 9000)
+ 
+ 
++@pytest.mark.parametrize("third, rule", [(None, "charge_removed"), ("2026-10-10", "charge_moved")],
++                         ids=["resent_then_removed", "billed_again_the_day_of_the_denial"])
++def test_detection_and_the_audit_read_the_same_charge_removed_after_a_resend(kind, third, rule):
++    """The states read EMA's line by its claim link (ema_link_map, as a live store has it). The first submission's claim
++    file (C001, Sep 22) is no new bill of the service the payer denied again on Oct 10: the item is done as a charge a
++    person removed (charge_removed, on the owner's report of staff write-offs), and the audit holds the line by that
++    decision. A claim file under another claim id sent the day of the denial is the service billed again: done as moved
++    (charge_moved, naming that claim file), and the audit counts the line apart."""
++    c = kind.conn
++    _resent_then_removed(c, third)
++    c.execute("INSERT INTO ema_link_map (link, bill, claim_id, method, conflict, facility) VALUES (951, ?, ?, 'test', 0, 0)",
++              (BILL, BILL + "C002"))
++    c.commit()
++    Detector(kind.store, "d1", today=TODAY).run()
++    kind.reopen()
++    got = [tuple(x) for x in kind.conn.execute("""SELECT patient_control_number, work_state, state_rule, state_basis FROM findings
++                                                   WHERE patient_control_number LIKE ? AND procedure_code = '99213'""", (BILL + "%",))]
++    assert [x[:3] for x in got] == [(BILL + "C002", "done", rule)], got
++    r = _row(kind)
++    if third:
++        assert "billed again on Oct 10, 2026 under another claim id" in got[0][3], got[0][3]
++        assert (r["gap_n"], r["held_n"], r["voided_n"], r["voided_cents"]) == (0, 0, 1, 9000)
++    else:
++        assert "billed again" not in got[0][3] and "owner's report of staff write-offs" in got[0][3], got[0][3]
++        assert (r["gap_n"], r["listed_n"], r["held_n"], r["held_cents"], r.get("voided_n", 0)) == (0, 0, 1, 9000, 0)
++
++
+ # =========================================================================== TB12: a takeback of a voided claim's payment
+ @pytest.mark.parametrize("sends, apart", [
+     ([("K1", "ZZ00T0021C001", "2026-04-15", "8")], True),                     # voided, then the payer took its payment back
+diff --git a/tests/test_guard_a_settled.py b/tests/test_guard_a_settled.py
+index 04b32c9f7bbff968f6bd91ef34202be7f3077a96..b2c9be68be9f21180d480cf5e6939cbbd622a52a 100644
+--- a/tests/test_guard_a_settled.py
++++ b/tests/test_guard_a_settled.py
+@@ -20,6 +20,8 @@ from __future__ import annotations
+ 
+ import datetime as dt
+ 
++import pytest
++
+ from remitwatch import actions, codes, settled, states
+ from tests import ema_fixtures as F
+ from tests.test_guard_a import send_837
+@@ -102,6 +104,33 @@ def test_h_a_charge_ema_took_off_the_claim_is_a_persons_decision(store, ledger,
+     assert x["evidence"][0]["kind"] == "reversal" and "owner's report" in x["state_basis"]
+ 
+ 
++@pytest.mark.parametrize("sub, day, rule", [
++    (1, "2026-03-05", "charge_removed"),         # C001: the claim's first submission, sent before the answer
++    (3, "2026-03-27", "charge_removed"),         # another claim id, sent the day before the answer
++    (3, "2026-03-28", "charge_moved"),           # the day of the answer: the service billed again
++    (3, "2026-04-05", "charge_moved"),           # or later
++])
++def test_h_an_837_sent_before_the_payers_answer_is_no_new_bill_of_the_charge_taken_off(store, ledger, tmp_path, sub, day, rule):
++    """DN9: EMA gives each submission of a bill its own claim id (C001, C002...). The item's answer (Mar 28) is the payer's
++    denial of the claim sent again as C002, and a person then took the charge off in EMA (Apr 10). An 837 of the bill under
++    another claim id sent before that answer is an earlier submission of the claim, never a new bill: the charge was
++    removed (charge_removed, on the owner's report of staff write-offs). One sent the day of the answer or later is the
++    service billed again (charge_moved, naming that 837)."""
++    pcn = F.claim_id(1, sub=2)
++    tk = denied(store, reason=("CO", "16"), pcn=pcn)
++    item(store, signal="DENIED_MISSING_INFO", category="denial", carc="16", patient_control_number=pcn, line_key=line_key(store, tk),
++         claim_key=f"{tk}-0", transaction_key=tk, evidence={"ema_link": F.link_no(1)})
++    load(store, ledger, tmp_path, [charge(F.link_no(1), amount=150, posted=D(2026, 3, 4)),
++                                   charge(F.link_no(1), amount=-150, units=-1.0, posted=D(2026, 4, 10)), later()])
++    send_837(store, day=day, payer="BLUE CROSS TEST", payer_id="BCBS1", sub=sub)
++    x = st(store, "2026-06-01")
++    assert (x["work_state"], x["rule"]) == ("done", rule), x["state_basis"]
++    if rule == "charge_moved":
++        assert [r["kind"] for r in x["evidence"]] == ["reversal", "rebill"] and x["evidence"][1]["date"] == day
++    else:
++        assert [r["kind"] for r in x["evidence"]] == ["reversal"] and "owner's report" in x["state_basis"], x["state_basis"]
++
++
+ def test_h_a_line_that_never_carried_the_charge_proves_nothing_unless_the_payer_named_another(store, ledger, tmp_path):
+     """e1b851d2 (judged right): EMA's line holds only the payer's $0 posting and the denial is a missing-information one:
+     the charge may sit on a line EMA keys another way, so it is worked as before. The same line after a coverage denial
+-- 
+2.43.0
+

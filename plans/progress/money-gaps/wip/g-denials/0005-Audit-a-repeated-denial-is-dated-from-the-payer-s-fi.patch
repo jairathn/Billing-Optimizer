@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:54:19 +0000
-Subject: [PATCH 05/10] Audit: a repeated denial is dated from the payer's
+Subject: [PATCH 05/11] Audit: a repeated denial is dated from the payer's
  first decision where its rule says so (DN3)
 
 The denial rule dated every denial from the payer's newest answer. A payer whose

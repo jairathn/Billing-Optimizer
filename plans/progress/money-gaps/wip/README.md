@@ -1,4 +1,4 @@
-# Work in progress, checkpoint of 11 Dec 2026, 05:40 UTC: holdings and states merged, round 1b in review
+# Work in progress, checkpoint of 11 Dec 2026, 06:45 UTC: holdings and states merged, round 1b answering its reviews
 
 Thirteen builders worked on the fixes marked next in the catalog, one group each, in their own worktrees made at the
 branch head 0a348cbd; ten of them left work. A usage limit stopped them all at about 06:00 UTC on 10 Dec; four runs
@@ -38,7 +38,8 @@ g-writeoffs 6 and 2, g-short_payments 1 and 2, g-takebacks 15 and 0, g-holdings 
 7 and 0, g-denials 10 and 0, g2-unanswered 10 and 0, g2-unposted 4 and 2, g2-unposted_detect and g2-unanswered_detect 0
 and 0, g3-second_audit 6 and 2, g3-second_detect 5 and 2 (commits, then files in hand).
 At 05:40 round 1b's four builders were done (g-writeoffs 12 and 0, g-short_payments 5 and 0, g-detection 7 and 0,
-g-denials 10 and 0) and its reviews under way. `save.sh` now writes `uncommitted.diff` with full blob ids too,
+g-denials 10 and 0) and its reviews under way.
+At 06:45: g-denials 11 and 0 (its answer to the review), g-writeoffs 12 and 2 (its answer in hand), the others as before. `save.sh` now writes `uncommitted.diff` with full blob ids too,
 so it is the same file in any clone.
 
 ## What each folder holds
