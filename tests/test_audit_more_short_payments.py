@@ -1,20 +1,25 @@
 """
-Money on the table: the weekly self-audit's short-payment rule (selfcheck._cov_short_pay) reads two more things about a
-line as detection reads them, so it never counts as money on no list a line detection rightly leaves alone:
+Money on the table: the weekly self-audit's short-payment rule (selfcheck._cov_short_pay) reads three more things about
+a line as detection reads them, so it never counts as money on no list a line detection rightly leaves alone:
 
-- SP3, the place of service. A service in a facility setting (a hospital, a surgery center, a telehealth visit: codes.
+- SP3, the setting. A service in a facility setting (a hospital, a surgery center, a telehealth visit: codes.
   FACILITY_POS) is paid the payer's lower facility rate. The audit read no place of service and held such a line to the
   payer's office rate. It now reads the place of service as detection does (the remittance's CLP08, else the claim id's
-  latest 837: a correction first, then the newest file) and keys the payer's rates by setting. A facility line with no
-  facility rate of its own is counted apart, never a line in the gap.
+  latest 837: a correction first, then the newest file; else the claim's EMA location, where the remittances show the
+  location is one setting) and keys the payer's rates by setting. A line nothing places that the payer allowed its own
+  facility rate is held to that rate. A facility line with no facility rate of its own is counted apart, never a line
+  in the gap.
 - SP8, a later procedure's share. A payer pays a claim's second and later reducible procedures (codes.MPPR_CODES) a
   share of their rate: the usual half, or the share its own remittances teach. The audit read no ranking: it held a
   later procedure to the full rate, with a band of two points around 50, 75 and 25 percent, and counted a line paid 45
   percent, or a learned share's cut, as short, and a line short of its share at the full rate's gap. It now ranks a
   claim's reducible procedures as detection does (highest allowed first), reads the payer's rates on first procedures
   only, and holds a second or later one, or one cut under the payer's multiple-procedure reason (CARC 59), to the payer's
-  share for that year and rank, seven points either way (detection's MPPR_EXCESS): short of it, it is counted at what it
-  is short of the share.
+  share for that year and rank, less seven points (detection's MPPR_EXCESS starts below that): short of it, it is
+  counted at what it is short of the share.
+- SP6, a rate too few lines show. Detection calls no line short on a rate fewer than 20 of the payer's lines show
+  (_backed: trace finding T-N4). The audit read a rate from 8 lines and counted every line short of it as money no list
+  holds. A line short of a rate fewer than 20 lines show is now counted apart (the row's note), never a line in the gap.
 
 Invented data only: made-up claim ids (ZZ00T....), payers, plans and amounts (tests/test_selfcheck.py's builders). Every
 test runs on the server's file store, the compact store of the serverless host and that store's image opened again (the
