@@ -1,0 +1,198 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 07:54:33 +0000
+Subject: [PATCH 7/8] Money on the table: a line nothing places is held to a
+ facility amount five lines show (SP3)
+
+A line whose setting nothing names (no place of service on its remittance, an 837 or its EMA
+location) that the payer allowed its own facility amount was priced at the facility, and detection
+holds it to that amount (usual_rate). The audit passed it only where it read a facility rate itself:
+eight plain lines, 60% at one amount, of the line's own year. Detection's facility rate record rests
+on five clean lines (those under a modifier that does not price them apart among them), whatever their
+share, a tie going to the higher amount, and it reads the record of the line's year, else the year
+before's, else the year after's. So a line allowed the facility amount six lines show, or the year
+before's, was counted $30 short of the office rate: a gap detection never lists, which the base's
+pooled 10% rule had passed.
+
+The rule now keeps the payer's facility amount for each code and year as that record reads it, and
+passes a line nothing places that was allowed it within a cent: the amount of the line's year, else
+the year before's, else the year after's, the first it finds. Four facility lines are still no
+record, the lower amount of a tie is not the record's, and lines the payer prices apart (52) are no
+part of it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py                 | 51 +++++++++++++++++--------
+ tests/test_audit_more_short_payments.py | 47 ++++++++++++++++++++++-
+ 2 files changed, 81 insertions(+), 17 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 7e4842f4652b79baf8e7fa1a0e5b79e4b62734c4..ae0d6b6aa0c948e890ba287b5283ba7d1d3c0293 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7245,6 +7245,9 @@ PLAN_RATE_MIN_LINES = 3
+ # SHORT_PAY_BACKED of the payer's clean first procedures of the code back, under a modifier that does not price them apart
+ # too, and FULL_SHARE wants SHORT_PAY_SHARE of them at the rate)
+ SHORT_PAY_MIN_LINES, SHORT_PAY_BACKED, SHORT_PAY_SHARE = 8, 20, 0.6
++# detection keeps a payer's rate record for a code, year and setting on this many of its clean first procedures, whatever
++# their share (_build_yardsticks): a line nothing places that the payer allowed its facility record's amount is held to it
++SHORT_PAY_RECORD_LINES = 5
+ 
+ 
+ def _office_states(conn: sqlite3.Connection) -> dict[str, str]:
+@@ -7537,17 +7540,19 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     location's claims name where the location is one setting (temp.sc_pos), and the rates of a payer and of its plans
+     are kept by setting (codes.pos_class), so a line in a facility setting (a hospital, a surgery center, a telehealth
+     visit) is held to the payer's facility rate, which is lower than its office rate; a line nothing places, allowed the
+-    payer's facility rate, was priced at the facility and is held to it. A facility line whose payer has no facility
+-    rate of its own is counted apart, with what it falls below the office rate (the most it could be short; the row's
+-    note, inside its window), never a line: nothing proves it short. Its lines are read in streamed passes (the rates,
+-    the lines short of them, the rates of their plans), never held in memory at once: the audit's peak is here, on the
+-    serverless host's tidy run. A rate proves no line short unless the payer's lines prove it as detection's evidence
+-    rule does (_backed and FULL_SHARE, trace finding T-N4: detection lists none): 20 or more of its clean first
+-    procedures of the code that year in that setting (SHORT_PAY_BACKED: those with no modifier and those under one that
+-    does not price them apart, such as 25 beside a procedure, 59 or RT), 60% of them at the rate (SHORT_PAY_SHARE). A
+-    line short of a rate they do not prove is counted apart, with what it falls short of that rate (the row's note,
+-    inside its window), never a line, so the edge stays named on the page and never sends anyone after money no rule
+-    can show."""
++    payer's facility amount, was priced at the facility and is held to it (the amount of detection's facility rate
++    record: on five of the payer's clean facility lines or more, SHORT_PAY_RECORD_LINES, whatever their share, a tie to
++    the higher amount; of the line's year, else the year before's, else the year after's: _record_amount). A facility
++    line whose payer has no facility rate of its own is counted apart, with what it falls below the office rate (the
++    most it could be short; the row's note, inside its window), never a line: nothing proves it short. Its lines are
++    read in streamed passes (the rates, the lines short of them, the rates of their plans), never held in memory at
++    once: the audit's peak is here, on the serverless host's tidy run. A rate proves no line short unless the payer's
++    lines prove it as detection's evidence rule does (_backed and FULL_SHARE, trace finding T-N4: detection lists none):
++    20 or more of its clean first procedures of the code that year in that setting (SHORT_PAY_BACKED: those with no
++    modifier and those under one that does not price them apart, such as 25 beside a procedure, 59 or RT), 60% of them
++    at the rate (SHORT_PAY_SHARE). A line short of a rate they do not prove is counted apart, with what it falls short
++    of that rate (the row's note, inside its window), never a line, so the edge stays named on the page and never sends
++    anyone after money no rule can show."""
+     conn = facts.conn
+     if not facts.has_835:
+         return []
+@@ -7576,6 +7581,14 @@ def _short_pay_tables(conn: sqlite3.Connection, mppr) -> None:
+     _mppr_table(conn, mppr)
+ 
+ 
++def _record_amount(amounts: dict, base: str, code: str, yr: str) -> int | None:
++    """The amount of the payer's rate record for a code (`amounts`: {(base, code, year): amount}) as detection reads one
++    for a line of year `yr` (_own_yard): the year's own, else the year before's, else the year after's, the first it
++    finds; None where none of the three has one."""
++    years = (yr, str(int(yr) - 1), str(int(yr) + 1)) if yr.isdigit() else (yr,)
++    return next((amounts[(base, code, y)] for y in years if (base, code, y) in amounts), None)
++
++
+ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     """_cov_short_pay's passes, beside SHORT_PAY_TABLES: the rates by rate base and setting (first procedures only), the
+     rates the payer's lines prove, and the payer's shares of them for later procedures; the lines short of them; the rates
+@@ -7616,10 +7629,15 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     # procedures of the code that year in that setting, SHORT_PAY_SHARE of them at the rate. Counting the plain lines alone
+     # called a rate thin that its visits with 25 prove, and proved one its visits with 25 at half leave unproven
+     proven = set()
++    # and the payer's facility amount for each code and year, as detection's facility rate record reads it: on
++    # SHORT_PAY_RECORD_LINES of those lines or more, any share, a tie to the higher amount (full_rate)
++    fac_amount: dict[tuple, int] = {}
+     for k, cnt in backing.items():
+         nb = sum(cnt.values())
+         if k in usual and nb >= SHORT_PAY_BACKED and cnt.get(usual[k][0], 0) >= SHORT_PAY_SHARE * nb:
+             proven.add(k)
++        if k[3] == "facility" and nb >= SHORT_PAY_RECORD_LINES:
++            fac_amount[k[:3]] = max(cnt.items(), key=lambda kv: (kv[1], kv[0]))[0]
+     del backing
+     shares = _mppr_shares(later_paid, usual)
+     del later_paid
+@@ -7645,9 +7663,12 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+             continue
+         if not pos:
+             # nothing names its setting (no place of service on its remittance, an 837 or its EMA location) and the payer
+-            # allowed it its own facility rate: priced at the facility, it is held to that rate (detection's usual_rate)
+-            fac = usual.get((base, code, yr, "facility"))
+-            if fac and abs(allowed - fac[0]) <= 1:
++            # allowed it its own facility amount: priced at the facility, it is held to that amount (detection's
++            # usual_rate, which reads the facility record of the line's year, else the year before's or after's). The
++            # facility rate of the line's year alone, on eight lines, counted short of the office rate a line the base's
++            # pooled 10% rule passed
++            fac = _record_amount(fac_amount, base, code, yr)
++            if fac and abs(allowed - fac) <= 1:
+                 continue
+         if lcn and (pcn, svc, code, paid_on, lcn) in splits:
+             # a service the payer split (pieces sharing its line control number on one remittance): judged together
+@@ -7661,7 +7682,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+             continue
+         short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated,
+                       share, rkey not in proven))
+-    del usual, proven, splits
++    del usual, proven, fac_amount, splits
+     if not short:
+         return []
+     # the plans of the lines short of their base's rate, and the rates those plans pay the code that year in that setting
+diff --git a/tests/test_audit_more_short_payments.py b/tests/test_audit_more_short_payments.py
+index 8aca38224b8e7878271ac0f0405d60013dc35446..3282f35398a1b17f0ba87a442a4a6fd36c52765c 100644
+--- a/tests/test_audit_more_short_payments.py
++++ b/tests/test_audit_more_short_payments.py
+@@ -7,8 +7,9 @@ a line as detection reads them, so it never counts as money on no list a line de
+   payer's office rate. It now reads the place of service as detection does (the remittance's CLP08, else the claim id's
+   latest 837: a correction first, then the newest file; else the claim's EMA location, where the remittances show the
+   location is one setting) and keys the payer's rates by setting. A line nothing places that the payer allowed its own
+-  facility rate is held to that rate. A facility line with no facility rate of its own is counted apart, never a line
+-  in the gap.
++  facility amount is held to that amount: the amount of detection's facility rate record, on five facility lines or
++  more whatever their share, of the line's year, else the year before's, else the year after's. A facility line with no
++  facility rate of its own is counted apart, never a line in the gap.
+ - SP8, a later procedure's share. A payer pays a claim's second and later reducible procedures (codes.MPPR_CODES) a
+   share of their rate: the usual half, or the share its own remittances teach. The audit read no ranking: it held a
+   later procedure to the full rate, with a band of two points around 50, 75 and 25 percent, and counted a line paid 45
+@@ -361,6 +362,48 @@ def test_a_line_nothing_places_allowed_the_payers_facility_rate_is_held_to_it(ki
+     assert lines == ([(_key(31, "11102"), gap)] if gap else []), (case, lines)
+ 
+ 
++# the days the lines of a year are seen and paid on, read on Mar 1, 2026 (inside every window)
++YEAR_DAYS = {2025: ("2025-12-15", "2026-01-10"), 2026: ("2026-01-15", "2026-02-05")}
++UNPLACED_RECORD_CASES = {
++    # case: the payer's facility lines for 11102 (how many, what each was allowed, their modifiers, their year); what the
++    # line nothing places was allowed and its year; the gap it leaves (the office rate is $100 on sixty lines of its year)
++    "six_lines": ([(6, 70, None, 2026)], 70, 2026, 0),
++    "five_lines": ([(5, 70, None, 2026)], 70, 2026, 0),
++    "four_lines": ([(4, 70, None, 2026)], 70, 2026, 3000),
++    "a_tie_goes_to_the_higher_amount": ([(5, 70, None, 2026), (5, 65, None, 2026)], 70, 2026, 0),
++    "the_lower_amount_of_a_tie": ([(5, 70, None, 2026), (5, 65, None, 2026)], 65, 2026, 3500),
++    "lines_naming_a_distinct_lesion": ([(3, 70, None, 2026), (3, 70, ["XS"], 2026)], 70, 2026, 0),
++    "lines_priced_apart": ([(3, 70, None, 2026), (3, 70, ["52"], 2026)], 70, 2026, 3000),
++    "the_year_before": ([(25, 70, None, 2025)], 70, 2026, 0),
++    "the_year_after": ([(25, 70, None, 2026)], 70, 2025, 0),
++    "the_years_own_amount_first": ([(6, 65, None, 2026), (25, 70, None, 2025)], 70, 2026, 3000),
++}
++
++
++@pytest.mark.parametrize("case", sorted(UNPLACED_RECORD_CASES))
++def test_a_line_nothing_places_is_held_to_a_facility_amount_five_of_the_payers_lines_show(kind, case):
++    """Detection keeps a payer's facility rate record for a code on five of its clean facility lines or more, whatever
++    their share, a tie going to the higher amount (_build_yardsticks), those under a modifier that does not price them
++    apart among them. It holds a line nothing places to the record's amount where the payer allowed it that amount, to
++    the cent (usual_rate), reading the record of the line's year, else the year before's, else the year after's
++    (_own_yard): the first it finds, whatever the others say. The audit read a facility rate on eight lines, 60% at one
++    amount, of the line's year only, and counted such a line $30 short of the $100 office rate: money no list holds
++    (the base's pooled 10% rule had passed it). Four facility lines are no record: the office rate holds the line. Of a
++    tie, the lower amount is not the record's. Lines the payer prices apart (52) are no part of it. Where the line's
++    year has a record of its own ($65), the year before's ($70) is never read."""
++    c = kind.conn
++    fac, allowed, yr, gap = UNPLACED_RECORD_CASES[case]
++    svc, paid_on = YEAR_DAYS[yr]
++    _rate(c, "11102", 100, 60, start=400, pos="11", svc=svc, paid_on=paid_on)
++    start = 500
++    for n, paid, mods, y in fac:
++        _rate(c, "11102", paid, n, start=start, pos="22", svc=YEAR_DAYS[y][0], paid_on=YEAR_DAYS[y][1], mods=mods)
++        start += 50
++    _visit(c, 31, "11102", allowed, svc=svc, paid_on=paid_on)
++    r, lines, _w = _short(kind, "2026-03-01")
++    assert [x for x in lines if x[0].startswith("ZZ00T0031")] == ([(_key(31, "11102", svc), gap)] if gap else []), (case, lines)
++
++
+ def test_a_surgery_centers_own_bill_is_still_left_alone(kind):
+     """A bill of the practice's own surgery center (an F bill) is the center's, priced on its own schedule: never judged
+     and never counted apart, whatever place of service it names."""
+-- 
+2.43.0
+

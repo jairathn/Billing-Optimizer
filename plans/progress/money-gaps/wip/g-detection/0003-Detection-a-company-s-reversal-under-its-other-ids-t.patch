@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:29:37 +0000
-Subject: [PATCH 3/8] Detection: a company's reversal under its other ids takes
+Subject: [PATCH 3/9] Detection: a company's reversal under its other ids takes
  back its payment (TB2, in part)
 
 A reversal sent under another payer id, another name and another payer claim

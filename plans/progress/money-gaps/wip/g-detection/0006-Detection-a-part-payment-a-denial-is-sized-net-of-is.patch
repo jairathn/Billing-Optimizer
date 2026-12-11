@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 04:03:27 +0000
-Subject: [PATCH 6/8] Detection: a part payment a denial is sized net of is no
+Subject: [PATCH 6/9] Detection: a part payment a denial is sized net of is no
  new money to the precision checks (DN2 review)
 
 Found in review of 97699fa: a denial listed at the rest of a part payment

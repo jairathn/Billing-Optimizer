@@ -1,4 +1,4 @@
-# Work in progress, checkpoint of 11 Dec 2026, 07:50 UTC: round 1b answering its last two reviews
+# Work in progress, checkpoint of 11 Dec 2026, 08:55 UTC: round 1b in its last reviews, the list fixes building
 
 Thirteen builders worked on the fixes marked next in the catalog, one group each, in their own worktrees made at the
 branch head 0a348cbd; ten of them left work. A usage limit stopped them all at about 06:00 UTC on 10 Dec; four runs
@@ -42,6 +42,7 @@ g-denials 10 and 0) and its reviews under way.
 At 06:45: g-denials 11 and 0 (its answer to the review), g-writeoffs 12 and 2 (its answer in hand), the others as before. `save.sh` now writes `uncommitted.diff` with full blob ids too,
 so it is the same file in any clone.
 At 07:50: g-writeoffs 14 and 0 (its answer to the review committed), g-detection 8 and 0, g-short_payments 5 and 2 (their answers to the reviews in hand), the others as before.
+At 08:55: g-short_payments 8 and 0, g-detection 9 and 0 (their answers to the reviews committed; their re-reviews running), the others as before. The list fixes (plans/progress/list-quality/, save_list.sh) are saved beside them: l-unposted 2 and 5, l-story 3 and 4, l-states 7 and 0, l-patient 3 and 0.
 
 ## What each folder holds
 

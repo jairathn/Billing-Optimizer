@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 08:00:54 +0000
+Subject: [PATCH 9/9] Tests: the clinicians of the rate review world are the
+ invented ones the rate tests already use (DN2 review)
+
+The world of a clinician's own level named its two clinicians by number in
+the test itself. It now takes the invented clinicians of
+tests/test_sizes_and_rates.py, so the test file writes no number of that
+shape. No rule changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_detect_more_money_gaps.py | 4 +---
+ 1 file changed, 1 insertion(+), 3 deletions(-)
+
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index 02b6118f56e18b762dd0d1797508670c6304c808..b0b76cf2ae958c41cb1455896b8e1d3297e0f285 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -46,6 +46,7 @@ from remitwatch import selfcheck as sc  # noqa: E402
+ from remitwatch.detect import Detector  # noqa: E402
+ from tests.test_audit_money_rules import _env, kind  # noqa: E402,F401  (the three store kinds, the clean environment)
+ from tests.test_selfcheck import TODAY, add_item, ema_line, remit  # noqa: E402
++from tests.test_sizes_and_rates import DOC, DOC2  # noqa: E402  (two invented clinicians)
+ 
+ SVC = "2026-09-10"                  # the date of service of the denied visit
+ TC = dict(payer="TESTCARE HEALTH", payer_id="TC001")
+@@ -441,9 +442,6 @@ def test_the_part_payment_a_denial_is_sized_net_of_is_no_new_money_to_the_precis
+ 
+ 
+ # ---------------------------------------------- DN2 review: who carries the rest, whose answer it is, the level denial's rest
+-DOC, DOC2 = "1555555551", "1555555552"      # invented clinicians' NPIs (tests/test_sizes_and_rates.py's)
+-
+-
+ def _visits(c, allowed: float, n: int, start: int, svc: str = "2026-02-01", paid_on: str = "2026-02-05", plan: str | None = None,
+             **kw) -> None:
+     """n visits (99213, charged $150) the payer allowed `allowed`: 80% of it paid, PR-2 the rest, CO-45 the charge above it.
+-- 
+2.43.0
+

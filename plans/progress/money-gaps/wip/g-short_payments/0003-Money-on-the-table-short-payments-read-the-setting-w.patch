@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 05:16:40 +0000
-Subject: [PATCH 3/5] Money on the table: short payments read the setting where
+Subject: [PATCH 3/8] Money on the table: short payments read the setting where
  nothing else names it (SP3)
 
 Checking SP3, the short-payment rule still read a line's setting apart from

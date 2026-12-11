@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 05:23:34 +0000
-Subject: [PATCH 4/5] Money on the table: a rate too few lines show counts its
+Subject: [PATCH 4/8] Money on the table: a rate too few lines show counts its
  short lines apart (SP6)
 
 Detection calls no line short on a rate fewer than 20 of the payer's clean

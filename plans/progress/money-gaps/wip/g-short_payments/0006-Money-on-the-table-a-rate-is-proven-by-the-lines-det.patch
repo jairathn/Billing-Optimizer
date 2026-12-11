@@ -1,3 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 07:49:16 +0000
+Subject: [PATCH 6/8] Money on the table: a rate is proven by the lines
+ detection's evidence rule counts (SP6)
+
+The short-payment rule called a payer's rate thin on its plain lines alone. Detection proves a rate
+on all its clean first procedures of the code, those under a modifier that does not price them apart
+(25 beside a procedure, 59 or XS for a distinct lesion, RT for a side) among them, and wants 60% of
+them at the rate. So a visit short of a rate that visits with 25 prove was counted apart while
+detection listed it, and its item left the measure; and a rate that visits with 25 at half leave
+unproven still held a plain visit short: a gap detection never lists.
+
+The rule now counts, beside the plain lines it reads the rate on, the payer's clean first procedures
+of the code that year in that setting. A rate holds a line short only where 20 or more of them back
+it, 60% of them at it; a line short of any other rate is counted apart, as before. The page's note on
+those lines says both. Later procedures and lines the payer prices apart (52) still prove nothing.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py                 |  71 ++++++++++------
+ tests/test_audit_more_short_payments.py | 103 ++++++++++++++++++++++--
+ 2 files changed, 143 insertions(+), 31 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index e67b2516d6f877ea046648e36fdbbf6503811689..7e4842f4652b79baf8e7fa1a0e5b79e4b62734c4 100644
 --- a/remitwatch/selfcheck.py
@@ -144,10 +169,25 @@ index e67b2516d6f877ea046648e36fdbbf6503811689..7e4842f4652b79baf8e7fa1a0e5b79e4
          out.append(f"{_lines_word(r['no_facility_rate_n'])} in a facility setting whose payer has no facility rate of its own on "
                     f"file: up to {_dollars(r['no_facility_rate_cents'])} below its office rate, which a facility setting is "
 diff --git a/tests/test_audit_more_short_payments.py b/tests/test_audit_more_short_payments.py
-index 761a2885bb2e74ab24618e884a574bb729229120..c98be4208a92c6f0e797a1d5fdc3ef1810cb6e60 100644
+index 761a2885bb2e74ab24618e884a574bb729229120..8aca38224b8e7878271ac0f0405d60013dc35446 100644
 --- a/tests/test_audit_more_short_payments.py
 +++ b/tests/test_audit_more_short_payments.py
-@@ -45,11 +45,14 @@ OTHER_PAYER = dict(payer=OTHER["payer"], payer_id=OTHER["payer_id"])
+@@ -17,9 +17,11 @@ a line as detection reads them, so it never counts as money on no list a line de
+   only, and holds a second or later one, or one cut under the payer's multiple-procedure reason (CARC 59), to the payer's
+   share for that year and rank, less seven points (detection's MPPR_EXCESS starts below that): short of it, it is
+   counted at what it is short of the share.
+-- SP6, a rate too few lines show. Detection calls no line short on a rate fewer than 20 of the payer's lines show
+-  (_backed: trace finding T-N4). The audit read a rate from 8 lines and counted every line short of it as money no list
+-  holds. A line short of a rate fewer than 20 lines show is now counted apart (the row's note), never a line in the gap.
++- SP6, a rate too few lines show. Detection calls no line short on a rate the payer's lines do not prove (_backed and
++  FULL_SHARE: trace finding T-N4): twenty or more of its clean first procedures of the code, those under a modifier that
++  does not price them apart (25 beside a procedure, 59 or XS for a distinct lesion, RT for a side) among them, 60% of
++  them at the rate. The audit read a rate from 8 lines and counted every line short of it as money no list holds. A
++  line short of a rate the payer's lines do not prove is now counted apart (the row's note), never a line in the gap.
+ 
+ Invented data only: made-up claim ids (ZZ00T....), payers, plans and amounts (tests/test_selfcheck.py's builders). Every
+ test runs on the server's file store, the compact store of the serverless host and that store's image opened again (the
+@@ -45,11 +47,14 @@ OTHER_PAYER = dict(payer=OTHER["payer"], payer_id=OTHER["payer_id"])
  
  # ------------------------------------------------------------------------------------------------------------ the world
  def _visit(c, n: int, code: str, paid: float, *, pos: str | None = None, charge: float = 150, svc: str = SP_SVC,
@@ -165,7 +205,7 @@ index 761a2885bb2e74ab24618e884a574bb729229120..c98be4208a92c6f0e797a1d5fdc3ef18
      if pos or group:
          c.execute("UPDATE claims SET facility_type_code = ?, group_number = ? WHERE claim_key = (SELECT claim_key FROM lines "
                    "WHERE line_key = ?)", (pos, group, lk))
-@@ -782,12 +785,94 @@ def test_a_line_short_of_a_rate_fewer_than_twenty_lines_show_is_counted_apart_ne
+@@ -782,12 +787,94 @@ def test_a_line_short_of_a_rate_fewer_than_twenty_lines_show_is_counted_apart_ne
      assert lines == ([(_key(31, "17110"), gap)] if gap else []), (case, lines)
      assert (r.get("thin_rate_n"), r.get("thin_rate_cents")) == (apart, 2000 * apart), (case, r)
      if apart:
@@ -262,3 +302,6 @@ index 761a2885bb2e74ab24618e884a574bb729229120..c98be4208a92c6f0e797a1d5fdc3ef18
  @pytest.mark.parametrize("rate_lines", [8, 7])
  def test_a_rate_is_still_read_on_eight_lines_or_more(kind, rate_lines):
      """The audit still reads a rate on eight lines or more (60% of them at one amount), to count apart the lines short of
+-- 
+2.43.0
+
