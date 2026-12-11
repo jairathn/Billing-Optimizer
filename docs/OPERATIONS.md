@@ -611,7 +611,9 @@ answer to that A/R, carry the claim the payer answered, and hold no claim of the
 11 Dec 2026: such a note waited a month on a Medicaid plan's missing referral that nobody had fixed). The denial's own
 work is then due, and its step first asks to check the claim's history in EMA: a claim sent through the payer's portal
 after the answer leaves no 837. A claim the 837s show after the answer, a feed that ends before that A/R, and a note that
-records a call or an appeal too keep holding the item as before.
+records a call or an appeal too keep holding the item as before. The serverless site's drawer asks the same first: each
+analysis keeps how far the 837 feed runs (meta `states:span_837`), and the dashboard's copy, which holds only the items'
+own bills of the 837s, reads it from there (the review of 11 Dec 2026).
 
 Where and when: each site reads its own notes when it reads an A/R report, and only where `ANTHROPIC_API_KEY` is set (the
 practice's business associate agreement with Anthropic covers it). The patient's name, record number and claim numbers,

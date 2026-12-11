@@ -63,6 +63,9 @@ FOLLOW_UP_MARGIN = 14           # a follow-up of work nobody can confirm falls d
 APPEAL_WAIT = {"medicare": 60, "medicare_advantage": 60, "medicaid": 30, "commercial": 30, "supplement": 30, "tricare": 45,
                "va": 45, "other": 45}
 RESPONSE_KEY = "states:response_days"
+# the days the 837 feed on file runs from and to, as the analysis read them (save_span_837): the dashboard's copy keeps only
+# the items' own bills of the 837s, so it reads the feed's span from here
+SPAN_837_KEY = "states:span_837"
 CHUNK = 500
 
 MONEY = ("denial", "bundling", "downcoding", "underpayment")
@@ -209,9 +212,9 @@ CORRECTED_AGAIN_RULE = "corrected_denied_again"
 # (detect._set_states)
 RATE_KEPT_SIZES = frozenset({CORRECTED_REST, QMB_SIZE})
 # state rules the dashboard's copy cannot decide again: it keeps no keyed name to tie another claim's answer to the
-# patient (ema_reports.KEY_COLUMNS, no key salt), only the items' own bills of the 837s, so it cannot see how far the
-# 837 feed runs (nothing_sent_since), and no authorization number of a claim (resend_unchanged); its panel shows the state
-# the run stored (story._state_of)
+# patient (ema_reports.KEY_COLUMNS, no key salt), only the items' own bills of the 837s (how far the whole feed runs it reads
+# from the span the analysis stored, span_837, yet nothing_sent_since stays the run's), and no authorization or referral
+# number of a claim (resend_unchanged); its panel shows the state the run stored (story._state_of)
 COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE, NOTHING_SENT_RULE, RESEND_UNCHANGED_RULE})
 # The Work now rules whose work is a call (route_of's 'call' route: the work was done and nothing came, or a payer answered
 # it) and those a person decides first ('decide': EMA shows it settled, a note RemitWatch cannot read, the patient paid what
@@ -644,6 +647,34 @@ def response_table(conn: sqlite3.Connection) -> dict:
         _RESPONSE_CACHE.clear()
     _RESPONSE_CACHE[key] = out
     return out
+
+
+def span_837(conn: sqlite3.Connection) -> tuple:
+    """(first, last): the days the 837 feed on file runs from and to (BHT04 of its claims), (None, None) with none. On the
+    dashboard's copy (meta cache:built), which keeps only the items' own bills of the 837s, the span the analysis stored
+    (SPAN_837_KEY) when it stored one."""
+    try:
+        copy = conn.execute("SELECT 1 FROM meta WHERE key = 'cache:built'").fetchone() is not None
+    except sqlite3.Error:
+        copy = False
+    stored = _meta(conn, SPAN_837_KEY, None) if copy else None
+    if isinstance(stored, list) and len(stored) == 2:
+        return (str(stored[0])[:10] if stored[0] else None, str(stored[1])[:10] if stored[1] else None)
+    if not _table(conn, "claims_837"):
+        return (None, None)
+    lo, hi = conn.execute("SELECT MIN(bht_created), MAX(bht_created) FROM claims_837 WHERE bht_created IS NOT NULL").fetchone()
+    return (str(lo)[:10] if lo else None, str(hi)[:10] if hi else None)
+
+
+def save_span_837(conn: sqlite3.Connection) -> tuple:
+    """Keep the 837 feed's span (span_837, read from the whole store) in meta states:span_837, so the dashboard's copy reads
+    the feed as the analysis did. The detection run calls this once, before the states."""
+    conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute("DELETE FROM meta WHERE key=?", (SPAN_837_KEY,))
+    got = span_837(conn)
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (SPAN_837_KEY, json.dumps(list(got))))
+    conn.commit()
+    return got
 
 
 def save_response_days(conn: sqlite3.Connection) -> dict:
@@ -2099,11 +2130,10 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
     # each payer group's answer time after a send, from the 837s (detect.ANSWER_DAYS_META): how long a bill sent again waits
     ctx["answer_837"] = _meta(conn, "detect:answer_days_837", {}) or {}
     # the days the 837 feed on file runs from and to: only a feed that covers a stretch of time shows that no claim went
-    # in it (correction_lost)
-    ctx["span_837"] = (None, None)
-    if _table(conn, "claims_837"):
-        lo, hi = conn.execute("SELECT MIN(bht_created), MAX(bht_created) FROM claims_837 WHERE bht_created IS NOT NULL").fetchone()
-        ctx["span_837"] = (str(lo)[:10] if lo else None, str(hi)[:10] if hi else None)
+    # in it (correction_lost). The dashboard's copy holds only the items' own bills of the 837s: it reads the span the
+    # analysis read (save_span_837), so its rules read the feed as the run did (the review of 11 Dec 2026, L3: the copy's
+    # drawer never asked to check EMA's claim history first where the server's did, note_of_answered_send)
+    ctx["span_837"] = span_837(conn)
     # guard A (remitwatch.settled): the owner's switches, and the days EMA posted a reason in bulk (no person's decision)
     from . import settled
     ctx["switches"] = settled.switches(conn)

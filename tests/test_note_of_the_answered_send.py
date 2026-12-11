@@ -127,6 +127,7 @@ def test_the_drawer_says_to_check_the_claim_history_then_fix_the_referral(tmp_pa
             s.conn.execute("UPDATE findings SET work_state=?, follow_up_on=?, state_basis=?, state_rule=?, appeal_block=? "
                            "WHERE finding_id='F1'", (st["work_state"], st["follow_up_on"], st["state_basis"], st["rule"], st["appeal_block"]))
             s.conn.commit()
+            states.save_span_837(s.conn)        # as the detection run keeps it for the copy (detect._set_states)
             mem = dashboard_copy(s, tmp_path)
             try:
                 out = story.explain(mem.conn, "F1", today=TODAY)
@@ -140,6 +141,40 @@ def test_the_drawer_says_to_check_the_claim_history_then_fix_the_referral(tmp_pa
     assert "retroactive referral" in n["action"] and "never billed" in n["action"], n["action"]
     words = " ".join(n["steps"])
     assert "corrected claim" in words, words
-    if host == "server":
-        assert n["steps"][0].startswith("First check the claim's history in EMA"), n["steps"]
-        assert "none sent after it" in n["steps"][0], n["steps"][0]
+    # on both hosts (the review of 11 Dec 2026, L3: the copy, which keeps only the items' own bills of the 837s, read the 837
+    # feed's span from them and never set the note aside, so its first step was the referral, never the claim history)
+    assert n["steps"][0].startswith("First check the claim's history in EMA"), (host, n["steps"])
+    assert "none sent after it" in n["steps"][0] and f"they run to {story.day(dd(314))}" in n["steps"][0], n["steps"][0]
+
+
+def test_the_dashboards_copy_reads_the_837_feeds_span_the_analysis_stored(store):
+    """The run keeps the 837 feed's span, read from the whole store (states.save_span_837); the dashboard's copy (meta
+    cache:built) reads it from there, and a store that is no copy reads its own 837s whatever is stored."""
+    x12_837.ensure_schema(store.conn)
+    for key, day_ in (("K837-A", dd(-20)), ("K837-B", dd(314))):
+        store.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, "
+                           "payer_id) VALUES (?,?,?,?,?,?)", (key, F.claim_id(1), day_, "1", PLAN_835, "BIG01"))
+    store.conn.commit()
+    assert states.save_span_837(store.conn) == (dd(-20), dd(314))
+    store.conn.execute("DELETE FROM claims_837 WHERE claim_837_key = 'K837-B'")
+    store.conn.commit()
+    assert states.span_837(store.conn) == (dd(-20), dd(-20)), "the full store reads its own 837s"
+    store.conn.execute("INSERT INTO meta (key, value) VALUES ('cache:built', '1')")
+    store.conn.commit()
+    assert states.span_837(store.conn) == (dd(-20), dd(314)), "the copy reads the span the analysis stored"
+
+
+def test_the_detection_run_keeps_the_837_feeds_span_for_the_copy(tmp_path):
+    """detect._set_states stores the span once a run, before the states, as it stores the payers' answer times (a store
+    with no 837 on file keeps an empty span: the copy then knows none either)."""
+    import json
+
+    from tests.test_dispute_after_corrected_limit import BOOK, CLAIM, PAY
+    from tests.test_payer_windows import _run
+    got = _run(tmp_path, False, BOOK + [CLAIM], PAY, "HUMANA", "61101", today="2026-02-20")
+    s = got.pop("_store")
+    try:
+        row = s.conn.execute("SELECT value FROM meta WHERE key=?", (states.SPAN_837_KEY,)).fetchone()
+        assert row is not None and json.loads(row[0]) == [None, None], row
+    finally:
+        s.close()

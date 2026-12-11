@@ -16114,6 +16114,8 @@ class Detector:
             return
         # each payer group's usual answer time, measured once per run (meta states:response_days; the copy reads it)
         self._ema_step("response_days", states.save_response_days, self.conn)
+        # the 837 feed's span, read from the whole store, which the dashboard's copy reads too (states.span_837)
+        self._ema_step("span_837", states.save_span_837, self.conn)
         outcomes = dict(self.ema_outcomes) if self.ema_on else {}
         reopened = getattr(self, "_overridden", set()) or set()
         for r in items:
