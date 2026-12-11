@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 03:41:53 +0000
+Subject: [PATCH 08/10] Audit: a denial billed again under another date and
+ answered there is that date's money (DN5)
+
+The self-audit read a denial as billed again under another date only when the
+payer paid the new date. When the payer denied the new date too, or put it on
+the patient's share, the audit counted the first date's denial beside the new
+one: one service counted twice, the first date as a gap no item holds, since
+detection's whole-claim rule reads any such answer as the service billed again
+under its right date and makes no item of the first date.
+
+The audit now reads the move as detection does: a first payer's answer of the
+same code on another date after the denial, paid or not, where the denying
+claim had the code on that one date only and nothing was answered on the first
+date since. The new date's line carries the service's money: its payment, or
+its own denial, counted on that line. An answer before the denial, or a claim
+that had the code on two dates, leaves both counted as before. This only takes
+lines out of the gaps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py          | 30 ++++++++++-------
+ tests/test_audit_more_denials.py | 58 ++++++++++++++++++++++++++++++++
+ 2 files changed, 76 insertions(+), 12 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index b33acb503849c06a20fa13e64aa7e384c1f8b75e..41480168d21410cc13c5928ea80c7066b19b66d9 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6145,14 +6145,15 @@ class _Facts:
+ 
+     def rebilled(self, key: tuple, since: str, ck: Any) -> bool:
+         """Whether the practice billed a denied service (bill, date, code) again on the same bill under another code or
+-        another date, and a first payer paid that after the denial (DN5), as detection's whole-claim rule reads it
++        another date, and a first payer answered that after the denial (DN5), as detection's whole-claim rule reads it
+         (detect.settled: 'billed again as', 'billed again under another date'): the same date paid under another code of
+         the same kind (an office visit's level, a biopsy, destruction, excision, repair or Mohs code corrected:
+-        codes.code_category) that no claim or claim file of the bill billed beside the denied code that day; or the same
+-        code paid on another date, where the denying claim had the code on that one date only. Either way nothing may be
+-        answered for the denied code on its date since the denial (the practice sent it again: that answer is the work),
+-        and the payment must still stand (one its payer took back since pays nothing). The new line's money is its own (its
+-        answer, or its own item when short): nothing is left on the denied one."""
++        codes.code_category) that no claim or claim file of the bill billed beside the denied code that day, the payment
++        still standing (one its payer took back since pays nothing); or the same code answered on another date, paid or
++        not, where the denying claim had the code on that one date only. Either way nothing may be answered for the denied
++        code on its date since the denial (the practice sent it again: that answer is the work). The new line's money is
++        its own (its payment; its own item when short; or, under another date, its own denial, counted on that line):
++        nothing is left on the denied one, and one service is never counted twice."""
+         from .codes import code_category
+         b, svc, code = key
+         if not self.has_835 or not b:
+@@ -6178,7 +6179,10 @@ class _Facts:
+                     beside |= {c for c, d in svcs if d == svc}
+             if any(s == svc and c != code and c not in beside and code_category(c) == kind for s, c in paid_since):
+                 return True
+-        if ck is not None and any(c == code and s != svc for s, c in paid_since):
++        # the code a first payer answered on another date since the denial, paid or not (detection's whole-claim rule reads
++        # any such answer): the service billed again under its right date, whose own line carries its money, a denial
++        # there included (counted on that line: counting this one too would count one service twice)
++        if ck is not None and any(c == code and s != svc and st in ("1", "19") and d > since for s, c, d, _p, st, _k in rows):
+             dates = {str(d)[:10] for (d,) in self.conn.execute(
+                 """SELECT DISTINCT service_date FROM lines WHERE claim_key = ?
+                    AND COALESCE(original_procedure_code, procedure_code) = ?""", (ck, code))}
+@@ -6485,9 +6489,10 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     half its usual amount, nor that money and what a later answer moved to the patient reaching 80% of it (for a code
+     paid once per patient and date, what a payer paid for it after the denial on another bill of the same patient counts
+     too: a claim made again under a new bill, or sent to the right payer: _paid_elsewhere, DN4), nor billed again on the
+-    bill under the corrected code or date and paid there after the denial (_Facts.rebilled: DN5), not a code the payer
+-    never pays (5% of 20 answers), worth the usual amount less what came in and what moved to the patient. Each unit
+-    the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
++    bill after the denial under the corrected code and paid there, or under the corrected date and answered there, paid
++    or denied, that line carrying the service's money (_Facts.rebilled: DN5), not a code the payer never pays (5% of 20
++    answers), worth the usual amount less what came in and what moved to the patient. Each unit the answer denied counts
++    (two lines of one code on one date, two lesions: twice the usual amount), and money the same
+     answer paid on another line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is
+     no unit). A copy of a service an answer of the same payer still allows (paid, or put on the patient's share), on any
+     claim of the bill, is no unit either, unless the claim file billed more lines of the code that day than those answers
+@@ -6597,8 +6602,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+         if exp and (got >= SETTLED_SHARE * exp or got + shared >= 0.8 * exp):
+             continue
+         if facts.rebilled(key, str(paid_on), ck):
+-            # billed again on the bill under the corrected code or date, and paid: the money is the new line's (its answer,
+-            # or its own item when short), nothing is left on the denied code (DN5)
++            # billed again on the bill under the corrected code and paid, or under the corrected date and answered: the money
++            # is the new line's (its answer, its own item when short, or its own denial), nothing is left on the denied code
++            # (DN5)
+             continue
+         # the plan facts the product passes for the item (codes.rule_facts: the plan, the payer's name and id, the filing
+         # indicator, the reason, unpaid), so one plan of a group is dated by its own window; from the payer's first denial
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index 9220c44f49bb716dffa98c882f8705c6ccc01722..c39ca8b8742a280993776834c3b5f271ff2c7e63 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -700,6 +700,64 @@ def test_a_recode_across_a_years_end(kind, paid_on, gap):
+     assert (r["gap_n"], r["gap_cents"]) == gap
+ 
+ 
++def _moved(c, status: str = "4", answer: str = "denied", on: str = "2026-10-20", denied_on: str = "2026-10-01", svc: str = SVC,
++           new_svc: str = "2026-09-21") -> None:
++    """The payer's usual $120 for 99214; its CO-16 denial on `denied_on` of the visit's 99214 of `svc` (`status` 4: the claim
++    denied as a whole, 1: the line), then the 99214 billed again under `new_svc` on the bill's next claim id and answered on
++    `on` with nothing paid: denied again (CO-16), or allowed and put on the patient's deductible (PR-1)."""
++    usual(c, code="99214", paid=120, charge=220, start=600)
++    remit(c, denied_on, RB + "C001", [("99214", 220, 0, [("CO", "16", 220)], svc)], status=status)
++    adj = [("CO", "16", 220)] if answer == "denied" else [("PR", "1", 120), ("CO", "45", 100)]
++    remit(c, on, RB + "C002", [("99214", 220, 0, adj, new_svc, {"allowed": 120} if answer != "denied" else {})])
++
++
++@pytest.mark.parametrize("answer, counted", [("denied", [f"{RB}|2026-09-21|99214"]), ("on_the_patients_share", [])])
++@pytest.mark.parametrize("status", ["4", "1"], ids=["whole_claim", "line"])
++def test_a_denial_billed_again_under_another_date_and_answered_there_is_that_dates_money(kind, status, answer, counted):
++    """dn5d with nothing paid: the claim had 99214 on Sep 20 only; after its denial the bill's next claim id billed it under
++    Sep 21, and the payer answered that with nothing paid. The service was billed again under its right date (detection's
++    whole-claim rule: 'billed again under another date'), whose own answer carries its money: denied there, the Sep 21 line
++    is the one denial counted ($120, once, never twice); put on the patient's deductible there, nothing is the payer's."""
++    c = kind.conn
++    _moved(c, status, answer)
++    r = _row(kind)
++    assert [x["key"] for x in gaps(kind.conn, "denials")] == counted
++    assert (r["gap_n"], r["gap_cents"]) == (len(counted), 12000 * len(counted))
++
++
++def test_a_denial_billed_under_another_date_before_it_is_another_service(kind):
++    """The bill's next claim id answered 99214 of Sep 21 (denied) on Sep 25, before the payer denied Sep 20's on Oct 1: billed
++    beside it, never its date corrected after the denial. Both denials are counted."""
++    c = kind.conn
++    _moved(c, "4", on="2026-09-25")
++    r = _row(kind)
++    assert sorted(x["key"] for x in gaps(kind.conn, "denials")) == [f"{RB}|{SVC}|99214", f"{RB}|2026-09-21|99214"]
++    assert (r["gap_n"], r["gap_cents"]) == (2, 24000)
++
++
++def test_detection_and_the_audit_read_the_same_date_moved_and_denied_again(kind):
++    """dn5d with nothing paid, both read: detection makes no item of Sep 20's whole-claim denial ('billed again under another
++    date') and lists Sep 21's denial on its own line item. The audit counts that line, listed, and nothing on Sep 20."""
++    c = kind.conn
++    _moved(c, "4")
++    Detector(kind.store, "d1", today=TODAY).run()
++    got = [tuple(x) for x in c.execute("""SELECT patient_control_number, service_date, work_state FROM findings
++                                           WHERE patient_control_number LIKE ? ORDER BY 1""", (RB + "%",))]
++    assert got == [(RB + "C002", "2026-09-21", "work_now")]
++    r = _row(kind)
++    assert (r["gap_n"], r["listed_n"], r["listed_cents"]) == (0, 1, 12000)
++
++
++def test_a_date_moved_and_denied_again_across_a_years_end(kind):
++    """The visit of Dec 15, 2025, its 99214 denied as a whole claim on Dec 30; billed again under Dec 16 and denied on Jan 5,
++    2026: only the Dec 16 line is counted."""
++    c = kind.conn
++    _moved(c, "4", on="2026-01-05", denied_on="2025-12-30", svc="2025-12-15", new_svc="2025-12-16")
++    r = _row(kind, "2026-02-15")
++    assert [x["key"] for x in gaps(kind.conn, "denials")] == [f"{RB}|2025-12-16|99214"]
++    assert (r["gap_n"], r["gap_cents"]) == (1, 12000)
++
++
+ # ========================================== DN3: a denial repeated by a payer whose window runs from its first decision
+ RS = "ZZ00T0981"
+ RS_KEY = f"{RS}|2026-03-02|99213"
+-- 
+2.43.0
+

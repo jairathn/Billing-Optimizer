@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 04:22:55 +0000
+Subject: [PATCH 6/6] Audit: tests for the write-off rule's modifier, denying
+ payer and Medicaid second payer
+
+A review of the write-off rule's earlier commits (catalog AW6c, AW9b, AW8 (ii)) broke each part on purpose; these parts
+no test caught, and now each has its case, on the file store, the compact store and its image:
+
+- the modifier is the newest denial's, and a denial names it before a payment (AW6c);
+- the payer that denied is named by its denial reasons only: an adjustment of EMA's own, a routine reduction (CO-42) or
+  the money for a next payer (CO-209) posted the same day under another payer never names it, and the denying plan's
+  own name gives its window (a Medicaid plan EMA names by its state) (AW9b);
+- Medicaid's denial counts when Medicaid is not the second payer on file, or none is named: C5 leaves out only the
+  second payer on file's (AW8 (ii)).
+
+No rule changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_more_writeoffs.py | 61 ++++++++++++++++++++++++++++++
+ 1 file changed, 61 insertions(+)
+
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 32ff8919c397c6886ab7cfdc6ba457dc5a72a332..851f57b000aeab9e1c463745caf5dc499e7d1ed9 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -333,6 +333,30 @@ def test_a_write_off_pattern_that_names_a_modifier_holds_the_lines_billed_with_i
+     assert got["held"] == [key[631], key[633], key[634], key[635]] and got["gap"] == [key[632]]
+ 
+ 
++def test_the_modifier_is_the_newest_denials_and_a_denial_names_it_before_a_payment(kind):
++    """Cigna answered a line twice, and the modifier is read as detection's item for the line reads it: on bill 636 it denied
++    the line billed with 59 (Mar 28), then again billed with XS (Apr 10): the newest denial names it, XS; on bill 637 it denied
++    the line billed with 59, then paid $5 billed with RT (Apr 10): a denial names it before a payment, 59. The owner's pattern
++    for 59 holds 637 only; the pattern for XS then holds 636 too."""
++    c = kind.conn
++    usual(c, code="11102", payer="CIGNA", payer_id="CG001", paid=100, charge=200)
++    for n, (paid, adjs, mods) in ((636, (0, [("CO", "97", 200)], '["XS"]')), (637, (5, [("CO", "45", 195)], '["RT"]'))):
++        remit(c, POSTED, f"ZZ00T{n:04d}C001", [("11102", 200, 0, [("CO", "97", 200)], "2026-03-02", {"mods": '["59"]'})],
++              payer="CIGNA", payer_id="CG001")
++        remit(c, "2026-04-10", f"ZZ00T{n:04d}C001", [("11102", 200, paid, adjs, "2026-03-02", {"mods": mods})],
++              payer="CIGNA", payer_id="CG001")
++        written_off(c, n, code="11102", group="Cigna", payer="CIGNA", reasons=(("CO", "97", "bundling"),), charges=20000,
++                    written=20000)
++    k636, k637 = ("ZZ00T0636|2026-03-02|11102", CAT, 10000), ("ZZ00T0637|2026-03-02|11102", CAT, 9500)
++    assert lines_of(kind)["gap"] == [k636, k637]
++    decide(kind.conn, "Cigna|11102|59|CO-97")
++    got = lines_of(kind)
++    assert got["held"] == [k637] and got["gap"] == [k636]
++    decide(kind.conn, "Cigna|11102|XS|CO-97")
++    got = lines_of(kind)
++    assert got["held"] == [k636, k637] and not got["gap"]
++
++
+ 
+ 
+ # ============================================================================== AW9b: the payer that denied
+@@ -376,6 +400,30 @@ def test_the_payer_that_denied_gives_the_window_and_the_rate_never_emas_primary_
+                                                              "ZZ00T0655|2025-12-15|17003"]      # past Medicare's window
+ 
+ 
++def test_the_payer_that_denied_is_named_by_its_denial_reasons_never_by_other_money_posted_that_day(kind):
++    """Medicare denied 17003 (CO-97, $10) on Jan 25, and the same day EMA posted under Blue Cross more money that is no
++    denial: an adjustment of EMA's own (no reason group, $20) on bill 657, a routine reduction (CO-42, $20) on bill 658, the
++    money for a next payer (CO-209, $20) on bill 659. Medicare is the payer that denied each: its window and its usual
++    amount. On bill 660 a Medicaid plan EMA names by its state ('... Medicaid of Ky') denied a line on a claim whose primary
++    payer is Testcare: the plan's own name gives its window (90 days; its group with no state named gives 60)."""
++    c = kind.conn
++    usual(c, code="17003", payer=MC, payer_id="MC001", paid=6, charge=30)
++    first = "2026-01-25"
++    for n, other in ((657, ("", "Small Balance", "ema_kind")), (658, ("CO", "42", "other")), (659, ("CO", "209", "other"))):
++        written_off(c, n, svc="2025-12-15", code="17003", payer=BC_EMA, charges=3000, written=3000, posted=first,
++                    reasons=(("CO", "97", "bundling", MC_EMA, 1000, first), other + (BC_EMA, 2000, first)))
++    written_off(c, 660, code="17003", group="Testcare Health", kind="other", payer="Testcare Health", charges=3000, written=3000,
++                reasons=(("CO", "97", "bundling", "[a payer plan's name]", 3000, POSTED),))
++    medicare = sc._appeal_end("Medicare (other)", "medicare", first, "2025-12-15", **sc._rule_facts(payer_name=MC_EMA, carc="97", paid=False))
++    plan = sc._appeal_end("Anthem / BCBS Medicaid", "medicaid", POSTED, "2026-03-02",
++                          **sc._rule_facts(payer_name="[a payer plan's name]", carc="97", paid=False))
++    unnamed = sc._appeal_end("Anthem / BCBS Medicaid", "medicaid", POSTED, "2026-03-02",
++                             **sc._rule_facts(payer_name="Testcare Health", carc="97", paid=False))
++    assert (medicare, plan, unnamed) == ("2026-05-30", "2026-06-26", "2026-05-27")
++    assert rows_of(kind) == [(f"ZZ00T{n:04d}|2025-12-15|17003", 600, "Medicare (other)", medicare) for n in (657, 658, 659)] + [
++        ("ZZ00T0660|2026-03-02|17003", 0, "Anthem / BCBS Medicaid", plan)]
++
++
+ # ============================================================================== AW8 (ii): a Medicaid second payer
+ KYM = dict(payer="Kentucky Medicaid", payer_id="KYM01")
+ 
+@@ -406,3 +454,16 @@ def test_a_medicaid_second_payers_denial_of_the_first_payers_share_is_counted_on
+     got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
+     assert got == [("ZZ00T0672|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0674|2026-03-02|99213", 9000, "Otherplan Health"),
+                    ("ZZ00T0675|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0676|2026-03-02|99212", 0, "Otherplan Health")]
++
++
++def test_medicaids_denial_counts_when_medicaid_is_not_the_second_payer_on_file(kind):
++    """Kentucky Medicaid denied a 99212 (no Medicaid rate on file for it) on a claim whose second payer on file is Otherplan
++    (bill 677), and on one that names no second payer (bill 678): only the second payer on file's denial is left out (C5's
++    second_payer_medicaid), so both count, with their charge (no usual payment sizes them)."""
++    c = kind.conn
++    written_off(c, 677, code="99212", payer=BC_EMA, charges=15000, written=9000, secondary_payer="OTHERPLAN HEALTH",
++                reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000, POSTED),))
++    written_off(c, 678, code="99212", payer=BC_EMA, charges=15000, written=9000,
++                reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000, POSTED),))
++    got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
++    assert got == [("ZZ00T0677|2026-03-02|99212", 0, "Medicaid KY"), ("ZZ00T0678|2026-03-02|99212", 0, "Medicaid KY")]
+-- 
+2.43.0
+

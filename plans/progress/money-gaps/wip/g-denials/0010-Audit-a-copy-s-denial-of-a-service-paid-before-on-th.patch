@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 03:46:24 +0000
+Subject: [PATCH 10/10] Audit: a copy's denial of a service paid before on the
+ patient's other bill is settled (DN4)
+
+The visit billed twice: paid on one bill, then denied on the other as a copy
+(CO-18, an exact duplicate; B13, paid before). The self-audit counted the
+denial at its usual amount, since it read money on the patient's other bill
+only when it came after the denial, while detection closes the duplicate's
+denial as already paid under the other claim.
+
+For a code paid once per patient and date, a copy's denial now counts the
+money a payer paid for the service on the patient's other bill before the
+denial too (its answers, or EMA's insurance money posted there), as
+detection's resolve_elsewhere reads a duplicate. A token payment there still
+leaves the rest counted ($81 of a usual $90); another patient, a code often
+paid twice a day, or a denial that is no copy (CO-16) is counted as before.
+This only takes lines out of the gaps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py          | 16 +++++---
+ tests/test_audit_more_denials.py | 64 ++++++++++++++++++++++++++++++++
+ 2 files changed, 75 insertions(+), 5 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 41480168d21410cc13c5928ea80c7066b19b66d9..5d82882025b35bd2e523ba3bceb9f5aaef537069 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6341,8 +6341,10 @@ def _paid_elsewhere(facts: _Facts, latest: dict) -> dict[tuple, int]:
+     or one EMA keeps under the same patient (its keyed name and birth date). On each such bill the money counts once, the
+     larger of its answers' net money for the service, when a primary payment of it came after the denial (a payment
+     before the denial may be for something else; one taken back since nets to nothing), and EMA's insurance money for it,
+-    when posted after the denial. A store this cannot read counts nothing elsewhere (logged): the denial is counted as
+-    before."""
++    when posted after the denial. A copy's denial (CO-18, an exact duplicate; B13, paid before) counts that money before
++    it too: the payer says it paid the service already, as detection's resolve_elsewhere reads a duplicate's denial (the
++    visit billed twice, paid on one bill and denied as a copy on the other). A store this cannot read counts nothing
++    elsewhere (logged): the denial is counted as before."""
+     if not latest:
+         return {}
+     from .codes import register_member_core
+@@ -6393,6 +6395,8 @@ def _paid_elsewhere(facts: _Facts, latest: dict) -> dict[tuple, int]:
+         cand: dict[tuple, dict] = {}
+         for key, v in latest.items():
+             day, (p, mid) = str(v[0]), who.get(str(v[9]), (None, ""))
++            # a copy's denial: the payer paid the service already, so a payment there before the denial pays it too
++            copy = str(v[3] or "") in COPY_CARCS
+             ties = tied.get(key, set())
+             money: dict[str, list] = {}
+             for b, q, m, d, paid, st in rows.get((key[1], key[2]), ()):
+@@ -6401,7 +6405,7 @@ def _paid_elsewhere(facts: _Facts, latest: dict) -> dict[tuple, int]:
+                 x = money.setdefault(b, [0, False])
+                 if st in ("1", "2", "3", "19", "20", "21", "22"):
+                     x[0] += paid
+-                x[1] = x[1] or (st in ("1", "19") and paid > 0 and d > day)
++                x[1] = x[1] or (st in ("1", "19") and paid > 0 and (copy or d > day))
+             for b in ties:
+                 money.setdefault(b, [0, False])
+             if money:
+@@ -6435,9 +6439,10 @@ def _paid_elsewhere(facts: _Facts, latest: dict) -> dict[tuple, int]:
+             if key[2] not in once:
+                 continue
+             day, total = str(latest[key][0]), 0
++            copy = str(latest[key][3] or "") in COPY_CARCS
+             for b, (net, after) in money.items():
+                 e = facts.ema.get((b, key[1], key[2])) or {}
+-                posted = int(e.get("ins_paid") or 0) if str(e.get("last_paid") or "") > day else 0
++                posted = int(e.get("ins_paid") or 0) if copy or str(e.get("last_paid") or "") > day else 0
+                 total += max(0, net if after else 0, posted)
+             if total > 0:
+                 out[key] = total
+@@ -6488,7 +6493,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     claim denied as a whole, status 4, too), with no money for it since or before from any payer (835 or EMA) reaching
+     half its usual amount, nor that money and what a later answer moved to the patient reaching 80% of it (for a code
+     paid once per patient and date, what a payer paid for it after the denial on another bill of the same patient counts
+-    too: a claim made again under a new bill, or sent to the right payer: _paid_elsewhere, DN4), nor billed again on the
++    too, before it as well for a copy's denial: a claim made again under a new bill, sent to the right payer, or billed
++    twice: _paid_elsewhere, DN4), nor billed again on the
+     bill after the denial under the corrected code and paid there, or under the corrected date and answered there, paid
+     or denied, that line carrying the service's money (_Facts.rebilled: DN5), not a code the payer never pays (5% of 20
+     answers), worth the usual amount less what came in and what moved to the patient. Each unit the answer denied counts
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index 6ad63e33e7c2d54eb17842d042c3ceab924bcef8..3b4bc6b4426c30846bec436d13bc4cf198c64fcf 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -519,6 +519,70 @@ def test_emas_money_on_another_bill_the_835s_tie_to_the_patient_settles_the_deni
+     assert (r["gap_n"], r["gap_cents"]) == (0, 0)
+ 
+ 
++@pytest.mark.parametrize("carc, case, gap", [
++    ("18", "paid_before", (0, 0)), ("B13", "paid_before", (0, 0)),          # the payer paid the service there already
++    ("18", "ema_posted_before", (0, 0)),                                    # EMA posted the payer's money there before
++    ("18", "another_patient", (1, 9000)), ("18", "not_paid_once_a_day", (1, 9000)),
++    ("18", "token_payment", (1, 8100)),                                     # $9 of a usual $90 there: $81 left
++    ("16", "paid_before", (1, 9000)),                                       # not a copy: a payment before may be another's
++])
++def test_a_copys_denial_of_a_service_paid_before_on_another_bill_of_the_patient_is_settled(kind, carc, case, gap):
++    """The visit billed twice: paid on bill 962 on Sep 25, then denied on bill 961 on Oct 1 as a copy (CO-18, an exact
++    duplicate; B13, paid before). The payer says it paid that service already, and it did, on the patient's other bill:
++    the money came in before the denial, which a copy's denial counts, as detection's resolve_elsewhere reads a duplicate
++    (its item is done, 'already paid'). Another patient, a code with no population paid once per patient and date, or a
++    token payment there leave the denial counted (the token's rest, $81); a denial that is no copy (CO-16) counts only a
++    payment after it, as before."""
++    c = kind.conn
++    if case == "not_paid_once_a_day":
++        usual(c)
++    else:
++        _once(c)
++    paid = 9 if case == "token_payment" else 72
++    if case == "ema_posted_before":
++        denial(c, 962, paid_on="2026-09-24", carc="16")
++        _ema_person(c, 962, OTHER_BILL, 961001, ins_paid=7200, contractual=6000, balance=1800, last_ins_paid="2026-09-26",
++                    status="Resolved/Paid", status_class="paid")
++        _ema_person(c, 961, DEN_BILL, 961001)
++    else:
++        remit(c, "2026-09-25", OTHER_BILL + "C001", [("99213", 150, paid, [("PR", "2", 0 if case == "token_payment" else 18),
++                                                                           ("CO", "45", 141 if case == "token_payment" else 60)],
++                                                     SVC, {"allowed": paid + (0 if case == "token_payment" else 18)})])
++    denial(c, 961, carc=carc)
++    who(c, DEN_BILL + "C001")
++    who(c, OTHER_BILL + "C001", **(dict(first="GAMMA") if case == "another_patient" else {}))
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"]) == gap
++
++
++def test_detection_and_the_audit_read_the_same_copy_paid_on_another_bill(kind):
++    """dn4's copy: detection closes the duplicate's denial (already paid under the other claim) and the audit counts nothing."""
++    c = kind.conn
++    _once(c)
++    remit(c, "2026-09-25", OTHER_BILL + "C001", [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], SVC, {"allowed": 90})])
++    denial(c, 961, carc="18")
++    who(c, DEN_BILL + "C001")
++    who(c, OTHER_BILL + "C001")
++    Detector(kind.store, "d1", today=TODAY).run()
++    got = [tuple(x) for x in c.execute("SELECT signal, work_state FROM findings WHERE patient_control_number = ?", (DEN_BILL + "C001",))]
++    assert got == [("DENIED_DUPLICATE_UNPAID", "done")]
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"], r["listed_n"], r["held_n"]) == (0, 0, 0, 0)
++
++
++def test_a_copys_denial_paid_before_on_another_bill_across_a_years_end(kind):
++    """Paid on bill 962 on Dec 20, 2025; denied as a copy on bill 961 on Jan 5, 2026 (the visit of Dec 15): settled."""
++    c = kind.conn
++    _once(c)
++    remit(c, "2025-12-20", OTHER_BILL + "C001", [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], "2025-12-15",
++                                                  {"allowed": 90})])
++    denial(c, 961, svc="2025-12-15", paid_on="2026-01-05", carc="18")
++    who(c, DEN_BILL + "C001")
++    who(c, OTHER_BILL + "C001")
++    r = _row(kind, "2026-02-15")
++    assert (r["gap_n"], r["gap_cents"]) == (0, 0)
++
++
+ # ======================================= DN5: billed again under another code or another date on the same bill, and paid
+ RB = "ZZ00T0971"
+ 
+-- 
+2.43.0
+

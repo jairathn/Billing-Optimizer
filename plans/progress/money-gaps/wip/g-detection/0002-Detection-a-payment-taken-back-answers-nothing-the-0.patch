@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:26:17 +0000
-Subject: [PATCH 2/5] Detection: a payment taken back answers nothing; the $0
+Subject: [PATCH 2/7] Detection: a payment taken back answers nothing; the $0
  answer after it is listed (TB7)
 
 A takeback followed by the payer's answer paying $0 with a reason no rule

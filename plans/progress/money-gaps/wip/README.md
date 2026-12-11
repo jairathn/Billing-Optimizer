@@ -1,4 +1,4 @@
-# Work in progress, checkpoint of 11 Dec 2026, 03:30 UTC: not merged, round 1b under way
+# Work in progress, checkpoint of 11 Dec 2026, 04:30 UTC: holdings and states merged, round 1b under way
 
 Thirteen builders worked on the fixes marked next in the catalog, one group each, in their own worktrees made at the
 branch head 0a348cbd; ten of them left work. A usage limit stopped them all at about 06:00 UTC on 10 Dec; four runs
@@ -30,7 +30,13 @@ across a year end) and g-takebacks work in hand. The follow-up finished at 03:25
 accepted (g-states, 4 commits); g-takebacks at 15 commits, its third review still asking for two fixes (TB14: a repayment
 of a reprocessed service left under the takeback's code; takebacks-2: a reversal under another id and name of the payer's
 company naming the payment's claim number, which detection pairs). The reviewer left a tested sketch of both in the
-session's scratchpad; a fourth round (fix, then review) runs after round 1b. Round 1b started at 03:28. `save.sh` now writes `uncommitted.diff` with full blob ids too,
+session's scratchpad; a fourth round (fix, then review) runs after round 1b. Round 1b started at 03:28.
+Merged on the branch by 04:00 (step 4): g-holdings and g-states (no conflict between them or with the branch), with their
+docs in OPERATIONS.md and NEW_RULES_WORDS["4"]; the merged head passed the audit, state, takeback, cloud and docs tests
+(6,432 passed, 1 skipped: the private-word scan). The other groups merge once their reviews close. Counts at 04:30:
+g-writeoffs 6 and 2, g-short_payments 1 and 2, g-takebacks 15 and 0, g-holdings 4 and 0, g-states 4 and 0, g-detection
+7 and 0, g-denials 10 and 0, g2-unanswered 10 and 0, g2-unposted 4 and 2, g2-unposted_detect and g2-unanswered_detect 0
+and 0, g3-second_audit 6 and 2, g3-second_detect 5 and 2 (commits, then files in hand). `save.sh` now writes `uncommitted.diff` with full blob ids too,
 so it is the same file in any clone.
 
 ## What each folder holds

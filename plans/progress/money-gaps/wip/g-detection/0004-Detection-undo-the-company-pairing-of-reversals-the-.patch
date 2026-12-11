@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:37:15 +0000
-Subject: [PATCH 4/5] Detection: undo the company pairing of reversals; the
+Subject: [PATCH 4/7] Detection: undo the company pairing of reversals; the
  claim number decides (TB2)
 
 This takes back 5fe37628. Pairing a reversal with a payment of the same

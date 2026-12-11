@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 04:20:39 +0000
+Subject: [PATCH 5/6] Audit: a payer-policy pattern holds a line only for every
+ reason its own evidence named
+
+A review of the payer-policy hold (catalog AW6a with DN8) found two ways it held money the owner never decided:
+
+- The remittances' denial rule and a second payer's denial passed only one reason of the line (the largest code) to the
+  hold, so a line denied with a reason the pattern's evidence named beside one it never named was held, while the
+  write-off rule counted the same line. Both now read every reason of the lines the answer denied (the line's own, else
+  the claim's), and each must be named.
+- The evidence of the pair at every date (an earlier run's row) was read beside the period's even when the owner's
+  decision that applies was the period's row alone, so a reason only that other row named held a line. Its reasons now
+  count only when its decision is the one that applies.
+
+Both only move lines from held back to the gaps they were before the hold was built.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 35 ++++++++++++++---------
+ tests/test_audit_more_writeoffs.py | 46 ++++++++++++++++++++++++++++++
+ 2 files changed, 68 insertions(+), 13 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index bf76eff5735ab5e14adc15a438b5e09f9e16370f..3c47e11d5d0f16fad1904df8e469cd9fd6686188 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6014,8 +6014,9 @@ class _Facts:
+         newer winning: rarely_paid.decision_for), for reasons that pattern's evidence named: detection deletes such an item
+         (fold_payer_policy), so the owner's decision holds the line. The evidence is what the owner's policy page shows
+         with the pattern (meta rarely_paid:why: the reasons on its unpaid lines, the 835s' and EMA's), and every reason of
+-        the line must be among them. A date outside the period, another payer group's code, a reason the evidence never
+-        named, or no evidence on file: not held (counted)."""
++        the line must be among them: those of the line's own pattern, and those of the pair at every date only when the
++        decision that applies is that row's (the owner accepted it as its evidence showed it). A date outside the period,
++        another payer group's code, a reason the evidence never named, or no evidence on file: not held (counted)."""
+         rs = {str(c).strip().upper() for c in carcs or () if c}
+         if not rs or not group or not code or not any(v.get("decision") == "accept" for v in self.payer_policy.values()):
+             return False
+@@ -6024,7 +6025,10 @@ class _Facts:
+         dec = rp.decision_for(self.payer_policy, key)
+         if not dec or dec.get("decision") != "accept":
+             return False
+-        return rs <= (self._named_reasons(key) | self._named_reasons(rp.whole_key(key)))
++        named = self._named_reasons(key)
++        if dec.get("from_key") and dec["from_key"] != key:
++            named = named | self._named_reasons(dec["from_key"])
++        return rs <= named
+ 
+     def _named_reasons(self, key: str | None) -> set:
+         """The reason codes (CO-96 is '96') a payer-policy pattern's evidence named on its unpaid lines, read once per audit."""
+@@ -6217,7 +6221,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     excluded = ",".join(f"'{c}'" for c in sorted(ROUTINE_CARCS | EXCLUDED_DENIAL_CARCS))
+     conn.execute("DROP TABLE IF EXISTS temp.sc_den")
+     conn.execute(f"""CREATE TEMP TABLE sc_den AS SELECT a.line_key AS line_key, MAX(a.reason_code) AS carc,
+-                            MAX(a.reason_code = '29') AS timely
++                            MAX(a.reason_code = '29') AS timely, GROUP_CONCAT(DISTINCT a.reason_code) AS carcs
+                      FROM adjustments a WHERE a.line_key IS NOT NULL AND a.group_code IN ('CO','OA','PI') AND a.amount_cents > 0
+                        AND a.reason_code NOT IN ({excluded}) GROUP BY a.line_key""")
+     conn.execute("CREATE INDEX temp.ix_sc_den ON sc_den(line_key)")
+@@ -6225,17 +6229,20 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     # takes them
+     conn.execute("DROP TABLE IF EXISTS temp.sc_cden")
+     conn.execute(f"""CREATE TEMP TABLE sc_cden AS SELECT a.claim_key AS claim_key, MAX(a.reason_code) AS carc,
+-                            MAX(a.reason_code = '29') AS timely
++                            MAX(a.reason_code = '29') AS timely, GROUP_CONCAT(DISTINCT a.reason_code) AS carcs
+                      FROM adjustments a WHERE a.line_key IS NULL AND a.claim_key IS NOT NULL AND a.group_code IN ('CO','OA','PI')
+                        AND a.amount_cents > 0 AND a.reason_code NOT IN ({excluded}) GROUP BY a.claim_key""")
+     conn.execute("CREATE INDEX temp.ix_sc_cden ON sc_cden(claim_key)")
+     latest: dict[tuple, tuple] = {}
+     later: dict[tuple, tuple] = {}
+     units: dict[tuple, list] = defaultdict(list)     # (service, answer day, claim): [(charge, reason)] of each line it denied
++    # (service, answer day, claim): every reason of the lines that answer denied (the line's own, else its claim's), as the
++    # owner's payer-policy decision reads a line: every one must be among those its evidence named (_Facts.policy_holds)
++    said: dict[tuple, set] = defaultdict(set)
+     try:
+-        for b, svc, code, paid_on, payer, cfi, carc, charge, pcn, plan, pid, timely, mods, st, ck in conn.execute(
++        for b, svc, code, paid_on, payer, cfi, carc, charge, pcn, plan, pid, timely, mods, st, ck, carcs in conn.execute(
+                 f"""SELECT s.bill, s.svc, s.code, s.paid_on, s.payer, s.cfi, COALESCE(d.carc, cd.carc), s.charge, s.pcn, s.plan,
+-                           s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck
++                           s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck, COALESCE(d.carcs, cd.carcs)
+                     FROM temp.sc_svc s LEFT JOIN temp.sc_den d ON d.line_key = s.line_key
+                     LEFT JOIN temp.sc_cden cd ON cd.claim_key = s.ck AND d.line_key IS NULL
+                     WHERE s.st IN ({','.join("'" + x + "'" for x in FIRST_ANSWER + LATER_ANSWER)}) AND s.paid = 0 AND s.charge > 0
+@@ -6243,6 +6250,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+             key = (b, str(svc)[:10], code)
+             if not b or is_facility(pcn):
+                 continue
++            said[(key, str(paid_on), ck)].update(x for x in str(carcs or carc or "").split(",") if x)
+             row = (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck)
+             if st in LATER_ANSWER:
+                 if key not in later or str(paid_on) > str(later[key][0]):
+@@ -6321,7 +6329,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+             ln["g2211"] = g2211_who({"payer_group": grp, "payer_name": payer, "payer_id": pid})
+         ln = _line_held(idx, ln)
+         if ln["held"] is None and (facts.accepted(grp, key[2], _first_mod(mods), carc)
+-                                   or facts.policy_holds(grp, key[2], key[1], (carc,))):
++                                   or facts.policy_holds(grp, key[2], key[1], said.get((key, str(paid_on), ck)) or (carc,))):
+             ln["held"] = "reason"               # a pattern the owner's write-off or payer policy accepts: the owner decided
+         if timely and deadline >= facts.today:
+             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
+@@ -6330,7 +6338,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+         ln = facts.dated(ln)
+         if ln:
+             out.append(ln)
+-    return out + _second_denials(facts, idx, later, set(latest))
++    return out + _second_denials(facts, idx, later, set(latest), said)
+ 
+ 
+ def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
+@@ -6346,15 +6354,16 @@ def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
+     return out
+ 
+ 
+-def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) -> list[dict]:
++def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, said: dict | None = None) -> list[dict]:
+     """A second payer's denial of the share the first payer left it (its newest answer pays nothing with a denial reason:
+     CO-16, information missing, for one): money to collect from that payer, worth the patient's share the first payer's
+     newest answer moved (PR 1-3) less what any later payer paid (in an 835, or EMA's insurance money beyond the first
+     payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
+     (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. The owner's acceptance
+-    of the second payer's policy for the code, for the reasons its evidence named, holds it (_Facts.policy_holds)."""
++    of the second payer's policy for the code holds it when its evidence named every reason of the lines that answer
++    denied (`said`: {(service, answer day, claim): reasons}; _Facts.policy_holds)."""
+     out = []
+-    for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, _ck) in later.items():
++    for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in later.items():
+         if key in first_denied:
+             continue
+         e = facts.ema.get(key) or {}
+@@ -6381,7 +6390,7 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) ->
+             continue
+         ln = _line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
+                               "month": key[1][:7], "cents": cents, "deadline": deadline})
+-        if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (carc,)):
++        if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (said or {}).get((key, str(paid_on), ck)) or (carc,)):
+             ln["held"] = "reason"               # the owner accepted the second payer's policy for the code: the owner decided
+         ln = facts.dated(ln)
+         if ln:
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 3b530ce894f665f077e1f23b57fcfb2159fda4a4..32ff8919c397c6886ab7cfdc6ba457dc5a72a332 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -209,6 +209,52 @@ def test_the_newer_of_the_owners_two_decisions_for_the_pair_decides(kind):
+     assert got["held"] == [(k26, CAT, 15000)] and got["gap"] == [(k25, CAT, 15000)]
+ 
+ 
++def test_a_remittance_denial_is_held_only_when_the_evidence_named_every_reason_of_its_line(kind):
++    """Every reason of a line must be among those the pattern's evidence named, for the remittances' denials as for EMA's
++    write-offs: Blue Cross denied 77600 on bill 615 with CO-96 and CO-16 on the line, as the second payer on bill 616
++    (Testcare first, $150 on the deductible) with the same two reasons, and on bill 617 with both at the claim's level (the
++    line has no reason of its own). With CO-96 alone named, all three count; once the evidence names CO-16 too, all three
++    are held."""
++    c = kind.conn
++    usual(c, code="77600", paid=150, charge=400, **BC)
++    remit(c, POSTED, "ZZ00T0615C001", [("77600", 400, 0, [("CO", "96", 300), ("CO", "16", 100)], "2026-03-02")], **BC)
++    remit(c, "2026-03-20", "ZZ00T0616C001", [("77600", 400, 100, [("CO", "45", 150), ("PR", "1", 150)], "2026-03-02")])
++    remit(c, POSTED, "ZZ00T0616C001", [("77600", 400, 0, [("CO", "96", 100), ("CO", "16", 50)], "2026-03-02")], status="2", **BC)
++    lk = remit(c, POSTED, "ZZ00T0617C001", [("77600", 400, 0, [], "2026-03-02")], **BC)[0]
++    tk, ck = c.execute("SELECT transaction_key, claim_key FROM lines WHERE line_key = ?", (lk,)).fetchone()
++    for carc, dollars in (("96", 300), ("16", 100)):
++        c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
++                     VALUES (?, ?, NULL, 'claim', 'CO', ?, ?)""", (tk, ck, carc, dollars * 100))
++    c.commit()
++    want = [(f"ZZ00T{n:04d}|2026-03-02|77600", "denial_in_window", 15000) for n in (615, 616, 617)]
++    decide(kind.conn, PERIOD)
++    evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ())})
++    got = lines_of(kind, categories=("denial_in_window",))
++    assert got["gap"] == want and not got["held"]
++    evidence(kind.conn, {PERIOD: ((("CO-96", 6), ("CO-16", 2)), ())})
++    got = lines_of(kind, categories=("denial_in_window",))
++    assert got["held"] == want and not got["gap"]
++
++
++def test_a_payer_policy_holds_by_the_evidence_of_the_pattern_whose_decision_applies(kind):
++    """The evidence names reasons pattern by pattern: the 2026 period's named CO-96 only, the pair at every date's (an
++    earlier run's) CO-16 too. Accepted on the 2026 period's row alone, whose evidence never named CO-16, the pattern holds the
++    2026 write-off for CO-96 and counts the one for CO-16; once the newer decision is the pair's at every date (the row whose
++    evidence named CO-16), both are held."""
++    c = kind.conn
++    usual(c, code="77600", paid=150, charge=400, **BC)
++    written_off(c, 641, reasons=(("CO", "16", "info"),))
++    written_off(c, 642)
++    k16, k96 = "ZZ00T0641|2026-03-02|77600", "ZZ00T0642|2026-03-02|77600"
++    evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ()), WHOLE: ((("CO-96", 9), ("CO-16", 3)), ())})
++    decide(kind.conn, PERIOD)
++    got = lines_of(kind)
++    assert got["held"] == [(k96, CAT, 15000)] and got["gap"] == [(k16, CAT, 15000)]
++    decide(kind.conn, WHOLE, at="2026-04-02T15:00:00+00:00")
++    got = lines_of(kind)
++    assert got["held"] == [(k16, CAT, 15000), (k96, CAT, 15000)] and not got["gap"]
++
++
+ # ------------------------------------------------------------------------------------------------ the worlds, end to end
+ P = F.PAYERS
+ MC = "MEDICARE PART B TEST"
+-- 
+2.43.0
+

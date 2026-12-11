@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 03:43:27 +0000
+Subject: [PATCH 09/10] Tests: a service billed again as its two parts, or as
+ the whole service, on the same bill is settled (DN5)
+
+DN5 names a service billed again as its two parts, or answered as part of a
+paid whole service. On the same bill the self-audit already settles both: the
+service's key carries no modifier, so the 26 and TC parts' money is the whole
+service's, and the whole service's money is a part's. These tests pin that
+reading, with detection closing the item the same way, on the file store, the
+compact store and its image. The same on another bill of the patient is not
+read by the audit (not reproduced; see the group's result).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_more_denials.py | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index c39ca8b8742a280993776834c3b5f271ff2c7e63..6ad63e33e7c2d54eb17842d042c3ceab924bcef8 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -748,6 +748,28 @@ def test_detection_and_the_audit_read_the_same_date_moved_and_denied_again(kind)
+     assert (r["gap_n"], r["listed_n"], r["listed_cents"]) == (0, 1, 12000)
+ 
+ 
++@pytest.mark.parametrize("how", ["whole_service_denied_then_its_two_parts_paid", "a_part_denied_then_the_whole_service_paid"])
++def test_a_service_billed_again_as_its_parts_or_whole_on_the_same_bill_is_settled(kind, how):
++    """The whole pathology service (88305, no modifier) denied, then billed again on the bill's next claim id as its two parts
++    (26 and TC), both paid; or its professional part (26) denied, then the whole service paid there. The service's key
++    carries no modifier, so the parts' money is the whole service's and the whole service's money is the part's: settled,
++    as detection closes the item (paid on a later remittance)."""
++    c = kind.conn
++    usual(c, code="88305", paid=100, charge=200, start=640)
++    if how == "whole_service_denied_then_its_two_parts_paid":
++        remit(c, "2026-10-01", RB + "C001", [("88305", 200, 0, [("CO", "16", 200)], SVC)])
++        remit(c, "2026-10-20", RB + "C002", [("88305", 80, 40, [("CO", "45", 40)], SVC, {"mods": '["26"]'}),
++                                             ("88305", 120, 55, [("CO", "45", 65)], SVC, {"mods": '["TC"]'})])
++    else:
++        remit(c, "2026-10-01", RB + "C001", [("88305", 80, 0, [("CO", "16", 80)], SVC, {"mods": '["26"]'})])
++        remit(c, "2026-10-20", RB + "C002", [("88305", 200, 95, [("CO", "45", 105)], SVC)])
++    Detector(kind.store, "d1", today=TODAY).run()
++    got = [tuple(x) for x in c.execute("SELECT work_state FROM findings WHERE patient_control_number LIKE ?", (RB + "%",))]
++    assert got == [("done",)]
++    r = _row(kind)
++    assert (r["gap_n"], r["gap_cents"], r["listed_n"], r["held_n"]) == (0, 0, 0, 0)
++
++
+ def test_a_date_moved_and_denied_again_across_a_years_end(kind):
+     """The visit of Dec 15, 2025, its 99214 denied as a whole claim on Dec 30; billed again under Dec 16 and denied on Jan 5,
+     2026: only the Dec 16 line is counted."""
+-- 
+2.43.0
+

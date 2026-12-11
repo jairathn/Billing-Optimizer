@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 04:03:27 +0000
+Subject: [PATCH 6/7] Detection: a part payment a denial is sized net of is no
+ new money to the precision checks (DN2 review)
+
+Found in review of 97699fa: a denial listed at the rest of a part payment
+(DN2) failed the per-run precision guard ("No item to work was already paid
+after its denial", a critical check that holds the run past five items) and
+was counted as wasted by the weekly list precision (gate 2, paid after)
+whenever the payment came near the rest it left: $44.99 of the visit's $90
+leaves $45.01, and $30 with $41.99 on the patient's deductible leaves $18.01.
+Both checks read that payment, made after the denial's answer, as paying the
+item, though the item is already sized net of it.
+
+Now selfcheck.later_payments, which both checks read, counts the payment
+detection measured short on the denial (its evidence's paid_short) as
+already counted in the item's size: only money beyond it is new, from the
+payer that denied it or from another. A payment of the rest on a later
+answer still counts in full.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py              | 10 ++++++++-
+ tests/test_detect_more_money_gaps.py | 32 +++++++++++++++++++++++++++-
+ 2 files changed, 40 insertions(+), 2 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index c9c434b0f26b8cb8a837679b465275ecc847a380..fea145b1d279cec75d9a56c482231bf43fa33663 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -1190,7 +1190,10 @@ def later_payments(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dic
+         the payer's CS and 72 entries naming the claim as detection's ledger nets them: _plb_taken) counts only for what
+         is left of it;
+       - a later answer that repeats the item's own (the same claim id, code and paid amount: the plan's network answering
+-        the claim again under another payer name) is no new money, nor is the reversal of such a repeat."""
++        the claim again under another payer name) is no new money, nor is the reversal of such a repeat;
++      - a later payment detection measured short on a denial (its evidence's paid_short: under half of what the service
++        brings, detect._note_paid_short) is already counted in the item's size, which is what it left: only money beyond
++        it is new (the precision checks never read that payment as paying the rest it left)."""
+     out: dict[str, dict] = {}
+     by_bill: dict[str, list[dict]] = defaultdict(list)
+     for it in items:
+@@ -1286,6 +1289,11 @@ def later_payments(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dic
+                     ema += cents
+                     if cents > 0:
+                         first = min(first or str(posted)[:10], str(posted)[:10])
++            # the part payment detection sized the denial net of (paid_short, DN2): counted in the item's size already
++            ps = _ev(it.get("evidence")).get("paid_short") if it.get("evidence") else None
++            if isinstance(ps, dict) and int(ps.get("paid_cents") or 0) > 0:
++                done = min(int(ps["paid_cents"]), max(r835, 0))
++                r835, same = r835 - done, max(0, same - done)
+             out[it["finding_id"]] = {"r835": r835, "ema": ema, "total": r835 + ema, "first": first, "same_payer": same}
+     return out
+ 
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index 93842eed326824304d23e97a1c3d5d252e6eafef..ceefe713a59f34cb4562f6f8af8efc832fa9e02e 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -7,7 +7,8 @@ held.
+   its later answers must reach half of what the service brings, or with what those answers put on the patient's share
+   (PR 1-3) 80% of it: the self-audit's own test for the same money (selfcheck._cov_denials). A token payment ($3.50 of
+   $90) or $40 of $90 leaves the denial listed, sized at the rest, the payment its evidence and a hint to check it. Another
+-  payer's payment as primary is that payer's answer at its own rate and closes it as before.
++  payer's payment as primary is that payer's answer at its own rate and closes it as before. The precision checks (the
++  per-run guard and the weekly list precision) read that payment as counted in the rest, never as paying it.
+ - TB7: a payment the payer took back, then an answer of the same payer paying $0 with a reason no rule lists. The whole
+   charge as CO-45: the payment taken back answers nothing, so the CO-45 is listed as the payer's denial with the takeback
+   named on it. OA-23 (another payer adjudicated it) with no other payer's answer on file: the takeback stays listed. A
+@@ -401,6 +402,35 @@ def test_what_carries_the_rest_of_a_part_paid_denial(kind):
+     assert "paid_short" not in json.loads(det.findings["den"]["evidence"])
+ 
+ 
++@pytest.mark.parametrize("later, rest", [
++    ([("99213", 150, 44.99, [("CO", "45", 105.01)], SVC, {"allowed": 44.99})], 4501),                     # a cent under half
++    ([("99213", 150, 30, [("PR", "1", 41.99), ("CO", "45", 78.01)], SVC, {"allowed": 71.99})], 1801),     # a cent under 80%
++], ids=["under_half", "under_80"])
++def test_the_part_payment_a_denial_is_sized_net_of_is_no_new_money_to_the_precision_checks(kind, later, rest):
++    """DN2's rest, read by the precision checks: the denial is listed at what the later payment left ($45.01, or $18.01 with
++    the patient's share), so that payment ($44.99, $30) is already counted in its size. The per-run precision guard ('No
++    item to work was already paid after its denial', a critical check that holds the run past 5 items) and the weekly
++    self-audit's list precision (gate 2, paid after) count only money beyond it: the item is no item already paid. Before:
++    the payment, at or above 95% of the rest it had left, read as paying the item (the guard failed; the audit counted it
++    as wasted)."""
++    c = kind.conn
++    _denied_then(c, later)
++    kind.reopen()
++    det = Detector(kind.store, "d1", today=TODAY)
++    det.run()
++    guard = next(x for x in det.selfcheck["checks"] if x["id"] == "precision_guard")
++    assert guard["status"] == "ok" and not guard.get("n"), guard
++    c = kind.conn
++    fid, short = c.execute("""SELECT finding_id, shortfall_cents FROM findings WHERE patient_control_number = 'ZZ00T0111C001'
++                              AND COALESCE(stale, 0) = 0""").fetchone()
++    assert short == rest
++    assert [x for x in sc._precision(c, TODAY) if x["finding_id"] == fid] == []
++    # new money beyond the part payment still counts: the payer paid the rest on a third answer
++    remit(c, "2026-11-02", "ZZ00T0111C003", [("99213", 150, rest / 100, [("CO", "45", 150 - rest / 100)], SVC, {"allowed": rest / 100})], **TC)
++    got = sc.later_payments(c, [dict(r) for r in sc._work_now_money(c) if r["finding_id"] == fid])
++    assert (got[fid]["total"], got[fid]["same_payer"]) == (rest, rest), got
++
++
+ # ================================================================== TB7: taken back, then answered again with $0 and no reason
+ # The payer's remittances as 835 text (the ledger pairs a reversal with the payment it takes back by the payer, the claim's
+ # payer number and the amount; the claims carry a patient, as every real remittance does)
+-- 
+2.43.0
+
