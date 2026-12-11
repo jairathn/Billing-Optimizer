@@ -32,6 +32,42 @@ checks itself, so that it does not need a session to catch these.
   this copy: the 20 Nov A/R was applied before the note reader existed (2 Dec), and the reader reads a report's notes
   only when a report is applied.
 
+## The live server, read on 11 Dec (the owner's sign-in, read only)
+
+- Names are on (REMITWATCH_SHOW_PHI): the practice manager sees full names, never initials.
+- EMA's A/R and Production reports on the server are as of 20 Nov (21 days old): for 2,593 items to work ($352,864)
+  RemitWatch cannot see work or postings in EMA since, and says so on every page. The 835s are current. This alone puts
+  items worked or paid in EMA since 20 Nov on the lists: the likeliest cause of "already worked" and "the patient paid".
+- The note reader has read no note on the server: no A/R report has been applied since it was added (2 Dec), so the
+  Data tab's notes line is empty and every note is read by keywords only.
+- No item is marked Started or Sent in the app (Today's work: working 0): people's work is not recorded there.
+- A critical self-check fails: 42 open items ($9,085) left the list in the run of 11 Dec 02:57 with no reason recorded.
+
+## Checking items against EMA (the owner's offer of 11 Dec: read only, never sent)
+
+Done in the owner's own signed-in browser, connected to the session (Remote Control), after fresh EMA exports were read
+by the server (so a wrong item measures the rules, not a stale feed). Read only: nothing posted, noted or changed in EMA.
+Patients' details stay in the conversation and the private folder ($RW_PRIV/ema_check/); only counts and verdict types
+come into the repository.
+
+The sample: the live Work now (billers' list), by kind of work, about 60 items, at least 5 of each kind, picked by a hash
+of the finding id; a pilot of 10 first, timed.
+
+For each item, in EMA (patient search, then the Financials tab, the claim of the row's claim ID and date of service):
+1. The line's balance now and whose it is (insurance or patient).
+2. Payments posted after the payer's answer: insurance (which payer), patient (cash at the desk included).
+3. Adjustments and write-offs after it: by EMA's posting rule or by a person, with the reason.
+4. Work after it: a corrected or new claim sent, an appeal, records sent, a call, a billing note (its date and gist).
+5. The item's amount against what EMA shows (allowed, paid, the patient's share; a known cut such as sequestration or a
+   multiple-procedure reduction).
+6. The item's next step against what a biller would do now.
+7. Whether the row's patient, claim ID and date found the claim at once.
+
+Verdicts: real; already_worked (what and when); paid_payer; paid_patient; settled_other (a person's write-off with a
+reason, moved to the patient and collected); not_owed (a correct denial: non-covered, the patient's responsibility);
+amount_wrong (real, another amount); step_wrong (real, another next step); cant_find (what the row lacked). Each wrong
+item gets its cause (stale feed, a rule, a sign the rules cannot see) and, where a rule, a test.
+
 ## Leads, in order
 
 1. The row shows the item's first problem ("Second payer not billed", "Referral denied") even when the work was done and
