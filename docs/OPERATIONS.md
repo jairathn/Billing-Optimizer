@@ -337,6 +337,11 @@ A sweep of every listed item found items already worked or settled that the rule
   the claim, EMA shows the line settled). None of these is ever appealed in bulk. "Chase the payer" stays every
   claim no payer ever answered, worked once or not: one sent again and still unanswered, or forwarded to a carrier that
   never paid, is counted in Today's "Chase claims the payer never answered", and its row says "Follow up now".
+  The analysis gives an item that kind. Between two analyses, an item waiting on the payer whose follow-up day has come
+  is on Work now's list, and its row says "Follow up" with that day, but it keeps its first problem's kind on the lists
+  and counts until the next analysis moves it back to Work now. The same holds for a person's "Already worked, waiting
+  on the payer" on its follow-up day. On the server the analysis runs when new files come in or a person changes an
+  item; on the serverless site, when someone presses "Run the analysis now" (the Data tab).
 
 ### Skin substitutes (the label, and the owner's policy)
 
