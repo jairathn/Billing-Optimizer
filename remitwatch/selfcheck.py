@@ -5592,7 +5592,11 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
                         "repeats the payment as the amount allowed, and in the line of business a plan's contract class "
                         "names (a Medicare Advantage plan filed as commercial); a whole claim's denial holding only the "
                         "services it lists, and a person's decision on an item the rules no longer raise holding only the "
-                        "work it was about"}
+                        "work it was about; an automatic write-off dated and sized by the payer that denied it, its window "
+                        "run from that payer's remittance, a write-off pattern read with the modifier the line was billed "
+                        "with, and a Medicaid second payer's denial counted up to Medicaid's rate; a short payment read in "
+                        "its setting (a facility line held to the payer's facility rate), and a later procedure held to "
+                        "the payer's own share of its rate"}
 AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
 PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
 PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",

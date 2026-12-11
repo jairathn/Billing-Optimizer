@@ -763,7 +763,26 @@ dropped.
   the payer's money. EMA's automatic write-off is read the same way: its reasons as a denial's (a line with only
   routine reasons, CO-42 or B6, is no denial), what the payer put on the patient's share (the 835's, or what EMA's
   allowed amount leaves beyond the insurance money) settles it with what came in, and a line whose charge EMA reversed
-  (a claim voided) is no money. A second payer's denial of the share the first payer left it (CO-16, information
+  (a claim voided) is no money. An automatic write-off is dated and sized by the payer that denied it (the payer EMA
+  posted the denial's reasons under on the day of the first denial; of two, the one whose reasons hold more money),
+  never by EMA's primary payer when that is another payer group: its window, its usual payment and its own rules. Its
+  window runs from the payer's 835 when the check EMA posted on the day of the first denial, under the payer that
+  denied, is matched exactly to an 835 that answered the service (the newer of two), as detection dates its item;
+  another payer's 835 posted that day never dates it, and EMA's posting dates the line otherwise. When Medicaid, the
+  claim's second payer on file, denied the share the first payer left, the line counts only up to Medicaid's own rate,
+  since Medicaid owes nothing beyond it: at Medicaid's usual payment less what came in, and not at all when the first
+  payer paid that much. That share is never read as the patient's there, since a Medicaid member is never billed for it.
+  With no Medicaid rate on file for the code, what Medicaid owes is not known: the line is counted apart in the denials
+  row with its charge, and the row says to check Medicaid's fee schedule. Detection's check of EMA's automatic
+  write-offs (C5) leaves out every Medicaid second payer's denial, whatever Medicaid's rate, so a line the audit counts
+  at Medicaid's rate is a gap with no item, a question for the owner: whether detection should list such lines. A
+  write-off on a claim EMA shows voided while its charge stays on the line, with no item listing it, is counted apart in
+  the denials row (its count, its usual payment, the charge of a line with none), with words to check the claim in EMA;
+  it is never a gap and never dropped. When EMA's A/R names another claim id than the 835 whose check EMA posted on a
+  written-off line, the items of the same service (same date, code and patient) under that 835's bill hold the line, as
+  they hold the 835's own line; another patient's line on the same check never does. That 835's answer is then the day
+  of the line's denial, which a person's decision on an item the rules no longer raise must reach. A second payer's
+  denial of the share the first payer left it (CO-16, information
   missing, for one) is a denial too, worth that share less what any later payer paid, dated by the second payer's
   window. Detection's whole-claim denial item (no code on it) holds only the services its evidence lists (the whole bill
   only when it lists none), and a takeback only when its denial came on or after the day of the payment the takeback
@@ -781,7 +800,23 @@ dropped.
 - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate
   for the code that year (one amount on at least 60% of at least 8 lines) by more than $2 and 3%, at an amount the
   payer does not pay regularly (a tenth of its lines: another schedule) and that is not a known cut (a PA or NP's 85%,
-  a multiple-procedure 50%, 75% or 25%). The amount allowed is read as detection reads it: where the remittance's
+  a multiple-procedure 50%, 75% or 25% of a procedure first on its claim, whose day's larger procedure can be on another
+  claim). A rate shows a line is short only where at least 20 of the payer's clean first procedures for that code, year
+  and setting back it, and 60% of them are at that rate. Lines with no modifier count, and so do lines with a modifier
+  that does not price the service apart (25 beside a procedure, 59, XS or RT). This is detection's evidence rule. A line
+  short of any other rate goes in the row's note, never on the table. A claim's second and later procedures are held to
+  the share of their rate that the payer pays such procedures, as detection learns it from the payer's own remittances
+  for that year (else the payer's other years, else half): one paid within seven points of that share is the payer's
+  cut, and one short of it is counted at what it is short of the share, never at the full rate. Short payments read each
+  line in its setting, as detection does: the place of service its remittance names, else the one its latest 837 names,
+  else its EMA location's, where that location's claims show one setting. A facility line is held to the payer's
+  facility rate for its year. Where that year has fewer than five facility lines, it is held to the payer's facility
+  rate for the year before, and never to a later year's. With neither rate, it goes in the row's note with what it falls
+  below the office rate, never as a gap. A line nothing places (no place of service on its remittance, its 837 or its
+  EMA location) was priced at the facility, and is held to that amount, when the payer allowed it its own facility
+  amount. That amount is the one five or more of the payer's facility lines show, whatever their share, with a tie going
+  to the higher amount. It is taken from the line's year, else the year before, else the year after. The amount allowed
+  is read as detection reads it: where the remittance's
   allowed amount only repeats the payment beside a patient share, it is the charge less the payer's own adjustments
   (CO, OA, PI), for the payer's rate and for the line. The rate is capped at the line's charge (a payer allows the
   lesser of the two). Each line is read in its own plan, as detection reads it: in the payer's base for the line of
@@ -870,7 +905,16 @@ dropped.
   inside that payer's first-filing limit, in a store whose 837s reach back to the service, keeps the line (its reason
   names the send's day); otherwise it is counted apart as filed late, lost and never on the table (the owner's choice 5).
   The same for an automatic write-off whose only reason is timely filing. A pattern the owner's write-off policy accepts
-  holds any denial or automatic write-off of it.
+  holds any denial or automatic write-off of it. A write-off pattern the owner accepted names the line's first modifier
+  as the 835 billed it (the newest denial's, a denial before a payment), so a pattern for modifier 59 holds a line
+  billed with 59, and the pattern with no modifier holds only a line billed with none or with no 835 answer. A code the
+  owner accepted on the Write-off policy page as a payer's own rule for a period holds that payer's denials, a second
+  payer's denial and EMA's automatic write-offs of the code on dates in that period, only when the evidence the page
+  showed with it named every one of the payer's denial reasons on the line. The money for a next payer (CO-209), the
+  reporting code (CO-246), routine reductions and EMA's own adjustment kinds are never read as denial reasons there, on
+  EMA's lines as on the remittances. The evidence shown for the code at every date counts only when the owner's decision
+  on it is the one that applies, and a reason the evidence never named, a date outside the period or another payer
+  group's code still counts.
 - **Past its window.** A line whose window closed by RemitWatch's own window rules (codes.py, the same detection uses) is
   counted, never dropped: by row and in all ("Past its window by RemitWatch's window rules: $X on N lines ($R closed in
   the last 90 days)"), never on the table. The Data tab lists the ones of the last 90 days: a window that is too short
