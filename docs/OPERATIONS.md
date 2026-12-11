@@ -201,8 +201,10 @@ never by the later date, which is only for disputing a timely-filing denial; onc
 proof it was first sent on time. When the same patient's earlier claim to the same plan went under this claim's payer ID
 with no answer, then went again under another of the plan's payer IDs and the plan paid it, the next step says to send this
 claim under that payer ID, names the earlier claim, and says to change the payer on the patient's insurance in EMA (one
-patient as the one-visit rule tells one: the 837's patient name and member ID). A claim the plan answered under the first
-payer ID, or one another plan paid, names no payer ID. A claim EMA gives no date for (no submission date, no bill date) is dated by the limit itself: the date of
+patient as the one-visit rule tells one: the 837's patient name and member ID). The payer ID named is the one of the send
+the plan paid (the send whose claim ID its payment answers, else the newest send before the payment), never simply the
+first send after the unanswered one, which may have gone unanswered too. A claim the plan answered under the first
+payer ID, one it paid once sent again under that ID, or one another plan paid, names no payer ID. A claim EMA gives no date for (no submission date, no bill date) is dated by the limit itself: the date of
 service proves nothing about when it went out. Medicare's year from the date of service is firm, and a rejected claim never reached the payer. When a payer's remittances stop before
 a claim's answer was due, or none from it is on file at all, the item says so: check its portal (and its ERA enrollment)
 before sending the claim again. The notes recorded on one go to exactly two places: each item its claim's first remittance

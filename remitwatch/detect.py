@@ -11892,7 +11892,8 @@ class Detector:
                        FROM claims_837 WHERE patient_key IN (SELECT k FROM temp.tw_keys) AND patient_control_number IS NOT NULL"""):
                 day = real_day(bht)
                 if day and freq != "8":
-                    bills[(pkey, member_core(member))][bill_of(pcn)].append((day, str(pid or "").strip(), pname, real_day(dos)))
+                    bills[(pkey, member_core(member))][bill_of(pcn)].append((day, str(pid or "").strip(), pname, real_day(dos),
+                                                                             str(pcn)))
         finally:
             self.conn.execute("DROP TABLE IF EXISTS temp.tw_keys")
         n = 0
@@ -11905,16 +11906,17 @@ class Detector:
             for b, sends in (bills.get(who) or {}).items():
                 if b == own:
                     continue
-                first = min((d for d, pid, _n, _s in sends if pid == sent_to), default=None)
-                again = sorted((d, pid, dos) for d, pid, pname, dos in sends
+                first = min((d for d, pid, _n, _s, _c in sends if pid == sent_to), default=None)
+                again = sorted((d, pid) for d, pid, pname, _s, _c in sends
                                if first and d > first and pid and pid != sent_to and pname and normalize_payer(pname)[0] == named)
                 if not again:
                     continue
-                resent, use, _dos = again[0]
+                resent = again[0][0]
                 if b not in answers:
-                    answers[b] = [(str(day or "")[:10], st, paid or 0, payer_group_kind(pname, cfi)[0] if pname else "")
-                                  for day, st, paid, pname, cfi in self.conn.execute(
-                                      """SELECT t.payment_date, c.claim_status_code, c.paid_cents, c.payer_name, c.claim_filing_indicator
+                    answers[b] = [(str(day or "")[:10], st, paid or 0, payer_group_kind(pname, cfi)[0] if pname else "", str(pcn or ""))
+                                  for day, st, paid, pname, cfi, pcn in self.conn.execute(
+                                      """SELECT t.payment_date, c.claim_status_code, c.paid_cents, c.payer_name, c.claim_filing_indicator,
+                                                c.patient_control_number
                                          FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
                                          WHERE c.patient_control_number >= ? AND c.patient_control_number < ?
                                            AND COALESCE(t.superseded, 0) = 0""", (b, b + "~"))]
@@ -11923,11 +11925,19 @@ class Detector:
                 # unanswered under the first id: nothing from the payer until the second send; then paid as its primary
                 if any(first <= a[0] < resent for a in mine):
                     continue
-                paid = [a for a in mine if a[0] >= resent and a[1] in ("1", "19") and a[2] > 0]
+                paid = sorted(a for a in mine if a[0] >= resent and a[1] in ("1", "19") and a[2] > 0)
                 if not paid:
                     continue
+                # the send the plan paid: the one whose claim id its first payment answers, else the newest send before that
+                # payment; never the first send after the unanswered one, which may have gone unanswered too (review of 11 Dec
+                # 2026). Paid after a send under this claim's own id, or another plan's: no other id is shown to reach the plan
+                pay_day, pay_claim = paid[0][0], paid[0][4]
+                answered = [x for x in sends if x[4] == pay_claim and x[0] <= pay_day]
+                took = max(answered or [x for x in sends if x[0] < pay_day], key=lambda x: (x[0], x[4]), default=None)
+                if not took or not took[1] or took[1] == sent_to or not took[2] or normalize_payer(took[2])[0] != named:
+                    continue
                 dos = min((x[3] for x in sends if x[3]), default=None)
-                twin = {"sent_to": sent_to, "use": use, "service_date": dos, "resent": resent, "paid_on": min(a[0] for a in paid)}
+                twin = {"sent_to": sent_to, "use": took[1], "service_date": dos, "resent": took[0], "paid_on": pay_day}
                 if best is None or twin["paid_on"] > best["paid_on"]:
                     best = twin
             if best:

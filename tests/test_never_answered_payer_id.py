@@ -124,3 +124,48 @@ def test_the_dashboards_copy_gives_the_same_step(tmp_path):
     assert there["action"] == server["action"] and "under payer ID HUX02" in there["action"], there["action"]
     copy.close()
     s.close()
+
+
+THIRD = (NAME, "HUX05")
+
+
+def _three_sends(tmp_path, kind: str, last: tuple, paid_claim: str = "CB0000W11C024"):
+    """The earlier visit of Feb 23 sent under HUX01 on Feb 25 (no answer), under HUX05 on Mar 20 (no answer either), then
+    under `last` on Apr 10, and paid on May 1 on that last send's claim id (or on `paid_claim`, a claim id no send of the
+    bill carries); the newer visit sent under HUX01 on Mar 6, never answered."""
+    s = _store(tmp_path, kind)
+    send(s, tmp_path, [_visit("CB0000W11C017", "20260223", BAD)], "20260225")
+    send(s, tmp_path, [_visit(NEW, "20260302", BAD)], "20260306")
+    send(s, tmp_path, [_visit("CB0000W11C020", "20260223", THIRD)], "20260320")
+    send(s, tmp_path, [_visit("CB0000W11C024", "20260223", last)], "20260410")
+    _remits(s, tmp_path, [answer(paid_claim, paid="82.40", dos="20260223", code="99213", charge="150.00")], "20260501",
+            payer=NAME, payer_id="HUXRM")
+    _plan_pays(s, tmp_path)
+    return s
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("paid_claim", ["CB0000W11C024", "CB0000W11C099"])
+def test_the_id_named_is_the_one_whose_send_the_plan_paid_never_the_first_resend(tmp_path, kind, paid_claim):
+    """The earlier claim went under two other ids after HUX01, and the plan paid the second of them: the step names that id
+    and that send, by the claim id the payment answers, else as the newest send before the payment. The first resend,
+    under an id that never answered either, is never named."""
+    s = _three_sends(tmp_path, kind, GOOD, paid_claim)
+    f = _chased(s, "t1", today=TODAY)[NEW]
+    twin = json.loads(f["evidence"]).get("payer_id_twin")
+    assert twin == {"sent_to": "HUX01", "use": "HUX02", "service_date": "2026-02-23", "resent": "2026-04-10", "paid_on": "2026-05-01"}, twin
+    nxt = story.next_step(s.conn, f["finding_id"], today=TODAY)
+    assert "under payer ID HUX02, not HUX01" in nxt["action"] and "after it went under HUX02 on Apr 10, 2026" in nxt["action"], \
+        nxt["action"]
+    assert "HUX05" not in " ".join([nxt["action"]] + list(nxt["steps"])), nxt["action"]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_claim_the_plan_paid_once_sent_again_under_the_first_id_names_no_payer_id(tmp_path, kind):
+    """The plan paid the earlier claim once it went again under HUX01, the newer claim's own id: that id reaches the plan,
+    so no other id is named (the resend under HUX05 got no answer)."""
+    s = _three_sends(tmp_path, kind, BAD)
+    f = _chased(s, "t1", today=TODAY)[NEW]
+    assert "payer_id_twin" not in json.loads(f["evidence"]), json.loads(f["evidence"]).get("payer_id_twin")
+    s.close()
