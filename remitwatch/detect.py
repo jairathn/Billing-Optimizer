@@ -7066,6 +7066,11 @@ class Detector:
                         else:
                             sig, sev, act, ttl = "EM_BUNDLED_MOD25", "medium", "appeal", f"{code} ({','.join(mods)}) bundled"
                         ev_b = {"basis": basis, "same_day_codes": comp_codes, "global_days": globals_}
+                        pre = stakes.preop_of(self, l) if sig == "EM_BUNDLED_MOD57_MAJOR" else None
+                        if pre:
+                            # the judges' read of 11 Dec 2026: the same clinician's biopsy or surgery before this day planned
+                            # the surgery, so the visit is pre-op care, not the decision 57 names (states: check the note first)
+                            ttl, ev_b["preop"] = stakes.preop_title(code, pre), pre
                         post = stakes.postop_of(self, l) if not mods else None
                         if post:
                             # guard JLM (K9): no procedure that day, inside the same clinician's global period: a post-op visit
@@ -10302,7 +10307,8 @@ class Detector:
         f["hint"] = f"{f['hint']}. {note}" if f.get("hint") else note
 
     def price_unanswered_lines(self, grp: str | None, kind: str | None, year: str, lines, tier: str | None = None,
-                               ema: dict | None = None, bases: list | None = None, where: dict | None = None) -> list[list]:
+                               ema: dict | None = None, bases: list | None = None, where: dict | None = None,
+                               own: list | None = None) -> list[list]:
         """What each billed line of a claim no payer answered is worth at its payer, for NO_ANSWER and REJECTED_PRE_PAYER
         (and for any pass that prices billed lines the same way, such as one reading the 837s): from (code, date, charge,
         units, modifiers) per line, [code, date, charge, cents or None] in date and code order. Each line at the payer's own
@@ -10325,7 +10331,9 @@ class Detector:
         (_plan_of_837: a company's Medicare Advantage or Medicaid plan billed under its commercial name): each line at that
         plan's own amount for the code where the plan has one (its rate base, as an answered line of the plan is read), else
         as the payer group's, and a later procedure at that plan's share where it has one learned, else the payer group's;
-        the proof says which, and why."""
+        the proof says which, and why. `own`: filled, in the order returned, with whether each line's figure is the payer's
+        own (its rate or amounts on its remittances, or its allowed amounts in EMA's postings), never a stand-in (its product
+        class's typical amount, Medicare's fee, a share of the charge)."""
         priced = []
         claim_id = (where or {}).get("patient_control_number")
         pos = self._setting_of_claim(claim_id)
@@ -10337,16 +10345,16 @@ class Detector:
             line = {"payer_group": grp, "payer_kind": kind, "year": year, "provider_tier": tier or "unknown", "pos_class": pos_class(pos),
                     **({"pos": pos} if pos else {}), "modifiers_list": list(mods or []), "service_date": dos,
                     **{k: v for k, v in (where or {}).items() if k in ("rendering_provider_npi", "patient_control_number") and v}}
-            rate, basis = self._unanswered_rate(line, cpt, ema)
+            rate, basis, mine_own = self._unanswered_yardstick(line, cpt, ema)
             note = ""
             if plan:
                 # the plan's own amount for the code (usual_rate writes it under the plan's rate base); a plan with too few
                 # paid lines to learn one from leaves the line sized as the payer group's, as usual_rate sizes a line of a
                 # plan that shows no rate of its own by its payer's other plans
                 mine = dict(line, iprod=plan[0], rate_base=base)
-                b_rate, b_basis = self._unanswered_rate(mine, cpt, ema)
+                b_rate, b_basis, b_own = self._unanswered_yardstick(mine, cpt, ema)
                 if b_rate and b_basis.startswith((f"{base} usual ", f"{base}'s own ")):
-                    line, rate, basis = mine, b_rate, b_basis
+                    line, rate, basis, mine_own = mine, b_rate, b_basis, b_own
                     note = f"; the claim's 837 bills {base}, so the line is sized at that plan's own amount"
                 else:
                     note = (f"; the claim's 837 bills {base}, which has "
@@ -10358,7 +10366,7 @@ class Detector:
                 whole, why = self.no_rate_size(line, cpt, charge, units)
                 basis = why if whole is not None else basis
             worth = rate or (int(round(whole / u)) if whole else None)
-            priced.append([cpt, dos, charge, rate, u, line, worth, whole, basis, note])
+            priced.append([cpt, dos, charge, rate, u, line, worth, whole, basis, note, bool(rate) and mine_own])
         # a second and later surgical procedure at this payer's usual share, as the payer would price them; a procedure no
         # yardstick prices still takes its place in the order (_unanswered_order). The plan the 837 bills: its own share
         # where it has one learned, else the payer group's, as before (mppr_share)
@@ -10378,8 +10386,10 @@ class Detector:
         # out), is worth nothing: the payer allows the lesser of its rate and the charge (answers-3). Only a line whose charge
         # is not known keeps the payer's rate.
         out = []
-        for cpt, dos, charge, rate, units, _line, _worth, whole, basis, note in priced:
+        for cpt, dos, charge, rate, units, _line, _worth, whole, basis, note, its_own in priced:
             cents = (0 if _no_charge(charge) else (min(rate * units, charge) if charge is not None else rate * units) if rate else whole)
+            if own is not None:
+                own.append(its_own)
             if bases is not None:
                 bases.append("billed at nothing" if _no_charge(charge) else
                              f"{basis}{' x ' + str(units) + ' units' if rate and units > 1 else ''}"
@@ -10414,6 +10424,117 @@ class Detector:
                     f"ranked by the charges: nothing prices {unpriced} at this payer, and the fee schedule has no amount for it")
         return (sorted(procs, key=lambda p: (1 if p[6] else 0, -(p[6] or 0))),
                 f"ranked after {unpriced}: nothing prices it at this payer, and its worth is not known")
+
+    # the Medicaid plan's own answers as a later payer that must show it pays its rate less the payment before it, and none
+    # that paid the whole share instead, before a claim to it is sized so (the review of 11 Dec 2026, F5)
+    MEDICAID_LATER_MIN = 3
+
+    def _medicaid_later_answers(self, grp: str | None) -> dict:
+        """How the Medicaid plan `grp` pays as a later payer, read from its own answers on file (the review of 11 Dec 2026, F5:
+        a state's plan may pay the whole Medicare coinsurance of its dual-eligible members, so a rule of how every Medicaid
+        plan pays is no proof of what this one does). Each of its answers processed as the second or third payer (claim
+        status 2, 3, 20 or 21) of a service whose payers before it (their answers as first payer on the same bill, code and
+        date, reversals netted) left the patient a share larger, by more than a dollar, than the plan's own rate less what
+        they paid: 'less' when it paid that rate less their payment (to a dollar; $0 where they paid more than its rate),
+        'full' when it paid the whole share, 'other' otherwise. Its rate: its usual rate for the code where that is its own
+        (usual_rate), else the answer's own allowed amount; an answer with neither is not read. Built once a run per plan:
+        {'less', 'full', 'other'}."""
+        memo = self.__dict__.setdefault("_medicaid_later", {})
+        if grp in memo:
+            return memo[grp]
+        from . import ema_checks as ec
+        got = {"less": 0, "full": 0, "other": 0}
+        memo[grp] = got
+        if not grp:
+            return got
+        by_bill = self._bills_index()
+        for x in self.lines:
+            if x.get("claim_status_code") not in ("2", "3", "20", "21") or not x.get("payer_group") \
+                    or not ec._same_payer(x["payer_group"], grp) or not x.get("patient_control_number"):
+                continue
+            code, dos = x.get("procedure_code"), x.get("service_date")
+            if not code or not dos:
+                continue
+            before = [y for y in by_bill.get(bill_of(x["patient_control_number"]), ())
+                      if y.get("procedure_code") == code and y.get("service_date") == dos
+                      and y.get("claim_status_code") in ("1", "19", "22") and y.get("payer_group")
+                      and not ec._same_payer(y["payer_group"], grp)]
+            share = sum(a or 0 for y in before for g, rc, a in self.adj.get(y["line_key"], []) if g == "PR" and rc in ("1", "2", "3"))
+            if not before or share <= 100:
+                continue
+            paid_before = sum(int(self.standing.get(y["line_key"], 0) or 0) for y in before if y.get("claim_status_code") != "22")
+            rate, _basis, r = self.usual_rate(x, code)
+            units = self.paid_units_of(x)
+            allowed = (rate * units) if (rate and r is not None) else (x.get("allowed_cents") or 0)
+            if allowed <= 0:
+                continue
+            due = max(0, min(share, int(allowed) - paid_before))
+            if share - due <= 100:
+                continue                # its rate less their payment covers the share: the answer says nothing either way
+            paid = int(x.get("paid_cents") or 0)
+            got["less" if abs(paid - due) <= 100 else "full" if paid >= share - 100 else "other"] += 1
+        return got
+
+    def _medicaid_after_paid(self, pcn: str | None, grp: str | None, ema_link, lines: list, owns: list | None = None) -> dict | None:
+        """What a Medicaid plan owes on a claim sent to it after another payer answered (_emit_open_claim): each service at
+        the plan's own rate (the claim's priced lines, [code, date, charge, cents]) less what the payers before it paid for
+        that service, never below nothing, summed; the item stays capped at the share they left. What they paid is read
+        from the bill's remittances of any other payer (what still stands of each line), else from EMA's insurance
+        payments on the visit's EMA claim. {'owed_cents', 'source': '835' or 'ema', 'lines': [[code, date, rate, paid,
+        owed]]}; None when a service billed at more than nothing has no rate of the plan's own (`owns`, price_unanswered_lines'
+        own: a stand-in figure says nothing of what the plan pays), or neither source holds every service: the size then stays
+        the share, as before."""
+        want: dict[tuple, int] = {}
+        for i, ln in enumerate(lines):
+            code, dos, charge, cents = ln[0], ln[1], ln[2], ln[3]
+            if _no_charge(charge):
+                continue
+            if cents is None or (owns is not None and not (i < len(owns) and owns[i])):
+                return None
+            want[(code, dos)] = want.get((code, dos), 0) + int(cents)
+        if not want:
+            return None
+        paid, source = self._paid_before_on_bill(pcn, grp, set(want)), "835"
+        if paid is None:
+            paid, source = self._ema_insurance_paid(ema_link, set(want)), "ema"
+        if paid is None:
+            return None
+        rows = [[code, dos, rate, int(paid[(code, dos)]), max(0, rate - int(paid[(code, dos)]))]
+                for (code, dos), rate in sorted(want.items(), key=lambda kv: (kv[0][1] or "", kv[0][0] or ""))]
+        return {"owed_cents": sum(r[4] for r in rows), "source": source, "lines": rows}
+
+    def _paid_before_on_bill(self, pcn: str | None, grp: str | None, keys: set) -> dict | None:
+        """{(code, date): cents} the bill's remittances from payers of other groups than `grp` still stand at, for each of
+        `keys`, or None when one of them has no such line (a payer's answer of a service, paid or not, gives its figure)."""
+        if not pcn:
+            return None
+        by_bill = self._bills_index()
+        from . import ema_checks as ec
+        got: dict[tuple, int] = {}
+        for l in by_bill.get(bill_of(pcn), ()):
+            key = (l.get("procedure_code"), l.get("service_date"))
+            if key not in keys or l.get("claim_status_code") not in ("1", "2", "3", "19", "20", "21"):
+                continue
+            if grp and l.get("payer_group") and ec._same_payer(l["payer_group"], grp):
+                continue                # the claim's own payer: never what was paid before it
+            got[key] = got.get(key, 0) + int(self.standing.get(l["line_key"], 0) or 0)
+        return got if set(got) >= keys else None
+
+    def _ema_insurance_paid(self, link, keys: set) -> dict | None:
+        """{(code, date): cents} of insurance payments EMA posted on the services of its claim `link` (no surgery-center
+        line, no patient-side or product row), or None when the claim does not hold every one of `keys`."""
+        if link is None:
+            return None
+        try:
+            rows = self.conn.execute("""SELECT cpt, svc, SUM(COALESCE(ins_paid, 0)) FROM ema_lines WHERE link = ?
+                                        AND COALESCE(facility, 0) = 0 AND (COALESCE(flags, 0) & 17) = 0 GROUP BY cpt, svc""",
+                                     (link,)).fetchall()
+        except sqlite3.Error as exc:
+            from . import runlog
+            runlog.caught(exc, "detect.ema_insurance_paid", level="warning")      # the size then stays the share
+            return None
+        got = {(r[0], str(r[1] or "")[:10]): int(r[2] or 0) for r in rows if (r[0], str(r[1] or "")[:10]) in keys}
+        return got if set(got) >= keys else None
 
     def _has_835(self, grp: str | None) -> bool:
         """Whether any remittance of this payer group is on file (its lines, or rates the archive kept for a year it took)."""
@@ -10480,19 +10601,26 @@ class Detector:
         yardstick, which the basis says and rule 4 ranks last; a payer with remittances for other codes keeps the
         usual-rate fallback (its product class's typical amount). K14 of the review of 2026-12-01: SIHO's sessions were sized
         by other commercial plans' amounts ($662.20) above its own in EMA ($628.90 a session)."""
+        rate, basis, _own = self._unanswered_yardstick(line, cpt, ema)
+        return rate, basis
+
+    def _unanswered_yardstick(self, line: dict, cpt: str, ema: dict | None) -> tuple[int | None, str, bool]:
+        """_unanswered_rate's rate and basis, and whether that rate is the payer's own (its rate or its own few amounts on its
+        remittances, or its allowed amounts in EMA's postings), never a stand-in (its product class's typical amount,
+        Medicare's fee, or nothing)."""
         grp, kind = line.get("payer_group"), line.get("payer_kind")
         rate, basis, r = self.usual_rate(line, cpt)
         # (usual_rate writes the payer's own few amounts under the line's rate base, the insurer map's name for them)
         own = r is not None or basis.startswith(f"{self._base(line)}'s own")
         if own:
-            return rate, basis
+            return rate, basis, True
         got = self._ema_allowed(cpt, str(line.get("year") or ""), ema, grp)
         if got:
-            return got
+            return got[0], got[1], True
         if self._has_835(grp) or kind in MEDICARE_PRICED:
-            return rate, basis
+            return rate, basis, False
         return None, (f"no yardstick: no remittance from {grp or 'the payer'} is on file and EMA's postings show no allowed amount "
-                      f"of its for {cpt}")
+                      f"of its for {cpt}"), False
 
     def _ema_allowed(self, cpt: str, year: str, ema: dict | None, grp: str | None) -> tuple[int, str] | None:
         """A payer's allowed amount per unit for a code as EMA's postings of its answers show it (the allowed amount EMA
@@ -10649,10 +10777,12 @@ class Detector:
         # the patient's EMA keys for a payer priced by EMA's postings (_unanswered_rate)
         npi, tier = self._clinician_of_837(cd.get("s837"))
         bases: list = []
+        owns: list = []             # whether each line's figure is the payer's own rate (the Medicaid rule below reads only those)
         # (the clinician and the claim id: the office's state of the visit, where the payer pays PAs and NPs by it, is read as
         # for an answered line, from the clinician's Medicare claims of that day or the claim's EMA location)
         lines = self.price_unanswered_lines(grp, kind, year, billed_lines, tier=tier, ema=self._ema_keys_of(cd.get("ema_link")),
-                                            bases=bases, where={"rendering_provider_npi": npi, "patient_control_number": cd.get("pcn")})
+                                            bases=bases, where={"rendering_provider_npi": npi, "patient_control_number": cd.get("pcn")},
+                                            own=owns)
         for ln, src in zip(lines, billed_lines):
             comp = component_of(src[4])
             if comp:
@@ -10691,6 +10821,10 @@ class Detector:
             ev["not_pursued"] = left        # the owner's rule for a code from every payer: its lines, left out of this claim
         if cd.get("ema_bare_zero"):
             ev["ema_bare_zero"] = cd["ema_bare_zero"]       # the $0 row on a check EMA shows, which is no answer
+        if cd.get("no_era"):
+            # its payer's claims never get an ERA (the 837 pass's judgment, meta feed:no_era_837): its answer can reach
+            # RemitWatch only through EMA's postings, so a figure no posting confirms is the payer's rate, never its answer
+            ev["payer_no_era"] = cd["no_era"]
         if sep:
             ev["line_modifiers"] = sep
         r8 = cd.get("s837")
@@ -10761,6 +10895,32 @@ class Detector:
                                    f"payer left ${left / 100:,.2f}{paid_}; EMA leaves ${max(0, ev['ema_open_cents']) / 100:,.2f} open "
                                    "(the rest was written off with no answer from this payer): check the payer's portal before "
                                    "you send it again or let it go")
+        if kind == "medicaid" and (ev.get("sent_as") or cd.get("ema_second")) and expected:
+            # a Medicaid plan as a later payer pays up to its own rate less what the payers before it paid, service by service,
+            # never the whole share they left (its secondary answers pay its allowed amount less that payment, CO-23; the
+            # judges' read of 11 Dec 2026: a crossover after a Medicare Advantage payment above Medicaid's rate was chased
+            # for the whole coinsurance). Read only where every service has Medicaid's own rate and what was paid before it
+            # (_medicaid_after_paid), and where the plan's own answers as a later payer show it pays so, none of them the
+            # whole share (_medicaid_later_answers, the review's F5); else the size stays the share, as before
+            mr = self._medicaid_after_paid(pcn, grp, cd.get("ema_link"), lines, owns)
+            how = self._medicaid_later_answers(grp) if mr is not None else None
+            if how is not None and (how["full"] or how["less"] < self.MEDICAID_LATER_MIN):
+                # the plan's own answers as a later payer do not show that it pays so (or show it pays the whole share):
+                # the size stays the share, as before, counted for the maintainers
+                self.ema_counts["open_claim_medicaid_rule_unproven"] += 1
+                mr = None
+            if mr is not None:
+                mr["later_answers"] = how
+                ev["medicaid_rate_less_paid"] = mr
+                if mr["owed_cents"] <= 0:
+                    # nothing of the share is Medicaid's to pay, and the member cannot be billed for it: no money to chase,
+                    # counted with the share's dollars (meta ema:wiring), as a second payer never billed that is Medicaid is
+                    self.ema_counts["open_claim_medicaid_nothing_owed"] += 1
+                    self.ema_counts["open_claim_medicaid_nothing_owed_cents"] += max(0, int(expected))
+                    self._retire(_fid(cd.get("id_signal") or "EMA_OPEN_CLAIM", pcn), "open_claim_medicaid_nothing_owed")
+                    return False
+                if mr["owed_cents"] < expected:
+                    expected = mr["owed_cents"]
         # only another payer answered (trace finding T-C2): what it paid comes off the item's size, and the item says that the
         # primary's remittance is missing
         sec = cd.get("secondary") or []
@@ -10938,6 +11098,14 @@ class Detector:
             hints.append(f"Sent to {grp} as its {place} payer after {who_} answered{paid_}: " + (
                 f"{grp} owes at most what {who_} left to the patient, ${sa['left_cents'] / 100:,.2f}" if sa.get("left_cents") is not None else
                 f"the 837 does not say what {who_} left to the patient, so the size is {grp}'s own rate, more than a {place} payer pays"))
+        mr = ev.get("medicaid_rate_less_paid")
+        if mr:
+            seen = (mr.get("later_answers") or {}).get("less")
+            hints.append(f"As a Medicaid plan, {grp} pays up to its own rate less what the payers before it paid, service by service ("
+                         + "; ".join(f"{c} ${r / 100:,.2f} less ${p / 100:,.2f} paid: ${o / 100:,.2f}" for c, _d, r, p, o in mr["lines"][:6])
+                         + ("; ..." if len(mr["lines"]) > 6 else "")
+                         + f"; paid amounts from {'the remittances' if mr['source'] == '835' else 'EMA'}): ${mr['owed_cents'] / 100:,.2f} in all"
+                         + (f"; {seen} of its own answers as a later payer on file paid so, none the whole share" if seen else ""))
         if k["amb_paid"]:
             hints.append(f"EMA shows ${k['amb_paid']/100:,.2f} paid on this claim by a payment row that names {ema_payer} but is "
                          "not marked insurance or patient: if it is the insurer's, the claim was answered")
@@ -15668,6 +15836,7 @@ class Detector:
         ema = self._ema_lines_for(keys)
         groups: dict[str, tuple] = {}
         boxes = (self._ema_step("freshness", ec.freshness, self.conn, self.today) or {}).get("boxes") or []
+        listed: list[tuple] = []                # (item id, first payer's line, second payer group): their history, below
         for key in keys:
             e = ema.get(key)
             l = cands[key]
@@ -15786,6 +15955,119 @@ class Detector:
             self.ema_counts["SECONDARY_NOT_BILLED"] += 1
             if not e:
                 self.ema_counts["snb_from_remittance_only"] += 1
+            listed.append((_fid("SECONDARY_NOT_BILLED", l["line_key"]), l, sgrp))
+        self._ema_step("snb_second_history", self._snb_second_history, listed)
+
+    def _snb_second_history(self, listed: list[tuple]) -> None:
+        """What each listed second payer answered on the same patient's earlier bills (the judges' read of 11 Dec 2026: a
+        second payer whose answers come under another payer's name, matched to it by claim number, had paid $0 on every one
+        of the patient's earlier claims and left the share to the patient each time). For each item: the patient's other
+        claims (stakes.patient_claims: the member id and first name of the first payer's claim), the bills they are on, and
+        on each bill dated before this one an answer processed as a later payer (claim status 2, 3, 20 or 21) that is this
+        second payer's: under its own payer group, or on a bill whose 837 went to it as the second or third payer. A bill
+        counts only where the first payer left the patient a share of the kind this item's is (coinsurance or copay, PR-2
+        or PR-3, for an item with either; else the deductible, PR-1): a Medigap plan pays $0 on a Part B deductible and does
+        pay coinsurance, and a second payer pays $0 where nothing was left (the review of 11 Dec 2026, F4). Kept in the
+        item's evidence (second_history: n bills, what they paid in all, the first and last dates, the years, the payer
+        names the answers came under, the kind of share, and the bills it answered that left another kind or none, with
+        what it paid on them), for states.second_pays_nothing. Nothing is decided here."""
+        if not listed:
+            return
+        from . import ema_checks as ec
+        from . import stakes
+        people = stakes.patient_claims(self, sorted({l["claim_key"] for _fid, l, _g in listed}), "snb_hist")
+        by_bill = self._bills_index()
+        want: dict[str, list] = {}
+        for fid, l, sgrp in listed:
+            own = bill_of(l.get("patient_control_number"))
+            others = {bill_of(x.get("patient_control_number")) for ck in people.get(l["claim_key"], ())
+                      for x in self.lines_by_claim.get(ck, ())[:1]} - {own, ""}
+            if others:
+                want[fid] = sorted(others)
+        if not want:
+            return
+        sends = self._837_later_sends(sorted({b for bs in want.values() for b in bs}))
+
+        def kind_left(adj) -> dict:
+            # the patient's share a first payer's answers left, by kind (a reversal's negative amounts net it out)
+            got_ = {"coinsurance": 0, "deductible": 0}
+            for g, rc, a in adj:
+                if g == "PR" and rc in ("2", "3"):
+                    got_["coinsurance"] += a or 0
+                elif g == "PR" and rc == "1":
+                    got_["deductible"] += a or 0
+            return got_
+        for fid, l, sgrp in listed:
+            f = self.findings.get(fid)
+            if f is None or fid not in want:
+                continue
+            own_left = kind_left([x for x in self.adj.get(l["line_key"], []) if (x[2] or 0) > 0])
+            kind = "coinsurance" if own_left["coinsurance"] > 0 else "deductible" if own_left["deductible"] > 0 else None
+            if kind is None:
+                continue
+            svc = l.get("service_date") or ""
+            got, other = [], []
+            for b in want[fid]:
+                rows = by_bill.get(b, ())
+                dos = min((x.get("service_date") or "" for x in rows if x.get("service_date")), default="")
+                if not dos or dos >= svc:
+                    continue                    # the patient's earlier bills only
+                later = [x for x in rows if x.get("claim_status_code") in ("2", "3", "20", "21")]
+                mine = [x for x in later if x.get("payer_group") and ec._same_payer(x["payer_group"], sgrp)]
+                if not mine and later and any(ec._same_payer(g, sgrp) for g in sends.get(b, ())):
+                    mine = later                # sent to it as a later payer: the bill's later-payer answer is its answer
+                if not mine:
+                    continue
+                paid = sum(int(x.get("paid_cents") or 0) for x in mine)
+                # what the payers before it left the patient on the bill: their answers as the first payer (and reversals)
+                left = kind_left([a for x in rows if x.get("claim_status_code") in ("1", "19", "22")
+                                  and not (x.get("payer_group") and ec._same_payer(x["payer_group"], sgrp))
+                                  for a in self.adj.get(x["line_key"], [])])
+                if left[kind] > 0:
+                    got.append((dos, paid, {x.get("payer_name") or "" for x in mine}))
+                else:
+                    other.append(paid)          # another kind of share, or none: its $0 says nothing of this one
+            if got:
+                ev = json.loads(f.get("evidence") or "{}")
+                ev["second_history"] = {"n": len(got), "paid_cents": sum(g[1] for g in got), "first": min(g[0] for g in got),
+                                        "last": max(g[0] for g in got), "years": sorted({g[0][:4] for g in got}),
+                                        "under": sorted({n for g in got for n in g[2] if n})[:3], "share": kind,
+                                        "other_n": len(other), "other_paid_cents": sum(other)}
+                f["evidence"] = json.dumps(ev, default=str)
+                self.ema_counts["snb_second_history"] += 1
+
+    def _bills_index(self) -> dict[str, list]:
+        """{bill: the run's 835 lines of the bill}, built once a run."""
+        by_bill = self.__dict__.get("_lines_of_bill")
+        if by_bill is None:
+            by_bill = self._lines_of_bill = defaultdict(list)
+            for l in self.lines:
+                if l.get("patient_control_number"):
+                    by_bill[bill_of(l["patient_control_number"])].append(l)
+        return by_bill
+
+    def _837_later_sends(self, bills: list[str]) -> dict[str, set]:
+        """{bill: the payer groups its 837s went to as the second or third payer (SBR01 S or T)}, for these bills."""
+        out: dict[str, set] = defaultdict(set)
+        c = self.conn
+        try:
+            cols = {r[1] for r in c.execute("PRAGMA table_info(claims_837)")}
+            if "payer_resp" not in cols:
+                return out
+            for i in range(0, len(bills), 500):
+                c.execute("DROP TABLE IF EXISTS temp.snb_b8")
+                c.execute("CREATE TEMP TABLE snb_b8 (bill TEXT PRIMARY KEY, hi TEXT)")
+                c.executemany("INSERT OR IGNORE INTO temp.snb_b8 VALUES (?, ?)", [(b, b + "~") for b in bills[i:i + 500]])
+                for b, pcn, name in c.execute("""SELECT x.bill, c8.patient_control_number, c8.payer_name FROM temp.snb_b8 x
+                                                 JOIN claims_837 c8 ON c8.patient_control_number >= x.bill AND c8.patient_control_number < x.hi
+                                                 WHERE UPPER(TRIM(COALESCE(c8.payer_resp, ''))) IN ('S', 'T')"""):
+                    if bill_of(pcn) == b and name:
+                        out[b].add(normalize_payer(name)[0])
+            c.execute("DROP TABLE IF EXISTS temp.snb_b8")
+        except sqlite3.Error as exc:
+            from . import runlog
+            runlog.caught(exc, "detect.837_later_sends", level="warning")      # the history then reads the answers' own names
+        return out
 
     def run_credit_balances(self) -> None:
         """Credit balances (C8 as items): an EMA claim whose lines hold more than they were owed after every payment and

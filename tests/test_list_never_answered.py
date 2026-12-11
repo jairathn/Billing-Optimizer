@@ -1,0 +1,324 @@
+"""
+Work now items about claims no payer answered whose amount or step was wrong (the judges' read of 11 Dec 2026: 162 sampled
+Work now items read against every raw row, 56 wrong; these are the never-answered claims').
+
+  M1  A claim sent to a Medicaid plan after the first payer answered (a crossover after a Medicare Advantage payment) was
+      chased for the whole coinsurance the first payer left. A Medicaid plan as a later payer pays up to its own rate less
+      what the payers before it paid, service by service: where its rate is below what the first payer paid on every
+      service, nothing is owed and the claim is not chased (counted with the share's dollars); where part is owed, the
+      item is that part, never the whole share.
+
+Every patient, claim, payer, code and amount is invented (tests/ema_fixtures.py, the 837 builders of tests/test_837_sends.py
+and tests/test_gap_unseen.py); each test runs detection on the server's file store and on the compact in-memory image the
+serverless site builds.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+
+import pytest
+
+from remitwatch.detect import _fid
+from tests import ema_fixtures as F
+from tests.test_837_sends import KINDS, _remits, send
+from tests.test_ema_wiring import adj, charge, pay
+from tests.test_features import claim, svc
+from tests.test_gap_one_claim import _world
+from tests.test_gap_unseen import _run, clm837_second
+
+D = dt.date
+MCD = ("TESTSTATE MEDICAID", "TSM01")      # a Medicaid plan (payer group 'Medicaid (other)')
+MCD_EMA = "Teststate Medicaid"             # the same plan as EMA names it
+VISIT = D(2026, 3, 5)
+TODAY = "2026-06-01"
+
+
+def m1_world(tmp_path, kind, monkeypatch, *, n: int = 77, first_paid=(79.00, 58.00), contractual=(12.00, 38.00),
+             left: str = "43.00", second: tuple = MCD, second_ema: str = MCD_EMA, codes=("17000", "99212"),
+             charges=(110.00, 120.00), later: str | None = "less"):
+    """A visit of March 5 (two services, `codes` at `charges`). Medicare Test Region is its first payer and paid
+    `first_paid` on them (posted in EMA on March 8, with `contractual` taken off; no 835 of it), leaving `left` to the
+    patient. EMA names `second_ema` as the visit's second payer. The 837s show the claim sent on March 9 to `second` as
+    the second payer, saying Medicare paid the sum and left `left` (AMT*EAF). The second payer never answers. Its own
+    remittances (25 claims of its own members, as their first payer) pay 99212 at $41.00 and 17000 at $29.00, and reach May
+    25. `later`: its answers as the second payer of four other members' visits after Medicare, on file (m1_later): "less"
+    (its rate less Medicare's payment), "full" (the whole share Medicare left), or None (none on file). Returns (store,
+    ledger)."""
+    med = F.PAYERS["medicare"]
+    both = {"primary": med, "secondary": second_ema}
+    v = {"patient": 1, "svc": VISIT}
+    rows = []
+    for code, amount, paid, co in zip(codes, charges, first_paid, contractual):
+        rows += [charge(F.link_no(n), cpt=code, amount=amount, posted=VISIT, **v, **both),
+                 pay(F.link_no(n), f"PAPER-{n}A", paid, cpt=code, posted=D(2026, 3, 8), payer=med, **v, **both)]
+        if co:
+            rows.append(adj(F.link_no(n), "CO-45", co, cpt=code, posted=D(2026, 3, 8), contractual=True, payer=med, **v, **both))
+    s, lg = _world(tmp_path, kind, monkeypatch, rows)
+    own = [claim(500 + i, svc("99212", "120.00", "41.00", "41.00", "CAS*CO*45*79.00~", dos="20260510")
+                 + svc("17000", "110.00", "29.00", "29.00", "CAS*CO*45*81.00~", dos="20260510"), cfi="MC", dos="20260510")
+           for i in range(25)]
+    _remits(s, tmp_path, own, "20260525", payer=second[0], payer_id=second[1])
+    if later:
+        m1_later(s, tmp_path, second, full=later == "full")
+    send(s, tmp_path, [clm837_second(F.claim_id(n), [(c, f"{a:.2f}", "20260305") for c, a in zip(codes, charges)], second,
+                                     f"MEMBER0000{n}", paid=f"{sum(first_paid):.2f}", left=left, who=F.x12_name(1))], "20260309")
+    return s, lg
+
+
+# Medicare's answers on four other members' visits of April 14 (paid, the coinsurance left), and the plan's answer to each as
+# the second payer: 99212 at $66.00 paid ($16.50 left), 17000 at $43.00 paid ($11.00 left), 99212 at $31.00 paid ($15.50
+# left: its $41.00 rate less $31.00 is $10.00), 17000 at $47.00 paid ($9.00 left). Its rate less Medicare's payment: $0.00,
+# $0.00, $10.00, $0.00, each below the share; "full" answers pay the whole share instead
+M1_LATER = (("99212", "130.00", "66.00", "16.50"), ("17000", "105.00", "43.00", "11.00"), ("99212", "130.00", "31.00", "15.50"),
+            ("17000", "105.00", "47.00", "9.00"))
+
+
+def m1_later(s, tmp_path, plan: tuple, *, full: bool) -> None:
+    first = [claim(600 + i, svc(code, charge, paid, f"{float(paid) + float(share):.2f}",
+                                f"CAS*CO*45*{float(charge) - float(paid) - float(share):.2f}~CAS*PR*2*{share}~", dos="20260414"),
+                   cfi="MB", dos="20260414") for i, (code, charge, paid, share) in enumerate(M1_LATER)]
+    _remits(s, tmp_path, first, "20260424", payer="MEDICARE TEST", payer_id="00888")
+    rate = {"99212": 41.00, "17000": 29.00}
+    second = []
+    for i, (code, charge, paid, share) in enumerate(M1_LATER):
+        owed = float(share) if full else max(0.0, min(float(share), rate[code] - float(paid)))
+        second.append(claim(600 + i, svc(code, charge, f"{owed:.2f}", None, f"CAS*OA*23*{float(charge) - owed:.2f}~", dos="20260414"),
+                            status="2", cfi="MC", dos="20260414"))
+    _remits(s, tmp_path, second, "20260508", payer=plan[0], payer_id=plan[1])
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_m1_a_medicaid_second_payer_whose_rate_is_below_the_first_payment_owes_nothing(tmp_path, kind, monkeypatch):
+    """The judges' case: Medicare paid $79.00 of the 17000 and $58.00 of the 99212 and left $43.00 of coinsurance; the claim
+    went to the Medicaid plan as second payer and it never answered. Its own rates ($29.00 and $41.00) are below what
+    Medicare paid on each service, and its own answers as a later payer show it pays its rate less the payment before it:
+    it owes nothing, and the member cannot be billed. Not chased; counted with the $43.00 (meta ema:wiring), and its id
+    named as retired on purpose for the self-check. Before: chased for the $43.00."""
+    s, lg = m1_world(tmp_path, kind, monkeypatch)
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    assert F.claim_id(77) not in listed, (listed[F.claim_id(77)]["shortfall_cents"], listed[F.claim_id(77)]["hint"])
+    assert det.ema_counts["open_claim_medicaid_nothing_owed"] == 1, dict(det.ema_counts)
+    assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 4300, dict(det.ema_counts)
+    assert det.retired.get(_fid("837_OPEN_CLAIM", F.claim_id(77))) == "open_claim_medicaid_nothing_owed", det.retired
+    assert (unseen.get("n") or 0) == 0, unseen
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_m1_a_service_the_first_payer_paid_nothing_on_leaves_the_medicaid_rate_owed(tmp_path, kind, monkeypatch):
+    """Control that stays listed: Medicare paid $0.00 of the 17000 (its allowed amount went to the deductible) and $58.00
+    of the 99212, leaving $113.00 on the patient. The Medicaid plan owes its own rate of the 17000 ($29.00) and nothing of
+    the 99212: the item is $29.00, never the whole $113.00, and its hint shows each service's figures."""
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=78, first_paid=(0.00, 58.00), contractual=(21.00, 38.00), left="113.00")
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    item = listed.get(F.claim_id(78))
+    assert item is not None, dict(det.ema_counts)
+    assert item["shortfall_cents"] == 2900, item["shortfall_cents"]
+    ev = json.loads(item["evidence"])
+    mr = ev["medicaid_rate_less_paid"]
+    assert (mr["owed_cents"], mr["source"]) == (2900, "ema"), mr
+    assert [r[0] for r in mr["lines"]] == ["17000", "99212"] and [r[4] for r in mr["lines"]] == [2900, 0], mr["lines"]
+    assert "17000 $29.00 less $0.00 paid: $29.00" in item["hint"] and "$29.00 in all" in item["hint"], item["hint"]
+    from remitwatch import story
+    s.conn.row_factory = None
+    fid = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number=? AND signal='NO_ANSWER'",
+                         (F.claim_id(78),)).fetchone()[0]
+    nxt = story.explain(s.conn, fid, today=TODAY)["next_step"]
+    assert nxt["expected_cents"] == 2900, (nxt["expected_cents"], nxt["expected_basis"])
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["commercial", "no_rate"])
+def test_m1_controls_a_commercial_second_payer_or_a_code_medicaid_has_no_rate_for_keep_the_share(tmp_path, kind, monkeypatch, case):
+    """Controls: the same claim sent to a commercial plan as second payer (it pays the share as coordination of benefits
+    sets it, not Medicaid's lesser-of): listed at the $43.00 as before. A Medicaid claim with a service the plan has no
+    rate for (11104, which none of its remittances pays): nothing says what it owes for it, so the size stays the share."""
+    if case == "commercial":
+        s, lg = m1_world(tmp_path, kind, monkeypatch, n=79, second=("TESTCARE HEALTH", "TCH01"), second_ema=F.PAYERS["commercial"])
+    else:
+        s, lg = m1_world(tmp_path, kind, monkeypatch, n=79, codes=("11104", "99212"))
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    item = listed.get(F.claim_id(79))
+    assert item is not None and item["shortfall_cents"] == 4300, (item and item["shortfall_cents"], dict(det.ema_counts))
+    assert "medicaid_rate_less_paid" not in json.loads(item["evidence"]), item["evidence"]
+    assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("later", ["full", None])
+def test_m1_a_plan_whose_own_later_answers_do_not_show_the_rule_keeps_the_share(tmp_path, kind, monkeypatch, later):
+    """The review of 11 Dec 2026 (F5): how every Medicaid plan pays as a later payer is no proof of how this one does (a
+    state's plan may pay the whole Medicare coinsurance of its dual-eligible members). The judges read the plan's own
+    answers. Here its four answers as the second payer after Medicare on file paid the whole share Medicare left, above
+    its rate less Medicare's payment ("full"), or none is on file: the claim is chased at the $43.00 share as before,
+    never retired, and the run counts it as a rule it could not prove."""
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=83, later=later)
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    item = listed.get(F.claim_id(83))
+    assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", F.claim_id(83))))
+    assert item["shortfall_cents"] == 4300, item["shortfall_cents"]
+    assert "medicaid_rate_less_paid" not in json.loads(item["evidence"]), item["evidence"]
+    assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
+    assert det.ema_counts.get("open_claim_medicaid_rule_unproven") == 1, dict(det.ema_counts)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path, kind, monkeypatch):
+    """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
+    page. The Data tab's "Running on its own" panel names the claims and the shares they carried, from the run's own count
+    (meta ema:wiring, so the dashboard's copy shows it too), and Ask reads the same figure."""
+    from remitwatch import ask_status, selfcheck
+    s, lg = m1_world(tmp_path, kind, monkeypatch)
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    assert F.claim_id(77) not in listed and det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 4300
+    panel = selfcheck.panel(s.conn)
+    assert panel.get("medicaid_nothing_owed") == {"n": 1, "cents": 4300}, panel.get("medicaid_nothing_owed")
+    line = [t for t in panel["lines"] if "Medicaid" in t]
+    assert line and "1 claim" in line[0] and "$43" in line[0] and "adjust the share off in EMA" in line[0], panel["lines"]
+    assert ask_status._money(panel)["claims_to_medicaid_not_chased"]["claims"] == 1, ask_status._money(panel)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_m1_what_the_first_payer_paid_is_read_from_its_remittance_where_one_is_on_file(tmp_path, kind, monkeypatch):
+    """The paid amounts come from the bill's remittances first (what still stands of each line), from EMA only where no
+    remittance holds every service, and never from the Medicaid plan's own answers. The first payer's 835 of the bill pays
+    the 17000 $79.00 and the 99212 $10.00 (with a later reversal and repayment of the 99212 at $12.00); the plan's own
+    earlier $0 answer of the bill is not counted. A service no source holds gives no figure: nothing is decided."""
+    from remitwatch.detect import Detector
+    from tests.test_sweep_fix3 import ln, remit
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=80)
+    pcn, s5 = F.claim_id(80), VISIT.isoformat()
+    remit(s, trace="8801001", paid_on="2026-03-08", payer="MEDICARE TEST", claims=[
+        {"pcn": pcn, "cfi": "MB", "lines": [ln("17000", 110, 79.00, [("CO", "45", 12.00), ("PR", "2", 19.00)], svc=s5, allowed=98),
+                                            ln("99212", 120, 10.00, [("CO", "45", 100.00), ("PR", "2", 10.00)], svc=s5, allowed=20)]}])
+    remit(s, trace="8801002", paid_on="2026-03-20", payer="MEDICARE TEST", claims=[
+        {"pcn": pcn, "cfi": "MB", "status": "22", "lines": [ln("99212", -120, -10.00, [("CO", "45", -100.00), ("PR", "2", -10.00)],
+                                                                svc=s5, allowed=-20)]},
+        {"pcn": pcn, "cfi": "MB", "lines": [ln("99212", 120, 12.00, [("CO", "45", 96.00), ("PR", "2", 12.00)], svc=s5, allowed=24)]}])
+    remit(s, trace="8801003", paid_on="2026-03-25", payer="TESTSTATE MEDICAID", payer_id="TSM01", claims=[
+        {"pcn": pcn, "cfi": "MC", "status": "2", "lines": [ln("17000", 110, 0.00, [("OA", "23", 110.00)], svc=s5)]}])
+    det = Detector(s, run_id="m1", today=TODAY)
+    det.run()
+    lines = [["17000", s5, 11000, 2900], ["99212", s5, 12000, 4100]]
+    got = det._medicaid_after_paid(pcn, "Medicaid (other)", F.link_no(80), lines)
+    assert got["source"] == "835" and [r[3] for r in got["lines"]] == [7900, 1200], got
+    assert [r[4] for r in got["lines"]] == [0, 2900] and got["owed_cents"] == 2900, got
+    # EMA's postings where no remittance of the bill is on file (another claim of the same visit's EMA claim)
+    other = det._medicaid_after_paid(F.claim_id(81), "Medicaid (other)", F.link_no(80), lines)
+    assert other["source"] == "ema" and [r[3] for r in other["lines"]] == [7900, 5800], other
+    # a service neither source holds, or one with no rate of the plan's own: nothing decided
+    assert det._medicaid_after_paid(F.claim_id(81), "Medicaid (other)", F.link_no(80), lines + [["11104", s5, 9000, 2000]]) is None
+    assert det._medicaid_after_paid(pcn, "Medicaid (other)", F.link_no(80), [["17000", s5, 11000, None]]) is None
+    lg.close()
+    s.close()
+
+
+# ============================================ R1: a payer answered in EMA, its answer not on file, its 835s never arriving
+#   R1  A claim the payer answered (EMA shows its remittance Ready for Posting) whose answer RemitWatch never sees: the
+#       payer's claims never get an ERA. It rightly waits for EMA's posting, but its amount read as money owed and nothing
+#       named the gap. The amount is now said to be not confirmed, the step names the feed gap and its fix, and EMA's
+#       posting of the payer's payment takes the item off the lists by itself.
+TM = ("TESTMIL HEALTH", "TMH01")            # a payer whose claims get no ERA (invented)
+TM_EMA = "Testmil Health"
+
+
+def r1_world(tmp_path, kind, monkeypatch, *, eras: bool):
+    """Twelve claims went to Testmil Health on Jan 20 (none answered by an 835 unless `eras`: then it answered each). Claim
+    85 (99213 and G2211 of Mar 5) went to it on Mar 9; no 835 answers it. EMA's claim 85 shows the charges, then the status
+    Ready for Posting from Apr 28. EMA's postings of three other visits show what Testmil Health allows (99213 $96.45,
+    G2211 $16.20). The remittances on file reach May 1. Returns (store, ledger)."""
+    from tests.test_837_sends import clm837
+    from tests.test_ema_wiring import remit
+    v = {"patient": 1, "svc": D(2026, 3, 5), "primary": TM_EMA}
+    rows = [charge(F.link_no(85), cpt="99213", amount=118.40, posted=D(2026, 3, 6), status="Payment Pending", **v),
+            charge(F.link_no(85), cpt="G2211", amount=17.25, posted=D(2026, 3, 6), status="Payment Pending", **v),
+            charge(F.link_no(85), cpt="99213", amount=0, posted=D(2026, 4, 28), status="Ready for Posting", **v)]
+    for i, n in enumerate((86, 87, 88)):
+        w = {"patient": 2 + i % 2, "svc": D(2026, 2, 2 + i), "primary": TM_EMA}
+        rows += [charge(F.link_no(n), cpt="99213", amount=118.40, posted=D(2026, 2, 3 + i), **w),
+                 pay(F.link_no(n), f"TM-{n}", 77.16, cpt="99213", posted=D(2026, 2, 20), payer=TM_EMA, allowed=96.45, **w),
+                 charge(F.link_no(n), cpt="G2211", amount=17.25, posted=D(2026, 2, 3 + i), **w),
+                 pay(F.link_no(n), f"TM-{n}", 12.96, cpt="G2211", posted=D(2026, 2, 20), payer=TM_EMA, allowed=16.20, **w)]
+    ar = [F.ar_row(claim=F.claim_id(85), link=F.link_no(85), status="Payment Pending", current=135.65, svc=D(2026, 3, 5), patient=1,
+                   cpt="99213", primary=TM_EMA, aging=D(2026, 3, 9))]
+    s, lg = _world(tmp_path, kind, monkeypatch, rows, ar)
+    remit(s, trace="555000777", paid_on="2026-05-01",
+          claims=[{"pcn": F.claim_id(97), "lines": [("2026-04-02", "99213", 150, 90, [("CO", "45", 60)])]}])
+    early = [f"CB0000X{i:02d}C017" for i in range(12)]
+    send(s, tmp_path, [clm837(c, [("99213", "100.00", "20260115")], payer=TM, member=f"X{i:08d}") for i, c in enumerate(early)],
+         "20260120")
+    if eras:
+        remit(s, trace="555000888", paid_on="2026-02-10", payer="TESTMIL HEALTH",
+              claims=[{"pcn": c, "lines": [("2026-01-15", "99213", 100, 70, [("CO", "45", 30)])]} for c in early])
+        remit(s, trace="555000889", paid_on="2026-05-01", payer="TESTMIL HEALTH",      # its remittances reach past the due day
+              claims=[{"pcn": "CB0000X99C017", "lines": [("2026-04-15", "99213", 100, 70, [("CO", "45", 30)])]}])
+    send(s, tmp_path, [clm837(F.claim_id(85), [("99213", "118.40", "20260305"), ("G2211", "17.25", "20260305")], payer=TM,
+                              member="MEMBER000085", who=F.x12_name(1))], "20260309")
+    return s, lg
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_r1_a_claim_the_payer_answered_in_ema_whose_835s_never_come_says_its_amount_is_not_confirmed(tmp_path, kind, monkeypatch):
+    """The judges' case: the claim waits for EMA's posting (that was right), but its amount read as owed and the feed gap was
+    not named. Its basis now says the amount is not confirmed and that the payer's 835s do not reach RemitWatch; the drawer
+    says the same, with the gap's fix (ERA enrollment) and nothing to work unless the posting shows a denial or a short
+    payment. When EMA posts the payment, the next run takes it off the lists, retired on that answer."""
+    from remitwatch.detect import Detector
+    s, lg = r1_world(tmp_path, kind, monkeypatch, eras=False)
+    det = Detector(s, run_id="r1", today="2026-05-03")
+    det.run()
+    assert det.ema_errors == [], det.ema_errors
+    s.conn.row_factory = None
+    cols = [r[1] for r in s.conn.execute("PRAGMA table_info(findings)")]
+    got = [dict(zip(cols, r)) for r in s.conn.execute("SELECT * FROM findings WHERE patient_control_number=? AND COALESCE(stale,0)=0",
+                                                       (F.claim_id(85),))]
+    assert [(r["signal"], r["work_state"], r["state_rule"]) for r in got] == [("NO_ANSWER", "waiting", "ready_for_posting")], got
+    r = got[0]
+    assert json.loads(r["evidence"]).get("payer_no_era") == TM[1], r["evidence"]
+    assert (r["shortfall_cents"] or 0) > 0, r["shortfall_cents"]
+    b = r["state_basis"]
+    assert "not confirmed" in b and "835s do not reach RemitWatch" in b, b
+    from remitwatch import story
+    nxt = story.explain(s.conn, r["finding_id"], today="2026-05-03")["next_step"]
+    assert nxt["route"] == "wait" and nxt["action"].startswith("Wait for EMA's posting"), nxt["action"]
+    assert "not confirmed" in nxt["action"] and nxt["expected_basis"].startswith("not confirmed"), (nxt["action"], nxt["expected_basis"])
+    assert nxt["expected_cents"] == r["shortfall_cents"], (nxt["expected_cents"], r["shortfall_cents"])
+    assert any("enroll its ERAs" in x and TM[1] in x for x in nxt["steps"]), nxt["steps"]
+    # EMA posts Testmil Health's payment: the item leaves the lists by itself, on that answer
+    from tests.test_ema_wiring import load
+    v = {"patient": 1, "svc": D(2026, 3, 5), "primary": TM_EMA}
+    load(s, lg, tmp_path, [pay(F.link_no(85), "TM-85", 94.72, cpt="99213", posted=D(2026, 5, 6), payer=TM_EMA, allowed=118.40, **v),
+                           pay(F.link_no(85), "TM-85", 13.80, cpt="G2211", posted=D(2026, 5, 6), payer=TM_EMA, allowed=17.25, **v),
+                           charge(F.link_no(98), cpt="99212", patient=3, svc=D(2026, 5, 4), posted=D(2026, 5, 8))])
+    det = Detector(s, run_id="r2", today="2026-05-09")
+    det.run()
+    assert det.ema_errors == [], det.ema_errors
+    live = [x for x in s.conn.execute("SELECT signal FROM findings WHERE patient_control_number=? AND COALESCE(stale,0)=0",
+                                      (F.claim_id(85),))]
+    assert live == [], live
+    assert det.retired.get(r["finding_id"]) == "answered_in_ema", det.retired.get(r["finding_id"])
+    lg.close()
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_r1_control_a_payer_whose_835s_arrive_names_no_gap(tmp_path, kind, monkeypatch):
+    """Control: the same claim of a payer whose claims do get ERAs (it answered the twelve on an 835): it waits for EMA's
+    posting with its amount not confirmed, and names no feed gap."""
+    from remitwatch.detect import Detector
+    s, lg = r1_world(tmp_path, kind, monkeypatch, eras=True)
+    det = Detector(s, run_id="r1", today="2026-05-03")
+    det.run()
+    assert det.ema_errors == [], det.ema_errors
+    s.conn.row_factory = None
+    row = s.conn.execute("SELECT state_rule, state_basis, evidence FROM findings WHERE patient_control_number=? AND COALESCE(stale,0)=0",
+                         (F.claim_id(85),)).fetchone()
+    assert row is not None and row[0] == "ready_for_posting", row
+    assert "not confirmed" in row[1] and "do not reach" not in row[1] and "payer_no_era" not in json.loads(row[2]), row
+    lg.close()
+    s.close()

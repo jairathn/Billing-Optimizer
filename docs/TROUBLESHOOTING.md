@@ -142,7 +142,8 @@ delivered twice; or a rule that stops raising it on purpose and counts its dolla
 its own" panel every run; `unseen`, a claim no source can show the answer to, when EMA's claim for it was not found
 while it waits or its payer sends no ERA and the store has no EMA report; `unseen_second_send_nothing_left`;
 `open_claim_second_nothing_left` and `open_claim_second_patient_paid`, a claim to the visit's second payer with nothing
-left for it, or a share the patient paid; `837_paid_under_another_bill`, `export_paid_under_another_bill` and
+left for it, or a share the patient paid; `open_claim_medicaid_nothing_owed`, a claim to a Medicaid plan as a later payer
+whose own rate less what was paid before it is $0 on every service; `837_paid_under_another_bill`, `export_paid_under_another_bill` and
 `visit_answered_on_newer_bill`, a claim whose visit a payer paid, or answered as primary with nothing left to work, on
 another bill (a bill made again); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
 `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half

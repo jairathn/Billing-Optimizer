@@ -585,14 +585,19 @@ def test_p3_c2_a_line_the_newest_ar_shows_back_on_another_coverage_is_never_bill
 
 @pytest.mark.parametrize("case", ["primary", "rejected", "own_claim", "zero", "before_answer", "other_payer"])
 def test_p3_d_what_is_not_the_second_payers_claim_pending_stays_never_billed(store, ledger, tmp_path, case):
-    """Controls, each 'never billed' as before (open): the share on the Primary coverage; a Secondary row EMA showed
-    Rejected from the start; a Secondary row on the first payer's own claim (C001: EMA's next bucket, no claim of the
-    second payer's own); a $0 balance; a Secondary row of an A/R older than Medicare's answer; another payer named on it."""
+    """Controls, each 'never billed' as before: the share on the Primary coverage; a Secondary row EMA showed Rejected from
+    the start; a Secondary row on the first payer's own claim (C001: EMA's next bucket, no claim of the second payer's
+    own); a $0 balance; a Secondary row of an A/R older than Medicare's answer; another payer named on it. Never billed
+    means waiting for the practice's usual time to bill the second payer (states.SECOND_BILL_DAYS after Medicare's
+    payment of day 29), then open on Work now."""
     p3_item(store)
     row = {"primary": sec_row(coverage="Primary"), "rejected": sec_row(status="Rejected"), "own_claim": sec_row(sub=1),
            "zero": sec_row(balance=0.0), "before_answer": sec_row(aging=dd(20)), "other_payer": sec_row(second="AETNA TEST")}[case]
     p3_ema(store, ledger, tmp_path, ar=[row])
     x = st(store, d(50))
+    assert (x["work_state"], x["rule"], x["follow_up_on"]) == ("waiting", "second_bill_wait", d(29 + states.SECOND_BILL_DAYS)), \
+        (case, x["rule"], x["state_basis"])
+    x = st(store, d(29 + states.SECOND_BILL_DAYS))
     assert (x["work_state"], x["rule"]) == ("work_now", "open"), (case, x["rule"], x["state_basis"])
 
 
@@ -652,7 +657,8 @@ def test_p4_a_the_second_payer_billed_a_day_before_the_first_payers_payment_date
     was posted before the EFT's date), carrying Blue Cross's answer in its COB loop ($60 paid). Billed, never 'never
     billed': it waits from the send for the second payer's answer time, then is a follow-up with Second Payer Co."""
     p4_item(store, paid_on="2026-03-28")
-    assert st(store, "2026-04-07")["rule"] == "open"            # before the claim file is on file: never billed
+    # before the claim file is on file: never billed, inside the practice's usual time to bill the second payer
+    assert st(store, "2026-04-07")["rule"] == "second_bill_wait"
     send(store, day="2026-03-27", payer=SECOND, payer_id="SPC1", sub=24, other_payer=BLUE, other_paid=6000)
     x = st(store, "2026-04-07")
     follow = (dt.date(2026, 3, 27) + dt.timedelta(days=second_wait(store))).isoformat()
@@ -674,7 +680,7 @@ def test_p4_a_three_days_before_the_first_answer_without_a_cob_loop_counts_and_f
     'never billed', as before."""
     p4_item(store, paid_on="2026-03-28")
     send(store, day="2026-03-24", payer=SECOND, payer_id="SPC1", sub=24)
-    assert st(store, "2026-04-07")["rule"] == "open"
+    assert st(store, "2026-04-07")["rule"] == "second_bill_wait"     # never billed (inside the usual time to bill it)
     send(store, day="2026-03-25", payer=SECOND, payer_id="SPC1", sub=25)
     assert st(store, "2026-04-07")["rule"] == "work_waiting"
 
@@ -689,7 +695,7 @@ def test_p4_b_a_cob_loop_naming_the_first_payer_counts_whatever_the_date_and_a_z
     assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting"), (x["rule"], x["state_basis"])
     store.conn.execute("UPDATE claims_837 SET other_payer_name='AETNA TEST'")       # another company named: not this answer
     store.conn.commit()
-    assert st(store, "2026-04-07")["rule"] == "open"
+    assert st(store, "2026-04-07")["rule"] == "second_bill_wait"     # never billed (inside the usual time to bill it)
 
 
 def p4_reprocessed(s) -> None:
