@@ -1,0 +1,22 @@
+--- a/remitwatch/selfcheck.py	2026-12-11 12:49:02.000000000 +0000
++++ b/remitwatch/selfcheck.py	2026-12-11 13:40:41.946994040 +0000
+@@ -7132,9 +7132,16 @@
+     remittance: its newest own 835 payment on the service (status 1 or 19, more than $0, under any spelling of its
+     group: _own_payer; a payment it took back and paid again is dated by the new one). None where no 835 of its paid
+     the service (the second-payer rule then has only EMA's posting of the payment)."""
+-    days = [str(d)[:10] for d, p, st, py, cfi, _pr, _lk in ans
+-            if d and p > 0 and st in ("1", "19") and _own_payer(*_group_kind(py, cfi), own_group, own_kind)]
+-    return max(days) if days else None
++    own = [(str(d)[:10], st, int(p or 0), int(sh or 0)) for d, p, st, py, cfi, sh, _lk in ans
++           if d and _own_payer(*_group_kind(py, cfi), own_group, own_kind)]
++    paid = [(d, sh) for d, st, p, sh in own if p > 0 and st in ("1", "19")]
++    if not paid:
++        return None
++    # detection dates the share from its candidate: the newest own payment that left more than $1 of it and still stands
++    # (none an own reversal, status 22, took back since); where none did, the newest own payment
++    back = max((d for d, st, _p, _sh in own if st == "22"), default="")
++    shares = [d for d, sh in paid if sh > 100 and d >= back]
++    return max(shares) if shares else max(d for d, _sh in paid)
+ 
+ 
+ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:

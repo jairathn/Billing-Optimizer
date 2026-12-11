@@ -1,0 +1,88 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index e5fb73f..d141aee 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7117,7 +7117,9 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     EMA's checks are keyed by the check's number and the payer group (ema_reports' groups for the 835's payer name and
+     for EMA's, compared by company where the two can spell a product apart: ema_checks._family), so a number another
+     payer used is another check; EMA's money under the number goes to the 835 the ledger matched it to (its trace_key,
+-    or C1's pair), else to the check of its own payer group, else to the number's only check. An 835 paid before
++    or C1's pair), else to the check of its own payer group, else to the number's only check. A number two payer groups'
++    835s carry, under which an EMA check names a group neither has, is one check (keyed (number, '*')): the ledger chose
++    between their 835s by date alone, so whose check EMA posted cannot be told. An 835 paid before
+     Production's first posting (`lo`) that no EMA check names is left out (the audit counts it unchecked: it may be an old
+     payment under a number the payer used again), unless an 835 of the check that stays was paid the same day (one check
+     split over two 835s). A remittance that moved no money (`info`, NP8 (3)) is no part of any check: what it reports paid
+@@ -7152,10 +7154,11 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     has_ema = _has_table(conn, "ema_checks")
+     ema_cols = set(_cols(conn, "ema_checks")) if has_ema else set()
+     pair = "pair_trace" if "pair_trace" in ema_cols else "NULL"
+-    named: set = set()                  # the 835s an EMA check names (the ledger's match, or C1's pair)
+-    if has_ema:
+-        named = {str(t) for (t,) in conn.execute(f"""SELECT trace_key FROM ema_checks WHERE trace_key IS NOT NULL
+-                                                     UNION SELECT {pair} FROM ema_checks WHERE {pair} IS NOT NULL""")}
++    grp = "payer_group" if "payer_group" in ema_cols else "NULL"
++    # EMA's checks (one row a check and payer: a small table): its number, payer, payer group, money and the 835 it names
++    ema_rows = conn.execute(f"SELECT check_no, payer, {grp}, COALESCE(ins_paid, 0), trace_key, {pair} FROM ema_checks"
++                            ).fetchall() if has_ema else []
++    named = {str(t) for r in ema_rows for t in r[4:] if t}      # the 835s an EMA check names (the ledger's match, or C1's pair)
+     numbers = {k for k, _f in keys}
+     members: dict[tuple, list] = defaultdict(list)      # every check of those numbers -> [(payment, its day)]
+     for tk, k, f, day in rows:
+@@ -7169,6 +7172,26 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+         for k, ms in members.items():
+             days = {day for tk, day in ms if day >= lo or tk in named or tk in want}
+             members[k] = [(tk, day) for tk, day in ms if day in days]
++    # a number two payer groups' 835s carry, under which an EMA check names a group neither has (say the company's Medicare
++    # Advantage plan in EMA, the company on the 835): the ledger chose between those 835s by date alone, so whose check EMA
++    # posted cannot be told. The number's 835s are judged as one check with all of EMA's money under it (NP7, review)
++    fams: dict[str, set] = defaultdict(set)
++    num_of: dict[str, str] = {}
++    for (n, f), ms in members.items():
++        if ms:
++            fams[n].add(f)
++            num_of.update((tk, n) for tk, _d in ms)
++    merged = set()
++    for chk, name, group, _ins, trace_key, pair_trace in ema_rows:
++        n = num_of.get(str(trace_key or "")) or num_of.get(str(pair_trace or "")) or check_key(chk)
++        if len(fams.get(n, ())) > 1 and family(name, group) not in fams[n]:
++            merged.add(n)
++    if merged:
++        joined: dict[tuple, list] = defaultdict(list)
++        for (n, f), ms in members.items():
++            joined[(n, "*") if n in merged else (n, f)] += ms
++        members = joined
++        keys = {(n, "*") if n in merged else (n, f) for n, f in keys}
+     check_of: dict[str, tuple] = {}     # every 835 of those numbers that stays -> its check (another payer's too)
+     by_number: dict[str, set] = defaultdict(set)
+     for k, ms in members.items():
+@@ -7192,19 +7215,16 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     finally:
+         conn.execute("DROP TABLE IF EXISTS temp.sc_wc")
+     posted: dict[tuple, int] = defaultdict(int)
+-    if has_ema:
+-        grp = "payer_group" if "payer_group" in ema_cols else "NULL"
+-        for chk, name, group, ins, trace_key, pair_trace in conn.execute(
+-                f"SELECT check_no, payer, {grp}, COALESCE(ins_paid, 0), trace_key, {pair} FROM ema_checks"):
+-            # the 835 the ledger matched it to (or C1 paired it with) decides its check; else its own payer's check of the
+-            # number, else the number's only check (a payer group the two vocabularies spell apart)
+-            k = check_of.get(str(trace_key or "")) or check_of.get(str(pair_trace or ""))
+-            if k is None:
+-                ks = by_number.get(check_key(chk)) or set()
+-                own = (check_key(chk), family(name, group))
+-                k = own if own in ks else min(ks) if len(ks) == 1 else None
+-            if k in keys:
+-                posted[k] += int(ins or 0)
++    for chk, name, group, ins, trace_key, pair_trace in ema_rows:
++        # the 835 the ledger matched it to (or C1 paired it with) decides its check; else its own payer's check of the
++        # number, else the number's only check (a payer group the two vocabularies spell apart, or a number judged as one)
++        k = check_of.get(str(trace_key or "")) or check_of.get(str(pair_trace or ""))
++        if k is None:
++            ks = by_number.get(check_key(chk)) or set()
++            own = (check_key(chk), family(name, group))
++            k = own if own in ks else min(ks) if len(ks) == 1 else None
++        if k in keys:
++            posted[k] += int(ins or 0)
+     for k, ms in members.items():
+         p = sum(paid.get(tk, 0) for tk, _d in ms)
+         short = p - posted.get(k, 0)

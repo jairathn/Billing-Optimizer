@@ -1,7 +1,7 @@
 {
  "script": "merge-groups (scratch/workflows/merge-groups-wf_b465016d-909.js) with args branches g-writeoffs (round1b.json, writeoffs) and g-short_payments (round1b.json, short_payments)",
  "run": "wf_b465016d-909",
- "note": "Finished at 15:45 on 11 Dec: merged, reviewed, answered, reviewed again. The second review's two mediums are open (see the merge commit on wip).",
+ "note": "Finished at 15:35 on 11 Dec: merged, reviewed, answered, reviewed again. Of the second review's two mediums, one is open (R20: a newer denial of the line's own bill hidden when EMA's write-off on the same key is held); the other (a payer plan name in round1b.json) was answered at 5e89677.",
  "agents_finished": 4,
  "stopped_before_finishing": [],
  "result": [

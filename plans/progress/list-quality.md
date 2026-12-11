@@ -7,6 +7,11 @@ checks itself, so that it does not need a session to catch these.
 
 ## What was measured (main 92ec068 on the private copy of 10 Dec, cycled on 2026-11-24)
 
+The private copy: the store image downloaded on 10 Dec at 18:57 UTC (its SHA-256 begins 13f1b396a3c67d1d) with EMA's
+four reports of the same download, read into world3 with every 837 (plans/tools/world3/README.md). The judge read's
+finding ids are those of main measured on that copy ($RW_PRIV/m_main): a copy built from a later store image may give
+other ids.
+
 - The app's own weekly self-audit calls the list 97.7% clean: 52 of 2,257 Work now items look settled to its rules
   (`selfcheck._precision`: paid after or before, an ASC twin, worked and waiting, a duplicate listing, expired).
 - `plans/tools/probes/list_check.py` (an independent check, no state rules of the app): of the billers' 2,135 Work now
@@ -116,14 +121,31 @@ Release 1 ships what fixes the billers' list first, then release 2 the rest of t
 - Release 1: merge/money-gaps as it stands (holdings, the takeback state, the Work rows fix 074e68c, write-offs and short
   payments, once the merge's review accepts), the five list fixes (list/unposted, story, states, amounts, patient) and the
   row fix's answer (list/prows), each once its review accepts, merged with a review of every resolution
-  (scratchpad wf/merge_batch.js); the confirmed findings of verify_unread.js fixed on that head (step 5); then the measure
+  (plans/progress/money-gaps/wip/scratch/workflows/merge_batch.js); the confirmed findings of verify_unread.js fixed on that head (step 5); then the measure
   on the private copy with the judge's verdicts (plans/tools/world3/measure.sh, RW_PRIVATE pointing at the judge's gold),
   the four environments, the scans, and the push to main (steps 6 to 9 of plans/progress/money-gaps.md's "Resume here").
   A whole-branch review (branch_review.js) runs beside the four environments.
-- Release 2: the takeback group (its fifth round), detection and denials (third reviews), round 2's audit groups
-  (unanswered, unposted) and its two detection groups (built on release 1's head), and round 3 (the second payer), each
-  once accepted; then steps 6 to 9 again.
+- Release 2: the takeback group (its sixth round's fix, to review), detection and denials (one open finding each after
+  their fourth reviews), round 2's audit groups (unanswered, unposted: four open findings after their re-reviews) and its
+  two detection groups (built on release 1's head), and round 3 (the second payer), each once accepted, and the
+  critic's five findings of verify_unread; then steps 6 to 9 again.
 A group whose review is still open is left out of a release, never shipped with a known finding.
+
+## Where each list fix stands (11 Dec, at the pause, 16:15 UTC)
+
+The judge read's wrong items (162 read; 56 found wrong, 55 after the skeptics: W 16, S 26, A 11, U 2; "The judge read
+of 11 Dec" above) were split into 11 task files, built in
+five branches made at 074e68c, with the row fix's answer in a sixth: list/unposted, list/states, list/story,
+list/amounts, list/patient and list/prows (worktrees .claude/worktrees/l-*, saved by save_list.sh). The two runs' full
+results, with every review's findings: `plans/progress/money-gaps/wip/results/list_fixes_A.json` and
+`list_fixes_B.json` (the judge read's real amounts there are replaced by [amount]), and `prows_fix.json`. Each group's
+state is in `plans/progress/money-gaps.md`, "Resume here, 11 Dec", R1; the next steps are its R2.
+
+The task files themselves (each wrong item's verdict, right step and amount, evidence and the judge's rule note) and
+the judge's verdicts (`judge/gold.json`, R 107, W 16, S 26, A 11, U 2) are private, in this container only (the
+session's scratchpad and `$RW_PRIV/judge`). The reviews' findings describe each open case with invented data, so the
+next rounds can go on without them; the measure of release 1 against the judge's verdicts needs gold.json (asked of the
+owner at the pause: keep it in a private place, or measure release 1 against main only).
 
 ## Leads, in order
 
@@ -144,8 +166,8 @@ A group whose review is still open is left out of a release, never shipped with 
   with `git format-patch --zero-commit --full-index 0a348cbd..HEAD`): states.WORK_AGAIN, the kind of work of an item back in
   Work now after its work (Follow up on work done, a kind of its own so that Chase the payer stays the claims never
   answered; Check first) in every list, count, export and row. tests/test_work_again.py and tests/worked_row_check.js;
-  break checks done; the second commit answers tests/test_workable and tests/test_hotfix2d, which the first broke. To
-  merge with the money-gaps groups at step 4 (patches 0001 and 0002 in list-quality/).
+  break checks done; the second commit answers tests/test_workable and tests/test_hotfix2d, which the first broke. Merged
+  at 074e68c; its patches 0001 to 0003 in list-quality/ are kept for the record: never apply them.
 - Names, measured again on world3 (837s read again with main's reader): 2 of 2,444 billers' Work now rows show no patient
   (25 more name a payment by design). Missing names are not the cause; the open question is whether the practice manager's
   site shows names (REMITWATCH_SHOW_PHI) and whether the payer's spelling matches EMA's.

@@ -1,0 +1,47 @@
+{
+ "script": "takebacks-round6 (scratch/workflows/takebacks-round6-wf_ebc72fb2-9c2.js): the takeback group's sixth round, the claim-number reading in TB9 and the price",
+ "run": "wf_ebc72fb2-9c2",
+ "note": "Stopped at the pause of 11 Dec (15:20): the sixth fix committed; its review had just started and was stopped.",
+ "agents_finished": 1,
+ "stopped_before_finishing": [
+  "sixth-review:takebacks"
+ ],
+ "result": [
+  {
+   "label": "sixth-fix:takebacks",
+   "value": {
+    "head_commit": "3113c5226e3f5cef1b5581acc6f6c9787e37d380",
+    "commits": [
+     {
+      "sha": "1ec7b02d3c28c6c2a22696191bd6d106df69c2b2",
+      "subject": "Money on the table: the paying payer's recode after its company's reversal by claim number pays the service again (takebacks-2)"
+     },
+     {
+      "sha": "f5b9558fb55cb71b11a322d39ec7761996d3b6a9",
+      "subject": "Money on the table: a repayment its company's reversal took again by claim number never sets a takeback's price (takebacks-2)"
+     },
+     {
+      "sha": "3113c5226e3f5cef1b5581acc6f6c9787e37d380",
+      "subject": "Money on the table: of two takebacks on a service's newest day, the one whose line key comes last names and dates the line (takebacks-2)"
+     }
+    ],
+    "not_done": [
+     {
+      "item": "TB15 (_second_shares_owed_nothing) still reads a second payer's share that its company's reversal took by claim number as the reversing payer's. This is a third residual of the same reading, reported and not fixed.",
+      "why": "A probe found it, and it is outside this round's two items, so I reported it and changed nothing. TB15 runs on the day's rows before what stands is read, and it groups a takeback with its payer's own payments by payer id, else name. So Wausau's reversal of UMR's $20 second-payer share (naming UMR's claim number), after Testcare's CO-50 denial, is never set aside. Remit form, file store: a $20 takeback gap and no denial line; when UMR reverses its share itself, the line is the $90 denial. World, file store: detection has DENIED_MEDICAL_NECESSITY in Work now ($117.60) and the TAKEBACK done. The audit lists $20 taken back and no denial; with UMR itself it lists the $117.60 denial. The fix needs the claim-number pairing inside TB15. Probe: /tmp/claude-0/s/930212557688/scratchpad/tkb6/t/test_tkb6_tb15.py, run from the worktree with --rootdir=/tmp/claude-0/s/930212557688/scratchpad/tkb6/t. TB14's join (_one_service) tells payers apart the same way and was not probed."
+     },
+     {
+      "item": "AUDIT_VERSION and NEW_RULES_WORDS left unchanged",
+      "why": "The group never changes them. The price fix can count a line the branch does not count today. Once a repayment that its company's reversal took again by claim number no longer sets the price, the service is worth the payment, not the payer's lower usual amount. Money that came back between half of the old worth and half of the new then no longer settles the line. The recode fix only removes false gaps. The note's tie-break only changes which of two same-day takebacks names and dates a line."
+     },
+     {
+      "item": "The other 20 audit files and test_docs.py on Python 3.11 and 3.12; a freshly built pinned virtual environment; the node checks",
+      "why": "On 3.11 (SQLite 3.40) and 3.12 (SQLite 3.45) I ran only test_audit_more_takebacks.py, the test file this round changed, because the shared machine's load was 25 to 35. The change adds no SQL and no version-dependent code. I built no fresh pinned virtual environment: the Python 3.13 interpreter and the 3.11 and 3.12 environments used here already carry the pinned FastAPI 0.165.2, Starlette 1.10.0 and pytest 9.2.0. static/ is untouched, so the node checks do not apply."
+     }
+    ],
+    "tests_run": "All runs used the task's command (REMITWATCH_* and the other listed variables unset). Changes are in /home/user/Billing-Optimizer/.claude/worktrees/g-takebacks/remitwatch/selfcheck.py and tests/test_audit_more_takebacks.py.\n\nTests seen failing first, before each change:\n- New TB9 tests at 56fdb7c: 10 failed, 18 passed. The failures were Wausau's recode beside its reversal and UMR's whole-claim recode after it: a $90 gap on the file, compact and image stores, and in World (file and compact) a $117.60 or $90 gap where detection has TAKEBACK done. The controls passed: UMR reversing itself, a denied new code, and Testcare's newer takeback.\n- Price tests at 1ec7b02: 8 failed. The three stores gave $60 where $90 is right, and World listed $80 where $117.60 is right. The every-pair case failed with the fix undone.\n- The note's test at f5b9558: failed on the three stores when the plan's remittance was stored first (deadline Jul 5, where Oct 28 is right).\n\nBreak checks (each restored, checked with cmp):\n- Fix 1, recode read by the newest takeback's payer alone: 10 fail.\n- Fix 1, only the new claim's payer read that way: the 5 whole-claim cases fail.\n- Fix 1, filter removed from the takers: the 5 new edge cases and the 5 fourth-review edge cases fail.\n- Fix 2 undone: 11 fail.\n- Fix 2 limited to the taking payer's own pairs: the 3 every-pair cases fail.\n- The note's tie-break undone: its 3 cases fail.\n\nWhole files after each commit:\n- test_audit_more_takebacks.py: 851 passed at 1ec7b02, 875 at f5b9558.\n- test_audit_holdings.py: 280 passed at both.\n\nFinal tree (3113c52, Python 3.13.18, SQLite 3.53.1), four groups:\n- test_audit_more_takebacks.py: 881 passed.\n- test_audit_money_rules, test_audit_holdings, test_audit_holdings_ema: 717 passed.\n- test_selfcheck, test_skin_subs, test_money_review_fixes2, test_money_review_fixes, test_fx_ema, test_money_table, test_docs: 760 passed, 1 skipped. The skip is test_docs' private-word scan; REMITWATCH_PRIVATE_WORDS is unset.\n- test_ask_status, test_flags, test_hook_review, test_hooks, test_medicare_window_review, test_money_review_fixes2_hosts, test_money_review_fixes2_words, test_money_review_fixes_hosts, test_money_review_fixes_privacy, test_recovered_review2, test_runlog: 516 passed on a rerun with its own --basetemp. Its first run lost /tmp/pytest-of-root/pytest-2825 to another session's cleanup, giving 514 setup errors and one failure, all FileNotFoundError or Ask's state folder gone.\n\nOther environments and checks:\n- The fifth review's 23 asserting cases (/tmp/claude-0/s/930212557688/scratchpad/rv5/t/test_r5_fix_cases.py): 23 passed.\n- test_audit_more_takebacks.py on Python 3.12.3 with SQLite 3.45.1: 881 passed.\n- The same file on Python 3.11.1 with SQLite 3.40.0: 610 passed, 271 skipped, all of the skips the image kind (no serialize in that build).\n- flake8 7.4.1: selfcheck.py has one long line fewer than at 56fdb7c and nothing new. The test file's only findings are F811 on the kind fixture (73), the file's existing pattern.",
+    "doc_sentence": "A takeback of a payment whose 835 is not on file is still counted. The payer that took the money back is read by its payer id, else its name, never by the filing indicator. A reversal sent under another name of the payer's company that names the payment's own claim number (Wausau for UMR) takes that payment, and the payer that was paid then answers as the payer that took it back. So its new answer onto the deductible or coinsurance is the patient's to pay, and its new denial is counted as the denial. Its recode in the reversing remittance, or its new answer of the whole claim under another code, pays the service again. Its repayment that a later reversal of its company takes back by claim number is no payment again, so that payer's usual amount never sets the price. The line is dated and named by the payment the newest takeback took, and two takebacks on the same day are read in the same order on both sites."
+   }
+  }
+ ]
+}

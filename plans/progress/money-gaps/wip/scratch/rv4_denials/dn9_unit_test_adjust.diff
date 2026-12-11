@@ -1,0 +1,17 @@
+--- head/tests/test_audit_more_denials.py	2026-12-11 13:29:25.000000000 +0000
++++ fix2/tests/test_audit_more_denials.py	2026-12-11 14:35:52.311832213 +0000
+@@ -1703,9 +1703,12 @@
+     assert carried(line, [dict(mine, status="19"), other]) == "2026-10-15"
+     for no in (row("2026-10-15", line=None), row("2026-10-15", "1"), row("2026-10-15", "22"), row("2026-02-01")):
+         assert carried(line, [mine, no]) == "2026-03-20", no
+-    for kw in (dict(paid=4000), dict(allowed=9000), dict(adj=[("CO", "16", 13000), ("PR", "3", 2000)]), dict(status="2"),
+-               dict(reversed_by="L9")):
++    for kw in (dict(paid=4000), dict(allowed=9000), dict(adj=[("CO", "16", 13000), ("PR", "3", 2000)]), dict(status="2")):
+         assert carried(line, [dict(mine, **kw), other, row("2026-10-15")]) == "2026-03-20", kw
++    rev = row("2026-05-01", "22", line="L9", ck="K9", pcn="P1", code="99213", svc="2026-03-02")
++    mine2 = dict(mine, pcn="P1", code="99213", svc="2026-03-02")
++    assert carried(line, [mine2, rev, other, row("2026-10-15")]) == "2026-03-20"
++    assert carried(line, [mine2, dict(rev, payer_id="TC002"), other]) == "2026-10-15"
+     assert carried(line, [other, row("2026-10-15")]) == "2026-10-15"
+     assert carried(line, [other]) == "2026-03-20"
+     whole = dict(line_key=None, claim_key="K1")

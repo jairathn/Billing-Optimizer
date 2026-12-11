@@ -1,0 +1,45 @@
+--- head/remitwatch/selfcheck.py	2026-12-11 13:46:25.000000000 +0000
++++ fixq1r/remitwatch/selfcheck.py	2026-12-11 14:03:03.804409622 +0000
+@@ -7222,6 +7222,12 @@
+     ema_rows = conn.execute(f"SELECT check_no, payer, {grp}, COALESCE(ins_paid, 0), trace_key, {pair} FROM ema_checks"
+                             ).fetchall() if has_ema else []
+     named = {str(t) for r in ema_rows for t in r[4:] if t}      # the 835s an EMA check names (the ledger's match, or C1's pair)
++    first_of: dict[str, str] = {}       # each number's first posting in EMA
++    if has_ema:
++        for chk, first in conn.execute("SELECT check_no, MIN(first_posted) FROM ema_checks GROUP BY check_no"):
++            n = check_key(chk)
++            if n and first and (n not in first_of or str(first) < first_of[n]):
++                first_of[n] = str(first)[:10]
+     numbers = {k for k, _f in keys}
+     members: dict[tuple, list] = defaultdict(list)      # every check of those numbers -> [(payment, its day)]
+     for tk, k, f, day in rows:
+@@ -7234,20 +7240,27 @@
+         # One paid the same day as an 835 that stays is the same check split in two, which EMA posted as one
+         for k, ms in members.items():
+             days = {day for tk, day in ms if day >= lo or tk in named or tk in want}
++            # unless EMA posted under the number before the 835s that stay were paid: that posting is the older payment's
++            if days and first_of.get(k[0]) and first_of[k[0]] < (_add(min(days), -3) or ""):
++                continue
+             members[k] = [(tk, day) for tk, day in ms if day in days]
+     # a number two payer groups' 835s carry, under which an EMA check names a group neither has (say the company's Medicare
+     # Advantage plan in EMA, the company on the 835): the ledger chose between those 835s by date alone, so whose check EMA
+     # posted cannot be told. The number's 835s are judged as one check with all of EMA's money under it (NP7, review)
+     fams: dict[str, set] = defaultdict(set)
+     num_of: dict[str, str] = {}
++    fam_of: dict[str, str] = {}
+     for (n, f), ms in members.items():
+         if ms:
+             fams[n].add(f)
+             num_of.update((tk, n) for tk, _d in ms)
++            fam_of.update((tk, f) for tk, _d in ms)
+     merged = set()
+     for chk, name, group, _ins, trace_key, pair_trace in ema_rows:
+-        n = num_of.get(str(trace_key or "")) or num_of.get(str(pair_trace or "")) or check_key(chk)
+-        if len(fams.get(n, ())) > 1 and family(name, group) not in fams[n]:
++        t = next((x for x in (str(trace_key or ""), str(pair_trace or "")) if x in num_of), None)
++        n = num_of[t] if t else check_key(chk)
++        f = family(name, group)
++        if len(fams.get(n, ())) > 1 and (f not in fams[n] or (t is not None and fam_of[t] != f)):
+             merged.add(n)
+     if merged:
+         joined: dict[tuple, list] = defaultdict(list)

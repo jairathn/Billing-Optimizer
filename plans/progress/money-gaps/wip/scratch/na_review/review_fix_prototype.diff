@@ -1,0 +1,101 @@
+--- a/remitwatch/ema_checks.py	2026-12-11 10:45:39.000000000 +0000
++++ b/remitwatch/ema_checks.py	2026-12-11 11:09:05.098200731 +0000
+@@ -2120,7 +2120,7 @@
+ 
+ 
+ def never_answered_dates(grp: str | None, kind: str | None, svc: str | None, payer: str | None, charged: str | None,
+-                         due: str | None, *, reached: bool = True) -> dict:
++                         due: str | None, *, reached: bool = True, plan: str | None = None) -> dict:
+     """The dates of a claim no payer answered, as G8 (unanswered_claims) dates its item; the self-audit dates its lines of
+     money never answered by the same call (selfcheck._cov_unanswered), so the two never drift apart. From the date of
+     service: the first-filing limit (file_by: codes.filing_rule with the payer's name) and its words (limit), the shortest
+@@ -2135,15 +2135,17 @@
+     claim that first went out after the limit, or that never reached the payer, has no answer to dispute. 'last': the last day
+     its item is worked (states.windows: its date, the payer's own limit and the first-filing limit, the latest of them);
+     the item expires the day after."""
+-    rule_f = filing_rule(grp, kind, payer_name=payer)
+-    file_by, limit = _filing(grp, kind, svc, payer)
++    pf = {k: v for k, v in (("payer_name", payer), ("plan", plan)) if v}
++    rule_f = filing_rule(grp, kind, **pf)
++    file_by = (window_end(svc, rule_f) if svc else None) or _add(svc, rule_f["days"])
++    limit = rule_f["label"] + ("" if rule_f["verified"] else ", not confirmed against the payer's current manual")
+     early = _add(svc, rule_f["earliest"]) if rule_f.get("earliest") else None
+     first_legal = _legal_deadline(svc, rule_f)
+     legal = first_legal if first_legal and file_by and first_legal > file_by else None
+     deadline, ap = file_by, None
+     timely = bool(reached and kind != "medicare" and file_by and charged and charged <= (early or file_by))
+     if timely:
+-        ap = appeal_rule(grp, kind, payer_name=payer)     # the plan's state by its name, as the 837 pass reads it (fx-windows r2-1)
++        ap = appeal_rule(grp, kind, **pf)     # the plan's state by its name, as the 837 pass reads it (fx-windows r2-1)
+         start = max(file_by, due or file_by)
+         deadline = _add(start, ap["days"])
+         legal = _legal_deadline(start, ap)
+--- a/remitwatch/selfcheck.py	2026-12-11 10:45:39.000000000 +0000
++++ b/remitwatch/selfcheck.py	2026-12-11 11:14:57.506269715 +0000
+@@ -6060,14 +6060,19 @@
+             # EMA's lines on the outside (CROSS JOIN keeps that order): each probes the small indexed table once
+             got = c.execute(
+                     f"""SELECT l.name_key, l.svc, l.cpt, l.link, l.payer_group, COALESCE(l.charges, 0), {line_answered_sql('l')},
+-                               l.bill
++                               l.bill, COALESCE(l.ins_paid, 0) > 0
+                         FROM ema_lines l CROSS JOIN temp.sc_dup d
+                         WHERE d.name_key = l.name_key AND d.svc = l.svc AND d.cpt = l.cpt AND l.svc >= ?""",
+                     (SERVICE_FROM,)).fetchall()
+         finally:
+             c.execute("DROP TABLE IF EXISTS temp.sc_dup")
+-        for nk, svc, cpt, link, grp, charge, answered, bill in got:
++        for nk, svc, cpt, link, grp, charge, any_answer, bill, paid in got:
+             day = str(svc)[:10]
++            # REVIEW FIX: EMA's answer makes the other claim the answered service only when its payer paid it (as G8's
++            # _paid_on_another_claim reads it); a $0 answer, a reason or an adjustment alone is neither a hit nor open
++            answered = bool(paid)
++            if any_answer and not paid:
++                continue
+             if not answered:
+                 # the answer may be in an 835 EMA never posted: the first payer's answer to this claim's own service (its
+                 # bill, date and code, as the audit keys its lines), from a payer of the claim's group. Before, only EMA's
+@@ -6090,6 +6095,14 @@
+                     self._copies.add((lk, svc, cpt))
+         return self._copies
+ 
++    def newest_status(self) -> dict:
++        if getattr(self, "_newest", None) is None:
++            from .ema_checks import claim_statuses
++            links = sorted({int(lk) for e in self.ema.values() for lk in e["links"]})
++            got = claim_statuses(self.conn, links=links) if links else {}
++            self._newest = {int(k): v["class"] for k, v in got.items() if isinstance(k, int) and v.get("class")}
++        return self._newest
++
+     def fresh(self) -> dict:
+         """The reports' as-of dates and the 835s' newest payment, as detection reads them (ema_checks.freshness), once."""
+         if self._fresh is None:
+@@ -6596,7 +6609,11 @@
+         grp, kind = e["group"] or "Unknown", e["kind"] or "other"
+         # it reached the payer unless every one of its EMA claims is rejected or never sent: G8 lists a claim EMA shows with
+         # no status, or a status its dictionary does not know, as one the payer has, and runs the appeal window past the limit
+-        reached = not e["status"] <= {"rejected", "not_sent"}
++        # REVIEW FIX: each EMA claim's newest status, as G8 and C3f read it (the A/R first on a tie, then Production, then
++        # the claim-status export); Production's line status where none is known
++        newest = facts.newest_status()
++        known = [newest[int(lk)] for lk in e["links"] if int(lk) in newest]
++        reached = (not set(known) <= {"rejected", "not_sent"}) if len(known) == len(e["links"]) else not e["status"] <= {"rejected", "not_sent"}
+         fc = e["first_charge"]
+         # the day its answer is due, by detection's own clock (NA3): a bill that went out (an 837, or EMA's exports'
+         # submission date) is due its newest send's answer NO_ANSWER_DAYS after that send, or the payer's 95th percentile
+@@ -6613,14 +6630,14 @@
+         # claim ids): a charge EMA posted on time proves no filing, so a claim first sent past the limit is dated by it.
+         # A claim EMA alone knows is judged by its first charge, as G8 judges it
+         deadline = never_answered_dates(grp, kind, key[1], e["payer"], sent[0] if sent else fc, due or None,
+-                                        reached=reached)["last"]
++                                        reached=reached, plan=e.get("plan"))["last"]
+         usual = facts.usual.get((e["group"], key[2]))
+         amount = min(int(e["balance"]), int(e["charges"])) if e["charges"] > 0 else int(e["balance"])
+         cents = max(0, min(amount, int(usual) - max(0, int(e["ins_paid"])))) if usual else 0
+         if usual and cents <= 0:
+             continue
+         held = _held(idx, key) or _covered(idx["bill"].get(key[0]))
+-        if not held and deadline and deadline >= facts.today and due > facts.today:
++        if not held and deadline and deadline >= facts.today and due > facts.today and not e["status"] <= {"rejected"}:
+             # not yet due by the clock detection waits by: counted apart with its dollars, neither a gap nor dropped (it is
+             # a line once due). Before, the audit waited the 835s' service-to-answer time from EMA's first charge, judged
+             # against today, and counted a claim sent again, sent late or slow to answer as a gap detection would not list

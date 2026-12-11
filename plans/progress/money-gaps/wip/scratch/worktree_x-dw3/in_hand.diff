@@ -1,0 +1,46 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index c9c434b..c820e9a 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6358,7 +6358,13 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         who = None
+         if key[2] == "G2211":
+             from .stakes import g2211_who
+-            who = g2211_who({"payer_group": grp, "payer_name": e.get("payer")})
++            # the payer as its 835s name it, as the owner's G2211 question is keyed (detection keys it by the 835's name):
++            # the newest answer of the line's own group to this service, when one is on file; EMA's payer list can spell
++            # an administrator of a many-payer group another way (the review's denials_writeoffs-3). With none on file,
++            # EMA's name is all there is.
++            own = sorted((str(a[0] or ""), str(a[3] or "")) for a in facts.answers(key)
++                         if a[3] and _group_kind(a[3], a[4])[0] == grp)
++            who = g2211_who({"payer_group": grp, "payer_name": own[-1][1] if own else e.get("payer")})
+         held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}))
+         if held is None and any(facts.accepted(grp, key[2], "", c) for c in top):
+             held = "reason"                     # a pattern the owner's write-off policy accepts: the owner decided
+diff --git a/tests/test_audit_holdings.py b/tests/test_audit_holdings.py
+index ce5d042..f51af1c 100644
+--- a/tests/test_audit_holdings.py
++++ b/tests/test_audit_holdings.py
+@@ -695,3 +695,22 @@ def test_an_owners_rate_question_whose_lines_cannot_be_read_holds_nothing_and_ne
+     kind.reopen()
+     audit(kind.conn)
+     assert _short_held(kind.conn) == ("gap", None)
++
++
++@pytest.mark.parametrize("on_835", [True, False])
++def test_a_g2211_ema_wrote_off_in_a_group_of_many_payers_is_held_by_the_question_of_the_payer_its_835_names(kind, on_835):
++    """In a group of many payers each payer has its own G2211 question, named as its 835s name it (stakes.g2211_who). EMA's
++    payer list can spell the same administrator another way (Zorble Benefit Admin): when the 835 that denied the G2211 is
++    on file, the question of the payer it names holds EMA's write-off of it, whatever EMA calls that payer (the review's
++    denials_writeoffs-3). With no 835 of the service on file, EMA's name is all there is: a name no question carries leaves
++    the line a gap, named on the audit's page, never held by a guess."""
++    c = kind.conn
++    if on_835:
++        _g2211_denied(c, payer="ZORBLE BENEFIT ADMINISTRATORS", payer_id="ZB001")
++    _g2211_written_off(c, payer="Zorble Benefit Admin", group="Self-funded plan TPAs")
++    _g2211_question(c, payer_group="Self-funded plan TPAs", payer_name="ZORBLE BENEFIT ADMINISTRATORS")
++    kind.reopen()
++    audit(kind.conn, "2026-11-24")
++    lines = _lines(kind.conn)
++    got = {lst: [x[3] for x in lines[lst] if x[0] == G2211_KEY] for lst in ("listed", "gap")}
++    assert got == ({"listed": ["F-g2211"], "gap": []} if on_835 else {"listed": [], "gap": [None]}), got

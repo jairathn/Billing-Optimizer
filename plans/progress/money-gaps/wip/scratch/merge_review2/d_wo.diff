@@ -1,0 +1,511 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index c9c434b..9f81c5c 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5010,8 +5010,9 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     holds it, the items that name no code but are about the line: an unanswered claim's bill (a claim item), a denial's
+     whole-claim denial of its bill, the owner's G2211 question of a G2211 denial's payer and year (its 'g2211': the payer
+     group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
+-    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the items of the 835 payments a
+-    line of money to post was paid by (its 'tks')."""
++    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), the items of the 835 payments a
++    line of money to post was paid by (its 'tks'), and the items of the same service under the bill of the 835 EMA posted
++    on the line, when EMA's A/R names another claim id (its 'alt' keys, _Facts.posted_835)."""
+     own = _key_entries(idx, ln["key"])
+     if own is not None:
+         return own
+@@ -5038,6 +5039,12 @@ def _line_entries(idx: dict, ln: dict) -> list:
+         more = (idx.get("rate") or {}).get(parts) or []
+     else:
+         more = []
++    # the same service under the bill of the 835 EMA posted on the line, when EMA's A/R names another claim id (its 'alt'
++    # keys: _Facts.posted_835, the same date, code and patient): that bill's items of the service, and its whole claim's
++    # denial, hold it as they hold the 835's own line
++    for k in ln.get("alt") or ():
++        ap = tuple(str(k).split("|"))
++        more = list(more) + list(idx["service"].get(ap) or []) + list((idx.get("whole") or {}).get(ap[0]) or [])
+     # the items that hold it, else (a gap) its service's own items first, as its holding names them
+     return more if _covered(more) is not None else (ents or more)
+ 
+@@ -5402,11 +5409,15 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+ # what a rule counts apart from its lines, never a line and never in the dollars on the table (each row's own figures):
+ # payments too recent or too old to check against EMA (unchecked), a denial part paid with no usual payment to judge it,
+ # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
+-# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines)
++# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
++# write-off on a claim EMA shows voided while its charge stays on the line and no item lists it (voided: its usual
++# payment, and the charge of the lines no usual payment sizes), a Medicaid second payer's denial with no Medicaid rate on
++# file for the code and no item that holds it (medicaid_second: its charge)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+-                "not_chased_n", "not_chased_cents")
++                "not_chased_n", "not_chased_cents", "voided_n", "voided_cents", "voided_charge_cents",
++                "medicaid_second_n", "medicaid_second_charge_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+@@ -5848,6 +5859,14 @@ class _Facts:
+         self.plb: dict | None = None         # the payments' own adjustments, every dollar in a named bucket (_cov_fees)
+         self._claim_only: set[str] | None = None
+         self.accepts = _policy_accepts(conn)  # the patterns the owner's write-off policy accepts
++        # the owner's decisions on codes a payer almost never pays (rarely_paid.pattern_key: 'group|code|period|payer_policy',
++        # kept in the same meta key as the write-off patterns), read with the reasons their evidence named (policy_holds)
++        pol = meta_get(conn, "ema:writeoff_policy", {}) or {}
++        self.payer_policy: dict = ({k: v for k, v in pol.items() if str(k).endswith("|payer_policy") and isinstance(v, dict)}
++                                   if isinstance(pol, dict) else {})
++        self._named: dict[str, set] | None = None
++        self._group_of: dict[str, tuple] = {}       # an EMA payer name: (payer group, kind) (group_of)
++        self._reason_cols: set[str] | None = None
+         self._c209: dict[tuple, int] | None = None
+         self._v25: set[tuple] | None = None
+         self._billed: dict[str, dict] = {}          # bill: {(code, date): lines its claim file billed} (billed_lines)
+@@ -5953,6 +5972,170 @@ class _Facts:
+         return any(k in self.accepts for k in _pattern_key({"payer_group": group, "procedure_code": code, "modifiers": mod,
+                                                              "carc": str(carc)}))
+ 
++    def first_mod(self, key: tuple) -> str:
++        """The first modifier the 835 billed a service with ('' for none, or with no 835 line: EMA's lines carry none), read
++        from the payer's newest first answer, a denial before a payment, as the denial rule reads it: the write-off
++        policy's pattern names it (_pattern_key), as detection's item for the line does."""
++        if not self.has_835:
++            return ""
++        row = self.conn.execute(f"""SELECT mods FROM temp.sc_svc WHERE bill = ? AND svc = ? AND code = ?
++                                     AND st IN ({','.join("'" + x + "'" for x in FIRST_ANSWER)})
++                                     ORDER BY paid = 0 DESC, paid_on DESC, line_key LIMIT 1""", key).fetchone()
++        return _first_mod(row[0]) if row else ""
++
++    def denier(self, key: tuple, day: Any) -> str | None:
++        """The EMA payer name a line's first denial was posted under: of the payers' denial reasons on its EMA lines (group
++        CO, OA, PI or CR, never a routine reason nor the money for a next payer) first posted on the day of the first
++        denial, the payer whose reasons hold the most money. EMA's lines name the claim's primary payer, which need not be
++        the payer that denied (Medicare's denial on a claim EMA names Blue Cross for). None when no such reason names a
++        payer. Each line's reasons are read by its key (ema_line_reasons' own index), only for the lines a rule asks about."""
++        e = self.ema.get(key)
++        d = str(day or "")[:10]
++        if not e or not d:
++            return None
++        if self._reason_cols is None:
++            self._reason_cols = set(_cols(self.conn, "ema_line_reasons")) if _has_table(self.conn, "ema_line_reasons") else set()
++        if not {"payer", "first_posted", "contractual", "noncontractual"} <= self._reason_cols:
++            return None
++        by: dict[str, int] = defaultdict(int)
++        for link in e["links"]:
++            for payer, first, cents, grp, code, cls in self.conn.execute(
++                    """SELECT payer, first_posted, COALESCE(contractual, 0) + COALESCE(noncontractual, 0), grp, code, reason_class
++                       FROM ema_line_reasons WHERE link = ? AND svc = ? AND cpt = ?""", (link, key[1], key[2])):
++                if (payer and str(first or "")[:10] == d and grp in ("CO", "OA", "PI", "CR")
++                        and cls not in ("routine", "patient", "none") and str(code) not in ROUTINE_CARCS
++                        and str(code) not in EXCLUDED_DENIAL_CARCS):
++                    by[str(payer)] += int(cents or 0)
++        return max(by.items(), key=lambda kv: (kv[1], kv[0]))[0] if by else None
++
++    def posted_835(self, keys: Iterable[tuple]) -> dict[tuple, list[tuple]]:
++        """The 835 lines EMA posted on each of these EMA lines (the audit's service keys): of the payments EMA posted on a
++        line, those whose check the ledger matched to an 835 payment exactly (ema_line_payments.trace_key), and on that
++        payment the lines of the same date of service and code (the code billed), as {key: [(bill, the 835's payment
++        date, the day EMA posted it, same, the payer EMA posted it under)]}. `same`: the 835's line is the service's own
++        (its bill is the line's), or its claim names the same patient as EMA's line (its name or its corrected name,
++        keyed as EMA keys a name): another patient's line on the same check never is. One join of these lines' postings
++        (ema_line_payments' own key) and one pass over the 835 lines of their payments (temp.sc_svc); a claim's patient
++        is read (its own key) only for a line under another bill."""
++        conn, out = self.conn, {}
++        if not self.has_835 or not _has_table(conn, "ema_line_payments"):
++            return out
++        if not {"trace_key", "posted", "name_key"} <= set(_cols(conn, "ema_line_payments")):
++            return out
++        want: dict[tuple, tuple] = {}
++        for key in keys:
++            for link in (self.ema.get(key) or {}).get("links") or ():
++                want[(int(link), key[1], key[2])] = key
++        if not want:
++            return out
++        posts: dict[tuple, set] = defaultdict(set)      # key: {(the 835 payment, the day EMA posted it, EMA's patient, payer)}
++        conn.execute("DROP TABLE IF EXISTS temp.sc_wo_lines")
++        conn.execute("CREATE TEMP TABLE sc_wo_lines (link INTEGER, svc TEXT, cpt TEXT, PRIMARY KEY (link, svc, cpt))")
++        try:
++            conn.executemany("INSERT OR IGNORE INTO temp.sc_wo_lines VALUES (?, ?, ?)", sorted(want))
++            for link, svc, cpt, tk, day, nk, payer in conn.execute(
++                    """SELECT x.link, x.svc, x.cpt, y.trace_key, y.posted, y.name_key, y.payer FROM temp.sc_wo_lines x
++                       JOIN ema_line_payments y ON y.link = x.link AND y.svc = x.svc AND y.cpt = x.cpt
++                       WHERE COALESCE(y.trace_key, '') <> ''"""):
++                posts[want[(int(link), svc, cpt)]].add((str(tk), str(day or "")[:10], nk, str(payer or "")))
++        finally:
++            conn.execute("DROP TABLE IF EXISTS temp.sc_wo_lines")
++        if not posts:
++            return out
++        found: dict[tuple, list] = defaultdict(list)    # (835 payment, date, code): [(bill, payment date, claim)]
++        conn.execute("DROP TABLE IF EXISTS temp.sc_wo_traces")
++        conn.execute("CREATE TEMP TABLE sc_wo_traces (tk TEXT, svc TEXT, code TEXT, PRIMARY KEY (tk, svc, code))")
++        try:
++            conn.executemany("INSERT OR IGNORE INTO temp.sc_wo_traces VALUES (?, ?, ?)",
++                             sorted({(tk, k[1], k[2]) for k, ps in posts.items() for tk, _d, _n, _py in ps}))
++            for tk, svc, code, b, paid_on, ck in conn.execute(
++                    """SELECT tk, SUBSTR(svc, 1, 10), code, bill, paid_on, ck FROM temp.sc_svc
++                       WHERE (tk, SUBSTR(svc, 1, 10), code) IN (SELECT tk, svc, code FROM temp.sc_wo_traces)"""):
++                if b:
++                    found[(str(tk), svc, code)].append((b, str(paid_on or "")[:10], ck))
++        finally:
++            conn.execute("DROP TABLE IF EXISTS temp.sc_wo_traces")
++        salt, names = None, {}
++        for key, ps in posts.items():
++            got = set()
++            for tk, day, nk, payer in ps:
++                for b, paid_on, ck in found.get((tk, key[1], key[2]), ()):
++                    if b != key[0] and nk is not None and ck not in names:
++                        if salt is None:
++                            from .ema_reports import stored_salt
++                            salt = stored_salt(conn) or b""
++                        names[ck] = self._patient_keys(ck, salt)
++                    got.add((b, paid_on, day, b == key[0] or (nk is not None and nk in names.get(ck, ())), payer))
++            if got:
++                out[key] = sorted(got)
++        return out
++
++    def _patient_keys(self, ck: Any, salt: bytes) -> set:
++        """The keys of the patient an 835 claim names (its name, and its corrected name), as EMA keys a name; none without
++        the store's salt (the dashboard's copy holds none)."""
++        if not salt:
++            return set()
++        from .ema_reports import name_key_parts
++        r = self.conn.execute("""SELECT patient_last, patient_first, corrected_patient_last, corrected_patient_first FROM claims
++                                 WHERE claim_key = ?""", (ck,)).fetchone()
++        if not r:
++            return set()
++        got = {name_key_parts(salt, r[0], r[1])}
++        if r[2] or r[3]:
++            got.add(name_key_parts(salt, r[2] or r[0], r[3] or r[1]))
++        return got - {None}
++
++    def group_of(self, name: Any) -> tuple:
++        """(payer group, kind) EMA's reports give a payer name (ema_reports.payer_group_of), read once per name; (None,
++        None) for no name."""
++        n = str(name or "").strip()
++        if not n or n.lower() in ("none", "-"):
++            return None, None
++        if n not in self._group_of:
++            from .ema_reports import payer_group_of
++            self._group_of[n] = tuple(payer_group_of(self.conn, n))
++        return self._group_of[n]
++
++    def policy_holds(self, group: str, code: str, svc: str, carcs: Iterable[Any]) -> bool:
++        """Whether the owner accepted the payer's policy for this code on this date of service (rarely_paid.pattern_key: the
++        period of the payer's rule where the research names one, read with the decision for the pair at every date, the
++        newer winning: rarely_paid.decision_for), for reasons that pattern's evidence named: detection deletes such an item
++        (fold_payer_policy), so the owner's decision holds the line. The evidence is what the owner's policy page shows
++        with the pattern (meta rarely_paid:why: the reasons on its unpaid lines, the 835s' and EMA's), and every reason of
++        the line must be among them: those of the line's own pattern, and those of the pair at every date only when the
++        decision that applies is that row's (the owner accepted it as its evidence showed it). A date outside the period,
++        another payer group's code, a reason the evidence never named, or no evidence on file: not held (counted)."""
++        rs = {str(c).strip().upper() for c in carcs or () if c}
++        if not rs or not group or not code or not any(v.get("decision") == "accept" for v in self.payer_policy.values()):
++            return False
++        from . import rarely_paid as rp
++        key = rp.pattern_key(group, code, svc)
++        dec = rp.decision_for(self.payer_policy, key)
++        if not dec or dec.get("decision") != "accept":
++            return False
++        named = self._named_reasons(key)
++        if dec.get("from_key") and dec["from_key"] != key:
++            named = named | self._named_reasons(dec["from_key"])
++        return rs <= named
++
++    def _named_reasons(self, key: str | None) -> set:
++        """The reason codes (CO-96 is '96') a payer-policy pattern's evidence named on its unpaid lines, read once per audit."""
++        if self._named is None:
++            from .rarely_paid import WHY_META
++            self._named = {}
++            why = meta_get(self.conn, WHY_META, {}) or {}
++            pairs = why.get("pairs") if isinstance(why, dict) else None
++            for k, p in (pairs.items() if isinstance(pairs, dict) else ()):
++                if not isinstance(p, dict):
++                    continue
++                got: set = set()
++                for src in (p, p.get("ema")):
++                    for r in (src.get("reasons") or ()) if isinstance(src, dict) else ():
++                        if isinstance(r, (list, tuple)) and r and isinstance(r[0], str):
++                            got.add(r[0].rpartition("-")[2].strip().upper())
++                self._named[str(k)] = got
++        return self._named.get(key or "", set())
++
+     def answers(self, key: tuple) -> list[tuple]:
+         if not self.has_835:
+             return []
+@@ -6113,7 +6296,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     allow (a second lesion: _Facts.billed_lines). With no usual amount on file (hole 1) the line is never sized by a guess: it is counted with its charge (in
+     the lines, not in the dollars), or, when some money came, counted apart as part paid with no usual payment to judge
+     it. A timely-filing denial (CO-29) waits for its proof (_cov_timely); a capitation denial (CO-24) is a denial like any
+-    other, and a pattern the owner's write-off policy accepts is held by that decision. A post-op visit (99024) has no fee,
++    other, and a pattern the owner's write-off policy accepts is held by that decision, as is a code the owner accepted as
++    the payer's policy for that date of service, for the reasons its evidence named (_Facts.policy_holds: detection
++    deletes such an item). A post-op visit (99024) has no fee,
+     and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters MM13473):
+     neither is money. A G2211 its payer denies under its G2211 policy is held by the owner's question for that payer and
+     year (G2211_DENIED: _line_entries). Dated by the payer's window from that answer: a line past it is counted past its
+@@ -6124,7 +6309,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     excluded = ",".join(f"'{c}'" for c in sorted(ROUTINE_CARCS | EXCLUDED_DENIAL_CARCS))
+     conn.execute("DROP TABLE IF EXISTS temp.sc_den")
+     conn.execute(f"""CREATE TEMP TABLE sc_den AS SELECT a.line_key AS line_key, MAX(a.reason_code) AS carc,
+-                            MAX(a.reason_code = '29') AS timely
++                            MAX(a.reason_code = '29') AS timely, GROUP_CONCAT(DISTINCT a.reason_code) AS carcs
+                      FROM adjustments a WHERE a.line_key IS NOT NULL AND a.group_code IN ('CO','OA','PI') AND a.amount_cents > 0
+                        AND a.reason_code NOT IN ({excluded}) GROUP BY a.line_key""")
+     conn.execute("CREATE INDEX temp.ix_sc_den ON sc_den(line_key)")
+@@ -6132,17 +6317,20 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     # takes them
+     conn.execute("DROP TABLE IF EXISTS temp.sc_cden")
+     conn.execute(f"""CREATE TEMP TABLE sc_cden AS SELECT a.claim_key AS claim_key, MAX(a.reason_code) AS carc,
+-                            MAX(a.reason_code = '29') AS timely
++                            MAX(a.reason_code = '29') AS timely, GROUP_CONCAT(DISTINCT a.reason_code) AS carcs
+                      FROM adjustments a WHERE a.line_key IS NULL AND a.claim_key IS NOT NULL AND a.group_code IN ('CO','OA','PI')
+                        AND a.amount_cents > 0 AND a.reason_code NOT IN ({excluded}) GROUP BY a.claim_key""")
+     conn.execute("CREATE INDEX temp.ix_sc_cden ON sc_cden(claim_key)")
+     latest: dict[tuple, tuple] = {}
+     later: dict[tuple, tuple] = {}
+     units: dict[tuple, list] = defaultdict(list)     # (service, answer day, claim): [(charge, reason)] of each line it denied
++    # (service, answer day, claim): every reason of the lines that answer denied (the line's own, else its claim's), as the
++    # owner's payer-policy decision reads a line: every one must be among those its evidence named (_Facts.policy_holds)
++    said: dict[tuple, set] = defaultdict(set)
+     try:
+-        for b, svc, code, paid_on, payer, cfi, carc, charge, pcn, plan, pid, timely, mods, st, ck in conn.execute(
++        for b, svc, code, paid_on, payer, cfi, carc, charge, pcn, plan, pid, timely, mods, st, ck, carcs in conn.execute(
+                 f"""SELECT s.bill, s.svc, s.code, s.paid_on, s.payer, s.cfi, COALESCE(d.carc, cd.carc), s.charge, s.pcn, s.plan,
+-                           s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck
++                           s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck, COALESCE(d.carcs, cd.carcs)
+                     FROM temp.sc_svc s LEFT JOIN temp.sc_den d ON d.line_key = s.line_key
+                     LEFT JOIN temp.sc_cden cd ON cd.claim_key = s.ck AND d.line_key IS NULL
+                     WHERE s.st IN ({','.join("'" + x + "'" for x in FIRST_ANSWER + LATER_ANSWER)}) AND s.paid = 0 AND s.charge > 0
+@@ -6150,6 +6338,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+             key = (b, str(svc)[:10], code)
+             if not b or is_facility(pcn):
+                 continue
++            said[(key, str(paid_on), ck)].update(x for x in str(carcs or carc or "").split(",") if x)
+             row = (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck)
+             if st in LATER_ANSWER:
+                 if key not in later or str(paid_on) > str(later[key][0]):
+@@ -6227,8 +6416,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+             from .stakes import g2211_who
+             ln["g2211"] = g2211_who({"payer_group": grp, "payer_name": payer, "payer_id": pid})
+         ln = _line_held(idx, ln)
+-        if ln["held"] is None and facts.accepted(grp, key[2], _first_mod(mods), carc):
+-            ln["held"] = "reason"               # a pattern the owner's write-off policy accepts: the owner decided
++        if ln["held"] is None and (facts.accepted(grp, key[2], _first_mod(mods), carc)
++                                   or facts.policy_holds(grp, key[2], key[1], said.get((key, str(paid_on), ck)) or (carc,))):
++            ln["held"] = "reason"               # a pattern the owner's write-off or payer policy accepts: the owner decided
+         if timely and deadline >= facts.today:
+             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
+                                  "facts": _rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi)})
+@@ -6236,7 +6426,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+         ln = facts.dated(ln)
+         if ln:
+             out.append(ln)
+-    return out + _second_denials(facts, idx, later, set(latest))
++    return out + _second_denials(facts, idx, later, set(latest), said)
+ 
+ 
+ def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
+@@ -6252,14 +6442,16 @@ def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
+     return out
+ 
+ 
+-def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) -> list[dict]:
++def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, said: dict | None = None) -> list[dict]:
+     """A second payer's denial of the share the first payer left it (its newest answer pays nothing with a denial reason:
+     CO-16, information missing, for one): money to collect from that payer, worth the patient's share the first payer's
+     newest answer moved (PR 1-3) less what any later payer paid (in an 835, or EMA's insurance money beyond the first
+     payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
+-    (that denial is the line), when the share was paid in half or more, or when EMA shows it paid."""
++    (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. The owner's acceptance
++    of the second payer's policy for the code holds it when its evidence named every reason of the lines that answer
++    denied (`said`: {(service, answer day, claim): reasons}; _Facts.policy_holds)."""
+     out = []
+-    for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, _ck) in later.items():
++    for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in later.items():
+         if key in first_denied:
+             continue
+         e = facts.ema.get(key) or {}
+@@ -6284,8 +6476,11 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) ->
+         cents = max(0, min(int(charge), share - max(0, got)))
+         if cents <= 0:
+             continue
+-        ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc),
+-                                          "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline}))
++        ln = _line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
++                              "month": key[1][:7], "cents": cents, "deadline": deadline})
++        if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (said or {}).get((key, str(paid_on), ck)) or (carc,)):
++            ln["held"] = "reason"               # the owner accepted the second payer's policy for the code: the owner decided
++        ln = facts.dated(ln)
+         if ln:
+             out.append(ln)
+     return out
+@@ -6302,17 +6497,43 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     money to collect, inside the window or past it). With no usual payment on file, such money is counted apart as part
+     paid with no usual payment to judge what is left, once per service (the denial rule may have counted it). One whose
+     only reason is timely filing waits for its proof (_cov_timely); a pattern the owner's write-off policy accepts is held
+-    by that decision. G2211 and the post-op visit are read as the denial rule reads them (no money beside a visit with
+-    modifier 25, or for 99024; the owner's G2211 question holds its payer's G2211). Dated by the payer's window from that
+-    day: a line past it is counted past its window. Its reasons are read as the denial rule reads them (CO-42 and B6 are
++    by that decision (the pattern names the first modifier the 835 billed the line with, none with no 835 line:
++    _Facts.first_mod), as is a code the owner accepted as the payer's policy for that date of service when the pattern's
++    evidence named every one of the payer's denial reasons on the line, read as the denial rule reads a remittance's: the
++    money for a next payer (209), the reporting code (246) and an adjustment of EMA's own are none (_Facts.policy_holds).
++    G2211 and the post-op visit are read as the denial rule reads them (no money beside a visit with modifier 25, or for
++    99024; the owner's G2211 question holds its payer's G2211). Dated by the payer's window from its remittance, as
++    detection dates the 835's item: the 835's payment date
++    when the check EMA posted on that day under the payer that denied is matched exactly to an 835 that answered the
++    service (the line's own, or the same patient's under another bill: _Facts.posted_835; the newest of two), else that
++    day; a line past it is counted past its window. The payer is the one that denied, whose name EMA posted the first
++    denial's reasons under (_Facts.denier), never EMA's primary payer when that is another payer group: its window, its
++    usual payment and its rules size and date the line. When that payer is Medicaid as the second payer on file, it owes
++    nothing beyond its own rate (the answer key's R3): the line counts, at Medicaid's usual payment less what came in,
++    only where that usual payment is above what came in, and the share the first payer left is never read as the
++    patient's there (a Medicaid member is never billed for it); with no Medicaid rate on file for the code what it owes
++    is not known, so the line is counted apart with its charge (medicaid_second: inside its window, when no item holds
++    it), never sized by a guess and never dropped. Detection's C5 leaves out every such denial, whatever Medicaid's rate
++    (second_payer_medicaid), so a line counted at Medicaid's rate is a gap with no item unless an 835's item holds it:
++    C5's miss, or the owner's question on R3. Its reasons are read as the denial rule reads them (CO-42 and B6 are
+     routine: a line with only routine reasons is no denial); what the payer allowed onto the patient's share (the 835's
+     PR 1-3 of its answers, or what EMA's allowed amount leaves beyond the insurance money) is the patient's, never the
+-    payer's: with what came in it settles the line at 80% of the usual amount, and an open line is worth what both leave;
+-    and a line whose charge EMA reversed (a claim voided: net charges at or below zero after a charge posting) is no
+-    money."""
++    payer's: with what came in it settles the line at 80% of the usual amount, and an open line is worth what both
++    leave; and a line whose charge EMA reversed (a claim voided: net charges at or below zero after a charge posting) is
++    no money. When EMA's A/R names another claim id than the 835 whose check EMA posted on the line (_Facts.posted_835:
++    the same date, code and patient), that bill's items of the service hold the line when nothing holds its own key, as
++    they hold the 835's own line. A line whose claim EMA shows voided (its newest status) while its charge stays, with
++    no item that holds it, is counted apart (voided: its count, its usual payment and the charge of one no usual payment
++    sizes), never a gap with no item and never dropped."""
++    from .ema_checks import _same_payer
++
++    def reached(e: dict) -> bool:
++        return not (e["facility"] or e["nonroutine"] <= 0 or not e["den_first"] or e["den_first"] != e["first_ans"])
++    # the 835 lines EMA posted on each line the rule reaches, read in one pass
++    posted = facts.posted_835([k for k, e in facts.ema.items() if reached(e)])
+     out = []
+     for key, e in facts.ema.items():
+-        if e["facility"] or e["nonroutine"] <= 0 or not e["den_first"] or e["den_first"] != e["first_ans"]:
++        if not reached(e):
+             continue
+         if e["charges"] < 0 or (e["charges"] == 0 and e["first_charge"]):
+             continue                            # EMA reversed the charge (a claim voided): nothing is billed, nothing owed
+@@ -6321,7 +6542,18 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         if rs and (not codes or codes <= EXCLUDED_DENIAL_CARCS):
+             continue                            # only routine reasons, the reporting code or the money for a next payer
+         only_timely = any(cls == "timely" for _c, cls in rs) and len(codes) <= 1
+-        grp, kind = e["group"], e["kind"]
++        grp, kind, payer, plan = e["group"], e["kind"], e.get("payer"), e.get("plan")
++        # the payer that denied gives the window, the usual payment and its own rules: EMA's lines name the claim's primary
++        # payer, which need not be the payer whose denial EMA posted (a Medicare denial is dated by Medicare's window)
++        by = facts.denier(key, e["den_first"])
++        dgrp, dkind = facts.group_of(by)
++        second_medicaid = False
++        if dgrp and not _same_payer(dgrp, grp):
++            sgrp, skind = facts.group_of(e.get("second"))
++            # Medicaid, the second payer on file, denied the share the first payer left: it owes nothing beyond its own
++            # rate (the answer key's R3). Detection's C5 leaves out every such line whatever that rate (second_payer_medicaid)
++            second_medicaid = bool(sgrp) and _same_payer(dgrp, sgrp) and "medicaid" in (skind, dkind)
++            grp, kind, payer, plan = dgrp, dkind or "other", by, None
+         if facts.policy(grp, key[2]) or key[2] == "99024":
+             continue                            # a code the payer never pays; a post-op visit (no fee: nothing to pursue)
+         if key[2] == "G2211" and (key[0], key[1], grp) in facts.visits_25():
+@@ -6332,14 +6564,26 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # the money in: EMA's, or the 835s' when they show more (a payment EMA never posted, or one too recent to check)
+         r835 = facts.paid_net(key) or 0
+         got = max(int(e["ins_paid"]), r835)
+-        # what the payer allowed onto the patient's share: the patient's to pay, never the payer's
+-        moved = max(facts.patient_share(key, grp), max(0, int(e["allowed"]) - int(e["ins_paid"])))
++        if second_medicaid and usual and usual <= got:
++            continue                            # nothing beyond Medicaid's rate: the first payer paid it
++        # what the payer allowed onto the patient's share: the patient's to pay, never the payer's. The share the first payer
++        # left (EMA's allowed amount beyond the insurance money) is what Medicaid as the second payer covers up to its rate,
++        # never the member's to pay (the answer key's R3): only Medicaid's own patient share counts there
++        moved = max(facts.patient_share(key, grp), 0 if second_medicaid else max(0, int(e["allowed"]) - int(e["ins_paid"])))
+         if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
+                 or (e["last_paid"] and e["last_paid"] > e["den_first"])):
+             continue
+         top = sorted(codes)
+-        deadline = _appeal_end(grp, kind, e["den_first"], key[1], **_rule_facts(
+-            plan=e.get("plan"), payer_name=e.get("payer"), carc=top[0] if len(top) == 1 else None, paid=e["ins_paid"] > 0))
++        # the payer's window runs from its remittance, as detection dates the 835's item, never from the day EMA posted it:
++        # the 835's payment date when the check EMA posted on the day of the first denial, under the payer that denied (any
++        # payer's when no reason names one), is matched exactly to an 835 that answered the service (its own line, or the
++        # same patient's under another bill), the newest of two such answers as the denial rule dates a service; another
++        # payer's 835 posted that day (a supplement's crossover) never dates it; EMA's posting otherwise
++        answered = max((p for _b, p, d, same, py in posted.get(key, ())
++                        if same and p and d == e["den_first"] and (not by or py.strip().upper() == str(by).strip().upper())),
++                       default=None) or e["den_first"]
++        deadline = _appeal_end(grp, kind, answered, key[1], **_rule_facts(
++            plan=plan, payer_name=payer, carc=top[0] if len(top) == 1 else None, paid=e["ins_paid"] > 0))
+         if not deadline or amount <= 0:
+             continue
+         if not usual and r835 > int(e["ins_paid"]):
+@@ -6358,18 +6602,48 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         who = None
+         if key[2] == "G2211":
+             from .stakes import g2211_who
+-            who = g2211_who({"payer_group": grp, "payer_name": e.get("payer")})
+-        held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}))
+-        if held is None and any(facts.accepted(grp, key[2], "", c) for c in top):
+-            held = "reason"                     # a pattern the owner's write-off policy accepts: the owner decided
++            who = g2211_who({"payer_group": grp, "payer_name": payer})
++        # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
++        # patient's line on the same check
++        alt = sorted({f"{b}|{key[1]}|{key[2]}" for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
++        hold = {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}
++        if alt:
++            hold["alt"] = alt
++        held = _covered(_line_entries(idx, hold))
++        # the write-off pattern names the line's first modifier, as detection's item for it does: a pattern for '59' holds a
++        # line billed with 59, and the pattern with none never holds it (read only when the owner accepted any pattern)
++        mod = facts.first_mod(key) if held is None and facts.accepts else ""
++        # the payer-policy hold reads the payer's denial reasons only, as the denial rule reads a remittance's: the money for
++        # a next payer (209), the reporting code (246) and EMA's own adjustment kinds are no denial, and no evidence names an
++        # EMA kind (detection takes the line off the lists whatever they are)
++        denied_for = [c for c, cls in sorted(rs) if c not in ROUTINE_CARCS and c not in EXCLUDED_DENIAL_CARCS and cls != "ema_kind"]
++        if held is None and (any(facts.accepted(grp, key[2], mod, c) for c in top)
++                             or facts.policy_holds(grp, key[2], key[1], denied_for)):
++            held = "reason"                     # a pattern the owner's write-off or payer policy accepts: the owner decided
++        if held is None and e["status"] == {"void"} and deadline >= facts.today:
++            # EMA's newest status says the claim was voided while its charge stays on the line (EMA contradicting itself: a
++            # claim voided by mistake and never sent again is money, a void whose charge was never reversed is none), and no
++            # item lists it (detection's C5 leaves voided lines out): counted apart in its row, never a gap with no item and
++            # never dropped; past its window it is counted past its window, as any line is
++            facts.note("auto_written_off_appealable", voided_n=1, voided_cents=cents, voided_charge_cents=0 if usual else amount)
++            continue
++        if held is None and second_medicaid and not usual and deadline >= facts.today:
++            # Medicaid as the second payer pays the share the first payer left only up to its own rate, and no Medicaid rate
++            # for the code is on file to say what is left: never sized by a guess and never dropped (hole 1), counted apart
++            # in its row with its charge (C5 lists none of these); a line an item holds keeps that holding, and one past its
++            # window is counted past its window, as any line is
++            facts.note("auto_written_off_appealable", medicaid_second_n=1, medicaid_second_charge_cents=amount)
++            continue
+         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
+         # what is left beyond it: _one_per_kind)
+         ln = {"key": "|".join(key), "category": "auto_written_off_appealable", "reason": ",".join(top) or "posting_rule",
+               "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline, "held": held,
+               "sized": bool(usual), "charge_cents": amount, "basis": "ema", "g2211": who}
++        if alt:
++            ln["alt"] = alt                     # every reader of the line finds the same items (_line_entries)
+         if only_timely and deadline >= facts.today:
+             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
+-                                 "facts": _rule_facts(plan=e.get("plan"), payer_name=e.get("payer"))})
++                                 "facts": _rule_facts(plan=plan, payer_name=payer)})
+             continue
+         ln = facts.dated(ln)
+         if ln:
+@@ -8142,6 +8416,14 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+     if r.get("not_chased_n"):
+         out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
+                    "does not chase these codes' takebacks; not counted.")
++    if r.get("voided_n"):
++        out.append(f"{_lines_word(r['voided_n'])} written off on claims EMA shows as voided while the charge stays on the line "
++                   f"({_late_words(r['voided_n'], r['voided_cents'], r['voided_charge_cents'], 'lines with none')}): no item lists "
++                   "them. Check each claim in EMA: send it again if it was voided by mistake, or reverse its charge. Not counted.")
++    if r.get("medicaid_second_n"):
++        out.append(f"{_lines_word(r['medicaid_second_n'])} denied by Medicaid as the second payer, with no Medicaid rate on file "
++                   f"for the code ({_dollars(r['medicaid_second_charge_cents'])} charged): Medicaid pays what the first payer left "
++                   "only up to its own rate, so what it owes is not known. Check Medicaid's fee schedule. Not counted.")
+     if r.get("to_patient_n"):
+         out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
+                    "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")

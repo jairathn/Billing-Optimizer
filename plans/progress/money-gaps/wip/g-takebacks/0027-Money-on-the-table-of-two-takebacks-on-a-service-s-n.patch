@@ -1,3 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:19:34 +0000
+Subject: [PATCH 27/27] Money on the table: of two takebacks on a service's
+ newest day, the one whose line key comes last names and dates the line
+ (takebacks-2)
+
+The newest takeback names the taking payer and dates the line by the payment it took. Of two takebacks on the same
+newest day, the rule kept the one the store held first, and a store holds its rows in the order the remittances
+arrived: two hosts that read the same files in another order could name and date one line two ways. Testcare's
+Medicare Advantage plan and Otherplan each took their $90 back on May 1: with the plan's remittance stored first, the
+line took the plan's window (Jul 5); with Otherplan's first, Otherplan's (Oct 28). The fifth review noted it.
+
+Now, of the newest day's takebacks, the one whose line key comes last is the newest, as the first payer's newest answer
+is read elsewhere in the rule. The keys are the store's own, made from the remittance file, the same on both hosts. A
+takeback alone on its newest day reads as before.
+
+Tests on the three stores, with the two lines' keys set apart from the order the store holds them in.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            |  7 ++++++-
+ tests/test_audit_more_takebacks.py | 30 ++++++++++++++++++++++++++++++
+ 2 files changed, 36 insertions(+), 1 deletion(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index b65548a354c71b7da1a760d0780bb1f873ce8d29..1e8afcecbf5d3669e616f16fbe7af003b226dd05 100644
 --- a/remitwatch/selfcheck.py
@@ -57,3 +83,6 @@ index f83a74051d4fbba385c44cd0000a7581f9ff03f0..1825530cd1b279d1a729c19ccc5a0639
  @pytest.mark.parametrize("wkind", ["file", "compact"])
  @pytest.mark.parametrize("case,want", [
      ("taken_again", ([("TAKEBACK", "work_now"), ("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 11760)])),
+-- 
+2.43.0
+

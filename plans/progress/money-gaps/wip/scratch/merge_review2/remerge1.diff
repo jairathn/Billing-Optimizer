@@ -1,0 +1,300 @@
+commit 6baa0a138588a717d8779bf529b8ee3f8b562dc5
+Merge: fb18d46 809ee7c
+Author: Claude <noreply@anthropic.com>
+Date:   Fri Dec 11 10:33:49 2026 +0000
+
+    Merge g-writeoffs: the write-off group's reviewed series (round 1b)
+    
+    The write-off rule and the denials beside it, as built at 0a348cb and accepted by the reviews (round1b.json,
+    "writeoffs"): an accepted payer-policy pattern holds a denial, a second payer's denial or an automatic write-off only
+    for every denial reason its evidence named, read on EMA's lines as on the remittances (AW6a with DN8's left part); a
+    write-off pattern names the modifier the 835 billed the line with (AW6c); the payer that denied dates and sizes a
+    write-off (AW9b); a Medicaid second payer's denial counts only up to Medicaid's rate, and is counted apart with no
+    Medicaid rate on file (AW8 (ii)); the item under the bill of the 835 EMA posted on a line holds it when EMA's A/R
+    names another claim id (AW9a); the write-off's window runs from that 835 (AW2); a write-off on a claim EMA voided
+    with its charge kept is counted apart (AW10). The branch is the squashed series the re-review asked for: no commit
+    of it carries the possible practice alias.
+    
+    Conflicts, all in remitwatch/selfcheck.py, resolved by both sides' intents (none contradicted):
+    - _line_entries / _more_entries: the holdings group split _line_entries into _more_entries (the items about a line
+      by its category; a whole claim's denial only for the services its evidence lists: _whole_entries) and _live (a
+      person's decision on an item the rules no longer raise holds only what it was about); the write-off group added
+      the 'alt' items there. They now come from _alt_entries, read with _more_entries through _live: the other bill's
+      items of the service, and its whole-claim denial only when that item's evidence lists the service, as a whole
+      claim is read on the line's own bill ("hold it as they hold the 835's own line").
+    - _second_denials: the line carries its denial's day for a stale decision (holdings), and the owner's accepted
+      policy of the second payer holds it (write-offs).
+    - _cov_auto_writeoffs: holdings named the posting's day 'posted', the name the write-off group gave the 835s EMA
+      posted on each line (a dict read again on every later line); the day is 'posted_on' now. The line keeps denied_on
+      (holdings) and its alt keys (write-offs); the G2211 question reads the denying payer's name (AW9b); the
+      modifier, payer-policy, void and Medicaid rules follow the holding unchanged. The denial's day also reads the
+      answer of the 835 under the other bill (the same patient's, whose check EMA posted on the line): that answer is
+      the line's denial, as its own 835's is, so a person's decision on that item, made after the 835 and before EMA
+      posted it, holds the write-off as it does on the line's own bill. New test, on the file, compact and image stores:
+      test_a_stale_decision_on_the_item_under_the_bill_of_the_835_ema_posted_holds_its_write_off (its two held cases
+      fail, a $100 gap with no item, when the other bill's answers are left out of the day).
+    - _cov_auto_writeoffs' line dict and the 'hold' passed to _line_entries: both sides' keys kept.
+    
+    Tests (Python 3.13, SQLite 3.53, the live-feed variables unset, REMITWATCH_PRIVATE_WORDS=/nonexistent): the 26
+    files that either side added or changed or that name self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION,
+    with tests/test_docs.py: 2558 passed, 1 failed. The failure is test_docs' private-word scan, which cannot open
+    /nonexistent (FileNotFoundError); it fails the same on the merge branch before this merge (2483 passed, 1 failed),
+    and the 75 more are tests/test_audit_more_writeoffs.py's 66 and the new test's 9.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+remerge CONFLICT (content): Merge conflict in remitwatch/selfcheck.py
+index ea8a7ce..4640c47 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5058,7 +5058,6 @@ DENIAL_CATEGORIES = ("denial_in_window", "auto_written_off_appealable")
+ WHOLE_CLAIM_HELD = DENIAL_CATEGORIES + ("taken_back_in_window",)
+ 
+ 
+-<<<<<<< fb18d46 (Round 1b's outcome saved; the write-off and detection series cleaned as the reviews asked)
+ def _taken(ln: dict) -> tuple[str | None, str]:
+     """A takeback line's days, as _cov_takebacks gives them: the newest takeback's ('taken_on'), and the day of the payment
+     it took back ('paid_on'), never later than the takeback (a line of no known payment: the takeback's own day). (None, '')
+@@ -5134,19 +5133,19 @@ def _matter(signal: Any, category: Any) -> str:
+ 
+ 
+ def _live(idx: dict, ents: list, more: list, ln: dict) -> tuple[list, list]:
+-    """The items that may hold a line (its service's, and those that name no code: _more_entries), less a person's decision
+-    on an item the rules no longer raise (stale: idx 'stale_on') that was not about the line's money. Such a decision holds
+-    only a line of a work it was about (LINE_WORKS), and never beside a current item of that work: detection raised that
+-    item as a new matter, which never takes the earlier decision (detect.save), so its state decides and a gap names it. A
+-    takeback only by a decision that came on or after the newest takeback, or on an item that answered the service on or
+-    after the day of the payment taken back (the line's days: _taken), which detection reads as the takeback's work; a
+-    current item is that work only so too, and never by a decision a person marked Paid on a denial before the payment: it
+-    says the payment came, the very money the takeback took (the owner's rule 2). None for a takeback of no known day:
+-    money taken after a decision was not what it decided. A denial, or EMA's write-off of one, only by a decision on a
+-    denial or a level denied made on or after its newest denial ('denied_on'), or on an item raised on an answer on or
+-    after it (with no day of the decision on file, that answer's day): a denial that came after was a new matter
+-    (detect.save), never what the person decided. The owner's G2211 question is the payer's policy for the year, of no
+-    one denial's day. Current items are as they were."""
++    """The items that may hold a line (its service's, and the others about it: _more_entries and _alt_entries), less a
++    person's decision on an item the rules no longer raise (stale: idx 'stale_on') that was not about the line's money.
++    Such a decision holds only a line of a work it was about (LINE_WORKS), and never beside a current item of that work:
++    detection raised that item as a new matter, which never takes the earlier decision (detect.save), so its state
++    decides and a gap names it. A takeback only by a decision that came on or after the newest takeback, or on an item
++    that answered the service on or after the day of the payment taken back (the line's days: _taken), which detection
++    reads as the takeback's work; a current item is that work only so too, and never by a decision a person marked Paid
++    on a denial before the payment: it says the payment came, the very money the takeback took (the owner's rule 2).
++    None for a takeback of no known day: money taken after a decision was not what it decided. A denial, or EMA's
++    write-off of one, only by a decision on a denial or a level denied made on or after its newest denial ('denied_on'),
++    or on an item raised on an answer on or after it (with no day of the decision on file, that answer's day): a denial
++    that came after was a new matter (detect.save), never what the person decided. The owner's G2211 question is the
++    payer's policy for the year, of no one denial's day. Current items are as they were."""
+     stale = idx.get("stale_on") or {}
+     if not stale:
+         return ents, more
+@@ -5180,24 +5179,6 @@ def _live(idx: dict, ents: list, more: list, ln: dict) -> tuple[list, list]:
+ 
+ def _more_entries(idx: dict, parts: tuple, ln: dict) -> list:
+     """The items that name no code but are about a line, by its category (_line_entries)."""
+-=======
+-def _line_entries(idx: dict, ln: dict) -> list:
+-    """The items of a line, as every reader of the audit reads them (the rules' 'held', the listed and held lists, a gap's
+-    holding): a credit's or a month's payment fees' own (_key_entries); else its service's, and when nothing on the service
+-    holds it, the items that name no code but are about the line: an unanswered claim's bill (a claim item), a denial's
+-    whole-claim denial of its bill, the owner's G2211 question of a G2211 denial's payer and year (its 'g2211': the payer
+-    group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
+-    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), the items of the 835 payments a
+-    line of money to post was paid by (its 'tks'), and the items of the same service under the bill of the 835 EMA posted
+-    on the line, when EMA's A/R names another claim id (its 'alt' keys, _Facts.posted_835)."""
+-    own = _key_entries(idx, ln["key"])
+-    if own is not None:
+-        return own
+-    parts = tuple(str(ln["key"]).split("|"))
+-    ents = idx["service"].get(parts) or []
+-    if _covered(ents) is not None:
+-        return ents
+->>>>>>> 809ee7c (Audit: a Medicaid second payer's denial with no Medicaid rate on file is counted apart)
+     cat = ln.get("category")
+     if cat == "unanswered_in_filing_limit":
+         return idx["bill"].get(parts[0]) or []
+@@ -5215,11 +5196,25 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     if cat == "short_vs_payer_rate":
+         # a routine-rate review, a clinician's rate gap or a repricing request that lists the line (RATE_LINES_SIGNALS): the
+         # payer's rate is what it asks for, never a takeback's or a denial's money on the same service
+-<<<<<<< fb18d46 (Round 1b's outcome saved; the write-off and detection series cleaned as the reviews asked)
+         return (idx.get("rate") or {}).get(parts) or []
+     return []
+ 
+ 
++def _alt_entries(idx: dict, ln: dict) -> list:
++    """The items of the same service under the bill of the 835 EMA posted on a line, when EMA's A/R names another claim id
++    (its 'alt' keys: _Facts.posted_835, the same date, code and patient): that bill's items of the service, and for a
++    line a whole claim's denial holds (WHOLE_CLAIM_HELD) its whole-claim denial that lists the service (_whole_entries),
++    hold the line as they hold the 835's own line. Read with the items about the line, after its own service's
++    (_line_entries), and a person's decision among them only for what it was about (_live)."""
++    out: list = []
++    for k in ln.get("alt") or ():
++        ap = tuple(str(k).split("|"))
++        out += list(idx["service"].get(ap) or [])
++        if ln.get("category") in WHOLE_CLAIM_HELD:
++            out += _whole_entries(idx, ap, ln)
++    return out
++
++
+ def _line_entries(idx: dict, ln: dict) -> list:
+     """The items of a line, as every reader of the audit reads them (the rules' 'held', the listed and held lists, a gap's
+     holding): a credit's or a month's payment fees' own (_key_entries); else its service's, and when nothing on the service
+@@ -5228,26 +5223,17 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     payment the denial came on or after (_whole_entries), the owner's G2211 question of a G2211 denial's payer and year
+     (its 'g2211': the payer group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence
+     lists a short payment's line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the
+-    items of the 835 payments a line of money to post was paid by (its 'tks'). A person's decision on an item the rules no
+-    longer raise counts only for the money it was about (_live)."""
++    items of the 835 payments a line of money to post was paid by (its 'tks'); and the items of the same service under
++    the bill of the 835 EMA posted on the line, when EMA's A/R names another claim id (its 'alt' keys,
++    _Facts.posted_835: _alt_entries). A person's decision on an item the rules no longer raise counts only for the
++    money it was about (_live)."""
+     own = _key_entries(idx, ln["key"])
+     if own is not None:
+         return own
+     parts = tuple(str(ln["key"]).split("|"))
+-    ents, more = _live(idx, idx["service"].get(parts) or [], _more_entries(idx, parts, ln), ln)
++    ents, more = _live(idx, idx["service"].get(parts) or [], _more_entries(idx, parts, ln) + _alt_entries(idx, ln), ln)
+     if _covered(ents) is not None:
+         return ents
+-=======
+-        more = (idx.get("rate") or {}).get(parts) or []
+-    else:
+-        more = []
+-    # the same service under the bill of the 835 EMA posted on the line, when EMA's A/R names another claim id (its 'alt'
+-    # keys: _Facts.posted_835, the same date, code and patient): that bill's items of the service, and its whole claim's
+-    # denial, hold it as they hold the 835's own line
+-    for k in ln.get("alt") or ():
+-        ap = tuple(str(k).split("|"))
+-        more = list(more) + list(idx["service"].get(ap) or []) + list((idx.get("whole") or {}).get(ap[0]) or [])
+->>>>>>> 809ee7c (Audit: a Medicaid second payer's denial with no Medicaid rate on file is counted apart)
+     # the items that hold it, else (a gap) its service's own items first, as its holding names them
+     return more if _covered(more) is not None else (ents or more)
+ 
+@@ -6685,17 +6671,12 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
+         cents = max(0, min(int(charge), share - max(0, got)))
+         if cents <= 0:
+             continue
+-<<<<<<< fb18d46 (Round 1b's outcome saved; the write-off and detection series cleaned as the reviews asked)
+-        ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc),
+-                                          "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline,
+-                                          "denied_on": str(paid_on or "")[:10]}))
+-=======
+         ln = _line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
+-                              "month": key[1][:7], "cents": cents, "deadline": deadline})
++                              "month": key[1][:7], "cents": cents, "deadline": deadline,
++                              "denied_on": str(paid_on or "")[:10]})
+         if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (said or {}).get((key, str(paid_on), ck)) or (carc,)):
+             ln["held"] = "reason"               # the owner accepted the second payer's policy for the code: the owner decided
+         ln = facts.dated(ln)
+->>>>>>> 809ee7c (Audit: a Medicaid second payer's denial with no Medicaid rate on file is counted apart)
+         if ln:
+             out.append(ln)
+     return out
+@@ -6817,22 +6798,19 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         who = None
+         if key[2] == "G2211":
+             from .stakes import g2211_who
+-<<<<<<< fb18d46 (Round 1b's outcome saved; the write-off and detection series cleaned as the reviews asked)
+-            who = g2211_who({"payer_group": grp, "payer_name": e.get("payer")})
+-        # the denial's day, which a person's decision on an item no longer raised must reach (_live): the newest 835 answer
+-        # on or before EMA's posting of it (EMA posts after the payer's check), else that posting's day
+-        posted = str(e["den_first"])[:10]
+-        denied_on = max((str(d)[:10] for d, *_r in facts.answers(key) if d and str(d)[:10] <= posted), default=posted)
+-        held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who,
+-                                            "denied_on": denied_on}))
+-        if held is None and any(facts.accepted(grp, key[2], "", c) for c in top):
+-            held = "reason"                     # a pattern the owner's write-off policy accepts: the owner decided
+-=======
+             who = g2211_who({"payer_group": grp, "payer_name": payer})
+         # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
+         # patient's line on the same check
+         alt = sorted({f"{b}|{key[1]}|{key[2]}" for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
+-        hold = {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}
++        # the denial's day, which a person's decision on an item no longer raised must reach (_live): the newest 835 answer
++        # on or before EMA's posting of it (EMA posts after the payer's check), the line's own or the one of the same
++        # patient under the bill of another claim id that EMA posted on the line (alt: the same denial), else that
++        # posting's day
++        posted_on = str(e["den_first"])[:10]
++        denied_on = max([str(d)[:10] for d, *_r in facts.answers(key) if d and str(d)[:10] <= posted_on]
++                        + [p for b, p, _d, same, _py in posted.get(key, ()) if same and b != key[0] and p and p <= posted_on],
++                        default=posted_on)
++        hold = {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who, "denied_on": denied_on}
+         if alt:
+             hold["alt"] = alt
+         held = _covered(_line_entries(idx, hold))
+@@ -6860,18 +6838,13 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+             # window is counted past its window, as any line is
+             facts.note("auto_written_off_appealable", medicaid_second_n=1, medicaid_second_charge_cents=amount)
+             continue
+->>>>>>> 809ee7c (Audit: a Medicaid second payer's denial with no Medicaid rate on file is counted apart)
+         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
+         # what is left beyond it: _one_per_kind)
+         ln = {"key": "|".join(key), "category": "auto_written_off_appealable", "reason": ",".join(top) or "posting_rule",
+               "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline, "held": held,
+-<<<<<<< fb18d46 (Round 1b's outcome saved; the write-off and detection series cleaned as the reviews asked)
+               "sized": bool(usual), "charge_cents": amount, "basis": "ema", "g2211": who, "denied_on": denied_on}
+-=======
+-              "sized": bool(usual), "charge_cents": amount, "basis": "ema", "g2211": who}
+         if alt:
+             ln["alt"] = alt                     # every reader of the line finds the same items (_line_entries)
+->>>>>>> 809ee7c (Audit: a Medicaid second payer's denial with no Medicaid rate on file is counted apart)
+         if only_timely and deadline >= facts.today:
+             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
+                                  "facts": _rule_facts(plan=plan, payer_name=payer)})
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index b5f5128..0bd3bc6 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -5,8 +5,9 @@ AW6c, AW9b, AW8 (ii), AW9a, AW2 and AW10 and the denial kind's DN8): an accepted
+ for every reason the evidence of the decided pattern named; a write-off pattern that names a modifier holds the lines
+ billed with it; the payer who denied dates and sizes the line; a Medicaid second payer owes nothing beyond its rate, the
+ share it covers is never the member's, and its denial with no Medicaid rate on file is counted apart, never dropped; the
+-item under the bill of the 835 EMA posted on a line holds it when the A/R names another claim id; the window runs from
+-that 835's payment date; and a claim EMA voided with its charge kept is counted apart, never a gap.
++item under the bill of the 835 EMA posted on a line holds it when the A/R names another claim id, a person's decision on
++that item too when made on or after that 835's answer (the holdings review's day of a denial, at the merge); the window
++runs from that 835's payment date; and a claim EMA voided with its charge kept is counted apart, never a gap.
+ 
+ Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
+ builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
+@@ -608,6 +609,36 @@ def test_the_item_under_the_bill_of_the_835_ema_posted_holds_a_line_its_ar_names
+         ("ZZ00T0686|2026-03-02|11102", 10000, f"{696:024d}"), ("ZZ00T0689|2026-03-02|11102", 10000, None)]
+ 
+ 
++@pytest.mark.parametrize("item_on,decided,held", [
++    ("2026-03-20", "2026-03-24T15:00:00+00:00", True),    # let go after the 835's denial, before EMA posted it
++    ("2026-03-20", None, True),                            # no day of the decision on file: its answer's day (Mar 20)
++    ("2026-03-01", "2026-03-02T15:00:00+00:00", False),   # raised and let go before that denial came
++])
++def test_a_stale_decision_on_the_item_under_the_bill_of_the_835_ema_posted_holds_its_write_off(kind, item_on, decided, held,
++                                                                                              monkeypatch):
++    """EMA's A/R names claim ZZ00T0681C001 for EMA claim 681, but the 835 whose check EMA posted on its line (Blue Cross's
++    denial of 11102 on Mar 20, posted by EMA and written off by its posting rule on Mar 28) answered claim ZZ00T0691C001 for
++    the same patient, date and code. A person let detection's item for that bill go, and the rules no longer raise it. The
++    line's denial is that 835's answer (Mar 20), as the line's own 835's would be (the holdings review's rule: a decision
++    holds EMA's write-off of the denial it decided, posted after it): a decision on the item raised on it holds the
++    write-off, never a gap. One on an item raised and let go before that denial came was not about it: a $100 gap."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    tk = answered(c, 691, day="2026-03-20")
++    written_off(c, 681, code="11102", payer=BC_EMA, reasons=(("CO", "97", "bundling"),), charges=20000, written=20000)
++    posted(c, 681, tk)
++    add_item(c, f"{691:024d}", signal="PROCEDURE_BUNDLED", patient_control_number="ZZ00T0691C001", procedure_code="11102",
++             payer_group="Anthem / BCBS", payer_name="BLUE CROSS TEST", payment_date=item_on, status="dismissed",
++             work_state="done", stale=1, status_changed_at=decided)
++    got = held_by(kind)
++    key = "ZZ00T0681|2026-03-02|11102"
++    if held:
++        assert got["held"] == [(key, 10000, f"{691:024d}")] and not got["gap"], got
++    else:
++        assert got["gap"] == [(key, 10000, None)] and not got["held"], got
++
++
+ # ------------------------------------------------------------------------------------------------ the world, end to end
+ @pytest.mark.parametrize("same_patient", [True, False], ids=["same_patient", "another_patient"])
+ def test_a_line_whose_ar_names_another_claim_id_than_the_835_is_held_by_that_835s_item(kstore, ledger, tmp_path, same_patient):

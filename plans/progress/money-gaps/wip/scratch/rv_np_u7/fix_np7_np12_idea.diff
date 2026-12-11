@@ -1,0 +1,65 @@
+--- /tmp/claude-0/s/930212557688/scratchpad/rv_np_u7/head/remitwatch/selfcheck.py	2026-12-11 11:03:19.000000000 +0000
++++ /tmp/claude-0/s/930212557688/scratchpad/rv_np_u7/fix/remitwatch/selfcheck.py	2026-12-11 11:29:51.458829540 +0000
+@@ -7169,6 +7169,29 @@
+         for k, ms in members.items():
+             days = {day for tk, day in ms if day >= lo or tk in named or tk in want}
+             members[k] = [(tk, day) for tk, day in ms if day in days]
++    # REVIEW SCRATCH (NP7 fix idea): a number two payers' 835s carry, under which an EMA check names a payer that is neither's,
++    # is judged as one check: the ledger chose between the two by date alone
++    fams: dict[str, set] = defaultdict(set)
++    tk_num: dict[str, str] = {}
++    for (n, f), ms in members.items():
++        if ms:
++            fams[n].add(f)
++            for tk, _d in ms:
++                tk_num[tk] = n
++    merged: set = set()
++    if has_ema:
++        grp0 = "payer_group" if "payer_group" in ema_cols else "NULL"
++        for chk, name, group, t, p in conn.execute(f"SELECT check_no, payer, {grp0}, trace_key, {pair} FROM ema_checks"):
++            n0 = check_key(chk)
++            m = tk_num.get(str(t or "")) or tk_num.get(str(p or "")) or (n0 if n0 in fams else None)
++            if m and len(fams[m]) > 1 and family(name, group) not in fams[m]:
++                merged.add(m)
++    if merged:
++        regrouped: dict[tuple, list] = defaultdict(list)
++        for (n, f), ms in members.items():
++            regrouped[(n, "*") if n in merged else (n, f)].extend(ms)
++        members = regrouped
++        keys = {(n, "*") if n in merged else (n, f) for n, f in keys}
+     check_of: dict[str, tuple] = {}     # every 835 of those numbers that stays -> its check (another payer's too)
+     by_number: dict[str, set] = defaultdict(set)
+     for k, ms in members.items():
+@@ -7201,7 +7224,7 @@
+             k = check_of.get(str(trace_key or "")) or check_of.get(str(pair_trace or ""))
+             if k is None:
+                 ks = by_number.get(check_key(chk)) or set()
+-                own = (check_key(chk), family(name, group))
++                own = (check_key(chk), "*" if check_key(chk) in merged else family(name, group))
+                 k = own if own in ks else min(ks) if len(ks) == 1 else None
+             if k in keys:
+                 posted[k] += int(ins or 0)
+@@ -7235,9 +7258,12 @@
+             _caught(exc, "whole_check")
+             missing = {}
+     own: dict[str, int] = {}
++    fee: dict[str, int] = {}
+     if len(linked) < len(short_ones):
+         try:
+             own = _own_recoveries(conn, {tk: day for tk, day in short_ones.items() if tk not in linked})
++            from .ema_checks import _trace_fees
++            fee = _trace_fees(conn, sorted(tk for tk in short_ones if tk not in linked))
+         except sqlite3.Error as exc:
+             _caught(exc, "whole_check_own")
+             own = {}
+@@ -7247,6 +7273,10 @@
+             # a payment with no trusted link is capped at what it paid, less what its payer added to its own lines and kept
+             # back in the same breath (NP11): the linked ones' claim-by-claim reading has netted that already
+             back = sum(own.get(tk, 0) for tk, _d in ms)
++            # REVIEW SCRATCH (NP12 fix idea): a shortfall no larger than the payments' own fees is the fee, as K8 reads it
++            fees_k = sum(fee.get(tk, 0) for tk, _d in ms)
++            if 0 < c["short"] - back <= fees_k + DIFF_MIN:
++                back = c["short"]
+             c["cap"] = max(0, min(c["short"] - back, sum(missing.get(tk, paid.get(tk, 0)) for tk, _d in ms)))
+     return out_tk, checks
+ 

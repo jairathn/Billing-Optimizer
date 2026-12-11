@@ -46,6 +46,10 @@ Run them with `python3 -I -B`.
 main and the branch and their compare, the core words, the server's host and the practice's payer names in the lines the
 branch adds, em dashes, then `ids_check.py` and `taskvals_check.py` (when `RW_TASKS` names the judge read's private task
 files), and tests/test_docs.py with the private list. Settings: `RW_PRIV`, `RW_MAIN` (a worktree of main at 92ec0681).
+A list it cannot find is printed as SKIPPED, never passed over in silence.
+- `words_payers.py <world.sqlite> <main>` builds `$RW_PRIV/words/payer_aliases.txt`: every payer name the practice's data
+  holds (835s, 837s, EMA's reports) that no file of main holds (on 11 Dec: 396). Run it after step 2; a name a review
+  flags by hand is added to the list (one a line) and kept by later builds.
 - `ids_check.py` reads a diff: a capitalized word fewer than five of main's files use is looked up in `names.txt`, and
   every run of five or more letters and digits in `ids_*.txt`; it prints counts and masked shapes only. A store id it
   finds is checked by hand (on 11 Dec every match was a common English word that main's own files use). Long digit runs

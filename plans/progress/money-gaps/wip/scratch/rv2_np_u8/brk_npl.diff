@@ -1,0 +1,56 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index a6af7e8..0719e20 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -4807,6 +4807,9 @@ LISTED_LINES_SIGNALS = ("EMA_DENIED",)
+ # lists their lines (line_keys) with a claim row for each, as detection keeps a worked one's claims with it (Detector.__init__).
+ # (The owner's E/M-25 question lists visits billed with 25, which the short-payment rule never reads.)
+ RATE_LINES_SIGNALS = ("SECOND_RATE", "OLD_FEE_SCHEDULE", "PROVIDER_RATE_GAP")
++# the items whose work is posting a payment in EMA (insights' 'post' work): the only ones that list or name a line of money
++# to post (_line_entries, NP-L)
++POSTING_SIGNALS = frozenset({"REMIT_NOT_POSTED"})
+ 
+ 
+ def _item_index(conn: sqlite3.Connection) -> dict:
+@@ -5010,16 +5013,28 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     holds it, the items that name no code but are about the line: an unanswered claim's bill (a claim item), a denial's
+     whole-claim denial of its bill, the owner's G2211 question of a G2211 denial's payer and year (its 'g2211': the payer
+     group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
+-    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the items of the 835 payments a
+-    line of money to post was paid by (its 'tks')."""
++    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request). A line of money to post is listed
++    and named only by an item that asks someone to post it (NP-L): the items of the 835 payments it was paid by (its
++    'tks') first, then its service's items of the posting kind (POSTING_SIGNALS); a person's or the owner's decision on
++    any item of the service still holds it (_decided: the decision owns the service's money). An item of another kind on
++    the service (a short payment's in Work now, a denial's RemitWatch set aside) neither lists it nor is named by its gap."""
+     own = _key_entries(idx, ln["key"])
+     if own is not None:
+         return own
+     parts = tuple(str(ln["key"]).split("|"))
+     ents = idx["service"].get(parts) or []
++    cat = ln.get("category")
++    if cat == "era_payment_not_posted":
++        # an item in Work now about other money on the service asks nobody to post this, and one set aside by itself is no
++        # item about it; a person's decision on the service is the money's owner, whatever kind of item it was made on
++        pay = idx.get("payment") or {}
++        posting = [e for tk in ln.get("tks") or () for e in pay.get(tk, ())] + [e for e in ents if e[3] in POSTING_SIGNALS]
++        if _covered(posting) is not None:
++            return posting
++        decided = [e for e in ents if _decided(e)]
++        return decided or posting
+     if _covered(ents) is not None:
+         return ents
+-    cat = ln.get("category")
+     if cat == "unanswered_in_filing_limit":
+         more = idx["bill"].get(parts[0]) or []
+     elif cat in WHOLE_CLAIM_HELD:
+@@ -5029,9 +5044,6 @@ def _line_entries(idx: dict, ln: dict) -> list:
+             # a G2211 denied under its payer's G2211 policy: the owner's question for that payer and year holds it
+             g = idx.get("g2211") or {}
+             more = list(more) + list(g.get((who[0], who[1], parts[1][:4])) or []) + list(g.get((who[0], "*", parts[1][:4])) or [])
+-    elif cat == "era_payment_not_posted":
+-        pay = idx.get("payment") or {}
+-        more = [e for tk in ln.get("tks") or () for e in pay.get(tk, ())]
+     elif cat == "short_vs_payer_rate":
+         # a routine-rate review, a clinician's rate gap or a repricing request that lists the line (RATE_LINES_SIGNALS): the
+         # payer's rate is what it asks for, never a takeback's or a denial's money on the same service

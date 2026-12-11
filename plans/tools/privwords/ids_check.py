@@ -1,6 +1,6 @@
-"""Private: the ids and names check of the lines a commit adds. A capitalized word that fewer than 5 of main's files use
-is flagged and looked up in the store's names (names.txt); every run of 7 or more digits or letters-and-digits is looked
-up in the store's ids (ids_*.txt). Prints counts and masked shapes only, never the token.
+"""The ids and names check of the lines a commit adds. A capitalized word that fewer than 5 of main's files use
+is flagged and looked up in the store's names (names.txt); every run of 5 or more digits or letters-and-digits is looked
+up in the store's ids (ids_*.txt), and runs of 7 or more digits are counted. Prints counts and masked shapes only, never the token.
 usage: git diff --cached | python3 -I -B ids_check.py /home/user/rw-main"""
 import collections, glob, os, re, sys
 main = sys.argv[1]

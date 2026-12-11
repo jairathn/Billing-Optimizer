@@ -1,0 +1,741 @@
+{
+ "script": "round3b.js (scratch/workflows/round3b.js): round 3, the second payer and open balance: the audit in two parts (A then B) in g3-second_audit, detection with the states in g3-second_detect",
+ "run": "wf_d2085a85-eff",
+ "note": "Stopped at the pause of 11 Dec (15:30): part A built, reviewed and answered (its re-review had just started); detection built and reviewed (its answer had just started); part B not started.",
+ "agents_finished": 5,
+ "stopped_before_finishing": [
+  "after-review:second_detect",
+  "re-review:second_audit_a"
+ ],
+ "result": [
+  {
+   "label": "build:second_audit_a",
+   "value": {
+    "group": "second_audit_a",
+    "head_commit": "6c6b1fe21123c519c81a4bfd2d46d1b333f00eed",
+    "items": [
+     {
+      "id": "SB14",
+      "status": "built",
+      "commits": [
+       "95a646b",
+       "7e07938"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_SB14_the_share_is_what_the_spending_account_left_of_the_patients_share",
+       "tests/test_audit_second_payer_more.py::test_SB14_a_reprocessing_that_moved_the_share_to_the_account_leaves_nothing",
+       "tests/test_audit_second_payer_more.py::test_SB14_a_spending_account_amount_above_zero_adds_to_the_share",
+       "tests/test_audit_second_payer_more.py::test_SB14_the_spending_account_paid_the_share_and_neither_side_counts_it",
+       "tests/test_audit_second_payer_more.py::test_SB14_an_offset_of_part_of_the_share_leaves_both_sides_the_same_rest",
+       "tests/test_audit_second_payer_more.py::test_SB14_a_spending_account_amount_above_zero_is_the_same_share_on_both_sides",
+       "tests/test_audit_second_payer_more.py::test_SB14_on_a_crossover_the_offset_share_is_no_open_balance"
+      ],
+      "break_checks": [
+       "temp.sc_pr's snb column read without PR-187 (PR 1-3 only): 27 SB14 cases failed on the file store, the compact store and its image",
+       "no $1 floor on the share: the $1 cases of SB14 and SB6 failed (9)",
+       "review: the share read by PR 1-3 alone fails all 9 new PR-187-above-zero cases (7e07938)"
+      ],
+      "adds_lines": true,
+      "doc_sentence": "The weekly self-audit reads a second payer's share as detection does: the patient's share (PR 1, 2 and 3) net of what the patient's spending account paid through the first payer (PR-187), and a share of $1 or less is no money on the table.",
+      "notes": "Reviewed 95a646b: right by the money in both directions; it counts more only where PR-187 is above zero, as detection does. Its tests covered only PR-187 below zero, so a rule that took only the account's offsets would have passed; 7e07938 adds the above-zero direction (unit and end to end). A share of $1 or less is set to nothing, but 209 money on the same line is still counted (SB4, the owner's question)."
+     },
+     {
+      "id": "SB6",
+      "status": "built",
+      "commits": [
+       "83fe5e1"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_SB6_what_the_patient_paid_on_the_line_comes_off_the_share",
+       "tests/test_audit_second_payer_more.py::test_SB6_the_patients_payment_pays_the_patients_share_never_the_next_payers_209_money",
+       "tests/test_audit_second_payer_more.py::test_SB6_the_patient_paid_the_share_and_neither_side_counts_emas_unposted_write_down",
+       "tests/test_audit_second_payer_more.py::test_SB6_the_patient_paid_part_of_the_share_and_both_sides_count_the_rest",
+       "tests/test_audit_second_payer_more.py::test_SB6_on_a_crossover_the_patients_payment_of_the_share_leaves_no_open_balance"
+      ],
+      "break_checks": [
+       "the patient's payment (pat_paid_joined) not taken off: 24 SB6 cases failed",
+       "a refund (negative payment) taken off as well: the 3 refund cases failed"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "The self-audit takes what EMA shows the patient paid on the line off a second payer's share, as detection does, so a balance EMA holds only because it never posted the first payer's write-down is not counted as money on the table.",
+      "notes": "Reviewed: right; it only counts less. The patient's payment never cuts 209 money (SB4 stays the owner's). Known small difference left: the audit sums pat_paid and balance over every EMA claim of the service, detection reads the one claim the map pairs."
+     },
+     {
+      "id": "SB15",
+      "status": "built",
+      "commits": [
+       "f92a33d"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_SB15_the_patient_named_as_the_second_payer_is_no_payer_to_bill",
+       "tests/test_audit_second_payer_more.py::test_SB15_money_on_209_with_the_patient_as_the_second_payer_is_no_ones_to_bill",
+       "tests/test_audit_second_payer_more.py::test_SB15_one_pattern_for_both_sides",
+       "tests/test_audit_second_payer_more.py::test_SB15_the_patient_named_as_the_second_payer_and_neither_side_counts_it",
+       "tests/test_audit_second_payer_more.py::test_SB15_on_a_crossover_self_pay_as_the_next_payer_is_no_open_balance"
+      ],
+      "break_checks": [
+       "no self-pay skip: 33 SB15 cases failed",
+       "the name read with its spaces kept: the 3 'Private  Pay' cases failed"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A second payer on file that names the patient (self pay, cash, no insurance) is read by one pattern on both sides (codes.SELF_PAY): no item and no money on the table.",
+      "notes": "Reviewed: right. The pattern moved to codes.SELF_PAY; detect.SELF_PAY is the same object, so no import of detect.py is needed for it."
+     },
+     {
+      "id": "SB16",
+      "status": "built",
+      "commits": [
+       "1201276",
+       "26a8cdf"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_SB16_a_medicaid_second_payer_is_read_by_the_one_test_both_sides_call",
+       "tests/test_audit_second_payer_more.py::test_SB16_209_money_with_a_medicaid_second_payer_is_skipped_as_it_always_was",
+       "tests/test_audit_second_payer_more.py::test_SB16_the_one_medicaid_test",
+       "tests/test_audit_second_payer_more.py::test_SB16_medicaid_by_the_owners_alias_and_neither_side_counts_it",
+       "tests/test_audit_second_payer_more.py::test_SB16_a_medicaid_plan_named_by_its_brand_is_no_item_and_no_line",
+       "tests/test_audit_second_payer_more.py::test_SB16_on_a_crossover_medicaid_by_the_owners_alias_is_no_open_balance",
+       "tests/test_audit_second_payer_more.py::test_SB16_a_crossover_to_a_medicaid_brand_the_remittance_alone_names_is_no_item",
+       "tests/test_audit_second_payer_more.py::test_SB16_detection_and_the_audit_call_one_medicaid_test",
+       "tests/test_audit_second_payer_more.py::test_SB16_an_item_listed_before_its_plan_was_read_as_medicaid_leaves_by_the_medicaid_rule",
+       "tests/test_audit_second_payer_more.py::test_SB16_an_item_a_person_billed_stays_when_its_plan_is_read_as_medicaid"
+      ],
+      "break_checks": [
+       "the audit by its old words and group kind (no aliases, no brands): 30 SB16 cases failed",
+       "detection by its group kind alone: 18 SB16 cases failed",
+       "review: the retirement taken out of detection's Medicaid branch: 6 cases failed; the self-check's vanished check failed with no route and kept the item on Work now with its note"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "Whether the second payer on file is a Medicaid plan is one test both sides call (ema_reports.medicaid_payer: the owner's and learned payer aliases, the payer name rules and the Medicaid brands): neither lists nor counts its share, its dollars are counted in snb_medicaid_second, and an item listed before its plan was read as Medicaid leaves by that rule.",
+      "notes": "Reviewed 1201276: right, and detection lists less (a brand such as Passport Health Plan or Aetna Better Health is now Medicaid). Review finding fixed in 26a8cdf: an item an earlier run listed for such a plan (or for a plan the owner's alias later names Medicaid) vanished with no route; detection now retires it as snb_medicaid_second (Detector._retire), as snb_past_limit does; a person's work is kept. What the test means for 209 money stays SB4, the owner's question (the audit skips a Medicaid second payer's 209 money as before). Risk for the owner: _MEDICAID_WORDS reads PASSPORT and HEALTHY HORIZONS anywhere in a name, so a Medicare Advantage plan named with Passport, if ever on file as a second payer, now reads as Medicaid on both sides."
+     },
+     {
+      "id": "other_finding_4",
+      "status": "built",
+      "commits": [
+       "1201276",
+       "26a8cdf"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_SB16_a_medicaid_plan_named_by_its_brand_is_no_item_and_no_line",
+       "tests/test_audit_second_payer_more.py::test_SB16_a_crossover_to_a_medicaid_brand_the_remittance_alone_names_is_no_item",
+       "tests/test_audit_second_payer_more.py::test_SB16_an_item_listed_before_its_plan_was_read_as_medicaid_leaves_by_the_medicaid_rule"
+      ],
+      "break_checks": [
+       "detection by its group kind alone: the brand cases end to end failed (part of SB16's 18)"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A Medicaid plan named by its brand (Passport Health Plan, Aetna Better Health, UHC Community Plan) as the second payer on file is never listed as a second payer to bill.",
+      "notes": "Passport and the like are Medicaid to both sides through the one test (SB16)."
+     },
+     {
+      "id": "other_finding_12",
+      "status": "built",
+      "commits": [
+       "1201276"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_SB16_a_medicaid_second_payer_is_read_by_the_one_test_both_sides_call",
+       "tests/test_audit_second_payer_more.py::test_SB16_medicaid_by_the_owners_alias_and_neither_side_counts_it"
+      ],
+      "break_checks": [
+       "the audit's Medicaid skip without the owner's aliases: the alias cases failed (part of SB16's 30)"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "The self-audit reads a second payer on file as Medicaid with the owner's payer aliases, as it already did for that payer's filing limit.",
+      "notes": "The audit's Medicaid skip and its _second_end now both read the name through payer_group_of."
+     },
+     {
+      "id": "SB7",
+      "status": "built",
+      "commits": [
+       "d419a00"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_SB7_the_second_payer_on_file_is_the_first_payer_itself",
+       "tests/test_audit_second_payer_more.py::test_SB7_the_first_payers_company_on_file_where_no_835_answered_the_service",
+       "tests/test_audit_second_payer_more.py::test_SB7_the_second_payer_is_the_first_payers_own_835_group",
+       "tests/test_audit_second_payer_more.py::test_SB7_the_first_payers_own_company_on_file_as_the_second_payer_and_neither_side_counts_it",
+       "tests/test_audit_second_payer_more.py::test_SB7_on_a_crossover_to_the_first_payers_own_company_is_no_open_balance"
+      ],
+      "break_checks": [
+       "no same-payer skip of the second payer on file: 27 SB7 cases failed"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "The self-audit matches the first payer as detection does (ema_checks._same_payer): a second payer on file that is the first payer's own company is no second payer to bill.",
+      "notes": "Reviewed: right. A true second policy with the same company is dropped by both sides, as detection always did: a sample's question (SB18), never counted here."
+     },
+     {
+      "id": "other_finding_3",
+      "status": "built",
+      "commits": [
+       "d419a00"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_other3_the_first_payers_own_answer_under_another_spelling_of_its_group",
+       "tests/test_audit_second_payer_more.py::test_other3_a_reason_the_first_payer_posted_under_another_name_is_its_own",
+       "tests/test_audit_second_payer_more.py::test_other3_medicares_own_payment_under_its_contractors_name_is_the_first_payers"
+      ],
+      "break_checks": [
+       "_own_payer by exact group name: 15 cases failed (other3, SB7, SB1)",
+       "an EMA reason's payer read by _group_kind (no aliases) instead of payer_group_of: 3 other3 cases failed"
+      ],
+      "adds_lines": true,
+      "doc_sentence": "The self-audit reads the first payer's own answer under another spelling of its group, or traditional Medicare under any contractor's name, as the first payer's, so such a line is counted where detection lists it.",
+      "notes": "Every own-group test of _cov_secondary now uses ema_checks._same_payer (through _own_payer, which also treats traditional Medicare as one payer whatever contractor answers)."
+     },
+     {
+      "id": "SB1",
+      "status": "built",
+      "commits": [
+       "605e466",
+       "e29f77b",
+       "6c6b1fe"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_SB1_a_second_payer_silent_on_how_it_counts_keeps_its_limit_from_the_date_of_service",
+       "tests/test_audit_second_payer_more.py::test_SB1_the_money_on_209_keeps_the_same_last_day",
+       "tests/test_audit_second_payer_more.py::test_SB1_a_year_end_service",
+       "tests/test_audit_second_payer_more.py::test_SB1_a_payer_that_counts_from_the_remittance_counts_from_the_first_payers_835",
+       "tests/test_audit_second_payer_more.py::test_SB1_the_first_payers_newest_own_835_payment_dates_it",
+       "tests/test_audit_second_payer_more.py::test_SB1_where_no_835_answered_the_service_emas_posting_dates_it",
+       "tests/test_audit_second_payer_more.py::test_SB1_cignas_limit_from_the_date_of_service_on_both_sides",
+       "tests/test_audit_second_payer_more.py::test_SB1_a_payer_that_counts_from_the_remittance_on_both_sides",
+       "tests/test_money_review_fixes2.py::test_the_first_payers_money_and_the_second_payers_on_one_service_are_both_counted_each_once",
+       "tests/test_money_review_fixes2.py::test_each_figure_opens_its_own_lines_and_dollars_when_two_kinds_share_a_service",
+       "tests/test_money_review_fixes2.py::test_every_dollar_the_verification_named_is_counted_once_on_its_row",
+       "tests/test_audit_money_rules.py::test_the_second_payers_denied_share_is_money_to_collect",
+       "tests/test_fx_ema.py::test_the_self_audit_reads_a_second_payer_by_its_own_group_and_clock"
+      ],
+      "break_checks": [
+       "no stakes.second_limit in _second_end: 63 SB1/OB1 cases failed",
+       "review: the 15 updated cases of tests/test_money_review_fixes2.py fail with C22 taken out of the audit"
+      ],
+      "adds_lines": true,
+      "doc_sentence": "The self-audit dates a second payer's last day as detection does: from the first payer's newest 835 payment, and, for a payer whose rule does not say how it counts a claim it gets second, from the date of service (the owner's default C22); past that day the share is past its window.",
+      "notes": "Reviewed 605e466: right. Review finding fixed in 6c6b1fe: the step 5 run found 15 cases of tests/test_money_review_fixes2.py failing on the branch: they audited Aetna shares of an Aug 20 service on Nov 19 as still on the table (the day counted from the payment); the commit had moved the same expectation in test_audit_money_rules.py only. They now audit on Aetna's last day (Nov 18) with every figure unchanged, and again on Nov 19 where the share is counted once past its window. It counts a line on the table it did not only for a payer that counts from the remittance whose first payer paid again after EMA's posting."
+     },
+     {
+      "id": "OB1",
+      "status": "built",
+      "commits": [
+       "605e466"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_OB1_a_supplements_year_on_a_crossover_counts_from_the_date_of_service",
+       "tests/test_audit_second_payer_more.py::test_OB1_a_supplements_year_from_the_date_of_service_on_both_sides"
+      ],
+      "break_checks": [
+       "no stakes.second_limit: the OB1 cases failed (part of SB1's 63)"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "After a crossover, the supplement carrier's year is counted from the date of service on both sides (C22), never from the day EMA posted Medicare's payment.",
+      "notes": "As SB1, on a crossover."
+     },
+     {
+      "id": "SB17",
+      "status": "built",
+      "commits": [
+       "e29f77b"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_SB17_a_remittance_that_names_the_carrier_is_a_crossover",
+       "tests/test_audit_second_payer_more.py::test_SB17_a_carrier_named_on_a_remittance_that_paid_nothing_is_no_crossover",
+       "tests/test_audit_second_payer_more.py::test_SB17_the_30_days_count_from_the_first_payers_835",
+       "tests/test_audit_second_payer_more.py::test_SB17_the_30_days_count_from_the_first_payers_newest_835",
+       "tests/test_audit_second_payer_more.py::test_SB17_a_payment_ema_took_back_opens_no_second_payers_turn",
+       "tests/test_audit_second_payer_more.py::test_SB17_a_status_1_remittance_that_names_the_carrier_waits_45_days_on_both_sides",
+       "tests/test_audit_second_payer_more.py::test_SB17_the_30_days_count_from_the_835_on_both_sides"
+      ],
+      "break_checks": [
+       "the carrier test dropped (names_carrier): 9 cases failed",
+       "the carrier read on any claim status: the 3 reversal cases failed (the builder's own test, which failed until this round added st IN ('1','19'))",
+       "the carrier read on a $0 line: the 3 $0 cases failed",
+       "EMA's posting used before the 835's day: 57 cases failed (SB17, OB7 and SB1's remittance-day tests)"
+      ],
+      "adds_lines": true,
+      "doc_sentence": "The self-audit counts the 30 days before a second payer is never billed from the first payer's newest 835 payment, and reads a remittance that names the carrier the claim was sent on to as a crossover that waits 45 days, as detection does.",
+      "notes": "Finished from the builder's uncommitted diff: its _Facts.names_carrier ignored the claim status, so a status 22 reversal naming a carrier made a crossover; fixed (status 1 or 19, more than $0) and committed. Crossed = any status 19 on the service, or an own payment whose remittance names a carrier (as the task says); detection reads both on its candidate line only, so a reprocessing from status 19 to 1 waits 45 days in the audit and 30 in detection (a transient, never a lost line). The audit's day is the newest own 835 payment; detection's is the newest paid line with a share above $1: they differ only when the newest payment left no share."
+     },
+     {
+      "id": "OB7",
+      "status": "built",
+      "commits": [
+       "e29f77b"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_OB7_the_crossovers_wait_counts_from_the_first_payers_newest_835",
+       "tests/test_audit_second_payer_more.py::test_OB7_a_crossover_over_the_year_end",
+       "tests/test_audit_second_payer_more.py::test_OB7_the_45_days_count_from_a_reprocessing_ema_never_posted"
+      ],
+      "break_checks": [
+       "EMA's posting used before the 835's day: the OB7 cases failed (part of SB17's 57)"
+      ],
+      "adds_lines": true,
+      "doc_sentence": "A crossover's 45 days are counted from the first payer's newest 835 payment, a reprocessing EMA has not posted included, as detection waits.",
+      "notes": "Counted from the 835, a crossover line whose payment EMA posted late is counted sooner (the year-end test: Jan 29 where it was Feb 13); one EMA never reposted after a reprocessing is counted later."
+     }
+    ],
+    "test_runs": [
+     "tests/test_audit_second_payer_more.py (python3 3.13, SQLite 3.53): 400 passed after e29f77b, 409 passed after 26a8cdf, 418 passed after 7e07938 (each on the file store, the compact store and its image)",
+     "tests/test_audit_second_payer_more.py under Python 3.11.1 with SQLite 3.40.0 (pytest linked from the local install, no network): 279 passed, 139 skipped (the image cases: that build has no Connection.serialize)",
+     "after 26a8cdf: tests/test_next_medicaid_plan_named_by_brand.py, test_next_medicaid_brand_names.py, test_left_record_retired_on_purpose.py, test_billed_second_payer_closes_or_stays_listed.py, test_review_e1_second_payer_routine_share.py: 139 passed",
+     "step 5 at 7e07938, the 44 files (every file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION; every file naming run_secondary_not_billed, SECONDARY_NOT_BILLED, secondary_not_billed, SELF_PAY, medicaid_payer or names_medicaid_plan; test_docs, test_cloud, test_runlog), in two halves: 1805 passed; and 1973 passed, 15 failed, 1 skipped (the 15 all in tests/test_money_review_fixes2.py, pinned to the day SB1 changed; the skip is the private-word scan)",
+     "after 6c6b1fe (test-only): tests/test_money_review_fixes2.py 149 passed; tests/test_money_review_fixes2_hosts.py, test_money_review_fixes2_words.py, test_docs.py 146 passed, 1 skipped (REMITWATCH_PRIVATE_WORDS not set). remitwatch/ unchanged since the step 5 run, so all 44 files pass at the head"
+    ],
+    "notes": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/g3-second_audit, branch g3-second_audit, head 6c6b1fe21123c519c81a4bfd2d46d1b333f00eed; patches in /tmp/claude-0/s/930212557688/scratchpad/patches_r3/g3-second_audit/ (0001 to 0010).\n\nCommits: builders' 95a646b SB14, 83fe5e1 SB6, f92a33d SB15, 1201276 SB16 with other findings 4 and 12, d419a00 SB7 with other finding 3, 605e466 SB1 with OB1; this round's e29f77b SB17 with OB7 (the uncommitted diff, finished), 26a8cdf SB16 review fix (detection), 7e07938 SB14 review tests, 6c6b1fe SB1 review fix (tests).\n\nReview of the six builder commits: all right by the money in both directions; every main part broken on purpose in a scratch copy and seen to fail its tests on the three store kinds (counts in each item). Three problems found and fixed in new commits: (1) SB16 made detection read more names as Medicaid, but an item an earlier run listed for such a plan vanished with no route, so the critical vanished check kept it on Work now with a note: detection now retires it as snb_medicaid_second (26a8cdf). (2) SB14's tests never read PR-187 above zero (7e07938). (3) SB1 left 15 cases of tests/test_money_review_fixes2.py failing (6c6b1fe). No new item type is needed.\n\nWhere this branch touches list/patient (read, not copied; trial merges in memory are clean): d0bae29 (states.second_bill_wait, 30 days after the item's payment date): the audit's 30 days now count from the same day, the first payer's newest 835 payment, so a waiting item has no audit line and both count from day 30. 14b8cb8 (_snb_second_history appended to run_secondary_not_billed, uses sgrp): SB16 makes groups[sec] a 3-tuple (sgrp, skind, medicaid) and 26a8cdf adds the retirement in the Medicaid branch; they merge clean. d382853 (_emit_open_claim: kind == 'medicaid' from the claim's group): reads Medicaid by the group's kind, while the one test (er.medicaid_payer) also reads brands and the old words, so a claim already sent to Passport Health Plan after the first payer is not sized as Medicaid there while the second-payer rule calls it Medicaid. Suggest calling er.medicaid_payer there at the merge; not changed here.\n\nMerge collisions found by git merge-tree at the head: g2-unanswered (NA10) renames the claims alias in _Facts' temp.sc_svc from c to cl. Keep its version and add CASE WHEN TRIM(COALESCE(cl.crossover_carrier_name, '')) <> '' THEN 1 ELSE 0 END AS carrier after l.claim_key AS ck. g3-second_detect's newest commit 4c084af (other finding 7, 12:41 today) adds a counter on the same-payer skip next to 1201276's `if medicaid:`. Keep its self._snb_left(...) line and this branch's `if medicaid:` with the retirement. Every other branch merges clean.\n\nOB8: its five crossover mirrors are covered by the end-to-end crossover tests of SB14, SB6, SB15, SB16 and SB7.\n\nLeft for the owner: SB4 (209 money: the audit still counts it for a second payer that is not Medicaid and skips it for Medicaid, as before); a true second policy with the same company (SB7, SB18: a sample's question); PASSPORT and HEALTHY HORIZONS read as Medicaid anywhere in a name.\n\nSmall differences between the audit and detection that are left (not from these items): the audit sums PR over every 835 answer of the service, while detection reads the newest paying line's (this matters for a service split over two lines); the audit sums EMA's figures over every EMA claim of the service, while detection reads the one claim the map pairs; and any status 19 against detection's candidate status.\n\nHousekeeping: at 11:30 my Write of /tmp/claude-0/s/930212557688/scratchpad/agents/brk.py replaced an existing file of that name in the shared scratch folder. Another agent may have owned it (its states.py backup brk_backup is there). My brk.py takes <file> <old-text file> <new-text file> <pytest args>; it restores the target in finally or exits before writing, so it cannot have left any worktree changed. My other scratch files there are o1-o17, n1-n17, run1-4.txt, run4_311.txt, files.txt, sorted.txt, groupA/B.txt, finalA/B.txt, sb16.diff and t.diff. I removed my scratch tree copy. No tests/test_scratch_* or *.keep files were created in the worktree; it is clean. I did not edit docs/ or plans/ and did not change AUDIT_VERSION."
+   }
+  },
+  {
+   "label": "build:second_detect",
+   "value": {
+    "group": "g3-second_detect",
+    "head_commit": "7960ce8969b1b608c73c1540c871421267501e52",
+    "items": [
+     {
+      "id": "NEW1",
+      "status": "built",
+      "commits": [
+       "7044a6d2a3be559c8a92c7ec6c03c7c658b8341e",
+       "242580d"
+      ],
+      "tests": [
+       "test_NEW1_the_first_payers_earlier_payment_never_closes_the_second_payers_claim",
+       "test_NEW1_the_second_payers_own_payment_after_the_status_still_closes_its_claim",
+       "test_NEW1_the_first_payer_paying_again_later_is_no_answer_of_the_second_payers_claim",
+       "test_NEW1_the_first_payer_left_all_to_the_deductible_and_paid_later",
+       "test_NEW1_the_first_payers_answer_reversed_and_paid_again_after_the_status_is_no_answer_of_the_second_payers_claim",
+       "test_NEW1_after_a_reversal_the_second_payers_own_payment_still_closes_its_claim",
+       "test_NEW1_a_second_payers_earlier_answer_makes_no_next_payers_claim_of_the_first_payers",
+       "test_NEW1_emas_posting_of_the_first_payers_payment_never_shows_the_second_payers_claim_paid",
+       "test_NEW1_emas_posting_of_the_second_payers_own_payment_still_shows_its_claim_paid",
+       "test_NEW1_a_payment_before_the_day_emas_report_read_the_status_is_not_this_claims",
+       "test_SB10_with_NEW1_the_diagnosis_case_the_claim_and_the_share_both_stay_listed"
+      ],
+      "break_checks": [
+       "dating from status_as_of off: 48 of 54 NEW1 runs fail",
+       "next-payer exclusion in the later-payment branch off: 12 fail",
+       "floor at half the first payer's share off: 6 fail (the $30 and $20 cases)",
+       "EMA branch's next-payer exclusion off: 12 fail",
+       "fallback to an answer reversed since off (242580d): 9 of 9 reversal runs fail",
+       "each restored and checked with cmp"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A claim to a second payer that EMA shows rejected or never sent closes only on that payer's own payment: the first payer's payment, even a new one after it reversed its answer, never closes it, and such a claim with no date of its own is dated from the day EMA's report read its status.",
+      "notes": "Review of 7044a6d: right by the money except one hole, fixed in 242580d. paid_proof marked the claim as a next payer's only by the first payer's answers that still stand, so when the first payer reversed its answer after the status date and paid again (one remittance: status 22 then 1), the claim to the second payer was closed done paid_later_835 on the first payer's new payment (reproduced on all three stores before the fix). Now an answer by the item's day marks it whether or not it was reversed since; the floor's share comes from the standing answers, else the reversed ones. The existing NO_ANSWER paid_later_835 tests stay green (102-file run). Residual, not built: a first payer's 835 dated after EMA's status date (an EOB posted before its 835 arrived) does not mark the claim as a next payer's; ema_checks knows the claim is the Secondary coverage's (k['secondary']) but does not put it in the item's evidence (another group's file)."
+     },
+     {
+      "id": "SB10",
+      "status": "built",
+      "commits": [
+       "797e1413bc8b6aa946de4ae80e2a9ab92e279cff"
+      ],
+      "tests": [
+       "test_SB10_a_patient_row_on_the_claims_own_link_no_longer_hides_the_line",
+       "test_SB10_the_patient_paid_the_whole_share_on_the_link_nothing_is_listed",
+       "test_SB10_a_billed_items_answer_is_read_on_a_flagged_line",
+       "test_SB10_a_product_line_flag_1_still_has_no_second_payer",
+       "test_SB10_the_second_payers_payment_on_the_patients_other_flagged_claim_answers_a_billed_item",
+       "test_SB10_a_billed_item_whose_claim_the_map_no_longer_pairs_reads_its_flagged_line",
+       "test_SB10_with_NEW1_the_diagnosis_case_the_claim_and_the_share_both_stay_listed"
+      ],
+      "break_checks": [
+       "SNB_LINE_SQL back to flags & 17: 18 of 24 SB10 runs fail (the product-line control passes)"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A second payer never billed is listed even when EMA posted part of the patient's payment on the claim itself; only a product sold on the claim has no second payer.",
+      "notes": "Reviewed, no change needed: flag 16 is FLAG_PATIENT_SIDE, and an on-link Patient row is in the line's own_pat_paid, so pat_paid_joined and the share are net of it. Only this rule's three queries changed; credit balances and NA8 keep flags & 17 (NA8 is another kind's)."
+     },
+     {
+      "id": "SB12+OB4",
+      "status": "built",
+      "commits": [
+       "df69716b97c938ae552beec355a4637642c1f8d5"
+      ],
+      "tests": [
+       "test_SB12_another_patient_of_the_same_name_paid_by_another_payer_no_longer_stops_the_rule",
+       "test_SB12_the_patients_own_other_claim_paid_by_the_second_payer_still_answers_the_line",
+       "test_SB12_with_no_birth_date_on_file_the_name_alone_never_answers_the_line",
+       "test_OB4_a_namesake_paid_by_a_supplement_no_longer_stops_the_crossover_chase",
+       "test_OB4_the_supplement_paid_on_the_patients_own_other_claim_answers_the_crossover"
+      ],
+      "break_checks": [
+       "the 'elsewhere' join back on name_key: 12 of 18 runs fail (the two controls pass)"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "Another patient with the same name, seen the same day for the same code and paid by another payer, no longer hides a second payer never billed: the patient's other EMA claims are found by name and date of birth.",
+      "notes": "Reviewed, no change needed. ema_lines.person is indexed on both store kinds (ix_el_person; the compact store keeps the EMA tables' indexes). A line with no person finds no other claim (its own postings answer it). OB4's audit part (SB11) is the audit group's."
+     },
+     {
+      "id": "SB9+OB6",
+      "status": "built",
+      "commits": [
+       "1d384637aa3d86c754b3ca2a93faf47aacd85808",
+       "2d2f883"
+      ],
+      "tests": [
+       "test_SB9_emas_posting_of_the_835s_payment_finds_the_line_the_map_holds_only_as_a_conflict",
+       "test_SB9_the_map_holds_the_835s_own_bill_only_as_a_conflict",
+       "test_SB9_a_check_ema_posted_on_another_patients_claim_finds_no_line",
+       "test_SB9_the_835s_corrected_name_is_the_patients_name",
+       "test_SB9_emas_posting_of_another_amount_on_the_check_finds_no_line",
+       "test_SB9_two_ema_claims_carrying_the_835s_payment_find_no_line",
+       "test_SB9_a_line_the_map_pairs_with_another_bill_is_never_taken",
+       "test_SB9_a_service_the_first_payer_did_not_cross_over_is_never_found_by_name",
+       "test_SB9_a_payment_another_payer_made_on_a_check_of_the_same_number_is_not_this_ones",
+       "test_SB9_a_bill_the_map_pairs_with_a_claim_is_never_searched_by_posting",
+       "test_SB9_one_check_paying_two_bills_of_the_service_finds_no_line_for_either",
+       "test_SB9_a_line_the_map_reads_for_another_bill_is_never_found_again",
+       "test_SB9_the_surgery_centers_facility_claim_is_never_taken",
+       "test_SB9_a_year_end_service_is_found_by_its_posting",
+       "test_OB6_a_crossover_naming_no_carrier_finds_emas_line_by_its_posting",
+       "test_OB6_with_no_posting_of_the_835s_check_the_patient_date_and_code_find_the_line",
+       "test_OB6_a_namesake_with_a_line_of_the_date_and_code_makes_the_name_no_ones",
+       "test_OB6_a_crossover_naming_its_carrier_reads_the_patients_payment_on_the_line_its_posting_finds",
+       "test_OB6_a_crossover_naming_its_carrier_is_listed_from_the_line_its_posting_finds",
+       "test_OB6_a_crossover_naming_its_carrier_is_never_found_by_name",
+       "test_OB6_the_patients_own_other_claim_under_another_payer_does_not_hide_medicares_line"
+      ],
+      "break_checks": [
+       "posting search off: 27 of 66 SB9/OB6 runs fail",
+       "patient name check off: 3 fail",
+       "first payer's group check off: 3 fail",
+       "name path off: 6 fail",
+       "one-person guard off: 3 fail",
+       "crossover-without-carrier-only guard off: 9 fail",
+       "facility and other-bill guard off: 9 fail",
+       "bill-the-map-pairs guard off: 3 fail",
+       "one line for two services guard off: 3 fail",
+       "two claims guard off: 3 fail"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "Where the claim map holds a bill's EMA claim only as a conflict, a second payer never billed is read on the EMA claim where EMA posted the first payer's own payment (or, for a crossover that names no carrier, the patient's one EMA line of the date and code), and the item says how its line was found.",
+      "notes": "Reviewed, the code needed no change. 2d2f883 changes only the earlier builder's year-end test: it read its item 26 days after the payment and asked for Work now; merged with list/patient's d0bae29 (second_bill_wait: Waiting for 30 days after the first payer's payment) it failed as Waiting with the right $30 (checked on a copy); it now reads it 36 days after. A line nothing finds is counted as snb_no_ema_line (finding 7). Not found: a recoded line (SB13) on a conflicted map whose EMA charge was corrected to the code paid (the posting matches the code billed); counted, never silent."
+     },
+     {
+      "id": "title (found on the way)",
+      "status": "built",
+      "commits": [
+       "fe4a4b928aedb1396e50950f39ffba011e362db8"
+      ],
+      "tests": [
+       "test_the_items_title_names_its_own_code_never_the_last_line_the_rule_read"
+      ],
+      "break_checks": [
+       "code = l.get('procedure_code') removed: 6 of 6 runs fail"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A second payer never billed names its own code in its title.",
+      "notes": "Reviewed, no change needed."
+     },
+     {
+      "id": "SB13",
+      "status": "built",
+      "commits": [
+       "6aba259"
+      ],
+      "tests": [
+       "test_SB13_a_line_the_first_payer_recoded_is_read_on_emas_line_of_the_code_billed",
+       "test_SB13_a_persons_decision_on_the_first_payers_downcode_leaves_the_second_payers_share_on_work_now",
+       "test_SB13_the_second_payers_answer_under_either_code_answers_the_recoded_line",
+       "test_SB13_a_second_payers_answer_of_another_service_billed_with_the_code_paid_is_not_this_ones",
+       "test_SB13_emas_line_holding_the_code_paid_is_still_read",
+       "test_SB13_a_recoded_line_a_person_billed_stays_one_item_when_the_first_payer_pays_it_again",
+       "test_SB13_a_billed_recoded_line_closes_on_the_second_payers_payment_on_emas_line_of_the_code_paid",
+       "test_SB13_a_recoded_line_whose_bill_the_map_holds_only_as_a_conflict_is_found_by_its_posting",
+       "test_SB13_a_second_payers_line_of_a_code_two_recoded_services_were_paid_as_answers_neither",
+       "test_SB13_emas_one_line_of_a_code_two_recoded_services_were_paid_as_is_neither_ones",
+       "test_SB13_emas_line_of_the_code_paid_is_never_read_for_a_service_the_first_payer_answered_under_that_code",
+       "test_SB13_the_patients_payment_on_emas_line_of_the_code_paid_closes_a_billed_recoded_line_dated_by_that_line",
+       "test_SB13_a_billed_recoded_line_the_first_payer_took_back_reads_the_second_payers_answer_on_emas_line_of_the_code_paid",
+       "test_SB13_another_payers_line_naming_both_codes_answers_the_recoded_line_beside_a_service_of_the_code_paid"
+      ],
+      "break_checks": [
+       "first pass keyed by the code paid: 30 runs fail",
+       "second pass keyed by the code paid: 3",
+       "paid_as mapping off: 6",
+       "paid_as guard (first payer answered that code) off: 3",
+       "paid_as two-services guard off: 3",
+       "EMA fallback to the code paid off: 12",
+       "its first-payer guard off: 3",
+       "its two-services guard off: 3",
+       "_snb_billed_rows by procedure_code: 3",
+       "_snb_ema_line_of without the code paid: 3",
+       "patient's payment date read on the code billed: 3",
+       "_snb_second_postings on the code billed: 3",
+       "orphans through _ema_lines_for: 3",
+       "_ema_lines_for's answers keyed by the code billed: 3",
+       "14 parts, each restored and checked"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A line the first payer recoded is matched to EMA's line of the code billed (or of the code paid, where EMA corrected its charge), so its second payer's share is listed; the item names the code paid.",
+      "notes": "Finished from the earlier builder's uncommitted diff, reviewed and break-checked before the commit; no code change was needed. Residual: a reprocessing whose 835 drops SVC06 (the standard requires it when the code paid differs) would key a second candidate for one service. The audit's side (holding a next-payer line only by second-payer items, not by the first payer's downcode) is the audit group's."
+     },
+     {
+      "id": "SB3",
+      "status": "not_built",
+      "commits": [],
+      "tests": [],
+      "break_checks": [],
+      "adds_lines": false,
+      "doc_sentence": "",
+      "notes": "Not built: in all but name a new item type, so a design is returned (task rule). A SECONDARY_NOT_BILLED item is its 835 line: id _fid(signal, line_key); _snb_billed_rows (line_key NOT NULL) and _snb_billed_answer (self.adj, _claim_paid, _emit of the line) follow a person's billing by it; story._secondary_sentence cites the item's own remittance and the step says to bill with it; settled.secondary_sends and second_needs_new_answer read the first payer's 835 lines. Built as a branch, an EMA-only item would go stale with no Paid after a person billed it and the second payer answered (the A4 bug of replay-fix-2a), be listed twice when the 835 joins (another id, the person's work on a stale row), and carry a story with no dated proof. Design: (1) key_parts ('ema', link, svc, cpt); claim from EMA (claim id, primary payer, group, kind, date, code, charge, paid_cents = the first payer's group's posting, payment_date = its first posting date); ema_link; evidence basis 'ema' with first payer, check tail, posting date, second payer, balance, patient paid. (2) Candidates, after the 835 pass, in one grouped pass over ema_lines and ema_line_payments (SNB_LINE_SQL): the line's own payer group posted a payment; second payer on file; no other group's payment or answer on the line or the person's other EMA claims of the date and code (never a namesake); balance over $1; no 835 line of the bill (the map), date and code (billed or paid), none of the patient's name key, date and code, and no line the 835 pass read. (3) The same filters and counters: self pay, same payer, Medicaid, owed $1 or less, the second payer's limit from EMA's posting date (snb_past_limit, retired). (4) Size min(balance, charges - insurance paid - contractual - noncontractual - patient paid); with no write-down posted beside the first payer's payment, from EMA's allowed amount, else counted (snb_ema_unsized), never listed at the whole balance (the $60-for-$30 risk). (5) Hint and step: bill the second payer with the first payer's EOB (EMA posted it on <date>, check ending NNNN, no remittance on file); story cites EMA's posting row. (6) _snb_billed_rows reads these items by key_parts; a variant of _snb_billed_answer closes them Paid on the second payer's EMA posting or keeps them listed with its answer. (7) When an 835 answers the service later, the 835 item inherits the EMA-only item (detect's _heirs and _fold_into, route 'snb_835_arrived'). (8) States: second_bill_wait (list/patient) and second_pending_in_ema date from payment_date; the 835-only rules find no rows and pass. (9) Tests, three store kinds: the SB3 case ($30, audit listed), write-down not posted (not $60), 835 arriving later (one item, the person's status kept), billed then paid in EMA, self pay, same payer, Medicaid, patient paid, a namesake, two EMA claims of one service, a year end. Meanwhile its shares are counted: snb_no_ema_line holds the 835-side misses; an EMA line with no 835 at all never reaches the rule and stays the audit's gap (basis 'ema')."
+     },
+     {
+      "id": "other finding 7",
+      "status": "built",
+      "commits": [
+       "4c084af"
+      ],
+      "tests": [
+       "test_finding7_every_share_the_rule_leaves_out_is_counted_with_its_cents",
+       "test_finding7_a_listed_share_is_counted_under_no_reason_left_out",
+       "test_finding7_a_share_listed_after_an_earlier_answer_the_account_paid_is_counted_under_no_reason"
+      ],
+      "break_checks": [
+       "each of 17 parts broken alone (no EMA line, not covered, no second payer, its name, other paid in EMA, answered in EMA, the three 835 answers, self pay, same payer, patient paid, crossover wait, G2211 count, newest G2211 line, G2211 share over $1, PR-187 count, PR-187 key not a candidate): 3 or 6 of the 51 runs fail each time"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "Every share the second-payer rule leaves out is counted under its reason with its dollars in the run's wiring counts (meta ema:wiring, snb_*: no EMA line, no second payer on file, paid or answered by another payer, self pay, the same company, the patient paid, the spending account paid, G2211 and 99024, a crossover inside its 45 days, EMA's reports not reaching the date).",
+      "notes": "Counting only (Detector._snb_left): no item is made, kept or retired differently, so the self-check's vanished check keeps its safety net. Each share counted once with the share it leaves out (first payer's share less what EMA shows the patient paid; the share where EMA's line is not on file). New: snb_no_ema_line, snb_no_second_payer, snb_other_paid_ema, snb_self_pay, snb_same_payer, snb_second_unknown, snb_patient_paid, snb_share_offset, snb_g2211_99024, snb_crossover_wait, each with _cents; snb_second_answered_835, snb_second_answered_ema and snb_crossover_not_covered gain _cents, and an answer by another payer's standing payment on an 835 (it counted nothing) is counted under snb_second_answered_835. Existing counts unchanged (tests/test_ema_wiring.py passes)."
+     },
+     {
+      "id": "SB18",
+      "status": "partly_built",
+      "commits": [
+       "7960ce8969b1b608c73c1540c871421267501e52"
+      ],
+      "tests": [
+       "test_SB18_the_first_payers_group_paying_the_line_again_under_another_name_is_no_second_payers_answer",
+       "test_SB18_another_payer_groups_payment_still_answers_the_line",
+       "test_SB18_a_second_policy_with_the_first_payers_own_company_is_left_as_it_was"
+      ],
+      "break_checks": [
+       "the same-group condition off: 6 of 9 runs fail (the other-group control passes)"
+      ],
+      "adds_lines": false,
+      "doc_sentence": "A payment the first payer's own company made under another payer name is never read as the second payer's answer, so the second payer's share stays listed; a second policy with the same company is left for a sample.",
+      "notes": "Built, the clear part: another payer id's standing payment answers the line only when not of the first payer's group (ec._same_payer), as the rule already reads EMA's payments and a billed item's answers. Left, as asked: a true second policy with the same company (sample question; EMA's second payer of that group stays out, counted snb_same_payer). Left, not clear: a status 22 under another id of the same group still enters second_835 as a second payer's answer; it is the first payer reversing its own payment, a takeback, which other groups change now."
+     }
+    ],
+    "test_runs": [
+     "tests/test_detect_second_payer_more.py and tests/test_ema_wiring.py at 7960ce8, python3 3.13.18 with SQLite 3.53.1: 365 passed",
+     "the same two files, Python 3.12.3 with SQLite 3.45.1 (the AWS image's): 365 passed",
+     "the same two files, Python 3.11.1 with SQLite 3.40.0 (Vercel's): 268 passed, 97 skipped (the store-image runs: no Connection.serialize in that build)",
+     "step 5 on a clean copy of 7960ce8 (git archive), python3 3.13.18 / SQLite 3.53.1, four shards: the 49 required files (self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION; SECONDARY_NOT_BILLED or secondary_not_billed; paid_proof, _ema_lines_for and the _snb_ functions; tests/test_docs.py, tests/test_cloud.py, tests/test_runlog.py) plus 53 more naming NO_ANSWER, REJECTED_PRE_PAYER or NOT_SENT: 102 files, 6697 passed, 1 skipped (test_docs.py:616, the private-word scan: REMITWATCH_PRIVATE_WORDS not set)",
+     "merge check: 7960ce8 with list/patient's d0bae29, d382853 and 14b8cb8 applied (14b8cb8's one conflicting hunk by hand: `listed` added before the main loop), tests/test_detect_second_payer_more.py and tests/test_ema_wiring.py: 365 passed; with 2d2f883's year-end dates reverted the SB9 year-end test fails there (Waiting, second_bill_wait)",
+     "break checks, each in its own copy and restored (cmp): the 5 earlier commits' parts (SB10 1, SB12 1, SB9/OB6 10, title 1, NEW1 4), NEW1's fallback, SB13's 14 parts, finding 7's 17 parts, SB18's condition: every break made its own tests fail"
+    ],
+    "notes": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/g3-second_detect, branch g3-second_detect, head 7960ce8, clean. Patches: /tmp/claude-0/s/930212557688/scratchpad/patches_r3/g3-second_detect/0001 to 0010 (the earlier builders' 5, then mine: 242580d NEW1's review fix, 6aba259 SB13, 2d2f883 the year-end test, 4c084af finding 7, 7960ce8 SB18). No docs, plans, AUDIT_VERSION or NEW_RULES_WORDS touched; invented data only.\n\nReview of the earlier commits: 7044a6d (NEW1) had a wrong-closure hole: a first payer that reversed its answer after EMA's status date and paid again closed the claim to the second payer as done. Fixed in 242580d with tests. SB10, SB12/OB4, SB9/OB6 and the title fix were right by the money; every part's break makes its own tests fail. SB13 (uncommitted) needed no change.\n\nWhere this branch touches the list fixes (list/patient), checked on a copy with them applied (365 passed): (1) 14b8cb8 adds `listed` before run_secondary_not_billed's main loop and `listed.append`/_snb_second_history after it. Its hunk's context, `ema = self._ema_lines_for(keys)`, is replaced here by `_snb_ema_lines` and the posting search, so it conflicts once: keep this branch's lines and add `listed: list[tuple] = []` before `for key in keys:`. (2) d0bae29's second_bill_wait holds a new item in Waiting for 30 days after the first payer's payment; my tests read items after that, and 2d2f883 moves the one that did not. An EMA-only SB3 item would date that wait from EMA's posting. (3) d382853 shares no function. No sizes change, so the same money is read the same way. f7001ac and 82ba214 (list/states) touch neither the rule nor paid_proof.\n\nSB3 is not built; the design is in its item. Left for the owner or a sample: SB4 (209 money), SB8/OB5 (G2211 and 99024 stay outside the rule, now counted as snb_g2211_99024) and a true second policy with the same company (SB7, SB18)."
+   }
+  },
+  {
+   "label": "review:second_audit_a",
+   "value": {
+    "group": "g3-second_audit (second_audit_a: SB14, SB6, SB15, SB16 with other findings 4 and 12, SB7 with other finding 3, SB1 with OB1, SB17 with OB7)",
+    "applied_on": "I detached at 0a348cbde803af6ba5895dfbc38ae27afd7ca387 and ran git am -3 on all 10 patches. All applied cleanly, so no cherry-pick was needed. The resulting tree is identical to 6c6b1fe21123c519c81a4bfd2d46d1b333f00eed (git diff is empty). Local hashes, in order: 35c2640=95a646b, 574f106=83fe5e1, 1326918=f92a33d, 92c371b=1201276, e1f9374=d419a00, 2f49d70=605e466, cf175f8=e29f77b, 3c1e5cd=26a8cdf, 671dd04=7e07938, 062a05a=6c6b1fe. I committed nothing and pushed nothing. The worktree is clean. All my work is under /tmp/claude-0/s/930212557688/scratchpad/g3rev/.",
+    "verdicts": [
+     {
+      "commit": "95a646b",
+      "id": "SB14",
+      "verdict": "accept",
+      "reasons": "Right by the money in both directions. temp.sc_pr gains one column, snb: PR 1, 2, 3 and 187 net. It is built from detect.SNB_SHARE, imported rather than copied, and _Facts.second_answers hands it to _cov_secondary alone. The pr column the other rules read is unchanged. The $1 floor applies to the share before the 209 money is added, as detection's 'owed <= 100' does. Reversals net out because the rule sums every answer, so an account offset that is reversed and repaid nets to the repaid share. The audit counts less where the account set the share off, and counts more only where PR-187 is above zero, which is what detection's owed does. The SQL adds one CASE sum to the existing scan and is fine on SQLite 3.40. The tests use invented data and run on the file store, the compact store and its image, plus end to end with detection on both hosts.",
+      "checks_run": "Tree at the commit with its own remitwatch/ change reverted: 27 of its 30 cases fail (the 3 that pass are the no-account control). With the code, all 30 pass. The readers' SB14 and OB8[pr187] scenarios no longer show the gap. The full relevant suite at head passes."
+     },
+     {
+      "commit": "83fe5e1",
+      "id": "SB6",
+      "verdict": "accept",
+      "reasons": "The share is now the snb share less max(0, EMA pat_paid_joined), as detection's owed is, with the same $1 floor. It only ever counts less. The patient's payment never cuts the 209 money, so an overpayment cannot eat it, and a refund adds nothing. pat_paid_joined carries an off-claim patient payment only when that payment joins exactly one line (ema_ledger, j.n = 1), so a payment spread over several lines is never subtracted. The known small difference is documented: the audit sums pat_paid over every EMA claim of the service, while detection reads only the claim the map pairs. My probe P6 shows that on a crossover the patient's payment of the share leaves the $30 of 209 money counted.",
+      "checks_run": "Code reverted at the commit: 24 of 33 cases fail (the 9 that pass are controls). With the code, all pass. The full suite at head passes."
+     },
+     {
+      "commit": "f92a33d",
+      "id": "SB15",
+      "verdict": "accept",
+      "reasons": "There is now one pattern: codes.SELF_PAY. detect.SELF_PAY is the same object, so detection's other two uses of it (lines 9878 and 10057) behave as before. The audit reads the name with its spaces made single, as detection reads EMA's secondary payer. The rule also skips the line's 209 money: 209 cannot be billed to the patient, so with only the patient named as next payer it is no one's to bill. The shared risk (a real plan whose name contains SELF, PATIENT or CASH) is unchanged from detection.",
+      "checks_run": "Code reverted at the commit: 34 of 37 cases fail. With the code, all pass. The readers' SB15 and OB8[self_pay] scenarios no longer show the gap."
+     },
+     {
+      "commit": "1201276",
+      "id": "SB16, other_finding_4, other_finding_12",
+      "verdict": "accept",
+      "reasons": "Both sides now call one test, ema_reports.medicaid_payer. It is true if any of three hold: payer_group_of gives kind medicaid (this reads the owner's and the learned aliases), codes.names_medicaid_plan matches, or the audit's old words match. The audit's old test was _group_kind(name) with no filing indicator, which is just normalize_payer's kind, and names_medicaid_plan already includes that. So the new set contains the old one and the audit only counts less. Detection lists less: Medicaid brand names are now skipped, and their dollars are counted in snb_medicaid_second. Residual risks for the owner, not blocking (the builder flagged the Passport one): (1) _MEDICAID_WORDS matches PASSPORT or MEDICAID anywhere in the name, without the MEDICARE/ADVANTAGE exclusion that codes._NOT_A_MEDICAID_BRAND applies to the brand list. So a dual plan named with Medicare, such as 'PASSPORT ADVANTAGE' or '... MEDICARE MEDICAID PLAN', is now Medicaid to detection too (probe P5). (2) If the owner aliases such a name to a group that is not Medicaid, the alias cannot win, because the words are OR'ed in after it. Also, in the readers' scenario file, SB4's two brand cases (Aetna Better Health, UHC Community Plan) no longer count their 209 money. That matches the audit's long-standing Medicaid 209 skip, and SB4 remains the owner's question.",
+      "checks_run": "Code reverted at the commit: 75 of 96 cases fail. With the code, all pass. Readers' scenarios at head: the gap assertions for SB16, OB8[medicaid_alias] and the Passport finding now fail, as intended. Full suite at head passes."
+     },
+     {
+      "commit": "d419a00",
+      "id": "SB7, other_finding_3",
+      "verdict": "accept",
+      "reasons": "Three changes, each matching how detection reads the same payers. First, the audit now skips a second payer on file that is the first payer itself: ema_checks._same_payer against EMA's group and against the group on each paid 835 line. Second, its own-payer tests now use _same_payer plus a bridge that treats traditional Medicare as one payer under any of its names, so other finding 3's line is listed again. Third, the payer behind a reason on EMA's line is now read by payer_group_of and _same_payer, as in detect._ema_lines_for. One narrow note, not blocking (probe P3, file, compact and image): the bridge uses the 835's kind after the filing indicator (CLP06) has been applied. So a payer whose name the rules do not know becomes 'medicare' if it files a claim as MA or MB. In P3, an unknown supplement paid the $18 share with claim status 1 and MB on a check EMA never posted. The bridge reads that as Medicare's own payment, and the audit counts an $18 open-balance gap that detection does not list (detection treats it as another payer's payment). Before this commit the audit skipped that line. Narrowing the bridge to Medicare by name (codes.normalize_payer(name)[1] == 'medicare') would close the case, but it would lose a Medicare contractor whose 835 name lacks the word Medicare and files as MB. Measure on the private copy before choosing.",
+      "checks_run": "Code reverted at the commit: 42 of 72 cases fail. With the code, all pass. Readers' scenarios: SB7, OB8[same_company] and other finding 3's gap assertions now fail, as intended. Probe P3 confirms the narrow case. Full suite at head passes."
+     },
+     {
+      "commit": "605e466",
+      "id": "SB1, OB1",
+      "verdict": "fix_needed",
+      "reasons": "Applying stakes.second_limit in _second_end is right: it follows the owner's C22 default, and the main SB1 and OB1 band moves to past_window as detection's does. The problem is _first_paid_on. It takes the first payer's newest own payment on the service whatever that payment left. Detection instead dates its item from its candidate: the newest own payment that still stands and left more than $1 of share. The two differ for a second payer that counts from the remittance (cob 'remit': Ambetter, Anthem's FEP) when a later own payment on the same service left no share. The audit's last day then comes later and the line shows as a gap held as expired, which is exactly the SB1 symptom. Case shown end to end on all three stores: Blue Cross pays a 99213 on Apr 1 and leaves $30 coinsurance, then pays a second 99213 line of the same visit in full on Apr 20. Ambetter is on file. On Oct 10, detection's item is expired (Jun 30 / Sep 28) while the audit dates the line Oct 17 and counts a $30 gap held as expired. Change to make in _first_paid_on: among own payments (status 1 or 19, more than $0), take the newest one whose 6th field (snb share) is above 100 cents and is dated on or after the newest own status-22 answer on the service, so a payment taken back is never used. If there is none, keep today's newest own payment; that keeps 209-only lines as they are. The diff is at /tmp/claude-0/s/930212557688/scratchpad/g3rev/p1_first_paid_on.diff. The tests are in /tmp/claude-0/s/930212557688/scratchpad/g3rev/test_scratch_g3_p1_fixed.py: 3 tests, each on file, compact and image. The first two are the case above, end to end and on the audit's rule alone. The third is a guard: a share reversed and repaid as 209 money stays dated by the repayment. The simpler fix without the reversal check breaks that guard. At head the first two tests fail. With the change, all 9 cases pass, the four changed test files plus these tests pass (1085), and the readers' scenarios give the same results as at head. The same change also lines up e29f77b's 30-day and 45-day waits with detection's candidate. The rest of the commit, including its existing-test updates in test_fx_ema and test_audit_money_rules, is right.",
+      "checks_run": "Code reverted at the commit: 72 of 75 cases fail (the 3 that pass are 'EMA's posting dates it', which behaves the same before and after). With the code, all pass. The P1 tests fail at head and pass with the proposed change. The full suite at head passes."
+     },
+     {
+      "commit": "e29f77b",
+      "id": "SB17, OB7",
+      "verdict": "accept",
+      "reasons": "A line now counts as crossed over when its claim has status 19 or when an own payment (status 1 or 19, more than $0) came on a remittance that names a carrier. A carrier named on a $0 remittance or on a reversal makes no crossover. Both waits and the limit now count from one day. The SQL adds one CASE column to the existing scan, plus a lookup on the indexed temp.sc_svc(bill, svc, code); no unindexed per-line lookup. Transient differences remain, with no gap: if a carrier was named on an earlier payment that was later reversed and repaid without a carrier, or a status 19 was reprocessed as status 1, the audit waits 45 days and counts the line as an open balance while detection lists it as a second payer at once. The docstring says the carrier is read 'on the payment the share is dated from', but the code reads any own payment. Reading it on the dated payment, after 605e466's change, would make detection and the audit agree exactly.",
+      "checks_run": "Code reverted at the commit: 30 of 57 cases fail. The 27 that pass both ways are guard and control cases: a carrier on a $0 or reversed remittance, a blank or missing carrier, EMA's taken-back posting, and the not-yet days of the waits. With the code, all pass. The readers' SB17 and OB7 gap assertions now fail, as intended. Probe P4 (status 19 with no carrier named): both sides wait 45 days, then the line is listed. Full suite at head passes."
+     },
+     {
+      "commit": "26a8cdf",
+      "id": "SB16 (review)",
+      "verdict": "accept",
+      "reasons": "When the Medicaid test drops an item, detection now retires it as snb_medicaid_second, the same way it retires snb_past_limit. The self-check's vanished route and the decision log can then explain the item, and its dollars stay counted in snb_medicaid_second_cents. That route is used only for an item nobody worked: the save keeps a worked item as a stale row, and the test confirms a billed item stays listed with no retired route. A retirement recorded for a line that never had an item is harmless, because the retired dict is read only for items that vanished. It never decides a state or a closure, and never overrides a person's work.",
+      "checks_run": "Code reverted at the commit: the 6 retirement cases fail and the person-billed guard passes either way. With the code, all 9 pass. tests/test_cloud.py and tests/test_runlog.py pass at head."
+     },
+     {
+      "commit": "7e07938",
+      "id": "SB14 (review tests)",
+      "verdict": "accept",
+      "reasons": "Tests only. They close the hole the builder found: a rule that took only the account's negative offsets would have passed SB14's original tests, and these new cases catch it.",
+      "checks_run": "At head I changed the snb column to PR 1-3 plus only negative PR-187. All 9 new cases fail (6 on the audit's own rule, 3 end to end)."
+     },
+     {
+      "commit": "6c6b1fe",
+      "id": "SB1 (review tests)",
+      "verdict": "accept",
+      "reasons": "Tests only, and justified by C22. The three money-review tests now audit Aetna's Aug 20 shares on Nov 18, Aetna's last day counted from the date of service, with every figure unchanged. On Nov 19 they see the shares once, past their window, with the first payer's money unchanged. No test was deleted or skipped.",
+      "checks_run": "At head I removed second_limit from _second_end. Exactly these 15 cases of tests/test_money_review_fixes2.py fail."
+     }
+    ],
+    "notes": "Tests at the final head. The full relevant set is 46 files: every test file that names self_audit, _cov_, short_payments, SHORT_PAY, AUDIT_VERSION, run_secondary_not_billed, SECONDARY_NOT_BILLED, secondary_not_billed, SELF_PAY, medicaid_payer or payer_group_of, plus tests/test_docs.py, tests/test_cloud.py, tests/test_runlog.py and the four changed test files. On Python 3.13 with SQLite 3.53 and the pinned library versions: 4191 passed, 1 skipped. The skip is test_docs' private-words test, which skips because REMITWATCH_PRIVATE_WORDS is not set. On Python 3.12 with SQLite 3.45, the four changed files: 1076 passed. On Python 3.11.1 with SQLite 3.40.0: 744 passed, 331 skipped (image tests; this build has no serialize), and 1 failed. That failure is test_audit_money_rules::test_on_vercel_the_tidy_run_counts_them_and_the_copy_carries_them (no Connection.serialize). It already fails at main and is listed in plans/progress/money-gaps/main_92ec068_py311_failures.txt. So the SQL is fine on 3.40.\n\nReaders' scenario cross-check. I copied the scenario file into a scratch copy of head. 38 of its old-gap assertions now fail, all for the ids in this group: SB1, OB1, OB7, all five OB8 mirrors, SB6, SB7, SB14, SB15, SB16, SB17, and other findings 3 and 4. The only extra failures are SB4's two Medicaid-brand 209 cases, which are consistent with the shared Medicaid test. The other 86 are unchanged.\n\nStyle and privacy: no non-ASCII characters added (so no em dashes), invented data only, no new except blocks, no skip markers beyond the standard image skip.\n\nAUDIT_VERSION is still \"4\", but SB14 (PR-187 above zero), other finding 3, SB1 and SB17 can each add lines. selfcheck's own rule says only a rule that only takes lines out needs no new version. The merge should bump it once, with NEW_RULES_WORDS, since other groups also edit selfcheck.\n\nThe builder's doc_sentence entries are not in any doc yet.\n\nProbe results not covered in the verdicts:\n- P1 (fixed in 605e466's verdict): the newest own payment left no share, so the audit's day is later than detection's.\n- P3 (note on d419a00): the Medicare bridge reads an unknown supplement that files as MB as Medicare.\n- P5 (note on 1201276): Medicare-named dual plans are read as Medicaid.\n\nFiles:\n- Probes: /tmp/claude-0/s/930212557688/scratchpad/g3rev/head/tests/test_scratch_g3_probes.py. The P1 and P3 tests there assert the current behaviour, so they pass while the problem exists.\n- Tests of the fixed behaviour: /tmp/claude-0/s/930212557688/scratchpad/g3rev/test_scratch_g3_p1_fixed.py\n- Proposed change: /tmp/claude-0/s/930212557688/scratchpad/g3rev/p1_first_paid_on.diff\n- Per-commit revert logs: /tmp/claude-0/s/930212557688/scratchpad/g3rev/at_*.log"
+   }
+  },
+  {
+   "label": "review:second_detect",
+   "value": {
+    "group": "second_detect",
+    "applied_on": "Detached at 0a348cbde803af6ba5895dfbc38ae27afd7ca387, then `git am -3` of the ten patches in /tmp/claude-0/s/930212557688/scratchpad/patches_r3/g3-second_detect/. All ten applied cleanly, so no cherry-pick was needed, and the resulting tree is identical to 7960ce8969b1b608c73c1540c871421267501e52 (`git diff HEAD 7960ce8` is empty). Applied hash = shared-repository hash: 76a2511=7044a6d (NEW1), 7f0075a=797e141 (SB10), 7e63c0e=df69716 (SB12+OB4), 0ca5554=1d38463 (SB9+OB6), c5d5cbd=fe4a4b9 (title), b7ba539=242580d (NEW1 reversal), f45367b=6aba259 (SB13), d28c448=2d2f883 (year-end test), 1f0ef8f=4c084af (finding 7), eff25a3=7960ce8 (SB18). Nothing was committed or pushed and the worktree is clean. Break checks and probes ran on plain copies under /tmp/claude-0/s/930212557688/scratchpad/g3sd/.",
+    "verdicts": [
+     {
+      "commit": "7044a6d2a3be559c8a92c7ec6c03c7c658b8341e",
+      "id": "NEW1",
+      "verdict": "fix_needed",
+      "reasons": "The commit is right in the cases its tests cover. Dating a claim item that has no date of its own from EMA's status day, and letting only the item's own payer settle a claim to a next payer, stops the first payer's earlier payment from closing it. It never adds a wrong closure that was not there before.\n\nThe flaw: a claim counts as a next payer's only when the first payer has an 835 answer dated on or before EMA's status day. Two realistic cases still settle the claim to the second payer on the FIRST payer's money, which the doc sentence ('the first payer's payment ... never closes it') says cannot happen.\n\n(a) The first payer's 835 carries a payment date after the A/R's status day. BPR16 is the EFT date, and EMA often posts the ERA days earlier. Example: EMA posted Blue Cross's payment May 4, the claim to Cigna was rejected, the A/R of May 8 shows it Rejected, and the 835 is dated May 9. REJECTED_PRE_PAYER for Cigna is done/paid_later_835, 'Paid on a later remittance: $90.00 by BLUE CROSS TEST on May 9', on the file, compact and image stores. It goes back to Work now only when an A/R dated after May 9 arrives.\n\n(b) The first payer's payment is only in EMA (a paper check, no 835). A person marked the claim to Cigna sent and the patient paid the $30 share. The item now says 'Paid: EMA shows $90.00 paid by Blue Cross Test Plan from Apr 3, 2026 (check ending PER8, no 835), and the claim settled: mark it Paid'. These are the words the commit's own test says it removed. This is the task's 'first payer's payment only in EMA' case.\n\nRequired change, all in states.paid_proof (I checked it on a copy). Read EMA's own A/R facts:\n`second_cov = whole_claim and any(str(a.get('coverage') or '').lower().startswith('secondary') and _same_payer(a.get('ar_payer_group'), denier) for a in fx.get('ar') or [])`\n(better: only the A/R rows of the item's own status_as_of). Then:\n- in first_answer use `((x['date'] or '') <= after or second_cov)`;\n- compute first_answers when `whole_claim and (after or second_cov)`;\n- set `next_payer = bool(first_answers) or second_cov`.\nAdd (a) and (b) as tests on the three stores.\n\nRecommended (P9): the dating also turned a right closure into a wrong item. Cigna's own 835 paid its $30 as second payer on Apr 20, EMA never posted it, and the A/R of May 8 shows the claim to Cigna still batched. The NOT_SENT item is now Work now with 'send it, or fix what holds it' and no word of Cigna's payment: a duplicate claim waiting to happen. At the base it closed, though its basis named Blue Cross.\n- When next_payer is true, count the item's own payer's standing payments dated after the first answer as later payments, whatever EMA's status day.\n- Tried on a copy: `since = min(first answers' dates)`, then `later_paid += own-payer standing payments after since`. P9 then closes 'Paid on a later remittance: $30.00 by CIGNA TEST on Apr 20', and only the commit's test_NEW1_a_payment_before_the_day_emas_report_read_the_status_is_not_this_claims fails, because it asserts the silent Work now.\n- If kept as it is, the item must at least name that payment.\n\nFor the owner: with the claim item no longer closed, the claim to Cigna and the SECONDARY_NOT_BILLED item now both stand on Work now for one share in the ordinary case (my probe's second run, and the commit's SB10+NEW1 test). One share is worked and counted twice. Next round: the share could wait under the second payer's own claim item, as second_pending_in_ema does for Payment Pending.",
+      "checks_run": "Applied by git am -3. The commit's test file on the final head: 291 passed (Python 3.13, SQLite 3.53), 291 passed (3.12, SQLite 3.45), 194 passed and 97 image runs skipped (3.11, SQLite 3.40).\n\nBreak check on a fresh copy, states.py set back to the base (both NEW1 commits' code removed): 57 of the 63 NEW1-named runs fail; restored.\n\nProbes (scratch tests, invented data, file/compact/image, head against base):\n- P1, 835 dated after the A/R: done/paid_later_835 by Blue Cross at head and base.\n- P6, EMA-only first payer: 'mark it Paid' on Blue Cross's EMA posting at head.\n- P9: Work now 'send it' at head, closed at base.\n\nThe required change on a copy: P1 and P6 pass on the three stores. test_detect_second_payer_more.py, test_states.py, test_ema_checks.py, test_billed_second_payer_closes_or_stays_listed.py, test_gap_print_batch.py and test_guard_jlm.py: 698 passed.\n\nRequired suite at head, python3: 48 files (every file naming self_audit/_cov_/short_payments/SHORT_PAY/AUDIT_VERSION, SECONDARY_NOT_BILLED/secondary_not_billed or a changed function, plus test_cloud.py, test_runlog.py and test_docs.py), 3765 passed, 1 skipped. 53 more files naming NOT_SENT/REJECTED_PRE_PAYER/NO_ANSWER/status_as_of/paid_later_835/claim_paid_in_ema: 2641 passed."
+     },
+     {
+      "commit": "797e1413bc8b6aa946de4ae80e2a9ab92e279cff",
+      "id": "SB10",
+      "verdict": "accept",
+      "reasons": "Right by the money in both directions.\n- Flag 16 is set by a 'Patient' payer row posted on the claim's link. That row's money is in own_pat_paid, so pat_paid_joined and the balance are already net of it. The share comes out right: $20 listed after the patient's $10, nothing listed when the patient paid all $30.\n- Only a product line (flag 1) is still left out, and the product control passes.\n- Only this rule's three queries move to SNB_LINE_SQL. Credit balances and NA8 keep & 17.\n- A billed item's answer is now read on flagged lines too: on the patient's other claim, and on the item's own claim when the map no longer pairs it.\n- Tests use invented data on file/compact/image.\n\nNote: together with NEW1, the diagnosis's own case now lists both the claim to Cigna and the share (see NEW1).",
+      "checks_run": "Break check on a fresh copy: SNB_LINE_SQL set back to (flags & 17) makes 18 of 24 SB10 runs fail; the product-line and paid-in-full controls pass; restored. The commit's file passes on 3.13, 3.12 and 3.11 (counts as for NEW1). Required suite at head, python3: 3765 passed, 1 skipped; extra 53 files: 2641 passed. Read ema_ledger Part A (flags, own_pat_paid, pat_paid_joined, balance)."
+     },
+     {
+      "commit": "df69716b97c938ae552beec355a4637642c1f8d5",
+      "id": "SB12+OB4",
+      "verdict": "accept",
+      "reasons": "The 'elsewhere' join moves from name_key to person (name and birth date).\n- person is indexed on both store kinds (ix_el_person; the compact store keeps the EMA tables' indexes).\n- A line with no person finds no other claim, so a namesake's payment never answers a line. The worst case is a share that the patient's own undated other claim answered being listed: extra work, not lost money (tested).\n- The patient's own other claim, paid by the second payer or the supplement, still answers (the SB11 and OB4 controls pass).\n- No per-line lookup on an unindexed column.",
+      "checks_run": "Break check on a fresh copy: the join put back on name_key (selecting name_key in both row queries) makes 12 of 18 SB12/OB4 runs fail; the two controls pass; restored. The commit's file passes on three Pythons. Required suite: 3765 passed, 1 skipped; extra suite: 2641 passed."
+     },
+     {
+      "commit": "1d384637aa3d86c754b3ca2a93faf47aacd85808",
+      "id": "SB9+OB6",
+      "verdict": "accept",
+      "reasons": "The posting search runs only for a bill the map pairs with no conflict-free claim, and it is tightly guarded:\n- an exact match of EMA's check to the 835's own transaction, with the same date, code and amount;\n- the first payer's group, and the patient's keyed name or the 835's corrected name;\n- never a facility claim, a claim the map pairs with another bill, two claims, or one line found by two services.\nThe name path runs only for a status-19 crossover that names no carrier, and only for one person's line under the first payer. Each pass is one scan against an indexed temp list; per-line reads use primary keys. A line nothing finds is counted (snb_no_ema_line). Tests use invented data on three stores.\n\nNotes, none blocking:\n(1) The group check compares EMA's payment group with the 835 line's group through ec._same_payer, which is an exact match for Medicare. Where the owner's aliases do not map EMA's Medicare name to the 835's regional group (the diagnosis's finding 3: 'Medicare (other)' against 'Medicare KY (CGS J15)'), Medicare crossovers are never found. They are counted, not silent.\n(2) In SB9's natural case (the 835 under bill 28, EMA's A/R claim under bill 8), detection now lists the $30 under bill 28, but the audit still counts a $30 no_item gap under bill 8 (my probe) until the audit's SB9 part lands.\n(3) ema_line_found_by lives only in the evidence. No story sentence or page shows it, so 'the item says how its line was found' is true only of the stored evidence.",
+      "checks_run": "Break check on a fresh copy (posting search off: `if miss and False`): 27 of 66 SB9/OB6 runs fail; restored. P7 probe: SB9 natural-case audit. The commit's file passes on three Pythons. Required suite: 3765 passed, 1 skipped; extra suite: 2641 passed. Index check: ema_link_map(bill) is ix_elm_bill, claims and ema_lines are read by primary key."
+     },
+     {
+      "commit": "fe4a4b928aedb1396e50950f39ffba011e362db8",
+      "id": "title",
+      "verdict": "accept",
+      "reasons": "The title's code was a leftover from the first pass over every 835 line, so it was the last line read (often another patient's). It is now the item's own line's code, for a share to bill and for a crossover to chase alike. Title only; no money, state or proof changes.",
+      "checks_run": "Reverse patch of the commit on a fresh copy: 6 of 6 runs fail; restored. The commit's file passes on three Pythons. Required suite: 3765 passed, 1 skipped."
+     },
+     {
+      "commit": "242580d0a76c82cf5f66de47ffa41cd32189e1db",
+      "id": "NEW1 (reversal)",
+      "verdict": "accept",
+      "reasons": "This closes a real hole in the same way NEW1 meant to. An answer the first payer gave by the item's day still marks the claim as a next payer's after the first payer reverses it. The first payer's new payment after a status 22 no longer closes the claim to Cigna, and Cigna's own payment after the reversal still closes it with Cigna's proof. The floor's share is read from the answers that stand, else from the reversed ones. It does not cover the two cases in NEW1's verdict; that fix goes on top of it.",
+      "checks_run": "Break check on a fresh copy (first_answers from standing rows only): 6 of 6 reversal runs fail; restored. The commit's file passes on three Pythons. Required suite: 3765 passed, 1 skipped; extra suite: 2641 passed."
+     },
+     {
+      "commit": "6aba25978d876c4319feef38a4a810dab97d3f58",
+      "id": "SB13",
+      "verdict": "fix_needed",
+      "reasons": "Keying by the code billed is right where EMA keeps the charge as billed, and the guards (the first payer's own code, two services paid as one) are sound. But the code-paid stand-in works only where EMA holds no line of the code billed at all. EMA records a corrected charge as a void (a -$150 row with status Void, the shape detect._voided_services already reads) plus a new charge. That leaves a line of the code billed whose charges net to $0, and the rule now takes it.\n\nCase, on all three stores. Blue Cross paid the 99213 as a 99212 (SVC06 99213): $90 paid, CO-45 $30, PR-2 $30. EMA posted the 99213 charge, its void, and a 99212 charge carrying the payment and the CO-45.\n- At head the item reads the void 99213 line (balance $0) and lists $30 as '...; EMA wrote the share off'. The story says 'EMA wrote it off instead of billing Cigna'.\n- Once a person billed it, Cigna's $30 posted on the 99212 line no longer closes it: it stays work_now 'person_billed_paid' ('mark it Paid'), with nothing recovered.\n- At the base both were right: listed as never billed with EMA's $30 balance, and closed automatically as Paid with $30 recovered.\n\nChange (checked on a copy):\n- In Detector._snb_ema_lines, also take the code paid's line where the code billed's line has no charge: `alt = {k: line_of.get(k) or {} for k in keys if k not in ema or not ema[k].get('charges')}`. The same two guards apply, and ema.update replaces the void line only where a line of the code paid exists.\n- In Detector._snb_ema_line_of, return the first line that has a charge, else the first line found.\n- Add both cases as tests on the three stores.\n\nOptional: _snb_ema_by_posting searches only the code billed; for a recoded line it could also try the code paid (the builder's own residual).\n\nNit: the SB13 tests call actions.apply_status without at=, so the person's work is dated by the wall clock (Dec 2026) against runs in May 2026. Pass at= as the NEW1 and SB10 tests do.",
+      "checks_run": "Break check on a fresh copy (the old keying: both passes on procedure_code, billed rows on procedure_code): 24 of 57 SB13 runs fail, including the main case; restored. Probes P3 and P3b at head and base on three stores: head fails, base passes. The change on a copy: P3 and P3b pass on three stores; -k 'SB13 or SB9 or OB6' gives 123 passed; test_detect_second_payer_more.py, test_rv_b_snb.py, test_billed_second_payer_closes_or_stays_listed.py, test_review_e1_second_payer_routine_share.py and test_ema_wiring.py give 450 passed. At head: the commit's file passes on three Pythons; required suite 3765 passed, 1 skipped; extra suite 2641 passed."
+     },
+     {
+      "commit": "2d2f883dc6ae25e3b3192130cdb24acdb9b157bc",
+      "id": "SB9 (year-end test)",
+      "verdict": "accept",
+      "reasons": "Test only. The year-end case is read 36 days after the payment, so it checks the posting search across the year end and not list/patient's 30-day second_bill_wait (that branch is not in this base). The data and assertion are otherwise unchanged and still need the posting search to list the line.",
+      "checks_run": "Passes on the final head on three Pythons. It is among the 27 runs that fail with the posting search off (SB9 break check)."
+     },
+     {
+      "commit": "4c084af7079dd9e42b816379232e30104da86db9",
+      "id": "other finding 7",
+      "verdict": "accept",
+      "reasons": "Counting only: no item is made, kept or retired differently.\n- Every remaining continue of the rule now counts once with cents through _snb_left.\n- snb_second_answered_835 is counted once per service, because other_paid is checked before counting.\n- G2211/99024 shares are counted once per service, from the newest first-payer line.\n- PR-187 is counted only where no candidate lists the service.\n- The listed-share and earlier-offset controls show no counter for a listed share.\n- The counters are diagnostics: selfcheck reads only snb_past_limit, and the Data tab shows the wiring JSON.\nResidual (pre-existing): a share dropped where _emit makes no finding (`if f is None: continue`) is still uncounted.",
+      "checks_run": "Break check on a fresh copy (_snb_left made a no-op): 45 of 51 finding-7 runs fail; restored. The commit's file passes on three Pythons. test_ema_wiring.py's counts are unchanged (it is in the required suite: 3765 passed, 1 skipped)."
+     },
+     {
+      "commit": "7960ce8969b1b608c73c1540c871421267501e52",
+      "id": "SB18",
+      "verdict": "accept",
+      "reasons": "Another payer id's standing payment now answers the line only when it is not of the first payer's group (ec._same_payer), as the rule already reads EMA's payments and a billed item's answers. A payment made twice by the first payer's group no longer hides the share Cigna owes. The duplicate belongs to the credit rules: when EMA posted both payments, a CREDIT_BALANCE item lists the $60 credit (my probe). A true second policy with the same company still lands in snb_same_payer, as the task asked.\n\nNotes:\n(1) When EMA posted both payments, the line shows a credit, and the share is listed as '...; EMA wrote the share off', because wrote_off = balance <= $1 counts a credit as a write-off. The dollars are right; the words are wrong.\n(2) A second plan of the same company that paid the share as if primary (status 1) now lists the share too. This is the sample question the builder left.\n(3) A status 22 under another id of the same group still enters second_835, as the builder says.",
+      "checks_run": "Reverse patch on a fresh copy: 6 of 9 SB18 runs fail; the other-group control passes; restored. P8 probe (EMA posted both payments). The commit's file passes on three Pythons. Required suite: 3765 passed, 1 skipped; extra suite: 2641 passed."
+     }
+    ],
+    "notes": "**Environments:**\n- The commits' test file at head: 291 passed on Python 3.13 (SQLite 3.53), 291 passed on 3.12 (SQLite 3.45), and 194 passed with 97 image runs skipped on 3.11 (SQLite 3.40, no serialize). The 3.12 and 3.11 runs used the pinned venvs in the scratchpad.\n- Required suite on python3, with the task's env -u command (48 files; test_cloud.py, test_runlog.py and test_docs.py included): 3765 passed, 1 skipped.\n- 53 more files naming the claim signals, status_as_of or paid_later_835: 2641 passed.\n- test_docs.py alone on a clean copy: 41 passed, 1 skipped.\n- The new code adds no SQL newer than SQLite 3.40, no outer table in a subquery's ORDER BY, no new except, no em dash and no real identifier.\n\n**Scratch probes:** /tmp/claude-0/s/930212557688/scratchpad/g3sd/probes/test_scratch_g3sd_probe.py, never committed. It runs from a copy's tests/ and imports the builder's helpers.\n- NEW1: P1 (an 835 dated after the A/R), P6 (EMA-only first payer), P9 (the next payer's own earlier payment).\n- SB13: P3 and P3b (the voided code-billed line).\n- SB9: P7 (the natural case's audit).\n- SB18: P8 (EMA posted both payments).\n\n**SB3 (not built, no commit):** the returned design is precise, with one gap. Step (3) lists self pay, same payer, Medicaid, owed $1 or less and the limit, but no crossover wait. For an EMA-only payment by Medicare with a supplement on file, Medicare usually crossed the claim over itself. Such an item should wait 45 days from EMA's posting and say 'ask the supplement for its payment', not 'bill it'.\n\n**Pre-existing, not caused by these commits, seen at base and head:**\n- settled.applied_to_share's D2 branch treats a claim to the second payer that EMA shows Rejected or never sent (category 'denial') as that payer's denial. After a first payer that left everything to the deductible, the REJECTED/NOT_SENT item for Cigna says 'Cigna then denied it: bill the patient $120.00', though Cigna never saw the claim.\n- run_secondary_not_billed makes no item for a $0 first answer (the diagnosis's finding 6), so that claim item is the only place the share shows, and it points at the patient.\n\n**For the audit group:** SB9's natural case is now listed by detection under the 835's bill, while the audit still counts it as a no_item gap under the A/R's bill."
+   }
+  },
+  {
+   "label": "after-review:second_audit_a",
+   "value": {
+    "group": "second_audit_a",
+    "head_commit": "6d582eb73b6adda23f99e883145173613df75e64",
+    "items": [
+     {
+      "id": "SB1, OB1",
+      "status": "built",
+      "commits": [
+       "6d582eb"
+      ],
+      "tests": [
+       "tests/test_audit_second_payer_more.py::test_SB1_the_share_is_dated_by_the_remittance_that_left_it (file, compact, image; 29th and 30th day, Ambetter's last day and the day after)",
+       "tests/test_audit_second_payer_more.py::test_SB1_the_share_is_dated_by_the_newest_payment_that_left_it_and_still_stands (one_dollar, dollar_and_cent, account, back_paid, back_zero, back_on_209, back_then_full; three stores)",
+       "tests/test_audit_second_payer_more.py::test_OB7_the_crossovers_wait_counts_from_the_payment_that_left_the_share (44th and 45th day; three stores)",
+       "tests/test_audit_second_payer_more.py::test_SB1_the_share_is_dated_by_the_remittance_that_left_it_on_both_sides (end to end with the Detector; three stores)"
+      ],
+      "break_checks": [
+       "share above $0 instead of above $1 (sh > 0): one_dollar fails on all three stores",
+       "share at $1 or more (sh >= 100): one_dollar fails",
+       "share above $1.01 (sh > 101): dollar_and_cent fails",
+       "no share test at all: 30 cases fail (the second line paid in full, account, back_paid, back_zero, back_then_full, one_dollar, the crossover's 45 days, end to end)",
+       "no reversal cutoff (the simpler fix): back_on_209 fails, the reviewer's guard",
+       "any status 22 read as a reversal (the reviewer's diff as written): back_paid and back_zero fail",
+       "a $0 status 22 read as a reversal (p <= 0): back_zero fails",
+       "a payment on the reversal's own day treated as taken back (d > back): back_then_full fails",
+       "no fallback to the newest own payment: back_on_209 fails (dated from EMA's posting instead)",
+       "Each break was run on the module's SB1, OB1, SB17 and OB7 tests (355 cases). Each failed only its intended cases. The file was restored and checked identical with cmp."
+      ],
+      "adds_lines": true,
+      "doc_sentence": "The self-audit dates a second payer's turn from the first payer's payment that left the share and still stands, as detection dates its item, so a later payment that left nothing (such as a second line of the code paid in full) no longer moves the waits or the second payer's last day.",
+      "notes": "The reviewer was right. I made their change to selfcheck._first_paid_on with one refinement. The day is now the first payer's newest own payment (status 1 or 19, more than $0) that left more than $1 of the snb share and that no own reversal taking money back is dated after. Where there is none, it is the newest own payment, as before. The refinement: only a status 22 below $0 counts as that reversal, as detection's ledger reads one. The reviewer's diff counted any status 22, so a status 22 that pays a takeback back, or a reversed $0 denial, coming after a line paid in full dated the share from that later line (Oct 7) while detection kept April 1. Tests back_paid and back_zero catch this, and a scratch run of the real Detector confirmed its day in all 8 edge cases on all three stores. The new day is never later than the branch's. So the audit can count a line from the 30th (or 45th) day after the payment that left the share, days earlier than before (adds_lines true; AUDIT_VERSION not touched). Lines past detection's last day move to past_window. Remaining approximation, rare: the cutoff is the newest own reversal, not a reversal matched by amount to the payment it cancels. So a reversal of another line of the same code and date falls back to the newest own payment while detection keeps the share's payment. A reversal whose payment is not on file (detection cancels nothing) is still read as a takeback. PLB recoupments and negative lines inside a processed claim are not read here. Not changed, per the accepted e29f77b: names_carrier still reads a carrier on any own payment, and the crossover test reads any status 19 on the service. Reading both on the dated payment would make them agree exactly. Observation, not changed, from reading detect.run_secondary_not_billed: detection reads any status 22 line from another payer id on the service as the second payer's answer (other_paid) and lists nothing. That includes a first payer reversing under another of its payer ids. The audit skips only status 2, 3, 20 and 21, so it can count such a line as a gap. Worth a catalog entry."
+     }
+    ],
+    "test_runs": [
+     "New cases against the parent commit's audit code (6c6b1fe's selfcheck.py, on a copy of the tree): 30 of 42 fail for the reason claimed. The audit dated the share from the newer payment (Oct 17, Oct 7 or Nov 1) or had not counted it yet on the 30th or 45th day. The 12 that pass are controls: the 29th and 44th day, $1.01 of share, and the 209 guard.",
+     "Scratch end-to-end run with the real Detector, never committed: 8 edge cases on 3 stores, 24 passed. Detection's item day equals the audit's new day in every case: one_dollar Sep 28, dollar_and_cent Oct 17, account Sep 28, back_paid Sep 28, back_zero Sep 28, back_then_full Oct 17, full Sep 28. For back_on_209 detection makes no item and the audit dates it Oct 17.",
+     "The reviewer's tests of the fixed behaviour (test_scratch_g3_p1_fixed.py, as a scratch copy): 9 passed.",
+     "tests/test_audit_second_payer_more.py, Python 3.13.18 with SQLite 3.53.1 and the pinned libraries: 460 passed.",
+     "Same module, Python 3.12.3 with SQLite 3.45.1 (pinned libraries): 460 passed.",
+     "Same module, Python 3.11.1 with SQLite 3.40.0: 307 passed, 153 skipped (the image cases; this build has no Connection.serialize).",
+     "Step 5, Python 3.13.18 with SQLite 3.53.1: 22 files (every test file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION, plus tests/test_docs.py). 2453 passed, 1 skipped: test_docs' private-word scan, because REMITWATCH_PRIVATE_WORDS is not set.",
+     "Readers' scenarios (plans/progress/money-gaps/scenarios/second_payer_scenarios.py as a scratch copy): 38 failed, 86 passed. The same 38 old-gap assertions fail as at head and with the reviewer's change."
+    ],
+    "notes": "I answered the one fix_needed verdict (605e466, SB1 and OB1) with a new commit, 6d582eb, which changes remitwatch/selfcheck.py (_first_paid_on and _cov_secondary's docstring and comment) and tests/test_audit_second_payer_more.py. I left the accepted commits as they are and rewrote no history. AUDIT_VERSION and NEW_RULES_WORDS are unchanged. The fix can count a line on an earlier day than before, so the merge's one bump covers it. The worktree is clean. Scratch tests and scratch files are deleted. The eleven patches of 0a348cb..HEAD are in /tmp/claude-0/s/930212557688/scratchpad/patches_r3/g3-second_audit/."
+   }
+  }
+ ]
+}

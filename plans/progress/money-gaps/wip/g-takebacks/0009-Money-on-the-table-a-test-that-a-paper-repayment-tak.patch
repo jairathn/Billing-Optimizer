@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 22:55:48 +0000
-Subject: [PATCH 09/26] Money on the table: a test that a paper repayment taken
+Subject: [PATCH 09/27] Money on the table: a test that a paper repayment taken
  back again on an 835 is no money (takebacks-5)
 
 The review of takebacks-5's commit found one part of the fix no test caught: in

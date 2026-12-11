@@ -1,0 +1,94 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 0205ff5..0d8d868 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6500,9 +6500,12 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+     took some, as C4 reads it (NP8 (3)): any other adjustment on it is the administrator's report too; one its payer's
+     adjustments took below $0 moved money whatever their reason. One that moved none and no EMA check was matched to is
+     no bill's 835 money either: what it says its claims were paid came, if at all, on another 835, whichever payer sent
+-    it. A claim of a check EMA never posted that Production's boxes cannot show (_unposted_blind, NP6b: its service dates
+-    in no box reported late enough after the payment, the payment in no posted-date box) cannot be checked either: its
+-    money is counted in the note row with that payment, never a line, and is left out of its bill's comparison."""
++    it. Nor is one an EMA check was matched to beside a funded remittance of the same number and payer group, paid within
++    a month of it (_non_copies, NP8 (3), review): it is that check's copy, which the ledger's tie-break gave EMA's check,
++    and the funded one is the check EMA posted. A claim of a check EMA never posted that Production's boxes cannot show
++    (_unposted_blind, NP6b: its service dates in no box reported late enough after the payment, the payment in no
++    posted-date box) cannot be checked either: its money is counted in the note row with that payment, never a line, and
++    is left out of its bill's comparison."""
+     from .ema_checks import OFFSET_PLB
+     conn = facts.conn
+     if not _has_table(conn, "transactions"):
+@@ -6520,9 +6523,12 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+         f"""SELECT DISTINCT transaction_key FROM plb WHERE COALESCE(amount_cents, 0) > 0
+             AND upper(COALESCE(reason_code, '')) IN ({','.join("'" + c + "'" for c in sorted(OFFSET_PLB))})""")}
+               if _has_table(conn, "plb") else set())
++    # a copy the ledger's tie-break gave EMA's check moved no money: EMA posted its funded twin (NP8 (3), review)
++    copies, twins = _non_copies(conn, matched, netted)
++    matched |= twins
+     unposted: dict[str, Any] = {}   # inside the span, matched to no EMA check: {transaction: its payer}
+     np_day: dict[str, str] = {}     # and the day each was paid (_unposted_blind)
+-    info: set = set()               # informational, matched to no EMA check: no bill's 835 money (NP8 (3))
++    info: set = set(copies)         # informational, matched to no EMA check or a copy: no bill's 835 money (NP8 (3))
+     checked: set = set()            # matched to an EMA check, paid up to the cut: its bills are checked line by line
+     early: set = set()              # of those, paid before Production's first posting (EMA posted it on or after it)
+     recent: set = set()             # matched to an EMA check, paid after the cut: EMA's postings of it are known
+@@ -6662,6 +6668,59 @@ def _unposted_blind(conn: sqlite3.Connection, paid_on: dict[str, str]) -> set[tu
+     return {key for key, days in svcs.items() if _remit_covered(boxes, need[key[0]], days) is None}
+ 
+ 
++def _non_copies(conn: sqlite3.Connection, matched: set, netted: set) -> tuple[set, set]:
++    """The remittances among `matched` (those the ledger matched an EMA check to) that moved no money (BPR04 'NON' or a $0
++    deposit, no recovery took any: not in `netted`) beside a funded remittance (a deposit above $0, not 'NON') under the
++    same check number (ema_ledger.check_key) and payer group (ema_checks._family), paid within COPY_DAYS of it (NP8 (3),
++    review): the same check's report, which the ledger's tie-break gave EMA's check (the same number, group and day: the
++    lower transaction key, made from the file's hash). EMA posted the funded one. Returns (the copies, their funded twins):
++    a copy is no bill's 835 money and no part of any check, and its twin is a check EMA posted. One read of the matched
++    remittances by key; the payments are scanned only when one of them moved no money."""
++    from . import ema_reports as er
++    from .ema_checks import COPY_DAYS, _family
++    from .ema_ledger import check_key
++    copies: set = set()
++    twins: set = set()
++    if not matched:
++        return copies, twins
++    conn.execute("DROP TABLE IF EXISTS temp.sc_mc")
++    conn.execute("CREATE TEMP TABLE sc_mc (tk TEXT PRIMARY KEY)")
++    try:
++        conn.executemany("INSERT OR IGNORE INTO temp.sc_mc VALUES (?)", [(tk,) for tk in sorted(matched)])
++        cand = [(tk, check_key(trace), payer, str(day or "")[:10]) for tk, trace, payer, day in conn.execute(
++            """SELECT t.transaction_key, t.trace_number, t.payer_name, t.payment_date FROM temp.sc_mc m
++               JOIN transactions t ON t.transaction_key = m.tk
++               WHERE COALESCE(t.superseded, 0) = 0
++                 AND (upper(COALESCE(t.payment_method, '')) = 'NON' OR COALESCE(t.payment_amount_cents, 0) = 0)""")
++                if tk not in netted]
++    finally:
++        conn.execute("DROP TABLE IF EXISTS temp.sc_mc")
++    nums = {n for _tk, n, _p, _d in cand if n}
++    if not nums:
++        return copies, twins
++    funded: dict[str, list] = defaultdict(list)
++    for tk, trace, payer, day in conn.execute(
++            """SELECT transaction_key, trace_number, payer_name, payment_date FROM transactions
++               WHERE COALESCE(superseded, 0) = 0 AND COALESCE(payment_amount_cents, 0) > 0
++                 AND upper(COALESCE(payment_method, '')) <> 'NON' AND trace_number IS NOT NULL"""):
++        n = check_key(trace)
++        if n in nums:
++            funded[n].append((tk, payer, str(day or "")[:10]))
++    families: dict[Any, str] = {}
++
++    def family(name: Any) -> str:
++        if name not in families:
++            families[name] = _family(er.payer_group_of(conn, name)[0])
++        return families[name]
++    for tk, n, payer, day in cand:
++        lo, hi = _add(day, -COPY_DAYS), _add(day, COPY_DAYS)
++        near = [t2 for t2, p2, d2 in funded.get(n or "", ()) if lo and lo <= d2 <= hi and family(p2) == family(payer)]
++        if near:
++            copies.add(tk)
++            twins.update(near)
++    return copies, twins
++
++
+ def _claim_named(ref: Any) -> str | None:
+     """What a payment's adjustment (an 835 PLB segment) names in its reference: its whole text a claim id, or exactly one
+     claim id inside it (detect.CLAIM_ID_IN_TEXT, as detection's ledger reads one): that claim id; several claim ids of one

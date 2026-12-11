@@ -1,0 +1,60 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index d141aee..0205ff5 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7113,7 +7113,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     the bill-by-bill comparison has already netted the payer's own takebacks). A check whose payment has no such link is
+     capped at what it is short by less the money the payer added to the payment's own lines and kept back on the same
+     remittance (_own_recoveries, NP11: C4's P4, as its claim-by-claim reading nets it): EMA's posting of the deposit is
+-    the whole payment, so that money is explained, never to post. A check is one payer's (NP7): its 835s and
++    the whole payment, so that money is explained, never to post. What it is short by beyond what its linked payments
++    are missing is, when no larger than its other payments' own fees and $1 (ema_checks._trace_fees: a PLB CS or AH
++    naming no claim), those fees, as C4's reading takes a payment's fee: money the vendor kept, that never arrived; a
++    larger shortfall is not the fee (NP12, review). A check is one payer's (NP7): its 835s and
+     EMA's checks are keyed by the check's number and the payer group (ema_reports' groups for the 835's payer name and
+     for EMA's, compared by company where the two can spell a product apart: ema_checks._family), so a number another
+     payer used is another check; EMA's money under the number goes to the 835 the ledger matched it to (its trace_key,
+@@ -7127,7 +7130,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment with no check number has no
+     check."""
+     from . import ema_reports as er
+-    from .ema_checks import DIFF_MIN, _family, payment_shortfalls
++    from .ema_checks import DIFF_MIN, _family, _trace_fees, payment_shortfalls
+     from .ema_ledger import check_key
+     want = {str(t) for t in tks if t}
+     out_tk: dict[str, tuple] = {}
+@@ -7255,18 +7258,33 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+             _caught(exc, "whole_check")
+             missing = {}
+     own: dict[str, int] = {}
++    fees: dict[str, int] = {}
+     if len(linked) < len(short_ones):
++        bare = {tk: day for tk, day in short_ones.items() if tk not in linked}
+         try:
+-            own = _own_recoveries(conn, {tk: day for tk, day in short_ones.items() if tk not in linked})
++            own = _own_recoveries(conn, bare)
+         except sqlite3.Error as exc:
+             _caught(exc, "whole_check_own")
+             own = {}
++        try:
++            fees = _trace_fees(conn, bare)
++        except sqlite3.Error as exc:
++            _caught(exc, "whole_check_fee")
++            fees = {}
+     for k, ms in members.items():
+         c = checks[k]
+         if not c["full"]:
+             # a payment with no trusted link is capped at what it paid, less what its payer added to its own lines and kept
+             # back in the same breath (NP11): the linked ones' claim-by-claim reading has netted that already
+             back = sum(own.get(tk, 0) for tk, _d in ms)
++            fee = sum(fees.get(tk, 0) for tk, _d in ms)
++            if fee:
++                # and what the check is short by beyond what its linked payments are missing, when no larger than those
++                # payments' own fees and $1, is the fees, as C4 reads a payment's fee: money its vendor kept, that never
++                # arrived (NP12, review). A larger shortfall is not the fee, and stays whole
++                bare_short = c["short"] - back - sum(missing.get(tk, paid.get(tk, 0)) for tk, _d in ms if tk in linked)
++                if 0 < bare_short <= fee + DIFF_MIN:
++                    back += bare_short
+             c["cap"] = max(0, min(c["short"] - back, sum(missing.get(tk, paid.get(tk, 0)) for tk, _d in ms)))
+     return out_tk, checks
+ 

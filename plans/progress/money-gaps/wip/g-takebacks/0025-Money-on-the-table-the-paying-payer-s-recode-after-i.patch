@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 14:29:05 +0000
-Subject: [PATCH 25/26] Money on the table: the paying payer's recode after its
+Subject: [PATCH 25/27] Money on the table: the paying payer's recode after its
  company's reversal by claim number pays the service again (takebacks-2)
 
 Once Wausau's reversal took UMR's payment by the claim number it names, UMR answers the service as the taking payer in

@@ -1,0 +1,54 @@
+commit eff25a37abe644030fed9bc47573df71e1c69e60
+Author: Claude <noreply@anthropic.com>
+Date:   Fri Dec 11 12:45:22 2026 +0000
+
+    Second payer never billed: the first payer's own group under another name is no second payer's answer (SB18)
+    
+    The first payer's group answered a service twice under two payer names (a
+    payment made twice, a plan's other name), and EMA posted one. The rule took
+    the other name's payment, which stands, for another payer's answer, so the
+    share the second payer owes was on no list.
+    
+    Now another payer's payment that stands answers the line only when that
+    payer is not of the first payer's group (ema_checks._same_payer, as the
+    rule reads EMA's payments and a billed item's answers already). A true
+    second policy with the same company is a question for a sample, left as it
+    was: EMA's second payer of the first payer's own group is left out, and
+    counted (snb_same_payer). A reversal under another id of the same group is
+    not changed here. Tests on the three store kinds, with another group's
+    payment still answering the line.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 5649db3..5232375 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -15741,7 +15741,8 @@ class Detector:
+         posting or reason of its own on EMA's line after the first payer's payment, no payment by another payer in EMA,
+         the patient has not paid the share, and EMA still shows a balance. A product EMA sold on the claim has no second
+         payer; a line on which EMA posted the patient's own payment on the claim still has one (SB10: its patient money is
+-        read from the line). A service is keyed by the code billed (SVC06 where the payer recoded the line), as EMA's
++        read from the line). A payment of the first payer's own group under another payer id or name is no other payer's
++        answer (SB18). A service is keyed by the code billed (SVC06 where the payer recoded the line), as EMA's
+         charge holds it, and the item keeps the code paid; another payer's line naming the code paid answers it too, and
+         EMA's line of the code paid stands in where EMA holds none of the code billed (SB13: _snb_ema_lines). One item per
+         line, sized at the share left (at
+@@ -15860,8 +15861,14 @@ class Detector:
+                     or (l.get("payer_id") or l.get("payer_name")) == (c.get("payer_id") or c.get("payer_name")):
+                 continue
+             if (self.standing.get(l["line_key"]) or 0) > 0:
+-                other_paid.add(key)
+-                self._snb_left("snb_second_answered_835", share_of(c))     # (it counted nothing: other finding 7)
++                # another payer's payment that stands answers the line (it counted nothing: other finding 7); the first
++                # payer's own group under another payer id or name (a payment made twice, a plan's other name) is that
++                # payer's money, never the second payer's answer (SB18: the share was on no list). A true second policy
++                # with the same company is a sample question: EMA's second payer of the first payer's group is left out
++                # below, as before
++                if not ec._same_payer(l.get("payer_group") or "", c.get("payer_group") or ""):
++                    other_paid.add(key)
++                    self._snb_left("snb_second_answered_835", share_of(c))
+             elif l.get("payer_group") != c.get("payer_group") \
+                     and (l.get("payment_date") or l.get("txn_payment_date") or "") >= (c.get("payment_date") or c.get("txn_payment_date") or ""):
+                 other_paid.add(key)

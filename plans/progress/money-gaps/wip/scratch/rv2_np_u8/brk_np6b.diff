@@ -1,0 +1,146 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 674c8ec..3de6367 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6500,7 +6500,9 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+     took some, as C4 reads it (NP8 (3)): any other adjustment on it is the administrator's report too; one its payer's
+     adjustments took below $0 moved money whatever their reason. One that moved none and no EMA check was matched to is
+     no bill's 835 money either: what it says its claims were paid came, if at all, on another 835, whichever payer sent
+-    it."""
++    it. A claim of a check EMA never posted that Production's boxes cannot show (_unposted_blind, NP6b: its service dates
++    in no box reported late enough after the payment, the payment in no posted-date box) cannot be checked either: its
++    money is counted in the note row with that payment, never a line, and is left out of its bill's comparison."""
+     from .ema_checks import OFFSET_PLB
+     conn = facts.conn
+     if not _has_table(conn, "transactions"):
+@@ -6519,6 +6521,7 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+             AND upper(COALESCE(reason_code, '')) IN ({','.join("'" + c + "'" for c in sorted(OFFSET_PLB))})""")}
+               if _has_table(conn, "plb") else set())
+     unposted: dict[str, Any] = {}   # inside the span, matched to no EMA check: {transaction: its payer}
++    np_day: dict[str, str] = {}     # and the day each was paid (_unposted_blind)
+     info: set = set()               # informational, matched to no EMA check: no bill's 835 money (NP8 (3))
+     checked: set = set()            # matched to an EMA check, paid up to the cut: its bills are checked line by line
+     early: set = set()              # of those, paid before Production's first posting (EMA posted it on or after it)
+@@ -6551,11 +6554,14 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+             continue
+         if inside:
+             unposted[tk] = payer
++            np_day[tk] = str(paid_on or "")[:10]
+         else:
+             n_out += 1
+             cents_out += int(cents or 0)
+     del matched
+-    note = [{"category": "era_payment_not_posted", "unchecked_n": n_out, "unchecked_cents": cents_out}] if n_out else []
++    # the claims of those checks Production cannot show (NP6b): whether EMA posted them cannot be told
++    blind = _unposted_blind(conn, np_day)
++    unseen: dict[str, int] = defaultdict(int)       # what such claims were paid, by payment: counted unchecked
+     lines: list[dict] = []
+     np_bills: set = set()
+     recent_by_bill: dict[str, int] = defaultdict(int)
+@@ -6580,6 +6586,9 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+                     rows.append((tk, is_np, pcn, b, svc, "", above, st))
+             for tk, is_np, pcn, b, svc, code, paid, st in rows:
+                 paid = int(paid or 0)
++                if is_np and (tk, str(pcn or "").strip().upper()) in blind:
++                    unseen[tk] += paid
++                    continue
+                 if not is_np:
+                     if b and paid > 0 and st in PAID_STATUSES:
+                         recent_by_bill[b] += paid
+@@ -6603,13 +6612,56 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+                                               "cents": int(cents), "deadline": None, "tks": sorted(tks),
+                                               "pay_by": dict(by_tk)}))
+     if np_bills or checked:
+-        lines += _bill_postings(facts, idx, np_bills, set(unposted), checked, recent, recent_by_bill, lo, cut, early, info)
++        lines += _bill_postings(facts, idx, np_bills, set(unposted), checked, recent, recent_by_bill, lo, cut, early, info,
++                                blind)
++    for cents in unseen.values():
++        if cents > 0:
++            n_out += 1
++            cents_out += cents
++    note = [{"category": "era_payment_not_posted", "unchecked_n": n_out, "unchecked_cents": cents_out}] if n_out else []
+     return _by_whole_check(facts, lines, lo) + note
+ 
+ 
+ PAID_STATUSES = frozenset({"1", "2", "3", "19", "20", "21", "22"})     # the claim statuses whose lines carry a payer's money
+ 
+ 
++def _unposted_blind(conn: sqlite3.Connection, paid_on: dict[str, str]) -> set[tuple]:
++    """The claims of the checks EMA never posted (`paid_on`: {payment: the day it was paid}) whose postings EMA's Production
++    cannot show, read as C4 reads a payment (ema_checks._remit_covered) but claim by claim (NP6b): a claim is covered when
++    each of its service dates (its statement dates, else its lines' first and last) is in a current service-date box
++    reported at least 21 days after the payment, or when the posted-date boxes cover the payment (3 days before to 21 after
++    it). Any other claim's money EMA may have posted on a line the report does not hold: {(payment, claim id)}. Read only
++    when Production's files on file name their boxes (a store with EMA's checks and no report file is judged by the span of
++    the checks alone); one pass over the claims of the payments no posted-date box covers."""
++    from . import ema_reports as er
++    from .ema_checks import _remit_covered
++    out: set[tuple] = set()
++    if not paid_on or not _has_table(conn, "ema_report_files") or not _has_table(conn, "claims"):
++        return out
++    boxes = er.coverage(conn)["production"]
++    if not boxes:
++        return out
++    # a payment the posted-date boxes cover is covered whatever its claims' service dates
++    need = {tk: day for tk, day in paid_on.items() if _remit_covered(boxes, day, ()) is None}
++    if not need:
++        return out
++    svcs: dict[tuple, list] = defaultdict(list)
++    conn.execute("DROP TABLE IF EXISTS temp.sc_nb")
++    conn.execute("CREATE TEMP TABLE sc_nb (tk TEXT PRIMARY KEY)")
++    try:
++        conn.executemany("INSERT OR IGNORE INTO temp.sc_nb VALUES (?)", [(tk,) for tk in sorted(need)])
++        for tk, pcn, frm, to, first, last in conn.execute(
++                """SELECT c.transaction_key, c.patient_control_number, c.statement_from, c.statement_to, MIN(l.service_date),
++                          MAX(l.service_date)
++                   FROM temp.sc_nb k JOIN claims c ON c.transaction_key = k.tk LEFT JOIN lines l ON l.claim_key = c.claim_key
++                   GROUP BY c.claim_key"""):
++            # the claim's dates as C4 reads them (ema_checks._claim_dates_of)
++            svcs[(tk, str(pcn or "").strip().upper())] += [x for x in (frm or first, to or frm or last) if x]
++    finally:
++        conn.execute("DROP TABLE IF EXISTS temp.sc_nb")
++    return {key for key, days in svcs.items() if _remit_covered(boxes, need[key[0]], days) is None}
++
++
+ def _claim_named(ref: Any) -> str | None:
+     """What a payment's adjustment (an 835 PLB segment) names in its reference: its whole text a claim id, or exactly one
+     claim id inside it (detect.CLAIM_ID_IN_TEXT, as detection's ledger reads one): that claim id; several claim ids of one
+@@ -6780,7 +6832,8 @@ def _paid_twice(pays: dict, held: int) -> int:
+ 
+ 
+ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, checked: set, recent: set,
+-                   recent_by_bill: dict, lo: str, cut: str, early: set | None = None, info: set | None = None) -> list[dict]:
++                   recent_by_bill: dict, lo: str, cut: str, early: set | None = None, info: set | None = None,
++                   blind: set | None = None) -> list[dict]:
+     """Money to post, bill by bill (plan step 3c, hole 2): every bill a check EMA never posted paid, and every bill a check
+     EMA posted (matched, paid up to the cut) paid whose 835 money is more than EMA holds on it by over $1. A bill's 835
+     money is every remittance not superseded (claim statuses 1, 2, 3 and 19 to 22, from Production's first posting on, or
+@@ -6794,14 +6847,16 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+     naming its claims took beyond what the checks EMA posted paid it (NP8 (4)), and what a check EMA posted paid it is
+     counted apart (nolines: not checked line by line). A remittance that moved no money (`info`: BPR04
+     'NON' or $0, no recovery took it, no EMA check under its number) is no bill's 835 money (NP8 (3)): the money it reports
+-    came, if at all, on another 835, so counting it would make EMA's posting of that one look short. The candidates are
+-    found in one pass over the run's own 835 table; only their bills are read again (through the claim index the compact
+-    store keeps)."""
++    came, if at all, on another 835, so counting it would make EMA's posting of that one look short. A claim of a check EMA
++    never posted that Production cannot show (`blind`: {(payment, claim id)}, NP6b) is left out the same way: EMA's side of
++    it is not in the report, so its money would make the bill look short. The candidates are found in one pass over the
++    run's own 835 table; only their bills are read again (through the claim index the compact store keeps)."""
+     conn = facts.conn
+     if not facts.has_835 or not lo or not cut:
+         return []
+     early = early or set()
+     info = info or set()
++    blind = blind or set()
+     ema_by_bill: dict[str, int] = defaultdict(int)
+     for (b, _s, _c), e in facts.ema.items():
+         ema_by_bill[b] += int(e["ins_paid"] or 0)
+@@ -6855,6 +6910,8 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+         for b, svc, code, paid, st, tk, paid_on, payer, cfi, mods, pcn in rows:
+             if tk in info:
+                 continue                        # it moved no money (NP8 (3))
++            if blind and (tk, str(pcn or "").strip().upper()) in blind:
++                continue                        # Production cannot show EMA's side of it (NP6b): counted unchecked
+             d = per.setdefault(b, {"net": 0, "rev": 0, "rev_by": defaultdict(int), "groups": set(), "svc": {}})
+             s = d["svc"].setdefault((str(svc)[:10], code or ""), {"net": 0, "all": 0, "np": 0, "ck": 0, "by": Counter(),
+                                                                     "pays": defaultdict(list), "tks": set(),

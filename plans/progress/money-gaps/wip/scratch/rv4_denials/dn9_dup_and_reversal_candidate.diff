@@ -1,0 +1,64 @@
+--- head/remitwatch/settled.py	2026-12-11 13:29:25.000000000 +0000
++++ fix2/remitwatch/settled.py	2026-12-11 14:41:56.234453445 +0000
+@@ -328,14 +328,43 @@
+ MOVED_CARCS = frozenset(S.OTHER_PAYER_CARCS | {"24", "B15", "26", "27", "31", "200"})
+ 
+ 
+-def _denied_as_line(x: dict) -> bool:
++def _reversed_since(x: dict, rows: list) -> bool:
++    """A reversal (claim status 22) of this 835 line's claim id, code and date by its payer (its id, else its name), dated
++    after it: run_claim_rules' reversed_at, which keys a reversal by payer id, never by group."""
++    who = lambda r: r.get("payer_id") or r.get("payer")      # noqa: E731
++    d = str(x.get("date") or "")
++    return any(r.get("status") == "22" and r.get("pcn") == x.get("pcn") and r.get("code") == x.get("code")
++               and r.get("svc") == x.get("svc") and who(r) == who(x) and str(r.get("date") or "") > d for r in rows)
++
++
++def _denied_as_line(x: dict, rows: list) -> bool:
+     """The payer denied this 835 line outright as primary and stands by it: claim status 1 or 19, nothing paid or allowed,
+-    nothing on the patient's share, not reversed since. Detection reads a later whole-claim denial of its service, whoever
+-    sent it, as this line denied again (run_claim_rules' settled() names no payer) and lists it on the line's item."""
+-    return x.get("status") in ("1", "19") and not x.get("reversed_by") and not (x.get("paid") or 0) \
++    nothing on the patient's share, not reversed since (_reversed_since). Detection reads a later whole-claim denial of its
++    service, whoever sent it, as this line denied again (run_claim_rules' settled() names no payer) and lists it on the
++    line's item."""
++    return x.get("status") in ("1", "19") and not _reversed_since(x, rows) and not (x.get("paid") or 0) \
+         and not (x.get("allowed") or 0) > 0 and not any(g == "PR" for g, _c, _a in x.get("adj") or [])
+ 
+ 
++def _dup_of_processed(me: dict, x: dict, fx: dict) -> bool:
++    """Detection's settled(), 'processed to the patient' with a duplicate's denial: the payer that allowed this line or put
++    it on the patient's share and paid nothing for it, as primary and not reversed since (_reversed_since), denied the
++    claim sent again (x, a whole-claim denial of the line's service) under the same payer id, else name, and that claim's
++    top reason (its own and its lines', the reasons detection ignores left out) is a duplicate's (CO-18, B13). Detection
++    reads that denial as settled by this line and makes it no item of its own, so this line's item carries it."""
++    from collections import Counter
++    from .detect import IGNORE_CARCS, top_of
++    who = lambda r: r.get("payer_id") or r.get("payer")      # noqa: E731
++    r835 = fx.get("r835") or {}
++    rows = r835.get("rows") or []
++    if me.get("status") not in ("1", "19") or _reversed_since(me, rows) or (me.get("paid") or 0) or who(me) != who(x):
++        return False
++    lines = [r for r in rows + (r835.get("day_rows") or []) if r.get("line_key") and r.get("claim_key") == x.get("claim_key")]
++    carcs = Counter(rc for _g, rc, _a in list(x.get("cadj") or []) + [a for r in lines for a in r.get("adj") or []]
++                    if rc not in IGNORE_CARCS)
++    return bool(carcs) and top_of(carcs)[0] in S.DUP_CARCS
++
++
+ def _carried_answer(fx: dict) -> str:
+     """The day of the newest answer of the item's services that the item carries (DN9): its own answer, or a later denial
+     of the whole claim sent again (claim status 4) that detection lists on this item instead of an item of its own
+@@ -358,8 +387,11 @@
+     rows = (fx.get("r835") or {}).get("rows") or []
+     who = lambda x: x.get("payer_id") or x.get("payer")      # noqa: E731  (run_claim_rules' payer: its id, else its name)
+     me = next((x for x in rows if line and x.get("line_key") == f["line_key"]), None)
+-    if me is not None and not _denied_as_line(me):
+-        return day
++    if me is not None and not _denied_as_line(me, rows):
++        # a line the payer allowed or put on the patient's share and paid nothing for carries only that payer's later denial
++        # of the claim sent again as a duplicate (detection's settled(): 'processed to the patient')
++        return max((str(x.get("date") or "")[:10] for x in rows if x.get("status") == "4" and x.get("line_key")
++                    and str(x.get("date") or "")[:10] > day and _dup_of_processed(me, x, fx)), default=day)
+     own = {who(x) for x in rows if not line and f.get("claim_key") and x.get("claim_key") == f["claim_key"] and who(x)}
+     apart = ""
+     if not line and (f.get("notes") or f.get("appealed_at")):

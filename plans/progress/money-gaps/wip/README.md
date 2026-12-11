@@ -1,5 +1,13 @@
 # Work in progress, checkpoint of 11 Dec 2026, 14:55 UTC: pausing on the owner's word, the agents in flight finishing their step
 
+**Read first (11 Dec, at the pause).** The paragraphs just below are the history of these saves, from 10 Dec on; the
+newest checkpoint line (the last one before "What each folder holds") gives the counts each worktree must show when
+apply.sh makes it again. "What each folder holds" describes the folders as they were on 10 Dec: they now hold many
+more patches (the counts), and holdings, the takeback state (g-states), write-offs and short payments are merged on the
+work branch (eaaa616, 104a1a1, 6600124), so apply.sh's worktrees of those four groups are only a record. The state of
+every group and the next steps: plans/progress/money-gaps.md, "Resume here, 11 Dec". The list fixes and the step-5
+fixes are saved beside plans/progress/list-quality/save_list.sh.
+
 Thirteen builders worked on the fixes marked next in the catalog, one group each, in their own worktrees made at the
 branch head 0a348cbd; ten of them left work. A usage limit stopped them all at about 06:00 UTC on 10 Dec; four runs
 restarted them at 06:44 (the session's own scripts, not kept: `../workflows/round1a.js` to `round3.js` are their

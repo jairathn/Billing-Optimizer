@@ -1,0 +1,72 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 3de6367..1f302c2 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7110,7 +7110,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+     (C4's own claim-by-claim reading, ema_checks.payment_shortfalls: taken back since, the payer's newer word, a recoupment
+     of another claim, money posted under another number, a payment made twice, the payment's own fee), read for a payment
+     whose every bill has an EMA claim on file (the claim-link map C4 reads: without it C4 sees nothing of EMA's side, and
+-    the bill-by-bill comparison has already netted the payer's own takebacks). A check is one payer's (NP7): its 835s and
++    the bill-by-bill comparison has already netted the payer's own takebacks). A check whose payment has no such link is
++    capped at what it is short by less the money the payer added to the payment's own lines and kept back on the same
++    remittance (_own_recoveries, NP11: C4's P4, as its claim-by-claim reading nets it): EMA's posting of the deposit is
++    the whole payment, so that money is explained, never to post. A check is one payer's (NP7): its 835s and
+     EMA's checks are keyed by the check's number and the payer group (ema_reports' groups for the 835's payer name and
+     for EMA's, compared by company where the two can spell a product apart: ema_checks._family), so a number another
+     payer used is another check; EMA's money under the number goes to the 835 the ledger matched it to (its trace_key,
+@@ -7229,13 +7232,54 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+         except sqlite3.Error as exc:
+             _caught(exc, "whole_check")
+             missing = {}
++    own: dict[str, int] = {}
++    if len(linked) < len(short_ones):
++        try:
++            own = _own_recoveries(conn, {tk: day for tk, day in short_ones.items() if tk not in linked})
++        except sqlite3.Error as exc:
++            _caught(exc, "whole_check_own")
++            own = {}
+     for k, ms in members.items():
+         c = checks[k]
+         if not c["full"]:
+-            c["cap"] = max(0, min(c["short"], sum(missing.get(tk, paid.get(tk, 0)) for tk, _d in ms)))
++            # a payment with no trusted link is capped at what it paid, less what its payer added to its own lines and kept
++            # back in the same breath (NP11): the linked ones' claim-by-claim reading has netted that already
++            back = sum(own.get(tk, 0) for tk, _d in ms)
++            c["cap"] = max(0, min(c["short"] - back, sum(missing.get(tk, paid.get(tk, 0)) for tk, _d in ms)))
+     return out_tk, checks
+ 
+ 
++def _own_recoveries(conn: sqlite3.Connection, payments: dict[str, str]) -> dict[str, int]:
++    """What each of these 835 payments (`payments`: {payment: the day it was paid}) added to its own claims' lines and took
++    back on the same remittance, as C4 nets it (P4, ema_checks._own_offsets, read through C4's claim-by-claim reading,
++    _claims_unposted, so its limits hold): a PLB of a recovery reason (OFFSET_PLB: WO, 72, FB...) that the negative CAS of
++    the payment's own paid lines match to $1, or that names one of its own claims and no other claim on file, never more
++    than the payer kept of the bill, and nothing on a bill the payer answered again since. {payment: cents}, for the
++    payments with such money only. Only a payment with a PLB of a recovery reason that took money is read (one pass over
++    the PLB table): the rest have none."""
++    from .ema_checks import OFFSET_PLB, _claims_unposted
++    out: dict[str, int] = {}
++    if not payments or not _has_table(conn, "plb"):
++        return out
++    conn.execute("DROP TABLE IF EXISTS temp.sc_or")
++    conn.execute("CREATE TEMP TABLE sc_or (tk TEXT PRIMARY KEY)")
++    try:
++        conn.executemany("INSERT OR IGNORE INTO temp.sc_or VALUES (?)", [(tk,) for tk in sorted(payments)])
++        took = sorted(tk for (tk,) in conn.execute(
++            f"""SELECT DISTINCT p.transaction_key FROM plb p JOIN temp.sc_or k ON k.tk = p.transaction_key
++                WHERE COALESCE(p.amount_cents, 0) > 0
++                  AND upper(COALESCE(p.reason_code, '')) IN ({','.join("'" + c + "'" for c in sorted(OFFSET_PLB))})"""))
++    finally:
++        conn.execute("DROP TABLE IF EXISTS temp.sc_or")
++    if not took:
++        return out
++    judged = _claims_unposted(conn, [{"tk": tk, "paid_on": payments[tk], "diff": 1} for tk in took])
++    for tk, j in judged.items():
++        if int(j.get("offset_self") or 0) > 0:
++            out[tk] = int(j["offset_self"])
++    return out
++
++
+ def _by_whole_check(facts: _Facts, lines: list[dict], lo: str | None = None) -> list[dict]:
+     """The money to post judged by whole check (_whole_checks), as C4 judges it: a line's money is money to post only as far
+     as the checks that paid it (its 'pay_by': what each payment paid the line's service) are short after what their claims

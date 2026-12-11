@@ -1,0 +1,43 @@
+--- a/remitwatch/selfcheck.py	2026-12-11 14:34:20.000000000 +0000
++++ b/remitwatch/selfcheck.py	2026-12-11 15:46:56.178512879 +0000
+@@ -6124,12 +6124,17 @@
+             if fa:
+                 conn.execute(f"DROP TABLE IF EXISTS temp.{fa}")
+         self.reasons: dict[tuple, set] = defaultdict(set)
++        self.pr_posted: set[tuple] = set()
+         if _has_table(conn, "ema_line_reasons") and _has_table(conn, "ema_lines"):
+             for bill, link, svc, cpt, code, cls in conn.execute(
+                     """SELECT l.bill, r.link, r.svc, r.cpt, r.code, r.reason_class FROM ema_line_reasons r
+                        JOIN ema_lines l ON l.link = r.link AND l.svc = r.svc AND l.cpt = r.cpt
+-                       WHERE r.svc >= ? AND r.reason_class NOT IN ('routine', 'patient', 'none')""", (SERVICE_FROM,)):
+-                self.reasons[(bill or self.bill_of_link.get(int(link)) or f"link:{link}", str(svc)[:10], cpt or "")].add((str(code), cls))
++                       WHERE r.svc >= ? AND r.reason_class NOT IN ('routine', 'none')""", (SERVICE_FROM,)):
++                k = (bill or self.bill_of_link.get(int(link)) or f"link:{link}", str(svc)[:10], cpt or "")
++                if cls == "patient":
++                    self.pr_posted.add(k)
++                    continue
++                self.reasons[k].add((str(code), cls))
+         self.has_835 = _has_table(conn, "lines") and _has_table(conn, "claims")
+         bill = _bill_sql("l.patient_control_number")
+         if self.has_835:
+@@ -6743,8 +6748,11 @@
+     adjusted there or owed: the ledger's identity). A denial the payer priced (its allowed amount reported, nothing put on
+     the patient) that EMA wrote off left nothing there, and its allowed amount is the very money denied (the review's
+     denials_writeoffs-1); a line whose charge EMA holds no row of leaves nothing to read."""
++    want = max(0, int(e["allowed"]) - int(e["ins_paid"]))
++    if int(e["charges"]) == 0 and not e["first_charge"]:
++        return want if e.get("pr_posted") else 0
+     left = max(0, int(e["charges"]) - int(e["ins_paid"]) - int(e["adjusted"]))
+-    return min(max(0, int(e["allowed"]) - int(e["ins_paid"])), left)
++    return min(want, left)
+ 
+ 
+ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6801,6 +6809,7 @@
+     for key, e in facts.ema.items():
+         if not reached(e):
+             continue
++        e["pr_posted"] = key in facts.pr_posted
+         if e["charges"] < 0 or (e["charges"] == 0 and e["first_charge"]):
+             continue                            # EMA reversed the charge (a claim voided): nothing is billed, nothing owed
+         rs = facts.reasons.get(key, set())

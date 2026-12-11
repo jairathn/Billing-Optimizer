@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 10:21:12 +0000
-Subject: [PATCH 19/26] Money on the table: a test that the other service taken
+Subject: [PATCH 19/27] Money on the table: a test that the other service taken
  back is never settled by the joined one's payment again (TB14)
 
 With the whole claim reversed (11102's own $90 and 11103 answered as 11102, $50, both with no SVC06) and only $50 paid

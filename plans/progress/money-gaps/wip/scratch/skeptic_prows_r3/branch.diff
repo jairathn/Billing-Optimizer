@@ -1,0 +1,1181 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 6083897..86c0b47 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -325,11 +325,23 @@ A sweep of every listed item found items already worked or settled that the rule
+ - A whole-claim denial whose code the practice replaced on a corrected claim that the payer paid is done, recoded, when
+   every unpaid service on it was replaced that way.
+ - An item back in Work now after its work is listed under the work due now, never under its first problem's kind (the
+-  owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, or a
+-  payer's answer to the work, is "Follow up on work done"; a billing note RemitWatch cannot read, EMA showing the line
+-  settled or the patient paying what the payer put on the practice is "Check first". Every list, count, Today's plan and
+-  the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was done on
+-  hover and the last day to file beside it. "Chase the payer" stays the claims no payer ever answered.
++  owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, a payer's
++  answer to the work, or a payer that said it paid or forwarded the claim and sent nothing, is "Follow up with the payer";
++  a billing note RemitWatch cannot read, EMA showing the line settled or the patient paying what the payer put on the
++  practice is "Check first". So is an item the trace put back on Work now (something happened on its claim since it was
++  listed, and its wait passed or a payer answered since): its next step says what happened ("Check it before working it"),
++  never the appeal of its first denial. Every list, count, Today's plan and the export say so, and the item's row says
++  "Follow up now" or "Check first" where its date goes, with what happened on hover and the day to file by beside it: the
++  same day every other row and count goes by (the target date while it is open, then the payer's own limit).
++  Neither says someone worked the item: under some of these rules nobody at the practice did anything (a payer forwarded
++  the claim, EMA shows the line settled). None of these is ever appealed in bulk. "Chase the payer" stays every
++  claim no payer ever answered, worked once or not: one sent again and still unanswered, or forwarded to a carrier that
++  never paid, is counted in Today's "Chase claims the payer never answered", and its row says "Follow up now".
++  The analysis gives an item that kind. Between two analyses, an item waiting on the payer whose follow-up day has come
++  is on Work now's list, and its row says "Follow up" with that day, but it keeps its first problem's kind on the lists
++  and counts until the next analysis moves it back to Work now. The same holds for a person's "Already worked, waiting
++  on the payer" on its follow-up day. On the server the analysis runs when new files come in or a person changes an
++  item; on the serverless site, when someone presses "Run the analysis now" (the Data tab).
+ 
+ ### Skin substitutes (the label, and the owner's policy)
+ 
+@@ -498,7 +510,8 @@ item leaves Work now as accepted. The Write-off policy page counts it every week
+ reason, with what is still inside a window; it is never also counted as given up without a decision, and the Results tab
+ closes it as a person's decision in EMA, not the owner's policy. The keywords decide this, never the AI. Words that only
+ state a fact about the payer ("no appeal rights", "not appealable"), work not done yet ("not yet appealed", "for now"), or
+-work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read.
++work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read;
++its row then says "Decide by" its last day, never "Appeal by".
+ Where the AI reads the notes, it can keep such a note on Work now (when it reads more in it), never take one off on its
+ own reading. A note read before Dec 3, 2026 is read by a person first, until the next A/R reads it again. Reopen in its
+ panel puts it back as To do; a payer's answer, a send of the claim or a newer note brings it back by itself. An item's
+@@ -1104,7 +1117,7 @@ server's: on the Vercel site the page says so, and the exports keep going to the
+ 
+ With a fax line connected, an appeal goes to the payer in one click and is chased until the claim is paid or decided.
+ 
+-**One click.** On any list (the Worklist, a claim page), tick the items, or the box at the top of the list for all of them, and press **Appeal by fax**. Or press **Appeal everything appealable** at the top of the Worklist (or the Faxes page): every open item an appeal letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. For each item the site:
++**One click.** On any list (the Worklist, a claim page), tick the items, or the box at the top of the list for all of them, and press **Appeal by fax**. Or press **Appeal everything appealable** at the top of the Worklist (or the Faxes page): every open item an appeal letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. A Left out line names every such item it does not send, with why (paid, waiting, settled in EMA, likely paid, a follow-up due, check first and the rest), each opening its panel. For each item the site:
+ 
+ 1. reads the visit note from EMA where the appeal rests on it (a medical necessity or level denial, a bundled visit, a bundled procedure);
+ 2. has Claude review the note and write the paragraphs that justify the claim, quoting the note;
+@@ -1125,7 +1138,10 @@ An item that cannot go is held, with why:
+ - the remittances are more than two weeks behind (No appeal on old data, above): "Still unpaid in EMA: fax it anyway";
+ - the letter still has blanks, the practice's details are missing, or this site is not the one that sends faxes.
+ 
+-Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed.
++Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed. Nor is an item the lists
++call "Follow up" or "Check first" ever faxed in bulk, even from a list drawn before the newest analysis: its panel says
++what to do first. A person's own fax from an item's panel goes by the appeal the item is about, whatever the lists call it
++now: an appeal whose every fax failed is offered "Send the appeal again" once its follow-up came due too.
+ 
+ **Setting up the line (once).** The service is SRFax (srfax.com): HIPAA plans, a business associate agreement for healthcare accounts, sending and receiving by an API. Sign up for a plan with a fax number, sign its business associate agreement, then set in the host's settings and redeploy:
+ 
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index f38b2d5..60404eb 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -5725,13 +5725,15 @@ def _record_action(action: dict) -> None:
+ 
+ 
+ def _appealable_cond() -> tuple[str, list]:
+-    """The items an appeal letter settles (remitwatch.fax.APPEALABLE), as a condition on the findings table."""
++    """The items an appeal letter settles (remitwatch.fax.APPEALABLE), as a condition on the findings table: by the kind
++    their signal names, as a person's own fax goes (appeals_send), whatever their state says is due now. An item the lists
++    call a follow-up or a check first (states.WORK_AGAIN) is one of them still: the bulk rule leaves it out and the Left
++    out line names it (api._bulk_rule, _left_out_reason), never silently (the review of 11 Dec 2026)."""
+     from . import fax
+     from .insights import kind_sql
+     parts, params = [], []
+-    cols = _columns()
+     for k in fax.APPEALABLE:
+-        c, p = kind_sql(k, cols)
++        c, p = kind_sql(k)
+         parts.append(c)
+         params += p
+     return "(" + " OR ".join(parts) + ")", params
+@@ -6371,12 +6373,16 @@ CHECK_FIRST = ("settled_in_ema", "likely_paid", "note_paid")
+ EMA_SHOWS_PAID = ("paid_after", "no_balance")
+ CLOSED_STATES = {"done": "it was found paid or settled", "accepted": "it is accepted (let go, lost, or the owner's write-off policy)",
+                  "expired": "every window to appeal it has closed"}
++# an item back in Work now after its work (states.WORK_AGAIN), by the kind of work due now: why a bulk appeal leaves it out
++AGAIN_WORDS = {"follow": "a follow-up with the payer is due on it first (its panel says what to ask)",
++               "check": "a person checks it first (its panel says what to check)"}
+ # why an open item a letter settles is not on the bulk list, in the "Left out" line's words and order
+ LEFT_OUT = (("paid", "paid"), ("waiting", "waiting"), ("credit", "credit"), ("reprocessed", "reprocessed"), ("settled", "settled in EMA"),
+-            ("likely_paid", "likely paid"), ("never_payable", "never payable under the payer's rule"), ("no_date", "no filing date"),
+-            ("no_state", "state not worked out yet"), ("other", "other"))
++            ("likely_paid", "likely paid"), ("never_payable", "never payable under the payer's rule"), ("follow_up", "follow-up due"),
++            ("check_first", "check first"), ("no_date", "no filing date"), ("no_state", "state not worked out yet"), ("other", "other"))
+ LEFT_OUT_WORDS = dict(BLOCK_WORDS, settled="EMA shows it settled: find which payer paid", no_date="no filing date on file: its panel says what to check",
+-                      no_state="the run has not worked out its state yet", other="not an item to appeal now")
++                      no_state="the run has not worked out its state yet", other="not an item to appeal now",
++                      follow_up=AGAIN_WORDS["follow"], check_first=AGAIN_WORDS["check"])
+ 
+ 
+ def _bulk_ready(cols: set[str]) -> bool:
+@@ -6384,10 +6390,25 @@ def _bulk_ready(cols: set[str]) -> bool:
+     return {"work_state", "appeal_block"} <= cols
+ 
+ 
++def _bulk_rule(cols: set[str]) -> str:
++    """BULK_RULE on the copy at hand, and never an item back in Work now after its work (states.WORK_AGAIN: the lists call
++    it a follow-up or a check first, whatever its signal), where the copy keeps the state rule; a copy without it lists
++    every item by its signal, as every list there does. The rules are code's own names, written into the SQL; one '?'
++    (today), as BULK_RULE. The review of 11 Dec 2026: a page drawn before a run could fax such an item in bulk."""
++    if "state_rule" not in cols:
++        return BULK_RULE
++    from .states import WORK_AGAIN
++    names = ",".join("'" + r + "'" for r in sorted(WORK_AGAIN))
++    return f"{BULK_RULE} AND COALESCE(state_rule,'') NOT IN ({names})"
++
++
+ def _left_out_reason(r: dict) -> str:
+     """Why an open item an appeal letter would settle is not on the bulk list (LEFT_OUT): paid, waiting, credit,
+     reprocessed, settled (EMA shows the line settled, or the patient paid it), likely paid (the archive), never payable
+-    under the payer's published rule (the owner's decision 4), no filing date, no state worked out yet, or other."""
++    under the payer's published rule (the owner's decision 4), a follow-up or a check first due on it (back in Work now
++    after its work, states.WORK_AGAIN: the lists call it that whatever its signal), no filing date, no state worked out
++    yet, or other."""
++    from .states import WORK_AGAIN
+     block = r.get("appeal_block")
+     if block in ("paid", "credit", "reprocessed", "waiting", "likely_paid", "never_payable"):
+         return block
+@@ -6400,6 +6421,9 @@ def _left_out_reason(r: dict) -> str:
+         return "waiting"
+     if r.get("category") == "refund" or r.get("signal") == "CREDIT_BALANCE":
+         return "credit"
++    again = WORK_AGAIN.get(str(r.get("state_rule") or ""))
++    if again:
++        return "follow_up" if again == "follow" else "check_first"
+     if r.get("work_state") is None:
+         return "no_state"
+     if not r.get("appeal_deadline"):
+@@ -6477,11 +6501,14 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
+         return held("no_remittance", NO_REMITTANCE_MESSAGE)
+     if body.get("bulk"):
+         # the bulk list's rule, read again on the item as it is now, and the item's own next step (unit B's rule and unit
+-        # D's appeal_ok): a paid, settled, credited, reprocessed or waiting line is never appealed in bulk
++        # D's appeal_ok): a paid, settled, credited, reprocessed or waiting line is never appealed in bulk, nor one the lists
++        # call a follow-up or a check first (states.WORK_AGAIN), whatever its signal
+         cols = _columns()
+-        ok = _bulk_ready(cols) and one(f"SELECT 1 FROM findings WHERE finding_id=? AND {BULK_RULE}", (fid, _day(0))) is not None
++        ok = _bulk_ready(cols) and one(f"SELECT 1 FROM findings WHERE finding_id=? AND {_bulk_rule(cols)}", (fid, _day(0))) is not None
+         if not ok:
+-            why = BLOCK_WORDS.get(f.get("appeal_block") or "") or (
++            from .states import WORK_AGAIN
++            again_kind = WORK_AGAIN.get(str(f.get("state_rule") or "")) if "state_rule" in cols else None
++            why = BLOCK_WORDS.get(f.get("appeal_block") or "") or AGAIN_WORDS.get(again_kind or "") or (
+                 "it is not an open item to work now inside its window" if _bulk_ready(cols) else "this site has not worked out the items' states yet")
+             return held("left_out", f"Not sent in bulk: {why}.")
+         fine, why = _appeal_ok_now(fid)
+@@ -6724,12 +6751,12 @@ def _yes_ai(v: Any) -> bool:
+ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit: int = Query(2000, ge=1, le=5000), family: Optional[str] = None,
+                        flag: Optional[str] = None, _: str = Depends(require_auth)):
+     """What "Appeal everything appealable" sends: unit B's rule exactly (BULK_RULE: open, work now, nothing blocking an
+-    appeal, an appeal by its action, inside its window, no refund and no claim to chase, fix, post, bill or decide) for the
+-    items an appeal letter settles, soonest window first; each is checked again against its own next step when it is sent.
+-    With it, what is left out and why ("Left out: N items (paid M, waiting K, credit C, reprocessed R)", each item listed)
+-    and what stands in the way (payers with no fax number yet, the fax line, the practice's details, EMA). `family`: the
+-    Worklist's Service filter, so the list is the services the page shows (an unknown one is a 400); `flag`: its Flags
+-    filter (remitwatch.flags), the same way."""
++    appeal, an appeal by its action, inside its window, no refund and no claim to chase, fix, post, bill or decide, and
++    nothing the lists call a follow-up or a check first: _bulk_rule) for the items an appeal letter settles, soonest window
++    first; each is checked again against its own next step when it is sent. With it, what is left out and why ("Left out:
++    N items (paid M, waiting K, credit C, reprocessed R)", each item listed) and what stands in the way (payers with no fax
++    number yet, the fax line, the practice's details, EMA). `family`: the Worklist's Service filter, so the list is the
++    services the page shows (an unknown one is a 400); `flag`: its Flags filter (remitwatch.flags), the same way."""
+     from . import fax, modmed
+     from .insights import work_type
+     fam = _family_sql(family, _columns())       # refused before anything else, paused or not
+@@ -6744,15 +6771,18 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
+     chosen = ([payer] if payer else []) + (list(fam[1]) if fam else [])
+     today = _day(0)
+     if _bulk_ready(cols):
++        bulk, rule = _bulk_rule(cols), ("state_rule" if "state_rule" in cols else "NULL")
+         items = rows(f"""SELECT finding_id, payer_group, signal, actionable, carc, shortfall_cents, appeal_deadline FROM findings
+-                         WHERE {cond} AND {BULK_RULE} AND claim_key IS NOT NULL{by_choice}
++                         WHERE {cond} AND {bulk} AND claim_key IS NOT NULL{by_choice}
+                          ORDER BY appeal_deadline, COALESCE(shortfall_cents, 0) DESC, finding_id LIMIT ?""",
+                       (*params, today, *chosen, limit))
+-        # the open items in their windows a letter would settle that the rule leaves out, each with why
+-        out_rows = rows(f"""SELECT finding_id, payer_group, signal, category, shortfall_cents, appeal_deadline, work_state, appeal_block FROM findings
++        # the open items in their windows a letter would settle that the rule leaves out, each with why (an item the lists
++        # call a follow-up or a check first among them, by its state rule)
++        out_rows = rows(f"""SELECT finding_id, payer_group, signal, category, shortfall_cents, appeal_deadline, work_state, appeal_block,
++                                   {rule} AS state_rule FROM findings
+                             WHERE {cond} AND status IN ('open','in_progress') AND COALESCE(stale,0)=0
+                             AND (appeal_deadline IS NULL OR appeal_deadline >= ?){by_choice}
+-                            AND NOT COALESCE(({BULK_RULE} AND claim_key IS NOT NULL), 0)
++                            AND NOT COALESCE(({bulk} AND claim_key IS NOT NULL), 0)
+                             ORDER BY COALESCE(shortfall_cents, 0) DESC, finding_id""",
+                         (*params, today, *chosen, today))
+     else:
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index 16e8d50..e33b850 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -44,12 +44,16 @@ WORK_TYPES: list[dict] = [
+      "how": "EMA shows the claim sent and unpaid, and no answer from the payer has come back. Look it up on the payer's portal "
+             "(or call). Not on file: send it again within the first-filing limit (see the filing window on the item). Rejected: "
+             "correct it in EMA and send it again. Denied or paid: get the remittance or the EOB and work it here."},
+-    {"key": "follow", "label": "Follow up on work done", "needs": "The item's history, and the payer's portal or phone line",
+-     "short": "Done once and nothing came, or the payer answered: follow up.",
+-     # states.WORK_AGAIN: an item back in Work now after its work (route_of's 'call' route), whatever its signal's own kind
+-     "how": "Someone already worked this item (the claim sent again, an appeal, the second payer billed, a call) and the payer "
+-            "has not answered in its usual time, or answered and its answer needs working. Read what was done in the item's "
+-            "history, look the claim up on the payer's portal or call, then work the answer or record what you found."},
++    {"key": "follow", "label": "Follow up with the payer", "needs": "The item's history, and the payer's portal or phone line",
++     "short": "Ask the payer where it stands, or work its answer.",
++     # states.WORK_AGAIN: an item in Work now under a follow-up rule (route_of's 'call' route), whatever its signal's own
++     # kind. Not every one follows a person's work (a payer forwarded the claim or said it paid; the archive's reversal), so
++     # the words never say someone worked it (the review of 11 Dec 2026)
++     "how": "The payer owes an answer, or gave one that needs working. Work sent to it may have had no answer in its usual "
++            "time (a claim sent again, an appeal, the second payer billed, a call). It may have answered, paid short or taken "
++            "its answer back. Or it said it paid or forwarded the claim and nothing came. The item's next step says what "
++            "happened and what to ask: look the claim up on the payer's portal or call, then work the answer or record what "
++            "you found."},
+     {"key": "bill", "label": "Bill the second payer", "needs": "The first payer's remittance and the second payer's details in EMA",
+      "short": "Send the claim to the second payer.",
+      "how": "The first payer paid and left a share a second payer on file should pay, and nothing has come from it. Send the "
+@@ -190,12 +194,19 @@ SHORT_LABELS: dict[str, str] = {
+ 
+ 
+ def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None) -> str:
+-    """The kind of work an item takes (WORK_TYPES): what is due now when its state says the work was done and it is back
+-    in Work now (states.WORK_AGAIN: a follow-up, or a check first), else what its signal's problem takes. `rule` is the
+-    item's state rule as the run stored it (findings.state_rule); kind_sql reads it the same way."""
+-    from .states import WORK_AGAIN
+-    if rule and rule in WORK_AGAIN:
++    """The kind of work an item takes (WORK_TYPES): what is due now when its state says it is back in Work now after its
++    work (states.WORK_AGAIN: a follow-up, or a check first), else what its signal's problem takes. A claim no payer ever
++    answered stays "chase" while its follow-up has had no answer either (states.STILL_UNANSWERED). `rule` is the item's
++    state rule as the run stored it (findings.state_rule); kind_sql reads it the same way."""
++    from .states import STILL_UNANSWERED, WORK_AGAIN
++    own = _signal_kind(signal, actionable, carc)
++    if rule and rule in WORK_AGAIN and not (own == "chase" and rule in STILL_UNANSWERED):
+         return WORK_AGAIN[rule]
++    return own
++
++
++def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
++    """The kind of work its signal names (work_type with no state rule)."""
+     if signal in CLAIM_DENIALS:
+         if actionable == "correct_and_resubmit":
+             return "fix"
+@@ -208,18 +219,23 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
+ def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
+     """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted. `cols`, the
+     findings table's columns: where it keeps state_rule, an item back in Work now after its work (states.WORK_AGAIN) is of
+-    the kind its rule names, never of its signal's, as work_type reads it; a store without the column goes by the signal."""
++    the kind its rule names, never of its signal's, as work_type reads it, but a claim no payer ever answered keeps
++    "chase" under a rule that still means no answer (states.STILL_UNANSWERED); a store without the column goes by the
++    signal."""
+     base, params = _signal_kind_sql(kind)
+     if not cols or "state_rule" not in cols:
+         return base, params
+-    from .states import WORK_AGAIN
++    from .states import STILL_UNANSWERED, WORK_AGAIN
+     again = sorted(WORK_AGAIN)
+     mine = sorted(r for r, k in WORK_AGAIN.items() if k == kind)
+-    out = f"({base} AND COALESCE(state_rule,'') NOT IN ({','.join('?' * len(again))}))"
+-    params = params + again
++    still, chase = sorted(STILL_UNANSWERED), sorted(sg for sg, k in SIGNAL_WORK.items() if k == "chase")
++    # kept by its signal: no such rule, or a claim nobody answered whose rule still means no answer (never NULL: COALESCE)
++    keep = (f"(COALESCE(state_rule,'') IN ({','.join('?' * len(still))}) AND COALESCE(signal,'') IN ({','.join('?' * len(chase))}))")
++    out = f"({base} AND (COALESCE(state_rule,'') NOT IN ({','.join('?' * len(again))}) OR {keep}))"
++    params = params + again + still + chase
+     if mine:
+-        out = f"({out} OR COALESCE(state_rule,'') IN ({','.join('?' * len(mine))}))"
+-        params += mine
++        out = f"({out} OR (COALESCE(state_rule,'') IN ({','.join('?' * len(mine))}) AND NOT {keep}))"
++        params += mine + still + chase
+     return out, params
+ 
+ 
+@@ -228,6 +244,11 @@ def _work_again() -> dict[str, str]:
+     return dict(WORK_AGAIN)
+ 
+ 
++def _still_unanswered() -> list[str]:
++    from .states import STILL_UNANSWERED
++    return sorted(STILL_UNANSWERED)
++
++
+ def _rule_col(conn: sqlite3.Connection) -> str:
+     """findings.state_rule as SQL, or NULL on a store or copy that does not keep it yet (work_type then goes by the signal)."""
+     return "state_rule" if "state_rule" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
+@@ -1419,5 +1440,6 @@ def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
+             "statuses": STATUS_LABELS,
+             "claim_kinds": {k: sorted(v) for k, v in CLAIM_KIND_CARCS.items()},
+             # an item back in Work now after its work: the kind its state rule names (states.WORK_AGAIN, work_type), for
+-            # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf)
+-            "work_again": _work_again()}
++            # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf); and the rules under which a
++            # claim no payer ever answered stays "chase" (states.STILL_UNANSWERED)
++            "work_again": _work_again(), "still_unanswered": _still_unanswered()}
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 61d2d76..9feaf1a 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -189,23 +189,33 @@ RATE_KEPT_SIZES = frozenset({CORRECTED_REST})
+ # state rules the dashboard's copy cannot decide again: it keeps no keyed name to tie another claim's answer to the
+ # patient (ema_reports.KEY_COLUMNS, no key salt), so its panel shows the state the run stored (story._state_of)
+ COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE})
+-# The Work now rules whose work is a call (route_of's 'call' route: the work was done and nothing came, or a payer answered
+-# it) and those a person decides first ('decide': EMA shows it settled, a note RemitWatch cannot read, the patient paid what
+-# the payer put on the practice)
++# The Work now rules whose work is a call (route_of's 'call' route: work went to the payer and nothing came, or a payer
++# answered it, or the payer said it paid or forwarded the claim and nothing came) and those a person decides first
++# ('decide': EMA shows it settled, a note RemitWatch cannot read, the patient paid what the payer put on the practice, and
++# remitwatch.hindsight's two Work now rules, whose words are "Check it before working it": something happened on the claim
++# since it was listed and the wait for its answer passed (touched_unsettled), or a payer answered after it
++# (touched_answered)). Every route here is in ROUTE_BLOCKS, so a run gives each such item an appeal_block and no bulk
++# appeal takes it (the review of 11 Dec 2026: hindsight's two kept their signal's appeal route and went out in bulk)
+ CALL_RULES = ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
+               "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
+               "new_claim_denied_in_ema", CORRECTED_SHORT_RULE)
+-DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid")
++DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid",
++                "touched_unsettled", "touched_answered")
+ # The kind of work (insights.WORK_TYPES) an item takes while it is in Work now under one of these rules, in place of the
+ # kind its signal names (insights.work_type): every list, count, export and row says what is due now, never the item's
+ # first problem. A call is "follow", a kind of its own: "chase" stays the claims no payer ever answered (Today's "Chase
+-# claims the payer never answered" opens exactly those). The owner, 11 Dec 2026: the practice manager kept meeting items "already worked" on the lists; a second
+-# payer billed six weeks ago with no answer since was shown as "Bill the second payer, bill by ...". Each rule here is given
+-# with Work now only (decided_no_appeal, given with Accepted too, is left out: a person's decision is its own kind), and
+-# remitwatch.hindsight's two Work now rules join them: the wait after a person's activity passed (touched_unsettled), and a
+-# payer answered after it (touched_answered).
+-WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, "touched_unsettled": "follow",
+-                              **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}, "touched_answered": "check"}
++# claims the payer never answered" opens exactly those). A decision is "check". The owner, 11 Dec 2026: the practice
++# manager kept meeting items "already worked" on the lists; a second payer billed six weeks ago with no answer since was
++# shown as "Bill the second payer, bill by ...". Each rule here is given with Work now only (decided_no_appeal, given with
++# Accepted too, is left out: a person's decision is its own kind).
++WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}}
++# The call rules under which no answer has come yet: work went to the payer (the claim sent again, a call, a follow-up a
++# person recorded) or a payer forwarded the claim to a carrier, and nothing came back in the payer's usual time. A claim no
++# payer ever answered (its signal's own kind is "chase": sent and never answered, forwarded and never paid) stays "Chase
++# the payer" under them (insights.work_type, kind_sql, the brief's still_unanswered for the rows), so Today's "Chase claims
++# the payer never answered" counts every such claim, worked once or not; its row still says "Follow up now". The review of
++# 11 Dec 2026: a claim sent again per EMA and still unanswered had left that step for a kind no step of Today's plan lists
++STILL_UNANSWERED = frozenset({"work_stale", "follow_up_due", "forwarded_late", "person_reported_follow_up"})
+ BILLED_PATIENT = "Billed the patient"
+ DONE_NOTE = "Done"
+ PATIENT_WAIT_DAYS = 60
+diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
+index b8cdca9..a918464 100644
+--- a/remitwatch/static/desk.js
++++ b/remitwatch/static/desk.js
+@@ -65,8 +65,9 @@ const LOW_CHANCE = 0.35, HIGH_CHANCE = 0.75;
+ // their own (/api/desk tiles.owner), whose click lists them (OWNER_FILT, the API's OWNER_GO)
+ const OWNER_FILT = {owner:'only', state:'work_now,waiting', status:'all', deadline:'', sort:'value'};
+ const OWNER_TIP = "Contract questions for the owner: a payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees. The owner settles each once with the payer or the vendor; no biller appeals them, so they are in none of the counts beside this.";
+-// the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8)
+-function byPayerView(f){ return f.kind === 'chase' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
++// the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8): the claims to
++// chase, and the follow-ups (due on the Waiting list, or in Work now under the kind Follow up with the payer)
++function byPayerView(f){ return f.kind === 'chase' || f.kind === 'follow' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
+ const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s write-off policy'],
+   ['st_expired','Expired','past every window'], ['cant_check','Can\'t be checked','the money reaches no source we read']];
+ const QUIET_STATE = {done:'done', accepted:'accepted', st_expired:'expired', cant_check:'cant_check'};
+@@ -548,8 +549,22 @@ function shortDay(d){
+   if(isNaN(x)) return String(d || '');
+   return x.toLocaleDateString('en-US', Object.assign({month:'short', day:'numeric', timeZone:'UTC'}, s.slice(0, 4) === String(siteDay()).slice(0, 4) ? {} : {year:'numeric'}));
+ }
++// the day a row is dated by, as every count above it dates the item (states.last_day, and dueOf's own cases below): our
++// target while it is open, then the payer's own limit, then a later window the run named (closes_on). {d, n, last} while
++// one is open (last: past our target, the last chance), {d, closed} once every one has closed, null with no date at all
++function rowDay(r){
++  const own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline, open = d => !!d && daysUntil(d) >= 0;
++  if(!own) return null;
++  if(open(own)) return {d: own, n: daysUntil(own)};
++  if(open(legal)) return {d: legal, n: daysUntil(legal), last: true};
++  if(r.closes_on && r.closes_on > own && open(r.closes_on)) return {d: r.closes_on, n: daysUntil(r.closes_on), last: true};
++  return {d: [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own, closed: true};
++}
+ function dueOf(b, r){
+-  const verb = DUE_VERB[kindFor(b, r)] || 'Due', own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
++  // a decision not to appeal that EMA's note records beside other work is a person's to confirm (states.py
++  // decided_no_appeal in Work now: "If that decision stands, Let go; if not, appeal by ..."): never "Appeal by" over it
++  const decide = r.state_rule === 'decided_no_appeal' && r.work_state === 'work_now';
++  const verb = (decide ? 'Decide by' : DUE_VERB[kindFor(b, r)]) || 'Due', own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
+   const est = /not confirmed/.test(r.deadline_basis || '') ? ' (an estimated rule: confirm it in the payer agreement)' : '';
+   const live = !r.status || r.status === 'open' || r.status === 'in_progress';
+   const left = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+@@ -557,13 +572,18 @@ function dueOf(b, r){
+     return {l1: `Follow up ${shortDay(r.follow_up_on)}`, l2: n <= 0 ? 'due now' : left(n), cls: n <= 0 ? 'due-now' : '',
+             title: 'Waiting on the payer. Follow up on ' + shortDay(r.follow_up_on) + (r.state_basis ? ': ' + r.state_basis : '')}; }
+   if(!live) return {l1: r.status === 'appealed' && r.appealed_at ? `Sent ${shortDay(practiceDate(r.appealed_at))}` : String(STATUS_WORDS[r.status] || r.status), l2: '', cls: 'muted', title: ''};
+-  // back in Work now after its work (b.work_again, states.WORK_AGAIN): what is due now, never the verb of its first problem
+-  // ("Bill by", "Appeal by" over a second payer billed weeks ago); what was done and what came of it on hover (the state's
+-  // basis), the last day to file beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager)
++  // in Work now under a follow-up or a check first (b.work_again, states.WORK_AGAIN): what is due now, never the verb of its
++  // first problem ("Bill by", "Appeal by" over a second payer billed weeks ago); what happened on hover (the state's
++  // basis), the day to file by beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager). The
++  // words never say it was worked: under some of these rules nobody at the practice did anything (a payer forwarded the
++  // claim or said it paid, EMA shows the line settled). Its day is the one every other row and every count above it uses
++  // (rowDay: our target while it is open), never the latest day still open, so an item Today counts as closing this week
++  // says so (the review of 11 Dec 2026)
+   const again = (b.work_again || {})[r.state_rule];
+-  if(again){ const last = [own, legal, r.closes_on].filter(d => d && daysUntil(d) >= 0).sort().pop();
+-    return {l1: again === 'follow' ? 'Follow up now' : 'Check first', l2: last ? `worked before; file by ${shortDay(last)}` : 'worked before',
+-            cls: 'due-now', title: r.state_basis || (again === 'follow' ? 'The work was done and nothing has come of it yet: follow up' : 'Check this before working it')}; }
++  if(again){ const day = rowDay(r);
++    const when = !day ? '' : day.closed ? `window closed ${shortDay(day.d)}` : `file by ${shortDay(day.d)}, ${day.last ? 'last chance' : left(day.n)}`;
++    return {l1: again === 'follow' ? 'Follow up now' : 'Check first', l2: when, cls: 'due-now', closed: !!(day && day.closed),
++            title: r.state_basis || (again === 'follow' ? 'Follow up with the payer: its next step says what to ask' : 'Check this before working it')}; }
+   // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
+   if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.closes_on || r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
+     const d = open.length ? open[open.length - 1] : days[days.length - 1];
+diff --git a/remitwatch/static/faxes.js b/remitwatch/static/faxes.js
+index 117a95b..eda70a3 100644
+--- a/remitwatch/static/faxes.js
++++ b/remitwatch/static/faxes.js
+@@ -2,7 +2,7 @@
+    appealable", the Faxes page (the payers' numbers, what went out, what came in, the follow-ups due), the item's faxes
+    in its panel, and the suggested templates on Bigger wins (remitwatch.lessons).
+    Loaded after features.js and uses the helpers of index.html and features.js ($, api, post, esc, money, money2, state,
+-   render, openDetail, kindFor, pl). */
++   render, openDetail, signalKindFor, pl). */
+ 
+ const FAX_KINDS = new Set(['note','rule','rate']);
+ // a stored moment's day where the practice is (today.js practiceDate), as the server says it; as written without it
+@@ -237,7 +237,9 @@ async function appealEverything(opts){
+ 
+ // ---------------------------------------------------------------- the item's panel
+ function faxDrawerHtml(f, r){
+-  const kind = state.brief ? kindFor(state.brief, f) : '';
++  // a person's own fax goes by the kind its signal names, as the server's send does, whatever the lists call it now (an
++  // appeal sent again once its follow-up came due; an item a person sends after checking it): today.js signalKindFor
++  const kind = state.brief ? signalKindFor(state.brief, f) : '';
+   const list = r.faxes || [], line = !!(state.meta && state.meta.fax);
+   const outs = list.filter(x => x.direction !== 'in');
+   // an appeal whose every try failed (a busy line, a number replaced since) can be sent again, to the number saved now
+diff --git a/remitwatch/static/features.js b/remitwatch/static/features.js
+index 54f5129..97dcdc9 100644
+--- a/remitwatch/static/features.js
++++ b/remitwatch/static/features.js
+@@ -961,7 +961,7 @@ function xpBind(f, x, r, d, done){
+   const fold = id => { const el = d.querySelector(id); if(el){ el.open = true; el.scrollIntoView({block:'start'}); } };
+   const eraText = (nx.steps || []).find(s => /ERA of the check/.test(s)) || '';
+   const act = {
+-    build_packet: () => { if(d.querySelector('#noteGo') && ['note'].includes(kindFor(state.brief || {}, f))) fold('#builderFold'); else { const b = d.querySelector('#btnAppeal'); if(b) b.click(); else fold('#builderFold'); } },
++    build_packet: () => { if(d.querySelector('#noteGo') && ['note'].includes(signalKindFor(state.brief || {}, f))) fold('#builderFold'); else { const b = d.querySelector('#btnAppeal'); if(b) b.click(); else fold('#builderFold'); } },
+     attach_note: () => { fold('#builderFold'); const i = d.querySelector('#noteFile'); if(i) i.focus(); },
+     find_note: () => { fold('#builderFold'); if(d.querySelector('#noteEma')) noteFromEma(f.finding_id, d); },
+     // the note goes in here, in the item's own appeal step (review d-6): its fold opens and its file field takes the focus;
+@@ -1103,7 +1103,8 @@ async function xpAccept(f, nx, err, say, d){
+ // is to the payer's confirmed number. A hold comes back in words, with the one answer a person may give where there is one
+ // (still unpaid in EMA; the code went out as billed).
+ async function xpFaxPreview(f, packets, d){
+-  const pk = (packets || [])[0], kind = state.brief ? kindFor(state.brief, f) : '';
++  // a rate request goes as its letter alone, by the kind its signal names (today.js signalKindFor), as the server sends it
++  const pk = (packets || [])[0], kind = state.brief ? signalKindFor(state.brief, f) : '';
+   if(!pk && kind !== 'rate'){
+     const b = d && d.querySelector('#builderFold'); if(b){ b.open = true; b.scrollIntoView({block:'start'}); }
+     const m = d && d.querySelector('#fxOneMsg'); const text = 'Build the packet first (below), so you can read it before it goes.';
+diff --git a/remitwatch/static/index.html b/remitwatch/static/index.html
+index 3256d0a..96ba029 100644
+--- a/remitwatch/static/index.html
++++ b/remitwatch/static/index.html
+@@ -645,7 +645,7 @@ function xpFill(f, r, x, d, id, seq){
+     panelBindNav(f, d);
+     // Let go asks why in the panel (a reason as a chip or in words), never in a browser box; saved, the next item opens
+     const lg = slot.querySelector('#letGoNext'); if(lg) lg.onclick = () => { if(!lg.disabled && !walkGuarded()) stOpen(f, d, seq, 'dismissed'); };
+-    const kind = state.brief ? kindFor(state.brief, f) : '', b = d.querySelector('#builderFold');
++    const kind = state.brief ? signalKindFor(state.brief, f) : '', b = d.querySelector('#builderFold');      // its appeal's own kind (today.js)
+     if(b && kind === 'note' && ['open','in_progress'].includes(f.status)) b.open = true;      // no next step to open it: open as before
+   } else {
+     state.detailX = x;
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index 4856fc6..d8fe904 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -64,16 +64,26 @@ async function goWorkFirst(filt, label){
+   openDetail(ids[0], {walk: true});
+ }
+ // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
+-// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); a whole claim denied by its action and reason
++// due now (b.work_again, from states.WORK_AGAIN: follow up with the payer, or check first); else by its signal (signalKindFor).
++// A claim no payer ever answered stays "chase" while its follow-up has had no answer either (b.still_unanswered, from
++// states.STILL_UNANSWERED), as Today's "Chase claims the payer never answered" counts it
+ function kindFor(b, r){
+-  const again = ((b && b.work_again) || {})[r.state_rule];
+-  if(again) return again;
++  const own = signalKindFor(b, r), again = ((b && b.work_again) || {})[r.state_rule];
++  if(!again || (own === 'chase' && ((b && b.still_unanswered) || []).includes(r.state_rule))) return own;
++  return again;
++}
++// the kind its signal names, whatever its state says is due now (insights.work_type with no state rule): a whole claim
++// denied by its action and reason. A person's own appeal by fax goes by it, as the server's send does (api.appeals_send):
++// the item's panel offers its fax, its packet and its letter's preview by it, so an appeal sent again after every fax
++// failed, or a letter a person sends after checking the item, is never refused by the page while the server takes it
++// (the review of 11 Dec 2026). The lists, the counts and a bulk send go by kindFor.
++function signalKindFor(b, r){
+   if(r.signal === 'CLAIM_DENIED_UNPAID'){
+     if(r.actionable === 'correct_and_resubmit') return 'fix';
+-    const ck = b.claim_kinds || {};
++    const ck = (b && b.claim_kinds) || {};
+     return Object.keys(ck).find(k => (ck[k]||[]).includes(String(r.carc||''))) || 'check';
+   }
+-  const lb = labelOf(b, r.signal);
++  const lb = labelOf(b || {}, r.signal);
+   return lb.work || ({correct_and_resubmit:'fix', appeal:'rule'}[r.actionable] || 'check');
+ }
+ const pl = (n, one, many) => `${Number(n||0).toLocaleString()} ${Number(n) === 1 ? one : (many || one + 's')}`;
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index c44e30c..1609d8d 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -3783,6 +3783,20 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+         return (f"Read EMA's billing note on this claim first ({_lower(st.get('state_basis') or '')}): if it records an appeal, a call or a "
+                 "resubmission, Log what happened > The payer is working on it, with what the note says; if it records a decision not to appeal, "
+                 f"Let go with that reason; otherwise {what}.", [], "Biller", ["open_in_ema", "log_outcome", "let_go", "copy_instructions"])
++    if rule in ("touched_unsettled", "touched_answered"):
++        # remitwatch.hindsight's two Work now rules: something happened on the claim since it was listed, and its words say
++        # what and what came of it ("Check it before working it"). A person checks that first (states.route_of: decide,
++        # never a bulk appeal); the work after it is the item's own, as if nobody had worked it, or the payer's new answer
++        if rule == "touched_answered":
++            then = "work the payer's new answer as the step says"
++        else:
++            nxt = S.route_of(fx, dict(st, rule="open", route=None), conn)
++            then = {"appeal": "appeal it", "corrected": "send the corrected claim", "rate": "ask the payer to reprocess it",
++                    "call": "ask the payer where it stands", "cob": "find the plan that pays first"}.get(nxt, "work it")
++        return ((st.get("state_basis") or "Something happened on this claim since it was listed. Check it before working it.").strip(),
++                ["Open the claim in EMA (and the payer's portal): read what was done on it since it was listed, and any answer since.",
++                 f"If that settled it, close it with what settled it (Log what happened); if not, {then}."],
++                "Biller", ["open_in_ema", "copy_instructions", "log_outcome", "let_go"])
+     late = st.get("late_window") if rule in LATE_RULES else None
+     if late and late.get("process") == "reopening":
+         other = _open_answer(st, today)
+diff --git a/tests/fax_kind_check.js b/tests/fax_kind_check.js
+new file mode 100644
+index 0000000..c92b289
+--- /dev/null
++++ b/tests/fax_kind_check.js
+@@ -0,0 +1,65 @@
++// The item's panel offers a person's own fax by the kind its signal names, as the server's send does (api.appeals_send),
++// whatever the lists call the item now (the review of 11 Dec 2026; invented data):
++// - "Send the appeal again" for an appeal whose every fax failed, also once its follow-up came due (follow_up_due, block
++//   'call', which faxes.js SENT_BLOCKS lists for exactly this);
++// - "Appeal by fax" for an open item a store analysed before its block holds under the trace's rule (no block);
++// - the preview of a rate letter, which needs no packet, whatever the state rule (features.js xpFaxPreview).
++// A block still decides (an item whose next step is a check offers no fax), and the lists still call these items a
++// follow-up or a check first (today.js kindFor): only the fax paths go by the signal (signalKindFor).
++// Usage: node fax_kind_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
++const fs = require('fs'), vm = require('vm'), path = require('path');
++const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
++const html = read('index.html');
++const grab = (src, re) => { const m = src.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
++const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc = [^\n]*\n/, /const SIGNAL_HELP = \{[\s\S]*?\n\};/].map(re => grab(html, re)).join('\n');
++const BRIEF = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
++const els = {};
++const el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', className: '', open: false, dataset: {},
++  classList: { add() {}, remove() {}, contains: () => true }, scrollIntoView() {}, querySelector: q => el(q.replace('#', '')),
++  querySelectorAll: () => [] });
++const ctx = { console, state: { brief: BRIEF, meta: { fax: true } }, api: async () => ({ letter: 'LETTER' }), post: async () => ({}),
++              render: async () => {}, openDetail: () => {}, closeDetail: () => {}, showPhi: () => false, $: q => el(q.replace('#', '')) };
++vm.createContext(ctx);
++for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js'), read('faxes.js')]) vm.runInContext(src, ctx);
++
++const failed = { faxes: [{ direction: 'out', status: 'failed', number: '8005550142', created_at: '2026-10-01T10:00:00' }] };
++const none = { faxes: [] };
++const base = { finding_id: 'z1', signal: 'EM_BUNDLED_MOD25', actionable: 'appeal', carc: '97', claim_key: 'k1', payer_group: 'Plan A' };
++const item = x => Object.assign({}, base, x);
++const cases = {
++  // its failed fax's Marked Sent, inside the payer's time: waiting
++  again_waiting: [item({ status: 'appealed', state_rule: 'work_waiting', appeal_block: 'waiting' }), failed],
++  // the same appeal once its follow-up day passed: follow_up_due, block 'call'
++  again_due: [item({ status: 'appealed', state_rule: 'follow_up_due', appeal_block: 'call' }), failed],
++  // an open item the trace put back, as a store analysed before its block holds it
++  open_touched: [item({ status: 'open', state_rule: 'touched_answered', appeal_block: null }), none],
++  open_plain: [item({ status: 'open', state_rule: 'open', appeal_block: null }), none],
++  // the same item as the analysis now leaves it: its next step is a check, so no fax beside it
++  open_checked: [item({ status: 'open', state_rule: 'touched_answered', appeal_block: 'check_first' }), none],
++};
++const out = {};
++for (const [k, [f, r]] of Object.entries(cases)) {
++  const h = ctx.faxDrawerHtml(f, r);
++  out[k] = { again: /Send the appeal again/.test(h), fax: /Appeal by fax/.test(h), listed_as: ctx.kindFor(BRIEF, f) };
++}
++const d = { querySelector: q => el('d_' + q.replace('#', '')) };
++(async () => {
++  for (const rule of ['open', 'touched_unsettled', 'follow_up_due']) {
++    for (const k of Object.keys(els)) delete els[k];
++    const f = { finding_id: 'r1', signal: 'UNDERPAID_VS_OWN_RATE', actionable: 'appeal', status: 'open', state_rule: rule, payer_group: 'Plan A',
++                shortfall_cents: 4000, claim_key: 'k1' };
++    await ctx.xpFaxPreview(f, [], d);
++    out['rate_' + rule] = { asked_for_a_packet: /Build the packet first/.test(el('d_fxOneMsg').textContent + el('d_xpErr').textContent),
++                            preview_open: /Send the fax/.test(el('modalBox').innerHTML) };
++  }
++  const checks = {
++    again_waiting: out.again_waiting.again && !out.again_waiting.fax,
++    again_due: out.again_due.again && out.again_due.listed_as === 'follow',
++    open_touched: out.open_touched.fax && out.open_touched.listed_as === 'check',
++    open_plain: out.open_plain.fax && out.open_plain.listed_as === 'note',
++    open_checked: !out.open_checked.fax && !out.open_checked.again,
++    rate_letters: ['open', 'touched_unsettled', 'follow_up_due'].every(k => out['rate_' + k].preview_open && !out['rate_' + k].asked_for_a_packet),
++  };
++  console.log(JSON.stringify({ out, checks }));
++  process.exit(Object.values(checks).every(Boolean) ? 0 : 1);
++})().catch(e => { console.error(e); process.exit(1); });
+diff --git a/tests/test_api_review.py b/tests/test_api_review.py
+index 3025c4f..73fc5ea 100644
+--- a/tests/test_api_review.py
++++ b/tests/test_api_review.py
+@@ -822,6 +822,17 @@ def test_send_again_still_goes_when_it_waits_only_on_its_own_failed_fax(site, mo
+     assert r["status"] == "sent" and len(site.line.sent) == 1, r
+ 
+ 
++def test_send_again_still_goes_once_its_follow_up_came_due(site, monkeypatch):  # noqa: F811
++    """The review of 11 Dec 2026: once the follow-up day of an appeal whose every fax failed has passed, the run gives it
++    follow_up_due with the 'call' block, and the lists call it a follow-up. A person's own second try still goes (it is
++    sent by its signal's kind): the panel offers it too (tests/fax_kind_check.js)."""
++    fid = _ready_to_fax(site, monkeypatch, status="appealed", appealed_at="2026-10-01T10:00:00+00:00", work_state="work_now",
++                        appeal_block="call", state_rule="follow_up_due", follow_up_on="2026-11-01")
++    _failed_try(site.db, fid)
++    r = site.c.post("/api/appeals/send", json={"finding_id": fid}, headers=XHR).json()
++    assert r["status"] == "sent" and len(site.line.sent) == 1, r
++
++
+ @pytest.mark.parametrize("block", ["settled_in_ema", "likely_paid"])
+ def test_a_line_ema_shows_settled_or_the_archive_shows_likely_paid_goes_only_after_a_person_checked(site, monkeypatch, block):  # noqa: F811
+     """Review C1 (medium): the one-item send held only paid, credit, reprocessed and waiting; a line EMA shows settled, or
+@@ -834,6 +845,39 @@ def test_a_line_ema_shows_settled_or_the_archive_shows_likely_paid_goes_only_aft
+     assert r["status"] == "sent" and len(site.line.sent) == 1, r
+ 
+ 
++@pytest.mark.parametrize("rule", ["touched_answered", "touched_unsettled", "follow_up_due", "note_unread"])
++def test_a_bulk_send_never_faxes_an_item_the_lists_call_a_follow_up_or_a_check(site, monkeypatch, rule):  # noqa: F811
++    """The review of 11 Dec 2026 (its first and worst defect): an item every list calls a follow-up or a check first
++    (states.WORK_AGAIN) was faxed by a bulk send, a ticked row on a page drawn before the run: the send re-checked only the
++    bulk rule, and hindsight's two rules left the item no appeal_block. The rate letter of the fax world, held under such a
++    rule with no block (hindsight's two, a follow-up, a check; tests/test_work_again.py sends every rule of the table on
++    both hosts), is never faxed in bulk; under no such rule the same letter goes."""
++    from remitwatch import states
++    assert rule in states.WORK_AGAIN
++    fid = _ready_to_fax(site, monkeypatch, status="open", work_state="work_now", appeal_block=None, state_rule=rule)
++    r = site.c.post("/api/appeals/send", json={"finding_id": fid, "bulk": True}, headers=XHR).json()
++    assert (r["status"], r.get("code")) == ("held", "left_out") and site.line.sent == {}, (rule, r)
++    conn = sqlite3.connect(site.db)
++    conn.execute("UPDATE findings SET state_rule='open' WHERE finding_id=?", (fid,))
++    conn.commit()
++    conn.close()
++    r = site.c.post("/api/appeals/send", json={"finding_id": fid, "bulk": True}, headers=XHR).json()
++    assert r["status"] == "sent" and len(site.line.sent) == 1, r
++
++
++@pytest.mark.parametrize("rule,block,reason", [("settled_in_ema", "settled_in_ema", "settled"), ("touched_answered", None, "check_first"),
++                                               ("follow_up_due", "call", "follow_up")])
++def test_the_bulk_lists_left_out_line_names_an_open_letter_the_lists_call_a_follow_up_or_a_check(site, monkeypatch, rule, block, reason):  # noqa: F811
++    """The review of 11 Dec 2026: "Appeal everything appealable" names what it leaves out and why. The fax world's rate
++    letter, EMA showing its line settled, or put back by the trace (a store analysed before its block), or its follow-up
++    due, was neither listed nor left out: it vanished from the view. It is left out, with why."""
++    fid = _ready_to_fax(site, monkeypatch, status="open", work_state="work_now", appeal_block=block, state_rule=rule)
++    a = site.c.get("/api/appeals/appealable").json()
++    assert fid not in {i["finding_id"] for i in a["items"]}
++    left = {i["finding_id"]: i["reason"] for i in a["left_out"]["items"]}
++    assert left.get(fid) == reason, (rule, a["left_out"]["line"])
++
++
+ def test_one_item_inside_the_payers_own_limit_is_sent_from_its_panel(site, monkeypatch):  # noqa: F811
+     """Review C1 (high), orchestrator decision 2: an item past its safe date but inside the payer's own limit is appealed
+     one at a time from its panel; the send held it as expired on the safe date alone. Past both dates it is held, and the
+diff --git a/tests/test_ema_pages.py b/tests/test_ema_pages.py
+index 27500b4..4bbc0a9 100644
+--- a/tests/test_ema_pages.py
++++ b/tests/test_ema_pages.py
+@@ -1176,7 +1176,8 @@ vm.runInContext(read('faxes.js'), ctx);
+   const fax = (block) => ctx.faxDrawerHtml({ finding_id: 'z', signal: 'X', status: 'appealed', claim_key: 'k', appeal_block: block },
+                                             { faxes: [{ direction: 'out', status: 'failed', number: '8005550142', created_at: '2026-05-01T10:00:00' }] });
+   ctx.state.brief = { labels: { X: { work: 'rate' } }, work_types: [] };
+-  vm.runInContext("kindFor = (b, r) => 'rate'", ctx);
++  // the kind a person's own fax goes by (today.js signalKindFor, not loaded here): the signal's, a rate letter
++  vm.runInContext("signalKindFor = (b, r) => 'rate'", ctx);
+   out.again_waiting = fax('waiting'); out.again_paid = fax('paid');
+   // no bulk button while bulk appeals are paused
+   ctx.state.meta.bulk_appeal = false; out.bulk_off = vm.runInContext('bulkOn()', ctx);
+diff --git a/tests/test_fax.py b/tests/test_fax.py
+index b52208e..f65519c 100644
+--- a/tests/test_fax.py
++++ b/tests/test_fax.py
+@@ -1576,3 +1576,44 @@ def test_a_follow_up_never_sends_again_a_note_taken_back(site):
+     assert r[note_id]["status"] == "held" and "taken back" in r[note_id]["reason"]
+     assert r[rate]["status"] == "sent"                  # the rate letter rests on no note: its request goes
+     assert not any("UPLOADED" in pdf_text(s["pdf"]) for s in line.to(PAYER_FAX)[2:])
++
++
++# --------------------------------------------------------------------------- the item's panel: a person's own fax
++def _panel_brief(tmp_path) -> str:
++    """The parts of the brief the item's panel reads (insights.brief), from the server's own tables, written for node."""
++    from remitwatch import insights, states
++    b = {"today": "2026-11-24", "work_types": insights.WORK_TYPES, "work_again": states.WORK_AGAIN,
++         "claim_kinds": {k: sorted(v) for k, v in insights.CLAIM_KIND_CARCS.items()},
++         "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
++                    for k, v in insights.SIGNAL_LABELS.items()}}
++    p = tmp_path / "brief.json"
++    p.write_text(json.dumps(b))
++    return str(p)
++
++
++def test_the_panel_offers_a_persons_own_fax_by_the_kind_its_signal_names(tmp_path):
++    """The review of 11 Dec 2026: the panel's fax box, the preview of a rate letter, the packet's button and the note's fold
++    went by the kind the lists show, while the server's send goes by the signal's (api.appeals_send). An appeal whose
++    every fax failed lost "Send the appeal again" once its follow-up came due, an open item the trace held lost "Appeal by
++    fax", and a rate letter under such a rule was told to build a packet it never has. tests/fax_kind_check.js, invented
++    rows; the server's half: tests/test_api_review.py (the appeal sent again once its follow-up came due)."""
++    import os
++    import shutil
++    import subprocess
++    node = shutil.which("node")
++    if not node:
++        pytest.skip("node is not installed")
++    here = os.path.dirname(os.path.abspath(__file__))
++    static = os.path.join(os.path.dirname(here), "remitwatch", "static")
++    r = subprocess.run([node, os.path.join(here, "fax_kind_check.js"), static, _panel_brief(tmp_path)], capture_output=True, text=True,
++                       timeout=120)
++    assert r.returncode == 0, r.stdout + r.stderr
++    # the packet's button (it opens the note's fold for an appeal with the note) and the note's fold opened where no next
++    # step is shown live in the panel's page: they read the signal's kind too, never the lists'
++    import re
++    src = {n: open(os.path.join(static, n), encoding="utf-8").read() for n in ("features.js", "index.html", "faxes.js")}
++    assert "build_packet: () => { if(d.querySelector('#noteGo') && ['note'].includes(signalKindFor(state.brief || {}, f)))" in src["features.js"]
++    preview = src["features.js"][src["features.js"].index("async function xpFaxPreview"):][:400]
++    assert "kind = state.brief ? signalKindFor(state.brief, f) : ''" in preview
++    assert "const kind = state.brief ? signalKindFor(state.brief, f) : '', b = d.querySelector('#builderFold');" in src["index.html"]
++    assert not re.search(r"(?<![A-Za-z])kindFor\(", src["faxes.js"])
+diff --git a/tests/test_trace_net.py b/tests/test_trace_net.py
+index 1593f65..64a9abd 100644
+--- a/tests/test_trace_net.py
++++ b/tests/test_trace_net.py
+@@ -53,12 +53,13 @@ def world(kind, tmp_path, monkeypatch):
+ 
+ 
+ def open_denial(store, ledger, tmp_path, extra=(), *, svc=SVC, denied_on="2026-03-28", posted=D(2026, 3, 31), as_of=D(2026, 5, 1),
+-                aging=D(2026, 4, 25)):
++                aging=D(2026, 4, 25), reason="16"):
+     """Claim 1 (EMA claim 1): a 99213 charged $150, denied by Blue Cross on Mar 28 (835 trace 1, paid $0, CO-16). EMA
+     posted the $0 answer on Mar 31 and left the $150 open. A later charge on EMA claim 99 carries Production's as_of to
+-    May 1. The A/R pairs claim 1 with EMA claim 1. (The keywords move the service, the denial and the reports' dates.)"""
++    May 1. The A/R pairs claim 1 with EMA claim 1. (The keywords move the service, the denial and the reports' dates, and
++    the denial's reason: CO-50, medical necessity, is an appeal with the visit note.)"""
+     remit(store, trace=F.check_no(1), paid_on=denied_on,
+-          claims=[{"pcn": F.claim_id(1), "lines": [(svc.isoformat(), "99213", 150, 0, [("CO", "16", 150)])]}])
++          claims=[{"pcn": F.claim_id(1), "lines": [(svc.isoformat(), "99213", 150, 0, [("CO", reason, 150)])]}])
+     rows = [charge(F.link_no(1), svc=svc), pay(F.link_no(1), F.check_no(1), 0, svc=svc, posted=posted),
+             charge(F.link_no(99), cpt="99212", patient=3, svc=D(2026, 3, 20), posted=as_of, status="Payment Pending")]
+     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=150, current=0, aging=aging, svc=svc)]
+@@ -183,6 +184,36 @@ def test_worked_then_denied_again_in_ema_is_work_now_with_that_answer_and_the_ne
+                                  "level, or send a corrected claim if the denial names something to fix.")
+ 
+ 
++@pytest.mark.parametrize("how", ["back", "answered"])
++def test_an_item_the_trace_put_back_is_checked_first_and_never_appealed_in_bulk(world, tmp_path, how):
++    """The review of 11 Dec 2026: a medical necessity denial (its own route an appeal with the visit note) that the trace put
++    back on Work now, after the wait (touched_unsettled) or on the payer's answer since the activity (touched_answered),
++    kept its appeal route: no appeal_block, on "Appeal everything appealable" and its bulk send, its next step "Appeal to
++    ...", while every list called it a check first. Its words say "Check it before working it": the route is a decision
++    (states.route_of), so the run blocks a bulk appeal (states.ROUTE_BLOCKS), and its next step says what happened."""
++    store, lg = world
++    if how == "back":
++        open_denial(store, lg, tmp_path, [worked()], reason="50")
++        run(store, today="2026-05-03")
++        today = "2026-06-03"
++    else:
++        open_denial(store, lg, tmp_path, [worked()] + ema_answer(D(2026, 4, 20), reason="50"), reason="50")
++        today = "2026-05-03"
++    run(store, today=today)
++    it = the_item(store)
++    assert (it["signal"], it["work_state"], it["state_rule"]) == (
++        "DENIED_MEDICAL_NECESSITY", "work_now", hindsight.RULE_BACK if how == "back" else hindsight.RULE_ANSWERED)
++    assert it["appeal_block"] == "check_first"
++    assert store.conn.execute(f"SELECT 1 FROM findings WHERE finding_id=? AND {api.BULK_RULE}", (it["finding_id"], today)).fetchone() is None
++    nxt = story.next_step(store.conn, it["finding_id"], today=today)
++    assert nxt["route"] == "decide" and nxt["appeal_ok"] is False, nxt
++    assert not {"build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
++    # the step is what the trace found ("Check it before working it"), never the appeal of the first denial
++    assert nxt["action"] == it["state_basis"], (nxt["action"], it["state_basis"])
++    from remitwatch import insights
++    assert insights.work_type(it["signal"], it["actionable"], it["carc"], it["state_rule"]) == "check"
++
++
+ REST_CHECK = "555002016"         # the check of Blue Cross's answer of Apr 20 (denied_again's trace for CO-16)
+ 
+ 
+diff --git a/tests/test_work_again.py b/tests/test_work_again.py
+index 5073c8d..9100d57 100644
+--- a/tests/test_work_again.py
++++ b/tests/test_work_again.py
+@@ -4,7 +4,7 @@ An item back in Work now after its work was done takes the kind of work its stat
+ The owner, 11 Dec 2026: the practice manager kept meeting items on the lists that were "already worked". A second payer
+ billed weeks ago with no answer since was listed as "Bill the second payer, bill by ...", a denial with a billing note in EMA
+ that RemitWatch cannot read as "Get the authorization": the kind of work came from the item's signal alone, while its state
+-said a follow-up (route_of's 'call' route: "Follow up on work done", a kind of its own, so "Chase the payer" stays the
++said a follow-up (route_of's 'call' route: "Follow up with the payer", a kind of its own, so "Chase the payer" stays the
+ claims no payer ever answered) or a check first ('decide') was due. Now every list, count, export and row reads
+ the kind from the state rule where it names one (states.WORK_AGAIN): insights.work_type, insights.kind_sql, Today's work,
+ the Worklist's kind counts, the brief's work_again, and the rows (today.js kindFor, desk.js dueOf: tests/worked_row_check.js).
+@@ -35,8 +35,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
+ 
+ # ---------------------------------------------------------------------------------------------------------- the table
+ def test_the_table_names_what_route_of_names_for_each_rule():
+-    """WORK_AGAIN is route_of's own word for these rules: a 'call' rule is a follow-up on work done, a 'decide' rule a check
+-    first. A person's decision not to appeal (also given with Accepted) keeps its signal's kind."""
++    """WORK_AGAIN is route_of's own word for these rules: a 'call' rule is a follow-up, a 'decide' rule a check first. A
++    person's decision not to appeal (also given with Accepted) keeps its signal's kind."""
+     item = {"item": {"signal": "DENIED_AUTH", "category": "denial"}}
+     for rule in states.CALL_RULES:
+         assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "call", rule
+@@ -45,22 +45,68 @@ def test_the_table_names_what_route_of_names_for_each_rule():
+         assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "decide", rule
+         assert states.WORK_AGAIN.get(rule) == (None if rule == "decided_no_appeal" else "check"), rule
+     from remitwatch import hindsight
+-    assert states.WORK_AGAIN[hindsight.RULE_BACK] == "follow" and states.WORK_AGAIN[hindsight.RULE_ANSWERED] == "check"
++    # the trace's two Work now rules say "Check it before working it": a decision first, never their signal's appeal
++    assert {hindsight.RULE_BACK, hindsight.RULE_ANSWERED} <= set(states.DECIDE_RULES)
++    assert states.WORK_AGAIN[hindsight.RULE_BACK] == "check" and states.WORK_AGAIN[hindsight.RULE_ANSWERED] == "check"
+     # never "chase": that kind is the claims no payer ever answered, and Today's step for them opens exactly that kind
+     assert "chase" not in set(states.WORK_AGAIN.values())
+     kinds = {t["key"] for t in insights.WORK_TYPES}
+     assert set(states.WORK_AGAIN.values()) <= kinds
+ 
+ 
++# an appeal with the visit note, a rate letter, a coding-rule appeal, an authorization: their own routes are an appeal, a rate
++# request, an appeal and a decision
++OWN_ROUTES = [{"signal": "DENIED_MEDICAL_NECESSITY", "category": "denial", "actionable": "appeal", "carc": "50"},
++              {"signal": "UNDERPAID_VS_OWN_RATE", "category": "underpayment", "actionable": "appeal"},
++              {"signal": "PROCEDURE_BUNDLED", "category": "bundling", "actionable": "appeal", "carc": "97"},
++              {"signal": "DENIED_AUTH", "category": "denial", "actionable": "appeal", "carc": "197"}]
++
++
++@pytest.mark.parametrize("rule", sorted(states.WORK_AGAIN))
++def test_every_rule_the_lists_call_a_follow_up_or_a_check_takes_a_route_no_bulk_appeal_takes(rule):
++    """The review of 11 Dec 2026: hindsight's two Work now rules kept their signal's route (an appeal, a rate letter), so the
++    run gave them no appeal_block and "Appeal everything appealable" could fax an item every list calls a follow-up or a
++    check first. Every rule of the table takes the route its kind names ('call' for a follow-up, 'decide' for a check), and
++    that route is one a run blocks a bulk appeal by (states.ROUTE_BLOCKS), whatever the item's signal."""
++    want = {"follow": "call", "check": "decide"}[states.WORK_AGAIN[rule]]
++    for f in OWN_ROUTES:
++        assert states.route_of({"item": f}, {"work_state": "work_now", "rule": rule}) == want, (rule, f["signal"])
++    assert want in states.ROUTE_BLOCKS
++    # the same items under no such rule keep their own routes, appeals included (the case above is the rule's doing)
++    assert [states.route_of({"item": f}, {"work_state": "work_now", "rule": "open"}) for f in OWN_ROUTES] == ["appeal", "rate", "appeal", "decide"]
++
++
+ @pytest.mark.parametrize("rule", sorted(states.WORK_AGAIN) + [None, "", "open", "open_late", "decided_no_appeal", "no_such_rule"])
+ def test_the_kind_of_work_follows_the_state_rule(rule):
+     want = states.WORK_AGAIN.get(rule or "") or "bill"
+     assert insights.work_type("SECONDARY_NOT_BILLED", None, None, rule) == want
+     assert insights.work_type("DENIED_AUTH", "appeal", "197", rule) == (states.WORK_AGAIN.get(rule or "") or "auth")
++    # a claim no payer ever answered (sent and never answered; forwarded and never paid) stays "chase" while its follow-up
++    # has had no answer either; answered since, or a check first, it takes what is due now
++    for sig in ("NO_ANSWER", "FORWARDED_TO_CARRIER"):
++        got = insights.work_type(sig, "review", None, rule)
++        assert got == ("chase" if (rule or "") in states.STILL_UNANSWERED or (rule or "") not in states.WORK_AGAIN
++                       else states.WORK_AGAIN[rule]), (sig, rule)
++
++
++def test_the_rules_that_still_mean_no_answer_are_follow_ups():
++    """The review of 11 Dec 2026: a claim no payer answered, sent again per EMA and still unanswered (follow_up_due), had
++    left "Chase the payer" for "Follow up on work done", so Today's "Chase claims the payer never answered" no longer
++    counted it. The rules that still mean no answer are follow-ups ('call') that keep such a claim under "chase"; an answer
++    since (work_answered) or a check first never does."""
++    assert states.STILL_UNANSWERED == {"work_stale", "follow_up_due", "forwarded_late", "person_reported_follow_up"}
++    assert all(states.WORK_AGAIN[r] == "follow" for r in states.STILL_UNANSWERED)
++    assert insights.work_type("NO_ANSWER", "review", None, "follow_up_due") == "chase"
++    assert insights.work_type("FORWARDED_TO_CARRIER", "review", None, "forwarded_late") == "chase"
++    assert insights.work_type("NO_ANSWER", "review", None, "work_answered") == "follow"
++    assert insights.work_type("NO_ANSWER", "review", None, "note_unread") == "check"
++    # a second payer billed and never answered is a follow-up, never a claim nobody answered
++    assert insights.work_type("SECONDARY_NOT_BILLED", None, None, "follow_up_due") == "follow"
+ 
+ 
+ # --------------------------------------------------------------------------------------- a count opens what it counted
+ SIGNALS = [("SECONDARY_NOT_BILLED", None, None), ("DENIED_AUTH", "appeal", "197"), ("NO_ANSWER", "review", None),
++           ("FORWARDED_TO_CARRIER", "review", None),
+            ("CLAIM_DENIED_UNPAID", "correct_and_resubmit", "16"), ("CLAIM_DENIED_UNPAID", "appeal", "197"),
+            ("CLAIM_DENIED_UNPAID", "appeal", "999"), ("NOT_A_KNOWN_SIGNAL", "appeal", None), ("NOT_A_KNOWN_SIGNAL", None, None),
+            ("EM_BUNDLED_MOD25", "appeal", "97"), ("REMIT_NOT_POSTED", None, None), (None, None, None)]
+@@ -119,21 +165,21 @@ def _pin_day(monkeypatch) -> None:
+     monkeypatch.setattr(runtime, "_utc_now", lambda: dt.datetime.fromisoformat(TODAY + "T17:00:00+00:00"))
+ 
+ 
+-@pytest.fixture(params=["server", "serverless"])
+-def client(request, tmp_path, monkeypatch):
++def _site(host: str, tmp_path, monkeypatch, world):
++    """The API on `world`'s invented rows: the server's file store, or the serverless site's dashboard copy."""
+     from fastapi.testclient import TestClient
+ 
+     from remitwatch import api, cloud
+-    if request.param == "server":
++    if host == "server":
+         k = Kind("file", tmp_path)
+-        _world(k.conn)
++        world(k.conn)
+         path = str(tmp_path / "s.sqlite")
+         k.store.close()
+         monkeypatch.setattr(api, "DB_PATH", path)
+     else:
+         from remitwatch.state import LocalState
+         k = Kind("compact", tmp_path)
+-        _world(k.conn)
++        world(k.conn)
+         root = tmp_path / "state"
+         cloud.save_serving(LocalState(str(root)), k.conn)
+         k.store.close()
+@@ -145,6 +191,82 @@ def client(request, tmp_path, monkeypatch):
+     return TestClient(api.app)
+ 
+ 
++@pytest.fixture(params=["server", "serverless"])
++def client(request, tmp_path, monkeypatch):
++    return _site(request.param, tmp_path, monkeypatch, _world)
++
++
++XHR = {"X-Requested-With": "remitwatch"}
++
++
++def _again_world(conn) -> None:
++    """A rate letter the bulk rule would take (open, Work now, nothing blocking, inside its window) under each rule the
++    lists call a follow-up or a check first, as a store analysed before its block was given holds it (or a person's
++    decision that gave none), and the same letter under no such rule."""
++    for i, rule in enumerate(["open"] + sorted(states.WORK_AGAIN)):
++        add_item(conn, f"F-again-{i:02d}", signal="UNDERPAID_VS_OWN_RATE", category="underpayment", actionable="appeal", carc="45",
++                 state_rule=rule, appeal_block=None, appeal_deadline="2027-03-01", shortfall_cents=1000 + i,
++                 claim_key=f"CK-again-{i:02d}", patient_control_number=f"ZZ00T{i:04d}C001")
++
++
++@pytest.fixture(params=["server", "serverless"])
++def again_site(request, tmp_path, monkeypatch):
++    return _site(request.param, tmp_path, monkeypatch, _again_world)
++
++
++def test_an_item_the_lists_call_a_follow_up_or_a_check_is_never_appealed_in_bulk(again_site):
++    """The review of 11 Dec 2026 (its first and worst defect): a bulk send re-checked only the bulk rule, so a ticked row on a
++    page drawn before a run could fax an item every list now calls a follow-up or a check first. The send refuses every
++    rule of states.WORK_AGAIN where the copy keeps the rule, on both hosts, with why; the bulk list never offers them."""
++    from remitwatch import api
++    rules = ["open"] + sorted(states.WORK_AGAIN)
++    for i, rule in enumerate(rules[1:], start=1):
++        r = again_site.post("/api/appeals/send", json={"finding_id": f"F-again-{i:02d}", "bulk": True}, headers=XHR).json()
++        assert (r["status"], r["code"]) == ("held", "left_out"), (rule, r)
++        assert r["reason"] == f"Not sent in bulk: {api.AGAIN_WORDS[states.WORK_AGAIN[rule]]}.", (rule, r)
++    listed = {i["finding_id"] for i in again_site.get("/api/appeals/appealable").json()["items"]}
++    assert listed == {"F-again-00"}
++
++
++def _left_world(conn) -> None:
++    """_again_world, and two rate letters whose blocks say more than their rule: EMA shows the line settled
++    (settled_in_ema), the archive shows it likely paid (check_first)."""
++    _again_world(conn)
++    for fid, rule, block in (("F-settled", "settled_in_ema", "settled_in_ema"), ("F-likely", "check_first", "likely_paid")):
++        add_item(conn, fid, signal="UNDERPAID_VS_OWN_RATE", category="underpayment", actionable="appeal", carc="45", state_rule=rule,
++                 appeal_block=block, appeal_deadline="2027-03-01", shortfall_cents=500, claim_key=f"CK-{fid}",
++                 patient_control_number="ZZ00T0999C001")
++
++
++@pytest.fixture(params=["server", "serverless"])
++def left_site(request, tmp_path, monkeypatch):
++    return _site(request.param, tmp_path, monkeypatch, _left_world)
++
++
++def test_the_bulk_lists_left_out_line_names_every_item_a_letter_would_settle(left_site):
++    """The review of 11 Dec 2026: "Appeal everything appealable" picked its items by the kind the lists show, so an item
++    back in Work now after its work was neither listed nor on the Left out line: a rate letter EMA shows settled was named
++    nowhere, and "likely paid" could no longer appear. The view picks by the kind the item's signal names, as a person's own
++    fax does: every open letter in its window is listed or left out with why, and one the lists call a follow-up or a check
++    first is left out under a reason of its own (a block that says more, settled or likely paid, says it)."""
++    from remitwatch import api
++    a = left_site.get("/api/appeals/appealable").json()
++    listed = {i["finding_id"] for i in a["items"]}
++    left = {i["finding_id"]: i for i in a["left_out"]["items"]}
++    rules = ["open"] + sorted(states.WORK_AGAIN)
++    assert listed == {"F-again-00"} and not listed & set(left)
++    want = {f"F-again-{i:02d}": ("follow_up" if states.WORK_AGAIN[r] == "follow" else "check_first") for i, r in enumerate(rules) if i}
++    want.update({"F-settled": "settled", "F-likely": "likely_paid"})
++    assert {k: v["reason"] for k, v in left.items()} == want
++    assert all(v["words"] == api.LEFT_OUT_WORDS[v["reason"]] for v in left.values())
++    n_follow = sum(1 for r in rules[1:] if states.WORK_AGAIN[r] == "follow")
++    n_check = len(rules) - 1 - n_follow
++    lo = a["left_out"]
++    assert (lo["n"], lo["follow_up"], lo["check_first"], lo["settled"], lo["likely_paid"]) == (len(want), n_follow, n_check, 1, 1)
++    assert lo["line"] == (f"Left out: {len(want)} items (settled in EMA 1, likely paid 1, follow-up due {n_follow}, "
++                          f"check first {n_check})")
++
++
+ def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_now(client):
+     ids = lambda kind: sorted(r["finding_id"] for r in client.get(f"/api/findings?kind={kind}&limit=50").json()["items"])  # noqa: E731
+     assert ids("bill") == ["F-bill-open"]
+@@ -170,22 +292,71 @@ def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_no
+     assert by_kind == sorted([(labels["bill"], "11.00"), (labels["follow"], "22.00"), (labels["check"], "44.00"), (labels["auth"], "88.00")])
+ 
+ 
+-def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
++def _chase_world(conn) -> None:
++    """Claims no payer ever answered: one nobody worked; one sent again per EMA's A/R and still unanswered (its follow-up
++    due); one a payer forwarded to a carrier that never paid (forwarded_late); and one a payer answered since the work
++    (work_answered: a follow-up, never a claim nobody answered). Beside them, a second payer billed and never answered."""
++    common = dict(category="denial", actionable="review", carc=None, status="open", work_state="work_now", appeal_deadline="2027-06-01")
++    add_item(conn, "F-na-open", signal="NO_ANSWER", state_rule="open", shortfall_cents=4400, patient_control_number="ZZ00T0023C001", **common)
++    add_item(conn, "F-na-worked", signal="NO_ANSWER", state_rule="follow_up_due", appeal_block="call", shortfall_cents=3300,
++             patient_control_number="ZZ00T0022C001", **common)
++    add_item(conn, "F-fwd-late", signal="FORWARDED_TO_CARRIER", state_rule="forwarded_late", appeal_block="call", shortfall_cents=2200,
++             patient_control_number="ZZ00T0024C001", **common)
++    add_item(conn, "F-na-answered", signal="NO_ANSWER", state_rule="work_answered", appeal_block="call", shortfall_cents=1100,
++             patient_control_number="ZZ00T0025C001", **common)
++    add_item(conn, "F-bill-due", signal="SECONDARY_NOT_BILLED", state_rule="follow_up_due", appeal_block="call", shortfall_cents=500,
++             patient_control_number="ZZ00T0026C001", **dict(common, actionable="bill"))
++
++
++@pytest.fixture(params=["server", "serverless"])
++def chase_site(request, tmp_path, monkeypatch):
++    return _site(request.param, tmp_path, monkeypatch, _chase_world)
++
++
++def test_the_chase_step_counts_every_claim_no_payer_answered_worked_once_or_not(chase_site):
++    """The review of 11 Dec 2026: Today's "Chase claims the payer never answered" (api._no_answer_summary, the kind
++    "chase") counted 1 of 2 never-answered claims: one sent again per EMA and still unanswered had moved to "Follow up on
++    work done", which no step of Today's plan lists, and a claim a payer forwarded that the carrier never paid had left
++    too. Every claim no payer answered is counted and listed there, on both hosts; one answered since is a follow-up."""
++    b = chase_site.get("/api/brief").json()
++    assert (b["no_answer"]["chase"]["n"], b["no_answer"]["chase"]["cents"]) == (3, 4400 + 3300 + 2200)
++    chase = {r["finding_id"] for r in chase_site.get("/api/findings?kind=chase&status=open,in_progress&deadline=valid&limit=50").json()["items"]}
++    assert chase == {"F-na-open", "F-na-worked", "F-fwd-late"}
++    follow = {r["finding_id"] for r in chase_site.get("/api/findings?kind=follow&limit=50").json()["items"]}
++    assert follow == {"F-na-answered", "F-bill-due"}
++    kinds = {k["key"]: k["n"] for k in chase_site.get("/api/worklist/counts").json()["kinds"] if k["n"]}
++    assert kinds == {"chase": 3, "follow": 2}
++    assert {t["key"]: t["n"] for t in b["work"]["types"]} == {"chase": 3, "follow": 2}
++    assert b["still_unanswered"] == sorted(states.STILL_UNANSWERED)            # the rows' copy of the rule (today.js kindFor)
++
++
++def test_the_follow_up_kind_never_says_the_item_was_worked():
++    """The review of 11 Dec 2026: the kind was "Follow up on work done", and its words said "Someone already worked this
++    item", on rows, in the export, in Ask and on Today, though under some of its rules nobody at the practice did anything
++    (a payer forwarded the claim to a carrier that never paid, an informational remittance's money never came, a payer paid
++    short as secondary, the archive's follow-up after a payer took its answer back). Its words say what is due."""
++    import re
++    follow = next(t for t in insights.WORK_TYPES if t["key"] == "follow")
++    assert follow["label"] == "Follow up with the payer"
++    words = " ".join(str(follow[k]) for k in ("label", "short", "how", "needs"))
++    assert not re.search(r"(?i)\b(already|worked|work done)\b", words), words
++
++
++def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover(tmp_path):
+     """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
+-    tables: a second payer billed since says Follow up on work done and Follow up now, the state's words on hover; a note EMA
+-    holds says Check first; the same kinds with nothing done keep their first problem's kind and date."""
++    tables: a second payer billed since says Follow up with the payer and Follow up now, the state's words on hover; a note
++    EMA holds says Check first; the same kinds with nothing done keep their first problem's kind and date; and no row under
++    a rule nobody at the practice acted on says the item was worked. The brief is written in the test's own folder, never
++    the machine's shared one (other checkouts' runs use it too: tests/conftest.py)."""
+     node = shutil.which("node")
+     if not node:
+         pytest.skip("node is not installed")
+     brief = {"today": TODAY, "work_types": insights.WORK_TYPES, "claim_kinds": {}, "work_again": states.WORK_AGAIN,
++             "still_unanswered": sorted(states.STILL_UNANSWERED),
+              "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
+                         for k, v in insights.SIGNAL_LABELS.items()}}
+-    path = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"worked_row_brief_{os.getpid()}.json")
+-    with open(path, "w") as fh:
+-        json.dump(brief, fh)
+-    try:
+-        r = subprocess.run([node, os.path.join(HERE, "worked_row_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"), path],
+-                           capture_output=True, text=True, timeout=60)
+-    finally:
+-        os.remove(path)
++    path = tmp_path / "worked_row_brief.json"
++    path.write_text(json.dumps(brief))
++    r = subprocess.run([node, os.path.join(HERE, "worked_row_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"), str(path)],
++                       capture_output=True, text=True, timeout=60)
+     assert r.returncode == 0, r.stdout + r.stderr
+diff --git a/tests/worked_row_check.js b/tests/worked_row_check.js
+index 2cab099..a4be817 100644
+--- a/tests/worked_row_check.js
++++ b/tests/worked_row_check.js
+@@ -1,9 +1,11 @@
+ // The owner, 11 Dec 2026 (invented data): items "already worked" kept reaching the practice manager. A Work row back in Work
+-// now after its work (a second payer billed since with no answer, a billing note in EMA RemitWatch cannot read) says what
+-// is due now: its kind of work is the one its state rule names (the brief's work_again, states.WORK_AGAIN), its date cell
+-// "Follow up now" (its kind Follow up on work done) or "Check first" with what was done on hover, never its first problem's
+-// kind and verb ("Bill the second
+-// payer", "Bill by"). Rows with nothing done keep theirs; a row a person sent says Sent.
++// now under a follow-up or a check (a second payer billed since with no answer, a billing note in EMA RemitWatch cannot
++// read) says what is due now: its kind of work is the one its state rule names (the brief's work_again, states.WORK_AGAIN),
++// its date cell "Follow up now" (its kind Follow up with the payer) or "Check first" with what happened on hover, never its
++// first problem's kind and verb ("Bill the second payer", "Bill by"). Rows with nothing done keep theirs; a row a person
++// sent says Sent. Neither the row nor its kind says the item was worked: under some of these rules nobody at the practice
++// did anything (the review of 11 Dec 2026: the archive's likely payment, EMA's settled line, a claim a payer forwarded
++// that the carrier never paid, an informational remittance's money that never came, a secondary's short payment).
+ // Usage: node worked_row_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
+ const fs = require('fs'), vm = require('vm'), path = require('path');
+ const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
+@@ -29,25 +31,72 @@ const cases = {
+   sent: row({ finding_id: 'w5', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, status: 'appealed',
+               appealed_at: '2026-11-02T15:00:00+00:00' }),
+   closed_window: row({ finding_id: 'w6', signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS, appeal_deadline: '2026-10-01' }),
++  // a claim no payer ever answered, sent again and still unanswered: Chase the payer (Today's step counts it), due now
++  chase_again: row({ finding_id: 'w7', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'follow_up_due', state_basis: BASIS }),
++  // the same claim answered since the work: a follow-up
++  chase_answered: row({ finding_id: 'w8', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'work_answered', state_basis: BASIS }),
++  // a decision not to appeal in EMA's note, with other work beside it: a person decides by the day, never "Appeal by"
++  decided: row({ finding_id: 'w9', signal: 'DENIED_MEDICAL_NECESSITY', actionable: 'appeal', carc: '50', state_rule: 'decided_no_appeal',
++                 state_basis: "EMA's billing note records a decision not to appeal (first on the A/R of Nov 2, 2026)" }),
+ };
++// rules under which nobody at the practice did anything: never "worked" on the row or in its kind
++const NOBODY = {
++  check_first: row({ finding_id: 'n1', signal: 'DENIED_MEDICAL_NECESSITY', actionable: 'appeal', carc: '50', state_rule: 'check_first',
++                     state_basis: 'The 835 archive shows it was probably paid already' }),
++  settled_in_ema: row({ finding_id: 'n2', signal: 'DENIED_AUTH', actionable: 'appeal', carc: '197', state_rule: 'settled_in_ema',
++                        state_basis: 'EMA shows this line settled: insurance paid $50.00, the patient paid $0.00, $0.00 open' }),
++  forwarded_late: row({ finding_id: 'n3', signal: 'FORWARDED_TO_CARRIER', actionable: 'review', state_rule: 'forwarded_late',
++                        state_basis: 'Forwarded to Plan B on Sep 20, 2026: nothing has come by Nov 4, 2026; ask Plan B for it' }),
++  payment_never_arrived: row({ finding_id: 'n4', signal: 'REMIT_NOT_POSTED', state_rule: 'payment_never_arrived',
++                               state_basis: "The payer's informational remittance reported this paid, but no payment came with it or after it" }),
++  second_role_short: row({ finding_id: 'n5', signal: 'UNDERPAID_VS_OWN_RATE', actionable: 'appeal', state_rule: 'second_role_short',
++                          state_basis: 'The payer paid as secondary less than it owes for the service in that role' }),
++};
++Object.assign(cases, NOBODY);
++// dates: the day a follow-up row names is the day the counts above it use (states.last_day: our target while it is open),
++// the same day the row of the same item under no such rule names, never the latest day still open (the review's row: our
++// target in 5 days, so Today counts it as closing this week, and the payer's own limit months later)
++const DATES = {
++  soon: { appeal_deadline: '2026-11-29', legal_deadline: '2027-06-30' },
++  last_chance: { appeal_deadline: '2026-11-01', legal_deadline: '2027-06-30' },
++  later_window: { appeal_deadline: '2026-10-01', legal_deadline: '2026-11-01', closes_on: '2026-12-15' },
++};
++for (const [k, d] of Object.entries(DATES)) {
++  cases['date_' + k] = row(Object.assign({ finding_id: 'd_' + k, signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS }, d));
++  cases['plain_' + k] = row(Object.assign({ finding_id: 'p_' + k, signal: 'SECONDARY_NOT_BILLED', state_rule: 'open' }, d));
++}
+ const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
+   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
+ const kind = h => { const m = h.match(/<span class="kind [^"]*">([^<]*)<\/span>/); return m ? m[1] : null; };
+ const out = {};
+-for (const [k, r] of Object.entries(cases)) { const h = ctx.rowHtml(BRIEF, r, {}); out[k] = { kind: kind(h), due: cell(h) }; }
++for (const [k, r] of Object.entries(cases)) { const h = ctx.rowHtml(BRIEF, r, {}); out[k] = { kind: kind(h), due: cell(h), closed: /data-closed="1"/.test(h) }; }
++const dayIn = t => { const m = String(t || '').match(/[A-Z][a-z]{2} \d{1,2}(, \d{4})?/); return m ? m[0] : null; };
+ const unesc = s => String(s || '').replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+ const checks = {
+   bill_open: out.bill_open.kind === label('bill') && /^Bill by Jan 15/.test(out.bill_open.due.l1),
+   bill_again: out.bill_again.kind === label('follow') && out.bill_again.due.l1 === 'Follow up now'
+-    && /worked before; file by Jan 15/.test(out.bill_again.due.l2) && unesc(out.bill_again.due.title) === BASIS,
++    && /^file by Jan 15/.test(out.bill_again.due.l2) && unesc(out.bill_again.due.title) === BASIS,
+   auth_note: out.auth_note.kind === label('check') && out.auth_note.due.l1 === 'Check first' && unesc(out.auth_note.due.title) === NOTE,
+   auth_open: out.auth_open.kind === label('auth') && /^Appeal by Jan 15/.test(out.auth_open.due.l1),
+   sent: /^Sent /.test(out.sent.due.l1),
+   // a window already closed is never offered as the day to file by
+-  closed_window: out.closed_window.due.l1 === 'Follow up now' && out.closed_window.due.l2 === 'worked before',
++  closed_window: out.closed_window.due.l1 === 'Follow up now' && out.closed_window.due.l2 === 'window closed Oct 1' && out.closed_window.closed,
++  date_soon: out.date_soon.due.l2 === 'file by Nov 29, in 5 days',
++  date_last_chance: out.date_last_chance.due.l2 === 'file by Jun 30, 2027, last chance',
++  date_later_window: out.date_later_window.due.l2 === 'file by Dec 15, last chance',
++  same_day_as_its_plain_row: Object.keys(DATES).every(k => dayIn(out['date_' + k].due.l2) && dayIn(out['date_' + k].due.l2) === dayIn(out['plain_' + k].due.l1)),
++  chase_again: out.chase_again.kind === label('chase') && out.chase_again.due.l1 === 'Follow up now',
++  chase_answered: out.chase_answered.kind === label('follow') && out.chase_answered.due.l1 === 'Follow up now',
++  decided: /^Decide by Jan 15/.test(out.decided.due.l1),
++  // nobody worked these: their rows and kinds say what is due, never that someone worked them
++  nobody: Object.keys(NOBODY).every(k => out[k].due && !/worked/i.test(out[k].due.l1 + ' ' + out[k].due.l2)
++    && [label('follow'), label('check'), label('chase')].includes(out[k].kind) && !/work done|worked/i.test(out[k].kind)),
++  // the follow-ups are worked one payer at a time, as the claims to chase are: their list groups by payer
++  by_payer: ctx.byPayerView({ kind: 'follow' }) && ctx.byPayerView({ kind: 'chase' }) && !ctx.byPayerView({ kind: 'check' }),
+   // today.js's kindFor reads the same table
+   kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'follow' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
+-    && ctx.kindFor(BRIEF, cases.bill_open) === 'bill',
++    && ctx.kindFor(BRIEF, cases.bill_open) === 'bill' && ctx.kindFor(BRIEF, cases.chase_again) === 'chase'
++    && ctx.kindFor(BRIEF, cases.chase_answered) === 'follow',
+ };
+ console.log(JSON.stringify({ out, checks }));
+ process.exit(Object.values(checks).every(Boolean) ? 0 : 1);

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:10:57 +0000
-Subject: [PATCH 07/26] Money on the table: a supplement's answer after a
+Subject: [PATCH 07/27] Money on the table: a supplement's answer after a
  takeback is never the service's price (takebacks-3)
 
 Once a payer has paid a service again since its takeback, the takeback rule judges it by

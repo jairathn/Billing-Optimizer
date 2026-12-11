@@ -1,0 +1,27 @@
+commit c5d5cbdb0ef3518fdfd7a91a399b35472bb266cf
+Author: Claude <noreply@anthropic.com>
+Date:   Thu Dec 10 07:36:32 2026 +0000
+
+    Second payer never billed: the item's title names its own code
+    
+    The title of a SECONDARY_NOT_BILLED item named the code left over from the rule's first pass over every 835 line,
+    the last line read (another patient's, as often as not), not the item's own. It now names the item's own code, as
+    the rule's other titles do, for a share to bill and for a crossover to chase alike. Found while building SB9.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index c46a007..22d4f9b 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -15913,6 +15913,9 @@ class Detector:
+                 continue
+             share = ", ".join(w for rc, w in (("1", "deductible"), ("2", "coinsurance"), ("3", "copay"))
+                               if any(g == "PR" and c == rc for g, c, _a in self.adj.get(l["line_key"], [])))
++            # the item's own code, as its other titles name it (_snb_billed_answer, _snb_paid_by_account): `code` above is
++            # left from the first pass over every line, the last line read, another patient's as often as not
++            code = l.get("procedure_code")
+             title = (f"{code}: crossed over to {sgrp}, nothing paid by it yet ({_usd(owed)} {share})" if crossed else
+                      f"{code}: {l['payer_group']} paid and left {_usd(owed)} ({share}); {sgrp} is on file and was never billed"
+                      + ("; EMA wrote the share off" if wrote_off else ""))

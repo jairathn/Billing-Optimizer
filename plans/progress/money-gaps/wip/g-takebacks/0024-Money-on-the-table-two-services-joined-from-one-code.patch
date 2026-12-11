@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 12:45:55 +0000
-Subject: [PATCH 24/26] Money on the table: two services joined from one code
+Subject: [PATCH 24/27] Money on the table: two services joined from one code
  at one charge are paid again by the payment of their own amount (TB14)
 
 The third review's commit named a residual: when 11103 and 11104 were both answered as 11102 at the same charge ($100

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 02:41:58 +0000
-Subject: [PATCH 15/26] Money on the table: a takeback filed under another code
+Subject: [PATCH 15/27] Money on the table: a takeback filed under another code
  never merges two services of a day (TB14)
 
 A takeback that matched a payment under another code of the same SVC01 joined the two codes' rows, and that could merge

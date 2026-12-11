@@ -1,0 +1,68 @@
+commit 8967128912978cf7884ea9a8ec1662dfa79ad975
+Merge: 6baa0a1 d2b03c4
+Author: Claude <noreply@anthropic.com>
+Date:   Fri Dec 11 10:57:53 2026 +0000
+
+    Merge g-short_payments: the short-payment group's reviewed series (round 1b)
+    
+    The short-payment rule, as built at 0a348cb and accepted by the reviews (round1b.json, "short_payments"): each line
+    read in its setting, as detection reads it (the remittance's place of service, else its latest 837's, else its EMA
+    location's), a facility line held to the payer's facility rate of its year, else of the year before, and a line
+    nothing places held to the payer's facility amount when it was allowed it; a facility line with no facility rate
+    counted apart (SP3); a claim's later procedures held to the payer's own share of the rate, learned as detection learns
+    it (SP8); a rate proves a line short only where 20 of the payer's clean first procedures back it, 60% of them at the
+    rate, a line short of any other rate counted apart (SP6). Its test worlds that read a rate from ten lines now read it
+    from twenty, their assertions unchanged.
+    
+    One conflict, in remitwatch/selfcheck.py: NOTE_FIGURES and the comment above it, where both groups added the figures
+    a rule counts apart from its lines (the write-offs' voided and medicaid_second, the short payments' no_facility_rate
+    and thin_rate). Resolved by keeping all four, the write-offs' first, with the comment naming each. The intents do
+    not touch each other (different rows, different rules); _row_notes merged by itself, each group's sentences in their
+    own row. No test of the merged groups builds a short payment on a rate of fewer than twenty lines (the holdings
+    review's tests take tests/test_audit_holdings._short_paid, which this branch moves to twenty), so none needed the
+    twenty-line world.
+    
+    Tests (Python 3.13, SQLite 3.53, the live-feed variables unset, REMITWATCH_PRIVATE_WORDS=/nonexistent): the 27
+    files that either side added or changed or that name self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION,
+    with tests/test_docs.py: 2837 passed, 1 failed. The failure is test_docs' private-word scan, which cannot open
+    /nonexistent (FileNotFoundError), as before either merge; the 279 more than after the write-off merge are
+    tests/test_audit_more_short_payments.py's.
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+    Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+remerge CONFLICT (content): Merge conflict in remitwatch/selfcheck.py
+index 6495d8f..e8bbf4e 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5601,24 +5601,17 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+ # payments too recent or too old to check against EMA (unchecked), a denial part paid with no usual payment to judge it,
+ # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
+ # holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
+-<<<<<<< 6baa0a1 (Merge g-writeoffs: the write-off group's reviewed series (round 1b))
+ # write-off on a claim EMA shows voided while its charge stays on the line and no item lists it (voided: its usual
+ # payment, and the charge of the lines no usual payment sizes), a Medicaid second payer's denial with no Medicaid rate on
+-# file for the code and no item that holds it (medicaid_second: its charge)
++# file for the code and no item that holds it (medicaid_second: its charge), a line in a facility setting whose payer has
++# no facility rate of its own to judge it by (no_facility_rate), a line short of a rate too few of the payer's lines show
++# to prove it (thin_rate)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+                 "not_chased_n", "not_chased_cents", "voided_n", "voided_cents", "voided_charge_cents",
+-                "medicaid_second_n", "medicaid_second_charge_cents")
+-=======
+-# line in a facility setting whose payer has no facility rate of its own to judge it by (no_facility_rate), a line short
+-# of a rate too few of the payer's lines show to prove it (thin_rate)
+-NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+-                "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+-                "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+-                "not_chased_n", "not_chased_cents", "no_facility_rate_n", "no_facility_rate_cents", "thin_rate_n",
+-                "thin_rate_cents")
+->>>>>>> d2b03c4 (Money on the table: a facility line is held to the payer's facility rate of the year before (SP3))
++                "medicaid_second_n", "medicaid_second_charge_cents", "no_facility_rate_n", "no_facility_rate_cents",
++                "thin_rate_n", "thin_rate_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results

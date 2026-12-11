@@ -1,0 +1,15 @@
+--- /tmp/claude-0/s/930212557688/scratchpad/rv4_detection/trees/fixagain/remitwatch/detect.py	2026-12-11 14:27:37.900458262 +0000
++++ /tmp/claude-0/s/930212557688/scratchpad/rv4_detection/trees/guard/remitwatch/detect.py	2026-12-11 15:33:15.274268255 +0000
+@@ -4755,9 +4755,9 @@
+             # back after the denial is both shares, its own and the coinsurance the other payer paid on it: the whole worth
+             again = any(e[3] in ("1", "19") and (e[6] == payer or self._who_answered(self._line_of(e[8]) or {}) == denier)
+                         for e in events)
+-            if other and not again:
+-                coins = sum(e[2] or 0 for e in other)
+-                share = int(round(exp * MEDICARE_SHARE))
++            coins = sum(e[2] or 0 for e in other)
++            share = int(round(exp * MEDICARE_SHARE))
++            if other and not again and coins <= exp - share:
+                 return share, (f"{basis}; Medicare's 80 percent of it (${share / 100:,.2f}): another payer paid the coinsurance on "
+                                f"this service (${coins / 100:,.2f}), so only Medicare's share is missing")
+         return exp, basis

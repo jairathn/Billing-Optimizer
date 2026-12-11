@@ -1,0 +1,12 @@
+--- /tmp/claude-0/s/930212557688/scratchpad/rv4_detection/trees/head/remitwatch/detect.py	2026-12-11 14:15:14.000000000 +0000
++++ /tmp/claude-0/s/930212557688/scratchpad/rv4_detection/trees/fixagain/remitwatch/detect.py	2026-12-11 14:27:37.900458262 +0000
+@@ -4753,7 +4753,8 @@
+                                                              or (e[3] in ("1", "19") and self._another_payers_share(e, denier)))]
+             # Medicare paid the service again since (its own payment stands): the item is closed by that payment, and what came
+             # back after the denial is both shares, its own and the coinsurance the other payer paid on it: the whole worth
+-            again = any(e[6] == payer and e[3] in ("1", "19") for e in events)
++            again = any(e[3] in ("1", "19") and (e[6] == payer or self._who_answered(self._line_of(e[8]) or {}) == denier)
++                        for e in events)
+             if other and not again:
+                 coins = sum(e[2] or 0 for e in other)
+                 share = int(round(exp * MEDICARE_SHARE))

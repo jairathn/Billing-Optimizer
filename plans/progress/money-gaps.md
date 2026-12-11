@@ -5,7 +5,7 @@ Brief: plans/HANDOFF.md, the block "Earlier on 9 Dec (02:00 UTC ...)", "Next wor
 Branch: `claude/serene-rubin-kr4sui`: 18 code commits on main's 92ec068 (606fce7e to 6088df3a, in the table below) and
 notes-only commits. None of it is on main. The session works in a second checkout, on a local branch `wip/money-gaps`.
 
-## Where this stands (10 Dec, 16:00 UTC)
+## Where this stands (10 Dec, 16:00 UTC; history: the state of 11 Dec is "Resume here, 11 Dec" below)
 
 - The owner said to finish the checklist and to release when every check passes: the measure on the real data, the
   private-word scan, the four environments and the independent review; if one cannot run, stop before main and say
@@ -57,6 +57,121 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (`workflows/round1a.js` to `round3.js`, `verify_unread.js`); and the tools of the private measure and the word scan
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
+
+## Resume here, 11 Dec (after the pause at 14:20 UTC): what is done, and the next steps
+
+The session of 11 Dec did the older "Resume here" (below) steps 1, 2 and 2a, most of step 3 and the first merges of step 4,
+and on the owner's word ("You can do all of it", "finish EVERYTHING") went on toward the release. The owner then asked to
+pause at a good stopping point: every agent in flight finished its step, and the workflows were stopped there. Nothing is
+released; main is 92ec068. Plan: two releases (plans/progress/list-quality.md, "Two releases"). The owner's rules hold
+throughout: no judge read without the owner's yes, never "Run the analysis now" on a live site, release only when every
+check passes.
+
+**R0. Set up** (a new container; the older steps 1, 2 and 2a, about 30 minutes plus an hour for the 837s):
+`git fetch origin claude/serene-rubin-kr4sui && git checkout -B wip/money-gaps FETCH_HEAD`; the g-* worktrees with
+`bash plans/progress/money-gaps/wip/apply.sh .claude/worktrees` (it prints the counts in wip/README.md's newest
+checkpoint); the list and step-5 worktrees from `plans/progress/list-quality/` (the header of save_list.sh: `git worktree
+add -b list/<name> <folder> 074e68c` and `git am` of its patches, then `git apply` of uncommitted.diff if there is one; s5-sp
+and s5-dw from f18ecc7, on the branch since the merge of merge/money-gaps); merge/money-gaps is in wip's history (see
+R2). The private files: the older step 2a. Before every push: `plans/tools/privwords/check_push.sh` (all checks print
+0 or "new hits: 0", the docs test passes). Workflow run ids do not carry to a new session: restart a step with the
+script named (plans/progress/money-gaps/wip/scratch/workflows/), editing its settings at the top (paths, the commit to
+start from) and leaving out the agents already done (their results are in wip/results/).
+The merge worktree: `git worktree add -b merge/money-gaps .claude/worktrees/m-merge 6600124^2` (the merge branch's head,
+3fcae87; merge_batch.js works in that folder). The list worktrees: for each of unposted, states, story, amounts, patient
+and prows, `git worktree add -b list/<name> .claude/worktrees/l-<name> 074e68c`, then in it `git am` of
+plans/progress/list-quality/l-<name>/0*.patch and `git apply` of its uncommitted.diff if there is one; the step-5 ones the
+same way from f18ecc7: s5-sp on branch s5/short_payments and s5-dw on s5/denials_writeoffs (s5-dw's uncommitted.diff is
+an answer to its review cut off at the pause: a start, not a fix). Never apply the files 0001-0003 directly in
+plans/progress/list-quality/ (the Work rows fix, merged at 074e68c). The counts each worktree must show are in
+wip/README.md's last checkpoint line. The private files: the older step 2a, and `plans/tools/privwords/words_payers.py`
+for the practice's payer names.
+
+**R1. Where each stream stood at the pause** (details: wip/results/<name>.json, each review's findings in full):
+- Merged on merge/money-gaps and in wip's history (6600124): holdings, the takeback state (g-states), the Work rows fix
+  (p-rows), write-offs, short payments (merge-groups: the merger, its review, the merger's answers, a second review;
+  results/merge_groups.json). Open before release 1: a newer denial of the line's own bill is hidden when EMA's
+  write-off on the same key is held (R20 with the merge's AW9a reading), and three lows.
+- The list fixes (branches list/*, base 074e68c; workflow scratch/workflows/list-fixes-wf_7164c62c-dc0.js run twice,
+  A: unposted and states, B: story, patient and amounts): unposted and states: built, reviewed, answered, reviewed again,
+  answered again (results/list_fixes_A.json); the second reviews' open points: unposted, a bonus EMA holds hiding claim
+  money and a mixed check's old items kept (medium), plus the history finding (folded away in R2 step 2); states, Ask
+  reading the 837's new referral column without listing it among the PHI columns (high), the post-op answer's loose
+  check match (medium), plus the history finding. Their answers to those are committed and not reviewed yet. Story,
+  patient and amounts: built, reviewed, answered once (results/list_fixes_B.json); the first reviews found story 7
+  medium and 5 low, patient 3 high (a second payer's wait never capped at its deadline; the N770 paper answer closing a
+  denial EMA wrote off as contractual; the pre-op decision read from another clinician's biopsy), 2 medium and 4 low,
+  amounts 2 high (a plan's median set by another plan's schedule; a sibling visit's size read across the place of
+  service), 4 medium and 5 low; their second reviews have not run.
+- The row fix's answer (list/prows): its six defects fixed and accepted; one medium open (the worklist export's "What
+  to do" and Ask's item record still give the signal's step for an item back in Work now) and five lows.
+- Step 5, the earlier review's four confirmed findings (s5/short_payments and s5/denials_writeoffs at f18ecc7;
+  scratch/workflows/step5.js): all five fixed and reviewed (results/step5.json). Accepted: short_payments-2,
+  denials_writeoffs-2 and -3. One change asked each: short_payments-1 (the plan-rate reading) and denials_writeoffs-1
+  (the priced denial: one narrow shape now counted that is not money); their answers were cut off at the pause.
+- Release 2's groups: takebacks: six rounds, the sixth fix committed and not reviewed (results/takebacks_round6.json);
+  detection: one open finding after its fourth review (3b28f73 "Detection: another payer's share sent with claim
+  status 1 alone reads as the same share sent with claim status 2": a lone status 1 share of 40 to 50 percent, and K14's
+  payer-id test), denials: one (6a74175, DN9's carried payer: "States: the denial an item carries is the one detection
+  folds into it") (results/detection_denials_round4.json); round 2's audit
+  groups: four open findings after the re-reviews (never answered: 194485a "a line never answered is dated by its
+  claims' newest status, as detection routes them (NA2)" and 07d8eb2 "a copy needs a claim its payer paid in EMA or
+  answered in an 835 (NA6)"; never posted: b0c1a43 "a check is one payer's when the audit judges it whole (NP7)" and
+  9c3d9a4 "a number two payers used, whose EMA check names neither, is one check (NP7, review)") (results/round2a.json); round 3: part A answered its review, its re-review cut off;
+  detection reviewed, NEW1 and SB13 fix_needed, its answer cut off; part B not started (results/round3b.json); round 2's
+  detection groups not started; the critic's five findings (wip/README.md, 13:45) not verified.
+
+**R2. Release 1, in order.**
+0. Tell in invented figures the two real amounts main already holds (HANDOFF's Now block, Privacy, item 3: detect.py's
+   comments, tests/test_expected_amounts.py, plans/progress/guard-DE.md), a test that still fails without its rule.
+   Then fix the merge's open medium on merge/money-gaps (R20 and the merge's AW9a reading: a newer denial of the line's own
+   bill is hidden when EMA's write-off on the same key is held), test first, with a fresh review; start from
+   scratch/merge_review2/ (the second reviewer's probes) and results/merge_groups.json. Its three lows if quick.
+1. Finish the list fixes to their gate: each group's answers to its review run until a second review; then
+   `scratch/workflows/list_gate.js` names the commits that stay out of release 1. Its args:
+   `{"groups": [{"name": "unposted", "wt": "<checkout>/.claude/worktrees/l-unposted", "findings": "<a file with
+   results/list_fixes_A.json's review2:unposted findings>", "since": "<the commit 'A payer's bonus EMA holds never hides
+   what a claim of its check lacks'>"}, {"name": "states", ..., "since": "<the commit 'Past a corrected-claim limit that
+   stands in for the agreement's, the step checks it first'>"}]}`, and the same for story, patient and amounts once
+   their second reviews ran (name each commit by its subject: hashes change when worktrees are made again). Story,
+   patient and amounts first need their second review and its answer: list-fixes-wf_7164c62c-dc0.js's reviewPrompt and
+   fixPrompt, with the first review's findings from results/list_fixes_B.json. Those prompts name the private task
+   files; without them, give the reviewer the first review's findings and the judge read's notes in list-quality.md,
+   and say the task files are gone. The row fix's answer (list/prows) needs its one medium fixed (results/prows_fix.json)
+   and a gate.
+2. The list branches were folded on 11 Dec at the pause (plans/progress/list-quality/fold_map.md): each branch's early
+   commits, the ones whose tests held values copied from the judge read's task files and the commits that replaced them,
+   are one commit; the later commits are kept as they were (new hashes). Before the merge, revert the commits the gate
+   leaves out. Check each branch's whole history (git log -p 074e68c..list/<name>) with the privacy checks; where the
+   task files are gone, the fold map says which commits were folded and the reviews say the later ones are clean.
+3. Step 5's two open answers (short_payments-1, denials_writeoffs-1): a builder answers each review in s5-sp and s5-dw
+   (step5.js's answerPrompt, with the fixer's report and the review from results/step5.json), then a second review.
+4. Merge into merge/money-gaps with `scratch/workflows/merge_batch.js`, args
+   `{"branches": [{"branch": "list/unposted", "group": "the never-posted list fix", "base": "074e68c", "results":
+   "<checkout>/plans/progress/money-gaps/wip/results/list_fixes_A.json", "key": "unposted"}, {"branch": "list/states",
+   ..., "key": "states"}, {"branch": "list/story", ..., "results": ".../list_fixes_B.json", "key": "story"},
+   {"branch": "list/amounts", ...}, {"branch": "list/patient", ...}, {"branch": "list/prows", "base": "074e68c",
+   "results": ".../prows_fix.json"}, {"branch": "s5/short_payments", "base": "f18ecc7", "results": ".../step5.json", "key":
+   "short_payments"}, {"branch": "s5/denials_writeoffs", "base": "f18ecc7", "results": ".../step5.json", "key":
+   "denials_writeoffs"}], "holds": "The merge branch holds holdings, the takeback state, the Work rows fix (074e68c),
+   write-offs and short payments (6baa0a1, 8967128, their docs f18ecc7) and the merger's answers (to 3fcae87).",
+   "notes": "Known collisions: story and states in states.py's windows and story.py's _late_words and _next; states and
+   patient in COPY_BLIND_RULES; the s5 streams and the merged write-offs and short payments in selfcheck.py."}`.
+   A review of every resolution runs in it; then merge merge/money-gaps into wip and push.
+5. The older steps 6 to 9 on that head: the measure (plans/tools/world3/measure.sh, with RW_PRIVATE pointing at the
+   folder of the judge's gold.json; release 1's bar: the wrong items gone and the right ones kept; if the judge's gold
+   is not available, the check cannot run: ask the owner before main whether to release on main against the head
+   alone), the four environments (plans/tools/shard.sh), branch_review.js beside them, the scans (check_push.sh; every
+   count 0 but the known ones, none SKIPPED), then the release: ONE new commit on main whose tree is the release head's
+   (`git commit-tree <head>^{tree} -p origin/main`), pushed as a fast-forward of main, never the branch's history,
+   which holds the masked plan name and the judge read's amounts in its older commits. Then both sites' /api/health
+   (the server's through the owner's sign-in; the Vercel site's only through the owner).
+
+**R3. Release 2, then.** Each group's open verdicts answered and reviewed (wip/results/ has them); round 2's detection
+groups (g2-unposted_detect, g2-unanswered_detect) built from release 1's head with round2.js's detection part, skipping
+what the list fixes did (NP3 is list/unposted's A9); round 3's remaining parts (round3b.js: the audit's part B, the
+detection part's answer and re-review); the critic's five findings of verify_unread (wip/README.md, 13:45) verified, then
+fixed; merge; the older steps 6 to 9 again.
 
 ## Resume here, in order (for a new session: written 10 Dec, 16:00 UTC; checked three times; fixed by 18:40)
 

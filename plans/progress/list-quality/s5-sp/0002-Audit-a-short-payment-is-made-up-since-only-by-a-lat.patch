@@ -1,0 +1,487 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 15:42:43 +0000
+Subject: [PATCH 2/2] Audit: a short payment is made up since only by a later
+ answer of its own line
+
+The weekly self-audit drops a short payment the same payer made up since (_made_up_since). It summed
+every later answer of the bill, date of service and code from that payer, whatever line it answered.
+So when a claim carries two lesions of one code (11402, and 11402-59), the first allowed $100 against
+the payer's $150 ($50 short) and the second denied, then paid $75 later (on the same claim id, on a
+rebill, or numbered anew on a corrected claim), the second lesion's $75 made up the first lesion's
+$50, and the line left the money: no line where detection lists $50 in Work now (the review of 11
+Dec, short_payments-2, confirmed by its verifier). The newest later answer's allowed amount was read
+from the other lesion's line too ($150 allowed for the second lesion made the first look paid at the
+rate). The same happened to specimens of one code billed on lines of their own.
+
+A later answer now counts only when it answers the short line itself, as the product tells which
+billed line of a claim an answer is about (archive_rules._group_of; the states read the item's own
+line so in paid_proof's same_line):
+- every later answer, where the line's claim bills the code once that day (lines billed at $0 left
+  out), unless the answer's own claim bills the line's unit beside another line of the code (it is
+  the other unit), and always for a code billed once a day (an office visit);
+- else one that carries the line's control number (REF*6R) on its own claim id (a resubmission
+  numbers its lines anew: another claim id's numbers say nothing);
+- else one whose modifiers that make a line another unit (59, XS, RT and the like) name the line
+  alone among the code's billed lines of its claim, its charge telling two such lines apart.
+An answer that cannot be told apart makes nothing up: the money stays on the table, as the states
+keep the item open.
+
+Tests (tests/test_audit_review_fixes_short_payments.py, from the verifier's test, on the file store,
+the compact store and the image): the two lesions with the second paid later on its claim id, on a
+rebill, numbered anew, at the full rate, or told apart by REF*6R stay $50 short; the first lesion's
+own top-up, the claim answered again at the rate, and a corrected claim paying it at the rate make it
+up. Detection, run on the same remittances, lists the $50 in Work now and the audit holds it there.
+With the claim file billing both lesions on file, the states set the item aside on the other
+lesion's payment; the audit keeps the $50 on the table, a gap naming the item (the disagreement the
+audit exists to show). The same where a later claim bills the line's unit beside the other lesion
+and the line's own claim billed the code once: detection lists the $50, the states set it aside as
+paid on the other lesion's $75, and the audit keeps it as a gap naming the item. Specimens told
+apart by their charge, alike specimens that cannot be told apart (detection keeps the item open), a
+specimen billed once, and a visit billed twice (once a day) are checked against detection too.
+Undoing the change fails the finding's cases; undoing each part fails its own case: the claim id
+for a line number, an answer that cannot be told apart, the visit billed once a day, the charge, and
+the answer's own claim billing the other unit.
+
+The rule only stops dropping lines it dropped before (main had no made-up-since rule), so
+NEW_RULES_WORDS is unchanged. docs/OPERATIONS.md, Short payments, says which later answer is a
+line's. The new lookups are index searches on the compact store (the lines' key, ix_lines_claim) on
+SQLite 3.40 and 3.53, made only for a short line with later answers of its payer.
+
+Tests run (Python 3.13, SQLite 3.53, the live-feed variables unset): the new file with
+test_audit_money_rules.py, test_audit_more_short_payments.py and test_docs.py (876 passed, 1 skipped);
+test_audit_holdings.py, test_audit_holdings_ema.py, test_audit_review_holdings.py,
+test_audit_more_writeoffs.py and test_money_table.py (834 passed); test_selfcheck.py and the six
+test_money_review_fixes files (533 passed); test_ask_status.py, test_flags.py, test_fx_ema.py,
+test_hook_review.py, test_hooks.py, test_medicare_window_review.py, test_recovered_review2.py,
+test_runlog.py and test_skin_subs.py (638 passed). The new file on Python 3.12 with SQLite 3.45 (117
+passed) and on Python 3.11.1 with SQLite 3.40.0 (78 passed, the 39 image cases skipped: no
+Connection.serialize there).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                            |  16 +-
+ remitwatch/selfcheck.py                       | 121 ++++++++--
+ .../test_audit_review_fixes_short_payments.py | 212 +++++++++++++++++-
+ 3 files changed, 317 insertions(+), 32 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index c6fbd5565f7f269cd37f0d6ad3576564a0c1831e..f3425d3a30db36af6492ba7e95ef59999cd977d6 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -834,12 +834,16 @@ dropped.
+   never takes away an amount the payer allows on five or more of the lines its rate is read on: that is the payer's
+   routine lower amount, the owner's routine-rate question, and the line stays money on the owner's line. A service the
+   payer split into pieces that share its line control number on one remittance (MA15) is
+-  judged by its pieces together. A shortfall the same payer made up since (paid again, a supplemental payment, or a
+-  later answer that allowed 99% of the rate) is no money, nor is one EMA shows paid in full by insurance and the
+-  patient with no balance. A routine-rate review, a clinician's rate gap and a repricing request stand for many claims
+-  and name none on their own row: each holds the short payment of every line its evidence lists (by the line, or by
+-  the claim row beside it when a remittance delivered again gave the line a new key), on the owner's line while it is
+-  open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
++  judged by its pieces together. A shortfall the same payer made up since on that line (paid again, a supplemental
++  payment, or a later answer that allowed 99% of the rate) is no money, nor is one EMA shows paid in full by insurance
++  and the patient with no balance. A later answer is that line's when the line's claim bills the code once that day
++  (an office visit always counts as once), when it carries the line's control number on the same claim, or when its
++  modifiers that make a line another unit (59, XS, RT and the like), and its charge where those fit two lines, point
++  to that line alone. A later answer of another lesion or specimen of the code never makes up this one, and nor does
++  one that cannot be told apart. A routine-rate review, a clinician's rate gap and a repricing request stand for many
++  claims and name none on their own row: each holds the short payment of every line its evidence lists (by the line,
++  or by the claim row beside it when a remittance delivered again gave the line a new key), on the owner's line while
++  it is open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
+ - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again:
+   what was taken, up to what the payments left short of what the service is worth; nothing when the payments left
+   reach half of it (paid again, or a duplicate payment returned). It is worth the usual amount of the payer that has
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index e8a25df1c012ec745e2d3bc7ecf739ede76fc47a..aff55626257b63df9f68b6f712cd2358665fa02e 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -8051,13 +8051,85 @@ def _paid_as_cut(allowed: int, rate: int, exp: int, share: float | None, code: s
+     return allowed / rate >= share - MPPR_TOLERANCE or _a_cut(allowed, (exp,), code, frozenset())
+ 
+ 
+-def _made_up_since(facts: _Facts, key: tuple, grp: str, paid_on: str, exp: int, short: int) -> bool:
+-    """Whether the payer that paid a service short made it up since, read from its later answers (states: paid_later_835,
+-    on its own): what it paid after the short answer (a reversal takes its payment back) reaches 95% of the shortfall, or
+-    its newest later payment allowed 99% of what the service is worth. Another payer's money, or a second payer's answer,
+-    never makes up the first payer's shortfall."""
++def _unit_mods(mods: Any) -> frozenset:
++    """The modifiers that make a line another unit of its code (archive_rules.DISTINCT_MODS: a distinct lesion, another
++    site, a repeat procedure), from a line's modifiers (its JSON list, or text)."""
++    from .archive_rules import DISTINCT_MODS
++    return frozenset(m for m in re.split(r"[^A-Z0-9]+", str(mods or "").upper()) if m in DISTINCT_MODS)
++
++
++def _own_answers(conn: sqlite3.Connection, line_key: str | None, later: list[tuple]) -> list[tuple]:
++    """The later answers of a short line's service (`later`: _Facts.answers rows) that answer the line itself, as the
++    product tells which billed line of a claim an answer is about (archive_rules._group_of; the states' paid_proof reads
++    the item's own line so, same_line): every one where the code is billed once a day (a visit); every one where the
++    line's claim bills the code once that day (lines billed at $0 left out), unless the answer's own claim bills the
++    line's unit on another line of the code (the answer is the other unit); else one that carries the line's control
++    number (REF*6R) on its own claim id, else one whose modifiers that make a line another unit (59, XS, RT...) name the
++    line alone among the code's billed lines of its claim, its charge telling two such lines apart. A resubmission
++    numbers its lines anew: another claim id's numbers say nothing. An answer of another lesion or specimen of the code
++    is that line's money, never this one's, and one that cannot be told apart never makes it up: the money stays on the
++    table, as the states keep the item."""
++    if not later or not line_key:
++        return later
++    from .archive_rules import ONCE_A_DAY
++    from .codes import code_category
++    me = conn.execute("""SELECT claim_key, patient_control_number, service_date,
++                                COALESCE(original_procedure_code, procedure_code)
++                         FROM lines WHERE line_key = ?""", (line_key,)).fetchone()
++    if not me or code_category(me[3]) in ONCE_A_DAY:
++        return later
++    ck, pcn, svc, code = me
++    billed = """SELECT line_key, line_control_number, modifiers, charge_cents FROM lines
++                WHERE claim_key = ? AND service_date = ? AND COALESCE(original_procedure_code, procedure_code) = ?
++                  AND COALESCE(charge_cents, 0) > 0"""
++    # the code's billed lines on the line's claim that day: lines sharing a line control number are one (a line the payer
++    # split into pieces), a line with none is one of its own; each with its unit-making modifiers and charge
++    groups: dict[tuple, tuple] = {}
++    mine = None
++    for lk, lcn, mods, chg in conn.execute(billed, (ck, svc, code)):
++        k = ("L", lcn) if lcn else ("X", lk)
++        groups.setdefault(k, (_unit_mods(mods), abs(int(chg or 0))))
++        if lk == line_key:
++            mine = k
++    if mine is None:
++        return later
++    out = []
++    for a in later:
++        x = conn.execute("""SELECT patient_control_number, line_control_number, modifiers, charge_cents, claim_key FROM lines
++                            WHERE line_key = ?""", (a[6],)).fetchone()
++        if not x:
++            continue
++        xpcn, xlcn, xmods, xchg, xck = x
++        sig = _unit_mods(xmods)
++        k = ("L", xlcn) if xlcn and xpcn == pcn and ("L", xlcn) in groups else None
++        if k is None and len(groups) == 1:
++            k = mine
++            # the code billed once: the line's own answer, unless the answer's own claim bills the line's unit on another
++            # line of the code that day (a second stage or lesion sent again beside the first): it is the other unit
++            if sig != groups[mine][0] and any(lk != a[6] and _unit_mods(mods) == groups[mine][0]
++                                              for lk, _lcn, mods, _chg in conn.execute(billed, (xck, svc, code))):
++                k = None
++        elif k is None:
++            same = [g for g, v in groups.items() if v[0] == sig]
++            if len(same) > 1:
++                same = [g for g in same if abs(groups[g][1] - abs(int(xchg or 0))) <= 1] or same
++            if len(same) == 1:
++                k = same[0]
++        if k == mine:
++            out.append(a)
++    return out
++
++
++def _made_up_since(facts: _Facts, key: tuple, grp: str, paid_on: str, exp: int, short: int,
++                   line_key: str | None = None) -> bool:
++    """Whether the payer that paid a service short made it up since, read from its later answers to the short line itself
++    (_own_answers; states: paid_later_835, on its own): what it paid after the short answer (a reversal takes its payment
++    back) reaches 95% of the shortfall, or its newest later payment allowed 99% of what the service is worth. Another
++    payer's money, a second payer's answer, or an answer of another line of the code (a second lesion paid later) never
++    makes up the first payer's shortfall."""
+     later = [a for a in facts.answers(key) if str(a[0] or "") > str(paid_on or "") and a[2] not in LATER_ANSWER
+              and _group_kind(a[3], a[4])[0] == grp]
++    later = _own_answers(facts.conn, line_key, later)
+     if not later:
+         return False
+     if sum(int(a[1] or 0) for a in later) >= max(1, int(0.95 * short)):
+@@ -8087,21 +8159,22 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     detection reads it (ALLOWED_SQL: a B6 that only repeats the payment beside a patient share is the charge less the
+     payer's adjustments), for the rates, the ranks and the lines; the rate is capped at the line's charge (a payer allows
+     the lesser of the two); a service the payer split is judged by its pieces together (SPLIT_SQL); and a shortfall the
+-    same payer made up since (_made_up_since), or that EMA shows paid in full by insurance and the patient with no
+-    balance (states: paid_in_full_ema), is no money. Each line is read in its own product, as detection reads it
+-    (_Plans): the rates are kept by rate base (a plan whose contract class names another line of business is read in that
+-    line's base). A line of a plan detection reads apart, a schedule of its own (its employer group, product type or
+-    contract class, with PLAN_APART_LINES clean first procedures or more whose own amounts differ from its base's rates on
+-    two codes or more, and on more codes than they agree: _read_apart), is held to the lower of the plan's own amount
+-    for the code and its base's rate, proven by the plan's own lines (a plan that pays more never makes a line short);
+-    where the plan shows no amount of its own for the code, nothing proves the line short and it is counted apart with
+-    the lines short of a rate too few lines show. A few lines of an employer group, a product type or a contract class
+-    make no rate of their own, and their lines are held to the base's rate, as detection holds them. A first procedure allowed exactly its own product's amount (detection's K12: two in three of
+-    PRODUCT_MIN_LINES lines or more of the code that year in its setting, of its contract class, else of every plan,
+-    within its base, filing indicator and office's state, on another line than itself: _product_amount) is no short
+-    payment, unless the payer allows that amount on ROUTINE_MIN_LINES of the lines its rate is read on: its routine lower
+-    amount, the owner's routine-rate question (detection's SECOND_RATE, which no product's own amount takes away), stays
+-    money. Each line is read in its setting, as detection reads it: its
++    same payer made up since on that line (_made_up_since: a later answer of another lesion of the code never makes it
++    up), or that EMA shows paid in full by insurance and the patient with no balance (states: paid_in_full_ema), is no
++    money. Each line is read in its own product, as detection reads it (_Plans): the rates are kept by rate base (a plan
++    whose contract class names another line of business is read in that line's base). A line of a plan detection reads
++    apart, a schedule of its own (its employer group, product type or contract class, with PLAN_APART_LINES clean first
++    procedures or more whose own amounts differ from its base's rates on two codes or more, and on more codes than they
++    agree: _read_apart), is held to the lower of the plan's own amount for the code and its base's rate, proven by the
++    plan's own lines (a plan that pays more never makes a line short); where the plan shows no amount of its own for the
++    code, nothing proves the line short and it is counted apart with the lines short of a rate too few lines show. A few
++    lines of an employer group, a product type or a contract class make no rate of their own, and their lines are held
++    to the base's rate, as detection holds them. A first procedure allowed exactly its own product's amount (detection's
++    K12: two in three of PRODUCT_MIN_LINES lines or more of the code that year in its setting, of its contract class,
++    else of every plan, within its base, filing indicator and office's state, on another line than itself:
++    _product_amount) is no short payment, unless the payer allows that amount on ROUTINE_MIN_LINES of the lines its rate
++    is read on: its routine lower amount, the owner's routine-rate question (detection's SECOND_RATE, which no product's
++    own amount takes away), stays money. Each line is read in its setting, as detection reads it: its
+     place of service is the remittance's (CLP08), else the one its claim id's latest 837 names, else the one its EMA
+     location's claims name where the location is one setting (temp.sc_pos), and the rates of a payer and of its plans
+     are kept by setting (codes.pos_class), so a line in a facility setting (a hospital, a surgery center, a telehealth
+@@ -8260,7 +8333,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+         # year only), which no product's own amount takes away
+         routine = rkey[2] == yr and backing[rkey].get(allowed, 0) >= ROUTINE_MIN_LINES
+         short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated,
+-                      share, rkey not in proven, routine))
++                      share, rkey not in proven, routine, lk))
+     del usual, proven, fac_amount, splits, backing
+     if not short:
+         return []
+@@ -8318,7 +8391,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     apart = {k for k in groups if _read_apart(plan_amt[k], plan_size[k], plan_home[k], rates)}
+     out = []
+     for (pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share, thin,
+-         routine) in short:
++         routine, lk) in short:
+         yr = str(svc)[:4]
+         rate = base_rate
+         plan = next((k for k in plans.split(name, cfi, cc, grp_no, lpid) if k in apart), None)
+@@ -8345,8 +8418,8 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+             continue                            # paid its own product's amount in its office's state (detection's K12)
+         grp, kind = _group_kind(name, cfi)
+         key = (bill_of(pcn), str(svc)[:10], code)
+-        if _made_up_since(facts, key, grp, paid_on, exp, gap):
+-            continue                            # the same payer made it up since (states: paid_later_835)
++        if _made_up_since(facts, key, grp, paid_on, exp, gap, lk):
++            continue                            # the same payer made it up since, on this line (states: paid_later_835)
+         e = facts.ema.get(key)
+         if (e and not e["several"] and e["balance"] <= 0 and e["charges"] == int(charge)
+                 and e["ins_paid"] + e["pat_paid"] >= int(0.99 * exp)):
+diff --git a/tests/test_audit_review_fixes_short_payments.py b/tests/test_audit_review_fixes_short_payments.py
+index 44647866c5b71a8303477cd82d98c1a142f5d73d..ab25d0b34d9090449e40596cb2c1e0190b192ab8 100644
+--- a/tests/test_audit_review_fixes_short_payments.py
++++ b/tests/test_audit_review_fixes_short_payments.py
+@@ -34,8 +34,8 @@ import pytest
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch.detect import Detector  # noqa: E402
+-from tests.test_audit_money_rules import (PLAN_CASES, SP_TODAY, _env, _plan_line, audit, gaps, kind,  # noqa: E402,F401
+-                                          usual)
++from tests.test_audit_money_rules import (PLAN_CASES, SP_PAID, SP_SVC, SP_TODAY, _env, _plan_line,  # noqa: E402,F401
++                                          _short_gaps, audit, gaps, kind, usual)
+ from tests.test_selfcheck import remit  # noqa: E402
+ 
+ RATE_ITEMS = ("UNDERPAID_VS_OWN_RATE", "SECOND_RATE", "PROVIDER_RATE_GAP", "OLD_FEE_SCHEDULE", "MPPR_EXCESS")
+@@ -339,3 +339,211 @@ def test_a_plan_read_apart_proves_its_own_rate_with_its_own_lines(kind):
+     assert (r["gap_n"], r["listed_n"], r.get("thin_rate_n"), r.get("thin_rate_cents")) == (0, 0, 1, 1600), r
+     _detect(kind)
+     assert _work_now(kind.conn) == []
++
++
++# ============================================================================== short_payments-2: made up since
++# Two excisions of one size on one date (11402, and 11402-59 for the second lesion) of bill ZZ00T0991: the first is allowed
++# $100 against the payer's $150 rate ($50 short), the second is denied or paid its 50% ($75), on the first answer or later
++BILL = "ZZ00T0991"
++LATER = "2026-05-20"
++L59 = {"mods": '["59"]'}                 # the second lesion's line (a distinct lesion)
++A_LINE = ("11402", 250, 100, [("CO", "45", 150)], SP_SVC)                 # the first lesion: allowed $100 against $150
++B_DENIED = ("11402", 250, 0, [("CO", "16", 250)], SP_SVC, L59)            # the second lesion denied (information missing)
++B_PAID_75 = ("11402", 250, 75, [("CO", "45", 175)], SP_SVC, L59)          # the second lesion paid its 50% ($75)
++B_PAID_150 = ("11402", 250, 150, [("CO", "45", 100)], SP_SVC, L59)        # the second lesion paid the full rate
++SHORT_LESION = f"{BILL}|{SP_SVC}|11402"
++
++
++def _number(c, line_key: str, lcn: str) -> None:
++    """The line's line control number (REF*6R), as the payer echoes it."""
++    c.execute("UPDATE lines SET line_control_number = ? WHERE line_key = ?", (lcn, line_key))
++    c.commit()
++
++
++def _lesions(c, case: str) -> str:
++    """The payer's rate for 11402 ($150 on 25 lines: detection's 20 and the audit's 8 both met), then bill 991's two
++    lesions and what came after (`case`). Returns the first lesion's line key."""
++    usual(c, code="11402", paid=150, charge=250, n=25)
++    b_first = B_PAID_75 if case in ("second_lesion_paid_on_the_first_answer", "first_lesion_topped_up_on_its_own_line",
++                                    "whole_claim_reversed_and_first_lesion_paid_at_the_rate",
++                                    "first_lesion_paid_at_the_rate_on_a_corrected_claim") else B_DENIED
++    a, b = remit(c, SP_PAID, BILL + "C001", [A_LINE, b_first])
++    if case == "second_lesion_denied_then_paid_alone_on_its_claim_id":
++        remit(c, LATER, BILL + "C001", [B_PAID_75])
++    elif case == "second_lesion_denied_then_rebilled_and_paid":
++        remit(c, LATER, BILL + "C002", [B_PAID_75])
++    elif case == "line_control_numbers_tell_the_lesions_apart":
++        later = remit(c, LATER, BILL + "C001", [B_PAID_75])[0]
++        _number(c, a, "1")
++        _number(c, b, "2")
++        _number(c, later, "2")
++    elif case == "second_lesion_rebilled_alone_numbered_anew":
++        # the second lesion sent again alone on C002: the new claim numbers its only line 1, the first lesion's number on
++        # C001. A resubmission's numbers say nothing about the old ones: its modifier (59) says it is the second lesion
++        later = remit(c, LATER, BILL + "C002", [B_PAID_75])[0]
++        _number(c, a, "1")
++        _number(c, b, "2")
++        _number(c, later, "1")
++    elif case == "first_lesion_paid_at_the_rate_on_a_corrected_claim":
++        # the corrected claim (C002, its lines numbered anew) answered: the original reversed, the first lesion at $150
++        rev = remit(c, LATER, BILL + "C001", [("11402", -250, -100, [("CO", "45", -150)], SP_SVC),
++                                              ("11402", -250, -75, [("CO", "45", -175)], SP_SVC, L59)], status="22")
++        new = remit(c, LATER, BILL + "C002", [("11402", 250, 150, [("CO", "45", 100)], SP_SVC), B_PAID_75])
++        for lk, n in ((a, "1"), (b, "2"), (rev[0], "1"), (rev[1], "2"), (new[0], "7"), (new[1], "8")):
++            _number(c, lk, n)
++    elif case == "second_lesion_paid_at_the_full_rate_later":
++        remit(c, LATER, BILL + "C001", [B_PAID_150])
++    elif case == "first_lesion_topped_up_on_its_own_line":
++        # the payer's supplemental payment of the first lesion's own line (its number, 1): the $50 made up
++        top = remit(c, LATER, BILL + "C001", [("11402", 250, 50, [("CO", "45", 50), ("OA", "B13", 150)], SP_SVC,
++                                                {"allowed": 150})])[0]
++        _number(c, a, "1")
++        _number(c, b, "2")
++        _number(c, top, "1")
++    elif case == "whole_claim_reversed_and_first_lesion_paid_at_the_rate":
++        # the payer reversed the claim and answered it again: the first lesion now at $150, the second at $75 again
++        remit(c, LATER, BILL + "C001", [("11402", -250, -100, [("CO", "45", -150)], SP_SVC),
++                                        ("11402", -250, -75, [("CO", "45", -175)], SP_SVC, L59)], status="22")
++        remit(c, LATER, BILL + "C001", [("11402", 250, 150, [("CO", "45", 100)], SP_SVC), B_PAID_75])
++    return a
++
++
++LESION_CASES = {
++    # case: the short payments' gap (lines, cents) the audit counts with no item on file
++    "second_lesion_paid_on_the_first_answer": (1, 5000),                 # control: nothing later, the $50 is counted
++    "second_lesion_denied_then_paid_alone_on_its_claim_id": (1, 5000),   # the finding's case: the $75 is the other lesion's
++    "second_lesion_denied_then_rebilled_and_paid": (1, 5000),            # the same, rebilled as C002 of the bill
++    "line_control_numbers_tell_the_lesions_apart": (1, 5000),            # REF*6R says plainly it is line 2, not line 1
++    "second_lesion_paid_at_the_full_rate_later": (1, 5000),              # the other line's allowed amount is not this one's
++    "second_lesion_rebilled_alone_numbered_anew": (1, 5000),             # a resubmission's line 1 is not the old line 1
++    "first_lesion_topped_up_on_its_own_line": (0, 0),                    # control: its own line paid the $50: made up
++    "whole_claim_reversed_and_first_lesion_paid_at_the_rate": (0, 0),    # control: answered again at the rate: made up
++    "first_lesion_paid_at_the_rate_on_a_corrected_claim": (0, 0),        # control: the same, on a corrected claim
++}
++
++
++@pytest.mark.parametrize("case", sorted(LESION_CASES))
++def test_a_later_answer_to_another_lesion_never_makes_up_the_short_one(kind, case):
++    """No item on file: the audit's own reading. The first lesion is $50 short whatever the second lesion is paid later;
++    only a later answer of its own line (its top-up, or the claim answered again at the rate) makes it up. The rule summed
++    every later answer of the bill, date and code, and the second lesion's $75 (or its $150 allowed) made up the first
++    one's $50: no line where the money is one line, $50."""
++    c = kind.conn
++    _lesions(c, case)
++    got, lines = _short_gaps(kind)
++    want = LESION_CASES[case]
++    assert got == want, (case, got, lines)
++    if want[0]:
++        assert lines == [(SHORT_LESION, 5000)], (case, lines)
++
++
++def _item_of(c, line_key: str) -> dict | None:
++    cols = ("finding_id", "signal", "shortfall_cents", "work_state", "status", "state_basis")
++    r = c.execute(f"SELECT {', '.join(cols)} FROM findings WHERE line_key = ? AND signal = 'UNDERPAID_VS_OWN_RATE' "
++                  "AND COALESCE(stale, 0) = 0", (line_key,)).fetchone()
++    return dict(zip(cols, tuple(r))) if r else None
++
++
++@pytest.mark.parametrize("case", ["second_lesion_denied_then_paid_alone_on_its_claim_id",
++                                  "second_lesion_denied_then_rebilled_and_paid",
++                                  "line_control_numbers_tell_the_lesions_apart"])
++def test_detection_and_the_states_keep_the_short_lesion_listed_and_the_audit_counts_it(kind, case):
++    """The real detection run on the same remittances lists the first lesion's $50 in Work now, and the states keep it
++    open: the money is real, by the product's own rules. The audit counts it on the table, held by that item (listed: 1
++    line, $50), never drops it."""
++    c = kind.conn
++    a = _lesions(c, case)
++    kind.reopen()
++    _detect(kind)
++    item = _item_of(kind.conn, a)
++    assert item and item["shortfall_cents"] == 5000 and item["work_state"] == "work_now" and item["status"] == "open", item
++    r = _row(kind)
++    assert (r["listed_n"], r["listed_cents"], r["gap_n"], r["gap_cents"]) == (1, 5000, 0, 0), (case, r, item)
++
++
++def test_a_short_lesion_the_states_set_aside_on_the_other_lesions_payment_stays_on_the_table(kind):
++    """With the claim file (837) on file billing both lesions, the states (paid_proof's same_line: every unit the claim
++    file billed is paid) read the second lesion's $75 as the first lesion's and set its $50 item aside as done. That is
++    the disagreement the audit exists to show: the $50 is still owed, so it is on the table, a gap naming an item of its
++    service whenever no list holds it. The rule had the same flaw and hid it: no line at all."""
++    from tests.test_audit_money_rules import _sent_837
++    c = kind.conn
++    a = _lesions(c, "second_lesion_denied_then_rebilled_and_paid")
++    _sent_837(c, "K837-991", BILL + "C001", SP_SVC, [("11402", 250), ("11402", 250)])
++    kind.reopen()
++    _detect(kind)
++    c = kind.conn
++    item = _item_of(c, a)
++    assert item and item["shortfall_cents"] == 5000, item
++    r = audit(c, SP_TODAY)["rows"]["short_payments"]
++    assert (r["listed_n"] + r["gap_n"], r["listed_cents"] + r["gap_cents"]) == (1, 5000), (r, item)
++    if item["work_state"] not in ("work_now", "waiting"):
++        # a gap, named with an item of its service RemitWatch set aside by itself (this one, or the second lesion's denial
++        # it closed as paid: the audit names the first of the service's items)
++        g = gaps(c, "short_payments")
++        assert [(x["key"], x["cents"]) for x in g] == [(SHORT_LESION, 5000)], (g, item)
++        held = {x["finding_id"] for x in g}
++        ids = {r[0] for r in c.execute("SELECT finding_id FROM findings WHERE patient_control_number LIKE ? "
++                                       "AND procedure_code = '11402'", (BILL + "%",))}
++        assert held and held <= ids and item["finding_id"] in ids, (held, ids)
++
++
++TOP_UP = [("CO", "45", 40), ("OA", "B13", 60)]           # a supplemental $20 of a $120 line the payer now allows $80
++LATER_ANSWER_CASES = {
++    # case: the code (the payer's rate: $80 a 88305, $90 a 99213), its lines on the first answer (charge, paid: $0 is a
++    # denial, CO-16), the later answer with no line control number (charge, paid, adjustments, allowed), and the gap with
++    # no item on file
++    "second_specimen_paid_later": ("88305", ((120, 60), (90, 0)), (90, 80, [("CO", "45", 10)], 80), (1, 2000)),
++    "first_specimen_topped_up": ("88305", ((120, 60), (90, 80)), (120, 20, TOP_UP, 80), (0, 0)),
++    "alike_specimens_topped_up": ("88305", ((120, 60), (120, 80)), (120, 20, TOP_UP, 80), (1, 2000)),
++    "one_specimen_topped_up": ("88305", ((120, 60),), (120, 20, TOP_UP, 80), (0, 0)),
++    "visit_billed_twice_topped_up": ("99213", ((150, 70), (150, 90)), (150, 20, [("CO", "45", 60), ("OA", "B13", 70)], 90),
++                                     (0, 0)),
++}
++
++
++@pytest.mark.parametrize("case", sorted(LATER_ANSWER_CASES))
++def test_a_later_answer_with_no_line_number_is_the_lines_own_only_where_it_can_be_told(kind, case):
++    """Two specimens of one code on one claim with no modifier to tell them apart (88305 on two lines), the first allowed
++    $60 against the payer's $80 rate ($20 short). A later answer that carries no line control number is the line whose
++    charge it carries: charged $90 and paid $80, the second specimen's denial paid, and the first stays $20 short;
++    charged $120 and paid $20, the first specimen's top-up, which makes it up. With both lines charged $120 it cannot be
++    told apart and makes nothing up: the states keep the item open, and the $20 stays money. Billed once, any later
++    answer of the code is the line's own; and an office visit is billed once a day, so a later answer of it is the
++    visit's own whatever its line. Detection keeps the first line's item open in Work now exactly where the audit counts
++    the money."""
++    c = kind.conn
++    code, lines, (charge, paid, adj, allowed), want = LATER_ANSWER_CASES[case]
++    usual(c, code=code, paid=80 if code == "88305" else 90, charge=lines[0][0], n=25)
++    first = remit(c, SP_PAID, BILL + "C001", [(code, ch, p, [("CO", "45", ch - p)] if p else [("CO", "16", ch)], SP_SVC)
++                                              for ch, p in lines])[0]
++    remit(c, LATER, BILL + "C001", [(code, charge, paid, adj, SP_SVC, {"allowed": allowed})])
++    got, lines_ = _short_gaps(kind)
++    assert got == want, (case, lines_)
++    _detect(kind)
++    item = kind.conn.execute("SELECT work_state, status FROM findings WHERE line_key = ? AND signal = 'UNDERPAID_VS_OWN_RATE' "
++                             "AND COALESCE(stale, 0) = 0", (first,)).fetchone()
++    assert (tuple(item) == ("work_now", "open")) == bool(want[0]), (case, item and tuple(item))
++    after = _row(kind)
++    assert (after["listed_n"], after["listed_cents"], after["gap_n"]) == ((1, 2000, 0) if want[0] else (0, 0, 0)), (case, after)
++
++
++def test_a_later_claim_billing_the_lines_unit_beside_another_lesion_pays_the_other_one(kind):
++    """The first answer carries the first excision alone ($100 against the payer's $150: $50 short). A later claim of the
++    bill carries both lesions: the first denied as a duplicate, the second (11402-59) paid $75. The first answer bills the
++    code once, but the later claim bills the line's own unit beside the second lesion: the $75 is the second lesion's
++    (archive_rules reads it so), and the first stays $50 short. Detection lists the $50; the states set its item aside as
++    paid on that $75 (its claim bills the code once): the audit keeps the money on the table, a gap naming the item."""
++    c = kind.conn
++    usual(c, code="11402", paid=150, charge=250, n=25)
++    a = remit(c, SP_PAID, BILL + "C001", [A_LINE])[0]
++    remit(c, LATER, BILL + "C002", [("11402", 250, 0, [("CO", "18", 250)], SP_SVC), B_PAID_75])
++    assert _short_gaps(kind) == ((1, 5000), [(SHORT_LESION, 5000)])
++    _detect(kind)
++    item = _item_of(kind.conn, a)
++    assert item and item["shortfall_cents"] == 5000, item
++    r = _row(kind)
++    assert (r["listed_n"] + r["gap_n"], r["listed_cents"] + r["gap_cents"]) == (1, 5000), (r, item)
++    if item["work_state"] not in ("work_now", "waiting"):
++        assert [(x["key"], x["cents"], x["finding_id"]) for x in gaps(kind.conn, "short_payments")] == [
++            (SHORT_LESION, 5000, item["finding_id"])], item
+-- 
+2.43.0
+
