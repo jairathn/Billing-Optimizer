@@ -7245,6 +7245,9 @@ PLAN_RATE_MIN_LINES = 3
 # SHORT_PAY_BACKED of the payer's clean first procedures of the code back, under a modifier that does not price them apart
 # too, and FULL_SHARE wants SHORT_PAY_SHARE of them at the rate)
 SHORT_PAY_MIN_LINES, SHORT_PAY_BACKED, SHORT_PAY_SHARE = 8, 20, 0.6
+# detection keeps a payer's rate record for a code, year and setting on this many of its clean first procedures, whatever
+# their share (_build_yardsticks): a line nothing places that the payer allowed its facility record's amount is held to it
+SHORT_PAY_RECORD_LINES = 5
 
 
 def _office_states(conn: sqlite3.Connection) -> dict[str, str]:
@@ -7537,17 +7540,19 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
     location's claims name where the location is one setting (temp.sc_pos), and the rates of a payer and of its plans
     are kept by setting (codes.pos_class), so a line in a facility setting (a hospital, a surgery center, a telehealth
     visit) is held to the payer's facility rate, which is lower than its office rate; a line nothing places, allowed the
-    payer's facility rate, was priced at the facility and is held to it. A facility line whose payer has no facility
-    rate of its own is counted apart, with what it falls below the office rate (the most it could be short; the row's
-    note, inside its window), never a line: nothing proves it short. Its lines are read in streamed passes (the rates,
-    the lines short of them, the rates of their plans), never held in memory at once: the audit's peak is here, on the
-    serverless host's tidy run. A rate proves no line short unless the payer's lines prove it as detection's evidence
-    rule does (_backed and FULL_SHARE, trace finding T-N4: detection lists none): 20 or more of its clean first
-    procedures of the code that year in that setting (SHORT_PAY_BACKED: those with no modifier and those under one that
-    does not price them apart, such as 25 beside a procedure, 59 or RT), 60% of them at the rate (SHORT_PAY_SHARE). A
-    line short of a rate they do not prove is counted apart, with what it falls short of that rate (the row's note,
-    inside its window), never a line, so the edge stays named on the page and never sends anyone after money no rule
-    can show."""
+    payer's facility amount, was priced at the facility and is held to it (the amount of detection's facility rate
+    record: on five of the payer's clean facility lines or more, SHORT_PAY_RECORD_LINES, whatever their share, a tie to
+    the higher amount; of the line's year, else the year before's, else the year after's: _record_amount). A facility
+    line whose payer has no facility rate of its own is counted apart, with what it falls below the office rate (the
+    most it could be short; the row's note, inside its window), never a line: nothing proves it short. Its lines are
+    read in streamed passes (the rates, the lines short of them, the rates of their plans), never held in memory at
+    once: the audit's peak is here, on the serverless host's tidy run. A rate proves no line short unless the payer's
+    lines prove it as detection's evidence rule does (_backed and FULL_SHARE, trace finding T-N4: detection lists none):
+    20 or more of its clean first procedures of the code that year in that setting (SHORT_PAY_BACKED: those with no
+    modifier and those under one that does not price them apart, such as 25 beside a procedure, 59 or RT), 60% of them
+    at the rate (SHORT_PAY_SHARE). A line short of a rate they do not prove is counted apart, with what it falls short
+    of that rate (the row's note, inside its window), never a line, so the edge stays named on the page and never sends
+    anyone after money no rule can show."""
     conn = facts.conn
     if not facts.has_835:
         return []
@@ -7574,6 +7579,14 @@ def _short_pay_tables(conn: sqlite3.Connection, mppr) -> None:
     _b6_table(conn)
     _pos_table(conn)
     _mppr_table(conn, mppr)
+
+
+def _record_amount(amounts: dict, base: str, code: str, yr: str) -> int | None:
+    """The amount of the payer's rate record for a code (`amounts`: {(base, code, year): amount}) as detection reads one
+    for a line of year `yr` (_own_yard): the year's own, else the year before's, else the year after's, the first it
+    finds; None where none of the three has one."""
+    years = (yr, str(int(yr) - 1), str(int(yr) + 1)) if yr.isdigit() else (yr,)
+    return next((amounts[(base, code, y)] for y in years if (base, code, y) in amounts), None)
 
 
 def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
@@ -7616,10 +7629,15 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
     # procedures of the code that year in that setting, SHORT_PAY_SHARE of them at the rate. Counting the plain lines alone
     # called a rate thin that its visits with 25 prove, and proved one its visits with 25 at half leave unproven
     proven = set()
+    # and the payer's facility amount for each code and year, as detection's facility rate record reads it: on
+    # SHORT_PAY_RECORD_LINES of those lines or more, any share, a tie to the higher amount (full_rate)
+    fac_amount: dict[tuple, int] = {}
     for k, cnt in backing.items():
         nb = sum(cnt.values())
         if k in usual and nb >= SHORT_PAY_BACKED and cnt.get(usual[k][0], 0) >= SHORT_PAY_SHARE * nb:
             proven.add(k)
+        if k[3] == "facility" and nb >= SHORT_PAY_RECORD_LINES:
+            fac_amount[k[:3]] = max(cnt.items(), key=lambda kv: (kv[1], kv[0]))[0]
     del backing
     shares = _mppr_shares(later_paid, usual)
     del later_paid
@@ -7645,9 +7663,12 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
             continue
         if not pos:
             # nothing names its setting (no place of service on its remittance, an 837 or its EMA location) and the payer
-            # allowed it its own facility rate: priced at the facility, it is held to that rate (detection's usual_rate)
-            fac = usual.get((base, code, yr, "facility"))
-            if fac and abs(allowed - fac[0]) <= 1:
+            # allowed it its own facility amount: priced at the facility, it is held to that amount (detection's
+            # usual_rate, which reads the facility record of the line's year, else the year before's or after's). The
+            # facility rate of the line's year alone, on eight lines, counted short of the office rate a line the base's
+            # pooled 10% rule passed
+            fac = _record_amount(fac_amount, base, code, yr)
+            if fac and abs(allowed - fac) <= 1:
                 continue
         if lcn and (pcn, svc, code, paid_on, lcn) in splits:
             # a service the payer split (pieces sharing its line control number on one remittance): judged together
@@ -7661,7 +7682,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
             continue
         short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated,
                       share, rkey not in proven))
-    del usual, proven, splits
+    del usual, proven, fac_amount, splits
     if not short:
         return []
     # the plans of the lines short of their base's rate, and the rates those plans pay the code that year in that setting
