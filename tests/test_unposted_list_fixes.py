@@ -984,6 +984,26 @@ def test_one_claim_backed_out_of_a_many_claim_payment_is_named(world, tmp_path):
     assert not [n for n in others if F.claim_id(n) in d["text"]], d["text"]
 
 
+def test_a_back_out_beside_a_claim_ema_over_posted_never_says_to_post_it_all_again(world, tmp_path):
+    """The review of 11 Dec 2026: Harbor's check, with $10 more posted on claim 1 than the $96 it paid there (EMA holds
+    $106). The item is the check's $32.80, rightly, but claim 3's step said to 'post the $42.80 again' while a later step
+    said $10 of it sat on claim 1 and only $32.80 was left to post: doing both would over-post the check. The back-out's
+    step now says the claim lacks its $42.80, and points to the step that says what to move and what is left to post."""
+    store, lg = world
+    tk, rows, ar = _harbor(store)
+    rows.append(pay(F.link_no(1), F.check_no(1), 10, posted=D(2026, 4, 25), payer=HAR, patient=1, primary=HAR))
+    load(store, lg, tmp_path, rows, ar)
+    run(store, today="2026-11-10")
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 3280)], said(store, tk)
+    d = _drawer(store, got[0], "2026-11-10")
+    assert d["expected"] == 3280, d
+    assert "post the $42.80 again" not in d["text"], d["text"]
+    for words in (F.claim_id(3), "refund", "lacks its $42.80", "the step below", "$10.00", F.claim_id(1),
+                  "Only $32.80 is left to post"):
+        assert words in d["text"], (words, d["text"])
+
+
 def test_a_claim_backed_out_beside_a_claim_never_posted_stays_a_payment_to_post_naming_both(world, tmp_path):
     """Control: on the same check EMA also never posted claim 2 ($187.45). That money is simply to post: the item stays
     'Post the payment' for both claims' $230.25, and names each claim with its own step (post claim 2; check claim 3's

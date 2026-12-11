@@ -3169,15 +3169,22 @@ def _back_out_words(m: dict, payer: str) -> str:
     return words + "."
 
 
-def _back_out_check(m: dict, payer: str) -> str:
+def _back_out_check(m: dict, payer: str, lacks: bool = False) -> str:
     """The check a person's back-out asks for before anything is posted: a refund to the payer, or a reversal by mistake.
-    A later payer's request to reprocess goes with the first payer's newest answer (ema_checks._first_answer)."""
+    A later payer's request to reprocess goes with the first payer's newest answer (ema_checks._first_answer). With
+    `lacks` (EMA holds part of the claims' money elsewhere, and a step after the claims says where: _held_elsewhere_step),
+    it never says to post the claim's money again in full (the review of 11 Dec 2026: doing both would over-post the
+    check)."""
     fp = m.get("first_payer") or {}
     with_ = ""
     if fp.get("date"):
         first = S._grp_kind(fp.get("payer"))[0] if fp.get("payer") else "the first payer"
         share = f", {usd(fp.get('patient_cents'))} left on the patient" if fp.get("patient_cents") else ""
         with_ = f", and send it the first payer's newest answer ({first}, {day(fp['date'])}{share})"
+    if lacks:
+        return (f"Check that reversal in EMA. If no refund went to {payer}, the claim lacks its {usd(m.get('cents'))}, but EMA "
+                f"already holds part of it elsewhere: the step below says where, and what is left to post. If {payer} was "
+                f"refunded, ask {payer} to reprocess the claim{with_}.")
     return (f"Check that reversal in EMA: if no refund went to {payer}, post the {usd(m.get('cents'))} again; if {payer} was "
             f"refunded, ask {payer} to reprocess the claim{with_}.")
 
@@ -3201,7 +3208,7 @@ def _named_claim_step(m: dict, payer: str, lacks: bool = False) -> str:
     """One named claim's step on a payment EMA posted short. With `lacks` (EMA holds part of the claims' money elsewhere: a
     step after these says where), a claim EMA holds short says what it lacks, never to post all of it."""
     if m.get("how") == "backed_out":
-        return _back_out_words(m, payer) + " " + _back_out_check(m, payer)
+        return _back_out_words(m, payer) + " " + _back_out_check(m, payer, lacks)
     if m.get("how") == "voided":
         return _voided_words(m, payer)
     if m.get("how") == "no_ema_claim":
