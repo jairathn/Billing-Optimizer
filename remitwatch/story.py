@@ -3128,6 +3128,13 @@ def _post_step(f: dict, fx: dict, st: dict):
     steps = ["Find the deposit on the bank statement (or the payer's portal) for that date and amount.",
              "Post each claim line of the remittance in EMA under that trace: payment, contractual adjustment and patient share as the 835 shows.",
              "If EMA posted it under another number, correct the number; if it never arrived, ask the payer to reissue it."]
+    bonus = int(ev.get("bonus_cents") or 0) if f.get("signal") == "REMIT_NOT_POSTED" else 0
+    if bonus:
+        # ema_checks: a payer's bonus beside the claims is never part of the money to post, but it moves the deposit
+        dep = f" The deposit is {usd(ev.get('deposit_cents'))}." if ev.get("deposit_cents") is not None else ""
+        steps[0] = (steps[0][:-1] + ": " + (f"it also carries the payer's bonus of {usd(bonus)}" if bonus > 0 else
+                                             f"the payer took {usd(-bonus)} of an earlier bonus back from it")
+                    + f", outside any claim, which EMA does not post to a claim.{dep}")
     return action, steps, "Payment poster", None, "Post it now: the deposit is in the bank and nobody else will find it"
 
 

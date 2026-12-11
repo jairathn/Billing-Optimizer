@@ -219,6 +219,10 @@ def test_a_bonus_taken_back_beside_a_claim_ema_never_posted_never_hides_the_clai
     got = listed(store, tk)
     assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 8200)], said(store, tk)
     assert json.loads(got[0]["evidence"])["claim_paid_cents"] == 8200
+    d = _drawer(store, got[0], "2026-05-03")
+    assert d["expected"] == 8200 and "$82.00" in d["text"], d["text"]
+    for words in ("took $24.00 of an earlier bonus back", "The deposit is $58.00"):
+        assert words in d["text"], (words, d["text"])
 
 
 def test_a_bonus_code_on_a_claim_that_pays_less_than_it_charged_is_still_claim_money(world, tmp_path):
