@@ -1852,9 +1852,11 @@ def _answers_to_send(fx: dict, sent: str) -> list[dict]:
     check. EMA's posting of a check an 835 on file carries repeats that 835, which is read by its own received date: a first
     denial EMA posted after the claim was sent again, or the first answer of a claim the payer received before the resend, is
     no answer to the resend (the review of 11 Dec 2026, H2: such a posting had closed the visit as included in the global
-    period while nothing had answered the claim sent again)."""
+    period while nothing had answered the claim sent again). A check is an 835's as the check match reads it
+    (states.posting_of_835), not only by its exact number: EMA keys a number with dashes, or only a long trace's last 10
+    characters, and a spreadsheet can damage one (the review's N2)."""
     from .settled import same_company
-    from .states import PATIENT_SHARE, _grp_kind, row_group
+    from .states import PATIENT_SHARE, _grp_kind, posting_of_835, row_group
     f = fx["item"]
     grp = f.get("payer_group")
 
@@ -1871,7 +1873,7 @@ def _answers_to_send(fx: dict, sent: str) -> list[dict]:
     ema_only: set = set()       # (link, svc, cpt, day): the payer's check no 835 on file carries, posted on that line that day
     for p in fx["ema"]["pays"]:
         posted = str(p.get("posted") or "")[:10]
-        if posted <= sent or not (p.get("cents") or p.get("check")) or p.get("in_835"):
+        if posted <= sent or not (p.get("cents") or p.get("check")) or posting_of_835(p):
             continue
         if not ours(p.get("group") or (_grp_kind(p["payer"])[0] if p.get("payer") else None)):
             continue            # another payer's posting (the patient's second payer) answers nothing of this payer's

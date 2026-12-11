@@ -428,8 +428,10 @@ A sweep of every listed item found items already worked or settled that the rule
   procedure the same day keep the answer to work. Only an answer to the claim sent again counts: a remittance of a claim
   the payer received on or after the day it went, or EMA's posting of a check no remittance on file carries. EMA's posting
   of the first denial, made after the claim went again, repeats that first remittance and answers nothing (the review of
-  11 Dec 2026). The serverless site's drawer shows the state the analysis stored: its copy keeps no member id to find the
-  patient's surgery.
+  11 Dec 2026). That holds whatever number EMA keyed the check under. The check match pairs the remittance with a number
+  keyed with dashes, in another case, with leading zeros, or as only the last 10 characters of a long trace, and a number
+  a spreadsheet turned into scientific notation is most likely a remittance's too. The serverless site's drawer shows the
+  state the analysis stored: its copy keeps no member id to find the patient's surgery.
 
 ### Skin substitutes (the label, and the owner's policy)
 

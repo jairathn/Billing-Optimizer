@@ -382,6 +382,15 @@ def tail(check: Any) -> str:
     return re.sub(r"[^A-Za-z0-9]", "", str(check or ""))[-4:]
 
 
+def posting_of_835(p: dict) -> bool:
+    """Whether EMA's posting (one of the facts' 'pays') is of a check an 835 carries, as the check match reads it
+    (ema_checks' via835): an exact match of its number (in_835), a loose one (dashes, letters' case, leading zeros, a long
+    trace's last 10 characters in the same payer group), or no 835 of its number but one the check match paired it with
+    ('misnumbered') or a number a spreadsheet damaged ('damaged', most likely an 835's). Such a posting repeats that 835's
+    answer; it is no answer of its own."""
+    return bool(p.get("in_835")) or p.get("match") in ("exact", "loose") or p.get("cause") in ("misnumbered", "damaged")
+
+
 def _table(conn: sqlite3.Connection, name: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
@@ -1155,14 +1164,21 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
             # store too), so a takeback EMA posted late is told from one of money paid after it (the TAKEBACK rule)
             tdate, tjoin = (("t.payment_date", "LEFT JOIN transactions t ON t.transaction_key = y.trace_key")
                             if "trace_key" in pcols and _table(conn, "transactions") else ("NULL", ""))
-            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td in conn.execute(
+            # 'match' and 'cause': what the check match (ema_checks) made of the posting's check, beyond in_835 (an exact
+            # match only): an 835's loosely, or with no 835 of its number the likely cause (posting_of_835 reads them)
+            kcols = _cols(conn, "ema_checks")
+            kmatch, kjoin = (("ck.match, ck.cause, ck.damaged", "LEFT JOIN ema_checks ck ON ck.check_no = y.check_no AND ck.payer = y.payer")
+                             if {"check_no", "payer", "match", "cause", "damaged"} <= kcols else ("NULL, NULL, NULL", ""))
+            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td, km, kc, kd in conn.execute(
                     f"""SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, {in835},
-                               {'y.role' if 'role' in pcols else 'NULL'}, {tkey}, {tdate}
+                               {'y.role' if 'role' in pcols else 'NULL'}, {tkey}, {tdate}, {kmatch}
                         FROM temp.st_ek k JOIN ema_line_payments y ON y.link = k.link AND y.svc = k.svc AND y.cpt = k.cpt
-                        {tjoin}"""):
+                        {tjoin} {kjoin}"""):
                 pays.setdefault((lk, svc, cpt), []).append({"check": chk or "", "check_tail": tail(chk), "posted": posted, "payer": payer or "",
                                                            "group": grp, "cents": cents or 0, "in_835": bool(i8), "role": role,
-                                                           "trace_key": tk, "trace_date": td})
+                                                           "trace_key": tk, "trace_date": td, "match": km,
+                                                           # a number a spreadsheet damaged is read as ema_checks reads it
+                                                           "cause": "damaged" if kd and kc != "misnumbered" else kc})
         if _table(conn, "ema_line_reasons"):
             for lk, svc, cpt, grp, code, cls, payer, contr, nonc, first, last in conn.execute(
                     """SELECT z.link, z.svc, z.cpt, z.grp, z.code, z.reason_class, z.payer, z.contractual, z.noncontractual,
