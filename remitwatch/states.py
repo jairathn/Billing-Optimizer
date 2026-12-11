@@ -1078,13 +1078,18 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
         if pcols:
             in835 = "y.in_835" if "in_835" in pcols else "0"
             tkey = "y.trace_key" if "trace_key" in pcols else "NULL"
-            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk in conn.execute(
+            # 'trace_date': the date of the 835 that carries the posting's check (by its primary key, kept in a compact
+            # store too), so a takeback EMA posted late is told from one of money paid after it (the TAKEBACK rule)
+            tdate, tjoin = (("t.payment_date", "LEFT JOIN transactions t ON t.transaction_key = y.trace_key")
+                            if "trace_key" in pcols and _table(conn, "transactions") else ("NULL", ""))
+            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td in conn.execute(
                     f"""SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, {in835},
-                               {'y.role' if 'role' in pcols else 'NULL'}, {tkey}
-                        FROM temp.st_ek k JOIN ema_line_payments y ON y.link = k.link AND y.svc = k.svc AND y.cpt = k.cpt"""):
+                               {'y.role' if 'role' in pcols else 'NULL'}, {tkey}, {tdate}
+                        FROM temp.st_ek k JOIN ema_line_payments y ON y.link = k.link AND y.svc = k.svc AND y.cpt = k.cpt
+                        {tjoin}"""):
                 pays.setdefault((lk, svc, cpt), []).append({"check": chk or "", "check_tail": tail(chk), "posted": posted, "payer": payer or "",
                                                            "group": grp, "cents": cents or 0, "in_835": bool(i8), "role": role,
-                                                           "trace_key": tk})
+                                                           "trace_key": tk, "trace_date": td})
         if _table(conn, "ema_line_reasons"):
             for lk, svc, cpt, grp, code, cls, payer, contr, nonc, first, last in conn.execute(
                     """SELECT z.link, z.svc, z.cpt, z.grp, z.code, z.reason_class, z.payer, z.contractual, z.noncontractual,
@@ -6456,13 +6461,25 @@ def _decide(fx: dict, today: str) -> dict:
         if isinstance(tb, dict) and tb.get("date"):
             # a service the recoupment left unpaid (detect._taken_back_items): its own payment came back to the payer. Paid
             # again since on a check no 835 on file carries (EMA posted it after the takeback), and what came back is still
-            # there: done. What came back is those payments less any money taken from the line after the first of them,
-            # never what EMA still holds of the payment the payer took (EMA may never have posted the takeback, or the payer
-            # took only part of a payment)
+            # there: done. What came back is those payments less what was taken from the line since, never what EMA still
+            # holds of the payment the payer took (EMA may never have posted the takeback, or the payer took only part of a
+            # payment). A biller often posts an 835's recoupment late, after the paper check (takebacks-4), so a negative
+            # posting of an 835's check goes by that 835's date, never by the day EMA posted it: on or before the takeback it
+            # is the takeback this item measures (or an earlier one) and never counts; after it, a new taking that always
+            # does. Any other negative (off the 835s, or its 835's date unknown) counts once posted after the first payment
+            # back, or after the takeback once the takeback's own 835 postings cover what it took (it cannot be the takeback
+            # posted by hand then; before that it may be, so it is left out)
             pays = fx["ema"]["pays"]
             again = [p for p in pays if (p["cents"] or 0) > 0 and (p["posted"] or "") > str(tb["date"]) and not p.get("in_835")]
+            first = (again[0]["posted"] or "") if again else ""
+            tb_day = str(tb["date"])[:10]
+            dated = [p for p in pays if (p["cents"] or 0) < 0 and p.get("in_835") and p.get("trace_date")]
+            undated = [p for p in pays if (p["cents"] or 0) < 0 and not (p.get("in_835") and p.get("trace_date"))]
+            own = -sum(p["cents"] for p in dated if str(p["trace_date"])[:10] <= tb_day)
             back = (sum(p["cents"] or 0 for p in again)
-                    + sum(p["cents"] or 0 for p in pays if (p["cents"] or 0) < 0 and (p["posted"] or "") > (again[0]["posted"] or ""))
+                    + sum(p["cents"] for p in dated if str(p["trace_date"])[:10] > tb_day)
+                    + sum(p["cents"] for p in undated if (p["posted"] or "") > first
+                          or (own >= int(tb.get("cents") or 0) and (p["posted"] or "") > tb_day))
                     if again else 0)
             if again and back >= 0.95 * int(tb.get("cents") or 0):
                 p0 = again[0]
