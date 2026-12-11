@@ -904,6 +904,7 @@ def facts(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
         _shared_facts(conn, items, out)
         _auth_facts(conn, items, out)
         _twin_facts(conn, items, out)
+        _postop_facts(conn, items, out)
     except sqlite3.Error as exc:
         from . import runlog
         runlog.caught(exc, "stakes:facts", level="warning")      # without them the items keep their usual states
@@ -1610,6 +1611,50 @@ def auth_on_claim(fx: dict) -> dict | None:
 TWIN_DAYS = 10                      # a 10-day global period, and the days in which one visit entered twice shows up again
 
 
+def _postop_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
+    """K9 at the state's time ('postop'), for a visit detection gave no post-op reading (a whole claim's denial of it): an
+    office visit billed with no modifier 24 and denied as bundled (CO-97, CO-236, CO-234 or B20 on the item), with no
+    procedure that day on the patient's claims, that falls in the global period of the patient's procedure with a 10- or
+    90-day global a payer paid or allowed, as detection's postop_of reads it ({'procedure', 'procedure_date', 'global_days',
+    'same_clinician'}). The patient's other claims are those of the same member id and first name (patient_claims). A store
+    that keeps neither (the dashboard's copy) has none: it shows the state the run stored."""
+    from types import SimpleNamespace
+
+    from .codes import EM_CODES, GLOBAL_DAYS
+    cand = [f for f in items if str(f.get("procedure_code") or "") in EM_CODES and f.get("category") in ("denial", "bundling")
+            and not isinstance(_ev(f).get("postop"), dict) and f.get("claim_key") and f.get("service_date")
+            and "24" not in _mods(f.get("modifiers")) and str(f.get("carc") or "") in (BUNDLE_CARCS | {"B20"})]
+    if not cand or not _table(conn, "claims") or not _table(conn, "lines") \
+            or not {"patient_id", "patient_first"} <= _cols(conn, "claims"):
+        return
+    others = patient_claims(SimpleNamespace(conn=conn), sorted({f["claim_key"] for f in cand}), "jl_po")
+    lcols = _cols(conn, "lines")
+    npi = "COALESCE(l.rendering_provider_npi, c.rendering_provider_npi)" if "rendering_provider_npi" in lcols else "c.rendering_provider_npi"
+    for f in cand:
+        keys = [f["claim_key"]] + list(others.get(f["claim_key"]) or [])
+        if len(keys) < 2:
+            continue
+        dos = str(f["service_date"])[:10]
+        rows = conn.execute(f"""SELECT l.claim_key, l.procedure_code, l.service_date, COALESCE(l.paid_cents, 0), COALESCE(l.allowed_cents, 0),
+                                       COALESCE(l.modifiers, ''), {npi}
+                                FROM lines l JOIN claims c ON c.claim_key = l.claim_key
+                                WHERE l.claim_key IN ({','.join('?' * len(keys))})""", keys).fetchall()
+        mine = next((r[6] for r in rows if r[0] == f["claim_key"] and r[1] == f.get("procedure_code")), None)
+        if any(str(r[2] or "")[:10] == dos and r[1] and r[1] not in EM_CODES and GLOBAL_DAYS.get(r[1]) in (0, 10, 90) for r in rows):
+            continue                # a procedure that day: the same-day visit's own question (modifier 25), never a post-op one
+        best = None
+        for ck, pc, svc, paid, allowed, mods, who in rows:
+            g = GLOBAL_DAYS.get(pc)
+            n = _days(str(svc or "")[:10], dos)
+            if ck == f["claim_key"] or g not in (10, 90) or "26" in _mods(mods) or n is None or not 1 <= n <= g or not (paid > 0 or allowed > 0):
+                continue
+            if best is None or str(svc or "") > str(best[1] or ""):
+                best = (pc, svc, g, who)
+        if best:
+            out[f["finding_id"]]["postop"] = {"procedure": best[0], "procedure_date": str(best[1] or "")[:10], "global_days": best[2],
+                                             "same_clinician": bool(mine) and best[3] == mine}
+
+
 def _twin_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
     """C16: for an EMA denial, the patient's other EMA claim dated within the TWIN_DAYS before it that carried every code
     of this claim at the same charges and was paid, when a code among them is a procedure with a 10- or 90-day global
@@ -1679,8 +1724,8 @@ def decide(fx: dict, today: str, put, res: dict, past_all: bool) -> dict | None:
     if cat not in MONEY and sig not in CLAIM_ITEMS:
         return None
     j = fx.get("jlm") or {}
-    for rule in (_global_answered, _billed_in_parts, _postop_done, _filed_late, _auth_window_closed, _ready_for_posting,
-                 _nothing_at_stake):
+    for rule in (_global_answered, _billed_in_parts, _postop_done, _postop_resend_denied, _filed_late, _auth_window_closed,
+                 _ready_for_posting, _nothing_at_stake):
         got = rule(fx, j, today, put, res, past_all)
         if got:
             return got
@@ -1781,6 +1826,69 @@ def _postop_done(fx, j, today, put, res, past_all):
     rows = [{"source": "835", "kind": "proof", "date": post.get("procedure_date"),
              "text": f"{post.get('procedure')} on {_day(post.get('procedure_date'))}, {post.get('global_days')}-day global period"},
             {"source": "835", "kind": "proof", "date": r24.get("date"), "text": f"{code}-24 denied again on {_day(r24.get('date'))}"}]
+    res["appeal_block"] = "decided"
+    return put("done", "included_in_global", text, rows)
+
+
+def _only_24_added(before: list, after: list, code: str, dos: str) -> bool:
+    """Whether a claim sent again (`after`, the 837's lines: date, code, modifiers, units) differs from the claim the payer
+    answered (`before`) only by modifier 24 put on the visit (`code` on `dos`)."""
+    def mods(m: str) -> set:
+        return {x for x in str(m or "").split(",") if x}
+    b = [ln for ln in before if (ln[0], ln[1]) != (dos, code)]
+    a = [ln for ln in after if (ln[0], ln[1]) != (dos, code)]
+    bv = [ln for ln in before if (ln[0], ln[1]) == (dos, code)]
+    av = [ln for ln in after if (ln[0], ln[1]) == (dos, code)]
+    if sorted(a) != sorted(b) or len(av) != 1 or len(bv) != 1:
+        return False
+    return "24" not in mods(bv[0][2]) and mods(av[0][2]) == mods(bv[0][2]) | {"24"} and av[0][3] == bv[0][3]
+
+
+def _postop_resend_denied(fx, j, today, put, res, past_all):
+    """K9 when detection gave the visit no post-op reading of its own (a whole claim's denial of it, say): the visit lies in
+    the global period of the patient's procedure a payer paid or allowed (_postop_facts), the practice sent the claim again
+    with modifier 24 on the visit as its only change (the 837s), and the payer denied it again the same way, paying nothing
+    (its 835, or EMA's posting of its answer). The visit is post-op care, part of the surgery's payment: done, included in the
+    global period (the judge's reads of 11 Dec 2026: a visit eight days after a flap repair, its corrected claim with 24
+    denied again CO-97, listed as "work its answer"). Not where the payer paid since, or the resend changed anything else."""
+    post = j.get("postop")
+    f = fx["item"]
+    code, dos, answer = f.get("procedure_code"), str(f.get("service_date") or "")[:10], str(f.get("payment_date") or "")[:10]
+    if not isinstance(post, dict) or not code or not dos or not answer:
+        return None
+    from .detect import payer_company
+    from .settled import SEND_LEAD_DAYS
+    from .states import _837_payer, answered_received
+    company = payer_company(f.get("payer_group"))
+    sends = [s for s in fx.get("s837") or [] if s.get("freq") != "8" and s.get("lines")]
+    recv = answered_received(fx, answer)
+    upto = recv or _add(answer, -SEND_LEAD_DAYS) or answer
+    first = [s for s in sends if s.get("claim_id") == f.get("patient_control_number") and s["date"] <= upto]
+    if not company or not first:
+        return None
+    answered = max(first, key=lambda s: s["date"])
+    resend = next((s for s in sorted(sends, key=lambda s: s["date"]) if s["date"] > upto and _837_payer(s)[1] == company
+                   and _only_24_added(answered["lines"], s["lines"], code, dos)), None)
+    if resend is None:
+        return None
+    from .states import _payer_answers_after, _same_payer
+    after = [a for a in _payer_answers_after(fx, resend["date"]) if a.get("status") != "22"
+             and (not a.get("group") or _same_payer(a.get("group"), f.get("payer_group")))]
+    if not after or any((a.get("paid") or 0) > 0 for a in after):
+        return None
+    denied = [a for a in after if any(str(c).split("-")[-1] in (BUNDLE_CARCS | {"B20"}) for c in a.get("codes") or [])]
+    if not denied:
+        return None
+    a = denied[-1]
+    said = ", ".join(sorted({str(c) for x in denied if x["date"] == a["date"] for c in x.get("codes") or []}))
+    text = (f"Included in the global period: {code} of {_day(dos)} came after {_whose(post)} {post.get('procedure')} of "
+            f"{_day(post.get('procedure_date'))} ({post.get('global_days')}-day global period), and the claim sent again on "
+            f"{_day(resend['date'])} with modifier 24 as its only change was denied again on {_day(a['date'])} ({said})")
+    rows = [{"source": "835", "kind": "proof", "date": post.get("procedure_date"),
+             "text": f"{post.get('procedure')} on {_day(post.get('procedure_date'))}, {post.get('global_days')}-day global period"},
+            {"source": "837", "kind": "sends", "date": resend["date"],
+             "text": f"{code} sent again on {_day(resend['date'])} with modifier 24, nothing else changed (837 claim file)"},
+            {"source": a.get("source") or "835", "kind": "proof", "date": a["date"], "text": f"{code}-24 denied again on {_day(a['date'])} ({said})"}]
     res["appeal_block"] = "decided"
     return put("done", "included_in_global", text, rows)
 

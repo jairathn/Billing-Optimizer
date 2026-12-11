@@ -1,0 +1,131 @@
+"""
+A post-op visit whose claim went again with modifier 24 as its only change, denied again the same way, is not owed.
+
+The judge's reads of 11 Dec 2026: a low-level visit eight days after a repair (a 90-day global period) on another
+claim the payer paid was denied as bundled (CO-97, a whole-claim denial). The practice sent a replacement claim whose only
+change was modifier 24 on the visit; the payer denied it again (CO-97, posted in EMA, the line closed). The item said "work
+its answer". It is post-op care, part of the surgery's payment: not owed. Guard JLM's K9 closes such a visit when detection
+read it as post-op and the 835s show the resend with 24 denied again; this one was a whole claim's denial (no post-op
+reading from detection) and the payer's second answer reached EMA only.
+
+Now guard JLM reads it at the state's time (stakes._postop_facts: the patient's procedure with a 10- or 90-day global a
+payer paid, by the same member id and first name, no procedure that day; stakes._postop_resend_denied: the 837s show the
+claim sent again with modifier 24 as its only change, and the payer's answer to it, its 835 or EMA's posting, repeats a
+bundling reason and pays nothing): done, included in the global period, with the procedure, the 837 and the answer as its
+proof. Another change on the resend, a procedure outside the global period, and a procedure the same day keep their rules.
+Invented data only (the builders of tests/test_states.py), on the file store and the compact image, and the drawer on the
+server and on the dashboard's copy (which keeps no member id: it shows the state the run stored).
+"""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+
+from remitwatch import states, story, x12_837
+from tests import ema_fixtures as F
+from tests.test_ema_checks import adj
+from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
+from tests.test_states import D, charge, item, later, ledger, ln, load, new_store, pay, remit  # noqa: F401
+from tests.test_story import dashboard_copy
+
+VISIT = D(2025, 3, 3)
+
+
+def dd(n: int) -> str:
+    return (VISIT + dt.timedelta(days=n)).isoformat()
+
+
+TODAY = dd(446)
+
+
+def _send(s, *, day: str, freq: str = "1", lines=(("99213", None, 1),)) -> None:
+    x12_837.ensure_schema(s.conn)
+    cid = F.claim_id(1)
+    key = f"K837-{day}-{freq}"
+    s.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id) "
+                   "VALUES (?,?,?,?,?,?)", (key, cid, day, freq, "BLUE CROSS TEST", "BCBS1"))
+    for i, (code, mods, units) in enumerate(lines):
+        s.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, modifiers, "
+                       "service_date, units) VALUES (?,?,?,?,?,?,?,?)", (f"{key}-{i}", key, cid, i + 1, code, mods, VISIT.isoformat(), units))
+    s.conn.commit()
+
+
+def _world(s, ledger, tmp_path, *, resend=(("99213", "24", 1),), surgery_days_before: int = 8, same_day: bool = False) -> None:
+    """The visit's claim went on day 2; Blue Cross paid the patient's skin graft (a 90-day global) on another claim and denied
+    the visit (CO-97) on day 21; the claim went again on day 26 (`resend`); Blue Cross's answer to it reached EMA on day 42
+    (CO-97, the line closed)."""
+    svc = VISIT.isoformat()
+    surgery = (VISIT - dt.timedelta(days=surgery_days_before)).isoformat()
+    _send(s, day=dd(2))
+    _send(s, day=dd(26), freq="7", lines=resend)
+    other = [ln("15260", 1350, 815, [("CO", "45", 535)], svc=surgery, lcn="1")]
+    if same_day:
+        other.append(ln("11102", 160, 95, [("CO", "45", 65)], svc=svc, lcn="2"))
+    tk = remit(s, trace=F.check_no(1), paid_on=dd(21), claims=[
+        {"pcn": F.claim_id(2), "status": "1", "received": dd(-5), "pccn": "PCN-S", "lines": other},
+        {"pcn": F.claim_id(1), "status": "4", "received": dd(2), "pccn": "PCN-V",
+         "lines": [ln("99213", 125, 0, [("CO", "97", 125)], svc=svc, lcn="1")]}])
+    item(s, signal="CLAIM_DENIED_UNPAID", category="denial", carc="97", actionable="appeal", procedure_code="99213", billed_code="99213",
+         charge_cents=12500, expected_cents=6610, shortfall_cents=6610, payment_date=dd(21), service_date=svc,
+         appeal_deadline=dd(751), deadline_basis="Anthem: two years from the remittance", claim_key=f"{tk}-1", transaction_key=tk,
+         evidence={"codes": ["99213"], "unpaid": [["99213", svc]]})
+    load(s, ledger, tmp_path, [charge(F.link_no(1), cpt="99213", amount=125, svc=VISIT, status="Resolved/Other"),
+                               pay(F.link_no(1), F.check_no(1), 0, cpt="99213", svc=VISIT, posted=D(2025, 3, 26), reason="CO-97"),
+                               pay(F.link_no(1), F.check_no(5), 0, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), reason="CO-97"),
+                               adj(F.link_no(1), "CO-97", 125, cpt="99213", svc=VISIT, posted=D(2025, 4, 14), check=F.check_no(5),
+                                   contractual=True),
+                               later(posted=D(2026, 5, 18))])
+
+
+def _state(s) -> dict:
+    f = dict(s.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
+    return states.state_of(s.conn, f, today=TODAY)
+
+
+def test_a_post_op_visit_sent_again_with_24_alone_and_denied_again_is_included_in_the_global(store, ledger, tmp_path):
+    _world(store, ledger, tmp_path)
+    x = _state(store)
+    assert (x["work_state"], x["rule"]) == ("done", "included_in_global"), (x["rule"], x["state_basis"])
+    assert "15260" in x["state_basis"] and "90-day global period" in x["state_basis"], x["state_basis"]
+    assert "modifier 24 as its only change" in x["state_basis"] and "(CO-97)" in x["state_basis"], x["state_basis"]
+    assert [r["kind"] for r in x["evidence"]] == ["proof", "sends", "proof"], x["evidence"]
+
+
+@pytest.mark.parametrize("case", ["another_change", "outside_the_global", "procedure_that_day"])
+def test_another_change_a_surgery_outside_its_global_or_one_that_day_keep_the_answer_to_work(store, ledger, tmp_path, case):
+    kw = {"another_change": dict(resend=(("99213", "24", 1), ("36415", None, 1))), "outside_the_global": dict(surgery_days_before=95),
+          "procedure_that_day": dict(same_day=True)}[case]
+    _world(store, ledger, tmp_path, **kw)
+    x = _state(store)
+    assert x["rule"] != "included_in_global", (case, x["rule"], x["state_basis"])
+    assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (case, x["rule"], x["state_basis"])
+
+
+@pytest.mark.parametrize("host", ["server", "dashboard copy"])
+def test_the_drawer_says_nothing_is_owed(tmp_path, host):
+    from remitwatch import ema_ledger as el
+    s = new_store(str(tmp_path / "store.sqlite"))
+    lg = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
+    try:
+        _world(s, lg, tmp_path)
+        if host == "server":
+            out = story.explain(s.conn, "F1", ledger=lg, today=TODAY)
+        else:
+            st = _state(s)
+            s.conn.execute("UPDATE findings SET work_state=?, follow_up_on=?, state_basis=?, state_rule=?, appeal_block=? "
+                           "WHERE finding_id='F1'", (st["work_state"], st["follow_up_on"], st["state_basis"], st["rule"], st["appeal_block"]))
+            s.conn.commit()
+            mem = dashboard_copy(s, tmp_path)
+            try:
+                out = story.explain(mem.conn, "F1", today=TODAY)
+            finally:
+                mem.close()
+    finally:
+        lg.close()
+        s.close()
+    n = out["next_step"]
+    assert out["state"]["work_state"] == "done", out["state"]
+    assert n["action"].startswith("Nothing to do: Included in the global period"), n["action"]
+    assert any(x.startswith("Nothing is owed") and "do not bill the patient" in x for x in n["steps"]), n["steps"]
+    assert not any("Close it as Paid" in x for x in n["steps"]), n["steps"]

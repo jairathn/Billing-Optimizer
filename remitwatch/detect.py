@@ -3712,6 +3712,22 @@ class Detector:
         # second service, whose EMA rows are not this line's own (guard-ML D1)
         return n <= 1 and self._billed_on_837(l, l.get("procedure_code")) <= max(n, self.billed_units_of(l))
 
+    def own_amounts(self, l: dict, code: str) -> bool:
+        """Whether the payer's own agreeing amounts for the code, too few for a rate of its own, are what usual_rate sizes the
+        line by when it has no rate record: its plan's or its group's lines in the service's year (_few_own), else its
+        group's in the nearest other year (_few_own_other_year), as _yardstick reads them for a payer that does not follow
+        Medicare's fee schedule. They are the payer's own money, never another payer's: a Medicaid plan may be sized by them
+        (archive_rules._det_rate), never by Medicare's fee schedule or the typical amount of its class."""
+        if is_unlisted(code) or self._rate_kind(l) in MEDICARE_PRICED:
+            return False
+        pos = l.get("pos_class") or "office"
+        if pos == "facility":
+            return False            # a facility line is sized from the office figure at a share: not the payer's own amounts
+        comp = component_of(l.get("modifiers_list"))
+        grp, year = self._base(l), str(l.get("year") or "")
+        rg = self._rate_group(l)
+        return bool(self._few_own(rg, grp, year, code, pos, comp) or self._few_own_other_year(grp, year, code, pos, comp))
+
     def usual_rate(self, l: dict, code: str) -> tuple[int | None, str, dict | None]:
         """The payer's usual allowed amount per unit for this code, the part of it the line bills (26, TC or the whole), the
         clinician's recognised tier and the place-of-service class (_yardstick). The third value is the rate record when the

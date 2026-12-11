@@ -2435,12 +2435,15 @@ PR_GROUP_CODES = frozenset({"288", "27", "26", "200", "49", "204"})
 
 
 def _pr_words(reason: str, kind: str | None) -> tuple[str, str]:
-    """Who should pay and what to fix. A Medicaid plan's referral answer names the member's assigned primary care office;
-    the patient is billed as for any payer (the owner's decision 2)."""
+    """Who should pay and what to fix. A Medicaid plan's member is never billed for a missing referral (the owner's decision
+    2, its follow-up, as the states, the drawer and the flags read it: the plan's payment is payment in full, and the
+    referral is the practice's to fix): its referral answer names the plan, once the member's assigned primary care office's
+    referral is on the claim, and never offers a bill (the judge's reads of 11 Dec 2026)."""
     signal, _sev, _act_, who, fix = PR_REASONS[reason]
     if kind == "medicaid" and reason == "288":
-        fix = ("Bill the patient; or get a referral from the member's assigned primary care office (a retroactive one if needed) and "
-               "send a corrected claim with it.")
+        who = "the plan, once a referral is on the claim (a Medicaid member is never billed for it)"
+        fix = ("Get a referral from the member's assigned primary care office (a retroactive one if needed) and send a corrected "
+               "claim with the referral number. Do not bill the member: a Medicaid plan's payment is payment in full.")
     return who, fix
 
 
@@ -3262,9 +3265,10 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
     """The Detector's usual rate, for sizing what rule 8 raises. rate(payer_group, code, year) reads an office visit of an
     unknown provider tier; rate.by_line(claim_key, line_key, code) reads the line itself as detect.py sizes its own
     denials: Detector.expected_allowed for the line (its payer group, provider tier, place of service, year, rank), per
-    unit, with Detector.billed_units. A Medicaid plan is sized only from its own rates (usual_rate's record), never from
-    Medicare's fee schedule or the cross-payer typical amount: then (None, why, units). A lookup that fails says so in the
-    basis and is counted in rate.errors (the hook's summary shows them)."""
+    unit, with Detector.billed_units. A Medicaid plan is sized only from its own rates (usual_rate's record, or its own
+    agreeing amounts too few for one: Detector.own_amounts), never from Medicare's fee schedule or the cross-payer typical
+    amount: then (None, why, units). A lookup that fails says so in the basis and is counted in rate.errors (the hook's
+    summary shows them)."""
     errors: list[str] = []
 
     def rate(group: str, code: str, year: str) -> tuple[int, str] | None:
@@ -3285,7 +3289,10 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
             cents, basis, own = det.usual_rate(line, code)
             if not cents:
                 return None, basis, units
-            if own is None and line.get("payer_kind") == "medicaid":
+            # the plan's own agreeing amounts, too few for a rate record, are its own money (the judge's reads of 11 Dec 2026:
+            # a Medicaid plan's few new-patient visits, all allowed alike, left its missing-referral denial at the charge)
+            mine = getattr(det, "own_amounts", None)
+            if own is None and line.get("payer_kind") == "medicaid" and not (mine and mine(line, code)):
                 return None, (f"no rate of {line.get('payer_group')}'s own for {code} (a Medicaid plan is not sized from "
                               f"another payer's rates; {basis} would be)"), units
             exp, basis = det.expected_allowed(line, code)
