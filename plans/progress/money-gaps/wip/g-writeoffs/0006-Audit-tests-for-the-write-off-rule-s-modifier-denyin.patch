@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 04:22:55 +0000
-Subject: [PATCH 6/6] Audit: tests for the write-off rule's modifier, denying
+Subject: [PATCH 06/12] Audit: tests for the write-off rule's modifier, denying
  payer and Medicaid second payer
 
 A review of the write-off rule's earlier commits (catalog AW6c, AW9b, AW8 (ii)) broke each part on purpose; these parts

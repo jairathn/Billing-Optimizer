@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 04:50:10 +0000
+Subject: [PATCH 10/12] Audit: a Medicaid second payer's share is never read as
+ the patient's
+
+A review of the rule for a Medicaid second payer's denial (catalog AW8 (ii)) found that it counted the line, at
+Medicaid's rate less what came in, only where EMA held no allowed amount on it. EMA posts the first payer's allowed
+amount with its answer, and the write-off rule reads what that amount leaves beyond the insurance money as the
+patient's share, which settled the line: Medicaid's denial was never counted. For Medicaid as the second payer that
+share is what Medicaid covers up to its rate, never the member's to pay (the answer key's R3): only Medicaid's own
+patient share counts there now. A visit Blue Cross allowed at $90 and put on the deductible, which Kentucky Medicaid
+then denied, counts at Medicaid's $50 rate; with no Medicaid rate on file nothing is owed, as before. Every other
+payer's denial reads the share as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 35 ++++++++++++++++--------------
+ tests/test_audit_more_writeoffs.py | 16 ++++++++++++++
+ 2 files changed, 35 insertions(+), 16 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index f1dbfdf4cd097fc9e84897c1ed4ab1c6d7d18d9a..65a25d298b0d49ac69115d1538b32b66aec4df0b 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6503,20 +6503,21 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     G2211). Dated by the payer's window from its remittance, as detection dates the 835's item: the 835's payment date
+     when the check EMA posted on that day under the payer that denied is matched exactly to an 835 that answered the
+     service (the line's own, or the same patient's under another bill: _Facts.posted_835; the newest of two), else that
+-    day; a line past it is counted past its window. The
+-    payer is the one that denied, whose name EMA posted the first denial's reasons under (_Facts.denier), never EMA's
+-    primary payer when that is another payer group: its window, its usual payment and its rules size and date the line.
+-    When that payer is Medicaid as the second payer on file, it owes nothing beyond its own rate (the answer key's R3,
+-    as detection's C5 reads it): the line counts only where Medicaid's usual payment is above what came in. Its reasons
+-    are read as the denial rule reads them (CO-42 and B6 are routine: a line with only routine reasons is no denial);
+-    what the payer allowed onto the patient's share (the 835's PR 1-3 of its answers, or what EMA's allowed amount
+-    leaves beyond the insurance money) is the patient's, never the payer's: with what came in it settles the line at 80%
+-    of the usual amount, and an open line is worth what both leave; and a line whose charge EMA reversed (a claim
+-    voided: net charges at or below zero after a charge posting) is no money. When EMA's A/R names another claim id than
+-    the 835 whose check EMA posted on the line (_Facts.posted_835: the same date, code and patient), that bill's items
+-    of the service hold the line when nothing holds its own key, as they hold the 835's own line. A line whose claim EMA
+-    shows voided (its newest status) while its charge stays, with no item that holds it, is counted apart (voided: its
+-    count, its usual payment and the charge of one no usual payment sizes), never a gap with no item and never dropped."""
++    day; a line past it is counted past its window. The payer is the one that denied, whose name EMA posted the first
++    denial's reasons under (_Facts.denier), never EMA's primary payer when that is another payer group: its window, its
++    usual payment and its rules size and date the line. When that payer is Medicaid as the second payer on file, it owes
++    nothing beyond its own rate (the answer key's R3, as detection's C5 reads it): the line counts only where Medicaid's
++    usual payment is above what came in, and the share the first payer left is never read as the patient's there (a
++    Medicaid member is never billed for it). Its reasons are read as the denial rule reads them (CO-42 and B6 are
++    routine: a line with only routine reasons is no denial); what the payer allowed onto the patient's share (the 835's
++    PR 1-3 of its answers, or what EMA's allowed amount leaves beyond the insurance money) is the patient's, never the
++    payer's: with what came in it settles the line at 80% of the usual amount, and an open line is worth what both
++    leave; and a line whose charge EMA reversed (a claim voided: net charges at or below zero after a charge posting) is
++    no money. When EMA's A/R names another claim id than the 835 whose check EMA posted on the line (_Facts.posted_835:
++    the same date, code and patient), that bill's items of the service hold the line when nothing holds its own key, as
++    they hold the 835's own line. A line whose claim EMA shows voided (its newest status) while its charge stays, with
++    no item that holds it, is counted apart (voided: its count, its usual payment and the charge of one no usual payment
++    sizes), never a gap with no item and never dropped."""
+     from .ema_checks import _same_payer
+ 
+     def reached(e: dict) -> bool:
+@@ -6558,8 +6559,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         got = max(int(e["ins_paid"]), r835)
+         if second_medicaid and not (usual and usual > got):
+             continue                            # nothing beyond Medicaid's rate: none on file, or the first payer paid it
+-        # what the payer allowed onto the patient's share: the patient's to pay, never the payer's
+-        moved = max(facts.patient_share(key, grp), max(0, int(e["allowed"]) - int(e["ins_paid"])))
++        # what the payer allowed onto the patient's share: the patient's to pay, never the payer's. The share the first payer
++        # left (EMA's allowed amount beyond the insurance money) is what Medicaid as the second payer covers up to its rate,
++        # never the member's to pay (the answer key's R3): only Medicaid's own patient share counts there
++        moved = max(facts.patient_share(key, grp), 0 if second_medicaid else max(0, int(e["allowed"]) - int(e["ins_paid"])))
+         if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
+                 or (e["last_paid"] and e["last_paid"] > e["den_first"])):
+             continue
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 0bdddcd656c7e3d63d7f17f3204ebaa31fa690dc..685d325b5971b0d1df04da3fec0a282202ceda4e 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -456,6 +456,22 @@ def test_a_medicaid_second_payers_denial_of_the_first_payers_share_is_counted_on
+                    ("ZZ00T0675|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0676|2026-03-02|99212", 0, "Otherplan Health")]
+ 
+ 
++def test_a_medicaid_second_payers_share_is_never_read_as_the_patients(kind):
++    """EMA holds the first payer's allowed amount on the line, as it posts it: Blue Cross allowed $90 of a visit and put all
++    of it on the deductible (bill 681's 99213) or paid $20 and put $70 on it (bill 682); Kentucky Medicaid, the second payer
++    on file, denied that share. For Medicaid as the second payer the share is never the patient's (a member is never billed
++    for it: the answer key's R3), so it never settles the line: Medicaid's denial counts at Medicaid's rate less what came
++    in ($50, $30). With no Medicaid rate on file for the code (bill 683's 99212) nothing is owed, as before."""
++    c = kind.conn
++    usual(c, code="99213", **BC, start=400)
++    usual(c, code="99213", paid=50, start=420, **KYM)
++    for n, code, paid in ((681, "99213", 0), (682, "99213", 2000), (683, "99212", 0)):
++        written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000 - paid, ins_paid=paid, allowed=9000,
++                    secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000 - paid, POSTED),))
++    got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
++    assert got == [("ZZ00T0681|2026-03-02|99213", 5000, "Medicaid KY"), ("ZZ00T0682|2026-03-02|99213", 3000, "Medicaid KY")]
++
++
+ def test_medicaids_denial_counts_when_medicaid_is_not_the_second_payer_on_file(kind):
+     """Kentucky Medicaid denied a 99212 (no Medicaid rate on file for it) on a claim whose second payer on file is Otherplan
+     (bill 677), and on one that names no second payer (bill 678): only the second payer on file's denial is left out (C5's
+-- 
+2.43.0
+

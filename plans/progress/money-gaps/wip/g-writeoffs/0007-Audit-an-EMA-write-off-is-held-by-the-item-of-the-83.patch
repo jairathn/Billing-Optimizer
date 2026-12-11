@@ -1,3 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 04:30:05 +0000
+Subject: [PATCH 07/12] Audit: an EMA write-off is held by the item of the 835
+ EMA posted on it, under that 835's bill
+
+When EMA's A/R names another claim id for its claim than the 835 that answered it (a claim made again under a new id),
+the weekly self-audit keyed EMA's written-off line by the A/R's bill while detection listed the denial under the 835's
+bill: the line showed as a gap with no item though the money was listed. Now, when nothing holds the line's own key, the
+items of the same service under the bill of the 835 EMA posted on the line hold it: the 835 payment whose check the
+ledger matched exactly to the check EMA posted on the line, and on it the line of the same date of service, code and
+patient (the 835 claim's name or its corrected name, keyed as EMA keys a name). A whole claim's denial of that bill
+holds it too, and a gap names that bill's item when it set the line aside. Another patient's line on the same check,
+another date or code, or a check no 835 carries never holds it. The postings and the 835 lines are read in one pass
+each, on both store kinds (catalog AW9a).
+
+The same service still counts under both keys when the 835's denial rule counts it too (before: once listed and once a
+gap; now listed twice): its share on the lists is right, its dollars were and stay counted twice.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 109 +++++++++++++++++++++++++++--
+ tests/test_audit_more_writeoffs.py |  92 +++++++++++++++++++++++-
+ 2 files changed, 195 insertions(+), 6 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 3c47e11d5d0f16fad1904df8e469cd9fd6686188..a747103e7d899f1734a47cd71ae9569ece2e203c 100644
 --- a/remitwatch/selfcheck.py
@@ -263,3 +289,6 @@ index 851f57b000aeab9e1c463745caf5dc499e7d1ed9..e2173ba48d6d22d64edd1ec9a3607a2c
 +    mine = [(lst, x["finding_id"]) for lst in ("gap", "listed") for x in sc.audit_lists(kstore.conn, lst, limit=10_000)
 +            if x["category"] == CAT and x["key"] == "ZZ00T0001|2026-03-02|11102"]
 +    assert mine == ([("listed", f[0]["finding_id"])] if same_patient else [("gap", None)])
+-- 
+2.43.0
+

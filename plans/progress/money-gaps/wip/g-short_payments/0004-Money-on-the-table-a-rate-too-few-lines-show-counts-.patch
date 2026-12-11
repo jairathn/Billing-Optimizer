@@ -1,0 +1,418 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 05:23:34 +0000
+Subject: [PATCH 4/5] Money on the table: a rate too few lines show counts its
+ short lines apart (SP6)
+
+Detection calls no line short on a rate fewer than 20 of the payer's clean
+lines show (_backed: trace finding T-N4, the owner's rule on rate
+evidence), so it lists none of them. The weekly self-audit's short-payment
+rule read a rate from 8 lines and counted every line short of it as money no
+list holds. It still reads a rate on 8 lines or more, but a line short of a
+rate fewer than 20 lines show is now counted apart, with what it falls short
+of that rate, as a figure in the short payments row's note (thin_rate_n and
+thin_rate_cents, inside the line's window only), never as a line in the gap
+or among the listed. A later procedure short of its share of such a rate is
+counted the same way. Counting these lines apart, rather than leaving them
+out, keeps that edge named on the page without sending anyone after money no
+rule can show. A facility line whose payer has no facility rate of its own
+is still counted apart as such.
+
+The test worlds that read a payer's rate from ten lines now read it from
+twenty (tests/test_audit_money_rules.py, test_money_table.py,
+test_audit_holdings.py, test_money_review_fixes.py and
+test_money_review_fixes2.py), so each still tests what it did.
+
+The rule counts no line it did not count before. AUDIT_VERSION and
+NEW_RULES_WORDS are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py                 |  30 +++++--
+ tests/test_audit_holdings.py            |   4 +-
+ tests/test_audit_money_rules.py         |  21 ++---
+ tests/test_audit_more_short_payments.py | 111 ++++++++++++++++++++++++
+ tests/test_money_review_fixes.py        |   4 +-
+ tests/test_money_review_fixes2.py       |   6 +-
+ tests/test_money_table.py               |   2 +-
+ 7 files changed, 154 insertions(+), 24 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index e7e54f30267ceb02825994b7b81cb22426bf83c0..e67b2516d6f877ea046648e36fdbbf6503811689 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5403,11 +5403,13 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+ # payments too recent or too old to check against EMA (unchecked), a denial part paid with no usual payment to judge it,
+ # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
+ # holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
+-# line in a facility setting whose payer has no facility rate of its own to judge it by (no_facility_rate)
++# line in a facility setting whose payer has no facility rate of its own to judge it by (no_facility_rate), a line short
++# of a rate too few of the payer's lines show to prove it (thin_rate)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+-                "not_chased_n", "not_chased_cents", "no_facility_rate_n", "no_facility_rate_cents")
++                "not_chased_n", "not_chased_cents", "no_facility_rate_n", "no_facility_rate_cents", "thin_rate_n",
++                "thin_rate_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+@@ -7238,6 +7240,9 @@ OFFICE_COLS = {"facility_state", "billing_state", "facility_npi", "facility_name
+ # a plan's own rate for a code that year (_plan_rate): this many of its lines, two in three of them at one amount
+ # (detection's PRODUCT_MIN_LINES and its test of a product's own amount, K12)
+ PLAN_RATE_MIN_LINES = 3
++# the lines a payer's rate is read on (SHORT_PAY_MIN_LINES or more, 60% at one amount: _short_pay_lines), and the lines
++# that prove it (detection's evidence rule, T-N4: _backed calls no line short on a rate fewer than 20 lines back)
++SHORT_PAY_MIN_LINES, SHORT_PAY_BACKED = 8, 20
+ 
+ 
+ def _office_states(conn: sqlite3.Connection) -> dict[str, str]:
+@@ -7534,7 +7539,10 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     rate of its own is counted apart, with what it falls below the office rate (the most it could be short; the row's
+     note, inside its window), never a line: nothing proves it short. Its lines are read in streamed passes (the rates,
+     the lines short of them, the rates of their plans), never held in memory at once: the audit's peak is here, on the
+-    serverless host's tidy run."""
++    serverless host's tidy run. A rate read on fewer than 20 lines (SHORT_PAY_BACKED) proves no line short, as detection's
++    evidence rule says (_backed, trace finding T-N4: detection lists none): a line short of it is counted apart, with
++    what it falls short of that rate (the row's note, inside its window), never a line, so the edge stays named on the
++    page and never sends anyone after money no rule can show."""
+     conn = facts.conn
+     if not facts.has_835:
+         return []
+@@ -7588,7 +7596,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     for k, cnt in modes.items():
+         n = sum(cnt.values())
+         top, m = cnt.most_common(1)[0]
+-        if n >= 8 and m / n >= 0.6:
++        if n >= SHORT_PAY_MIN_LINES and m / n >= 0.6:
+             usual[k] = (top, cnt, n)
+     del modes
+     shares = _mppr_shares(later_paid, usual)
+@@ -7628,7 +7636,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                 or _paid_as_cut(allowed, rate, exp, share, code, mppr):
+             continue
+         short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated,
+-                      share))
++                      share, n < SHORT_PAY_BACKED))
+     del usual, splits
+     if not short:
+         return []
+@@ -7649,7 +7657,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                     if (k, code, yr, setting) in want:
+                         own[(k, code, yr, setting)][allowed] += 1
+     out = []
+-    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share in short:
++    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share, thin in short:
+         rate = base_rate
+         for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
+             got = _plan_rate(own.get((k, code, str(svc)[:4], setting)))
+@@ -7677,6 +7685,12 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+             if deadline and deadline >= facts.today:
+                 facts.note("short_vs_payer_rate", no_facility_rate_n=1, no_facility_rate_cents=int(gap))
+             continue
++        if thin:
++            # a rate fewer than SHORT_PAY_BACKED lines show proves no line short (detection lists none: _backed, T-N4):
++            # counted apart inside its window, with what it falls short of that rate, never a line and never past it
++            if deadline and deadline >= facts.today:
++                facts.note("short_vs_payer_rate", thin_rate_n=1, thin_rate_cents=int(gap))
++            continue
+         ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "short_vs_payer_rate", "reason": "below_own_rate",
+                                           "payer_group": grp, "month": key[1][:7], "cents": int(gap), "deadline": deadline}))
+         if ln:
+@@ -8371,6 +8385,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+     if r.get("to_patient_n"):
+         out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
+                    "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")
++    if r.get("thin_rate_n"):
++        out.append(f"{_lines_word(r['thin_rate_n'])} below a rate fewer than {SHORT_PAY_BACKED} of the payer's own lines show: "
++                   f"up to {_dollars(r['thin_rate_cents'])} short. Too few lines prove that rate, so nothing proves "
++                   f"{'it' if r['thin_rate_n'] == 1 else 'them'} short: not counted.")
+     if r.get("no_facility_rate_n"):
+         out.append(f"{_lines_word(r['no_facility_rate_n'])} in a facility setting whose payer has no facility rate of its own on "
+                    f"file: up to {_dollars(r['no_facility_rate_cents'])} below its office rate, which a facility setting is "
+diff --git a/tests/test_audit_holdings.py b/tests/test_audit_holdings.py
+index ce5d042b828c0dcf71a67f143635c7035ed49a3d..c6da4319add57408d7793a5780260f8900eeeb9f 100644
+--- a/tests/test_audit_holdings.py
++++ b/tests/test_audit_holdings.py
+@@ -562,8 +562,8 @@ SHORT_KEY = f"{SHORT_BILL}|{SHORT_SVC}|99214"
+ 
+ 
+ def _short_paid(c) -> str:
+-    """Bill 601's 99214 paid $110 where the payer's own rate is $120 (ten lines at $120): $10 short. Its line key."""
+-    usual(c, code="99214", paid=120, charge=200, n=10, start=610)
++    """Bill 601's 99214 paid $110 where the payer's own rate is $120 (twenty lines at $120): $10 short. Its line key."""
++    usual(c, code="99214", paid=120, charge=200, n=20, start=610)
+     return remit(c, "2026-09-01", SHORT_BILL + "C001", [("99214", 200, 110, [("CO", "45", 90)], SHORT_SVC)])[0]
+ 
+ 
+diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
+index 259407286c0378111cdd0ad10d47a945303e2d5f..a76b3537b722ddb05537af535703d439fcef3e2b 100644
+--- a/tests/test_audit_money_rules.py
++++ b/tests/test_audit_money_rules.py
+@@ -309,12 +309,12 @@ def test_a_takeback_paid_again_is_judged_by_the_paying_payers_usual_amount(kind,
+ 
+ 
+ def test_a_takeback_paid_again_short_of_the_rate_is_one_line_of_money(kind):
+-    """$90 paid, taken back on May 1, and paid again $30 by the same payer, whose rate for the code is $90 on ten lines.
++    """$90 paid, taken back on May 1, and paid again $30 by the same payer, whose rate for the code is $90 on twenty lines.
+     The takeback rule finds $60 not paid again, and the short-payment rule finds the repayment $60 short of the rate: the
+     same dollars of the same payer on one service. The money table counts them once, as a takeback (the first rule of
+     CATEGORY_ORDER), never $120."""
+     c = kind.conn
+-    usual(c, n=10, paid=90)
++    usual(c, n=20, paid=90)
+     _paid_then_taken(c)
+     remit(c, "2026-05-20", "ZZ00T0021C001", [("99213", 150, 30, [("CO", "45", 120)], "2026-03-02")])
+     kind.reopen()
+@@ -1574,7 +1574,7 @@ def _short_gaps(kind, today: str = SP_TODAY) -> tuple:
+ 
+ 
+ B6_CASES = {
+-    # case: (paid, AMT*B6, the line's adjustments, the gap it leaves); the payer's rate is $90 on ten lines
++    # case: (paid, AMT*B6, the line's adjustments, the gap it leaves); the payer's rate is $90 on twenty lines
+     "b6_the_true_allowed_amount": (50, 90, [("CO", "45", 60), ("PR", "3", 40)], 0),
+     "b6_repeats_the_payment_beside_a_copay": (50, 50, [("CO", "45", 60), ("PR", "3", 40)], 0),
+     "b6_repeats_it_and_the_payer_allowed_less": (50, 50, [("CO", "45", 70), ("PR", "3", 30)], 1000),
+@@ -1590,7 +1590,7 @@ def test_an_allowed_amount_that_only_repeats_the_payment_beside_the_patients_sha
+     as $40 short. Read as detection reads it, a payer that allowed $80 ($70 contractual) left $10, and a line with no
+     patient share is read as it stands."""
+     c = kind.conn
+-    usual(c, n=10, paid=90)
++    usual(c, n=20, paid=90)
+     paid, b6, adj, gap = B6_CASES[case]
+     _paid_line(c, 31, paid, adj, allowed=b6)
+     got, lines = _short_gaps(kind)
+@@ -1611,7 +1611,7 @@ def test_the_payers_rate_is_read_from_what_it_allowed_beside_the_patients_share(
+ 
+ 
+ CHARGE_CASES = {
+-    # case: (charge, allowed, the gap it leaves); the payer's rate is $90 on ten lines
++    # case: (charge, allowed, the gap it leaves); the payer's rate is $90 on twenty lines
+     "allowed_its_whole_charge": (80, 80, 0),
+     "short_only_up_to_the_charge": (85, 80, 500),
+     "charge_above_the_rate": (150, 80, 1000),
+@@ -1624,7 +1624,7 @@ def test_a_charge_below_the_payers_rate_caps_what_it_owes(kind, case):
+     is below the rate: the owner's CHARGE_BELOW_RATE question, nothing to appeal), and one charged $85 and allowed $80 is
+     $5 short, never $10. Detection caps the rate at the line's charge; the audit does the same."""
+     c = kind.conn
+-    usual(c, n=10, paid=90)
++    usual(c, n=20, paid=90)
+     charge, allowed, gap = CHARGE_CASES[case]
+     _paid_line(c, 32, allowed, [("CO", "45", charge - allowed)] if charge > allowed else [], charge=charge)
+     got, lines = _short_gaps(kind)
+@@ -1688,7 +1688,7 @@ def test_a_line_the_payer_split_is_judged_by_its_pieces_together(kind, case):
+     and kept whichever came first: $20 or $70 short. Together, nothing is owed; pieces of $70 and $10 leave $10. Two lines
+     with their own control numbers are two services: a visit paid $70 beside one paid $90 is $20 short."""
+     c = kind.conn
+-    usual(c, n=10, paid=90)
++    usual(c, n=20, paid=90)
+     pieces, alike, gap = SPLIT_CASES[case]
+     for i, (charge, allowed) in enumerate(pieces):
+         _paid_line(c, 36, allowed, [("CO", "45", charge - allowed)], charge=charge, lcn="1" if alike else str(i + 1))
+@@ -1711,7 +1711,7 @@ def test_a_short_payment_ema_shows_paid_in_full_is_no_money(kind, case):
+     no balance (states: paid_in_full_ema). Nothing is owed. With $10 from the patient, or a balance left, or two lines
+     of the code on EMA's claim (its charges twice the line's), the $20 stays."""
+     c = kind.conn
+-    usual(c, n=10, paid=90)
++    usual(c, n=20, paid=90)
+     pat, bal, charges, gap = EMA_PAID[case]
+     _paid_line(c, 37, 70, [("CO", "45", 80)])
+     ema_line(c, 37, svc=SP_SVC, bill="ZZ00T0037", charges=charges, ins_charges=charges, ins_paid=7000, pat_paid_joined=pat,
+@@ -1744,7 +1744,8 @@ MA_PLAN = "TEST MEDICARE ADVANTAGE PPO"
+ 
+ 
+ def test_a_plan_its_contract_class_names_medicare_advantage_is_read_at_that_rate(kind):
+-    """A payer's commercial visits are allowed $120 (forty lines) and its Medicare Advantage visits $95 (ten filed CLP06 16).
++    """A payer's commercial visits are allowed $120 (forty lines) and its Medicare Advantage visits $95 (twenty filed CLP06
++    16).
+     A visit filed as commercial (CI) whose contract class (REF*CE) names a Medicare Advantage plan is allowed $95: the
+     plan's rate, read in the payer's Medicare Advantage base as detection reads it (insurer_key.product_of): no item and
+     no money. The audit read it in the commercial group and counted $25. A second such visit allowed $85 is $10 short of
+@@ -1752,7 +1753,7 @@ def test_a_plan_its_contract_class_names_medicare_advantage_is_read_at_that_rate
+     plan's own: the base's rate decides.)"""
+     c = kind.conn
+     usual(c, n=40, paid=120)
+-    for i in range(10):
++    for i in range(20):
+         _plan_line(c, 500 + i, 95, cfi="16", paid_on="2026-02-05", svc="2026-02-01")
+     _plan_line(c, 31, 95, plan=MA_PLAN)
+     _plan_line(c, 34, 85, plan=MA_PLAN)
+diff --git a/tests/test_audit_more_short_payments.py b/tests/test_audit_more_short_payments.py
+index ce3e8ba79ba78165da33e713dd609a634a99b22d..ae65fdad09460870f886764bf127d615119e2ea6 100644
+--- a/tests/test_audit_more_short_payments.py
++++ b/tests/test_audit_more_short_payments.py
+@@ -748,3 +748,114 @@ def test_a_later_procedure_of_a_plan_is_held_to_its_plans_own_rate_and_share(kin
+     _day(c, 32, [_first(), _second(72)], group="BIG001")
+     r, lines, _w = _short(kind)
+     assert lines == [(_key(31, LES), 1600)], lines
++
++
++# ============================================================================== SP6: a rate too few lines show
++THIN_CASES = {
++    # case: lines the payer allowed the destruction its $100 (the line judged, allowed $80, is one more of its lines); the
++    # gap the line leaves; the lines counted apart
++    "twenty_five_lines": (25, 2000, 0),
++    "twenty_lines_with_the_line_judged": (19, 2000, 0),
++    "nineteen_lines_with_the_line_judged": (18, 0, 1),
++    "sixteen_lines": (15, 0, 1),
++}
++
++
++@pytest.mark.parametrize("case", sorted(THIN_CASES))
++def test_a_line_short_of_a_rate_fewer_than_twenty_lines_show_is_counted_apart_never_a_gap(kind, case):
++    """Detection calls no line short on a rate fewer than 20 of the payer's clean lines back (_backed: trace finding T-N4,
++    the owner's rule on rate evidence), so it lists none of them. Testcare allowed 17110 $100 on fifteen lines and $80 on
++    one: the audit read a rate from 8 lines and counted the $80 line $20 short, money no list holds. A rate fewer than
++    20 lines show now proves no line short: the line is counted apart, with the $20 it falls short of that rate (the
++    row's note), never in the gap. With twenty lines or more (the line judged among them) the rate is proven and the
++    line is $20 short."""
++    c = kind.conn
++    n, gap, apart = THIN_CASES[case]
++    _rate(c, "17110", 100, n, start=400, charge=180)
++    _visit(c, 31, "17110", 80, charge=180)
++    r, lines, words = _short(kind)
++    assert lines == ([(_key(31, "17110"), gap)] if gap else []), (case, lines)
++    assert (r.get("thin_rate_n"), r.get("thin_rate_cents")) == (apart, 2000 * apart), (case, r)
++    if apart:
++        assert ("1 line below a rate fewer than 20 of the payer's own lines show: up to $20 short. Too few lines prove that "
++                "rate, so nothing proves it short: not counted.") in words, words
++    else:
++        assert "fewer than 20" not in words, words
++
++
++@pytest.mark.parametrize("rate_lines", [8, 7])
++def test_a_rate_is_still_read_on_eight_lines_or_more(kind, rate_lines):
++    """The audit still reads a rate on eight lines or more (60% of them at one amount), to count apart the lines short of
++    it: the smaller excision's $200 rate on eight claims holds a second excision allowed $80 (40%) $20 short of its half,
++    counted apart. On seven claims no rate is read, and nothing is counted. (A later procedure is judged here: an odd
++    amount on one of so few first procedures is a tenth of them, another schedule of the payer's.)"""
++    c = kind.conn
++    _rate(c, LES, LES_RATE, rate_lines, start=400, charge=LES_CHARGE)
++    _rate(c, EXC, EXC_RATE, 60, start=500, charge=EXC_CHARGE)
++    _day(c, 31, [_first(), _second(80)])
++    r, lines, _w = _short(kind)
++    apart = 1 if rate_lines == 8 else 0
++    assert lines == [] and (r.get("thin_rate_n"), r.get("thin_rate_cents")) == (apart, 2000 * apart), (rate_lines, lines, r)
++
++
++def test_a_rate_fewer_than_twenty_lines_show_proves_no_line_an_item_lists_either(kind):
++    """A line short of a rate fewer than 20 lines show is counted apart even where an item lists it (one an earlier
++    release made): no rule proves it short, so it is never counted as listed money either."""
++    c = kind.conn
++    _rate(c, "17110", 100, 15, start=400, charge=180)
++    _visit(c, 31, "17110", 80, charge=180)
++    add_item(c, "F-thin-031", signal="UNDERPAID_VS_OWN_RATE", category="underpayment", patient_control_number="ZZ00T0031C001",
++             service_date=SP_SVC, procedure_code="17110", payment_date=SP_PAID, expected_cents=10000, shortfall_cents=2000,
++             paid_cents=8000)
++    kind.reopen()
++    r = audit(kind.conn, SP_TODAY)["rows"]["short_payments"]
++    assert (r["listed_n"], r["gap_n"], r["thin_rate_n"], r["thin_rate_cents"]) == (0, 0, 1, 2000), r
++
++
++def test_a_line_short_of_a_rate_too_few_lines_show_past_its_window_is_not_counted_apart(kind):
++    """A line short of a rate fewer than 20 lines show whose window has closed is not counted apart, and never past its
++    window either: nothing proves it short."""
++    c = kind.conn
++    _rate(c, "17110", 100, 15, start=400, charge=180)
++    _visit(c, 31, "17110", 80, charge=180)
++    deadline = sc._appeal_end("Testcare Health", "other", SP_PAID, SP_SVC, **TC, paid=True)
++    kind.reopen()
++    a = audit(kind.conn, plus(deadline, 10))
++    r = a["rows"]["short_payments"]
++    assert not r.get("thin_rate_n") and r["gap_n"] == 0 and not (a.get("past_window") or {}).get("short_payments"), r
++
++
++def test_a_facility_rate_too_few_lines_show_counts_its_lines_apart(kind):
++    """The payer's facility rate for 11102 is $70 on twelve facility lines (and its office rate $100 on sixty): too few
++    to prove it. A facility line allowed $50 is counted apart as short of a rate too few lines show ($20), never a gap,
++    and never as a line with no facility rate of its own."""
++    c = kind.conn
++    _rate(c, "11102", 100, 60, start=400, pos="11")
++    _rate(c, "11102", 70, 12, start=500, pos="22")
++    _visit(c, 31, "11102", 50, pos="22")
++    r, lines, _w = _short(kind)
++    assert lines == [] and (r.get("thin_rate_n"), r.get("thin_rate_cents")) == (1, 2000), (lines, r)
++    assert not r.get("no_facility_rate_n"), r
++
++
++def test_a_later_procedure_short_of_its_share_of_a_rate_too_few_lines_show_is_counted_apart(kind):
++    """The smaller excision's $200 rate rests on fifteen lines: too few to prove it. A second excision allowed $80 (40%)
++    is $20 short of its half of that rate: counted apart, never a gap (detection lists no multiple-procedure item on a
++    rate fewer than 20 lines back)."""
++    c = kind.conn
++    _rate(c, LES, LES_RATE, 15, start=400, charge=LES_CHARGE)
++    _rate(c, EXC, EXC_RATE, 60, start=500, charge=EXC_CHARGE)
++    _day(c, 31, [_first(), _second(80)])
++    r, lines, _w = _short(kind)
++    assert lines == [] and (r.get("thin_rate_n"), r.get("thin_rate_cents")) == (1, 2000), (lines, r)
++
++
++def test_a_facility_line_with_no_facility_rate_is_counted_apart_as_such_whatever_its_office_rate_rests_on(kind):
++    """A facility line whose payer has no facility rate of its own is counted apart as such, even where the office rate
++    it falls below rests on fewer than 20 lines: the setting is why nothing proves it short, and it is counted once."""
++    c = kind.conn
++    _rate(c, "11102", 100, 15, start=400, pos="11")
++    _visit(c, 31, "11102", 70, pos="22")
++    r, lines, _w = _short(kind)
++    assert lines == [] and (r.get("no_facility_rate_n"), r.get("no_facility_rate_cents")) == (1, 3000), (lines, r)
++    assert not r.get("thin_rate_n"), r
+diff --git a/tests/test_money_review_fixes.py b/tests/test_money_review_fixes.py
+index d5266daefef27b397a465f6bcc08822406a229f5..6a4bce52d843f6fecac178c000205a632b92cc2e 100644
+--- a/tests/test_money_review_fixes.py
++++ b/tests/test_money_review_fixes.py
+@@ -49,10 +49,10 @@ def _zeros(texts) -> list[str]:
+ def background(c) -> None:
+     """What sizes the lines, sent as informational remittances (so no payment of them is one EMA's postings could be
+     checked against: they stay out of the notes): the payer's usual $90 for 99213 (four paid lines) and its own rate of $120
+-    for 99214 (ten paid lines), all of February."""
++    for 99214 (twenty paid lines), all of February."""
+     for i in range(4):
+         remit(c, "2026-02-05", f"ZZ00T{400 + i:04d}C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-02-01")], method="NON")
+-    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 10, method="NON")
++    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 20, method="NON")
+ 
+ 
+ def span(c) -> None:
+diff --git a/tests/test_money_review_fixes2.py b/tests/test_money_review_fixes2.py
+index d53586a688ddf484f3b01ee8b304bfabafe2e35c..402d609de9a53317404f80f674e9385ba02f4cc9 100644
+--- a/tests/test_money_review_fixes2.py
++++ b/tests/test_money_review_fixes2.py
+@@ -51,10 +51,10 @@ NOTE_CENTS = ("unchecked_cents", "paid_twice_cents", "nolines_cents", "filed_lat
+ # ------------------------------------------------------------------------------------------------------------ the world
+ def background(c) -> None:
+     """What sizes the lines, sent as informational remittances (never checked against EMA's postings): the payer's usual $90
+-    for 99213 (four paid lines) and its own rate of $120 for 99214 (ten paid lines), all of February."""
++    for 99213 (four paid lines) and its own rate of $120 for 99214 (twenty paid lines), all of February."""
+     for i in range(4):
+         remit(c, "2026-02-05", f"ZZ00T{400 + i:04d}C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-02-01")], method="NON")
+-    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 10, method="NON")
++    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 20, method="NON")
+ 
+ 
+ def span(c) -> None:
+@@ -312,7 +312,7 @@ def test_a_service_is_paid_twice_only_by_the_same_amount_from_one_payer_and_ever
+ 
+ # =============================================================== 4. the first payer's money and the next payer's on one service
+ def short_payment_and_money_for_the_second_payer(c) -> dict:
+-    """Bill 809's 99214 (Sep 15). The primary's own rate for 99214 is $120 (ten paid lines); it allowed $95 here, paid $65
++    """Bill 809's 99214 (Sep 15). The primary's own rate for 99214 is $120 (twenty paid lines); it allowed $95 here, paid $65
+     and put $30 on OA-209 (the patient cannot be billed for it; it goes to the next payer). EMA posted the $65, wrote the
+     rest off (balance $0) and names Aetna as the second payer, never billed. Two payers owe two sums: the primary $25 more
+     (below its own rate) and Aetna the $30."""
+diff --git a/tests/test_money_table.py b/tests/test_money_table.py
+index 57f140fd723a9f463f2a078063a5be23a6c68c20..47f4fffd29aedc3e645e8132e2a371a73aa92af2 100644
+--- a/tests/test_money_table.py
++++ b/tests/test_money_table.py
+@@ -91,7 +91,7 @@ def world(c) -> None:
+     lk3 = denial(c, 3)
+     add_item(c, "F-held", line_key=lk3, patient_control_number="ZZ00T0003C001", service_date=SVC, payment_date="2026-10-01",
+              status="dismissed", work_state="accepted")
+-    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 10)
++    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 20)
+     short = remit(c, "2026-10-01", "ZZ00T0005C001", [("99214", 200, 110, [("CO", "45", 90)], SVC)])[0]
+     remit(c, "2026-10-01", "ZZ00T0006C001", [("99212", 80, 50, [("CO", "45", 30)], SVC)])
+     ema_check(c, "CHK-A", "2026-06-01", "2026-06-01")
+-- 
+2.43.0
+

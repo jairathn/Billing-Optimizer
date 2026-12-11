@@ -1,0 +1,148 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 04:46:28 +0000
+Subject: [PATCH 09/12] Audit: a write-off on a claim EMA voided with its
+ charge kept is counted apart, never a gap
+
+When EMA's newest status for a written-off line says its claim was voided while the charge stays on the line, and no
+item lists it (detection's C5 leaves voided lines out), the weekly self-audit counted it as a gap with no item. It is
+now counted apart in the denials row: its count, its usual payment, and the charge of a line no usual payment sizes,
+with words that say to check the claim in EMA (send it again if it was voided by mistake, or reverse its charge). It is
+never a gap and never dropped. An item that lists such a line still lists it; a service with another EMA claim that is
+not voided still counts; a voided line past its window is counted past its window, as before (catalog AW10, the void
+with its charge kept; the reversed charge was built before).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 21 +++++++++--
+ tests/test_audit_more_writeoffs.py | 60 ++++++++++++++++++++++++++++++
+ 2 files changed, 78 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 55ec3a52f7cdf45229e4efde159b1aedc4bc171c..f1dbfdf4cd097fc9e84897c1ed4ab1c6d7d18d9a 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5409,11 +5409,13 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+ # what a rule counts apart from its lines, never a line and never in the dollars on the table (each row's own figures):
+ # payments too recent or too old to check against EMA (unchecked), a denial part paid with no usual payment to judge it,
+ # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
+-# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines)
++# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
++# write-off on a claim EMA shows voided while its charge stays on the line and no item lists it (voided: its usual
++# payment, and the charge of the lines no usual payment sizes)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+-                "not_chased_n", "not_chased_cents")
++                "not_chased_n", "not_chased_cents", "voided_n", "voided_cents", "voided_charge_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+@@ -6512,7 +6514,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     of the usual amount, and an open line is worth what both leave; and a line whose charge EMA reversed (a claim
+     voided: net charges at or below zero after a charge posting) is no money. When EMA's A/R names another claim id than
+     the 835 whose check EMA posted on the line (_Facts.posted_835: the same date, code and patient), that bill's items
+-    of the service hold the line when nothing holds its own key, as they hold the 835's own line."""
++    of the service hold the line when nothing holds its own key, as they hold the 835's own line. A line whose claim EMA
++    shows voided (its newest status) while its charge stays, with no item that holds it, is counted apart (voided: its
++    count, its usual payment and the charge of one no usual payment sizes), never a gap with no item and never dropped."""
+     from .ema_checks import _same_payer
+ 
+     def reached(e: dict) -> bool:
+@@ -6601,6 +6605,13 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         mod = facts.first_mod(key) if held is None and facts.accepts else ""
+         if held is None and (any(facts.accepted(grp, key[2], mod, c) for c in top) or facts.policy_holds(grp, key[2], key[1], top)):
+             held = "reason"                     # a pattern the owner's write-off or payer policy accepts: the owner decided
++        if held is None and e["status"] == {"void"} and deadline >= facts.today:
++            # EMA's newest status says the claim was voided while its charge stays on the line (EMA contradicting itself: a
++            # claim voided by mistake and never sent again is money, a void whose charge was never reversed is none), and no
++            # item lists it (detection's C5 leaves voided lines out): counted apart in its row, never a gap with no item and
++            # never dropped; past its window it is counted past its window, as any line is
++            facts.note("auto_written_off_appealable", voided_n=1, voided_cents=cents, voided_charge_cents=0 if usual else amount)
++            continue
+         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
+         # what is left beyond it: _one_per_kind)
+         ln = {"key": "|".join(key), "category": "auto_written_off_appealable", "reason": ",".join(top) or "posting_rule",
+@@ -8383,6 +8394,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+     if r.get("not_chased_n"):
+         out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
+                    "does not chase these codes' takebacks; not counted.")
++    if r.get("voided_n"):
++        out.append(f"{_lines_word(r['voided_n'])} written off on claims EMA shows as voided while the charge stays on the line "
++                   f"({_late_words(r['voided_n'], r['voided_cents'], r['voided_charge_cents'], 'lines with none')}): no item lists "
++                   "them. Check each claim in EMA: send it again if it was voided by mistake, or reverse its charge. Not counted.")
+     if r.get("to_patient_n"):
+         out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
+                    "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 0c13f9fa63ddf69cb520eab63d1ccc757f5213ee..0bdddcd656c7e3d63d7f17f3204ebaa31fa690dc 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -634,3 +634,63 @@ def test_a_line_the_835_denied_is_past_its_window_when_detection_lets_its_item_e
+     sc.self_audit(kstore.conn, today="2026-05-20", force=True, why="world")
+     assert not mine("gap") and not mine("listed")
+     assert [x for x in mine("past_window")] == [(CAT, "2026-05-10")]
++
++
++# ============================================================================== AW10: a claim EMA voided with its charge kept
++def test_a_write_off_on_a_claim_ema_voided_with_its_charge_kept_is_counted_apart_never_a_gap(kind):
++    """EMA's newest status for claim 721's line says voided while its charge stays on the line (EMA contradicting itself: a
++    claim voided by mistake and never sent again is money, a void whose charge was never reversed is none). No item lists
++    it (detection's C5 leaves voided lines out): it is counted apart in the denials row, with its usual payment, never a gap
++    with no item and never dropped; with no usual payment on file (bill 722, an 11104), with its charge. An item that lists
++    such a line still lists it (bill 723); a service one of whose EMA claims is voided and another is not still counts
++    (bill 724); and a voided line past its window is counted past its window as before (bill 725)."""
++    c = kind.conn
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    for n, code in ((721, "11102"), (722, "11104"), (723, "11102"), (724, "11102")):
++        written_off(c, n, code=code, reasons=(("CO", "18", "duplicate"),), charges=20000, written=20000, status_class="void")
++    written_off(c, 7240, bill="ZZ00T0724", code="11102", reasons=(("CO", "18", "duplicate"),), charges=20000, written=20000)
++    written_off(c, 725, svc="2025-06-02", code="11102", group="Medicare (other)", kind="medicare", payer=MC_EMA, posted="2025-06-20",
++                reasons=(("CO", "18", "duplicate"),), charges=20000, written=20000, status_class="void")
++    add_item(c, f"{723:024d}", signal="DENIED_DUPLICATE_UNPAID", patient_control_number="ZZ00T0723C001", procedure_code="11102",
++             payer_group="Anthem / BCBS", payer_name="BLUE CROSS TEST")
++    kind.reopen()
++    a = audit(kind.conn, TODAY)
++    lists = {lst: [(x["key"], x["cents"]) for x in gaps(kind.conn, lst=lst) if x["category"] == CAT] for lst in ("gap", "listed")}
++    assert lists == {"gap": [("ZZ00T0724|2026-03-02|11102", 10000)], "listed": [("ZZ00T0723|2026-03-02|11102", 10000)]}
++    d = a["rows"]["denials"]
++    assert (d["voided_n"], d["voided_cents"], d["voided_charge_cents"]) == (2, 10000, 20000)
++    assert (a["past_window"]["denials"]["n"], a["past_window"]["denials"]["unsized_n"]) == (1, 1)
++    words = " ".join(next(x for x in sc.money_table(kind.conn, TODAY)["latest"]["rows"] if x["key"] == "denials")["notes"])
++    assert ("2 lines written off on claims EMA shows as voided while the charge stays on the line (about $100 at the usual "
++            "payment, and $200 charged on lines with none): no item lists them.") in words
++
++
++@pytest.mark.parametrize("with_835", [False, True], ids=["ema_only", "with_835"])
++def test_a_claim_ema_voided_with_its_charge_left_on_is_counted_apart_or_listed(kstore, ledger, tmp_path, with_835):
++    """The real run: EMA claim 3's 11102 was denied CO-18 at its first answer (Mar 28) and written off; on Apr 2 the claim's
++    status became Inactive/Voided, its charge left on the line. With no 835 (a paper answer) detection lists nothing (C5
++    leaves voids out): the audit counts it apart, never a gap with no item. With the 835 on file, detection's 835 rule lists
++    it, void or not, and the audit sees it listed."""
++    svc = D(2026, 3, 2)
++    s = svc.isoformat()
++    history(kstore, {"11102": (200, 100)})
++    chk = F.check_no(3) if with_835 else "PAPER-3"
++    if with_835:
++        remit_835(kstore, trace=chk, paid_on="2026-03-26", claims=[{"pcn": F.claim_id(3), "lines": [(s, "11102", 200, 0, [("CO", "18", 200)])]}])
++    rows = [charge(F.link_no(3), cpt="11102", amount=200, svc=svc),
++            pay(F.link_no(3), chk, 0, cpt="11102", svc=svc, posted=D(2026, 3, 28)),
++            adj(F.link_no(3), "CO-18", 200, cpt="11102", svc=svc, posted=D(2026, 3, 28)),
++            F.production_row(link=F.link_no(3), cpt="11102", charges=0, svc=svc, posted=D(2026, 4, 2), status="Inactive/Voided"),
++            later_charge()]
++    load(kstore, ledger, tmp_path, rows)
++    run(kstore, today=TODAY)
++    s_ = sc.self_audit(kstore.conn, today=TODAY, force=True, why="world")
++    mine = {lst: [x["finding_id"] for x in sc.audit_lists(kstore.conn, lst, limit=10_000)
++                  if x["category"] == CAT and x["key"].endswith("|2026-03-02|11102")] for lst in ("gap", "listed")}
++    d = s_["rows"]["denials"]
++    if with_835:
++        f = [x for x in items(kstore) if x["procedure_code"] == "11102"]
++        assert [x["signal"] for x in f] == ["DENIED_DUPLICATE_UNPAID"]
++        assert mine == {"gap": [], "listed": [f[0]["finding_id"]]} and d["voided_n"] == 0
++    else:
++        assert mine == {"gap": [], "listed": []} and (d["voided_n"], d["voided_cents"]) == (1, 10000)
+-- 
+2.43.0
+

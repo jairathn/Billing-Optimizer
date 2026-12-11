@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 21:52:27 +0000
-Subject: [PATCH 3/6] Audit: the payer that denied dates and sizes an automatic
- write-off
+Subject: [PATCH 03/12] Audit: the payer that denied dates and sizes an
+ automatic write-off
 
 The weekly self-audit's rule for EMA's automatic write-offs now takes the line's payer from the reasons EMA posted on
 the day of the first denial (ema_line_reasons, the payer each was posted under), not from the primary payer EMA's

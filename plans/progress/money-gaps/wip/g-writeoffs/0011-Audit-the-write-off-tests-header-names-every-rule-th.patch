@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 04:50:44 +0000
+Subject: [PATCH 11/12] Audit: the write-off tests' header names every rule
+ they hold
+
+The test file's header now names each write-off and denial rule its tests hold (catalog AW6a with DN8, AW6c, AW9b,
+AW8 (ii), AW9a, AW2 and AW10's void), and the docstring of the reader of the 835 lines EMA posted on a line reads as
+one paragraph. No rule changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 9 ++++-----
+ tests/test_audit_more_writeoffs.py | 9 ++++++---
+ 2 files changed, 10 insertions(+), 8 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 65a25d298b0d49ac69115d1538b32b66aec4df0b..29ef89e641f3ed501b2c45dee684c3fe03b6ac3e 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6011,11 +6011,10 @@ class _Facts:
+         line, those whose check the ledger matched to an 835 payment exactly (ema_line_payments.trace_key), and on that
+         payment the lines of the same date of service and code (the code billed), as {key: [(bill, the 835's payment
+         date, the day EMA posted it, same, the payer EMA posted it under)]}. `same`: the 835's line is the service's own
+-        (its bill is the line's), or
+-        its claim names the same patient as EMA's line (its name or its corrected name, keyed as EMA keys a name):
+-        another patient's line on the same check never is. One join of these lines' postings (ema_line_payments' own
+-        key) and one pass over the 835 lines of their payments (temp.sc_svc); a claim's patient is read (its own key)
+-        only for a line under another bill."""
++        (its bill is the line's), or its claim names the same patient as EMA's line (its name or its corrected name,
++        keyed as EMA keys a name): another patient's line on the same check never is. One join of these lines' postings
++        (ema_line_payments' own key) and one pass over the 835 lines of their payments (temp.sc_svc); a claim's patient
++        is read (its own key) only for a line under another bill."""
+         conn, out = self.conn, {}
+         if not self.has_835 or not _has_table(conn, "ema_line_payments"):
+             return out
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 685d325b5971b0d1df04da3fec0a282202ceda4e..c70262b82c60f1fa31ebf3bbfdfc05c26260e946 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -1,9 +1,12 @@
+ """
+ The weekly self-audit's rule for EMA's automatic write-offs (auto_written_off_appealable) and the denials beside it, read
+ as detection and the owner's decisions read the same lines (plans/progress/money-gaps.md, the write-off kind's AW6a,
+-AW6c, AW9b and AW8 (ii) and the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its
+-evidence named, a write-off pattern that names a modifier holds the lines billed with it, the payer who denied dates and
+-sizes the line, and a Medicaid second payer owes nothing beyond its rate.
++AW6c, AW9b, AW8 (ii), AW9a, AW2 and AW10 and the denial kind's DN8): an accepted payer-policy pattern holds its lines,
++for every reason the evidence of the decided pattern named; a write-off pattern that names a modifier holds the lines
++billed with it; the payer who denied dates and sizes the line; a Medicaid second payer owes nothing beyond its rate, and
++the share it covers is never the member's; the item under the bill of the 835 EMA posted on a line holds it when the
++A/R names another claim id; the window runs from that 835's payment date; and a claim EMA voided with its charge kept is
++counted apart, never a gap.
+ 
+ Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
+ builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
+-- 
+2.43.0
+

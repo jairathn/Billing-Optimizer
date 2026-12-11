@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 05:04:04 +0000
+Subject: [PATCH 12/12] Audit: the denying payer's own name is tested with an
+ invented administrator
+
+The test that the payer which denied a write-off gives its own name to the rules (catalog AW9b) used a real insurer's
+Medicaid plan, named the way EMA names a plan, which could be a practice's own alias. It now uses an invented plan
+administrator in the group of many payers, each its own: the owner's G2211 question for that administrator holds the
+line by the administrator's own name, never by EMA's primary payer's. The same break is caught. No rule changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ tests/test_audit_more_writeoffs.py | 21 ++++++++++-----------
+ 1 file changed, 10 insertions(+), 11 deletions(-)
+
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index c70262b82c60f1fa31ebf3bbfdfc05c26260e946..b660b69ad5c738d80db079a5c7c6c353268a26f6 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -407,24 +407,23 @@ def test_the_payer_that_denied_is_named_by_its_denial_reasons_never_by_other_mon
+     """Medicare denied 17003 (CO-97, $10) on Jan 25, and the same day EMA posted under Blue Cross more money that is no
+     denial: an adjustment of EMA's own (no reason group, $20) on bill 657, a routine reduction (CO-42, $20) on bill 658, the
+     money for a next payer (CO-209, $20) on bill 659. Medicare is the payer that denied each: its window and its usual
+-    amount. On bill 660 a Medicaid plan EMA names by its state ('... Medicaid of Ky') denied a line on a claim whose primary
+-    payer is Testcare: the plan's own name gives its window (90 days; its group with no state named gives 60)."""
++    amount. On bill 660 a plan administrator (one of a group of many payers, each its own) denied a G2211 on a claim whose
++    primary payer is Testcare: the owner's G2211 question for that administrator, by its own name, holds the line."""
+     c = kind.conn
+     usual(c, code="17003", payer=MC, payer_id="MC001", paid=6, charge=30)
+     first = "2026-01-25"
+     for n, other in ((657, ("", "Small Balance", "ema_kind")), (658, ("CO", "42", "other")), (659, ("CO", "209", "other"))):
+         written_off(c, n, svc="2025-12-15", code="17003", payer=BC_EMA, charges=3000, written=3000, posted=first,
+                     reasons=(("CO", "97", "bundling", MC_EMA, 1000, first), other + (BC_EMA, 2000, first)))
+-    written_off(c, 660, code="17003", group="Testcare Health", kind="other", payer="Testcare Health", charges=3000, written=3000,
+-                reasons=(("CO", "97", "bundling", "[a payer plan's name]", 3000, POSTED),))
++    written_off(c, 660, code="G2211", group="Testcare Health", kind="other", payer="Testcare Health", charges=3000, written=3000,
++                reasons=(("CO", "16", "info", "Zorble Benefit Administrators", 3000, POSTED),))
++    add_item(c, f"{660:024d}", signal="G2211_DENIED", category="info", severity="low", actionable="review",
++             payer_group="Self-funded plan TPAs", payer_name="ZORBLE BENEFIT ADMINISTRATORS", year="2026", patient_control_number=None,
++             service_date=None, procedure_code=None, payment_date=None, shortfall_cents=None, expected_cents=None, carc="16")
+     medicare = sc._appeal_end("Medicare (other)", "medicare", first, "2025-12-15", **sc._rule_facts(payer_name=MC_EMA, carc="97", paid=False))
+-    plan = sc._appeal_end("Anthem / BCBS Medicaid", "medicaid", POSTED, "2026-03-02",
+-                          **sc._rule_facts(payer_name="[a payer plan's name]", carc="97", paid=False))
+-    unnamed = sc._appeal_end("Anthem / BCBS Medicaid", "medicaid", POSTED, "2026-03-02",
+-                             **sc._rule_facts(payer_name="Testcare Health", carc="97", paid=False))
+-    assert (medicare, plan, unnamed) == ("2026-05-30", "2026-06-26", "2026-05-27")
+-    assert rows_of(kind) == [(f"ZZ00T{n:04d}|2025-12-15|17003", 600, "Medicare (other)", medicare) for n in (657, 658, 659)] + [
+-        ("ZZ00T0660|2026-03-02|17003", 0, "Anthem / BCBS Medicaid", plan)]
++    assert medicare == "2026-05-30"
++    assert rows_of(kind) == [(f"ZZ00T{n:04d}|2025-12-15|17003", 600, "Medicare (other)", medicare) for n in (657, 658, 659)]
++    assert [(k, grp) for k, _c, grp, _d in rows_of(kind, lst="listed")] == [("ZZ00T0660|2026-03-02|G2211", "Self-funded plan TPAs")]
+ 
+ 
+ # ============================================================================== AW8 (ii): a Medicaid second payer
+-- 
+2.43.0
+
