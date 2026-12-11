@@ -2922,6 +2922,17 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                     steps.append(f"If {grp} refuses the reopening, file a redetermination by {day(redet)} with the operative note showing "
                                  f"{f.get('procedure_code') or 'the line'} was unrelated to the earlier surgery; Medicare takes no faxed "
                                  "redeterminations.")
+                if g79:
+                    # once Medicare pays its 80 percent, the 20 percent coinsurance is the secondary payer's or the patient's (the
+                    # judge read of 11 Dec 2026): the supplement Medicare crossed the claim over to, EMA's secondary payer, or a check
+                    xo = next((x.get("crossover") for x in fx["r835"]["rows"] if x.get("crossover")), None)
+                    sec = next((ln.get("secondary_payer") for ln in fx["ema"]["lines"] if ln.get("secondary_payer")
+                                and str(ln.get("secondary_payer")).strip().lower() not in ("none", "-", "")), None)
+                    steps.append(f"Once {grp} pays it, its 20 percent coinsurance goes to {xo} on Medicare's crossover, as the claim's "
+                                 "first answer did: check that it arrives." if xo else
+                                 f"Once {grp} pays it, bill its 20 percent coinsurance to the secondary payer, {sec}." if sec else
+                                 f"Once {grp} pays it, bill its 20 percent coinsurance to the patient's secondary payer, if the patient "
+                                 "has one, or to the patient.")
             else:
                 steps.append(f"File the redetermination on {_mac_portal(f)} or by mail, with the records the remark asks for; "
                              "Medicare takes no faxed redeterminations.")

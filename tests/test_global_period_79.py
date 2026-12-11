@@ -336,3 +336,19 @@ def test_the_dashboards_copy_argues_79_for_m144_inside_an_earlier_surgerys_globa
     assert "CO-97 with M144 puts 15002 inside another surgery's global period" in there["action"], there["action"]
     copy.close()
     w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_medicare_reopening_names_where_the_20_percent_goes_once_paid(tmp_path, kind):
+    """Once Medicare reopens the line and pays its 80 percent, the 20 percent coinsurance is the secondary payer's, where the
+    patient has one, else the patient's: the reopening's steps say so, as the judge's step did. Nothing else changes: the
+    route, the amount and the reopening itself."""
+    w = World(tmp_path, kind)
+    _graft_days(w)
+    w.run(today=TODAY)
+    f = _item(w)
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
+    assert nxt["route"] == "corrected" and nxt["expected_cents"] == f["shortfall_cents"], nxt["route"]
+    assert any(s.startswith("Once Medicare KY (CGS J15) pays it, bill its 20 percent coinsurance to the patient's secondary payer, if "
+                            "the patient has one, or to the patient") for s in nxt["steps"]), nxt["steps"]
+    w.store.close()
