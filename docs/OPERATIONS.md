@@ -900,7 +900,10 @@ dropped.
   payer on file paid what the reversal takes back, and EMA holds a posting of that amount on the reversal's own lines,
   from the payer's place on the claim, under a number no 835 carries (a second unit paid on paper, then reversed), the
   reversal and that posting (and EMA's posting of the reversal, where it holds one) are another payment's story, set
-  aside on both sides; the item says so in its evidence, and its step says so apart ("Separately"). Where EMA never
+  aside on both sides; the item says so in its evidence, and its step says so apart ("Separately"). The same holds when
+  the payment it undid is another 835 of the payer on file that EMA posted under such a number: that 835's answer is set
+  aside with its reversal, and the step names that 835 (a reversal of the item's own payment is the payer's word on it,
+  as before). Where EMA never
   posted the reversal, the step says EMA still holds the money the 835 took back and to post the reversal, so that
   posting the item's own money again never leaves EMA holding both. EMA's posting of the reversal may sit under the
   reversal's own number, under no 835's number, or under another check of the payer (the payment's own, filed there by

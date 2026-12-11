@@ -883,6 +883,40 @@ def test_a_payment_again_of_the_reversed_unit_is_offset_by_the_reversal_ema_neve
     assert (s["offset_n"], s["offset_cents"], s["over_n"], s["over_cents"]) == (1, 1554, 1, 1554), s
 
 
+@pytest.mark.parametrize("under", ["paper_number", "own_number"])
+def test_a_reversal_whose_original_835_is_on_file_is_never_this_payments(world, tmp_path, under):
+    """The review of 11 Dec 2026 (the gate no test held): the supplement's second-unit payment is an 835 on file (8 days
+    before the reversal), and EMA posted its $15.54 under its number for the supplement's paper checks. Read as an ordinary
+    reversal, the pair stayed in the day-31 payment's story on one side only: EMA's posting of that 835's money counted as
+    the day-31 payment's money posted under another number, while its reversal (posted under the reversal's own number)
+    did not, and the item was $43.31 where a person backed $58.85 out. That 835 and its reversal are another payment's
+    story on both sides, as when the 835 is not on file: the item is the $58.85, and the step names the 835 on file.
+    Control: EMA posted that 835 under its own number; the pair is read as before, with the same $58.85."""
+    store, lg = world
+    tk, rows, ar = _unit_two(store)
+    remit(store, trace="SUPEFT0096", paid_on="2026-06-06", payer=SUPP,
+          claims=[{"pcn": F.claim_id(1), "status": "2", "lines": [ln("17262", 130, 15.54, [("OA", "23", 114.46)])]}])
+    if under == "own_number":
+        for r in rows:
+            if r.get("Check Number") == "SUPPAPER77":
+                r["Check Number"] = "SUPEFT0096"
+    load(store, lg, tmp_path, rows, ar)
+    run(store, today="2026-09-05")
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_backed_out", 5885)], said(store, tk)
+    ev = json.loads(got[0]["evidence"])
+    assert "elsewhere_cents" not in ev, ev
+    if under == "own_number":
+        assert "unfiled_reversals" not in ev, ev
+        return
+    assert ev["unfiled_reversals"] == [{"date": "2026-06-14", "cents": 1554, "codes": ["17262"], "posted": "2026-06-06",
+                                         "reversal_posted": True, "on_file": "2026-06-06"}], ev
+    d = _drawer(store, got[0], "2026-09-05")
+    for words in ("Separately", "its 835 of Jun 6, 2026", "under another number", "post the $58.85 again"):
+        assert words in d["text"], (words, d["text"])
+    assert ec.payment_shortfalls(store.conn, [{"tk": tk, "paid_on": "2026-04-02"}]) == {tk: 5885}
+
+
 def test_a_reversal_ema_took_from_this_payment_with_no_paper_payment_is_read_as_before(world, tmp_path):
     """Control: the supplement's reversal took $26.31 of the 17262, no paper payment of that amount is in EMA, and EMA took
     the $26.31 back under the day-31 check itself. EMA holds no other payment the reversal could have undone, so the rule

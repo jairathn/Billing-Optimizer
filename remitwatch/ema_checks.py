@@ -1796,7 +1796,11 @@ def _unfiled_reversals(procs_b: list[tuple], tk: str, me: tuple, rows: list[tupl
     amount with no 835 behind it, on or after the payment's; else, the review of 11 Dec 2026, a negative posting of the
     amount by the same EMA payer under any other check, this payment's own included, from the day the reversal came to
     30 days after it, the nearest first: EMA filed the reversal under the wrong check, and a person's back-out is not
-    read as it). A reversal whose original is on file, or whose other payment EMA does not hold, is read as before.
+    read as it). A reversal of this very payment, or whose other payment EMA does not hold so, is read as before. One whose
+    original is another payment's 835 on file is read the same way when EMA posted that 835's money under a number no 835
+    carries (the review of 11 Dec 2026: read as before, EMA's posting of it stood for this payment's money posted
+    elsewhere, its reversal did not, and a person's back-out of this payment read smaller): that 835's answer is set aside
+    with its reversal, and the facts name it ('on_file').
     `procs_b`: the payer's processings of the bill's claim ids (payment, day, status, paid, payer, claim key); `rows`:
     EMA's postings on the bill (_claims_unposted's rows). Returns (the reversals' claim keys, the indexes of those
     postings in `rows`, the facts for the item's evidence, {the reversals' payments: [their day, what they took back]}: the
@@ -1814,7 +1818,12 @@ def _unfiled_reversals(procs_b: list[tuple], tk: str, me: tuple, rows: list[tupl
         o = next((q for q in originals if q[5] not in used and q[1] <= p[1] and abs(q[3] + p[3]) <= 100), None)
         if o is not None:
             used.add(o[5])
-            continue                    # its original is on file: an ordinary reversal
+            if o[0] == tk:
+                continue                # it undid this very payment: the payer's word on it, as before
+            # its original is another payment's 835 on file: an ordinary reversal, unless EMA holds that payment under a
+            # number no 835 carries (below). Then the pair is another payment's story on both sides, the original too (the
+            # review of 11 Dec 2026: read as before, EMA's posting of it counted as this payment's money posted elsewhere
+            # while its reversal did not, and hid what a person had backed out of this one)
         theirs = checks_other.get(p[0], set())
         late = _add(p[1], 30) or "~"
         took: list = []
@@ -1852,10 +1861,12 @@ def _unfiled_reversals(procs_b: list[tuple], tk: str, me: tuple, rows: list[tupl
         drop |= set(took)
         pays.setdefault(p[0], [str(p[1])[:10], 0])[1] -= int(p[3])
         paid_rows = [rows[i] for i in took if rows[i][6] > 0]
-        facts.append({"date": str(p[1])[:10], "cents": -int(p[3]),
-                      "codes": sorted({str(r[1]) for r in paid_rows if r[1]}),
-                      "posted": min(str(r[4] or "")[:10] for r in paid_rows),
-                      "reversal_posted": len(took) > len(paid_rows)})
+        fact = {"date": str(p[1])[:10], "cents": -int(p[3]), "codes": sorted({str(r[1]) for r in paid_rows if r[1]}),
+                "posted": min(str(r[4] or "")[:10] for r in paid_rows), "reversal_posted": len(took) > len(paid_rows)}
+        if o is not None:
+            skip.add(o[5])
+            fact["on_file"] = str(o[1])[:10]     # the original's own 835, which EMA posted under another number
+        facts.append(fact)
     return skip, drop, facts, pays
 
 
@@ -2194,10 +2205,10 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
     A payer's bonus paid as a claim of its own (bonus_claim_sql) is never a claim judged: its money is 'bonus'. Where the
     payer's later word decides, what its PLB credit gave back of a takeback EMA posted twice is 'credited'
     (_credit_given_back): a posting to tidy in EMA, never money to post. A reversal of the payer whose original no 835 on
-    file carries, where EMA holds that other payment under a number no 835 carries (_unfiled_reversals), is no word on
-    this payment: it and EMA's postings of that payment are set aside ('unfiled': their facts, for the item's evidence;
-    'unfiled_tks': {the remittances of those reversals later than this payment: what the reversals took back there}, an
-    amount never offset against it).
+    file carries (or another payment's 835 EMA posted under such a number, set aside with it), where EMA holds that other
+    payment under a number no 835 carries (_unfiled_reversals), is no word on this payment: it and EMA's postings of that
+    payment are set aside ('unfiled': their facts, for the item's evidence; 'unfiled_tks': {the remittances of those
+    reversals later than this payment: what the reversals took back there}, an amount never offset against it).
     Returns {transaction key: {'missing', 'kept', 'paid', 'taken_back', 'under_check', 'elsewhere', 'twice', 'fee', 'copy',
     'bonus', 'credited', 'claims', 'claims_missing', 'unfiled' and 'unfiled_tks' where any, 'missing_claims' and
     'over_claims' where any (_missing_claim)}}, in cents; nothing for a payment with no claims on file."""

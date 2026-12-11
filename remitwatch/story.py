@@ -3289,8 +3289,11 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
         unposted = ("" if u.get("reversal_posted", True) else
                     f" EMA has not posted that reversal, so it still holds the {usd(u.get('cents'))} {payer} took back: post that "
                     f"reversal in EMA, from the 835 of {day(u.get('date'))}.")
+        # the payment it reversed may be an 835 on file that EMA posted under another number (ema_checks: 'on_file')
+        how = (f"that it had paid on its 835 of {day(u.get('on_file'))} and EMA had posted on {day(u.get('posted'))} under another "
+               "number" if u.get("on_file") else f"that EMA had posted on {day(u.get('posted'))} with no 835")
         steps.append(f"Separately: {_poss(payer)} 835 of {day(u.get('date'))} reversed {usd(u.get('cents'))}" + (f" ({codes})" if codes else "")
-                     + f" that EMA had posted on {day(u.get('posted'))} with no 835. That was another payment, not this one, and the "
+                     + f" {how}. That was another payment, not this one, and the "
                      f"reversal leaves it unpaid by {payer}: check that the claim went to {payer} again and was answered." + unposted)
     return steps
 
