@@ -6,8 +6,10 @@ for every reason the evidence of the decided pattern named; a write-off pattern 
 billed with it; the payer who denied dates and sizes the line; a Medicaid second payer owes nothing beyond its rate, the
 share it covers is never the member's, and its denial with no Medicaid rate on file is counted apart, never dropped; the
 item under the bill of the 835 EMA posted on a line holds it when the A/R names another claim id, a person's decision on
-that item too when made on or after that 835's answer (the holdings review's day of a denial, at the merge); the window
-runs from that 835's payment date; and a claim EMA voided with its charge kept is counted apart, never a gap.
+that item too when made on or after that 835's answer (the holdings review's day of a denial, at the merge), and that
+835's own line under its bill is the same service's money, counted once with the write-off (a gap when either reading
+is one: the merge's review); the window runs from that 835's payment date; and a claim EMA voided with its charge kept
+is counted apart, never a gap.
 
 Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
 builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
@@ -33,7 +35,7 @@ from tests import ema_fixtures as F  # noqa: E402
 from tests.test_audit_money_rules import audit, denial, gaps, kind, usual  # noqa: E402,F401  (kind: a fixture)
 from tests.test_ema_wiring import adj, charge, items, ledger, load, pay, run  # noqa: E402,F401  (ledger: a fixture)
 from tests.test_ema_wiring import remit as remit_835  # noqa: E402
-from tests.test_selfcheck import add_item, ema_line, remit  # noqa: E402
+from tests.test_selfcheck import add_item, ema_line, remit, set_item  # noqa: E402
 
 D = dt.date
 
@@ -637,6 +639,158 @@ def test_a_stale_decision_on_the_item_under_the_bill_of_the_835_ema_posted_holds
         assert got["held"] == [(key, 10000, f"{691:024d}")] and not got["gap"], got
     else:
         assert got["gap"] == [(key, 10000, None)] and not got["held"], got
+
+
+# ------------------------------------------------------- one service under two bills: EMA's write-off and the 835's line
+K681, K691 = "ZZ00T0681|2026-03-02|11102", "ZZ00T0691|2026-03-02|11102"
+F681, F691 = f"{681:024d}", f"{691:024d}"
+
+
+def two_bills(c, *, own_on: str | None = None, again_on: str | None = None) -> None:
+    """One service (the same patient, date and code: 11102, usual $100) under two bills: Blue Cross's 835 denied claim
+    ZZ00T0691C001 on Mar 20, and EMA posted that check on its line of EMA claim 681 (whose A/R names ZZ00T0681C001) on
+    Mar 28 and wrote it off. `own_on`: bill 681's own 835 denied the service that day too; `again_on`: bill 691 was denied
+    again that day, a check EMA never posted on the line."""
+    usual(c, code="11102", paid=100, charge=200, **BC)
+    if own_on:
+        answered(c, 681, day=own_on)
+    tk = answered(c, 691, day="2026-03-20")
+    written_off(c, 681, code="11102", payer=BC_EMA, reasons=(("CO", "97", "bundling"),), charges=20000, written=20000)
+    posted(c, 681, tk)
+    if again_on:
+        answered(c, 691, day=again_on)
+
+
+def bill_item(c, bill: int, on: str, **kw) -> None:
+    """Detection's item for the service under `bill`, raised on the answer of `on` (in Work now unless `kw` says otherwise)."""
+    add_item(c, f"{bill:024d}", signal="PROCEDURE_BUNDLED", patient_control_number=f"ZZ00T{bill:04d}C001", procedure_code="11102",
+             payer_group="Anthem / BCBS", payer_name="BLUE CROSS TEST", payment_date=on, **kw)
+
+
+def every_list(kind, today: str = TODAY, why: str = "weekly") -> tuple[dict, dict[str, list[tuple]]]:
+    """The audit's summary and its lines of every category on each list: (key, category, cents, the item that holds it)."""
+    kind.reopen()
+    a = audit(kind.conn, today, why)
+    return a, {lst: sorted((x["key"], x["category"], x["cents"], x["finding_id"]) for x in gaps(kind.conn, lst=lst))
+               for lst in ("gap", "listed", "held")}
+
+
+LET_GO = dict(status="dismissed", work_state="done", stale=1)       # a person let it go; the rules no longer raise it
+CLOSED_BY_US = dict(status="resolved", auto_note="Paid on a later remittance", work_state="done")    # RemitWatch closed it
+
+
+@pytest.mark.parametrize("world,want", [
+    # bill 681's own 835 denied the service on Mar 10 and a person let its item go on Mar 15; bill 691's denial of Mar 20,
+    # the one EMA wrote off, came after that decision and has no item: one $100 gap with no item
+    ("decided_before", {"gap": [(K681, CAT, 10000, None)]}),
+    # bill 691's item is current, closed by RemitWatch; a person let bill 681's go on Mar 30, after every answer: that item's
+    # state decides (a current item of the work), one $100 gap that names it
+    ("closed_by_us", {"gap": [(K681, CAT, 10000, F691)]}),
+    # both bills' 835s denied the service and no item holds it: one $100 gap, never one under each bill
+    ("no_item", {"gap": [(K681, CAT, 10000, None)]}),
+    # bill 691's item in Work now holds both readings: listed once
+    ("listed", {"listed": [(K681, CAT, 10000, F691)]}),
+    # a person let bill 691's item go on Mar 25, after the denial EMA wrote off and before bill 691 was denied again on Apr 5
+    # with no item: that decision holds the write-off, never the newer denial: the 835's line is the gap, counted once
+    ("denied_again", {"gap": [(K691, "denial_in_window", 10000, None)]}),
+    # only bill 681 has an item (in Work now), which only the write-off's reading finds: the 835's line of bill 691 reads no
+    # item, a gap, counted once (the two readings disagree: the gap shows, never hidden)
+    ("own_item", {"gap": [(K691, "denial_in_window", 10000, None)]}),
+])
+def test_one_service_under_two_bills_is_one_line_and_a_gap_when_either_reading_finds_one(kind, world, want, monkeypatch):
+    """EMA's write-off of a denial whose 835 answered another bill of the same service (the line's 'alt' key) and that 835's
+    own denial line under its bill are the same $100: counted once, never twice (the write-off merge's review, p2 and p4).
+    The line that counts it is a gap when either rule's reading of its items is one (a decision or an item only one of them
+    reads never hides the other's gap), else the write-off line, the first of the rules' order."""
+    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
+    c = kind.conn
+    two_bills(c, own_on="2026-03-10" if world in ("decided_before", "no_item") else None,
+              again_on="2026-04-05" if world == "denied_again" else None)
+    if world == "decided_before":
+        bill_item(c, 681, "2026-03-10", status_changed_at="2026-03-15T15:00:00+00:00", **LET_GO)
+    elif world == "closed_by_us":
+        bill_item(c, 691, "2026-03-20", **CLOSED_BY_US)
+        bill_item(c, 681, POSTED, status_changed_at="2026-03-30T15:00:00+00:00", **LET_GO)
+    elif world == "listed":
+        bill_item(c, 691, "2026-03-20")
+    elif world == "denied_again":
+        bill_item(c, 691, "2026-03-20", status_changed_at="2026-03-25T15:00:00+00:00", **LET_GO)
+    elif world == "own_item":
+        bill_item(c, 681, POSTED)
+    a, got = every_list(kind)
+    assert got == {lst: want.get(lst, []) for lst in ("gap", "listed", "held")}, got
+    n = len(want.get("gap", []))
+    assert (a["gaps_n"], a["gaps_cents"], a["coverage"]["lines"]) == (n, 10000 * n, 1), a["coverage"]
+
+
+def test_the_835s_line_past_its_window_beside_the_write_off_inside_its_own_is_the_same_money(kind):
+    """EMA posted bill 691's check on line 681 on Mar 29, a day after the denial it wrote off (Mar 28): the write-off's window
+    runs from EMA's posting (AW2 dates it from the 835 only for a check posted that day), the 835's line's from its answer
+    (Mar 20). Between the two ends the service is counted once, inside the write-off's window, never also past one."""
+    c = kind.conn
+    usual(c, code="11102", paid=100, charge=200, **BC)
+    tk = answered(c, 691, day="2026-03-20")
+    written_off(c, 681, code="11102", payer=BC_EMA, reasons=(("CO", "97", "bundling"),), charges=20000, written=20000)
+    posted(c, 681, tk, day="2026-03-29")
+    a, got = every_list(kind)                                        # inside both windows: one line, as above
+    assert got["gap"] == [(K681, CAT, 10000, None)] and a["totals"]["past_window"]["n"] == 0, got
+    end = {x["category"]: x["deadline"] for x in gaps(kind.conn)}
+    assert end == {CAT: "2028-03-28"}, end
+    a, got = every_list(kind, "2028-03-24")                          # the 835's line past its window, the write-off inside
+    assert got["gap"] == [(K681, CAT, 10000, None)], got
+    assert a["totals"]["past_window"]["n"] == 0 and not gaps(kind.conn, lst="past_window"), a["totals"]["past_window"]
+
+
+def test_the_835s_line_of_two_units_ema_posted_on_two_of_its_lines_stays_its_own_line(kind):
+    """Blue Cross's 835 denied two units of 11102 on claim ZZ00T0691C001 and EMA posted that check on the line of two of its
+    claims (681 and 682, the same patient, date and code), writing each off; claim 682's own item lists its line. Two of
+    EMA's lines are two services: neither is ever dropped for the 835's line, which stays its own line of both units, as
+    before the write-off's lines were counted with the 835's (each unit counted twice, by the 835's line and by one of
+    EMA's: the catalog's AW9a leftover)."""
+    c = kind.conn
+    usual(c, code="11102", paid=100, charge=200, **BC)
+    lk = remit(c, "2026-03-20", "ZZ00T0691C001", [("11102", 200, 0, [("CO", "97", 200)], "2026-03-02"),
+                                                  ("11102", 200, 0, [("CO", "97", 200)], "2026-03-02")], **BC)
+    c.execute("""UPDATE claims SET patient_last = 'TESTPATIENT', patient_first = 'ALPHA'
+                 WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)""", (lk[0],))
+    tk = c.execute("SELECT transaction_key FROM lines WHERE line_key = ?", (lk[0],)).fetchone()[0]
+    for n in (681, 682):
+        written_off(c, n, code="11102", payer=BC_EMA, reasons=(("CO", "97", "bundling"),), charges=20000, written=20000)
+        posted(c, n, tk)
+    bill_item(c, 682, POSTED)
+    _a, got = every_list(kind)
+    k682 = "ZZ00T0682|2026-03-02|11102"
+    assert got == {"gap": [(K681, CAT, 10000, None), (K691, "denial_in_window", 20000, None)],
+                   "listed": [(k682, CAT, 10000, f"{682:024d}")], "held": []}, got
+
+
+def test_a_gap_of_one_service_under_two_bills_is_the_same_line_under_either_bill(kind, monkeypatch):
+    """Week by week, the line that counts one service under two bills can change bills (the gap counts it when only one
+    rule's reading finds one): it is still the same line, never a new gap, and a rerun that finds it under the other bill
+    never mails the week's alert again."""
+    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
+    c = kind.conn
+    two_bills(c)
+    bill_item(c, 691, "2026-03-20")                                   # bill 691's item in Work now holds both
+    a, got = every_list(kind, "2026-05-03")
+    assert not got["gap"] and got["listed"] == [(K681, CAT, 10000, F691)]
+    # the next week, RemitWatch closed bill 691's item and bill 681's is in Work now: only the write-off's reading finds it
+    set_item(kind.conn, F691, **CLOSED_BY_US)
+    bill_item(kind.conn, 681, POSTED)
+    a, got = every_list(kind, "2026-05-05")
+    assert got["gap"] == [(K691, "denial_in_window", 10000, F691)] and not got["listed"], got
+    assert a["new_gaps_n"] == 1 and a["mail_gaps"] == "2026-05-05-weekly"
+    # the next day, a run on demand: RemitWatch closed bill 681's item too: the write-off line counts the same gap, new
+    # against last week's, already mailed this week
+    set_item(kind.conn, F681, **CLOSED_BY_US)
+    b, got = every_list(kind, "2026-05-06", "demand")
+    assert got["gap"] == [(K681, CAT, 10000, F681)], got
+    assert b["new_gaps_n"] == 1 and b["mail_gaps"] == "2026-05-05-weekly", b["mail_gaps"]
+    # the week after, bill 681's item is back in Work now: the 835's line counts it again, the same gap as last week's
+    set_item(kind.conn, F681, status="open", auto_note=None, work_state="work_now")
+    w, got = every_list(kind, "2026-05-11")
+    assert got["gap"] == [(K691, "denial_in_window", 10000, F691)], got
+    assert w["new_gaps_n"] == 0 and not w["new_big_gaps"] and [x["new"] for x in gaps(kind.conn)] == [0]
 
 
 # ------------------------------------------------------------------------------------------------ the world, end to end

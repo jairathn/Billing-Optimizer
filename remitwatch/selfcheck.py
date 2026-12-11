@@ -5313,8 +5313,8 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
     notes, counted = cov["notes"], cov["counted"]
     plb = cov["plb"] or {**{f"{b}_cents": 0 for b in PLB_BUCKETS}, "other_by_reason": {}, "total_cents": 0, "n": 0}
     # one line per service, kind of money and payer: two rules that find the same kind of one payer's money on one service
-    # count its dollars once; money to post, the first payer's money and a next payer's on one service are lines of their
-    # own, each in its own row (no dollar dropped)
+    # count its dollars once (so do two bills of one service: _one_service); money to post, the first payer's money and
+    # a next payer's on one service are lines of their own, each in its own row (no dollar dropped)
     uniq, found = _one_per_kind(cov["lines"])
     _hold_owner_codes(conn, uniq)
     past_rows, past_totals, past_recent = _past_window(cov["past"], found, idx, t)
@@ -5343,7 +5343,8 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
     prev_version = None
     if prev_id:
         # a gap is the same line as last week's when it is the same kind of one payer's money on the same service (_line_id:
-        # whatever key it was stored under); possibly wasted work by its item
+        # whatever key it was stored under, and either bill of one service under two: _idents); possibly wasted work by
+        # its item
         for lst, key, cat in conn.execute("""SELECT list, key, category FROM selfcheck_audit_items WHERE audit_id = ?
                                              AND list IN ('gap', 'wasted')""", (prev_id[0],)):
             prev_keys[lst].add(_line_id(key, cat) if lst == "gap" else key)
@@ -5364,7 +5365,7 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
     for g in gaps:
         items.append((audit_id, "gap", g.get("skey") or g["key"], g.get("finding_id"), g["category"], g.get("reason"),
                       g.get("payer_group"), g.get("month"), _sized_cents(g), g.get("deadline"),
-                      int(bool(prev_id) and _ident(g) not in prev_keys["gap"]),
+                      int(bool(prev_id) and prev_keys["gap"].isdisjoint(_idents(g))),
                       int(g.get("sized", True) is not False), _charge_of(g)))
     for w in wasted:
         items.append((audit_id, "wasted", w["finding_id"], w["finding_id"], w.get("category"), w["reason"], w.get("payer_group"),
@@ -5394,7 +5395,7 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
               "no_work_listed": {"n": w_n, "cents": w_cents},
               "no_work_not_listed": {"n": nl_n, "cents": nl_cents},
               "held_by_reason": {"n": len(m_reasons), "cents": sum(_sized_cents(x) for x in m_reasons)}}
-    new_gaps = [g for g in gaps if prev_id and _ident(g) not in prev_keys["gap"]]
+    new_gaps = [g for g in gaps if prev_id and prev_keys["gap"].isdisjoint(_idents(g))]
     new_wasted = [w for w in wasted if prev_id and w["finding_id"] not in prev_keys["wasted"]]
     mail_gaps, mail_wasted = _mail_tokens(conn, t, audit_id, new_gaps, new_wasted, rerun)
     wasted_alert = _int_setting("REMITWATCH_AUDIT_WASTED_ITEMS", AUDIT_WASTED_ALERT)
@@ -5512,7 +5513,7 @@ def _mail_tokens(conn: sqlite3.Connection, today: str, audit_id: str, new_gaps: 
     if not refs:
         return (audit_id if new_gaps else None), (audit_id if new_wasted else None)
     _at, had, before = max(refs, key=lambda r: r[0])
-    fresh_gaps = any(_ident(g) not in had["gap"] for g in new_gaps)
+    fresh_gaps = any(had["gap"].isdisjoint(_idents(g)) for g in new_gaps)
     fresh_wasted = any(w["finding_id"] not in had["wasted"] for w in new_wasted)
     return (_next_token(audit_id, before.get("mail_gaps")) if fresh_gaps else _mail_token(before.get("mail_gaps")),
             _next_token(audit_id, before.get("mail_wasted")) if fresh_wasted else _mail_token(before.get("mail_wasted")))
@@ -5654,25 +5655,72 @@ def _ident(ln: dict) -> tuple[str, str, str]:
     return ln["key"], _kind_of(ln), _turn_of(ln.get("category"))
 
 
+def _idents(ln: dict) -> list[tuple[str, str, str]]:
+    """A line's identity (_ident) and, for one service under two bills, the other bill's (_one_service: 'also'): a gap is
+    the same line as last week's, or as an earlier run's of the week, under either bill."""
+    kind, turn = _kind_of(ln), _turn_of(ln.get("category"))
+    return [_ident(ln)] + [(k, kind, turn) for k in ln.get("also") or ()]
+
+
+def _rank(category: Any) -> int:
+    """A category's place in CATEGORY_ORDER (after every one it names when it names none)."""
+    return CATEGORY_ORDER.index(category) if category in CATEGORY_ORDER else 99
+
+
+def _one_service(first: dict[tuple, dict], found: set) -> set[int]:
+    """One service under two bills: EMA's write-off of a denial whose 835 answered another bill of the same patient, date
+    and code (the line's 'alt' keys: _Facts.posted_835, _alt_entries) and the line of the same kind of money and payer's
+    turn another rule finds under that bill (the denial rule's line of that 835) are the same dollars, counted once. The
+    two rules read different items and days (the write-off both bills' items and the denial EMA wrote off, the 835's
+    line its own bill's and its newest denial), so the line that counts them is a gap when either is one, never held by
+    a reading the other contradicts: the first of CATEGORY_ORDER among the gaps, else among them all. It names the other
+    bill's key ('also': _idents). Two write-off lines are two of EMA's lines, never merged, and the line of a bill that
+    EMA posted on two of its lines (two units of one 835 claim) is left its own line, as each of them is: no line of
+    EMA's is ever dropped for it. Returns the ids of the lines another line counts; `found` gains the other bills'
+    identities (_past_window counts the service once)."""
+    alts = [(ident, ln) for ident, ln in first.items() if ln.get("alt")]
+    named = Counter((a, ident[1], ident[2]) for ident, ln in alts for a in ln["alt"])
+    gone: set[int] = set()
+    for (_key, kind, turn), ln in alts:
+        group = [ln]
+        for a in ln["alt"]:
+            found.add((a, kind, turn))
+            o = first.get((a, kind, turn))
+            if o is not None and o is not ln and o.get("category") != ln.get("category") and named[(a, kind, turn)] == 1:
+                group.append(o)
+        if len(group) < 2:
+            continue
+        keep = min([x for x in group if x.get("held") is None] or group, key=lambda x: _rank(x.get("category")))
+        keep["also"] = sorted({x["key"] for x in group if x is not keep})
+        gone.update(id(x) for x in group if x is not keep)
+    return gone
+
+
 def _one_per_kind(lines: list[dict]) -> tuple[list[dict], set]:
     """The audit's lines, one per service (its key), kind of money (its row's: to collect, to post, owed back, withheld)
     and payer whose turn it is (_turn_of: the first payer's money, or a next payer's), in CATEGORY_ORDER. Two rules that
     find the same kind of one payer's money on one service find the same dollars: they are counted once, by the first of
-    CATEGORY_ORDER (the answer key's R20). Lines of different kinds, or of two payers, on one service are different money (a
-    check EMA posted short and a short payment against the payer's own rate; a short payment and the coinsurance the second
-    payer owes): each stays, in its own row, judged by that service's items. A next payer's line sized from EMA's balance
-    (basis 'ema': no 835 named its share) keeps only what is left beyond the first payer's own line on the service (unless
-    EMA wrote that line's money off by its posting rule: then its balance never held it). Each
-    line gets the key the audit's lists store it under ('skey'): its service's key, and for a second line on one service
-    the key with its row added (a list keeps one line per key). Returns the lines and the (service, kind, turn) triples the
-    rules found inside a window (_past_window counts a service once per each). The lines are changed in place (no copy:
-    the tidy run's memory)."""
+    CATEGORY_ORDER (the answer key's R20); so are EMA's write-off of a denial whose 835 answered another bill of the same
+    service and that 835's own line under its bill (_one_service: a gap when either is one). Lines of different kinds, or
+    of two payers, on one service are different money (a check EMA posted short and a short payment against the payer's
+    own rate; a short payment and the coinsurance the second payer owes): each stays, in its own row, judged by that
+    service's items. A next payer's line sized from EMA's balance (basis 'ema': no 835 named its share) keeps only what is
+    left beyond the first payer's own line on the service (unless EMA wrote that line's money off by its posting rule:
+    then its balance never held it). Each line gets the key the audit's lists store it under ('skey'): its service's key,
+    and for a second line on one service the key with its row added (a list keeps one line per key). Returns the lines
+    and the (service, kind, turn) triples the rules found inside a window, the other bill's of one service under two
+    among them (_past_window counts a service once per each). The lines are changed in place (no copy: the tidy run's
+    memory)."""
     first: dict[tuple, dict] = {}
-    for ln in sorted(lines, key=lambda x: CATEGORY_ORDER.index(x["category"]) if x["category"] in CATEGORY_ORDER else 99):
+    for ln in sorted(lines, key=lambda x: _rank(x["category"])):
         first.setdefault(_ident(ln), ln)
+    found = set(first)
+    gone = _one_service(first, found)
     out: list[dict] = []
     stored: set[str] = set()
     for (key, kind, turn), ln in first.items():
+        if id(ln) in gone:
+            continue                    # one service under two bills: the line that counts it is another bill's
         if turn == "next" and kind == "collect" and ln.get("basis") == "ema" and ln.get("sized", True) is not False:
             fp = first.get((key, "collect", "first"))
             # EMA's balance holds the first payer's money still owed, never money EMA's posting rule wrote off (an automatic
@@ -5685,7 +5733,7 @@ def _one_per_kind(lines: list[dict]) -> tuple[list[dict], set]:
         ln["skey"] = key if key not in stored else f"{key}|{row_of(ln['category'])}"
         stored.add(key)
         out.append(ln)
-    return out, set(first)
+    return out, found
 
 
 def _line_id(key: Any, category: Any) -> tuple[str, str, str]:
@@ -6725,7 +6773,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     leave; and a line whose charge EMA reversed (a claim voided: net charges at or below zero after a charge posting) is
     no money. When EMA's A/R names another claim id than the 835 whose check EMA posted on the line (_Facts.posted_835:
     the same date, code and patient), that bill's items of the service hold the line when nothing holds its own key, as
-    they hold the 835's own line. A line whose claim EMA shows voided (its newest status) while its charge stays, with
+    they hold the 835's own line, and that 835's own line under its bill is the same money, counted once with it
+    (_one_service). A line whose claim EMA shows voided (its newest status) while its charge stays, with
     no item that holds it, is counted apart (voided: its count, its usual payment and the charge of one no usual payment
     sizes), never a gap with no item and never dropped."""
     from .ema_checks import _same_payer

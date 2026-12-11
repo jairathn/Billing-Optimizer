@@ -781,8 +781,13 @@ dropped.
   it is never a gap and never dropped. When EMA's A/R names another claim id than the 835 whose check EMA posted on a
   written-off line, the items of the same service (same date, code and patient) under that 835's bill hold the line, as
   they hold the 835's own line; another patient's line on the same check never does. That 835's answer is then the day
-  of the line's denial, which a person's decision on an item the rules no longer raise must reach. A second payer's
-  denial of the share the first payer left it (CO-16, information
+  of the line's denial, which a person's decision on an item the rules no longer raise must reach. The write-off and
+  that 835's own denial under its bill are one service's money, counted once. The two are read apart: the write-off
+  with both bills' items and the denial EMA wrote off, the 835's line with its own bill's items and its newest denial.
+  So the one line is a gap when either reading finds nothing that holds it, never held by one reading the other
+  contradicts. Week to week it is the same line under either bill, never a new gap for changing bills. When EMA posted
+  one 835 claim on two of its own lines, each of EMA's lines stays its own line, and so does the 835's. A second
+  payer's denial of the share the first payer left it (CO-16, information
   missing, for one) is a denial too, worth that share less what any later payer paid, dated by the second payer's
   window. Detection's whole-claim denial item (no code on it) holds only the services its evidence lists (the whole bill
   only when it lists none), and a takeback only when its denial came on or after the day of the payment the takeback
