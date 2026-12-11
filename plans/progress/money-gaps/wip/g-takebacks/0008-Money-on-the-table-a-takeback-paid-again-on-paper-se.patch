@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:30:24 +0000
-Subject: [PATCH 08/11] Money on the table: a takeback paid again on paper
+Subject: [PATCH 08/13] Money on the table: a takeback paid again on paper
  settles only at the bar its item closes on (takebacks-5)
 
 The takeback rule settled a line once what came back reached half of the service's worth,

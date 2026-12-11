@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:27:13 +0000
-Subject: [PATCH 2/3] Money on the table: a whole claim's denial holds a
+Subject: [PATCH 2/4] Money on the table: a whole claim's denial holds a
  takeback from the payment it took
 
 holdings-1, a mend to bf760061. That commit let a whole claim's denial hold a takeback

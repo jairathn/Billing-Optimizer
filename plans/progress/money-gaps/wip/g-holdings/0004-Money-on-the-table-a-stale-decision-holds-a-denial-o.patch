@@ -1,3 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 23:50:17 +0000
+Subject: [PATCH 4/4] Money on the table: a stale decision holds a denial only
+ from its day, and a Paid never a takeback
+
+holdings-2 of the independent review, second round. A person's decision on an item the
+rules no longer raise still held a later denial of the same kind with no date check: a
+service let go in March held the payer's new denial of June on another claim, which no
+item works (detection raises a new denial as a new matter: detect.save). And a denial
+marked Paid after the day of a takeback held that takeback, though Paid says the payment
+came, the very money the takeback took.
+
+The denial rule and EMA's write-off rule now put the denial's day on each line
+(denied_on: the newest denial's answer; for EMA's write-off, the newest 835 answer on or
+before EMA posted it, else that posting's day). A stale decision on a denial or a level
+denied holds such a line only when that day is on or before the day the decision came,
+or the day of the answer its item was raised on (the fallback when no decision day is on
+file). The owner's G2211 question is the payer's policy for the year and keeps no date.
+A denial's item a person marked Paid holds a takeback only when that denial came since
+the payment taken back, never by the day of the decision. Tests on the file store, the
+compact store and its image (tests/test_audit_review_holdings.py).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py             |  38 ++++++--
+ tests/test_audit_review_holdings.py | 137 ++++++++++++++++++++++++++++
+ 2 files changed, 165 insertions(+), 10 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 96c3466d45624627e407a70f4b5dcb480b26f8f5..7fb898854a483c740e56d658b2ff1373f6c834b1 100644
 --- a/remitwatch/selfcheck.py
@@ -97,10 +127,10 @@ index 96c3466d45624627e407a70f4b5dcb480b26f8f5..7fb898854a483c740e56d658b2ff1373
              facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
                                   "facts": _rule_facts(plan=e.get("plan"), payer_name=e.get("payer"))})
 diff --git a/tests/test_audit_review_holdings.py b/tests/test_audit_review_holdings.py
-index d434e161d42e00ad99d203cfa81eb8bbdda4cbd6..6571ee2097cd94e72aecd8e740da4b686b4d09ee 100644
+index d434e161d42e00ad99d203cfa81eb8bbdda4cbd6..9b4f130c7d13c72bea109ba2401f9a63abcd3b5f 100644
 --- a/tests/test_audit_review_holdings.py
 +++ b/tests/test_audit_review_holdings.py
-@@ -875,3 +875,121 @@ def test_a_stale_decision_holds_an_open_balance_after_a_crossover_only_when_it_w
+@@ -875,3 +875,140 @@ def test_a_stale_decision_holds_an_open_balance_after_a_crossover_only_when_it_w
      got = {k: [x for x in v if x[0] == key] for k, v in _lines(kind.conn).items()}
      assert got[lst] == [(key, "open_balance_in_window", 3000, "F-961" if lst == "held" else None)], got
      assert sum(len(v) for v in got.values()) == 1, got
@@ -222,3 +252,25 @@ index d434e161d42e00ad99d203cfa81eb8bbdda4cbd6..6571ee2097cd94e72aecd8e740da4b68
 +    lines = _lines(kind.conn)
 +    assert not lines["gap"] and lines["held"] and all(x[3] == "F-501" for x in lines["held"]), lines
 +    assert all(x[0] == f"{BILL}|{SVC}|99213" for x in lines["held"]), lines
++
++
++@pytest.mark.parametrize("item_on,held", [("2026-06-01", True), ("2026-03-05", False)])
++def test_a_stale_decision_on_a_level_denied_with_no_day_on_file_is_dated_by_its_answer(kind, item_on, held):
++    """Bill 601's 99213 was denied CO-16 on Jun 1. A person let go an item about a level denied (a downcoding), with no day
++    of the decision on file, and the rules no longer raise it. Raised on that denial, it holds the line; raised on an answer
++    of Mar 5, before the denial, it was not about it: a $90 gap."""
++    c = kind.conn
++    usual(c)
++    remit(c, "2026-06-01", TB_BILL + "C002", [("99213", 150, 0, [("CO", "16", 150)], TB_SVC)])
++    _line_item(c, "F-lvl-601", TB_BILL + "C002", TB_SVC, item_on, signal="DOWNCODE_LEVEL_DENIED", category="downcoding",
++               status="dismissed", work_state="done", stale=1)
++    kind.reopen()
++    audit(kind.conn, "2026-07-01")
++    lines = _lines(kind.conn)
++    if held:
++        assert lines["held"] == [(TB_KEY, "denial_in_window", 9000, "F-lvl-601")] and not lines["gap"], lines
++    else:
++        assert lines["gap"] == [(TB_KEY, "denial_in_window", 9000, None)] and not lines["held"], lines
+-- 
+2.43.0
+

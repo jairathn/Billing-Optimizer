@@ -1,4 +1,4 @@
-# Work in progress, checkpoint of 10 Dec 2026, 23:55 UTC: not merged, round 1a under way
+# Work in progress, checkpoint of 11 Dec 2026, 01:10 UTC: not merged, round 1a in its last review
 
 Thirteen builders worked on the fixes marked next in the catalog, one group each, in their own worktrees made at the
 branch head 0a348cbd; ten of them left work. A usage limit stopped them all at about 06:00 UTC on 10 Dec; four runs
@@ -16,11 +16,14 @@ and not yet committed when it stopped (tests and code of the item in hand, not r
 `save.sh` saved the same work again: the same patches, now with zero commit ids and full blob ids, so a later save of
 unchanged work gives the same files in any clone (`.gitignore` keeps save.sh's working folders out of git).
 
-Checkpoint of 23:55 (the next session's, on the owner's go-ahead of 10 Dec): the builders were restarted one script at a
-time, round 1a first. By 23:55 it had added three commits to g-takebacks (0009 to 0011: tests for takebacks-5 and TB9),
-committed holdings-2 in g-holdings (0003) and written the takeback state in g-states (0001); its review step was still
-running, so g-takebacks and g-holdings hold work in hand again. `save.sh` now writes `uncommitted.diff` with full blob
-ids too, so it is the same file in any clone.
+Checkpoint of 11 Dec, 01:10 (the next session's, on the owner's go-ahead of 10 Dec): the builders were restarted one
+script at a time, round 1a first (a container restart at about 00:20 stopped it; it was resumed from its cache, every
+finished agent's work already committed). By 01:10 it had added to g-takebacks 0009 to 0013 (tests for takebacks-5 and
+TB9; TB15 with TB10, a second payer's share owed nothing and a takeback answered again with a denial are the denial's;
+the review's fix, a takeback takes its own payer's payment), committed holdings-2 and the review's fix in g-holdings
+(0003, 0004) and the takeback state with the review's fix in g-states (0001, 0002); its last review (of g-states) was
+running. No worktree holds work in hand from round 1a. `save.sh` now writes `uncommitted.diff` with full blob ids too,
+so it is the same file in any clone.
 
 ## What each folder holds
 

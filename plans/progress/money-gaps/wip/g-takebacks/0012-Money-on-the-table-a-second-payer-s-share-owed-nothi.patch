@@ -1,5 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 00:01:32 +0000
+Subject: [PATCH 12/13] Money on the table: a second payer's share owed
+ nothing, and a takeback answered again with a denial, are the denial's (TB15,
+ TB10)
+
+TB15: a second payer (claim status 2 or 3) that took its share back after the first
+payer's newest standing answer denied the service with nothing on the patient (CO, OA
+or PI, no PR; on the line, or at the claim's level for a line with none) owed no share.
+Its rows are left out of the takeback rule, so the money is the first payer's denial,
+which the denial rule counts. A first payer that paid, put a share on the patient,
+answered only after the takeback, or whose denial its own reversal undid, leaves the
+takeback standing, as detection's once.second_share_correct does.
+
+TB10: when the payer that took a payment back answered the service again since, and
+that $0 answer stands with a denial reason the denial rule counts, the money is the
+denial rule's line (its window, its reading of EMA, the denial's items), as detection
+lists the new answer and no TAKEBACK beside it. Only when that rule counted the
+service sized by a usual amount; otherwise the takeback stays as it was. An answer
+that put the service on the patient (PR-204, PR-96) is the patient's, counted apart.
+
+Which answer a reversal undid is read as the states pair them: same payer group and
+charge, the reasons it negates, an answer before it, then the newest.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 161 ++++++++++++++-
+ tests/test_audit_holdings.py       |   8 +-
+ tests/test_audit_more_takebacks.py | 301 +++++++++++++++++++++++++++++
+ 3 files changed, 461 insertions(+), 9 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 80296b1a5a57c5b759fab2c799fee0bb8c601350..884a4c1db38d0f257eeed49d92c624c43f632682 100644
+index 80296b1a5a57c5b759fab2c799fee0bb8c601350..64cfb45d50932eb20d085b5e78c84a9d37607150 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -5848,6 +5848,7 @@ class _Facts:
@@ -35,7 +68,23 @@ index 80296b1a5a57c5b759fab2c799fee0bb8c601350..884a4c1db38d0f257eeed49d92c624c4
          self.past.append((ln["key"], ln["category"], ln.get("reason"), ln.get("payer_group"), ln.get("month"),
                            int(ln.get("cents") or 0) if sized else 0, d, sized, _charge_of(ln)))
          return None
-@@ -7515,19 +7523,25 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7499,7 +7507,14 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     takebacks-5). The share the taking payer's answers since the first takeback put on the patient (PR 1-3, net of the
+     reversals' own: re-processed to a deductible or a coinsurance) is the patient's to pay, never the payer's: a line it
+     settles with what came back, by the same bars, is counted apart (the row's note), never a line, and so is a takeback
+-    of G2211 or 99024, which detection never chases (detect._taken_back_items). Else worth what was taken, up to W less
++    of G2211 or 99024, which detection never chases (detect._taken_back_items). A second payer's share (claim status 2 or
++    3) taken back after the first payer's standing answer denied the service with nothing on the patient was owed
++    nothing: its rows are left out, so the money is the first payer's denial, the denial rule's line (TB15:
++    _second_shares_owed_nothing, as detection's once.second_share_correct). A takeback its payer answered again since,
++    an answer that stands and denies the service, is the denial rule's line when that rule counted it sized by a usual
++    amount (its window, its reading of EMA, the denial's items; detection makes no TAKEBACK beside the new answer), and
++    one answered again onto the patient (PR-204, PR-96) is the patient's, counted apart (TB10: _redenied). Else worth
++    what was taken, up to W less
+     N and that share, dated by the window of the payer that took it back from the newest takeback (a line past it is
+     counted past its window), and held by the items of the service's own key and of the keys it was paid again, billed
+     again or filed under ('also': a listed denial of the bill it was billed again on is the work on it). Read from the
+@@ -7515,19 +7530,25 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
      # recoded the service paid it again: TB9, _replaced_payments), with its SVC01 (by its line's own key) and the patient's
      # share it moved (one service a payer filed under two codes is read as one: TB14, _one_service), the units it paid
      # (a usual amount is one unit's: the review's takebacks-1) and its line's key (whether it answered after another
@@ -65,7 +114,7 @@ index 80296b1a5a57c5b759fab2c799fee0bb8c601350..884a4c1db38d0f257eeed49d92c624c4
          days[(b, day)] = rows
          taken_codes = {r[0] for r in rows if r[2] < 0 and r[0] is not None}
          for r in rows:
-@@ -7617,6 +7631,19 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7617,6 +7638,19 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
              if deadline and deadline >= facts.today:
                  facts.note("taken_back_in_window", not_chased_n=1, not_chased_cents=int(min(taken, worth - left)))
              continue
@@ -78,14 +127,14 @@ index 80296b1a5a57c5b759fab2c799fee0bb8c601350..884a4c1db38d0f257eeed49d92c624c4
 +        again = _redenied(d["rows"], grp, why)
 +        if again == "denial" and facts.denied_sized("|".join(key)):
 +            continue
-+        if False:
++        if again == "patient":
 +            if deadline and deadline >= facts.today:
 +                facts.note("taken_back_in_window", to_patient_n=1, to_patient_cents=int(min(taken, worth - left)))
 +            continue
          # the patient's share the taking payer's answers since the first takeback moved (its reversals' own netted): money
          # the patient owes, never the payer, settling the line with what came back by the same bars (the review's
          # takebacks-5: money paid off the feed at 95% of the worth)
-@@ -7713,6 +7740,121 @@ def _newest_first(p: tuple) -> tuple:
+@@ -7713,6 +7747,121 @@ def _newest_first(p: tuple) -> tuple:
      return tuple("" if v is None else str(v) for v in p)
  
  
@@ -207,8 +256,34 @@ index 80296b1a5a57c5b759fab2c799fee0bb8c601350..884a4c1db38d0f257eeed49d92c624c4
  def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
      """TB14: one service a payer filed under two codes, read as one. A payer that writes the billed code in SVC06 on some
      processings of a service and not on others (the audit keys a line by its SVC06, else its SVC01) files a payment under
+diff --git a/tests/test_audit_holdings.py b/tests/test_audit_holdings.py
+index ce5d042b828c0dcf71a67f143635c7035ed49a3d..733af4f6260781441c8e35d81819bc1f5fddf81f 100644
+--- a/tests/test_audit_holdings.py
++++ b/tests/test_audit_holdings.py
+@@ -138,7 +138,8 @@ def test_a_whole_claim_item_of_another_bill_holds_nothing(kind):
+ def test_a_takeback_the_payer_answered_with_a_whole_claim_denial_is_held_by_that_item(kind):
+     """$90 paid on Mar 10 and taken back on May 1 (claim status 22); on May 20 the payer answered the claim again, denying it
+     as a whole (status 4). Detection lists the payer's new answer, the denial, as the work (detect._taken_back_items: a
+-    service answered again since the payment), with its whole-claim item: that item holds the takeback's money."""
++    service answered again since the payment), with its whole-claim item: that item holds the money, which is the
++    denial's line, never a takeback beside it (TB10: the payer answered it again with a denial)."""
+     c = kind.conn
+     usual(c)
+     _paid_then_taken(c, n=601)
+@@ -146,8 +147,9 @@ def test_a_takeback_the_payer_answered_with_a_whole_claim_denial_is_held_by_that
+     _whole_item(c, fid="F-cdu-601", bill="ZZ00T0601", svc="2026-03-02")
+     kind.reopen()
+     a = audit(kind.conn, "2026-06-01")
+-    t = a["rows"]["takebacks"]
+-    assert (t["listed_n"], t["listed_cents"], t["gap_n"]) == (1, 9000, 0), _lines(kind.conn)
++    t, d = a["rows"]["takebacks"], a["rows"]["denials"]
++    assert (t["listed_n"], t["gap_n"], d["listed_n"], d["listed_cents"], d["gap_n"]) == (0, 0, 1, 9000, 0), _lines(kind.conn)
++    assert _lines(kind.conn)["listed"] == [("ZZ00T0601|2026-03-02|99213", "denial_in_window", 9000, "F-cdu-601")]
+     assert not _listed_holders_of_gaps(kind.conn)
+ 
+ 
 diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
-index 6621b8e4a4f9234c672bc6de0dc4f2f3f190ae85..a0de98bdeb6b9ee77ccdcc2143d38334b3ce20f7 100644
+index 6621b8e4a4f9234c672bc6de0dc4f2f3f190ae85..f9d9aea2c0d8ecf0c56f3585d62e3756e95b50ce 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
 @@ -5,6 +5,10 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own
@@ -222,7 +297,7 @@ index 6621b8e4a4f9234c672bc6de0dc4f2f3f190ae85..a0de98bdeb6b9ee77ccdcc2143d38334
  
  And the independent review's findings on the rule (plans/progress/money-gaps/review/), each under its id: takebacks-6, a
  malformed 835 (a value missing) never stops the audit; takebacks-1, a takeback paid again is worth the usual amount of
-@@ -775,3 +779,297 @@ def test_a_recode_paid_as_second_payer_is_never_the_services_price(kind):
+@@ -775,3 +779,300 @@ def test_a_recode_paid_as_second_payer_is_never_the_services_price(kind):
      kind.reopen()
      audit(kind.conn, ON)
      assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0271|2026-03-02|11102", 8000)]
@@ -425,6 +500,8 @@ index 6621b8e4a4f9234c672bc6de0dc4f2f3f190ae85..a0de98bdeb6b9ee77ccdcc2143d38334
 +        remit(c, plus(taken_on, 20), bill, [(code, -150, 0, [("CO", "50", -150)], svc)], status="22")
 +    elif case == "co50_paid_again":         # and paid it since
 +        remit(c, plus(taken_on, 20), bill, [line(c, code, day=svc)])
++    elif case == "negative_line_pr204":     # a line paid below zero since, PR-204 on it: a takeback, never a $0 answer
++        remit(c, plus(taken_on, 5), bill, [(code, 150, -90, [("PR", "204", 150), ("CO", "45", -60)], svc)])
 +
 +
 +@pytest.mark.parametrize("case,want,to_patient", [
@@ -443,6 +520,7 @@ index 6621b8e4a4f9234c672bc6de0dc4f2f3f190ae85..a0de98bdeb6b9ee77ccdcc2143d38334
 +    ("pr1_part", [("taken_back_in_window", 6000)], 0),  # $30 on the deductible: a share moved, read as before ($60 owed)
 +    ("pr204_as_second", [("taken_back_in_window", 9000)], 0),  # answered again as a second payer: no first answer
 +    ("paid_part_pr204", [("taken_back_in_window", 8000)], 0),  # $10 paid again: a payment, $80 still owed by the payer
++    ("negative_line_pr204", [("taken_back_in_window", 9000)], 0),  # a line paid below zero is no answer onto the patient
 +])
 +def test_a_takeback_its_payer_answered_again_with_a_denial_is_the_denials_money(kind, case, want, to_patient):
 +    """TB10. The payer that took a payment back answered the service again since, and that answer stands: $0 with a denial
@@ -520,3 +598,6 @@ index 6621b8e4a4f9234c672bc6de0dc4f2f3f190ae85..a0de98bdeb6b9ee77ccdcc2143d38334
 +    kind.reopen()
 +    audit(kind.conn, "2026-03-01")
 +    assert [(x["category"], x["cents"]) for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0201")] == [("denial_in_window", 9000)]
+-- 
+2.43.0
+

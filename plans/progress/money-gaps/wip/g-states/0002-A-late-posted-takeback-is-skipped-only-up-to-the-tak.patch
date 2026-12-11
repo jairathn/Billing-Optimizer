@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 00:45:35 +0000
+Subject: [PATCH 2/2] A late-posted takeback is skipped only up to the
+ takeback's own 835 date
+
+The repaid-after-takeback check skipped any negative posting from an 835 dated
+on or before EMA's posting date of the first repayment. A second recoupment on
+an 835 dated after the takeback but before the paper check was posted was then
+skipped too, and the item closed as paid again while the money was still owed.
+The bar is now the takeback's own 835 date: only the late posting of this
+takeback (or an earlier one) is skipped, and any later recoupment counts
+against the repayment, so the item stays work now (takebacks-4).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/states.py                  |  8 +++++---
+ tests/test_taken_back_late_posting.py | 17 ++++++++++++++++-
+ 2 files changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index ba1e8a85254a0fe783a910aca59eb5b5e3c30633..279de309fae156daf0631f341f10eb54965276c4 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -6463,14 +6463,16 @@ def _decide(fx: dict, today: str) -> dict:
+             # again since on a check no 835 on file carries (EMA posted it after the takeback), and what came back is still
+             # there: done. What came back is those payments less any money taken from the line after the first of them,
+             # never what EMA still holds of the payment the payer took (EMA may never have posted the takeback, or the payer
+-            # took only part of a payment). A negative posting on an 835 dated on or before that first payment is no taking of
+-            # it: it is the takeback this item measures (or an earlier one) that the biller posted late (takebacks-4)
++            # took only part of a payment). A negative posting on an 835 dated on or before the takeback is no taking of it:
++            # it is the takeback this item measures (or an earlier one) that the biller posted late (takebacks-4). The bar is
++            # the takeback's own 835 date, never the repayment's EMA posting date: a recoupment on a later 835 dated before a
++            # paper check was posted still takes money from the line, so when unsure the item stays work now
+             pays = fx["ema"]["pays"]
+             again = [p for p in pays if (p["cents"] or 0) > 0 and (p["posted"] or "") > str(tb["date"]) and not p.get("in_835")]
+             first = (again[0]["posted"] or "") if again else ""
+             back = (sum(p["cents"] or 0 for p in again)
+                     + sum(p["cents"] or 0 for p in pays if (p["cents"] or 0) < 0 and (p["posted"] or "") > first
+-                          and not (p.get("in_835") and p.get("trace_date") and str(p["trace_date"])[:10] <= first[:10]))
++                          and not (p.get("in_835") and p.get("trace_date") and str(p["trace_date"])[:10] <= str(tb["date"])[:10]))
+                     if again else 0)
+             if again and back >= 0.95 * int(tb.get("cents") or 0):
+                 p0 = again[0]
+diff --git a/tests/test_taken_back_late_posting.py b/tests/test_taken_back_late_posting.py
+index 64f626c75a95ddcf0fbb77c39580b6969ced2bd1..a86ab8cf065b6f70788ea7dabd49f32352ea96fd 100644
+--- a/tests/test_taken_back_late_posting.py
++++ b/tests/test_taken_back_late_posting.py
+@@ -3,7 +3,7 @@ takeback as paid again on what came back after it (tests/test_taken_back_states.
+ on checks no 835 carries, less what was taken from the line after the first of them. A biller often posts the 835's
+ recoupment days or weeks late, after the paper repayment. That negative posting is the takeback the item already measures,
+ not money taken from the repayment: it must not cancel the repayment. A recoupment on a later 835, dated after the
+-repayment, still does. Every row is invented; each test runs on the server's file store, the serverless compact store and
++takeback, still does, even when it is dated before EMA posted the repayment. Every row is invented; each test runs on the server's file store, the serverless compact store and
+ that store's image."""
+ from __future__ import annotations
+ 
+@@ -102,3 +102,18 @@ def test_a_small_repayment_with_the_late_takeback_stays_work_now(kind, kstore, l
+                                     pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)), later(posted=D(2026, 5, 17))])
+     st = _state(kind, kstore, "2026-05-18")
+     assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
++
++
++def test_recoupment_dated_between_takeback_and_repayment_posting(kind, kstore, ledger, tmp_path):
++    """Blue Cross pays $34.00 (check 1), recoups it on its 835 of April 20 (check 2, the item), and recoups $34.00 from the
++    line again on its 835 of May 5 (check 3). A $34.00 paper repayment is posted May 10; the biller posts both recoupments
++    late (May 15 and 16). On the money $34.00 is still owed: the May 5 recoupment is dated after the takeback, so it counts
++    against the repayment even though it is dated before the repayment's posting. Still work now."""
++    _paid_then_taken(kstore)
++    _recouped_again(kstore, "2026-05-05", 34.00)
++    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
++                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
++                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)),
++                                    pay(F.link_no(1), F.check_no(3), -34.00, posted=D(2026, 5, 16)), later(posted=D(2026, 5, 17))])
++    st = _state(kind, kstore, "2026-05-18")
++    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
+-- 
+2.43.0
+
