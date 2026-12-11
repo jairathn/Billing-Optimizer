@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 10:19:32 +0000
-Subject: [PATCH 9/9] Detection: a supplement's share sent with claim status 1
- after the denying payer's answer is no other payer's payment (DN2 second
+Subject: [PATCH 09/10] Detection: a supplement's share sent with claim status
+ 1 after the denying payer's answer is no other payer's payment (DN2 second
  review)
 
 _paid_short read any claim status 1 answer of another payer as that payer's payment as the payer that pays first, which

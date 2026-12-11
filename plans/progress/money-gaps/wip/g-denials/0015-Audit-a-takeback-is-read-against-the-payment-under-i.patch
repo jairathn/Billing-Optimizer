@@ -1,3 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 13:29:25 +0000
+Subject: [PATCH 15/15] Audit: a takeback is read against the payment under its
+ own claim id first (TB12)
+
+void_takebacks read each takeback against its payer's newest payment of
+the service on or before it. Detection pairs a reversal with the payment
+under the reversal's own claim id first, then the newest. So when one
+payer paid a claim and a duplicate of it, the practice voided the
+duplicate, and the payer took back both payments, the takeback of the
+original (whose claim stands) was read against the duplicate's voided
+payment: the audit counted the line apart, off the table, while
+detection listed the takeback in Work now.
+
+Now the payment under the takeback's own claim id comes first, else the
+newest, as detection pairs them. Where the claim files name the payer so
+that the duplicate's void lists the service for its payer group,
+detection reads the original voided too and the audit still counts the
+line apart. The test covers both on the file store, the compact store
+and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py          | 29 ++++++++++++++++-------------
+ tests/test_audit_more_denials.py | 27 +++++++++++++++++++++++++++
+ 2 files changed, 43 insertions(+), 13 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 804dd622b9f0df2bc1c89ffa44bf5f0812bb4e74..aef47df804c81a944b43b6446832e212a776c404 100644
 --- a/remitwatch/selfcheck.py
@@ -86,3 +115,6 @@ index ca93b7177bfad76108fefee984a435c846516a5c..6793cd01571802942d5cd5914ef7f05e
  # ======================================================= DN10: a claim-level reason over a line put on the patient's share
  def _claim_reason(c, pcn: str, carc: str = "16", dollars: float = 0.01) -> None:
      """A reason the payer wrote at the claim's level only (no line named), on the newest answer of this claim id."""
+-- 
+2.43.0
+

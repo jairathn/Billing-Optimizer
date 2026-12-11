@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 06:21:32 +0000
-Subject: [PATCH 11/14] Audit and states: a claim file sent before the denial
+Subject: [PATCH 11/15] Audit and states: a claim file sent before the denial
  is no new bill of a charge a person removed (DN9)
 
 The audit's reading of a charge EMA took off a denied claim (charge_off) took

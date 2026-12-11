@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:45:26 +0000
+Subject: [PATCH 26/26] Money on the table: a repayment its company's reversal
+ took again by claim number never sets a takeback's price (takebacks-2)
+
+A payment its own payer took back after it is no payment again: nothing of that payer stands, and its own payments say
+the price (takebacks-1). The rule read each takeback as its own payer's only, so when Wausau's second reversal took UMR's
+repayment by the claim number it names, the repayment still stood, and UMR's usual amount set the price. UMR (its usual
+$60 for 99213) paid $90, Wausau reversed it naming that claim number, UMR paid $90 again and Wausau reversed that: the
+audit counted a $60 gap, where the same money reversed by UMR itself is $90. In the World test detection lists both
+TAKEBACKs in Work now ($117.60 each), and the audit listed $80, UMR's usual for the visit.
+
+Now a payment a reversal took by claim number within its company counts as taken back by its own payer on the
+reversal's day, for every such pair, as the takebacks of every payer count there: UMR's repayment no longer stands, and
+the line is worth the $90 ($117.60) its payments say. A reversal naming another claim number takes no payment of UMR's,
+and a repayment not taken again settles the line, as before.
+
+Tests on the three stores, and World tests that run detection on the file and compact stores.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 24 ++++++----
+ tests/test_audit_more_takebacks.py | 74 ++++++++++++++++++++++++++++++
+ 2 files changed, 89 insertions(+), 9 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 3035a180efa7d37d4e2bbae679d85883a5b24add..b65548a354c71b7da1a760d0780bb1f873ce8d29 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7536,11 +7536,13 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     company: once it has taken what its own payer's payments stand at, it takes that payment of its amount made before
+     it, as detection's ledger pairs it (Wausau for UMR: _what_stands, the third review of takebacks-2), and the payer of
+     the payment one of the taking payer's takebacks took so answers the service as the taking payer, in the share moved,
+-    in TB10 and in the recode: UMR's new answer onto the deductible after Wausau's reversal is the patient's, as
+-    detection reads it as the work, and in TB10 the reversal undoes that payment, never Wausau's own new answer beside
+-    it (the fourth review); the claim UMR paid, recoded in Wausau's remittance or answered again whole by UMR, paid the
+-    service again (TB9, the fifth). The filing indicator's payer group sets only the usual amount, the window and the
+-    group the line names (the window and the group by the whole payment the newest takeback took)."""
++    in TB10, in the recode and in the price: UMR's new answer onto the deductible after Wausau's reversal is the
++    patient's, as detection reads it as the work, and in TB10 the reversal undoes that payment, never Wausau's own new
++    answer beside it (the fourth review); the claim UMR paid, recoded in Wausau's remittance or answered again whole by
++    UMR, paid the service again (TB9), and UMR's repayment that a reversal of its company took again by claim number is
++    no payment again, so its usual amount is never the price (the fifth). The filing indicator's payer group sets only
++    the usual amount, the window and the group the line names (the window and the group by the whole payment the newest
++    takeback took)."""
+     if not facts.has_835:
+         return []
+     conn = facts.conn
+@@ -7647,11 +7649,15 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         # name never stops the audit (the review's takebacks-6). A payment the same payer took back after it is no
+         # payment again (nothing of that payer stands: its own payments say the price), and the usual amount, one unit's,
+         # is the price of every unit a payment of the service paid (the review's takebacks-1): its payer by payer id, else
+-        # name, whatever filing indicator the takeback names (_same_payer, as _what_stands). An answer processed after
+-        # another payer's (a supplement answering with claim status 1) pays a second payer's share: its usual amount, the
+-        # size of a coinsurance, is never the price, and what it paid still came back (the review's takebacks-3)
++        # name, whatever filing indicator the takeback names (_same_payer, as _what_stands), and a payment a reversal of
++        # its company took by the claim number it names is taken back by its own payer on that day too (UMR's repayment,
++        # which Wausau reversed again: the fifth review of takebacks-2), every such pair, as every payer's takebacks count
++        # here. An answer processed after another payer's (a supplement answering with claim status 1) pays a second
++        # payer's share: its usual amount, the size of a coinsurance, is never the price, and what it paid still came
++        # back (the review's takebacks-3)
++        gone = d["taken_by"] + [(_payer_key(q[3], q[6]), t[1]) for t, q in by_number]
+         stands = [p for p in d["firsts"] if p[4:] not in after and p[0] >= max(
+-                  [d["first"]] + [day for who, day in d["taken_by"] if _same_payer(who, _payer_key(p[1], d["pid_of"].get(p[4])))])]
++                  [d["first"]] + [day for who, day in gone if _same_payer(who, _payer_key(p[1], d["pid_of"].get(p[4])))])]
+         again = max(stands + [p for p in d["again"] if p[4:] not in after], default=None, key=_newest_first)
+         usual_again = facts.usual.get((_group_kind(again[1], again[2])[0], again[3])) if again else None
+         if usual_again:
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index dcbf2533a8ee5afc2bb2c05588062b63ddb1fe34..f83a74051d4fbba385c44cd0000a7581f9ff03f0 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -1486,6 +1486,80 @@ def test_detection_and_the_audit_read_the_paying_payers_recode_after_its_company
+     w.store.close()
+ 
+ 
++# ============ the fifth review of takebacks-2: a repayment its company's reversal took again by claim number (the price)
++@pytest.mark.parametrize("first_rev,again_rev,number,gap", [
++    ("wausau", "wausau", "PC300C", 9000),    # Wausau took UMR's repayment again naming PC300C: nothing of UMR's stands
++    ("umr", "umr", "PC300C", 9000),          # UMR took both back itself: the same, as before
++    ("umr", "wausau", "PC300C", 9000),       # UMR took the first back itself, Wausau the repayment by its claim number
++    ("wausau", "wausau", "PC300X", None),    # the second reversal names another claim number: no payment of UMR's taken
++    ("wausau", None, None, None),            # the repayment not taken again: paid again, nothing owed
++])
++def test_a_repayment_its_companys_reversal_took_again_by_claim_number_is_no_repayment(kind, first_rev, again_rev, number,
++                                                                                     gap):
++    """The fifth review of takebacks-2, the price. UMR (UMR01, its usual $60 for 99213) paid $90 on Mar 10 (PC300B) and
++    Wausau (WAUS1) reversed it on Apr 1 naming PC300B; UMR paid $90 again on Apr 20 (PC300C) and Wausau reversed that on
++    May 1 naming PC300C. A payment its own payer took back after it is no payment again (nothing of that payer stands,
++    and its own payments say the price: takebacks-1), and so is one its company's reversal took by the claim number it
++    names: the takeback is worth the $90 UMR's payments say, as when UMR takes both back itself. Read as standing, UMR's
++    repayment set the price at its usual $60. A reversal naming another claim number takes no payment of UMR's: the
++    repayment stands and settles the line."""
++    c = kind.conn
++    usual(c, payer=UMR["payer"], payer_id=UMR["payer_id"], paid=60)
++    claim_number(c, remit(c, PAID_ON, "ZZ00T0441C001", [line(c)], **UMR)[0], "PC300B")
++    claim_number(c, remit(c, "2026-04-01", "ZZ00T0441C001", [back(c)], status="22", **PAYERS[first_rev])[0], "PC300B")
++    claim_number(c, remit(c, "2026-04-20", "ZZ00T0441C001", [line(c)], **UMR)[0], "PC300C")
++    if again_rev:
++        claim_number(c, remit(c, TAKEN_ON, "ZZ00T0441C001", [back(c)], status="22", **PAYERS[again_rev])[0], number)
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == ([] if gap is None else [("gap", "ZZ00T0441|2026-03-02|99213", gap, None)])
++
++
++def test_a_repayment_its_companys_reversal_took_again_stays_taken_under_another_payers_newer_takeback(kind):
++    """The fifth review of takebacks-2, the price, by every reversal that took a payment by claim number. Wausau took
++    UMR's $90 payment (Apr 1, PC300B) and its $90 repayment (Apr 20, PC300C) by their claim numbers; then Testcare paid $90
++    as the first payer on Apr 25 and took it back on May 1, the newest takeback. Every such reversal counts, whoever took
++    the service back last, as every payer's takebacks do: nothing of UMR's or Testcare's stands, and the line is worth
++    the $90 the payments say, never UMR's usual $60."""
++    c = kind.conn
++    usual(c, payer=UMR["payer"], payer_id=UMR["payer_id"], paid=60)
++    claim_number(c, remit(c, PAID_ON, "ZZ00T0442C001", [line(c)], **UMR)[0], "PC300B")
++    claim_number(c, remit(c, "2026-04-01", "ZZ00T0442C001", [back(c)], status="22", **WAUSAU)[0], "PC300B")
++    claim_number(c, remit(c, "2026-04-10", "ZZ00T0442C001", [line(c)], **UMR)[0], "PC300C")
++    claim_number(c, remit(c, "2026-04-20", "ZZ00T0442C001", [back(c)], status="22", **WAUSAU)[0], "PC300C")
++    remit(c, "2026-04-25", "ZZ00T0442C001", [line(c)], **TESTCARE)
++    remit(c, TAKEN_ON, "ZZ00T0442C001", [back(c)], status="22", **TESTCARE)
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert takeback_rows(kind.conn) == [("gap", "ZZ00T0442|2026-03-02|99213", 9000, None)]
++
++
++@pytest.mark.parametrize("wkind", ["file", "compact"])
++@pytest.mark.parametrize("case,want", [
++    ("taken_again", ([("TAKEBACK", "work_now"), ("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 11760)])),
++    ("taken_again_by_umr", ([("TAKEBACK", "work_now"), ("TAKEBACK", "work_now")],
++                            [("listed", "taken_back_in_window", 11760)])),
++    ("repaid_stands", ([], [])),
++])
++def test_detection_and_the_audit_read_a_repayment_its_companys_reversal_took_again_alike(tmp_path, wkind, case, want):
++    """The fifth review of takebacks-2, the price, read by detection and by the audit. UMR's usual for 99214 is $80. UMR
++    paid C024's visit $117.60 on Apr 20 (PC300B) and Wausau reversed it on May 1 naming PC300B; UMR paid it again on May
++    20 (PC300C) and Wausau reversed that on Jun 10 naming PC300C. Detection lists both TAKEBACKs in Work now, and the
++    audit lists $117.60, one payment's worth, as when UMR takes both back itself (it listed $80: UMR's usual, read as
++    the price of a repayment that no longer stood). A repayment not taken again settles the service in both."""
++    w = World(tmp_path, wkind)
++    pcn = f"{WORLD_BILL}C024"
++    rev = UMR if case.endswith("_by_umr") else WAUSAU
++    w.remit(clean_visits(1, 25, "99214", "223.65", "80.00"), "20260301", **UMR)
++    w.remit([visit_paid(pcn, payer_ctl="PC300B")], "20260420", **UMR)
++    w.remit([visit_reversed(pcn, payer_ctl="PC300B")], "20260501", **rev)
++    w.remit([visit_paid(pcn, payer_ctl="PC300C")], "20260520", **UMR)
++    if case != "repaid_stands":
++        w.remit([visit_reversed(pcn, payer_ctl="PC300C")], "20260610", **rev)
++    assert _both_read(w) == want
++    w.store.close()
++
++
+ # ============ the third review of takebacks-2: a takeback dated by the filing indicator of the payment it took back
+ def dated_rows(c, bill: str) -> list[tuple]:
+     """The takeback lines of a bill in every list, with their deadlines: (list, key, cents, deadline)."""
+-- 
+2.43.0
+

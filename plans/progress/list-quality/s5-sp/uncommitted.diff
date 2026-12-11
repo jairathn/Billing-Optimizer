@@ -1,0 +1,449 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 8e13ffc6e036ecc48793cb8f2cba0965356a9260..c6fbd5565f7f269cd37f0d6ad3576564a0c1831e 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -821,11 +821,19 @@ dropped.
+   (CO, OA, PI), for the payer's rate and for the line. The rate is capped at the line's charge (a payer allows the
+   lesser of the two). Each line is read in its own plan, as detection reads it: in the payer's base for the line of
+   business its contract class names (a Medicare Advantage plan filed as commercial is held to the payer's Medicare
+-  Advantage rate), and against its own plan's rate where the plan pays one: its employer group, its product type or
+-  its named product, else the product in its office's state (the state its 837 names), the first with three lines or
+-  more of the code that year, two in three of them at one amount. A line is held to the lower of that rate and its
+-  payer's: a plan that pays less is the owner's contract question, never a short line, and a plan that pays more never
+-  makes one. A service the payer split into pieces that share its line control number on one remittance (MA15) is
++  Advantage rate). A plan pays a schedule of its own only where detection reads it apart: an employer group, a product
++  type or a named product with ten clean first procedures or more, whose own amounts differ from the payer's rates on
++  two codes or more, by 5% and $2 each, and on more codes than they agree. Such a plan holds its lines to the lower of
++  its own amount for the code and the payer's rate (a plan that pays more never makes a line short), and its own lines
++  must prove that amount as the payer's lines prove a rate. A line of such a plan that shows no amount of its own for
++  the code goes in the row's note, never on the table: nothing proves it short. A few lines of any other plan make no
++  rate of their own, and its lines are held to the payer's rate, as detection holds them. A line allowed exactly its
++  own product's amount is no short payment. That is the amount on two in three of three lines or more of the code that
++  year in its setting, of its named product, else of every plan, with its filing indicator in its office's state (the
++  state its 837 names), and on another line than itself. It is never read where the office's state is not known. It
++  never takes away an amount the payer allows on five or more of the lines its rate is read on: that is the payer's
++  routine lower amount, the owner's routine-rate question, and the line stays money on the owner's line. A service the
++  payer split into pieces that share its line control number on one remittance (MA15) is
+   judged by its pieces together. A shortfall the same payer made up since (paid again, a supplemental payment, or a
+   later answer that allowed 99% of the rate) is no money, nor is one EMA shows paid in full by insurance and the
+   patient with no balance. A routine-rate review, a clinician's rate gap and a repricing request stand for many claims
+@@ -982,8 +990,8 @@ dropped.
+ 
+ No setting: it reads what the weekly self-audit already builds, with no ledger. Its rules read each table once (the
+ compact store keeps few indexes); the short-payment rule reads its lines in streamed passes (the rates, the lines
+-short of them, and the rates of those lines' own plans, a pass made only when a line is short), so the serverless tidy
+-run never holds them all at once.
++short of them, and what those lines' plans and products pay, a pass made only when a line is short), so the
++serverless tidy run never holds them all at once.
+ 
+ ### The owner's work (contract questions and payment fees)
+ 
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 3510ef5c548a1c0d23b69db7b207fda136a5d8b3..8961330747149f5ab769ba7359b1a27a2cc909be 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7720,9 +7720,17 @@ OFFICE_SQL = """SELECT pcn, CASE WHEN fac THEN fs ELSE bs END FROM (
+                     FROM claims_837 WHERE patient_control_number IS NOT NULL)
+                 WHERE rn = 1"""
+ OFFICE_COLS = {"facility_state", "billing_state", "facility_npi", "facility_name", "facility_zip5"}
+-# a plan's own rate for a code that year (_plan_rate): this many of its lines, two in three of them at one amount
+-# (detection's PRODUCT_MIN_LINES and its test of a product's own amount, K12)
+-PLAN_RATE_MIN_LINES = 3
++# a product's own amount for a code (_product_amount, detection's K12 test): this many of its lines of the code that year
++# in that setting, in its office's state (detection's PRODUCT_MIN_LINES)
++PRODUCT_MIN_LINES = 3
++# an amount the payer allowed on this many of the clean first procedures its rate for the code that year is read on is its
++# routine lower amount: the owner's routine-rate question (detection's SECOND_RATE_MIN_LINES), which a product's own
++# amount never takes away
++ROUTINE_MIN_LINES = 5
++# a plan detection reads apart from its rate base (_plan_schedules, fix7c): this many of its clean first procedures
++# (PLAN_UNIT_MIN), and its own amounts (PLAN_MIN lines or more of a code, a clear majority at one: _own_amount) differing
++# from its base's rates on PLAN_APART_CODES codes or more, each by PLAN_APART_GAP and $2, and on more codes than they agree
++PLAN_APART_LINES, PLAN_APART_MIN, PLAN_APART_CODES, PLAN_APART_GAP = 10, 3, 2, 0.05
+ # the lines a payer's rate is read on (SHORT_PAY_MIN_LINES or more, SHORT_PAY_SHARE at one amount: _short_pay_lines), and
+ # the lines that prove it, as detection's evidence rule counts them (T-N4: _backed calls no line short on a rate fewer than
+ # SHORT_PAY_BACKED of the payer's clean first procedures of the code back, under a modifier that does not price them apart
+@@ -7745,10 +7753,11 @@ def _office_states(conn: sqlite3.Connection) -> dict[str, str]:
+ class _Plans:
+     """Each line's product as detection reads it (insurer_key.product_of, from what its remittance carries): its rate base
+     (the payer group of the line of business its contract class names: a Medicare Advantage plan filed as commercial is
+-    read in the payer's Medicare Advantage base) and the plans it can be read apart by, in detection's order: its employer
+-    group, its product type and its contract class within the base (insurer_key.split_keys), then the product in its
+-    office's state (the base, the filing indicator and the state, as detection's _product_keys). Remembered per value: a
+-    store holds a few thousand."""
++    read in the payer's Medicare Advantage base), the plans it can be read apart by, in detection's order (split: its
++    employer group, its product type and its contract class within the base, insurer_key.split_keys), which hold it only
++    where detection reads them apart (_read_apart), and the products its own amount is read in (keys: its contract class,
++    then every plan, within its base, filing indicator and office's state, as detection's _product_keys). Remembered per
++    value: a store holds a few thousand."""
+ 
+     def __init__(self, states: dict | None = None):
+         from . import insurer_key
+@@ -7781,20 +7790,81 @@ class _Plans:
+             got = self._base[k] = p.rate_base if p else _group_kind(name, cfi)[0]
+         return got
+ 
+-    def keys(self, pcn, name, cfi, cc, grp_no, pid) -> tuple:
+-        p, sk = self._product(name, cfi, cc, grp_no, pid)
+-        st = self.states.get(pcn or "") if self.states and p else None
+-        return sk + ((("s", p.rate_base, cfi.strip(), st),) if st and cfi and cfi.strip() else ())
++    def split(self, name, cfi, cc, grp_no, pid) -> tuple:
++        """The plans a line can be read apart by (insurer_key.split_keys), in detection's order."""
++        return self._product(name, cfi, cc, grp_no, pid)[1]
++
++    def keys(self, pcn, name, cfi, cc, pid) -> tuple:
++        """The products a line's own amount is read in, as detection's _product_keys (K12): its contract class within its
++        rate base, filing indicator and office's state, then every plan of them. None where the filing indicator or the
++        office's state is not known, and never an employer group or a product type alone: detection reads no product's own
++        amount so."""
++        ind = (cfi or "").strip()
++        st = self.states.get(pcn or "") if self.states and ind else None
++        if not st:
++            return ()
++        prod = (self.base(name, cfi, cc, pid), ind, st)
++        plan = (cc or "").strip()
++        return (("p", plan) + prod, ("s",) + prod) if plan else (("s",) + prod,)
++
++
++def _own_amount(cnt: Counter | None, code: str) -> int | None:
++    """A plan's own amount for a code that year in a setting, as detection reads one (_plan_schedules): the payer's full
++    rate (detect.full_rate) of PLAN_APART_MIN of its lines or more, SHORT_PAY_SHARE of them at it; None where it shows none."""
++    if not cnt or sum(cnt.values()) < PLAN_APART_MIN:
++        return None
++    from .detect import full_rate, is_surgical
++    r = full_rate(cnt, halves=is_surgical(code))
++    return r["mode"] if r and r["n"] >= PLAN_APART_MIN and r["share"] >= SHORT_PAY_SHARE else None
++
++
++def _read_apart(amounts: dict, size: int, home: Counter, rates: dict) -> bool:
++    """Whether detection reads a plan apart from its base, a schedule of its own (_plan_schedules, fix7c): PLAN_APART_LINES
++    or more of its clean first procedures (`size`), and its own amounts (`amounts`: {(code, year, setting): Counter} of its
++    plain first procedures, _own_amount) differing from its home base's rates (the base most of its lines are in, `home`;
++    `rates`: {(base, code, year, setting): rate}) on PLAN_APART_CODES codes or more, each by PLAN_APART_GAP and $2, and on
++    more codes than they agree (within 1%). A few lines of an employer group, or a plan that differs on one code, never
++    are: detection holds them to the payer's rate, and a routine lower amount is the owner's question."""
++    if size < PLAN_APART_LINES or not home:
++        return False
++    base = min(home.items(), key=lambda kv: (-kv[1], kv[0]))[0]
++    differ = agree = 0
++    for (code, yr, setting), cnt in amounts.items():
++        mode, rate = _own_amount(cnt, code), rates.get((base, code, yr, setting))
++        if mode is None or not rate:
++            continue
++        if abs(mode / rate - 1) <= 0.01:
++            agree += 1
++        elif abs(mode / rate - 1) >= PLAN_APART_GAP and abs(mode - rate) >= 200:
++            differ += 1
++    return differ >= PLAN_APART_CODES and differ > agree
++
++
++def _product_amount(cnt: Counter | None, allowed: int, code: str, rate: int) -> bool:
++    """Whether a line was allowed exactly its own product's amount for its code, as detection's K12 reads one
++    (_own_product_amount): PRODUCT_MIN_LINES or more of the product's lines of the code that year in that setting (`cnt`),
++    that amount on two in three of them and on another line than this one (on a code the multiple-procedure rule reduces, a
++    line at half of it counting for it). Never a reducible procedure allowed about half of its rate (`rate`): a later
++    procedure's share is the day's matter."""
++    if not cnt or allowed <= 0:
++        return False
++    from .detect import HALF_BAND, in_band, is_surgical
++    surg = is_surgical(code)
++    if surg and rate and in_band(allowed / rate, HALF_BAND):
++        return False
++    total = sum(cnt.values())
++    if total < PRODUCT_MIN_LINES:
++        return False
++    mine = cnt.get(allowed, 0)
++    halves = sum(k for a, k in cnt.items() if surg and a != allowed and abs(a * 2 - allowed) <= 2)
++    return mine >= 1 and mine + halves >= 2 and (mine + halves) * 3 >= total * 2
+ 
+ 
+-def _plan_rate(cnt: Counter | None) -> int | None:
+-    """A plan's own rate for a code that year: the amount on two in three of its lines, PLAN_RATE_MIN_LINES or more (detection
+-    reads a product's own amount so, K12); None when it has no rate of its own."""
+-    if not cnt:
+-        return None
+-    n = sum(cnt.values())
+-    top, m = cnt.most_common(1)[0]
+-    return top if n >= PLAN_RATE_MIN_LINES and m * 3 >= n * 2 else None
++def _proves(cnt: Counter | None, rate: int) -> bool:
++    """Whether a rate's clean first procedures prove it as detection's evidence rule does (_backed and FULL_SHARE, T-N4):
++    SHORT_PAY_BACKED of them or more, SHORT_PAY_SHARE of them at the rate."""
++    n = sum(cnt.values()) if cnt else 0
++    return n >= SHORT_PAY_BACKED and cnt.get(rate, 0) >= SHORT_PAY_SHARE * n
+ 
+ 
+ def _a_cut(allowed: int, rates: tuple, code: str, mppr: frozenset) -> bool:
+@@ -8014,11 +8084,19 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     the lesser of the two); a service the payer split is judged by its pieces together (SPLIT_SQL); and a shortfall the
+     same payer made up since (_made_up_since), or that EMA shows paid in full by insurance and the patient with no
+     balance (states: paid_in_full_ema), is no money. Each line is read in its own product, as detection reads it
+-    (_Plans): the rates are kept by rate base (a plan whose contract class names
+-    another line of business is read in that line's base), and a line is held to the lower of its base's rate and the
+-    rate of its own plan (its employer group, product type or contract class, or the product in its office's state,
+-    the first with a rate of its own: _plan_rate), so a plan that pays less is the owner's contract question, never a
+-    short line, and a plan that pays more never makes one. Each line is read in its setting, as detection reads it: its
++    (_Plans): the rates are kept by rate base (a plan whose contract class names another line of business is read in that
++    line's base). A line of a plan detection reads apart, a schedule of its own (its employer group, product type or
++    contract class, with PLAN_APART_LINES clean first procedures or more whose own amounts differ from its base's rates on
++    two codes or more, and on more codes than they agree: _read_apart), is held to the lower of the plan's own amount
++    for the code and its base's rate, proven by the plan's own lines (a plan that pays more never makes a line short);
++    where the plan shows no amount of its own for the code, nothing proves the line short and it is counted apart with
++    the lines short of a rate too few lines show. A few lines of an employer group, a product type or a contract class
++    make no rate of their own, and their lines are held to the base's rate, as detection holds them. A first procedure allowed exactly its own product's amount (detection's K12: two in three of
++    PRODUCT_MIN_LINES lines or more of the code that year in its setting, of its contract class, else of every plan,
++    within its base, filing indicator and office's state, on another line than itself: _product_amount) is no short
++    payment, unless the payer allows that amount on ROUTINE_MIN_LINES of the lines its rate is read on: its routine lower
++    amount, the owner's routine-rate question (detection's SECOND_RATE, which no product's own amount takes away), stays
++    money. Each line is read in its setting, as detection reads it: its
+     place of service is the remittance's (CLP08), else the one its claim id's latest 837 names, else the one its EMA
+     location's claims name where the location is one setting (temp.sc_pos), and the rates of a payer and of its plans
+     are kept by setting (codes.pos_class), so a line in a facility setting (a hospital, a surgery center, a telehealth
+@@ -8029,8 +8107,8 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     five of the payer's clean facility lines or more, whatever their share, a tie to the higher amount; of the line's
+     year, else the year before's, else the year after's: _record_amount). A facility line whose payer has no facility
+     rate of its own that year or the year before is counted apart, with what it falls below the office rate (the most it
+-    could be short; the row's note, inside its window), never a line: nothing proves it short. Its lines are
+-    read in streamed passes (the rates, the lines short of them, the rates of their plans), never held in memory at
++    could be short; the row's note, inside its window), never a line: nothing proves it short. Its lines are read in
++    streamed passes (the rates, the lines short of them, what their plans and products pay), never held in memory at
+     once: the audit's peak is here, on the serverless host's tidy run. A rate proves no line short unless the payer's
+     lines prove it as detection's evidence rule does (_backed and FULL_SHARE, trace finding T-N4: detection lists none):
+     20 or more of its clean first procedures of the code that year in that setting (SHORT_PAY_BACKED: those with no
+@@ -8076,8 +8154,8 @@ def _record_amount(amounts: dict, base: str, code: str, yr: str) -> int | None:
+ 
+ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     """_cov_short_pay's passes, beside SHORT_PAY_TABLES: the rates by rate base and setting (first procedures only), the
+-    rates the payer's lines prove, and the payer's shares of them for later procedures; the lines short of them; the rates
+-    of those lines' own plans in their setting; then each line judged."""
++    rates the payer's lines prove, and the payer's shares of them for later procedures; the lines short of them; what
++    those lines' plans and products pay in their setting; then each line judged."""
+     from .codes import pos_class
+     conn = facts.conn
+     plans = _Plans()
+@@ -8123,9 +8201,9 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+             proven.add(k)
+         if k[3] == "facility" and nb >= SHORT_PAY_RECORD_LINES:
+             fac_amount[k[:3]] = max(cnt.items(), key=lambda kv: (kv[1], kv[0]))[0]
+-    del backing
+     shares = _mppr_shares(later_paid, usual)
+     del later_paid
++    rates = {k: u[0] for k, u in usual.items()}     # each base's rate, that a plan's own amounts are compared with
+     splits = {tuple(r[:5]): (int(r[5] or 0), int(r[6] or 0)) for r in conn.execute(SPLIT_SQL, (SERVICE_FROM,))}
+     short = []
+     for (lk, pcn, svc, code, paid_on, name, cfi, allowed, paid, mods, cc, pid, charge, lcn, grp_no,
+@@ -8172,39 +8250,88 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+         if exp - allowed <= max(200, int(rate * 0.03)) or cnt.get(allowed, 0) >= 0.10 * n \
+                 or _paid_as_cut(allowed, rate, exp, share, code, mppr):
+             continue
++        # an amount on ROUTINE_MIN_LINES of the clean first procedures the line's rate is read on, that year, is the payer's
++        # routine lower amount: the owner's routine-rate question (detection's SECOND_RATE, grouped against the line's own
++        # year only), which no product's own amount takes away
++        routine = rkey[2] == yr and backing[rkey].get(allowed, 0) >= ROUTINE_MIN_LINES
+         short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated,
+-                      share, rkey not in proven))
+-    del usual, proven, fac_amount, splits
++                      share, rkey not in proven, routine))
++    del usual, proven, fac_amount, splits, backing
+     if not short:
+         return []
+-    # the plans of the lines short of their base's rate, and the rates those plans pay the code that year in that setting
+-    # (one more pass, counting only the plans, codes and settings these lines need)
++    # what the lines short of their base's rate are read against besides it (one more pass, counting only what these lines
++    # need): the plans they can be read apart by, each plan's lines (how many, in which bases, and its own amounts for
++    # every code, year and setting, to tell whether detection reads it apart: _read_apart), and what each product (in its
++    # office's state) pays these lines' codes that year in their setting (detection's K12, read on every line of the code
++    # but a part of it, 26 or TC, as detection reads it)
+     plans.states = _office_states(conn)
+-    want = {(k, x[2], str(x[1])[:4], x[13]) for x in short for k in plans.keys(x[0], x[4], x[5], x[7], x[10], x[11])}
++    want = {(k, x[2], str(x[1])[:4], x[13]) for x in short if x[15] is None
++            for k in plans.keys(x[0], x[4], x[5], x[7], x[11])}
++    groups = {k for x in short for k in plans.split(x[4], x[5], x[7], x[10], x[11])}
++    plan_want = {(k, x[2], str(x[1])[:4], x[13]) for x in short for k in plans.split(x[4], x[5], x[7], x[10], x[11])}
+     own: dict[tuple, Counter] = defaultdict(Counter)
+-    if want:
++    plan_size: Counter = Counter()                                          # plan -> its clean first procedures
++    plan_home: dict[tuple, Counter] = defaultdict(Counter)                  # plan -> the bases they are in
++    plan_amt: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))  # plan -> (code, year, setting) -> plain amounts
++    plan_clean: dict[tuple, Counter] = defaultdict(Counter)                 # (plan, code, year, setting) -> clean amounts
++    if want or groups:
++        from .codes import component_of
+         codes_years = {(w[1], w[2]) for w in want}
+         for (_lk, pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, grp_no,
+              lpid, pos, rk) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
++            if allowed <= 0:
++                continue
+             yr = str(svc)[:4]
+-            # a plan's rate is read on its first procedures only, as its payer's is
+-            if allowed > 0 and (code, yr) in codes_years and not (mods and mods not in ("[]", "")) and rk is None:
++            if (code, yr) in codes_years and not component_of(mods):
+                 setting = pos_class(pos)
+-                for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
++                for k in plans.keys(pcn, name, cfi, cc, lpid):
+                     if (k, code, yr, setting) in want:
+                         own[(k, code, yr, setting)][allowed] += 1
++            if rk is not None or not groups:
++                continue
++            # a plan's own amounts are read as its payer's rate is, on its plain first procedures; its size and its rate's
++            # proof on its clean ones (plain or under a modifier that does not price them apart)
++            plain = not (mods and mods not in ("[]", ""))
++            if not (plain or not _priced_apart(mods, priced)):
++                continue
++            for k in plans.split(name, cfi, cc, grp_no, lpid):
++                if k not in groups:
++                    continue
++                setting = pos_class(pos)
++                plan_size[k] += 1
++                plan_home[k][plans.base(name, cfi, cc, lpid)] += 1
++                if plain:
++                    plan_amt[k][(code, yr, setting)][allowed] += 1
++                if (k, code, yr, setting) in plan_want:
++                    plan_clean[(k, code, yr, setting)][allowed] += 1
++    apart = {k for k in groups if _read_apart(plan_amt[k], plan_size[k], plan_home[k], rates)}
+     out = []
+-    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share, thin in short:
++    for (pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share, thin,
++         routine) in short:
++        yr = str(svc)[:4]
+         rate = base_rate
+-        for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
+-            got = _plan_rate(own.get((k, code, str(svc)[:4], setting)))
+-            if got is not None:
+-                rate = min(base_rate, got)      # a plan that pays more never makes a line short
+-                break
++        plan = next((k for k in plans.split(name, cfi, cc, grp_no, lpid) if k in apart), None)
++        if plan is not None:
++            # a plan that pays a schedule of its own, read apart as detection reads one: the line is held to the lower of
++            # the plan's own amount for the code and its base's rate (a plan that pays more never makes a line short), and
++            # the plan's own lines prove that rate and say what it pays routinely. A plan that shows no amount of its own
++            # for the code proves no line of it short (detection's plan_unknown sizes it by the base's rate and lists none):
++            # counted apart with the lines short of a rate too few lines show, never a line
++            got = _own_amount(plan_amt[plan].get((code, yr, setting)), code)
++            mine = plan_clean.get((plan, code, yr, setting))
++            if got is None:
++                thin = True
++            else:
++                rate = min(base_rate, got)
++                thin = not _proves(mine, got)
++            routine = bool(mine) and mine.get(allowed, 0) >= ROUTINE_MIN_LINES
+         exp = _expected(rate, charge, share)    # a later procedure: the payer's share of its plan's rate
+         gap = exp - allowed
+         if rate < base_rate and (gap <= max(200, int(rate * 0.03)) or _paid_as_cut(allowed, rate, exp, share, code, mppr)):
+-            continue                            # its own plan's rate, or a cut of it: no short payment
++            continue                            # its plan's own amount, or a cut of it: no short payment
++        if share is None and not routine and any(_product_amount(own.get((k, code, yr, setting)), allowed, code, exp)
++                                                 for k in plans.keys(pcn, name, cfi, cc, lpid)):
++            continue                            # paid its own product's amount in its office's state (detection's K12)
+         grp, kind = _group_kind(name, cfi)
+         key = (bill_of(pcn), str(svc)[:10], code)
+         if _made_up_since(facts, key, grp, paid_on, exp, gap):
+diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
+index a76b3537b722ddb05537af535703d439fcef3e2b..a12845e6ddabb9fa86dd76998e19f1d31b85c586 100644
+--- a/tests/test_audit_money_rules.py
++++ b/tests/test_audit_money_rules.py
+@@ -1771,13 +1771,15 @@ PLAN_CASES = {
+ 
+ 
+ @pytest.mark.parametrize("case", sorted(PLAN_CASES))
+-def test_a_plan_paid_at_its_own_rate_is_judged_against_it(kind, case):
++def test_a_few_visits_of_a_plan_make_no_rate_of_their_own(kind, case):
+     """Eighty visits of no plan allowed $120: the payer's rate. Six of one plan (an employer group, a named product, or the
+-    offices of another state) allowed $108: that plan's own rate (three lines or more of the code that year, two in three
+-    of them at one amount), as detection reads it (its plans read apart, and K12: a product's own amount). No item and no
+-    money: a plan that pays less is the owner's contract question, never a biller's appeal. The audit held them to the
+-    payer's $120 and counted $12 each. Another of the plan allowed $95 is $13 short of the plan's rate, never $25; one at
+-    $91.80 is the plan's rate less a PA's or NP's 15 percent, no short payment."""
++    offices of another state) allowed $108. Detection reads no plan apart on eight lines (it needs ten clean lines whose
++    own amounts differ from the payer's on two codes), and an amount the payer allows on five lines or more is its routine
++    lower amount, which detection lists as the owner's routine-rate question, never taken away by a product's own amount
++    (K12). So each is $12 short of the payer's rate, money on the owner's line once the question lists it. Another of the
++    plan allowed $95 is $25 short of the payer's rate and one at $91.80 is $28.20 short, as detection lists them. (The
++    release before held them to a "plan rate" of $108 read from the plan's own lines and counted one line, $13: the review
++    of 11 Dec, tests/test_audit_review_fixes_short_payments.py, which runs detection on this world.)"""
+     c = kind.conn
+     for i in range(80):
+         _plan_line(c, 400 + i, 120, paid_on="2026-02-05", svc="2026-02-01", state="KY")
+@@ -1787,7 +1789,7 @@ def test_a_plan_paid_at_its_own_rate_is_judged_against_it(kind, case):
+     _plan_line(c, 37, 95, **plan)
+     _plan_line(c, 38, 91.80, **plan)
+     got, lines = _short_gaps(kind)
+-    assert lines == [("ZZ00T0037|2026-04-01|99213", 1300)] and got == (1, 1300), (case, lines)
++    assert got == (8, 12520) and ("ZZ00T0037|2026-04-01|99213", 2500) in lines, (case, lines)
+ 
+ 
+ def test_a_plan_with_no_rate_of_its_own_is_held_to_the_payers(kind):
+diff --git a/tests/test_audit_more_short_payments.py b/tests/test_audit_more_short_payments.py
+index a6608650b33c06bc1a5db83fad96c1d84885a813..a2dbf45fed65748d3dc2dde43f8d70a52e447f9e 100644
+--- a/tests/test_audit_more_short_payments.py
++++ b/tests/test_audit_more_short_payments.py
+@@ -251,9 +251,10 @@ def test_a_facility_line_of_another_payer_is_never_held_to_this_payers_facility_
+ 
+ def test_a_plans_own_facility_rate_is_read_apart_from_its_office_rate(kind):
+     """An employer group (REF*1L) pays its own facility rate: $70 on four facility lines, beside six office visits at $108.
+-    The payer's facility rate is $80 (forty lines). A facility line of the group allowed $70 is paid the group's own
+-    facility rate: no short payment. (Read with its office lines, the group has no rate of its own and the line was held
+-    to the payer's $80.)"""
++    The payer's facility rate is $80 (forty lines). Ten clean lines whose own amounts differ from the payer's in both
++    settings: a schedule of its own, which detection reads apart. A facility line of the group allowed $70 is paid the
++    group's own facility rate: no short payment. (Read with its office lines, the group has no rate of its own and the
++    line was held to the payer's $80.)"""
+     c = kind.conn
+     _rate(c, "11102", 120, 80, start=400, pos="11")
+     _rate(c, "11102", 80, 40, start=500, pos="22")
+@@ -837,21 +838,45 @@ def test_the_payers_rate_is_read_on_its_first_procedures(kind):
+     assert lines == [(_key(31, LES), 6000)], lines
+ 
+ 
+-def test_a_later_procedure_of_a_plan_is_held_to_its_plans_own_rate_and_share(kind):
+-    """An employer group (REF*1L) pays the smaller excision its own rate: $160 on six claims where it was the only
+-    procedure; on six more it was the second, allowed $80, half of the group's rate. Its second excision allowed $64 (40%
+-    of the group's rate) is $16 short of the group's half: never $36 short of the payer's half of $200, nor $96 short of
+-    the group's full rate. One allowed $72 (45% of the group's rate) is the group's cut. (Read with its second
+-    procedures, the group had no rate of its own.)"""
+-    c = kind.conn
++def _plan_later_world(c, case: str) -> None:
++    """The payer's rates (_rates), then an employer group's (REF*1L) claims: the smaller excision allowed $160 where it was
++    the only procedure (on twenty claims for 'read_apart', six for 'one_code'), and $80, half of that, where it was the
++    second beside the larger one (six claims), which the group pays its own $225 ('read_apart') or the payer's $250
++    ('one_code'); then the group's two claims judged, their second excision allowed $64 (40% of the group's $160) and $72
++    (45%)."""
++    first = 225 if case == "read_apart" else EXC_RATE
+     _rates(c)
+-    for i in range(6):
++    for i in range(20 if case == "read_apart" else 6):
+         _visit(c, 600 + i, LES, 160, charge=LES_CHARGE, group="BIG001")
+-        _day(c, 700 + i, [_first(), _second(80)], group="BIG001")
+-    _day(c, 31, [_first(), _second(64)], group="BIG001")
+-    _day(c, 32, [_first(), _second(72)], group="BIG001")
++    for i in range(6):
++        _day(c, 700 + i, [_first(first), _second(80)], group="BIG001")
++    _day(c, 31, [_first(first), _second(64)], group="BIG001")
++    _day(c, 32, [_first(first), _second(72)], group="BIG001")
++
++
++PLAN_LATER_CASES = {
++    # case: the smaller excision's lines the audit counts with no item on file (bill, cents)
++    "read_apart": [(31, 1600)],
++    "one_code": [(31, 3600), (32, 2800)] + [(600 + i, 4000) for i in range(6)] + [(700 + i, 2000) for i in range(6)],
++}
++
++
++@pytest.mark.parametrize("case", sorted(PLAN_LATER_CASES))
++def test_a_later_procedure_of_a_plan_is_held_to_its_plans_own_rate_and_share(kind, case):
++    """An employer group (REF*1L) pays the smaller excision its own rate, $160, where it was the only procedure, and half of
++    that where it was the second. Where the group pays the larger excision its own rate too and its $160 rests on twenty
++    claims ('read_apart'), it pays a schedule of its own on two codes, which detection reads apart: its second excision
++    allowed $64 is $16 short of the group's half, never $36 short of the payer's half of $200 nor $96 short of the
++    group's full rate, and one allowed $72 (45%) is the group's cut. Where it differs from the payer on the smaller
++    excision alone ('one_code'), detection never reads it apart and holds its lines to the payer's rate and half: the $64
++    and $72 excisions are $36 and $28 short, its six seconds at $80 are $20 short each, and its six excisions at $160 are
++    the payer's routine lower amount, the owner's routine-rate question ($40 each). The release before read the group's
++    own rate from its six lines there and counted one line, $16 (the review of 11 Dec: tests/test_audit_review_fixes_
++    short_payments.py runs detection on both worlds)."""
++    c = kind.conn
++    _plan_later_world(c, case)
+     r, lines, _w = _short(kind)
+-    assert lines == [(_key(31, LES), 1600)], lines
++    assert lines == sorted((_key(n, LES), cents) for n, cents in PLAN_LATER_CASES[case]), (case, lines)
+ 
+ 
+ # ============================================================================== SP6: a rate too few lines show

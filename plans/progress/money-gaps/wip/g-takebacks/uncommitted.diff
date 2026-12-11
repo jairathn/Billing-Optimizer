@@ -1,0 +1,59 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index b65548a354c71b7da1a760d0780bb1f873ce8d29..1e8afcecbf5d3669e616f16fbe7af003b226dd05 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7586,7 +7586,12 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+             d["rows"].append(r)
+             if paid < 0:
+                 d["taken"] -= paid
+-                if d["day"] is None or paid_on > d["day"]:
++                # the newest takeback names the taking payer and dates the line: of the latest day's, the one whose line
++                # key comes last, as the first payer's newest answer is read (_second_shares_owed_nothing). The keys are
++                # the store's own, made from the remittance file, so both hosts read the same one whatever order the
++                # files came in; the order a store holds its rows in follows their arrival (the fifth review of
++                # takebacks-2)
++                if d["day"] is None or (paid_on, str(r[14] or "")) > (d["day"], str(d["newest"] or "")):
+                     d["day"], d["who"], d["newest"] = paid_on, (payer, cfi, plan, pid), r[14]
+                 if d["first"] is None or paid_on < d["first"]:
+                     d["first"] = paid_on
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index f83a74051d4fbba385c44cd0000a7581f9ff03f0..1825530cd1b279d1a729c19ccc5a0639f9bc5f27 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -1534,6 +1534,36 @@ def test_a_repayment_its_companys_reversal_took_again_stays_taken_under_another_
+     assert takeback_rows(kind.conn) == [("gap", "ZZ00T0442|2026-03-02|99213", 9000, None)]
+ 
+ 
++# ============ the fifth review of takebacks-2, its note: two takebacks of the newest day, read in the order of their keys
++def keyed(c, line_key: str, new: str) -> str:
++    """A line under another key, its place in the table kept: the store's own keys are made from the remittance file, in
++    no order of arrival, so the order a store holds two lines in is not their keys' order."""
++    for table in ("adjustments", "lines"):
++        c.execute(f"UPDATE {table} SET line_key = ? WHERE line_key = ?", (new, line_key))
++    c.commit()
++    return new
++
++
++@pytest.mark.parametrize("order", ["plan_first", "otherplan_first"])
++def test_two_takebacks_on_the_newest_day_are_read_in_the_order_of_their_keys(kind, order):
++    """The fifth review of takebacks-2, its note on the order. Testcare's Medicare Advantage plan (CLP06 16) paid $90 on
++    Mar 10 and Otherplan paid $90 on Mar 12; both took their payments back on May 1, in two remittances stored in either
++    order. The newest takeback names the taking payer and dates the line, and of two of its day it is the one whose line
++    key comes last (the store's own keys, the same on both hosts whatever order the files came in): Otherplan's here, so
++    the line is dated by Otherplan's window from May 1. Read in the order the store held them, the line took the plan's
++    window (Jul 5) when the plan's remittance was stored first."""
++    c = kind.conn
++    remit(c, PAID_ON, "ZZ00T0451C001", [line(c)], cfi="16")
++    remit(c, "2026-03-12", "ZZ00T0451C001", [line(c)], **OTHER)
++    plan = dict(cfi="16")
++    for who in ((plan, OTHER) if order == "plan_first" else (OTHER, plan)):
++        lk = remit(c, TAKEN_ON, "ZZ00T0451C001", [back(c)], status="22", **who)[0]
++        keyed(c, lk, ("K2-" if who is OTHER else "K1-") + lk)
++    kind.reopen()
++    audit(kind.conn, ON)
++    assert dated_rows(kind.conn, "ZZ00T0451") == [("gap", "ZZ00T0451|2026-03-02|99213", 9000, CI_END)]
++
++
+ @pytest.mark.parametrize("wkind", ["file", "compact"])
+ @pytest.mark.parametrize("case,want", [
+     ("taken_again", ([("TAKEBACK", "work_now"), ("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 11760)])),

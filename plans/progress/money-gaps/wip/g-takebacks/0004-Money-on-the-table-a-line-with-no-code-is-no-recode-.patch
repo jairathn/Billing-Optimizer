@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 05:20:01 +0000
-Subject: [PATCH 04/24] Money on the table: a line with no code is no recode of
+Subject: [PATCH 04/26] Money on the table: a line with no code is no recode of
  a takeback, and never stops the audit (TB9)
 
 The takeback rule reads a claim answered again with exactly one new code as the payer's

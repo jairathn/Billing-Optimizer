@@ -1,0 +1,210 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:34:20 +0000
+Subject: [PATCH 3/3] Audit: a G2211 EMA wrote off is held by the question of
+ the payer its 835 names
+
+In a group of many payers (the self-funded plans' administrators, the Medicare supplement carriers) each payer has its
+own G2211 question, named as its 835s name it: detection counts a G2211 under its 835's name. The weekly self-audit's
+write-off rule looked that question up by EMA's spelling of the payer (the review's denials_writeoffs-3), so a G2211
+EMA wrote off under another spelling (an invented Zorble Benefit Admin for ZORBLE BENEFIT ADMINISTRATORS) was a gap
+with no item while the owner's question for that payer was open on the owner's line. Every such G2211 of that payer that
+year lowered the measured share of recoverable money on the lists, and as the write-off rule comes before the denial
+rule, its unheld line took the place of the 835's held one.
+
+In a group of many payers the rule now names the payer as the service's newest 835 answer of that group does, under the
+line's own bill or the bill of the 835 EMA posted on the line (its A/R names another claim id). With no such answer on
+file EMA's name is all there is, and a name no question carries leaves the line a gap, named on the audit's page as
+before. No line is added, so the audit version's words need nothing new; docs/OPERATIONS.md says how the payer is named.
+
+Tests with invented data on the file store, the compact store and its image, with and without the 835 on file, under
+the line's bill and under another claim id: tests/test_audit_review_fixes_denials_writeoffs.py.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                            |  5 +-
+ remitwatch/selfcheck.py                       | 27 ++++--
+ ...st_audit_review_fixes_denials_writeoffs.py | 82 ++++++++++++++++++-
+ 3 files changed, 102 insertions(+), 12 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index aac7abd30d118e71fc27c07f3e4800d545479c0c..e7de18aa861771ec4b14bd1226735b62c2f675ac 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -804,7 +804,10 @@ dropped.
+   fee, and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters
+   MM13473): neither is counted, as a denial or as EMA's automatic write-off. A G2211 its payer denies under its G2211
+   policy, or EMA wrote off, is held by the owner's G2211 question for that payer and year, on the owner's line while
+-  it is open.
++  it is open. In a group of many payers (the self-funded plans' administrators, the Medicare supplement carriers) each
++  payer has its own question, named as its 835s name it, so a G2211 EMA wrote off is held by the question of the payer
++  the service's newest 835 of that group names (EMA's payer list can spell an administrator another way). With no 835
++  of the service on file, EMA's name is all there is, and a name no question carries leaves the line a gap.
+ - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate
+   for the code that year (one amount on at least 60% of at least 8 lines) by more than $2 and 3%, at an amount the
+   payer does not pay regularly (a tenth of its lines: another schedule) and that is not a known cut (a PA or NP's 85%,
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 9fe0184a012cbc7a51f3fdff66f2319a16b39a19..1e7e99179921127e7fb454d926320bd24abf54f8 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6763,9 +6763,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     evidence named every one of the payer's denial reasons on the line, read as the denial rule reads a remittance's: the
+     money for a next payer (209), the reporting code (246) and an adjustment of EMA's own are none (_Facts.policy_holds).
+     G2211 and the post-op visit are read as the denial rule reads them (no money beside a visit with modifier 25, or for
+-    99024; the owner's G2211 question holds its payer's G2211). Dated by the payer's window from its remittance, as
+-    detection dates the 835's item: the 835's payment date
+-    when the check EMA posted on that day under the payer that denied is matched exactly to an 835 that answered the
++    99024; the owner's G2211 question holds its payer's G2211: in a group of many payers, the payer the service's newest
++    835 answer of that group names, under the line's bill or the bill of the 835 EMA posted on it, EMA's name only with
++    none on file). Dated by the payer's window from its remittance, as detection dates the 835's item: the 835's payment
++    date when the check EMA posted on that day under the payer that denied is matched exactly to an 835 that answered the
+     service (the line's own, or the same patient's under another bill: _Facts.posted_835; the newest of two), else that
+     day; a line past it is counted past its window. The payer is the one that denied, whose name EMA posted the first
+     denial's reasons under (_Facts.denier), never EMA's primary payer when that is another payer group: its window, its
+@@ -6870,15 +6871,27 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         cents = max(0, min(amount, int(usual) - max(0, got) - moved)) if usual else 0
+         if usual and cents <= 0:
+             continue
++        # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
++        # patient's line on the same check
++        alt_bills = sorted({b for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
++        alt = [f"{b}|{key[1]}|{key[2]}" for b in alt_bills]
+         # held as every reader of the audit reads the line (_line_entries): a whole claim's denial item holds it too, and
+         # the owner's G2211 question its payer's G2211
+         who = None
+         if key[2] == "G2211":
++            from .detect import MANY_PAYER_GROUPS
+             from .stakes import g2211_who
+-            who = g2211_who({"payer_group": grp, "payer_name": payer})
+-        # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
+-        # patient's line on the same check
+-        alt = sorted({f"{b}|{key[1]}|{key[2]}" for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
++            named = payer
++            if grp in MANY_PAYER_GROUPS:
++                # in a group of many payers the question is the payer's own, named as its 835s name it (detection counts a
++                # G2211 under its 835's name): the newest answer of the line's group to the service, under its own bill or
++                # the bill of the 835 EMA posted on it, when one is on file. EMA's payer list can spell an administrator
++                # another way (the review's denials_writeoffs-3); with no such answer on file EMA's name is all there is
++                newest = max(((str(d or ""), str(py)) for b in (key[0], *alt_bills)
++                              for d, _p, _st, py, cf, _pr, _lk in facts.answers((b, key[1], key[2]))
++                              if py and _group_kind(py, cf)[0] == grp), default=None)
++                named = newest[1] if newest else payer
++            who = g2211_who({"payer_group": grp, "payer_name": named})
+         # the denial's day, which a person's decision on an item no longer raised must reach (_live): the newest 835 answer
+         # on or before EMA's posting of it (EMA posts after the payer's check), the line's own or the one of the same
+         # patient under the bill of another claim id that EMA posted on the line (alt: the same denial), else that
+diff --git a/tests/test_audit_review_fixes_denials_writeoffs.py b/tests/test_audit_review_fixes_denials_writeoffs.py
+index 6e9ed58ca40b7c26330311d02b48c53a832aaacf..72614904c2a02959263a181cb88856b29a65fed6 100644
+--- a/tests/test_audit_review_fixes_denials_writeoffs.py
++++ b/tests/test_audit_review_fixes_denials_writeoffs.py
+@@ -1,6 +1,7 @@
+ """
+ Money on the table: the independent review's findings on how the weekly self-audit reads EMA's automatic write-offs
+-(selfcheck._cov_auto_writeoffs), each pinned on the file store, the compact store and its image.
++(selfcheck._cov_auto_writeoffs) and the 835's denials (selfcheck._cov_denials), each pinned on the file store, the compact
++store and its image.
+ 
+ denials_writeoffs-1. A priced denial: the payer priced a visit (its allowed amount reported), paid nothing of it and
+ denied it (CO-97, bundled into a procedure paid the same day), with nothing put on the patient; EMA's posting rule wrote the
+@@ -9,9 +10,20 @@ denied money itself settled the line and it left the audit silently, while detec
+ (EM_BUNDLED_NO_MODIFIER from the 835, EMA_DENIED from EMA's postings alone). EMA's allowed amount beyond the insurance money
+ is the patient's only as far as EMA left it on the patient's side: what no payer paid and no adjustment wrote off.
+ 
+-Invented data only (the builders of tests/test_selfcheck.py and tests/test_audit_money_rules.py, the invented bills
+-ZZ00T...). Every EMA line keeps the ledger's own identity (balance = charges - insurance paid - contractual -
+-non-contractual - patient paid - patient adjustments).
++denials_writeoffs-2. CO-42 and B6 are a price cut beside what the payer allowed (paid, or put on the patient or a next
++payer), and the audit read them as routine everywhere. Alone on a line that brought nothing and put nothing there they
++refused the whole line, which detection lists (EMA_DENIED, DENIED_OTHER), while both audit rules dropped it: EMA's
++automatic write-off of it, and the 835's own denial. Both rules now count it; beside an allowance they stay a cut.
++
++denials_writeoffs-3. In a group of many payers (the self-funded plans' administrators, the Medicare supplement carriers)
++each payer has its own G2211 question, named as its 835s name it. The write-off rule looked the question up by EMA's
++spelling of the payer, so a G2211 EMA wrote off under another spelling was a gap while the owner's question was open. It
++now names the payer as the service's newest 835 answer of that group does, EMA's name only with none on file.
++
++Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py, tests/test_audit_holdings.py
++and tests/test_audit_more_writeoffs.py, the invented bills ZZ00T... and invented payers). Every EMA line of the first
++finding keeps the ledger's own identity (balance = charges - insurance paid - contractual - non-contractual - patient
++paid - patient adjustments).
+ """
+ from __future__ import annotations
+ 
+@@ -23,7 +35,10 @@ import pytest
+ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch.detect import Detector  # noqa: E402
++from tests.test_audit_holdings import BILL, G2211_KEY, SVC, _g2211_question, _g2211_written_off  # noqa: E402
++from tests.test_audit_holdings import _lines as _g2211_lines  # noqa: E402
+ from tests.test_audit_money_rules import WO_POSTED, WO_SVC, _ema_writeoff, _env, audit, gaps, kind, usual  # noqa: E402,F401
++from tests.test_audit_more_writeoffs import answered, posted, written_off  # noqa: E402
+ from tests.test_selfcheck import ema_line, remit, set_item  # noqa: E402
+ 
+ TODAY_IN_WINDOW = "2026-05-03"          # Cigna's appeal window from the Mar 28 answer is still open
+@@ -314,3 +329,62 @@ def test_a_second_payers_co42_on_the_share_the_first_payer_left_stays_its_cut(ki
+     audit(kind.conn, TODAY_IN_WINDOW)
+     got = _cat_lines(kind.conn, "denial_in_window")
+     assert got == ({"gap": [(WHOLE_KEY, "denial_in_window", cents, None)], "listed": []} if cents else {"gap": [], "listed": []}), got
++
++
++# ================================== denials_writeoffs-3: the G2211 question of a many-payer group, by the 835's own name
++TPA = "Self-funded plan TPAs"
++ZORBLE = "ZORBLE BENEFIT ADMINISTRATORS"          # an invented administrator, as its 835s name it
++ZORBLE_EMA = "Zorble Benefit Admin"               # the same administrator as EMA's payer list spells it
++
++
++def _zorble_g2211_written_off(c, on_835: bool, ema_name: str) -> None:
++    """Bill 501's visit (99213, paid) and its G2211 (Zorble's usual $16, from other claims), which Zorble denied CO-16 on
++    Oct 1 (on file with `on_835`) and EMA's posting rule wrote off on Oct 2 under `ema_name`. The owner's G2211 question
++    for Zorble and 2026 is open on the owner's line, named as Zorble's 835s name it."""
++    usual(c, code="G2211", paid=16, charge=30, start=760, payer=ZORBLE, payer_id="ZB001")
++    if on_835:
++        remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 90, [("CO", "45", 60)], SVC), ("G2211", 30, 0, [("CO", "16", 30)], SVC)],
++              payer=ZORBLE, payer_id="ZB001")
++    _g2211_written_off(c, payer=ema_name, group=TPA)
++    _g2211_question(c, payer_group=TPA, payer_name=ZORBLE)
++
++
++@pytest.mark.parametrize("ema_name", [ZORBLE_EMA, ZORBLE], ids=["ema_spells_it_otherwise", "same_name"])
++@pytest.mark.parametrize("on_835", [True, False], ids=["835_on_file", "no_835"])
++def test_a_g2211_ema_wrote_off_in_a_group_of_many_payers_is_held_by_the_question_of_the_payer_its_835_names(kind, on_835,
++                                                                                                            ema_name):
++    """In a group of many payers (the self-funded plans' administrators) each payer has its own G2211 question, named as
++    its 835s name it (detection counts a G2211 under its 835's name: stakes.g2211_who). EMA's payer list can spell the same
++    administrator another way: when the 835 that answered the G2211 is on file, the question of the payer it names holds
++    EMA's write-off of it, whatever EMA calls that payer, on the owner's line. With no 835 of the service on file, EMA's
++    name is all there is: a name no question carries leaves the line a gap, named on the audit's page, never held by a
++    guess; the same name is held."""
++    c = kind.conn
++    _zorble_g2211_written_off(c, on_835, ema_name)
++    kind.reopen()
++    a = audit(kind.conn, "2026-11-24")
++    lines = _g2211_lines(kind.conn)
++    got = {lst: [(x[1], x[2], x[3]) for x in lines[lst] if x[0] == G2211_KEY] for lst in ("listed", "gap")}
++    held = on_835 or ema_name == ZORBLE
++    assert got == ({"listed": [(CAT, 1600, "F-g2211")], "gap": []} if held else {"listed": [], "gap": [(CAT, 1600, None)]}), got
++    assert a["rows"]["denials"]["listed_owner_n"] == (1 if held else 0)
++
++
++@pytest.mark.parametrize("ema_name", [ZORBLE_EMA, ZORBLE], ids=["ema_spells_it_otherwise", "same_name"])
++def test_a_g2211_whose_835_ema_posted_under_another_claim_id_is_held_by_the_question_of_the_payer_that_835_names(kind, ema_name):
++    """EMA's A/R names claim ZZ00T0681C001 for its claim, but the 835 whose check EMA posted on its G2211 ($0, written off at
++    posting under EMA's spelling of the administrator) answered claim ZZ00T0691C001 for the same patient, date and code.
++    That 835 names the payer as the owner's question does: the question holds the write-off under the A/R's bill too, as
++    it holds the 835's own denial under its bill."""
++    c = kind.conn
++    usual(c, code="G2211", paid=16, charge=30, start=760, payer=ZORBLE, payer_id="ZB001")
++    tk = answered(c, 691, code="G2211", charge=30, payer={"payer": ZORBLE, "payer_id": "ZB001"})
++    written_off(c, 681, code="G2211", group=TPA, payer=ema_name, reasons=(("CO", "97", "bundling"),), charges=3000, written=3000)
++    posted(c, 681, tk, code="G2211", payer=ema_name)
++    _g2211_question(c, payer_group=TPA, payer_name=ZORBLE)
++    kind.reopen()
++    audit(kind.conn, TODAY_IN_WINDOW)
++    got = sorted((lst, x["key"], x["category"], x["cents"], x["finding_id"]) for lst in ("gap", "listed", "held")
++                 for x in gaps(kind.conn, lst=lst))
++    assert got == [("listed", "ZZ00T0681|2026-03-02|G2211", CAT, 1600, "F-g2211"),
++                   ("listed", "ZZ00T0691|2026-03-02|G2211", "denial_in_window", 1600, "F-g2211")], got
+-- 
+2.43.0
+

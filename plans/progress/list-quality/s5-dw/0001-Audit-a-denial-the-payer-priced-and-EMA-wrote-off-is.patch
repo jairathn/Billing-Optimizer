@@ -1,0 +1,311 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:04:45 +0000
+Subject: [PATCH 1/3] Audit: a denial the payer priced and EMA wrote off is
+ money on the table
+
+The weekly self-audit read all of EMA's allowed amount beyond the insurance money as the patient's share when it judged
+EMA's automatic write-offs (the review's denials_writeoffs-1). On a priced denial (the payer reported an allowed amount,
+paid nothing of it and denied it, CO-97 for a visit bundled into a procedure paid the same day, with nothing put on the
+patient) that allowed amount is the denied money itself, and EMA's posting rule wrote it off. The line read as settled
+and left the audit silently, on no list and in no gap, while detection lists it in Work now (EM_BUNDLED_NO_MODIFIER from
+the 835, EMA_DENIED from EMA's postings alone). Bundled visits beside a paid procedure are among the most common denials.
+
+EMA's allowed amount beyond the insurance money is now the patient's only as far as EMA left that money on the
+patient's side: what the charge leaves past the insurance money and every adjustment (paid by the patient, adjusted
+there or still owed, by the ledger's own identity). A priced denial EMA wrote off counts at the usual payment less what
+came in, a line paid in part and denied for the rest counts what is left, a copay open beside the denial settles only
+its own share, and an allowed amount EMA repeats on each posting row can no longer settle a line. A line whose allowed
+amount went on the patient's deductible stays no money. The audit version's words and docs/OPERATIONS.md say so.
+
+Tests with invented data on the file store, the compact store and its image, the real Detector on the same world:
+tests/test_audit_review_fixes_denials_writeoffs.py.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ docs/OPERATIONS.md                            |  17 ++-
+ remitwatch/selfcheck.py                       |  52 ++++---
+ ...st_audit_review_fixes_denials_writeoffs.py | 144 ++++++++++++++++++
+ 3 files changed, 187 insertions(+), 26 deletions(-)
+ create mode 100644 tests/test_audit_review_fixes_denials_writeoffs.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 8e13ffc6e036ecc48793cb8f2cba0965356a9260..02f01664120817f96f77ba1e025b05bf6773dde8 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -762,13 +762,16 @@ dropped.
+   of the usual amount; short of that, it is worth what both leave of the usual amount, as the patient's share is never
+   the payer's money. EMA's automatic write-off is read the same way: its reasons as a denial's (a line with only
+   routine reasons, CO-42 or B6, is no denial), what the payer put on the patient's share (the 835's, or what EMA's
+-  allowed amount leaves beyond the insurance money) settles it with what came in, and a line whose charge EMA reversed
+-  (a claim voided) is no money. An automatic write-off is dated and sized by the payer that denied it (the payer EMA
+-  posted the denial's reasons under on the day of the first denial; of two, the one whose reasons hold more money),
+-  never by EMA's primary payer when that is another payer group: its window, its usual payment and its own rules. Its
+-  window runs from the payer's 835 when the check EMA posted on the day of the first denial, under the payer that
+-  denied, is matched exactly to an 835 that answered the service (the newer of two), as detection dates its item;
+-  another payer's 835 posted that day never dates it, and EMA's posting dates the line otherwise. When Medicaid, the
++  allowed amount leaves beyond the insurance money, as far as EMA left that money on the patient's side: paid by the
++  patient, adjusted there or still owed) settles it with what came in, and a line whose charge EMA reversed (a claim
++  voided) is no money. A visit the payer priced and denied (bundled into a procedure paid the same day, say) with
++  nothing put on the patient left the patient nothing once EMA wrote it off: its allowed amount is the money denied,
++  and the line counts, as detection lists it. An automatic write-off is dated and sized by the payer that denied it
++  (the payer EMA posted the denial's reasons under on the day of the first denial; of two, the one whose reasons hold
++  more money), never by EMA's primary payer when that is another payer group: its window, its usual payment and its
++  own rules. Its window runs from the payer's 835 when the check EMA posted on the day of the first denial, under the
++  payer that denied, is matched exactly to an 835 that answered the service (the newer of two), as detection dates its
++  item; another payer's 835 posted that day never dates it, and EMA's posting dates the line otherwise. When Medicaid, the
+   claim's second payer on file, denied the share the first payer left, the line counts only up to Medicaid's own rate,
+   since Medicaid owes nothing beyond it: at Medicaid's usual payment less what came in, and not at all when the first
+   payer paid that much. That share is never read as the patient's there, since a Medicaid member is never billed for it.
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 3510ef5c548a1c0d23b69db7b207fda136a5d8b3..23bce6cdb8d4d769a6080451bea8846c000c6eeb 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5594,9 +5594,10 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "services it lists, and a person's decision on an item the rules no longer raise holding only the "
+                         "work it was about; an automatic write-off dated and sized by the payer that denied it, its window "
+                         "run from that payer's remittance, a write-off pattern read with the modifier the line was billed "
+-                        "with, and a Medicaid second payer's denial counted up to Medicaid's rate; a short payment read in "
+-                        "its setting (a facility line held to the payer's facility rate), and a later procedure held to "
+-                        "the payer's own share of its rate"}
++                        "with, a Medicaid second payer's denial counted up to Medicaid's rate, and a denial the payer "
++                        "priced that EMA wrote off counted, its allowed amount the patient's share only as far as EMA left "
++                        "that money on the patient's side; a short payment read in its setting (a facility line held to "
++                        "the payer's facility rate), and a later procedure held to the payer's own share of its rate"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+@@ -6083,13 +6084,16 @@ class _Facts:
+             pat_sql = "COALESCE(l.pat_paid_joined, 0)" if "pat_paid_joined" in ecols else "0"
+             join_sql = "l.pat_join" if "pat_join" in ecols else "NULL"
+             allowed_sql = "COALESCE(l.allowed, 0)" if "allowed" in ecols else "0"
++            # every insurance adjustment on the line, contractual or not: what the charge leaves past them and the insurance
++            # money is on the patient's side (paid, adjusted there or owed: the ledger's identity), _cov_auto_writeoffs
+             for (bill, link, svc, cpt, grp, kind, second, charges, ins_charges, ins, bal, nonroutine, den_first, first_ans,
+-                 last_paid, status_class, fac, answers, first_charge, payer, plan, pat, pat_join, allowed) in conn.execute(
++                 last_paid, status_class, fac, answers, first_charge, payer, plan, pat, pat_join, allowed,
++                 adjusted) in conn.execute(
+                     f"""SELECT l.bill, l.link, l.svc, l.cpt, l.payer_group, l.payer_kind, l.secondary_payer, COALESCE(l.charges, 0),
+                               COALESCE(l.ins_charges, 0), COALESCE(l.ins_paid, 0), COALESCE(l.balance, 0), COALESCE(l.nonroutine, 0),
+                               l.denial_first_posted, {first_sql}, l.last_ins_paid, l.status_class, COALESCE(l.facility, 0),
+                               {line_answered_sql('l')}, l.first_charge_posted, l.primary_payer, l.plan, {pat_sql}, {join_sql},
+-                              {allowed_sql}
++                              {allowed_sql}, COALESCE(l.contractual, 0) + COALESCE(l.noncontractual, 0)
+                        FROM ema_lines l WHERE l.svc >= ?""", (SERVICE_FROM,)):
+                 key = (bill or self.bill_of_link.get(int(link)) or f"link:{link}", str(svc)[:10], cpt or "")
+                 e = self.ema.get(key)
+@@ -6098,10 +6102,10 @@ class _Facts:
+                                          "plan": (plan or "").strip() or None, "charges": 0, "ins_charges": 0,
+                                          "ins_paid": 0, "balance": 0, "nonroutine": 0, "den_first": None, "first_ans": None,
+                                          "last_paid": None, "status": set(), "facility": False, "answers": 0, "first_charge": None,
+-                                         "pat_paid": 0, "several": False, "allowed": 0}
++                                         "pat_paid": 0, "several": False, "allowed": 0, "adjusted": 0}
+                 e["links"].append(link)
+                 for k, v in (("charges", charges), ("ins_charges", ins_charges), ("ins_paid", ins), ("balance", bal),
+-                             ("nonroutine", nonroutine), ("answers", answers), ("pat_paid", pat)):
++                             ("nonroutine", nonroutine), ("answers", answers), ("pat_paid", pat), ("adjusted", adjusted)):
+                     e[k] += v or 0
+                 e["several"] = e["several"] or pat_join == "several"
+                 e["allowed"] = max(e["allowed"], int(allowed or 0))
+@@ -6720,14 +6724,16 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     (second_payer_medicaid), so a line counted at Medicaid's rate is a gap with no item unless an 835's item holds it:
+     C5's miss, or the owner's question on R3. Its reasons are read as the denial rule reads them (CO-42 and B6 are
+     routine: a line with only routine reasons is no denial); what the payer allowed onto the patient's share (the 835's
+-    PR 1-3 of its answers, or what EMA's allowed amount leaves beyond the insurance money) is the patient's, never the
+-    payer's: with what came in it settles the line at 80% of the usual amount, and an open line is worth what both
+-    leave; and a line whose charge EMA reversed (a claim voided: net charges at or below zero after a charge posting) is
+-    no money. When EMA's A/R names another claim id than the 835 whose check EMA posted on the line (_Facts.posted_835:
+-    the same date, code and patient), that bill's items of the service hold the line when nothing holds its own key, as
+-    they hold the 835's own line. A line whose claim EMA shows voided (its newest status) while its charge stays, with
+-    no item that holds it, is counted apart (voided: its count, its usual payment and the charge of one no usual payment
+-    sizes), never a gap with no item and never dropped."""
++    PR 1-3 of its answers, or what EMA's allowed amount leaves beyond the insurance money as far as EMA left it on the
++    patient's side: what the charge leaves past the insurance money and every adjustment, so a denial the payer priced and
++    EMA wrote off leaves the patient nothing) is the patient's, never the payer's: with what came in it settles the line
++    at 80% of the usual amount, and an open line is worth what both leave; and a line whose charge EMA reversed (a claim
++    voided: net charges at or below zero after a charge posting) is no money. When EMA's A/R names another claim id than
++    the 835 whose check EMA posted on the line (_Facts.posted_835: the same date, code and patient), that bill's items of
++    the service hold the line when nothing holds its own key, as they hold the 835's own line. A line whose claim EMA
++    shows voided (its newest status) while its charge stays, with no item that holds it, is counted apart (voided: its
++    count, its usual payment and the charge of one no usual payment sizes), never a gap with no item and never
++    dropped."""
+     from .ema_checks import _same_payer
+ 
+     def reached(e: dict) -> bool:
+@@ -6769,10 +6775,18 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         got = max(int(e["ins_paid"]), r835)
+         if second_medicaid and usual and usual <= got:
+             continue                            # nothing beyond Medicaid's rate: the first payer paid it
+-        # what the payer allowed onto the patient's share: the patient's to pay, never the payer's. The share the first payer
+-        # left (EMA's allowed amount beyond the insurance money) is what Medicaid as the second payer covers up to its rate,
+-        # never the member's to pay (the answer key's R3): only Medicaid's own patient share counts there
+-        moved = max(facts.patient_share(key, grp), 0 if second_medicaid else max(0, int(e["allowed"]) - int(e["ins_paid"])))
++        # what the payer allowed onto the patient's share: the patient's to pay, never the payer's. EMA's allowed amount
++        # beyond the insurance money is the patient's only as far as EMA left it on the patient's side, what the charge
++        # leaves past the insurance money and every adjustment (paid by the patient, adjusted there or owed: the ledger's
++        # identity): a denial the payer priced (its allowed amount reported, nothing put on the patient) that EMA wrote off
++        # left nothing there, and its allowed amount is the very money denied (detection lists it: EMA_DENIED, or the
++        # 835's own item; the review's denials_writeoffs-1). A line whose charge EMA holds no row of leaves nothing to read
++        # there. The share the first payer left (EMA's allowed amount beyond the insurance money) is what Medicaid as the
++        # second payer covers up to its rate, never the member's to pay (the answer key's R3): only Medicaid's own patient
++        # share counts there
++        left = max(0, int(e["charges"]) - int(e["ins_paid"]) - int(e["adjusted"]))
++        moved = max(facts.patient_share(key, grp),
++                    0 if second_medicaid else min(max(0, int(e["allowed"]) - int(e["ins_paid"])), left))
+         if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
+                 or (e["last_paid"] and e["last_paid"] > e["den_first"])):
+             continue
+diff --git a/tests/test_audit_review_fixes_denials_writeoffs.py b/tests/test_audit_review_fixes_denials_writeoffs.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d5700e318909414152300e404d2afed4caacb021
+--- /dev/null
++++ b/tests/test_audit_review_fixes_denials_writeoffs.py
+@@ -0,0 +1,144 @@
++"""
++Money on the table: the independent review's findings on how the weekly self-audit reads EMA's automatic write-offs
++(selfcheck._cov_auto_writeoffs), each pinned on the file store, the compact store and its image.
++
++denials_writeoffs-1. A priced denial: the payer priced a visit (its allowed amount reported), paid nothing of it and
++denied it (CO-97, bundled into a procedure paid the same day), with nothing put on the patient; EMA's posting rule wrote the
++denial off. The write-off rule read all of EMA's allowed amount beyond the insurance money as the patient's share, so the
++denied money itself settled the line and it left the audit silently, while detection lists it in Work now
++(EM_BUNDLED_NO_MODIFIER from the 835, EMA_DENIED from EMA's postings alone). EMA's allowed amount beyond the insurance money
++is the patient's only as far as EMA left it on the patient's side: what no payer paid and no adjustment wrote off.
++
++Invented data only (the builders of tests/test_selfcheck.py and tests/test_audit_money_rules.py, the invented bills
++ZZ00T...). Every EMA line keeps the ledger's own identity (balance = charges - insurance paid - contractual -
++non-contractual - patient paid - patient adjustments).
++"""
++from __future__ import annotations
++
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch.detect import Detector  # noqa: E402
++from tests.test_audit_money_rules import WO_POSTED, WO_SVC, _env, audit, gaps, kind, usual  # noqa: E402,F401
++from tests.test_selfcheck import ema_line, remit, set_item  # noqa: E402
++
++TODAY_IN_WINDOW = "2026-05-03"          # Cigna's appeal window from the Mar 28 answer is still open
++CAT = "auto_written_off_appealable"
++
++
++# ================================================================== denials_writeoffs-1: a priced denial EMA wrote off
++PRICED_KEY = "ZZ00T0631|2026-03-02|99214"
++
++
++def _reason(c, link: int, grp: str, carc: str, cls: str, contractual: int, noncontractual: int) -> None:
++    c.execute("""INSERT INTO ema_line_reasons (link, svc, cpt, grp, code, reason_class, payer, contractual, noncontractual, rows,
++                 first_posted, last_posted) VALUES (?, ?, '99214', ?, ?, ?, 'CIGNA', ?, ?, 1, ?, ?)""",
++              (link, WO_SVC, grp, carc, cls, contractual, noncontractual, WO_POSTED, WO_POSTED))
++
++
++def _visit_in_ema(c, link: int, *, ins_paid: int, co45: int, co97: int, open_on_patient: int, allowed: int,
++                  pr: str | None = None) -> None:
++    """EMA claim `link`'s 99214 (charged $200, seen Mar 2): Cigna's answer posted Mar 28 with EMA's allowed amount as given,
++    the insurance money as given, a CO-45 contractual cut and a CO-97 denial EMA's posting rule wrote off that day; what is
++    left of the charge is open on the patient (the balance). Claim status Resolved/Paid (zero balance on the insurer)."""
++    ema_line(c, link, svc=WO_SVC, cpt="99214", bill=f"ZZ00T{link:04d}", payer_group="Cigna", payer_kind="commercial",
++             charges=20000, ins_charges=20000, ins_paid=ins_paid, contractual=co45, noncontractual=co97, nonroutine=co97,
++             balance=20000 - ins_paid - co45 - co97, allowed=allowed, denial_first_posted=WO_POSTED, first_charge_posted=WO_SVC,
++             last_ins_paid=WO_POSTED if ins_paid else None, status_class="paid")
++    assert 20000 - ins_paid - co45 - co97 == open_on_patient          # the ledger's own identity holds
++    _reason(c, link, "CO", "97", "bundling", 0, co97)
++    if co45:
++        _reason(c, link, "CO", "45", "routine", co45, 0)
++    if pr:
++        _reason(c, link, "PR", pr, "patient", 0, 0)
++    c.commit()
++
++
++def _priced_denial_835(c) -> None:
++    """One Cigna claim: the biopsy paid, the visit priced at $110 and denied as bundled into it (no modifier 25). EMA's claim
++    status is claim-level: Resolved/Paid on every line, because the biopsy was paid."""
++    remit(c, WO_POSTED, "ZZ00T0631C001",
++          [("11102", 150, 100, [("CO", "45", 50)], WO_SVC),
++           ("99214", 200, 0, [("CO", "45", 90), ("CO", "97", 110)], WO_SVC, {"allowed": 110})],
++          payer="CIGNA", payer_id="CG001")
++    ema_line(c, 631, svc=WO_SVC, cpt="11102", bill="ZZ00T0631", payer_group="Cigna", payer_kind="commercial",
++             charges=15000, ins_charges=15000, ins_paid=10000, contractual=5000, balance=0, allowed=10000,
++             last_ins_paid=WO_POSTED, first_charge_posted=WO_SVC, status_class="paid")
++
++
++def _on_the_table(kind, key: str = PRICED_KEY) -> list[tuple]:
++    """Every line of the service the audit counts: a gap, listed, or held by a person's decision."""
++    kind.reopen()
++    audit(kind.conn, TODAY_IN_WINDOW)
++    return sorted((x["category"], x["cents"]) for lst in ("gap", "listed", "held")
++                  for x in gaps(kind.conn, lst=lst) if x["key"] == key)
++
++
++PRICED = {
++    # case: (an 835 on file, insurance paid, CO-45 cut, CO-97 written off, open on the patient, EMA's allowed amount;
++    # the money the audit must count on the table)
++    "ema_only_whole_charge_written_off": (False, 0, 0, 20000, 0, 11000, 11000),
++    "ema_only_co97_beside_co45": (False, 0, 9000, 11000, 0, 11000, 11000),
++    "835_on_file_ema_claim_paid_for_the_biopsy": (True, 0, 9000, 11000, 0, 11000, 11000),
++    "ema_only_part_paid_rest_denied": (False, 4000, 9000, 7000, 0, 11000, 7000),
++    "ema_only_part_paid_allowed_on_each_row": (False, 4000, 9000, 7000, 0, 33000, 7000),
++    "ema_only_copay_open_beside_the_denial": (False, 0, 9000, 9000, 2000, 11000, 9000),
++    "control_ema_allowed_nothing": (False, 0, 0, 20000, 0, 0, 11000),
++}
++
++
++@pytest.mark.parametrize("case", sorted(PRICED))
++def test_a_priced_denial_ema_wrote_off_is_money_on_the_table(kind, case):
++    """The payer priced the visit at its usual $110 and paid nothing (or $40) of it; nothing, or only a $20 copay, went on
++    the patient. The audit counts what the payment and the patient's share leave of the usual amount (no item holds it
++    here: a gap), whatever EMA's allowed amount says and whether or not an 835 is on file."""
++    c = kind.conn
++    with_835, ins_paid, co45, co97, open_on_patient, allowed, want = PRICED[case]
++    usual(c, code="99214", payer="CIGNA", payer_id="CG001", paid=110, charge=200)
++    if with_835:
++        _priced_denial_835(c)
++    _visit_in_ema(c, 631, ins_paid=ins_paid, co45=co45, co97=co97, open_on_patient=open_on_patient, allowed=allowed,
++                  pr="3" if open_on_patient else None)
++    got = _on_the_table(kind)
++    assert sum(cents for _cat, cents in got) == want, (case, got)
++    assert {cat for cat, _cents in got} <= {CAT, "denial_in_window"}, (case, got)
++
++
++def test_the_patients_share_still_settles_a_write_off_beside_it(kind):
++    """The rule's reading stands where the charge does leave the allowed amount to the patient: Cigna allowed $110 onto the
++    deductible (PR-1, open on the patient) and cut the other $90 under CO-97; EMA wrote off the $90. No money
++    (tests/test_audit_money_rules.py's ema_only_on_the_deductible, with the balance the ledger's identity gives)."""
++    c = kind.conn
++    usual(c, code="99214", payer="CIGNA", payer_id="CG001", paid=110, charge=200)
++    _visit_in_ema(c, 631, ins_paid=0, co45=0, co97=9000, open_on_patient=11000, allowed=11000, pr="1")
++    assert _on_the_table(kind) == []
++
++
++def test_detection_lists_the_priced_denial_and_the_audit_counts_it_with_that_item(kind):
++    """The real Detector on the world with the 835 on file lists the visit in Work now, worth $110 (D2: a visit priced and
++    denied as bundled, EM_BUNDLED_NO_MODIFIER). The audit counts the same money, listed by that item; once RemitWatch sets
++    the item aside by itself, a gap naming it."""
++    c = kind.conn
++    usual(c, code="99214", payer="CIGNA", payer_id="CG001", paid=110, charge=200)
++    _priced_denial_835(c)
++    _visit_in_ema(c, 631, ins_paid=0, co45=9000, co97=11000, open_on_patient=0, allowed=11000)
++    Detector(kind.store, "d1", today=TODAY_IN_WINDOW).run()
++    kind.reopen()
++    c = kind.conn
++    items = c.execute("""SELECT finding_id, signal, expected_cents - paid_cents FROM findings
++                         WHERE work_state IN ('work_now', 'waiting') AND procedure_code = '99214'""").fetchall()
++    assert [(s, cents) for _f, s, cents in items] == [("EM_BUNDLED_NO_MODIFIER", 11000)], items
++    fid = items[0][0]
++    audit(c, TODAY_IN_WINDOW)
++    listed = [(x["category"], x["cents"], x["finding_id"]) for x in gaps(c, lst="listed") if x["key"] == PRICED_KEY]
++    assert sum(cents for _cat, cents, _f in listed) == 11000 and {f for _c, _cents, f in listed} == {fid}, listed
++    assert not [x for x in gaps(c) if x["key"] == PRICED_KEY]
++    set_item(c, fid, status="resolved", work_state="done", auto_note="Invented automatic closure")
++    kind.reopen()
++    audit(kind.conn, TODAY_IN_WINDOW)
++    got = [(x["cents"], x["finding_id"]) for x in gaps(kind.conn) if x["key"] == PRICED_KEY]
++    assert sum(cents for cents, _f in got) == 11000 and {f for _cents, f in got} == {fid}, got
+-- 
+2.43.0
+

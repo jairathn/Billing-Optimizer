@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 11:58:12 +0000
-Subject: [PATCH 09/10] Tests: a spending account amount above zero adds to a
+Subject: [PATCH 09/11] Tests: a spending account amount above zero adds to a
  second payer's share on both sides (SB14 review)
 
 SB14 reads a second payer's share as PR 1, 2, 3 and 187 net, as detection does. Its tests set part or all of the share

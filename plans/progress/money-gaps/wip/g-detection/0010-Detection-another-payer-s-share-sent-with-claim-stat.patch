@@ -1,3 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 14:15:14 +0000
+Subject: [PATCH 10/10] Detection: another payer's share sent with claim status
+ 1 alone reads as the same share sent with claim status 2 (DN2 third review)
+
+684a1d1 left a supplement's share sent with claim status 1 after the denying payer's answer out of what the denial is
+measured on, but two rules still read only a share sent with claim status 2. When only the supplement's $0.88 with
+OA-23 came on the corrected claim (Medicare's own answer of it not on file), Medicare's denial was listed at $90 and the
+page said nothing; the same share sent with claim status 2 lists it at $72, Medicare's 80 percent (answered_worth,
+K14), 'Check first', with the hint that the primary's payment is probably on a remittance that is not on file
+(archive_rules.second_payer_share). Not only supplements: another payer's status 1 payment with OA-23, under half of the
+denying payer's amount, left that denial at $90 with no hint where status 2 gives the hint.
+
+Both rules now read another payer's status 1 or 19 answer processed after another payer's (CARC 22 or 23 on its line or
+its claim, fx-ledger-r1-3) as that share. second_payer_share takes it as a secondary's answer, and never as a primary
+payment on file. answered_worth counts it as another payer's coinsurance on a Medicare denial, and reads whose answer it
+is by the payer group, as later_payment does (_another_payers_share, now one rule for both): Medicare's own answer under
+another payer id is its own payment, never another payer's share. The candidate compared payer ids only, and sized such
+a token of Medicare's $3.50 at $68.50 left of $72 instead of $86.50 of $90.
+
+What changes on the lists, as for the share sent with claim status 2 already:
+- the share alone: $72, 'Check first', with the hint, where it was $90 with no hint (for another payer's share under
+  half on a denial that is not Medicare's: the hint, the size kept);
+- a Medicare denial a supplement's status 1 share came before, with no Medicare payment standing: sized at Medicare's
+  80 percent ($72, no hint), where it was $90;
+- a supplement's status 1 share alone of half of Medicare's 80 percent or more but under half of the full amount ($40
+  of $90): the denial is sized at $72 and closes on it as paid ($40 recovered), as paid_cover counts a second payer's
+  payment of half the amount or more, where it was listed at $90. The weekly self-audit counts the other $50 as a gap,
+  with either claim status.
+
+Unchanged: Medicare's token with the share ($85.62 left), a share of half the full amount or more (closed), the
+supplement's status 1 answer with no CARC 22 or 23 (the payer that pays first: closed, its size kept), the denying
+payer's own answer after another payer's (its own payment), and a person's status on the item, kept on the next run.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/archive_rules.py          |  32 +++---
+ remitwatch/detect.py                 |  30 ++++--
+ tests/test_detect_more_money_gaps.py | 150 ++++++++++++++++++++++++++-
+ 3 files changed, 191 insertions(+), 21 deletions(-)
+
 diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
 index 68e9defd72461f4d2334be620618e47ea1a73033..320a218ea1e36434a95cfa1c22dc78bc56363b9c 100644
 --- a/remitwatch/archive_rules.py
@@ -290,3 +333,6 @@ index fb08f6d0bfe744785813d7ecea4e4fb525d6387c..7895783ef8e9a40e6ea2eabe2563105e
  # ================================================================== TB7: taken back, then answered again with $0 and no reason
  # The payer's remittances as 835 text (the ledger pairs a reversal with the payment it takes back by the payer, the claim's
  # payer number and the amount; the claims carry a patient, as every real remittance does)
+-- 
+2.43.0
+
