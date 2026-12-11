@@ -12,8 +12,9 @@ filing limit for the service has not passed, the item is routed by its own denia
 reverse the write-off. A payer's own late-filing denial (an 835 with CO-29), and a write-off after the filing limit
 passed, keep the late-filing step.
 
-Invented data only (the builders of tests/test_states.py, tests/ema_fixtures.py), on the server's store with its ledger
-and on the dashboard's copy the serverless site serves.
+Invented data only (the builders of tests/test_states.py, tests/ema_fixtures.py), on the server's store file with its
+ledger and on the compact image the serverless cycle analyses (the review of 11 Dec 2026, L6), each with the dashboard's
+copy the serverless site serves built from it.
 """
 from __future__ import annotations
 
@@ -24,7 +25,8 @@ import pytest
 from remitwatch import ema_checks as ec, settled, states, story
 from tests import ema_fixtures as F
 from tests.test_states import SVC, adj, charge, item, later, line_key, ln, load, remit, pay
-from tests.test_story import _env, dashboard_copy, ledger, store  # noqa: F401  (fixtures, as the suite imports them)
+from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
+from tests.test_story import _env, dashboard_copy, ledger  # noqa: F401  (fixtures, as the suite imports them)
 
 D = dt.date
 P = F.PAYERS

@@ -12,7 +12,8 @@ follow_up_nothing_sent, route corrected, the kind "Fix and resubmit"), by Medica
 Only where an 837 would show the fix: traditional Medicare's new claim after MA130 goes through the clearinghouse. A claim
 sent after the answer, an 837 feed that ends before the follow-up date, a follow-up date still ahead and another payer's
 denial (a corrected claim can go through its portal, which leaves no 837) keep their rules. Invented data only (the
-builders of tests/test_states.py and tests/test_guard_a.py), on the server's store and on the dashboard's copy.
+builders of tests/test_states.py and tests/test_guard_a.py), on the server's store file and on the compact image the
+serverless cycle analyses (the review of 11 Dec 2026, L6), each with the dashboard's copy built from it.
 """
 from __future__ import annotations
 
@@ -24,7 +25,8 @@ from remitwatch import states, story, x12_837
 from tests import ema_fixtures as F
 from tests.test_guard_a import ar_line, send_837
 from tests.test_states import item, line_key, ln, pay, remit
-from tests.test_story import _env, dashboard_copy, ledger, store  # noqa: F401  (fixtures, as the suite imports them)
+from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
+from tests.test_story import _env, dashboard_copy, ledger  # noqa: F401  (fixtures, as the suite imports them)
 
 D = dt.date
 P = F.PAYERS
