@@ -44,12 +44,16 @@ WORK_TYPES: list[dict] = [
      "how": "EMA shows the claim sent and unpaid, and no answer from the payer has come back. Look it up on the payer's portal "
             "(or call). Not on file: send it again within the first-filing limit (see the filing window on the item). Rejected: "
             "correct it in EMA and send it again. Denied or paid: get the remittance or the EOB and work it here."},
-    {"key": "follow", "label": "Follow up on work done", "needs": "The item's history, and the payer's portal or phone line",
-     "short": "Done once and nothing came, or the payer answered: follow up.",
-     # states.WORK_AGAIN: an item back in Work now after its work (route_of's 'call' route), whatever its signal's own kind
-     "how": "Someone already worked this item (the claim sent again, an appeal, the second payer billed, a call) and the payer "
-            "has not answered in its usual time, or answered and its answer needs working. Read what was done in the item's "
-            "history, look the claim up on the payer's portal or call, then work the answer or record what you found."},
+    {"key": "follow", "label": "Follow up with the payer", "needs": "The item's history, and the payer's portal or phone line",
+     "short": "Ask the payer where it stands, or work its answer.",
+     # states.WORK_AGAIN: an item in Work now under a follow-up rule (route_of's 'call' route), whatever its signal's own
+     # kind. Not every one follows a person's work (a payer forwarded the claim or said it paid; the archive's reversal), so
+     # the words never say someone worked it (the review of 11 Dec 2026)
+     "how": "The payer owes an answer, or gave one that needs working. Work sent to it may have had no answer in its usual "
+            "time (a claim sent again, an appeal, the second payer billed, a call). It may have answered, paid short or taken "
+            "its answer back. Or it said it paid or forwarded the claim and nothing came. The item's next step says what "
+            "happened and what to ask: look the claim up on the payer's portal or call, then work the answer or record what "
+            "you found."},
     {"key": "bill", "label": "Bill the second payer", "needs": "The first payer's remittance and the second payer's details in EMA",
      "short": "Send the claim to the second payer.",
      "how": "The first payer paid and left a share a second payer on file should pay, and nothing has come from it. Send the "

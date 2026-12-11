@@ -325,13 +325,15 @@ A sweep of every listed item found items already worked or settled that the rule
 - A whole-claim denial whose code the practice replaced on a corrected claim that the payer paid is done, recoded, when
   every unpaid service on it was replaced that way.
 - An item back in Work now after its work is listed under the work due now, never under its first problem's kind (the
-  owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, or a
-  payer's answer to the work, is "Follow up on work done"; a billing note RemitWatch cannot read, EMA showing the line
-  settled or the patient paying what the payer put on the practice is "Check first". So is an item the trace put back on
-  Work now (something happened on its claim since it was listed, and its wait passed or a payer answered since): its next
-  step says what happened ("Check it before working it"), never the appeal of its first denial. Every list, count, Today's
-  plan and the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was
-  done on hover and the last day to file beside it. None of these is ever appealed in bulk. "Chase the payer" stays every
+  owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, a payer's
+  answer to the work, or a payer that said it paid or forwarded the claim and sent nothing, is "Follow up with the payer";
+  a billing note RemitWatch cannot read, EMA showing the line settled or the patient paying what the payer put on the
+  practice is "Check first". So is an item the trace put back on Work now (something happened on its claim since it was
+  listed, and its wait passed or a payer answered since): its next step says what happened ("Check it before working it"),
+  never the appeal of its first denial. Every list, count, Today's plan and the export say so, and the item's row says
+  "Follow up now" or "Check first" where its date goes, with what happened on hover and the last day to file beside it.
+  Neither says someone worked the item: under some of these rules nobody at the practice did anything (a payer forwarded
+  the claim, EMA shows the line settled). None of these is ever appealed in bulk. "Chase the payer" stays every
   claim no payer ever answered, worked once or not: one sent again and still unanswered, or forwarded to a carrier that
   never paid, is counted in Today's "Chase claims the payer never answered", and its row says "Follow up now".
 

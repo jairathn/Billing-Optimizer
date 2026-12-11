@@ -1,9 +1,11 @@
 // The owner, 11 Dec 2026 (invented data): items "already worked" kept reaching the practice manager. A Work row back in Work
-// now after its work (a second payer billed since with no answer, a billing note in EMA RemitWatch cannot read) says what
-// is due now: its kind of work is the one its state rule names (the brief's work_again, states.WORK_AGAIN), its date cell
-// "Follow up now" (its kind Follow up on work done) or "Check first" with what was done on hover, never its first problem's
-// kind and verb ("Bill the second
-// payer", "Bill by"). Rows with nothing done keep theirs; a row a person sent says Sent.
+// now under a follow-up or a check (a second payer billed since with no answer, a billing note in EMA RemitWatch cannot
+// read) says what is due now: its kind of work is the one its state rule names (the brief's work_again, states.WORK_AGAIN),
+// its date cell "Follow up now" (its kind Follow up with the payer) or "Check first" with what happened on hover, never its
+// first problem's kind and verb ("Bill the second payer", "Bill by"). Rows with nothing done keep theirs; a row a person
+// sent says Sent. Neither the row nor its kind says the item was worked: under some of these rules nobody at the practice
+// did anything (the review of 11 Dec 2026: the archive's likely payment, EMA's settled line, a claim a payer forwarded
+// that the carrier never paid, an informational remittance's money that never came, a secondary's short payment).
 // Usage: node worked_row_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
@@ -34,6 +36,20 @@ const cases = {
   // the same claim answered since the work: a follow-up
   chase_answered: row({ finding_id: 'w8', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'work_answered', state_basis: BASIS }),
 };
+// rules under which nobody at the practice did anything: never "worked" on the row or in its kind
+const NOBODY = {
+  check_first: row({ finding_id: 'n1', signal: 'DENIED_MEDICAL_NECESSITY', actionable: 'appeal', carc: '50', state_rule: 'check_first',
+                     state_basis: 'The 835 archive shows it was probably paid already' }),
+  settled_in_ema: row({ finding_id: 'n2', signal: 'DENIED_AUTH', actionable: 'appeal', carc: '197', state_rule: 'settled_in_ema',
+                        state_basis: 'EMA shows this line settled: insurance paid $50.00, the patient paid $0.00, $0.00 open' }),
+  forwarded_late: row({ finding_id: 'n3', signal: 'FORWARDED_TO_CARRIER', actionable: 'review', state_rule: 'forwarded_late',
+                        state_basis: 'Forwarded to Plan B on Sep 20, 2026: nothing has come by Nov 4, 2026; ask Plan B for it' }),
+  payment_never_arrived: row({ finding_id: 'n4', signal: 'REMIT_NOT_POSTED', state_rule: 'payment_never_arrived',
+                               state_basis: "The payer's informational remittance reported this paid, but no payment came with it or after it" }),
+  second_role_short: row({ finding_id: 'n5', signal: 'UNDERPAID_VS_OWN_RATE', actionable: 'appeal', state_rule: 'second_role_short',
+                          state_basis: 'The payer paid as secondary less than it owes for the service in that role' }),
+};
+Object.assign(cases, NOBODY);
 const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
 const kind = h => { const m = h.match(/<span class="kind [^"]*">([^<]*)<\/span>/); return m ? m[1] : null; };
@@ -43,14 +59,17 @@ const unesc = s => String(s || '').replace(/&#39;|&#x27;/g, "'").replace(/&quot;
 const checks = {
   bill_open: out.bill_open.kind === label('bill') && /^Bill by Jan 15/.test(out.bill_open.due.l1),
   bill_again: out.bill_again.kind === label('follow') && out.bill_again.due.l1 === 'Follow up now'
-    && /worked before; file by Jan 15/.test(out.bill_again.due.l2) && unesc(out.bill_again.due.title) === BASIS,
+    && /^file by Jan 15/.test(out.bill_again.due.l2) && unesc(out.bill_again.due.title) === BASIS,
   auth_note: out.auth_note.kind === label('check') && out.auth_note.due.l1 === 'Check first' && unesc(out.auth_note.due.title) === NOTE,
   auth_open: out.auth_open.kind === label('auth') && /^Appeal by Jan 15/.test(out.auth_open.due.l1),
   sent: /^Sent /.test(out.sent.due.l1),
   // a window already closed is never offered as the day to file by
-  closed_window: out.closed_window.due.l1 === 'Follow up now' && out.closed_window.due.l2 === 'worked before',
+  closed_window: out.closed_window.due.l1 === 'Follow up now' && !/file by/.test(out.closed_window.due.l2),
   chase_again: out.chase_again.kind === label('chase') && out.chase_again.due.l1 === 'Follow up now',
   chase_answered: out.chase_answered.kind === label('follow') && out.chase_answered.due.l1 === 'Follow up now',
+  // nobody worked these: their rows and kinds say what is due, never that someone worked them
+  nobody: Object.keys(NOBODY).every(k => out[k].due && !/worked/i.test(out[k].due.l1 + ' ' + out[k].due.l2)
+    && [label('follow'), label('check'), label('chase')].includes(out[k].kind) && !/work done|worked/i.test(out[k].kind)),
   // today.js's kindFor reads the same table
   kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'follow' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
     && ctx.kindFor(BRIEF, cases.bill_open) === 'bill' && ctx.kindFor(BRIEF, cases.chase_again) === 'chase'

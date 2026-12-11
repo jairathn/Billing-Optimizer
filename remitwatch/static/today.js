@@ -64,7 +64,7 @@ async function goWorkFirst(filt, label){
   openDetail(ids[0], {walk: true});
 }
 // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
-// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); else by its signal (signalKindFor).
+// due now (b.work_again, from states.WORK_AGAIN: follow up with the payer, or check first); else by its signal (signalKindFor).
 // A claim no payer ever answered stays "chase" while its follow-up has had no answer either (b.still_unanswered, from
 // states.STILL_UNANSWERED), as Today's "Chase claims the payer never answered" counts it
 function kindFor(b, r){

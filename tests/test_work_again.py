@@ -4,7 +4,7 @@ An item back in Work now after its work was done takes the kind of work its stat
 The owner, 11 Dec 2026: the practice manager kept meeting items on the lists that were "already worked". A second payer
 billed weeks ago with no answer since was listed as "Bill the second payer, bill by ...", a denial with a billing note in EMA
 that RemitWatch cannot read as "Get the authorization": the kind of work came from the item's signal alone, while its state
-said a follow-up (route_of's 'call' route: "Follow up on work done", a kind of its own, so "Chase the payer" stays the
+said a follow-up (route_of's 'call' route: "Follow up with the payer", a kind of its own, so "Chase the payer" stays the
 claims no payer ever answered) or a check first ('decide') was due. Now every list, count, export and row reads
 the kind from the state rule where it names one (states.WORK_AGAIN): insights.work_type, insights.kind_sql, Today's work,
 the Worklist's kind counts, the brief's work_again, and the rows (today.js kindFor, desk.js dueOf: tests/worked_row_check.js).
@@ -330,10 +330,23 @@ def test_the_chase_step_counts_every_claim_no_payer_answered_worked_once_or_not(
     assert b["still_unanswered"] == sorted(states.STILL_UNANSWERED)            # the rows' copy of the rule (today.js kindFor)
 
 
+def test_the_follow_up_kind_never_says_the_item_was_worked():
+    """The review of 11 Dec 2026: the kind was "Follow up on work done", and its words said "Someone already worked this
+    item", on rows, in the export, in Ask and on Today, though under some of its rules nobody at the practice did anything
+    (a payer forwarded the claim to a carrier that never paid, an informational remittance's money never came, a payer paid
+    short as secondary, the archive's follow-up after a payer took its answer back). Its words say what is due."""
+    import re
+    follow = next(t for t in insights.WORK_TYPES if t["key"] == "follow")
+    assert follow["label"] == "Follow up with the payer"
+    words = " ".join(str(follow[k]) for k in ("label", "short", "how", "needs"))
+    assert not re.search(r"(?i)\b(already|worked|work done)\b", words), words
+
+
 def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
     """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
-    tables: a second payer billed since says Follow up on work done and Follow up now, the state's words on hover; a note EMA
-    holds says Check first; the same kinds with nothing done keep their first problem's kind and date."""
+    tables: a second payer billed since says Follow up with the payer and Follow up now, the state's words on hover; a note
+    EMA holds says Check first; the same kinds with nothing done keep their first problem's kind and date; and no row under
+    a rule nobody at the practice acted on says the item was worked."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
