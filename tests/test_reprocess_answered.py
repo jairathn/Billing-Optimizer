@@ -70,10 +70,11 @@ def _world(s, ledger, tmp_path, *, follow: D = D(2025, 6, 20), action: str = "Ad
     mc = P["medicare"]
     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=VISIT, cpt=CODE, current=820, denial=820, status="Denied",
                    action=action, follow=follow, aging=D(2026, 4, 10), primary=mc, note="Test note: fixture claim reviewed")]
-    # `posted_after`: what EMA posted on the line after Medicare's answer, as (day, dollars): a takeback of its payment is
-    # negative, a payment positive (each on a check no 835 of this bill carries)
-    after = [pay(F.link_no(1), F.check_no(10 + i), dollars, cpt=CODE, svc=VISIT, posted=day_, payer=mc)
-             for i, (day_, dollars) in enumerate(posted_after)]
+    # `posted_after`: what EMA posted on the line after Medicare's answer, as (day, dollars) or (day, dollars, payer): a
+    # takeback of its payment is negative, a payment positive (each on a check no 835 of this bill carries), under the EMA
+    # payer name `mc` unless another is given
+    after = [pay(F.link_no(1), F.check_no(10 + i), p_[1], cpt=CODE, svc=VISIT, posted=p_[0], payer=(p_[2] if len(p_) > 2 else mc))
+             for i, p_ in enumerate(posted_after)]
     load(s, ledger, tmp_path, [charge(F.link_no(1), cpt=CODE, amount=820, svc=VISIT, status="Denied", primary=mc, payer=mc), *after,
                                later(posted=D(2026, 4, 10))], ar_rows=ar)
 
@@ -97,8 +98,14 @@ def test_an_answered_reprocessing_request_whose_follow_up_passed_in_time_is_lost
 
 def test_a_takeback_posted_in_ema_after_the_answer_is_no_new_answer(store, ledger, tmp_path):
     """Medicare's recoupment of the payment it took back, posted on the line weeks after its answer (a negative posting on
-    the check that offset it), is no answer of the claim: the request was still answered by the reprocessing."""
-    _world(store, ledger, tmp_path, posted_after=((D(2025, 5, 30), -540),))
+    the check that offset it), is no answer of the claim: the request was still answered by the reprocessing. The posting is
+    under the payer name EMA gives the denying contractor itself, so the states read it as that payer's posting (the
+    review of 11 Dec 2026, L1: under another of its names the rule had never read it, and the test showed nothing)."""
+    from remitwatch import states as S
+    _world(store, ledger, tmp_path, posted_after=((D(2025, 5, 30), -540, MEDICARE),))
+    f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
+    fx = S.facts_of(store.conn, [f], today=TODAY)["F1"]
+    assert [a["paid"] for a in S._payer_answers_after(fx, dd(102))] == [-54000], "the takeback is read as the payer's own posting"
     x = _state(store)
     assert (x["work_state"], x["rule"]) == ("expired", "reprocess_answered_expired"), (x["rule"], x["state_basis"])
 
