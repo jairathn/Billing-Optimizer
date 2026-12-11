@@ -1,9 +1,12 @@
 """
 The weekly self-audit's rule for EMA's automatic write-offs (auto_written_off_appealable) and the denials beside it, read
 as detection and the owner's decisions read the same lines (plans/progress/money-gaps.md, the write-off kind's AW6a,
-AW6c, AW9b and AW8 (ii) and the denial kind's DN8): an accepted payer-policy pattern holds its lines, for the reasons its
-evidence named, a write-off pattern that names a modifier holds the lines billed with it, the payer who denied dates and
-sizes the line, and a Medicaid second payer owes nothing beyond its rate.
+AW6c, AW9b, AW8 (ii), AW9a, AW2 and AW10 and the denial kind's DN8): an accepted payer-policy pattern holds its lines,
+for every reason the evidence of the decided pattern named; a write-off pattern that names a modifier holds the lines
+billed with it; the payer who denied dates and sizes the line; a Medicaid second payer owes nothing beyond its rate, and
+the share it covers is never the member's; the item under the bill of the 835 EMA posted on a line holds it when the
+A/R names another claim id; the window runs from that 835's payment date; and a claim EMA voided with its charge kept is
+counted apart, never a gap.
 
 Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
 builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every

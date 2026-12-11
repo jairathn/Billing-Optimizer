@@ -6011,11 +6011,10 @@ class _Facts:
         line, those whose check the ledger matched to an 835 payment exactly (ema_line_payments.trace_key), and on that
         payment the lines of the same date of service and code (the code billed), as {key: [(bill, the 835's payment
         date, the day EMA posted it, same, the payer EMA posted it under)]}. `same`: the 835's line is the service's own
-        (its bill is the line's), or
-        its claim names the same patient as EMA's line (its name or its corrected name, keyed as EMA keys a name):
-        another patient's line on the same check never is. One join of these lines' postings (ema_line_payments' own
-        key) and one pass over the 835 lines of their payments (temp.sc_svc); a claim's patient is read (its own key)
-        only for a line under another bill."""
+        (its bill is the line's), or its claim names the same patient as EMA's line (its name or its corrected name,
+        keyed as EMA keys a name): another patient's line on the same check never is. One join of these lines' postings
+        (ema_line_payments' own key) and one pass over the 835 lines of their payments (temp.sc_svc); a claim's patient
+        is read (its own key) only for a line under another bill."""
         conn, out = self.conn, {}
         if not self.has_835 or not _has_table(conn, "ema_line_payments"):
             return out
