@@ -5409,11 +5409,13 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
 # what a rule counts apart from its lines, never a line and never in the dollars on the table (each row's own figures):
 # payments too recent or too old to check against EMA (unchecked), a denial part paid with no usual payment to judge it,
 # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
-# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines)
+# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
+# write-off on a claim EMA shows voided while its charge stays on the line and no item lists it (voided: its usual
+# payment, and the charge of the lines no usual payment sizes)
 NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
-                "not_chased_n", "not_chased_cents")
+                "not_chased_n", "not_chased_cents", "voided_n", "voided_cents", "voided_charge_cents")
 PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
 PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
 WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
@@ -6512,7 +6514,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     of the usual amount, and an open line is worth what both leave; and a line whose charge EMA reversed (a claim
     voided: net charges at or below zero after a charge posting) is no money. When EMA's A/R names another claim id than
     the 835 whose check EMA posted on the line (_Facts.posted_835: the same date, code and patient), that bill's items
-    of the service hold the line when nothing holds its own key, as they hold the 835's own line."""
+    of the service hold the line when nothing holds its own key, as they hold the 835's own line. A line whose claim EMA
+    shows voided (its newest status) while its charge stays, with no item that holds it, is counted apart (voided: its
+    count, its usual payment and the charge of one no usual payment sizes), never a gap with no item and never dropped."""
     from .ema_checks import _same_payer
 
     def reached(e: dict) -> bool:
@@ -6601,6 +6605,13 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         mod = facts.first_mod(key) if held is None and facts.accepts else ""
         if held is None and (any(facts.accepted(grp, key[2], mod, c) for c in top) or facts.policy_holds(grp, key[2], key[1], top)):
             held = "reason"                     # a pattern the owner's write-off or payer policy accepts: the owner decided
+        if held is None and e["status"] == {"void"} and deadline >= facts.today:
+            # EMA's newest status says the claim was voided while its charge stays on the line (EMA contradicting itself: a
+            # claim voided by mistake and never sent again is money, a void whose charge was never reversed is none), and no
+            # item lists it (detection's C5 leaves voided lines out): counted apart in its row, never a gap with no item and
+            # never dropped; past its window it is counted past its window, as any line is
+            facts.note("auto_written_off_appealable", voided_n=1, voided_cents=cents, voided_charge_cents=0 if usual else amount)
+            continue
         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
         # what is left beyond it: _one_per_kind)
         ln = {"key": "|".join(key), "category": "auto_written_off_appealable", "reason": ",".join(top) or "posting_rule",
@@ -8383,6 +8394,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
     if r.get("not_chased_n"):
         out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
                    "does not chase these codes' takebacks; not counted.")
+    if r.get("voided_n"):
+        out.append(f"{_lines_word(r['voided_n'])} written off on claims EMA shows as voided while the charge stays on the line "
+                   f"({_late_words(r['voided_n'], r['voided_cents'], r['voided_charge_cents'], 'lines with none')}): no item lists "
+                   "them. Check each claim in EMA: send it again if it was voided by mistake, or reverse its charge. Not counted.")
     if r.get("to_patient_n"):
         out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
                    "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")

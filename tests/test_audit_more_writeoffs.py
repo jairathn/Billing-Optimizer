@@ -633,3 +633,63 @@ def test_a_line_the_835_denied_is_past_its_window_when_detection_lets_its_item_e
     sc.self_audit(kstore.conn, today="2026-05-20", force=True, why="world")
     assert not mine("gap") and not mine("listed")
     assert [x for x in mine("past_window")] == [(CAT, "2026-05-10")]
+
+
+# ============================================================================== AW10: a claim EMA voided with its charge kept
+def test_a_write_off_on_a_claim_ema_voided_with_its_charge_kept_is_counted_apart_never_a_gap(kind):
+    """EMA's newest status for claim 721's line says voided while its charge stays on the line (EMA contradicting itself: a
+    claim voided by mistake and never sent again is money, a void whose charge was never reversed is none). No item lists
+    it (detection's C5 leaves voided lines out): it is counted apart in the denials row, with its usual payment, never a gap
+    with no item and never dropped; with no usual payment on file (bill 722, an 11104), with its charge. An item that lists
+    such a line still lists it (bill 723); a service one of whose EMA claims is voided and another is not still counts
+    (bill 724); and a voided line past its window is counted past its window as before (bill 725)."""
+    c = kind.conn
+    usual(c, code="11102", paid=100, charge=200, **BC)
+    for n, code in ((721, "11102"), (722, "11104"), (723, "11102"), (724, "11102")):
+        written_off(c, n, code=code, reasons=(("CO", "18", "duplicate"),), charges=20000, written=20000, status_class="void")
+    written_off(c, 7240, bill="ZZ00T0724", code="11102", reasons=(("CO", "18", "duplicate"),), charges=20000, written=20000)
+    written_off(c, 725, svc="2025-06-02", code="11102", group="Medicare (other)", kind="medicare", payer=MC_EMA, posted="2025-06-20",
+                reasons=(("CO", "18", "duplicate"),), charges=20000, written=20000, status_class="void")
+    add_item(c, f"{723:024d}", signal="DENIED_DUPLICATE_UNPAID", patient_control_number="ZZ00T0723C001", procedure_code="11102",
+             payer_group="Anthem / BCBS", payer_name="BLUE CROSS TEST")
+    kind.reopen()
+    a = audit(kind.conn, TODAY)
+    lists = {lst: [(x["key"], x["cents"]) for x in gaps(kind.conn, lst=lst) if x["category"] == CAT] for lst in ("gap", "listed")}
+    assert lists == {"gap": [("ZZ00T0724|2026-03-02|11102", 10000)], "listed": [("ZZ00T0723|2026-03-02|11102", 10000)]}
+    d = a["rows"]["denials"]
+    assert (d["voided_n"], d["voided_cents"], d["voided_charge_cents"]) == (2, 10000, 20000)
+    assert (a["past_window"]["denials"]["n"], a["past_window"]["denials"]["unsized_n"]) == (1, 1)
+    words = " ".join(next(x for x in sc.money_table(kind.conn, TODAY)["latest"]["rows"] if x["key"] == "denials")["notes"])
+    assert ("2 lines written off on claims EMA shows as voided while the charge stays on the line (about $100 at the usual "
+            "payment, and $200 charged on lines with none): no item lists them.") in words
+
+
+@pytest.mark.parametrize("with_835", [False, True], ids=["ema_only", "with_835"])
+def test_a_claim_ema_voided_with_its_charge_left_on_is_counted_apart_or_listed(kstore, ledger, tmp_path, with_835):
+    """The real run: EMA claim 3's 11102 was denied CO-18 at its first answer (Mar 28) and written off; on Apr 2 the claim's
+    status became Inactive/Voided, its charge left on the line. With no 835 (a paper answer) detection lists nothing (C5
+    leaves voids out): the audit counts it apart, never a gap with no item. With the 835 on file, detection's 835 rule lists
+    it, void or not, and the audit sees it listed."""
+    svc = D(2026, 3, 2)
+    s = svc.isoformat()
+    history(kstore, {"11102": (200, 100)})
+    chk = F.check_no(3) if with_835 else "PAPER-3"
+    if with_835:
+        remit_835(kstore, trace=chk, paid_on="2026-03-26", claims=[{"pcn": F.claim_id(3), "lines": [(s, "11102", 200, 0, [("CO", "18", 200)])]}])
+    rows = [charge(F.link_no(3), cpt="11102", amount=200, svc=svc),
+            pay(F.link_no(3), chk, 0, cpt="11102", svc=svc, posted=D(2026, 3, 28)),
+            adj(F.link_no(3), "CO-18", 200, cpt="11102", svc=svc, posted=D(2026, 3, 28)),
+            F.production_row(link=F.link_no(3), cpt="11102", charges=0, svc=svc, posted=D(2026, 4, 2), status="Inactive/Voided"),
+            later_charge()]
+    load(kstore, ledger, tmp_path, rows)
+    run(kstore, today=TODAY)
+    s_ = sc.self_audit(kstore.conn, today=TODAY, force=True, why="world")
+    mine = {lst: [x["finding_id"] for x in sc.audit_lists(kstore.conn, lst, limit=10_000)
+                  if x["category"] == CAT and x["key"].endswith("|2026-03-02|11102")] for lst in ("gap", "listed")}
+    d = s_["rows"]["denials"]
+    if with_835:
+        f = [x for x in items(kstore) if x["procedure_code"] == "11102"]
+        assert [x["signal"] for x in f] == ["DENIED_DUPLICATE_UNPAID"]
+        assert mine == {"gap": [], "listed": [f[0]["finding_id"]]} and d["voided_n"] == 0
+    else:
+        assert mine == {"gap": [], "listed": []} and (d["voided_n"], d["voided_cents"]) == (1, 10000)
