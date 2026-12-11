@@ -7329,28 +7329,57 @@ def _b6_table(conn: sqlite3.Connection) -> None:
 
 
 # the place of service a claim id's latest 837 names, as detection reads it for a line whose remittance names none
-# (_fill_setting): a correction (frequency 7) over the claim first sent, then the newest file; kept for the claim ids it
-# puts in a facility setting only (any other place of service is an office's, as no place of service is)
+# (_fill_setting): a correction (frequency 7) over the claim first sent, then the newest file. An office's place of service
+# is kept too: a line it names is never one whose setting nothing names (_short_pay_lines)
 POS_837_SQL = """SELECT pcn, pos FROM (
                      SELECT patient_control_number AS pcn, TRIM(place_of_service) AS pos,
                             ROW_NUMBER() OVER (PARTITION BY patient_control_number
                                                ORDER BY COALESCE(TRIM(frequency_code), '') = '7' DESC, COALESCE(bht_created, '') DESC,
                                                         claim_837_key DESC) AS rn
                      FROM claims_837 WHERE patient_control_number IS NOT NULL AND COALESCE(TRIM(place_of_service), '') <> '')
-                 WHERE rn = 1 AND pos IN ({marks})"""
+                 WHERE rn = 1"""
 POS_837_COLS = {"patient_control_number", "place_of_service", "frequency_code", "bht_created", "claim_837_key"}
+# each claim id's EMA location, as detection reads it (Detector.claim_location): the one most of its EMA rows name, a tie
+# to the first by name
+LOCATION_SQL = """SELECT claim_id, location FROM (
+                      SELECT claim_id, location, ROW_NUMBER() OVER (PARTITION BY claim_id ORDER BY COUNT(*) DESC, location) AS rn
+                      FROM ema_rows WHERE claim_id IS NOT NULL AND location IS NOT NULL GROUP BY claim_id, location)
+                  WHERE rn = 1"""
+# the places of service the remittances name for the claims of each EMA location, one vote a claim (detection's
+# _location_settings): a location is one setting where LOCATION_MIN_CLAIMS or more claims vote and LOCATION_SHARE of them
+# name one place of service (a surgery center)
+LOCATION_VOTES_SQL = """SELECT s.location, c.facility_type_code, COUNT(*)
+                        FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
+                        JOIN temp.sc_loc s ON s.pcn = c.patient_control_number
+                        WHERE COALESCE(t.superseded, 0) = 0 AND COALESCE(c.facility_type_code, '') <> ''
+                          AND EXISTS (SELECT 1 FROM lines l WHERE l.claim_key = c.claim_key)
+                        GROUP BY s.location, c.facility_type_code"""
+LOCATION_MIN_CLAIMS, LOCATION_SHARE = 20, 0.9
 
 
 def _pos_table(conn: sqlite3.Connection) -> None:
-    """temp.sc_pos: the claim ids whose latest 837 puts them in a facility setting (POS_837_SQL), with that place of
-    service, for SHORT_PAY_SQL's lines whose remittance names none. One grouped pass over the 837s, kept by claim id (its
-    primary key indexes it); empty where the store holds no 837. Dropped by its caller."""
-    from .codes import FACILITY_POS
-    conn.execute("DROP TABLE IF EXISTS temp.sc_pos")
+    """temp.sc_pos: the place of service of each claim id whose remittance may name none, as detection fills it
+    (_fill_setting), for SHORT_PAY_SQL: the one its latest 837 names (POS_837_SQL), else, for a claim id no 837 places, the
+    one its EMA location's claims name where the location is one setting (LOCATION_SQL, LOCATION_VOTES_SQL). Grouped
+    passes over the 837s, the EMA rows and the claims, kept by claim id (its primary key indexes it); empty where the
+    store holds neither. Dropped by its caller, with temp.sc_loc."""
+    for tb in ("sc_pos", "sc_loc"):
+        conn.execute(f"DROP TABLE IF EXISTS temp.{tb}")
     conn.execute("CREATE TEMP TABLE sc_pos (pcn TEXT PRIMARY KEY, pos TEXT)")
     if POS_837_COLS <= set(_cols(conn, "claims_837")):
-        fac = sorted(FACILITY_POS)
-        conn.execute(f"INSERT INTO temp.sc_pos (pcn, pos) {POS_837_SQL.format(marks=','.join('?' * len(fac)))}", fac)
+        conn.execute(f"INSERT INTO temp.sc_pos (pcn, pos) {POS_837_SQL}")
+    if not {"claim_id", "location"} <= set(_cols(conn, "ema_rows")):
+        return
+    conn.execute("CREATE TEMP TABLE sc_loc (pcn TEXT PRIMARY KEY, location TEXT)")
+    conn.execute(f"INSERT INTO temp.sc_loc (pcn, location) {LOCATION_SQL}")
+    votes: dict[str, Counter] = defaultdict(Counter)
+    for loc, pos, n in conn.execute(LOCATION_VOTES_SQL):
+        votes[loc][pos] += n
+    for loc, v in sorted(votes.items()):
+        top, n = min(v.items(), key=lambda kv: (-kv[1], str(kv[0])))
+        if sum(v.values()) >= LOCATION_MIN_CLAIMS and n >= LOCATION_SHARE * sum(v.values()):
+            # an 837's place of service is never replaced by its location's (OR IGNORE keeps the row already there)
+            conn.execute("INSERT OR IGNORE INTO temp.sc_pos (pcn, pos) SELECT pcn, ? FROM temp.sc_loc WHERE location = ?", (top, loc))
 
 
 # the lines a payer can have cut as a later procedure, as detection ranks a claim's reducible procedures (detect.load,
@@ -7497,13 +7526,15 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
     rate of its own plan (its employer group, product type or contract class, or the product in its office's state,
     the first with a rate of its own: _plan_rate), so a plan that pays less is the owner's contract question, never a
     short line, and a plan that pays more never makes one. Each line is read in its setting, as detection reads it: its
-    place of service is the remittance's (CLP08), else the one its claim id's latest 837 names (temp.sc_pos), and the
-    rates of a payer and of its plans are kept by setting (codes.pos_class), so a line in a facility setting (a hospital,
-    a surgery center, a telehealth visit) is held to the payer's facility rate, which is lower than its office rate. A
-    facility line whose payer has no facility rate of its own is counted apart, with what it falls below the office rate
-    (the most it could be short; the row's note, inside its window), never a line: nothing proves it short. Its lines are
-    read in streamed passes (the rates, the lines short of them, the rates of their plans), never held in memory at once:
-    the audit's peak is here, on the serverless host's tidy run."""
+    place of service is the remittance's (CLP08), else the one its claim id's latest 837 names, else the one its EMA
+    location's claims name where the location is one setting (temp.sc_pos), and the rates of a payer and of its plans
+    are kept by setting (codes.pos_class), so a line in a facility setting (a hospital, a surgery center, a telehealth
+    visit) is held to the payer's facility rate, which is lower than its office rate; a line nothing places, allowed the
+    payer's facility rate, was priced at the facility and is held to it. A facility line whose payer has no facility
+    rate of its own is counted apart, with what it falls below the office rate (the most it could be short; the row's
+    note, inside its window), never a line: nothing proves it short. Its lines are read in streamed passes (the rates,
+    the lines short of them, the rates of their plans), never held in memory at once: the audit's peak is here, on the
+    serverless host's tidy run."""
     conn = facts.conn
     if not facts.has_835:
         return []
@@ -7520,7 +7551,7 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
 
 
 # the temporary tables SHORT_PAY_SQL reads beside the store (_short_pay_tables), dropped once the rule has run
-SHORT_PAY_TABLES = ("sc_b6", "sc_pos", "sc_mppr", "sc_mppr_codes")
+SHORT_PAY_TABLES = ("sc_b6", "sc_pos", "sc_loc", "sc_mppr", "sc_mppr_codes")
 
 
 def _short_pay_tables(conn: sqlite3.Connection, mppr) -> None:
@@ -7580,6 +7611,12 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
         rate, cnt, n = u
         if allowed >= rate:
             continue
+        if not pos:
+            # nothing names its setting (no place of service on its remittance, an 837 or its EMA location) and the payer
+            # allowed it its own facility rate: priced at the facility, it is held to that rate (detection's usual_rate)
+            fac = usual.get((base, code, yr, "facility"))
+            if fac and abs(allowed - fac[0]) <= 1:
+                continue
         if lcn and (pcn, svc, code, paid_on, lcn) in splits:
             # a service the payer split (pieces sharing its line control number on one remittance): judged together
             allowed, charge = splits[(pcn, svc, code, paid_on, lcn)]

@@ -213,6 +213,144 @@ def test_a_facility_line_past_its_window_is_not_counted_apart(kind):
     assert not r.get("no_facility_rate_n") and r["gap_n"] == 0 and not (a.get("past_window") or {}).get("short_payments"), r
 
 
+def _at(c, n: int, location: str, rows: int = 1) -> None:
+    """EMA's rows for bill ZZ00T<n>'s claim id, naming the practice's location it was seen at."""
+    k = c.execute("SELECT COUNT(*) FROM ema_rows").fetchone()[0]
+    c.executemany("INSERT INTO ema_rows (row_fingerprint, family, claim_id, location) VALUES (?,?,?,?)",
+                  [(f"zzloc{k + i:05d}", "charge_lines", f"ZZ00T{n:04d}C001", location) for i in range(rows)])
+    c.commit()
+
+
+SITE, OFFICE = "TEST SURGICAL SUITE", "TEST CLINIC"
+
+
+def test_a_line_nothing_places_is_read_in_its_ema_locations_setting(kind):
+    """A remittance and an 837 that name no place of service leave it, as detection reads it (_fill_setting), to the
+    claim's EMA location where the remittances that do name one show the location is one setting: 90% of 20 claims or
+    more. Twenty-five claims seen at the surgical suite name 24 (an ambulatory surgery center), and the payer's facility
+    rate for 11102 is $70 on them; its office rate is $100 on sixty office claims. Lines no remittance or 837 places:
+    - bill 31, at the surgical suite, allowed $78: a facility line, above its facility rate: no short payment (held to
+      the office rate it was $22 short);
+    - bill 32, at the surgical suite, allowed $50: $20 short of the facility rate, never $50 short of the office rate;
+    - bill 33, at the surgical suite, its 837 naming the office (11): an 837's place of service stands, $22 short;
+    - bill 34, at the clinic, whose claims the remittances never place: an office line, $22 short."""
+    c = kind.conn
+    _rate(c, "11102", 100, 60, start=400, pos="11")
+    _rate(c, "11102", 70, 25, start=500, pos="24")
+    for i in range(25):
+        _at(c, 500 + i, SITE)
+    _visit(c, 31, "11102", 78)
+    _visit(c, 32, "11102", 50)
+    _visit(c, 33, "11102", 78)
+    _visit(c, 34, "11102", 78)
+    for n in (31, 32, 33):
+        _at(c, n, SITE)
+    _at(c, 34, OFFICE)
+    _sent_at(c, 33, "11")
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(32, "11102"), 2000), (_key(33, "11102"), 2200), (_key(34, "11102"), 2200)], lines
+    assert not r.get("no_facility_rate_n"), r
+
+
+LOCATION_CASES = {
+    # case: (claims at the location naming 24, naming 11; what a line there nothing else places is short)
+    "twenty_claims_all_24": (20, 0, 0),
+    "nineteen_claims": (19, 0, 2200),            # too few claims to say the location is one setting
+    "ninety_percent": (18, 2, 0),
+    "eighty_five_percent": (17, 3, 2200),        # not one setting: the office rate holds
+}
+
+
+@pytest.mark.parametrize("case", sorted(LOCATION_CASES))
+def test_a_location_is_one_setting_on_twenty_claims_ninety_percent_of_them_named_so(kind, case):
+    """Detection reads a location as one setting where 20 or more of its claims carry a place of service on their
+    remittance and 90% of them name one. The payer's facility rate for 11102 is $70 (forty claims elsewhere, named 24)
+    and its office rate $100: a line at the location that nothing else places, allowed $78, is paid in full where the
+    location is one setting, else $22 short of the office rate. A claim votes once, however many lines it has and EMA
+    rows name it; a claim of a remittance the store superseded, or one with no lines, never votes."""
+    c = kind.conn
+    fac, off, short = LOCATION_CASES[case]
+    _rate(c, "11102", 100, 60, start=400, pos="11")
+    _rate(c, "11102", 70, 40, start=500, pos="24")
+    for i, pos in enumerate(["24"] * fac + ["11"] * off):
+        # one claim of two lines, its claim id named on two EMA rows: one vote
+        lk = remit(c, "2026-02-05", f"ZZ00T{600 + i:04d}C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-02-01"),
+                                                                 ("99212", 100, 60, [("CO", "45", 40)], "2026-02-01")])[0]
+        c.execute("UPDATE claims SET facility_type_code = ? WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)",
+                  (pos, lk))
+        c.commit()
+        _at(c, 600 + i, SITE, rows=2)
+    # a claim on a remittance the store superseded and a claim with no lines left: neither votes
+    for n, gone in ((690, "superseded"), (691, "lines")):
+        lk = remit(c, "2026-02-05", f"ZZ00T{n:04d}C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-02-01")],
+                   superseded=int(gone == "superseded"))[0]
+        ck = c.execute("SELECT claim_key FROM lines WHERE line_key = ?", (lk,)).fetchone()[0]
+        c.execute("UPDATE claims SET facility_type_code = '24' WHERE claim_key = ?", (ck,))
+        if gone == "lines":
+            c.execute("DELETE FROM adjustments WHERE claim_key = ?", (ck,))
+            c.execute("DELETE FROM lines WHERE claim_key = ?", (ck,))
+        c.commit()
+        _at(c, n, SITE)
+    _visit(c, 31, "11102", 78)
+    _at(c, 31, SITE)
+    r, lines, _w = _short(kind)
+    assert [x for x in lines if x[0].startswith("ZZ00T0031")] == ([(_key(31, "11102"), short)] if short else []), (case, lines)
+
+
+def test_a_claims_location_is_the_one_most_of_its_ema_rows_name(kind):
+    """A claim whose EMA rows name two locations is read at the one most of them name, as detection reads it (a tie to
+    the first by name). Bill 31's rows name the surgical suite twice and the clinic once: a facility line, allowed $78
+    above its $70 facility rate. Bill 32's name the clinic twice and the suite once: an office line, $22 short. Bill 33's
+    name each once: the first by name, the clinic, $22 short."""
+    c = kind.conn
+    _rate(c, "11102", 100, 60, start=400, pos="11")
+    _rate(c, "11102", 70, 25, start=500, pos="24")
+    for i in range(25):
+        _at(c, 500 + i, SITE)
+    _visit(c, 31, "11102", 78)
+    _at(c, 31, SITE, rows=2)
+    _at(c, 31, OFFICE)
+    _visit(c, 32, "11102", 78)
+    _at(c, 32, OFFICE, rows=2)
+    _at(c, 32, SITE)
+    _visit(c, 33, "11102", 78)
+    _at(c, 33, SITE)
+    _at(c, 33, OFFICE)
+    r, lines, _w = _short(kind)
+    assert lines == [(_key(32, "11102"), 2200), (_key(33, "11102"), 2200)], lines
+
+
+UNPLACED_CASES = {
+    # case: what the line was allowed, its place of service (CLP08), its 837's, the gap it leaves
+    "at_the_facility_rate": (70, None, None, 0),
+    "a_cent_above_it": (70.01, None, None, 0),
+    "two_cents_below_it": (69.98, None, None, 3002),
+    "below_the_facility_rate": (60, None, None, 4000),
+    "the_remittance_names_the_office": (70, "11", None, 3000),
+    "its_837_names_the_office": (70, None, "11", 3000),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNPLACED_CASES))
+def test_a_line_nothing_places_allowed_the_payers_facility_rate_is_held_to_it(kind, case):
+    """A line nothing places (no place of service on its remittance or an 837, no location that tells) that the payer
+    allowed its own facility rate for, to the cent, was priced at the facility: detection holds it to that rate
+    (usual_rate), no short payment. The payer's office rate for 11102 is $100 (sixty claims) and its facility rate $70
+    (twenty-five claims, named 22). Allowed $70 or $70.01, such a line is paid. Allowed $69.98 or $60 it is not at the
+    facility rate: held to the office rate, $30.02 or $40 short. A line its remittance or its 837 places in the office,
+    allowed $70, is $30 short. (Reading the place of service apart, the audit counted the line at $70 short of the office
+    rate; with the settings pooled, the facility amount on a fifth of the lines passed it as another schedule.)"""
+    c = kind.conn
+    allowed, pos, pos837, gap = UNPLACED_CASES[case]
+    _rate(c, "11102", 100, 60, start=400, pos="11")
+    _rate(c, "11102", 70, 25, start=500, pos="22")
+    _visit(c, 31, "11102", allowed, pos=pos)
+    if pos837:
+        _sent_at(c, 31, pos837)
+    r, lines, _w = _short(kind)
+    assert lines == ([(_key(31, "11102"), gap)] if gap else []), (case, lines)
+
+
 def test_a_surgery_centers_own_bill_is_still_left_alone(kind):
     """A bill of the practice's own surgery center (an F bill) is the center's, priced on its own schedule: never judged
     and never counted apart, whatever place of service it names."""
