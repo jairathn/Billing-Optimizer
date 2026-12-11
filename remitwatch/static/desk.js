@@ -560,7 +560,10 @@ function rowDay(r){
   return {d: [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own, closed: true};
 }
 function dueOf(b, r){
-  const verb = DUE_VERB[kindFor(b, r)] || 'Due', own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
+  // a decision not to appeal that EMA's note records beside other work is a person's to confirm (states.py
+  // decided_no_appeal in Work now: "If that decision stands, Let go; if not, appeal by ..."): never "Appeal by" over it
+  const decide = r.state_rule === 'decided_no_appeal' && r.work_state === 'work_now';
+  const verb = (decide ? 'Decide by' : DUE_VERB[kindFor(b, r)]) || 'Due', own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
   const est = /not confirmed/.test(r.deadline_basis || '') ? ' (an estimated rule: confirm it in the payer agreement)' : '';
   const live = !r.status || r.status === 'open' || r.status === 'in_progress';
   const left = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;

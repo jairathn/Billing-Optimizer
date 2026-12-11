@@ -35,6 +35,9 @@ const cases = {
   chase_again: row({ finding_id: 'w7', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'follow_up_due', state_basis: BASIS }),
   // the same claim answered since the work: a follow-up
   chase_answered: row({ finding_id: 'w8', signal: 'NO_ANSWER', actionable: 'review', state_rule: 'work_answered', state_basis: BASIS }),
+  // a decision not to appeal in EMA's note, with other work beside it: a person decides by the day, never "Appeal by"
+  decided: row({ finding_id: 'w9', signal: 'DENIED_MEDICAL_NECESSITY', actionable: 'appeal', carc: '50', state_rule: 'decided_no_appeal',
+                 state_basis: "EMA's billing note records a decision not to appeal (first on the A/R of Nov 2, 2026)" }),
 };
 // rules under which nobody at the practice did anything: never "worked" on the row or in its kind
 const NOBODY = {
@@ -84,6 +87,7 @@ const checks = {
   same_day_as_its_plain_row: Object.keys(DATES).every(k => dayIn(out['date_' + k].due.l2) && dayIn(out['date_' + k].due.l2) === dayIn(out['plain_' + k].due.l1)),
   chase_again: out.chase_again.kind === label('chase') && out.chase_again.due.l1 === 'Follow up now',
   chase_answered: out.chase_answered.kind === label('follow') && out.chase_answered.due.l1 === 'Follow up now',
+  decided: /^Decide by Jan 15/.test(out.decided.due.l1),
   // nobody worked these: their rows and kinds say what is due, never that someone worked them
   nobody: Object.keys(NOBODY).every(k => out[k].due && !/worked/i.test(out[k].due.l1 + ' ' + out[k].due.l2)
     && [label('follow'), label('check'), label('chase')].includes(out[k].kind) && !/work done|worked/i.test(out[k].kind)),

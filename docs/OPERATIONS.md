@@ -505,7 +505,8 @@ item leaves Work now as accepted. The Write-off policy page counts it every week
 reason, with what is still inside a window; it is never also counted as given up without a decision, and the Results tab
 closes it as a person's decision in EMA, not the owner's policy. The keywords decide this, never the AI. Words that only
 state a fact about the payer ("no appeal rights", "not appealable"), work not done yet ("not yet appealed", "for now"), or
-work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read.
+work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read;
+its row then says "Decide by" its last day, never "Appeal by".
 Where the AI reads the notes, it can keep such a note on Work now (when it reads more in it), never take one off on its
 own reading. A note read before Dec 3, 2026 is read by a person first, until the next A/R reads it again. Reopen in its
 panel puts it back as To do; a payer's answer, a send of the claim or a newer note brings it back by itself. An item's
