@@ -1165,11 +1165,14 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
             tdate, tjoin = (("t.payment_date", "LEFT JOIN transactions t ON t.transaction_key = y.trace_key")
                             if "trace_key" in pcols and _table(conn, "transactions") else ("NULL", ""))
             # 'match' and 'cause': what the check match (ema_checks) made of the posting's check, beyond in_835 (an exact
-            # match only): an 835's loosely, or with no 835 of its number the likely cause (posting_of_835 reads them)
+            # match only): an 835's loosely, or with no 835 of its number the likely cause (posting_of_835 reads them);
+            # 'trace_835': the 835 it paired the check with (by its number, exactly or loosely, or a misnumbered check's pair)
             kcols = _cols(conn, "ema_checks")
-            kmatch, kjoin = (("ck.match, ck.cause, ck.damaged", "LEFT JOIN ema_checks ck ON ck.check_no = y.check_no AND ck.payer = y.payer")
-                             if {"check_no", "payer", "match", "cause", "damaged"} <= kcols else ("NULL, NULL, NULL", ""))
-            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td, km, kc, kd in conn.execute(
+            kmatch, kjoin = (("ck.match, ck.cause, ck.damaged, COALESCE(ck.trace_key, ck.pair_trace)",
+                              "LEFT JOIN ema_checks ck ON ck.check_no = y.check_no AND ck.payer = y.payer")
+                             if {"check_no", "payer", "match", "cause", "damaged", "trace_key", "pair_trace"} <= kcols
+                             else ("NULL, NULL, NULL, NULL", ""))
+            for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td, km, kc, kd, kt in conn.execute(
                     f"""SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, {in835},
                                {'y.role' if 'role' in pcols else 'NULL'}, {tkey}, {tdate}, {kmatch}
                         FROM temp.st_ek k JOIN ema_line_payments y ON y.link = k.link AND y.svc = k.svc AND y.cpt = k.cpt
@@ -1178,7 +1181,8 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
                                                            "group": grp, "cents": cents or 0, "in_835": bool(i8), "role": role,
                                                            "trace_key": tk, "trace_date": td, "match": km,
                                                            # a number a spreadsheet damaged is read as ema_checks reads it
-                                                           "cause": "damaged" if kd and kc != "misnumbered" else kc})
+                                                           "cause": "damaged" if kd and kc != "misnumbered" else kc,
+                                                           "trace_835": tk or kt})
         if _table(conn, "ema_line_reasons"):
             for lk, svc, cpt, grp, code, cls, payer, contr, nonc, first, last in conn.execute(
                     """SELECT z.link, z.svc, z.cpt, z.grp, z.code, z.reason_class, z.payer, z.contractual, z.noncontractual,
@@ -2791,10 +2795,22 @@ def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = ()
     remit_days = set()
     days_835 = sorted({x["date"] for x in fx["r835"]["rows"] if x["date"]})
     tks = {x.get("tk") for x in fx["r835"]["rows"] if x.get("tk")}
+    # EMA's posting, after `since`, of a check the check match pairs with an 835 of the bill dated on or before `since`
+    # ('trace_835': by its number, exactly or loosely) is that earlier answer posted late, never an answer after `since`,
+    # and a reason EMA posted with it that day is that answer's (the review of 11 Dec 2026, L1: EMA's late posting of the
+    # remittance a claim sent again followed read as the payer's answer to the claim sent again)
+    tk_day = {x["tk"]: str(x["date"] or "")[:10] for x in fx["r835"]["rows"] if x.get("tk")}
+    late_days: set = set()
+    other_days: set = set()
     for p in fx["ema"]["pays"]:
         if p["posted"] and (p["cents"] or p["check"]):
             remit_days.add(p["posted"])
         if (p["posted"] or "") > since and (p["cents"] or p["check"]):
+            t835 = p.get("trace_835") or p.get("trace_key")
+            if t835 in tk_day and tk_day[t835] <= str(since)[:10]:
+                late_days.add(p["posted"])
+                continue
+            other_days.add(p["posted"])
             # EMA's posting of a remittance whose 835 is on file repeats that 835's answer (posted days or weeks later)
             if p.get("in_835") and (p.get("trace_key") in tks or any(0 <= (_days(d, p["posted"]) or 99) <= 14 for d in days_835)):
                 continue
@@ -2806,8 +2822,9 @@ def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = ()
         if z["grp"] in ("", "PR") or z.get("cls") in ("routine", "none", "patient", "ema_kind"):
             continue
         # a reason EMA posted on a day a remittance was posted is the payer's; one posted on another day is a person's
-        # adjustment in EMA (a write-off), not an answer
-        days = sorted(d for d in {z["first"], z["last"]} if d and d in remit_days and d > since)
+        # adjustment in EMA (a write-off), not an answer. A day EMA posted only earlier answers late gives none (L1)
+        days = sorted(d for d in {z["first"], z["last"]} if d and d in remit_days and d > since
+                      and (d in other_days or d not in late_days))
         if days:
             out.append({"date": days[-1], "source": "production", "paid": 0, "status": None, "payer": z["payer"],
                         "group": _grp_kind(z["payer"])[0] if z["payer"] else None, "codes": [f"{z['grp']}-{z['code']}"]})

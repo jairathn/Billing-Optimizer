@@ -375,6 +375,12 @@ A sweep of every listed item found items already worked or settled that the rule
   settled or the patient paying what the payer put on the practice is "Check first". Every list, count, Today's plan and
   the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was done on
   hover and the last day to file beside it. "Chase the payer" stays the claims no payer ever answered.
+- EMA often posts a remittance days or weeks after its 835. Work done in between (a claim sent again, a call, an appeal)
+  is not answered by that posting: a check that matches a remittance of the bill dated on or before the work (by its
+  number, exactly or loosely), and a reason EMA posted with it that day, are that earlier answer, posted late (the review
+  of 11 Dec 2026: a claim sent again read "the payer answered: work its answer" on the day EMA posted the denial it
+  followed). The work waits for its own answer, then comes back as a follow-up. A check no remittance on file carries,
+  and a remittance that answers the work, still answer it.
 - A follow-up date set in EMA that has passed is a follow-up, except on a Medicare claim returned as unprocessable (MA130),
   which only a new claim through the clearinghouse fixes (the judge's reads of 11 Dec 2026). When the 837 files on file
   run from before Medicare's answer past the follow-up date, carry the claim Medicare answered, and show no claim of the
