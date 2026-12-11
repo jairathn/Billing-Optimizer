@@ -3039,16 +3039,26 @@ def first_same_denial(fx: dict | None) -> str | None:
 
 
 def first_denial(fx: dict | None, rule: dict) -> str | None:
-    """The first $0 answer of the item's service by the same payer with the same reason, when the payer's window runs from
-    the original determination (its rule says "original" or "initial"); else None."""
+    """The first $0 answer of the item's service by the same payer, when the payer's window runs from the original
+    determination (its rule says "original" or "initial"); else None. An answer counts when it gave the item's own reason,
+    or when it answered the item's own claim (the same payer claim number, or the same claim id received the same day),
+    whatever its reason: the payer's reprocessing of a claim it already answered is no new original determination (the
+    judge's reads of 11 Dec 2026: a denial reprocessed under another reason was kept open for 18 months from the
+    reprocessing). A claim the payer received again (a corrected claim answered as a claim of its own) is its own."""
     if not fx or not re.search(r"\b(original|initial)\b", str(rule.get("label") or ""), re.I):
         return None
     f = fx["item"]
     carc = str(f.get("carc") or "")
     pay = str(f.get("payment_date") or "")[:10]
+    mine = own_rows(fx)
+    numbers = {x["pccn"] for x in mine if x.get("pccn")}
+    received = {(x["pcn"], x["received"]) for x in mine if x.get("pcn") and x.get("received")}
+
+    def same_claim(x: dict) -> bool:
+        return bool(x.get("pccn") and x["pccn"] in numbers) or (x.get("pcn"), x.get("received")) in received
     days = sorted(x["date"] for x in standing_rows(fx["r835"]["rows"]) if x.get("line_key") and (x["paid"] or 0) <= 0 and x["date"]
                   and x["date"] < pay and _same_payer(row_group(x)[0], f.get("payer_group"))
-                  and (not carc or any(c == carc for _g, c, _a in x["adj"])))
+                  and (not carc or same_claim(x) or any(c == carc for _g, c, _a in x["adj"])))
     return days[0] if days else None
 
 
