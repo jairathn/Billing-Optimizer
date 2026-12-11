@@ -144,8 +144,9 @@ state is in `plans/progress/money-gaps.md`, "Resume here, 11 Dec", R1; the next 
 The task files themselves (each wrong item's verdict, right step and amount, evidence and the judge's rule note) and
 the judge's verdicts (`judge/gold.json`, R 107, W 16, S 26, A 11, U 2) are private, in this container only (the
 session's scratchpad and `$RW_PRIV/judge`). The reviews' findings describe each open case with invented data, so the
-next rounds can go on without them; the measure of release 1 against the judge's verdicts needs gold.json (asked of the
-owner at the pause: keep it in a private place, or measure release 1 against main only).
+next rounds can go on without them. The owner took them at the pause as a download (remitwatch_private_2026-12-11.tar.gz,
+with the word lists, the unredacted results and main's measure outputs; its README says how to restore it): the
+measure of release 1 against the judge's verdicts needs it uploaded to the new session.
 
 ## Leads, in order
 

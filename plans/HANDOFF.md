@@ -59,8 +59,7 @@ private files, the measure, the four environments, the scans and the release). I
   object to two releases.
 - Not answered yet: whether to rewrite the work branch's history (below), the owner's questions of the money-gaps work
   (15 ids in `plans/progress/money-gaps.md`, "The owner's questions", put to the owner as 13 questions in plain words),
-  45 to 135 minutes a week of the practice's people for spot checks (not built), and where the judge read's private
-  verdicts may be kept (below).
+  and 45 to 135 minutes a week of the practice's people for spot checks (not built).
 
 **What the live server showed** (read on 11 Dec with the owner's sign-in, read only, GET only): patients' names are
 shown; EMA's A/R and Production reports last arrived on 20 Nov, so the server could not see anything done in EMA since;
@@ -117,9 +116,11 @@ main's history for item 3, is the owner's call.
   the judge read's packs and verdicts `judge/gold.json`, the private word lists, the list-fix runs' unredacted results in
   `results/`) and the session's scratchpad (the judge read's task files). A new container rebuilds the world and the
   word lists (step 2a, about 30 minutes, the 837s an hour more; words_payers.py for the payer names). The judge's
-  verdicts, packs and task files cannot be rebuilt without a new judge read (the owner's yes): they are lost with this
-  container unless the owner lets them be kept in a private place (asked at the pause). Without them, release 1's
-  measure against the judge's verdicts cannot run, and the owner decides before main (the progress file's R2, 5).
+  verdicts, packs and task files cannot be rebuilt without a new judge read (the owner's yes): at the pause the owner
+  took them, with the word lists, the unredacted results and main's measure outputs, as a download
+  (remitwatch_private_2026-12-11.tar.gz, about 2.4 MB, its README says how to restore it into $RW_PRIV). A new session
+  asks the owner to upload it. Without it, release 1's measure against the judge's verdicts cannot run, and the owner
+  decides before main (the progress file's R2, 5).
 
 **Where each stream stood when it stopped** (details in `plans/progress/money-gaps.md`, "Resume here, 11 Dec", and each
 review's findings in full in `plans/progress/money-gaps/wip/results/`):

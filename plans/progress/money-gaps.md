@@ -163,9 +163,9 @@ for the practice's payer names.
    patient in COPY_BLIND_RULES; the s5 streams and the merged write-offs and short payments in selfcheck.py."}`.
    A review of every resolution runs in it; then merge merge/money-gaps into wip and push.
 5. The older steps 6 to 9 on that head: the measure (plans/tools/world3/measure.sh, with RW_PRIVATE pointing at the
-   folder of the judge's gold.json; release 1's bar: the wrong items gone and the right ones kept; if the judge's gold
-   is not available, the check cannot run: ask the owner before main whether to release on main against the head
-   alone), the four environments (plans/tools/shard.sh), branch_review.js beside them, the scans (check_push.sh; every
+   folder of the judge's gold.json, from the owner's download of 11 Dec (HANDOFF's Now block); release 1's bar: the
+   wrong items gone and the right ones kept; if the judge's gold is not available, the check cannot run: ask the owner
+   before main whether to release on main against the head alone), the four environments (plans/tools/shard.sh), branch_review.js beside them, the scans (check_push.sh; every
    count 0 but the known ones, none SKIPPED), then the release: ONE new commit on main whose tree is the release head's
    (`git commit-tree <head>^{tree} -p origin/main`), pushed as a fast-forward of main, never the branch's history,
    which holds the masked plan name and the judge read's amounts in its older commits. Then both sites' /api/health
