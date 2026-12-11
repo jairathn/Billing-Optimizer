@@ -4815,13 +4815,20 @@ def _item_index(conn: sqlite3.Connection) -> dict:
     found by either; the credit items by their EMA claim ('credit_link': {link: entries}) and the payment-fee items by
     their payer and month ('fee': {(payer name, YYYY-MM): entries}), whose lines are not services. And the items that
     name no code, which hold lines by what they are about (_line_entries): a claim no payer answered by its bill ('bill'),
-    a whole claim's denial by its bill ('whole': stakes.WHOLE_CLAIM_SIGNALS) and a payment EMA did not post by the 835
-    payment it lists ('payment': REMIT_NOT_POSTED, one item per payment, ema_checks.unposted_remits).
+    a whole claim's denial by its bill ('whole': stakes.WHOLE_CLAIM_SIGNALS), holding only the services its evidence lists
+    and a takeback only when its denial came on or after the payment taken back ('whole_of': _whole_entries), and a
+    payment EMA did not post by the 835 payment it lists ('payment': REMIT_NOT_POSTED, one item per payment,
+    ema_checks.unposted_remits).
     An item with no claim id of its own (an EMA-only item) is read under its EMA claim's bill, as the audit's own lines
     are (_Facts: the bill the claim map knows, else 'link:<EMA claim number>'), and an item that lists several lines of
     its EMA claim (LISTED_LINES_SIGNALS) holds each of them, not only the one code it names. The items for many claims
     (RATE_LINES_SIGNALS: a routine-rate review, a clinician's rate gap, a repricing request) hold the short payments of the
-    lines their evidence lists ('rate': _rate_index), and nothing else on those services."""
+    lines their evidence lists ('rate': _rate_index), and nothing else on those services.
+    An item the rules no longer raise (stale) is indexed only when a person decided it, and holds only what that decision
+    was about (_live): what each item is about ('matter': _matter), the practice's day each such decision came ('stale_on':
+    the day of its status), and the day of the answer each item about a takeback's money, or decided and no longer raised,
+    was raised on ('answered')."""
+    from .runtime import practice_date
     from .stakes import WHOLE_CLAIM_SIGNALS
     link_bill = _link_bills(conn)
     cols = set(_cols(conn, "findings"))
@@ -4829,17 +4836,28 @@ def _item_index(conn: sqlite3.Connection) -> dict:
     link = "ema_link" if "ema_link" in cols else "NULL"
     auto = "auto_note IS NOT NULL" if "auto_note" in cols else "0"
     tkc = "transaction_key" if "transaction_key" in cols else "NULL"
+    chg = "status_changed_at" if "status_changed_at" in cols else "NULL"
+    catc = "category" if "category" in cols else "NULL"
+    matter: dict[str, str] = {}
+    stale_on: dict[str, str] = {}
+    answered: dict[str, str] = {}
     by_service: dict[tuple, list] = defaultdict(list)
     by_link: dict[tuple, list] = defaultdict(list)
     by_bill: dict[str, list] = defaultdict(list)
     by_whole: dict[str, list] = defaultdict(list)
+    # a whole claim's item: (the day of the payer's answer, the services its evidence lists, or None: its whole bill)
+    whole_of: dict[str, tuple] = {}
     by_payment: dict[str, list] = defaultdict(list)
     by_credit: dict[int, list] = defaultdict(list)
     by_fee: dict[tuple, list] = defaultdict(list)
-    for fid, pcn, svc, pc, opc, bc, wk, st, lk, sig, is_auto, payer, paid_on, tk, stale in conn.execute(
+    # the evidence of the whole claims' items only (the services they list), read in the same scan
+    wev = (f"CASE WHEN signal IN ({','.join('?' * len(WHOLE_CLAIM_SIGNALS))}) THEN evidence END" if "evidence" in cols
+           else "NULL")
+    for fid, pcn, svc, pc, opc, bc, wk, st, lk, sig, is_auto, payer, paid_on, tk, stale, ev, changed, cat in conn.execute(
             f"""SELECT finding_id, patient_control_number, service_date, procedure_code, original_procedure_code,
                        {'billed_code' if 'billed_code' in cols else 'NULL'}, {ws}, status, {link}, signal, {auto}, payer_name,
-                       payment_date, {tkc}, COALESCE(stale, 0) FROM findings"""):
+                       payment_date, {tkc}, COALESCE(stale, 0), {wev}, {chg}, {catc} FROM findings""",
+            WHOLE_CLAIM_SIGNALS if "evidence" in cols else ()):
         b = bill_of(pcn)
         if not b and lk is not None:
             b = link_bill.get(int(lk)) or _link_key(lk)
@@ -4848,6 +4866,13 @@ def _item_index(conn: sqlite3.Connection) -> dict:
             # an item the rules no longer raise holds its line only by a person's decision on it (the owner's rule 2: the
             # money has its owner); a decision is never listed (its status is not an open one)
             continue
+        matter[fid] = m = _matter(sig, cat)
+        if m in TAKEBACK_WORK or stale:
+            answered[fid] = str(paid_on or "")[:10]
+        if stale:
+            # ... and only what that decision was about, from the day it came (_live): an answer or a takeback that came
+            # after it is a new matter, as detection reads one (detect.save)
+            stale_on[fid] = practice_date(str(changed)) if changed else ""
         codes = {pc, opc, bc} - {None, ""}
         for code in codes:
             by_service[(b, str(svc or "")[:10], code)].append(entry)
@@ -4857,6 +4882,7 @@ def _item_index(conn: sqlite3.Connection) -> dict:
             by_bill[b].append(entry)
         if b and not codes and sig in WHOLE_CLAIM_SIGNALS:
             by_whole[b].append(entry)
+            whole_of[fid] = (str(paid_on or "")[:10], _whole_services(ev, svc))
         if sig == "REMIT_NOT_POSTED" and tk:
             by_payment[str(tk)].append(entry)
         if sig == "CREDIT_BALANCE" and lk is not None:
@@ -4892,8 +4918,36 @@ def _item_index(conn: sqlite3.Connection) -> dict:
             whole = grp in MANY_PAYER_GROUPS and (name or "") == grp
             who = (grp, "*") if whole else g2211_who({"payer_group": grp, "payer_name": name, "payer_id": payer_id})
             by_g2211[(who[0], who[1], str(year)[:4])].append(entry)
-    return {"service": by_service, "link": by_link, "bill": by_bill, "whole": by_whole, "payment": by_payment,
-            "credit_link": by_credit, "fee": by_fee, "g2211": by_g2211, "rate": _rate_index(conn, cols, ws, auto)}
+    return {"service": by_service, "link": by_link, "bill": by_bill, "whole": by_whole, "whole_of": whole_of,
+            "payment": by_payment, "credit_link": by_credit, "fee": by_fee, "g2211": by_g2211,
+            "rate": _rate_index(conn, cols, ws, auto), "matter": matter, "stale_on": stale_on, "answered": answered}
+
+
+def _whole_services(evidence: Any, svc: Any) -> frozenset | None:
+    """The services {(date of service, code)} a whole claim's item pursues, read from its evidence as detection reads them
+    (detect._service_keys, archive_rules.listed_codes): each 'unpaid' [code, date] pair (the item's own date for a pair with
+    none; (None, code), the code on any date, when neither has one), else each of its 'codes' on its date. The owner's
+    codes it left out ('not_pursued') and the services another claim settled are not among them. None when the evidence
+    lists no service (a claim with no service lines) or cannot be read: the item then holds its whole bill, as it always
+    did."""
+    if evidence is None:
+        return None
+    try:
+        ev = json.loads(evidence) if isinstance(evidence, (str, bytes)) else None
+    except (TypeError, ValueError) as exc:
+        _caught(exc, "audit_whole_lines")
+        return None
+    if not isinstance(ev, dict):
+        return None
+    dos = str(svc or "")[:10]
+    rows = ev.get("unpaid")
+    got = {(str(p[1] or dos)[:10] or None, p[0]) for p in (rows if isinstance(rows, list) else [])
+           if isinstance(p, (list, tuple)) and len(p) == 2 and isinstance(p[0], str) and p[0]
+           and (p[1] is None or isinstance(p[1], str))}
+    if not got:
+        codes = ev.get("codes")
+        got = {(dos or None, c) for c in (codes if isinstance(codes, list) else []) if isinstance(c, str) and c}
+    return frozenset(got) or None
 
 
 def _listed_lines(evidence: Any) -> list[tuple[str, str]]:
@@ -4998,46 +5052,171 @@ def _key_entries(idx: dict, key: Any) -> list | None:
 
 
 DENIAL_CATEGORIES = ("denial_in_window", "auto_written_off_appealable")
-# the lines a whole claim's denial (stakes.WHOLE_CLAIM_SIGNALS: one item for the claim, no code) holds: a denial, EMA's
-# write-off of it at posting, and a payment the payer took back before it answered the claim again with that denial (the
-# denial is then the work: detect._taken_back_items)
+# the lines a whole claim's denial (stakes.WHOLE_CLAIM_SIGNALS: one item for the claim, no code) holds, of the services its
+# evidence lists (_whole_entries): a denial, EMA's write-off of it at posting, and a payment the payer took back when it
+# answered the claim again with that denial since the payment (the denial is then the work: detect._taken_back_items)
 WHOLE_CLAIM_HELD = DENIAL_CATEGORIES + ("taken_back_in_window",)
 
 
-def _line_entries(idx: dict, ln: dict) -> list:
-    """The items of a line, as every reader of the audit reads them (the rules' 'held', the listed and held lists, a gap's
-    holding): a credit's or a month's payment fees' own (_key_entries); else its service's, and when nothing on the service
-    holds it, the items that name no code but are about the line: an unanswered claim's bill (a claim item), a denial's
-    whole-claim denial of its bill, the owner's G2211 question of a G2211 denial's payer and year (its 'g2211': the payer
-    group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
-    line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the items of the 835 payments a
-    line of money to post was paid by (its 'tks')."""
-    own = _key_entries(idx, ln["key"])
-    if own is not None:
-        return own
-    parts = tuple(str(ln["key"]).split("|"))
-    ents = idx["service"].get(parts) or []
-    if _covered(ents) is not None:
-        return ents
+def _taken(ln: dict) -> tuple[str | None, str]:
+    """A takeback line's days, as _cov_takebacks gives them: the newest takeback's ('taken_on'), and the day of the payment
+    it took back ('paid_on'), never later than the takeback (a line of no known payment: the takeback's own day). (None, '')
+    for a line of another kind, ('', '') for a takeback of no known day."""
+    if ln.get("category") != "taken_back_in_window":
+        return None, ""
+    took = str(ln.get("taken_on") or "")[:10]
+    return took, (min(str(ln.get("paid_on") or "")[:10] or took, took) if took else "")
+
+
+def _whole_entries(idx: dict, parts: tuple, ln: dict) -> list:
+    """The whole-claim items of a line's bill that hold it: each whose evidence lists the line's service, or lists none (a
+    claim with no service lines: its whole bill), as detection reads the services it pursues (idx['whole_of'],
+    _whole_services). Never another service of the bill, another claim's, or a code the owner never pursues that the item
+    left out. A takeback only when the whole-claim denial came on or after the day of the payment the newest takeback took
+    back (the line's 'paid_on'; with no payment on file, the takeback's own day, 'taken_on'): the payer answered the
+    service again since that payment, and detection reads that answer as the work, never a takeback of its own
+    (detect._taken_back_items), even when the money was taken back after the denial. A denial that came before the payment
+    is not that takeback's work, and a takeback of no known day is held by none."""
+    whole_of = idx.get("whole_of") or {}
+    took, since = _taken(ln)
+    out = []
+    for e in (idx.get("whole") or {}).get(parts[0]) or ():
+        answered, services = whole_of.get(e[0], ("", None))
+        if services is not None and (len(parts) < 3 or not ({(parts[1], parts[2]), (None, parts[2])} & services)):
+            continue                    # a service it does not list (a pair with no date lists its code on any date)
+        if took is not None and not (since and answered and answered >= since):
+            continue                    # its denial came before the payment the payer took back
+        out.append(e)
+    return out
+
+
+# the items about the next payer's turn (a second payer never billed, a claim sent on to another carrier)
+NEXT_PAYER_SIGNALS = ("SECONDARY_NOT_BILLED", "FORWARDED_TO_CARRIER")
+# what a person's decision on an item the rules no longer raise can hold, by the kind of line (_live): the works on such a
+# line, each the matters (_matter) detection reads as one work on it. A denial, or EMA's write-off of one: a denial's item
+# (the 835's, an EMA-only one, a whole claim's) or a level denied, the same denial, and apart from them the owner's G2211
+# question (the payer's policy for every G2211, never one line's denial). A takeback: its own item, or the payer's denial
+# since the payment, which detection names it on (detect._taken_back_items). A short payment: the payer's rate or a level
+# cut, the same shortfall. A claim no payer answered: a claim's item. The next payer's turn: its own item. A payment EMA
+# never posted: its payment's item. Nothing else: a decision on a claim's chase never holds the denial or the short payment
+# the payer answered it with since, and one on a denial never holds the short payment the payer paid it with since
+LINE_WORKS = {"denial_in_window": (("denial", "downcoding"), ("G2211_DENIED",)),
+              "auto_written_off_appealable": (("denial", "downcoding"), ("G2211_DENIED",)),
+              "taken_back_in_window": (("TAKEBACK", "denial"),),
+              "short_vs_payer_rate": (("rate", "downcoding"),),
+              "unanswered_in_filing_limit": (("claim",),),
+              "secondary_not_billed": (("next_payer",),),
+              "open_balance_in_window": (("next_payer",),),
+              "era_payment_not_posted": (("REMIT_NOT_POSTED",),)}
+TAKEBACK_WORK = LINE_WORKS["taken_back_in_window"][0]
+
+
+def _matter(signal: Any, category: Any) -> str:
+    """What kind of money an item is about, as far as a person's decision on it counts once the rules no longer raise it
+    (_live, LINE_WORKS): a claim no payer answered, rejected or never sent (CLAIM_SIGNALS: 'claim'), the next payer's turn
+    (NEXT_PAYER_SIGNALS: 'next_payer'), the payer's rate (underpayment and contract: a one-off, and the review for many
+    claims a short line goes to instead), a level cut (downcoding), a denial (denial and bundling: the 835's item and an
+    EMA-only one, a line's and its whole claim's), else its own signal (a takeback, a payment to post, the owner's G2211
+    question, a credit, a fee: detection files them under fees and info). The claim's and the next payer's signals first:
+    detection files them under denial."""
+    if signal in CLAIM_SIGNALS:
+        return "claim"
+    if signal in NEXT_PAYER_SIGNALS:
+        return "next_payer"
+    if category in ("underpayment", "contract"):
+        return "rate"
+    if category == "downcoding":
+        return "downcoding"
+    if category in ("denial", "bundling"):
+        return "denial"
+    return str(signal)
+
+
+def _live(idx: dict, ents: list, more: list, ln: dict) -> tuple[list, list]:
+    """The items that may hold a line (its service's, and those that name no code: _more_entries), less a person's decision
+    on an item the rules no longer raise (stale: idx 'stale_on') that was not about the line's money. Such a decision holds
+    only a line of a work it was about (LINE_WORKS), and never beside a current item of that work: detection raised that
+    item as a new matter, which never takes the earlier decision (detect.save), so its state decides and a gap names it. A
+    takeback only by a decision that came on or after the newest takeback, or on an item that answered the service on or
+    after the day of the payment taken back (the line's days: _taken), which detection reads as the takeback's work; a
+    current item is that work only so too, and never by a decision a person marked Paid on a denial before the payment: it
+    says the payment came, the very money the takeback took (the owner's rule 2). None for a takeback of no known day:
+    money taken after a decision was not what it decided. A denial, or EMA's write-off of one, only by a decision on a
+    denial or a level denied made on or after its newest denial ('denied_on'), or on an item raised on an answer on or
+    after it (with no day of the decision on file, that answer's day): a denial that came after was a new matter
+    (detect.save), never what the person decided. The owner's G2211 question is the payer's policy for the year, of no
+    one denial's day. Current items are as they were."""
+    stale = idx.get("stale_on") or {}
+    if not stale:
+        return ents, more
+    matter = idx.get("matter") or {}
+    answered = idx.get("answered") or {}
+    works = LINE_WORKS.get(ln.get("category"), ())
+    took, since = _taken(ln)
+
+    def work(e: tuple) -> int | None:
+        return next((i for i, w in enumerate(works) if matter.get(e[0]) in w), None)
+
+    def since_payment(e: tuple) -> bool:
+        # a takeback's work is an item that answered the service since the payment it took (detect._taken_back_items)
+        return took is None or bool(since and answered.get(e[0], "") >= since)
+    now = {work(e) for e in (*ents, *more) if e[0] not in stale and since_payment(e)}
+
+    def held_by(e: tuple) -> bool:
+        if e[0] not in stale:
+            return True
+        w = work(e)
+        if w is None or w in now:
+            return False                # not about the line's money, or a current item of its work decides
+        if took is None:
+            denied = ln.get("denied_on") if ln.get("category") in DENIAL_CATEGORIES and w == 0 else None
+            return not denied or denied <= max(stale[e[0]], answered.get(e[0], ""))
+        # a Paid on a denial says the payment came: never the owner of its takeback, unless the denial since the payment
+        paid = matter.get(e[0]) == "denial" and e[2] == "resolved" and not e[4]
+        return bool(took) and ((stale[e[0]] >= took and not paid) or since_payment(e))
+    return [e for e in ents if held_by(e)], [e for e in more if held_by(e)]
+
+
+def _more_entries(idx: dict, parts: tuple, ln: dict) -> list:
+    """The items that name no code but are about a line, by its category (_line_entries)."""
     cat = ln.get("category")
     if cat == "unanswered_in_filing_limit":
-        more = idx["bill"].get(parts[0]) or []
-    elif cat in WHOLE_CLAIM_HELD:
-        more = (idx.get("whole") or {}).get(parts[0]) or []
+        return idx["bill"].get(parts[0]) or []
+    if cat in WHOLE_CLAIM_HELD:
+        more = _whole_entries(idx, parts, ln)
         who = ln.get("g2211")
         if who and cat in DENIAL_CATEGORIES and len(parts) >= 2:
             # a G2211 denied under its payer's G2211 policy: the owner's question for that payer and year holds it
             g = idx.get("g2211") or {}
             more = list(more) + list(g.get((who[0], who[1], parts[1][:4])) or []) + list(g.get((who[0], "*", parts[1][:4])) or [])
-    elif cat == "era_payment_not_posted":
+        return more
+    if cat == "era_payment_not_posted":
         pay = idx.get("payment") or {}
-        more = [e for tk in ln.get("tks") or () for e in pay.get(tk, ())]
-    elif cat == "short_vs_payer_rate":
+        return [e for tk in ln.get("tks") or () for e in pay.get(tk, ())]
+    if cat == "short_vs_payer_rate":
         # a routine-rate review, a clinician's rate gap or a repricing request that lists the line (RATE_LINES_SIGNALS): the
         # payer's rate is what it asks for, never a takeback's or a denial's money on the same service
-        more = (idx.get("rate") or {}).get(parts) or []
-    else:
-        more = []
+        return (idx.get("rate") or {}).get(parts) or []
+    return []
+
+
+def _line_entries(idx: dict, ln: dict) -> list:
+    """The items of a line, as every reader of the audit reads them (the rules' 'held', the listed and held lists, a gap's
+    holding): a credit's or a month's payment fees' own (_key_entries); else its service's, and when nothing on the service
+    holds it, the items that name no code but are about the line (_more_entries): an unanswered claim's bill (a claim
+    item), the whole-claim denial of its bill that lists its service, for a denial, a write-off, or a takeback of a
+    payment the denial came on or after (_whole_entries), the owner's G2211 question of a G2211 denial's payer and year
+    (its 'g2211': the payer group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence
+    lists a short payment's line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the
+    items of the 835 payments a line of money to post was paid by (its 'tks'). A person's decision on an item the rules no
+    longer raise counts only for the money it was about (_live)."""
+    own = _key_entries(idx, ln["key"])
+    if own is not None:
+        return own
+    parts = tuple(str(ln["key"]).split("|"))
+    ents, more = _live(idx, idx["service"].get(parts) or [], _more_entries(idx, parts, ln), ln)
+    if _covered(ents) is not None:
+        return ents
     # the items that hold it, else (a gap) its service's own items first, as its holding names them
     return more if _covered(more) is not None else (ents or more)
 
@@ -6091,7 +6270,9 @@ def _cov_all(conn: sqlite3.Connection, today: str, idx: dict) -> dict:
 
 
 def _held(idx: dict, key: tuple) -> str | None:
-    return _covered(idx["service"].get(key))
+    """How a next payer's line (_cov_secondary: both its categories read alike) is held: by its service's items, as every
+    reader reads them (_line_entries)."""
+    return _covered(_line_entries(idx, {"key": "|".join(key), "category": "secondary_not_billed"}))
 
 
 COPY_CARCS = frozenset({"18", "B13"})       # a denial of a copy (an exact duplicate, or paid before): archive_rules.COPY_CARCS
@@ -6221,8 +6402,10 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
         cents = max(0, min(int(charge), int(exp) - max(0, got) - shared)) if exp else 0
         if exp and cents <= 0:
             continue
+        # denied_on: the newest denial's day, which a person's decision on an item no longer raised must reach (_live)
         ln = {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
-              "month": key[1][:7], "cents": cents, "deadline": deadline, "sized": bool(exp), "charge_cents": int(charge)}
+              "month": key[1][:7], "cents": cents, "deadline": deadline, "sized": bool(exp), "charge_cents": int(charge),
+              "denied_on": str(paid_on or "")[:10]}
         if key[2] == "G2211":
             from .stakes import g2211_who
             ln["g2211"] = g2211_who({"payer_group": grp, "payer_name": payer, "payer_id": pid})
@@ -6285,7 +6468,8 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set) ->
         if cents <= 0:
             continue
         ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc),
-                                          "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline}))
+                                          "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline,
+                                          "denied_on": str(paid_on or "")[:10]}))
         if ln:
             out.append(ln)
     return out
@@ -6359,14 +6543,19 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         if key[2] == "G2211":
             from .stakes import g2211_who
             who = g2211_who({"payer_group": grp, "payer_name": e.get("payer")})
-        held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who}))
+        # the denial's day, which a person's decision on an item no longer raised must reach (_live): the newest 835 answer
+        # on or before EMA's posting of it (EMA posts after the payer's check), else that posting's day
+        posted = str(e["den_first"])[:10]
+        denied_on = max((str(d)[:10] for d, *_r in facts.answers(key) if d and str(d)[:10] <= posted), default=posted)
+        held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who,
+                                            "denied_on": denied_on}))
         if held is None and any(facts.accepted(grp, key[2], "", c) for c in top):
             held = "reason"                     # a pattern the owner's write-off policy accepts: the owner decided
         # basis 'ema': what is owed read from EMA's own postings (a next payer's line sized from EMA's balance keeps only
         # what is left beyond it: _one_per_kind)
         ln = {"key": "|".join(key), "category": "auto_written_off_appealable", "reason": ",".join(top) or "posting_rule",
               "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline, "held": held,
-              "sized": bool(usual), "charge_cents": amount, "basis": "ema", "g2211": who}
+              "sized": bool(usual), "charge_cents": amount, "basis": "ema", "g2211": who, "denied_on": denied_on}
         if only_timely and deadline >= facts.today:
             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
                                  "facts": _rule_facts(plan=e.get("plan"), payer_name=e.get("payer"))})
@@ -6461,7 +6650,8 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
         cents = max(0, min(amount, int(usual) - max(0, int(e["ins_paid"])))) if usual else 0
         if usual and cents <= 0:
             continue
-        held = _held(idx, key) or _covered(idx["bill"].get(key[0]))
+        # its service's items, else its bill's claim items, as every reader reads them
+        held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "unanswered_in_filing_limit"}))
         ln = facts.dated({"key": "|".join(key), "category": "unanswered_in_filing_limit",
                           "reason": ",".join(sorted(x for x in e["status"] if x)), "payer_group": e["group"],
                           "month": key[1][:7], "cents": cents, "deadline": deadline, "held": held, "sized": bool(usual),
@@ -7486,7 +7676,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
                JOIN (SELECT bill, svc, code FROM temp.sc_svc WHERE paid < 0 GROUP BY bill, svc, code) k
                  ON k.bill = s.bill AND k.svc = s.svc AND k.code = s.code"""):
         key = (b, str(svc)[:10], code)
-        d = per.setdefault(key, {"taken": 0, "day": None, "first": None, "who": None, "top": 0, "pos": 0, "firsts": []})
+        d = per.setdefault(key, {"taken": 0, "day": None, "first": None, "who": None, "top": 0, "pos": 0, "firsts": [],
+                                 "pays": []})
         paid = int(paid or 0)
         if paid < 0:
             d["taken"] -= paid
@@ -7497,6 +7688,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
         elif paid > 0:
             d["top"] = max(d["top"], paid)
             d["pos"] += paid
+            d["pays"].append(str(paid_on))
             if st in ("1", "19"):
                 d["firsts"].append((str(paid_on), payer, cfi))
     back = _ema_paid_back(facts, {k: d["first"] for k, d in per.items() if d["taken"] >= 100 and k[0]})
@@ -7535,8 +7727,14 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
         cents = min(taken, worth - left - moved)
         if cents <= 0:
             continue
+        # taken_on: the newest takeback's day; paid_on: the day of the payment it took back (the newest payment before it: a
+        # payment of the takeback's own day is the payer's new answer, never the one it took), which a whole claim's denial
+        # must reach to hold it: detection reads the payer's answer since that payment as the work, never a takeback of its
+        # own (_whole_entries); a person's decision on an item the rules no longer raise holds it from either day (_live)
+        paid_on = max((x for x in d["pays"] if x < d["day"]), default=None)
         ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "taken_back_in_window", "reason": "taken_back",
-                                          "payer_group": grp, "month": key[1][:7], "cents": int(cents), "deadline": deadline}))
+                                          "payer_group": grp, "month": key[1][:7], "cents": int(cents), "deadline": deadline,
+                                          "taken_on": d["day"], "paid_on": paid_on}))
         if ln:
             out.append(ln)
     return out
