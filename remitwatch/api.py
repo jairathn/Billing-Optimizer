@@ -6463,7 +6463,7 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
     detail = finding_detail(fid, "ok")
     f = detail["finding"]
     from .insights import work_type
-    kind = work_type(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"))
+    kind = work_type(f.get("signal"), f.get("actionable"), f.get("carc"))
     out = {"finding_id": fid, "payer_group": f.get("payer_group"), "cents": f.get("shortfall_cents"), "kind": kind}
 
     def held(code: str, reason: str, **kw) -> dict:

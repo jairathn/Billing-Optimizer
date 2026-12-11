@@ -198,12 +198,13 @@ CALL_RULES = ("work_answered", "work_stale", "follow_up_due", "forwarded_late", 
 DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid")
 # The kind of work (insights.WORK_TYPES) an item takes while it is in Work now under one of these rules, in place of the
 # kind its signal names (insights.work_type): every list, count, export and row says what is due now, never the item's
-# first problem. The owner, 11 Dec 2026: the practice manager kept meeting items "already worked" on the lists; a second
+# first problem. A call is "follow", a kind of its own: "chase" stays the claims no payer ever answered (Today's "Chase
+# claims the payer never answered" opens exactly those). The owner, 11 Dec 2026: the practice manager kept meeting items "already worked" on the lists; a second
 # payer billed six weeks ago with no answer since was shown as "Bill the second payer, bill by ...". Each rule here is given
 # with Work now only (decided_no_appeal, given with Accepted too, is left out: a person's decision is its own kind), and
 # remitwatch.hindsight's two Work now rules join them: the wait after a person's activity passed (touched_unsettled), and a
 # payer answered after it (touched_answered).
-WORK_AGAIN: dict[str, str] = {**{r: "chase" for r in CALL_RULES}, "touched_unsettled": "chase",
+WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, "touched_unsettled": "follow",
                               **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}, "touched_answered": "check"}
 BILLED_PATIENT = "Billed the patient"
 DONE_NOTE = "Done"

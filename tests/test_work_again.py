@@ -4,7 +4,8 @@ An item back in Work now after its work was done takes the kind of work its stat
 The owner, 11 Dec 2026: the practice manager kept meeting items on the lists that were "already worked". A second payer
 billed weeks ago with no answer since was listed as "Bill the second payer, bill by ...", a denial with a billing note in EMA
 that RemitWatch cannot read as "Get the authorization": the kind of work came from the item's signal alone, while its state
-said a follow-up (route_of's 'call' route) or a check first ('decide') was due. Now every list, count, export and row reads
+said a follow-up (route_of's 'call' route: "Follow up on work done", a kind of its own, so "Chase the payer" stays the
+claims no payer ever answered) or a check first ('decide') was due. Now every list, count, export and row reads
 the kind from the state rule where it names one (states.WORK_AGAIN): insights.work_type, insights.kind_sql, Today's work,
 the Worklist's kind counts, the brief's work_again, and the rows (today.js kindFor, desk.js dueOf: tests/worked_row_check.js).
 
@@ -34,17 +35,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ---------------------------------------------------------------------------------------------------------- the table
 def test_the_table_names_what_route_of_names_for_each_rule():
-    """WORK_AGAIN is route_of's own word for these rules: a 'call' rule is a follow-up (Chase the payer), a 'decide' rule a
-    check first. A person's decision not to appeal (also given with Accepted) keeps its signal's kind."""
+    """WORK_AGAIN is route_of's own word for these rules: a 'call' rule is a follow-up on work done, a 'decide' rule a check
+    first. A person's decision not to appeal (also given with Accepted) keeps its signal's kind."""
     item = {"item": {"signal": "DENIED_AUTH", "category": "denial"}}
     for rule in states.CALL_RULES:
         assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "call", rule
-        assert states.WORK_AGAIN[rule] == "chase", rule
+        assert states.WORK_AGAIN[rule] == "follow", rule
     for rule in states.DECIDE_RULES:
         assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "decide", rule
         assert states.WORK_AGAIN.get(rule) == (None if rule == "decided_no_appeal" else "check"), rule
     from remitwatch import hindsight
-    assert states.WORK_AGAIN[hindsight.RULE_BACK] == "chase" and states.WORK_AGAIN[hindsight.RULE_ANSWERED] == "check"
+    assert states.WORK_AGAIN[hindsight.RULE_BACK] == "follow" and states.WORK_AGAIN[hindsight.RULE_ANSWERED] == "check"
+    # never "chase": that kind is the claims no payer ever answered, and Today's step for them opens exactly that kind
+    assert "chase" not in set(states.WORK_AGAIN.values())
     kinds = {t["key"] for t in insights.WORK_TYPES}
     assert set(states.WORK_AGAIN.values()) <= kinds
 
@@ -145,16 +148,17 @@ def client(request, tmp_path, monkeypatch):
 def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_now(client):
     ids = lambda kind: sorted(r["finding_id"] for r in client.get(f"/api/findings?kind={kind}&limit=50").json()["items"])  # noqa: E731
     assert ids("bill") == ["F-bill-open"]
-    assert ids("chase") == ["F-bill-again"]
+    assert ids("follow") == ["F-bill-again"] and ids("chase") == []
     assert ids("check") == ["F-auth-note"]
     assert ids("auth") == ["F-auth-open"]
     counts = client.get("/api/worklist/counts").json()
     kinds = {k["key"]: (k["n"], k["cents"]) for k in counts["kinds"] if k["n"]}
-    assert kinds == {"bill": (1, 1100), "chase": (1, 2200), "check": (1, 4400), "auth": (1, 8800)}
+    assert kinds == {"bill": (1, 1100), "follow": (1, 2200), "check": (1, 4400), "auth": (1, 8800)}
     b = client.get("/api/brief").json()
     assert b["work_again"] == states.WORK_AGAIN
     work = {t["key"]: (t["n"], t["cents"]) for t in b["work"]["types"]}
-    assert work == {"bill": (1, 1100), "chase": (1, 2200), "check": (1, 4400), "auth": (1, 8800)}
+    assert work == {"bill": (1, 1100), "follow": (1, 2200), "check": (1, 4400), "auth": (1, 8800)}
+    assert b["no_answer"]["chase"]["n"] == 0             # Today's "Chase claims the payer never answered": none here
     # the Worklist's export says the same in its kind of work column
     import csv
     import io
@@ -163,12 +167,12 @@ def test_the_lists_counts_and_todays_work_put_a_worked_item_under_what_is_due_no
     table = list(csv.DictReader(io.StringIO(got.text)))
     by_kind = sorted((r["Kind of work"], r["Amount ($)"]) for r in table)
     labels = {t["key"]: t["label"] for t in insights.WORK_TYPES}
-    assert by_kind == sorted([(labels["bill"], "11.00"), (labels["chase"], "22.00"), (labels["check"], "44.00"), (labels["auth"], "88.00")])
+    assert by_kind == sorted([(labels["bill"], "11.00"), (labels["follow"], "22.00"), (labels["check"], "44.00"), (labels["auth"], "88.00")])
 
 
 def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
     """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
-    tables: a second payer billed since says Chase the payer and Follow up now, the state's words on hover; a note EMA
+    tables: a second payer billed since says Follow up on work done and Follow up now, the state's words on hover; a note EMA
     holds says Check first; the same kinds with nothing done keep their first problem's kind and date."""
     node = shutil.which("node")
     if not node:

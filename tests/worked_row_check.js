@@ -1,7 +1,8 @@
 // The owner, 11 Dec 2026 (invented data): items "already worked" kept reaching the practice manager. A Work row back in Work
 // now after its work (a second payer billed since with no answer, a billing note in EMA RemitWatch cannot read) says what
 // is due now: its kind of work is the one its state rule names (the brief's work_again, states.WORK_AGAIN), its date cell
-// "Follow up now" or "Check first" with what was done on hover, never its first problem's kind and verb ("Bill the second
+// "Follow up now" (its kind Follow up on work done) or "Check first" with what was done on hover, never its first problem's
+// kind and verb ("Bill the second
 // payer", "Bill by"). Rows with nothing done keep theirs; a row a person sent says Sent.
 // Usage: node worked_row_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
 const fs = require('fs'), vm = require('vm'), path = require('path');
@@ -37,7 +38,7 @@ for (const [k, r] of Object.entries(cases)) { const h = ctx.rowHtml(BRIEF, r, {}
 const unesc = s => String(s || '').replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 const checks = {
   bill_open: out.bill_open.kind === label('bill') && /^Bill by Jan 15/.test(out.bill_open.due.l1),
-  bill_again: out.bill_again.kind === label('chase') && out.bill_again.due.l1 === 'Follow up now'
+  bill_again: out.bill_again.kind === label('follow') && out.bill_again.due.l1 === 'Follow up now'
     && /worked before; file by Jan 15/.test(out.bill_again.due.l2) && unesc(out.bill_again.due.title) === BASIS,
   auth_note: out.auth_note.kind === label('check') && out.auth_note.due.l1 === 'Check first' && unesc(out.auth_note.due.title) === NOTE,
   auth_open: out.auth_open.kind === label('auth') && /^Appeal by Jan 15/.test(out.auth_open.due.l1),
@@ -45,7 +46,7 @@ const checks = {
   // a window already closed is never offered as the day to file by
   closed_window: out.closed_window.due.l1 === 'Follow up now' && out.closed_window.due.l2 === 'worked before',
   // today.js's kindFor reads the same table
-  kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'chase' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
+  kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'follow' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
     && ctx.kindFor(BRIEF, cases.bill_open) === 'bill',
 };
 console.log(JSON.stringify({ out, checks }));

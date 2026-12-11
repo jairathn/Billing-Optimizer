@@ -324,6 +324,12 @@ A sweep of every listed item found items already worked or settled that the rule
   the second payer the new answer.
 - A whole-claim denial whose code the practice replaced on a corrected claim that the payer paid is done, recoded, when
   every unpaid service on it was replaced that way.
+- An item back in Work now after its work is listed under the work due now, never under its first problem's kind (the
+  owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, or a
+  payer's answer to the work, is "Follow up on work done"; a billing note RemitWatch cannot read, EMA showing the line
+  settled or the patient paying what the payer put on the practice is "Check first". Every list, count, Today's plan and
+  the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was done on
+  hover and the last day to file beside it. "Chase the payer" stays the claims no payer ever answered.
 
 ### Skin substitutes (the label, and the owner's policy)
 

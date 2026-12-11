@@ -562,8 +562,8 @@ function dueOf(b, r){
   // basis), the last day to file beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager)
   const again = (b.work_again || {})[r.state_rule];
   if(again){ const last = [own, legal, r.closes_on].filter(d => d && daysUntil(d) >= 0).sort().pop();
-    return {l1: again === 'chase' ? 'Follow up now' : 'Check first', l2: last ? `worked before; file by ${shortDay(last)}` : 'worked before',
-            cls: 'due-now', title: r.state_basis || (again === 'chase' ? 'The work was done and nothing has come of it yet: follow up' : 'Check this before working it')}; }
+    return {l1: again === 'follow' ? 'Follow up now' : 'Check first', l2: last ? `worked before; file by ${shortDay(last)}` : 'worked before',
+            cls: 'due-now', title: r.state_basis || (again === 'follow' ? 'The work was done and nothing has come of it yet: follow up' : 'Check this before working it')}; }
   // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
   if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.closes_on || r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
     const d = open.length ? open[open.length - 1] : days[days.length - 1];

@@ -3,9 +3,9 @@
 // desk.js. Loaded after features.js and before the page's own script; uses its helpers (api, esc, money, money2, state,
 // render, openDetail, setFindingStatus).
 
-const KIND_STYLE = {fix:'k-fix', auth:'k-auth', note:'k-note', rule:'k-rule', rate:'k-rate', chase:'k-chase', check:'k-check', bill:'k-bill', post:'k-post'};
+const KIND_STYLE = {fix:'k-fix', auth:'k-auth', note:'k-note', rule:'k-rule', rate:'k-rate', chase:'k-chase', follow:'k-chase', check:'k-check', bill:'k-bill', post:'k-post'};
 const STATUS_WORDS = {open:'To do', in_progress:'Started', appealed:'Sent', resolved:'Paid', lost:'Lost', dismissed:'Let go'};
-const OWNER_OF = {fix:'Billing', auth:'Front desk', note:'Clinicians and coder', rule:'Billing', rate:'Billing', check:'Front desk and billing', bill:'Billing', post:'Payment posting'};
+const OWNER_OF = {fix:'Billing', auth:'Front desk', note:'Clinicians and coder', rule:'Billing', rate:'Billing', follow:'Billing', check:'Front desk and billing', bill:'Billing', post:'Payment posting'};
 const GUIDE_KEY = 'rw:guide:v1';
 
 function guideSeen(){ try { return localStorage.getItem(GUIDE_KEY) === '1'; } catch(e){ return false; } }
@@ -64,7 +64,7 @@ async function goWorkFirst(filt, label){
   openDetail(ids[0], {walk: true});
 }
 // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
-// due now (b.work_again, from states.WORK_AGAIN: a follow-up, or a check first); a whole claim denied by its action and reason
+// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); a whole claim denied by its action and reason
 function kindFor(b, r){
   const again = ((b && b.work_again) || {})[r.state_rule];
   if(again) return again;
