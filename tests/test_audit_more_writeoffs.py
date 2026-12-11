@@ -723,6 +723,26 @@ def test_one_service_under_two_bills_is_one_line_and_a_gap_when_either_reading_f
     assert (a["gaps_n"], a["gaps_cents"], a["coverage"]["lines"]) == (n, 10000 * n, 1), a["coverage"]
 
 
+@pytest.mark.parametrize("lists,listed", [("other_service", False), ("this_service", True), ("nothing", True)])
+def test_a_whole_claim_denial_under_the_other_bill_holds_the_line_only_for_the_services_it_lists(kind, lists, listed):
+    """Blue Cross denied claim ZZ00T0691C001 as a whole (detection's item for the claim names no code) and EMA posted that
+    check on line 681 of the same service. The item holds the write-off, as it holds the 835's own line, only when its
+    evidence lists the service (11102) or names none (the whole bill); one whose evidence lists only 11104 never holds it:
+    one $100 gap with no item (the merge's review, p1)."""
+    c = kind.conn
+    two_bills(c)
+    ev = {"other_service": {"codes": ["11104"], "unpaid": [["11104", "2026-03-02"]], "not_pursued_alone": []},
+          "this_service": {"codes": ["11102"], "unpaid": [["11102", "2026-03-02"]], "not_pursued_alone": []},
+          "nothing": {}}[lists]
+    add_item(c, f"{698:024d}", signal="CLAIM_DENIED_UNPAID", patient_control_number="ZZ00T0691C001", procedure_code=None,
+             service_date="2026-03-02", payment_date="2026-03-20", payer_group="Anthem / BCBS", payer_name="BLUE CROSS TEST",
+             evidence=json.dumps(ev))
+    a, got = every_list(kind)
+    line = [(K681, CAT, 10000, f"{698:024d}" if listed else None)]
+    assert got == {"gap": [] if listed else line, "listed": line if listed else [], "held": []}, got
+    assert (a["gaps_n"], a["gaps_cents"]) == ((0, 0) if listed else (1, 10000))
+
+
 def test_the_835s_line_past_its_window_beside_the_write_off_inside_its_own_is_the_same_money(kind):
     """EMA posted bill 691's check on line 681 on Mar 29, a day after the denial it wrote off (Mar 28): the write-off's window
     runs from EMA's posting (AW2 dates it from the 835 only for a check posted that day), the 835's line's from its answer
