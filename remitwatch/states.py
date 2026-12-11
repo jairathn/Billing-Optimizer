@@ -186,6 +186,10 @@ CORRECTED_SLACK_CENTS = 100
 # kept as its expected amount (RATE_KEPT_SIZES)
 QMB_SIZE = "qmb_payer_share"
 QMB_RARCS = frozenset({"N781", "N782"})
+# the patient's shares a paid line carries that are taken once, not on every line: the deductible (met on that line) and
+# the copay (one for the visit). The share qmb_share keeps is counted without them; coinsurance (PR-2) and sequestration
+# (CO-253) come off every line, the overturned denial's too
+QMB_ONCE_PR = frozenset({"1", "3"})
 # a follow-up date set in EMA that passed with no claim sent since the payer's answer, on a claim whose fix an 837 would
 # show (nothing_sent_since): the denial's own work, never a call
 NOTHING_SENT_RULE = "follow_up_nothing_sent"
@@ -5120,11 +5124,14 @@ def qmb_share(fx: dict) -> dict | None:
     """A $0 denial of a Medicare or Medicare Advantage service whose claim's paid lines carry N781 or N782 (the patient is
     a Medicaid or Qualified Medicare Beneficiary: do not bill, review the patient's liability): {'cents', 'ratio', 'paid',
     'allowed', 'codes'}, else None. Overturned, the denial brings only what the payer pays of its allowed amount: the
-    patient's coinsurance or deductible cannot be billed to the patient (the judge's reads of 11 Dec 2026: a Humana Medicare
-    Advantage visit listed at the plan's whole allowed amount, EMA having taken the patient's coinsurance off the paid
-    lines). Its size is the payer's rate (the item's expected amount) times the share of the allowed amount the payer paid
-    on those paid lines of the same claim (sequestration out too). None when no such line, when another payer paid on them
-    (a second payer may cover the patient's share), or when the payer paid all it allowed."""
+    patient's coinsurance cannot be billed to the patient (the judge's reads of 11 Dec 2026: a Humana Medicare Advantage
+    visit listed at the plan's whole allowed amount, EMA having taken the patient's coinsurance off the paid lines). Its
+    size is the payer's rate (the item's expected amount) times the share of the allowed amount the payer paid on those
+    paid lines of the same claim (sequestration out too), counted on the allowed amount less the deductible (PR-1) and the
+    copay (PR-3) those lines carried: each is taken once (a deductible met on the paid line, a copay for the visit), so the
+    denied line, overturned, pays the payer's share of its whole rate (the review of 11 Dec 2026, H1: a paid line that met
+    the deductible had cut the size by the deductible's part). None when no such line, when another payer paid on them (a
+    second payer may cover the patient's share), or when the payer paid all it allowed less them."""
     f = fx["item"]
     if f.get("category") not in ("denial", "bundling") or f.get("payer_kind") not in ("medicare", "medicare_advantage") \
             or int(f.get("paid_cents") or 0) > 0:
@@ -5145,10 +5152,12 @@ def qmb_share(fx: dict) -> dict | None:
         return None             # another payer paid on those services: the patient's share may be covered as second payer
 
     def allowed_of(x: dict) -> int:
+        # a deductible or a copay on the paid line is taken once (QMB_ONCE_PR): never part of the share the payer keeps
+        once = sum(int(a or 0) for g, c, a in x.get("adj") or [] if g == "PR" and str(c) in QMB_ONCE_PR)
         if x.get("allowed"):
-            return int(x["allowed"])
+            return int(x["allowed"]) - once
         # the allowed amount from the answer itself: the payment, the patient's share and the sequestration
-        return int(x.get("paid") or 0) + sum(int(a or 0) for g, c, a in x.get("adj") or [] if g == "PR" or (g == "CO" and c == "253"))
+        return int(x.get("paid") or 0) + sum(int(a or 0) for g, c, a in x.get("adj") or [] if g == "PR" or (g == "CO" and c == "253")) - once
     paid = sum(int(x.get("paid") or 0) for x in qmb)
     allowed = sum(allowed_of(x) for x in qmb)
     if allowed <= 0 or paid >= allowed:

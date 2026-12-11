@@ -155,11 +155,13 @@ person's decision, and the item stays listed.
 
 A Medicare or Medicare Advantage denial whose claim's paid lines carry the remark N781 or N782 (the patient is a Medicaid
 or Qualified Medicare Beneficiary: the patient's share is not billed) is worth only the payer's share (the judge's reads
-of 11 Dec 2026). Overturned, the payer pays its allowed amount less the patient's coinsurance or deductible, and that
-share cannot be billed to the patient. So the item is sized at the payer's rate for the service times the part of its
-allowed amount the payer paid on those lines (its sequestration comes out too), in the list and in the item alike, and
-its basis says why. Its expected amount stays the payer's rate. When another payer paid on those lines (a second payer
-may cover the patient's share), or the payer paid all it allowed there, the item keeps its whole rate.
+of 11 Dec 2026). Overturned, the payer pays its allowed amount less the patient's coinsurance, and that share cannot
+be billed to the patient. So the item is sized at the payer's rate for the service times the part of its allowed amount
+the payer paid on those lines (its sequestration comes out too), in the list and in the item alike, and its basis says
+why. A deductible or a copay those lines carried is left out of that part: the deductible was met there and the copay is
+the visit's, each taken once, so neither comes off the denied line again. Its expected amount stays the payer's rate.
+When another payer paid on those lines (a second payer may cover the patient's share), or the payer paid all it allowed
+there less the deductible and the copay, the item keeps its whole rate.
 
 ### Claims the payer never answered
 

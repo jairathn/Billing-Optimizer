@@ -28,6 +28,13 @@ from tests.test_payer_windows import _run  # noqa: E402
 # the repair the plan paid: allowed $600.00, coinsurance $120.00 on the patient, sequestration $9.60, $470.40 paid
 REPAIR_QMB = svc("14040", "900.00", "470.40", "600.00", "CAS*CO*45*300.00~CAS*PR*2*120.00~CAS*CO*253*9.60~", dos=DOS) + "LQ*HE*N781~LQ*HE*N782~"
 REPAIR = svc("14040", "900.00", "470.40", "600.00", "CAS*CO*45*300.00~CAS*PR*2*120.00~CAS*CO*253*9.60~", dos=DOS)
+# the same repair with the year's deductible ($150.00) met on it first: coinsurance $90.00 and sequestration $7.20 of the
+# $450.00 left, $352.80 paid. The deductible is taken once: the visit, overturned, pays the plan's share of its whole rate
+REPAIR_QMB_DEDUCTIBLE = svc("14040", "900.00", "352.80", "600.00",
+                            "CAS*CO*45*300.00~CAS*PR*1*150.00~CAS*PR*2*90.00~CAS*CO*253*7.20~", dos=DOS) + "LQ*HE*N781~"
+# the same repair under a plan with a $40.00 copay and no coinsurance: sequestration $11.20 of the $560.00 left, $548.80
+# paid. The copay is the visit's, taken once
+REPAIR_QMB_COPAY = svc("14040", "900.00", "548.80", "600.00", "CAS*CO*45*300.00~CAS*PR*3*40.00~CAS*CO*253*11.20~", dos=DOS) + "LQ*HE*N782~"
 
 
 def _item(tmp_path, compact: bool, repair: str) -> tuple:
@@ -45,6 +52,21 @@ def test_a_qmb_patients_denial_is_worth_the_payers_share_in_the_list_and_the_dra
         nxt = story.next_step(store.conn, f["finding_id"], today=INSIDE)
         assert nxt["expected_cents"] == 10306, (nxt["expected_cents"], nxt["expected_basis"])
         assert "Qualified Medicare Beneficiary" in nxt["expected_basis"] and "N781" in nxt["expected_basis"], nxt["expected_basis"]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+@pytest.mark.parametrize("repair, cents", [(REPAIR_QMB_DEDUCTIBLE, 10306), (REPAIR_QMB_COPAY, 12882)], ids=["deductible", "copay"])
+def test_a_deductible_or_a_copay_the_paid_line_carried_never_shrinks_the_payers_share(tmp_path, compact, repair, cents):
+    """The review of 11 Dec 2026 (H1): a deductible (PR-1) or a copay (PR-3) on the claim's paid line is taken once, so it
+    is no part of the share the plan keeps of the visit's rate. The share is what the plan paid of its allowed amount less
+    them: $131.45 x 0.784 with 20% coinsurance and 2% sequestration, $131.45 x 0.98 with a copay alone."""
+    from remitwatch import story
+    store, f = _item(tmp_path, compact, repair)
+    try:
+        assert (f["expected_cents"], f["shortfall_cents"]) == (13145, cents), (f["expected_cents"], f["shortfall_cents"])
+        assert story.next_step(store.conn, f["finding_id"], today=INSIDE)["expected_cents"] == cents
     finally:
         store.close()
 
@@ -85,3 +107,12 @@ def test_the_share_is_read_from_the_claims_paid_lines_that_carry_the_remark():
     assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [both, dict(medicaid, paid=0)]}))["cents"] == 7840
     # with no allowed amount on the 835, it is the payment, the patient's share and the sequestration
     assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [dict(paid, allowed=None)]}))["cents"] == 7840
+    # a deductible (PR-1) or a copay (PR-3) on the paid line is taken once: the share is of the allowed amount less them,
+    # with or without the allowed amount on the 835
+    met = dict(paid, paid=5880, allowed=10000, adj=[("CO", "45", 5000), ("PR", "1", 2500), ("PR", "2", 1500), ("CO", "253", 120)])
+    assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [met]}))["cents"] == 7840
+    assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [dict(met, allowed=None)]}))["cents"] == 7840
+    copay = dict(paid, paid=9604, allowed=10000, adj=[("CO", "45", 5000), ("PR", "3", 200), ("CO", "253", 196)])
+    assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [copay]}))["cents"] == 9800
+    # a line the deductible took whole paid nothing: no share is read from it
+    assert states.qmb_share(dict(fx, r835={"rows": [own], "day_rows": [dict(met, paid=0, adj=[("CO", "45", 5000), ("PR", "1", 10000)])]})) is None

@@ -2445,7 +2445,8 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
               "patient_open": "what the payer put on the patient when it reprocessed the claim, at most what EMA shows still open",
               S.QMB_SIZE: "the payer's share of its usual rate: the patient is a Qualified Medicare Beneficiary (N781 or N782 on the "
                           "claim's paid lines), so the share the payer would put on the patient cannot be billed; the rate times "
-                          "what the payer paid of its allowed amount on those lines",
+                          "what the payer paid of its allowed amount on those lines, less a deductible or a copay they carried (each "
+                          "taken once)",
               S.MEDICAID_REFERRAL_SIZE: "what the plan pays for the service once the referral is on the claim (its usual rate): a "
                                         "Medicaid member is never billed for the charge it put on them"}
 
