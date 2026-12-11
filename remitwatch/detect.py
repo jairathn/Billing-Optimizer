@@ -7447,11 +7447,14 @@ class Detector:
                 exp, basis = self.expected_allowed(l, code)
                 if stakes.modifier_question(carcs, rarcs, mods):
                     # guard JLM (K19): CO-16 N657 on a visit with 24 or 57 is a modifier question on a procedure day (resend
-                    # with the right modifier and the note), never a level denial; the id it had stays
+                    # with the right modifier and the note), never a level denial; the id it had stays. A denial, so never
+                    # worth more than the price the payer put on the line on this answer, as the drawer reads it (_priced_size:
+                    # the review of 11 Dec 2026 found the two disagreeing on this path)
+                    pexp, pbasis = self._priced_size(l, exp, basis)
                     self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit",
                                f"{code}-{','.join(mods)} denied CO-16 N657 (bill with the appropriate code): the modifier on a procedure "
-                               f"day, not the visit's level ({l['payer_group']})", l, exp, exp, top or "16", rarc, {"basis": basis},
-                               id_signal="DOWNCODE_LEVEL_DENIED", resolved_by=self.later_payment(l, expected=exp))
+                               f"day, not the visit's level ({l['payer_group']})", l, pexp, pexp, top or "16", rarc, {"basis": pbasis},
+                               id_signal="DOWNCODE_LEVEL_DENIED", resolved_by=self.later_payment(l, expected=pexp))
                     continue
                 # a lower-level visit line paid on the same claim and date means the payer swapped the line rather than denied the visit
                 swap = next((o for o in self.lines_by_claim[l["claim_key"]] if o["line_key"] != l["line_key"] and (o.get("paid_cents") or 0) > 0
