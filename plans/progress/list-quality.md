@@ -110,6 +110,21 @@ independent skeptic, answered and reviewed again: list/unposted (1), list/story 
 list/amounts (4 and the PA/NP rate by office state), list/patient (5 and 6). They merge with the money-gaps groups; the
 measure at step 6 then reads the judge's gold file too (gold_check.py, `S` for a wrong step).
 
+## Two releases (the owner asked at 12:30 on 11 Dec how much was left: about 15 hours in all)
+
+Release 1 ships what fixes the billers' list first, then release 2 the rest of the money-gaps handoff.
+- Release 1: merge/money-gaps as it stands (holdings, the takeback state, the Work rows fix 074e68c, write-offs and short
+  payments, once the merge's review accepts), the five list fixes (list/unposted, story, states, amounts, patient) and the
+  row fix's answer (list/prows), each once its review accepts, merged with a review of every resolution
+  (scratchpad wf/merge_batch.js); the confirmed findings of verify_unread.js fixed on that head (step 5); then the measure
+  on the private copy with the judge's verdicts (plans/tools/world3/measure.sh, RW_PRIVATE pointing at the judge's gold),
+  the four environments, the scans, and the push to main (steps 6 to 9 of plans/progress/money-gaps.md's "Resume here").
+  A whole-branch review (branch_review.js) runs beside the four environments.
+- Release 2: the takeback group (its fifth round), detection and denials (third reviews), round 2's audit groups
+  (unanswered, unposted) and its two detection groups (built on release 1's head), and round 3 (the second payer), each
+  once accepted; then steps 6 to 9 again.
+A group whose review is still open is left out of a release, never shipped with a known finding.
+
 ## Leads, in order
 
 1. The row shows the item's first problem ("Second payer not billed", "Referral denied") even when the work was done and
