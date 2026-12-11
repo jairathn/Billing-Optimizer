@@ -1077,6 +1077,11 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
             continue                    # EMA may have posted it under a number a spreadsheet changed: never itemized
         diff = paid - posted
         if abs(diff) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)):
+            if beside:
+                # the bonus left out was all the difference: EMA holds the claims' money under the check. An item an earlier
+                # release listed for it leaves on purpose (the review of 11 Dec 2026: with no route, the self-check kept it
+                # on Work now as vanished)
+                bonus_tks.append(tk)
             continue
         if (bonus.get(tk) or {}).get("all"):
             # a bonus check: every claim it pays is the payer's bonus paid as a claim of its own (bonus_claim_sql), money

@@ -56,6 +56,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 
+import pytest
+
 from remitwatch import ema_checks as ec
 from remitwatch.detect import _fid
 from tests import ema_fixtures as F
@@ -205,6 +207,31 @@ def test_a_bonus_ema_posted_beside_the_claims_is_no_over_posting(world, tmp_path
     assert said(store, tk) == [], said(store, tk)
     s = summary(store)
     assert (s["short_n"], s["over_n"], s["bonus_n"]) == (0, 0, 0), s
+
+
+@pytest.mark.parametrize("posted", [(132, 58), (119, 71)], ids=["in_full", "split_wrong"])
+def test_a_bonus_check_whose_claims_ema_posted_leaves_work_now_on_purpose(world, tmp_path, monkeypatch, posted):
+    """The review of 11 Dec 2026: the fund's check pays claim 1 $132, claim 2 $58 and its $27 bonus, and EMA posted the
+    claims' $190 under it (exactly, or split wrong between the two). The rules before the bonus rule listed it '$27.00
+    short'. The bonus rule brings the check within C4's rounding once the bonus is left out, so the check left the run
+    before K8 with no route: the self-check kept the old item on Work now as vanished, 'until a person checks it'. It now
+    leaves on purpose, with the rule that took it off (the decision log's 'Why did this change?')."""
+    store, lg = world
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer=FUND,
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 220, 132, [("CO", "45", 88)])]},
+                       {"pcn": F.claim_id(2), "lines": [ln("99213", 150, 58, [("CO", "45", 92)])]}, bonus("QUALITYBONUS", 27)])
+    rows = [charge(F.link_no(1), cpt="99214", amount=220), charge(F.link_no(2)),
+            pay(F.link_no(1), F.check_no(1), posted[0], cpt="99214"), pay(F.link_no(2), F.check_no(1), posted[1]), later()]
+    load(store, lg, tmp_path, rows, pairs(1, 2))
+    with monkeypatch.context() as m:
+        m.setattr(ec, "bonus_claim_sql", lambda c="c": "0")       # the rules before: no claim is a payer's bonus
+        run(store)
+    assert [(f["work_state"], f["shortfall_cents"]) for f in listed(store, tk)] == [("work_now", 2700)], said(store, tk)
+    det = run(store, today="2026-05-04")
+    assert listed(store, tk) == [], said(store, tk)
+    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_bonus", det.retired
+    s = summary(store)
+    assert (s["short_n"], s["bonus_n"], s["bonus_cents"]) == (0, 1, 2700), s
 
 
 def test_a_bonus_taken_back_beside_a_claim_ema_never_posted_never_hides_the_claims_money(world, tmp_path):
