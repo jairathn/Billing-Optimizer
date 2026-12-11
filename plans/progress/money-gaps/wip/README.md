@@ -1,4 +1,4 @@
-# Work in progress, checkpoint of 11 Dec 2026, 14:55 UTC: pausing on the owner's word, the agents in flight finishing their step
+# Work in progress, final checkpoint of the pause, 11 Dec 2026, 16:30 UTC: every agent stopped, every worktree saved
 
 **Read first (11 Dec, at the pause).** The paragraphs just below are the history of these saves, from 10 Dec on; the
 newest checkpoint line (the last one before "What each folder holds") gives the counts each worktree must show when
@@ -63,6 +63,14 @@ At 13:30: g-takebacks 24 and 0 (its fifth review running), g-detection 9 and 3 a
 verify_unread.js finished at 13:45 (`results/verify_unread.json`): the four serious findings confirmed (step 5 fixes them on release 1's head: scratchpad wf/step5.js, two streams, short payments and denials and write-offs, each reviewed). Its critic found four more medium cases and one low, not verified: critic-1 (the G2211 rule leaves out only two cases where detection lists a G2211 denial only on an information reason at a payer that usually pays it), critic-2 (SHORT_PAY_SQL reads a payment the payer later reversed; a re-adjudication onto the patient's share is not seen as made up), critic-3 (b0a0812's second lesion exception is reached only in the wrong cases), critic-4 (_second_denials files a second payer's denial as the first payer's turn, so _one_per_kind drops one payer's dollars), critic-5 (ARCHITECTURE.md lists audit versions 2 and 3 only). Most of them were already so on main; they are the weekly audit's figure, not the billers' lists, and go to release 2 (verify, then fix).
 
 At 14:55 (the owner asked at 14:20 to pause at a good stopping point: the agents in flight finish their step, nothing new starts): g-takebacks 26 and 2 (its sixth round's fix in hand), g-detection 10 and 0, g-denials 15 and 0 (their fourth reviews running), g2-unanswered 20 and 0, g2-unposted 13 and 0 (its re-review running), g3-second_audit 11 and 0, g3-second_detect 10 and 0 (round 3: part A answering its review, the detection part in review), the others as before; the list fixes l-unposted 20 and 3, l-story 17 and 2, l-states 35 and 2, l-amounts 13 and 0, l-patient 15 and 3, l-prows 11 and 0 (stopped after its review: one medium open); the step-5 fixes s5-sp 0 and 4, s5-dw 3 and 0 (their fixes in hand). merge-groups' second review is running.
+
+At 16:30 (the pause; every agent stopped, every worktree saved; the counts apply.sh and save_list.sh's recipe must give,
+commits then files in hand): g-writeoffs 13 and 0, g-short_payments 8 and 0, g-takebacks 27 and 0, g-holdings 4 and 0,
+g-states 4 and 0, g-detection 10 and 0, g-denials 15 and 0, g2-unanswered 20 and 0, g2-unposted 13 and 0,
+g2-unposted_detect 0 and 0, g2-unanswered_detect 0 and 0, g3-second_audit 11 and 0, g3-second_detect 10 and 0; the
+list fixes (folded, list-quality/fold_map.md) l-unposted 7 and 0, l-states 20 and 0, l-story 20 and 0, l-amounts 4 and 0,
+l-patient 3 and 0, l-prows 11 and 0; the step-5 fixes s5-sp 2 and 0, s5-dw 3 and 3 (its 3 files: an answer to its review
+cut off at the stop, a start only). Holdings, g-states, write-offs and short payments are merged on the work branch.
 
 ## What each folder holds
 

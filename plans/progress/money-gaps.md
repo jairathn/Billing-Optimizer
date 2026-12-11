@@ -58,7 +58,7 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
-## Resume here, 11 Dec (after the pause at 14:20 UTC): what is done, and the next steps
+## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 
 The session of 11 Dec did the older "Resume here" (below) steps 1, 2 and 2a, most of step 3 and the first merges of step 4,
 and on the owner's word ("You can do all of it", "finish EVERYTHING") went on toward the release. The owner then asked to
@@ -102,7 +102,11 @@ for the practice's payer names.
   medium and 5 low, patient 3 high (a second payer's wait never capped at its deadline; the N770 paper answer closing a
   denial EMA wrote off as contractual; the pre-op decision read from another clinician's biopsy), 2 medium and 4 low,
   amounts 2 high (a plan's median set by another plan's schedule; a sibling visit's size read across the place of
-  service), 4 medium and 5 low; their second reviews have not run.
+  service), 4 medium and 5 low. Story's and patient's second reviews ran: two mediums each (story: a global-period
+  letter that still argues NCCI; a late dispute "as billed" with no modifier; patient: the Medicaid plan's own later
+  answers matched by payer family, F5 only partly fixed; a second payer's $0 answers still read by amount only, F4 only
+  partly fixed). Amounts' answer to its first review is in its commits (its report was cut off at the stop); its second
+  review has not run.
 - The row fix's answer (list/prows): its six defects fixed and accepted; one medium open (the worklist export's "What
   to do" and Ask's item record still give the signal's step for an item back in Work now) and five lows.
 - Step 5, the earlier review's four confirmed findings (s5/short_payments and s5/denials_writeoffs at f18ecc7;

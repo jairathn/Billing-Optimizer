@@ -5,7 +5,7 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 2026-12-11, 16:15 UTC (the "Now" block: paused on the owner's word at a stopping point, two releases planned,
+Last updated: 2026-12-11, 16:30 UTC (the "Now" block: paused on the owner's word at a stopping point, two releases planned,
 nothing released; the 9 Dec 02:00 block below is the handoff of what is live and what waits on the owner).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
@@ -33,7 +33,7 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (11 Dec 2026, 16:15 UTC, session on `claude/serene-rubin-kr4sui`): paused at a stopping point on the owner's word; two releases planned, nothing released
+### Now (11 Dec 2026, 16:30 UTC, session on `claude/serene-rubin-kr4sui`): paused at a stopping point on the owner's word; two releases planned, nothing released
 
 **Start here.** No session and no agent is running: on the owner's word at 14:20 ("Pause your work and prep handoff",
 "get to a good stopping point first, finish whatever you're doing") every agent in flight finished its step, the
@@ -126,7 +126,8 @@ review's findings in full in `plans/progress/money-gaps/wip/results/`):
 - In the work branch's history now: holdings, the takeback state, the Work rows fix (074e68c), and write-offs with
   short payments (the merge branch, merged at 6600124 after two reviews; one medium open, the progress file's R2 step 0).
 - Release 1's list fixes: unposted and states through their answer to the second review (not reviewed yet: the gate);
-  story, patient and amounts through their answer to the first review; the row fix's answer reviewed, one medium open.
+  story and patient through their second review (two mediums open each), amounts through its answer to the first review
+  (its report cut off at the stop; its commits kept); the row fix's answer reviewed, one medium open.
   Step 5 (the earlier review's four confirmed findings and the low one): all fixed and reviewed, three accepted, two
   asked for one more change. Everything is in the saved patches of the final checkpoint (wip/README.md).
 - Release 2: takebacks (its sixth fix, not reviewed), detection and denials (one open finding each after their fourth

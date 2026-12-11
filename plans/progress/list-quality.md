@@ -131,14 +131,14 @@ Release 1 ships what fixes the billers' list first, then release 2 the rest of t
   critic's five findings of verify_unread; then steps 6 to 9 again.
 A group whose review is still open is left out of a release, never shipped with a known finding.
 
-## Where each list fix stands (11 Dec, at the pause, 16:15 UTC)
+## Where each list fix stands (11 Dec, at the pause, 16:30 UTC)
 
 The judge read's wrong items (162 read; 56 found wrong, 55 after the skeptics: W 16, S 26, A 11, U 2; "The judge read
 of 11 Dec" above) were split into 11 task files, built in
 five branches made at 074e68c, with the row fix's answer in a sixth: list/unposted, list/states, list/story,
 list/amounts, list/patient and list/prows (worktrees .claude/worktrees/l-*, saved by save_list.sh). The two runs' full
 results, with every review's findings: `plans/progress/money-gaps/wip/results/list_fixes_A.json` and
-`list_fixes_B.json` (the judge read's real amounts there are replaced by [amount]), and `prows_fix.json`. Each group's
+`list_fixes_B.json` (both written before the fold: find a commit by its subject in `list-quality/fold_map.md`) (the judge read's real amounts there are replaced by [amount]), and `prows_fix.json`. Each group's
 state is in `plans/progress/money-gaps.md`, "Resume here, 11 Dec", R1; the next steps are its R2.
 
 The task files themselves (each wrong item's verdict, right step and amount, evidence and the judge's rule note) and

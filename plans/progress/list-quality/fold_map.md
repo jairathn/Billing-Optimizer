@@ -109,3 +109,58 @@ Kept, old hash then new:
 - e641d49 -> ed30c25 Medicare's reopening to add a line's missing 79 says where its 20 percent coinsurance goes once paid
 - 98bb52b -> a8edda8 A check-first item still goes by fax once a person checked it: the send reads only a later window's kind
 - 9619639 -> 18f0e1b The dispute letter's sentence on a minor surgery day loses a stray f-string prefix
+
+## list/patient: old head 380b1c0, new head 38e7bc1
+
+Folded into ee7ac1a ("List fix patient, part 1: the first 18 commits folded into one"):
+- 161a7dc A credit made only by a second charge the patient's side cancels is no credit
+- 34a5b02 A claim no payer answered that the patient paid on EMA's patient side is settled
+- 725bb1d A corrected claim the payer answered on paper after its N770 note, paid by the patient, is done
+- b2d4b52 Test the drawer's tie of the patient's money with the posting ledger too
+- d0bae29 A second payer is not "never billed" before the practice usually bills it
+- d382853 A claim to a Medicaid plan after the first payer is worth its rate less that payment
+- 20f5e2f A visit with 57 on a surgery planned at an earlier biopsy is a check of the note at $0
+- aa4799c A claim the payer answered in EMA says its amount is not confirmed and names the feed gap
+- 14b8cb8 A second payer that paid $0 on every earlier bill is a patient balance at its follow-up
+- b9dec63 Tests of the 11 Dec list fixes repeat no code, charge or day offset of a judged case
+- 41431f9 A second payer's share waits no longer than two weeks before that payer's limit
+- eb0de99 The W1 control's failure message names the item it checks
+- aec9eab EMA's paper posting after an N770 note settles a denial only when it is a payment's reductions
+- b882731 A visit with 57 is pre-op care only after the same clinician's biopsy of the series
+- 376486a A second payer's $0 answers make the share the patient's only for the same kind of share, over a year
+- d4b9662 The list names a second payer by its own name, never a group of many insurers
+- 43a5d43 A claim to a Medicaid plan is sized at its rate less the payment before it only where its own answers show it
+- 635bbb6 Tests of the list fixes now repeat no judged offset, figure or code
+
+Kept, old hash then new:
+- c120b2c -> 702de8d A patient who paid more than the charge on EMA's patient side is a credit to check
+- 380b1c0 -> 38e7bc1 The patient's credit is said as what the patient side holds, not what the patient paid
+
+## list/amounts: old head d16c386, new head 5fb8d54
+
+Folded into 32682f3 ("List fix amounts, part 1: the first 20 commits folded into one"):
+- b4835d1 A denial the payer priced on its own answer is worth that price, in the list and in the item
+- 549e9ee The rate audit's priced biopsy is held to the payer's own price too
+- 887aed5 A lesion denied on one part of a claim Medicare split is the day's second procedure
+- 1592619 EMA's posting of a payer's answer on file is that answer, never work on the denied lesion
+- 34c90bc A denial of this year is sized by the payer's own figure of this year, not by an older year's few lines
+- 489b484 The trace's test: EMA's posting of a check that also paid the day's visit is still the answer
+- a8996ca A denied visit on a thin rate is worth what the plan allowed the same patient's same visit
+- 1de8d45 A line EMA closed with a later contractual adjustment is read as closed later, on that day
+- 3a25fe3 A PA a Medicare Advantage plan pays 85 percent on every line since a date is paid the plan's PA rate
+- 094493b A PA's line at her own level on every code is the owner's question about her rate, not a biller's appeal
+- e219e42 A line paid short on a claim the payer priced on its lower schedule is the owner's question beside the claim's review
+- e809c34 A clinician's review gives the same share in its title as in its note
+- 3aeffc3 The rate tests use visit codes of their own
+- d30687d The year and same-visit tests use a payer, codes and a remark of their own
+- 9141732 A denial of this year is sized by its own plan's lines of the year, never by another plan's schedule
+- dd38d06 A denied visit is sized by the same patient's visit only in the same setting and state
+- ad2d0b1 EMA's one row of a reason over the days it posted two answers is those answers, never work
+- 8662315 A line EMA closed with a contractual adjustment of its own is dated by it, whatever answer the item rests on
+- cb36c05 A one-off moves beside a claim's lower-schedule review only where the schedule shows on it
+- 6f63415 The test of a denial its own answer priced uses codes and amounts of its own
+
+Kept, old hash then new:
+- debfabe -> b580444 A PA's visits one remittance paid at 85 percent stay short until the plan shows it kept paying so
+- d9a81c5 -> 1fdf43c A visit's modifier question the payer priced on its answer is worth that price in the list too
+- d16c386 -> 5fb8d54 The reversed-share rule's test: a later answer's own contractual adjustment is no person taking the share off
