@@ -316,3 +316,39 @@ def test_b8_p5_the_share_never_counts_a_service_billed_again_under_another_code_
     assert r["work_state"] in ("work_now", "waiting"), (r["work_state"], r["state_rule"], r["state_basis"])
     assert int(r["shortfall_cents"] or 0) == 9800, (r["work_state"], r["state_rule"], r["shortfall_cents"], r["state_basis"])
     assert "$158.00" not in (r["state_basis"] or ""), r["state_basis"]
+
+
+# ================== B9: P5 reads a later answer's own contractual adjustment as a person's taking the share off (review of
+# 11 Dec 2026)
+@pytest.mark.parametrize("case", ["answer", "person"])
+def test_b9_a_later_answers_own_contractual_adjustment_is_no_person_taking_the_share_off(world, tmp_path, monkeypatch, case):
+    """P5's pattern under a denial that puts the charge on the patient (PR-227), the line closed in EMA by contractual
+    adjustments alone: the first answer's own CO-45 ($92.00) the day EMA posted it, and the $98.00 share taken off as CO-45 on
+    Jun 4, after the denial's posting. answer: EMA posted a supplement's answer on file that day, which carries that CO-45
+    (its own pricing, posted with it): no person took the share off, so the item still bills the patient the $98.00, as
+    before the outcome read every later posting as a person's. person: the same CO-45 posted by itself is a person taking
+    the share off after the payer's answer: done, with the write-off as its proof, as P5 reads any later write-off."""
+    store, lg = world
+    n = 77
+    link = F.link_no(n)
+    rows = [pay(link, f"8861{n:02d}101", 0, "88305", svc=SVC_P5, posted=_p5_day(22)),
+            F.production_row(link=link, cpt="88305", svc=SVC_P5, posted=_p5_day(22), payer=P["bcbs"], reason="CO-45", contractual=92,
+                             check=f"8861{n:02d}101"),
+            F.production_row(link=link, cpt="88305", svc=SVC_P5, posted=_p5_day(80), payer=P["bcbs"], reason="CO-45", contractual=98)]
+    if case == "answer":
+        rows.append(pay(link, f"8861{n:02d}105", 0, "88305", svc=SVC_P5, posted=_p5_day(80)))
+        SF.remit(store, trace=f"8861{n:02d}105", paid_on=_p5_day(78).isoformat(), payer="TESTGAP SUPPLEMENT", claims=[
+            {"pcn": F.claim_id(n), "status": "2",
+             "lines": [SF.ln("88305", 190, 0, [("CO", "45", 98), ("OA", "23", 92)], svc=SVC_P5.isoformat())]}])
+    _also(monkeypatch, rows)
+    cid = p5_world(store, lg, tmp_path, n=n, ema_open=True, group="PR", reason="227")
+    run(store, TODAY_P5)
+    r = p5_item(store, cid)
+    if case == "answer":
+        assert (r["work_state"], r["state_rule"], r["ema_outcome"]) == ("work_now", "bill_patient", "contractual_at_posting"), (
+            r["work_state"], r["state_rule"], r["ema_outcome"], r["state_basis"])
+        assert int(r["shortfall_cents"] or 0) == 9800, r["shortfall_cents"]
+    else:
+        assert (r["work_state"], r["state_rule"], r["ema_outcome"]) == ("done", "payer_share_was_patients", "contractual_later"), (
+            r["work_state"], r["state_rule"], r["ema_outcome"], r["state_basis"])
+        assert "a person took it off in EMA on Jun 4, 2026" in r["state_basis"], r["state_basis"]
