@@ -6,16 +6,24 @@ EMA's line is closed, EMA moved the balance to the patient. And whether a biller
 claim id in EMA's shape, a name on the remittance, EMA's own claim link). Prints aggregates only: signals, counts and
 dollars (no patient data, no ids of claims).
 
-usage: python3 -I -B list_check.py TREE WORLD LEDGER [TODAY]
+usage: python3 -I -B list_check.py TREE WORLD LEDGER [TODAY] [--sample SIGN N]
+  --sample SIGN N   after the counts, the facts of N items that show SIGN (the first N by a hash of their ids), one line
+                    each: amounts, codes, payer group and days counted from the payer's answer only (no ids, no dates)
   TREE    a code tree (only detect.OWNER_WORK_SIGNALS is read, to leave the owner's line out of the billers' list)
   WORLD   a cycled copy (measure.sh with KEEP_COPY=1 leaves one: OUT/world.sqlite)
   LEDGER  the EMA postings ledger of that world
   TODAY   the day the cycles ran (measure.sh: 2026-11-24)
 """
-import collections, os, re, sqlite3, sys
+import collections, json, os, re, sqlite3, sys
 
 TREE, WORLD, LEDGER = sys.argv[1:4]
-TODAY = sys.argv[4] if len(sys.argv) > 4 else "2026-11-24"
+ARGS = [a for a in sys.argv[4:]]
+SAMPLE = None
+if "--sample" in ARGS:
+    i = ARGS.index("--sample")
+    SAMPLE = (ARGS[i + 1], int(ARGS[i + 2]))
+    del ARGS[i:i + 3]
+TODAY = ARGS[0] if ARGS else "2026-11-24"
 sys.path.insert(0, TREE)
 from remitwatch.detect import OWNER_WORK_SIGNALS  # noqa: E402  (a constant: the owner's line, never a rule's verdict)
 
@@ -46,10 +54,11 @@ for need in ("work_state", "follow_up_on", "ema_link"):
         sys.exit(f"list_check: the copy has no findings.{need}: measure it first (measure.sh, KEEP_COPY=1)")
 
 items = [dict(zip(("fid", "signal", "category", "group", "pcn", "svc", "code", "orig", "billed", "on", "short", "exp", "paid",
-                   "line_key", "claim_key", "link", "state"), r))
+                   "line_key", "claim_key", "link", "state", "evidence", "first_seen", "rule", "block"), r))
          for r in c.execute("""SELECT finding_id, signal, category, payer_group, patient_control_number, service_date, procedure_code,
                                       original_procedure_code, billed_code, payment_date, COALESCE(shortfall_cents, 0),
-                                      COALESCE(expected_cents, 0), COALESCE(paid_cents, 0), line_key, claim_key, ema_link, work_state
+                                      COALESCE(expected_cents, 0), COALESCE(paid_cents, 0), line_key, claim_key, ema_link, work_state,
+                                      evidence, first_seen, state_rule, appeal_block
                                FROM findings WHERE COALESCE(stale, 0) = 0 AND status IN ('open', 'in_progress', 'appealed')
                                AND (work_state = 'work_now' OR (work_state = 'waiting' AND follow_up_on <= ?))""", (TODAY,))]
 owner = [it for it in items if it["signal"] in OWNER_WORK_SIGNALS]
@@ -59,6 +68,13 @@ for it in items:
     it["bill"] = bill_of(it["pcn"])
     it["codes"] = {x for x in (it["code"], it["orig"], it["billed"]) if x}
     it["svc"], it["on"] = d10(it["svc"]), d10(it["on"])
+    if not it["on"]:      # no payer's answer (never answered, rejected, not sent): the day it was sent, else first listed
+        try:
+            ev = json.loads(it["evidence"] or "{}")
+        except ValueError:
+            ev = {}
+        it["on"] = d10(ev.get("sent") if isinstance(ev, dict) else None) or d10(it["first_seen"])
+    it["evidence"] = None
 
 # ---------------------------------------------------------------------------------------------------------- EMA's lines
 links = {int(it["link"]) for it in items if it["link"] not in (None, "")}
@@ -73,7 +89,8 @@ for it in items:
 ema = collections.defaultdict(list)      # (link, svc) -> rows
 person_of = {}
 for row in c.execute("""SELECT link, svc, cpt, person, COALESCE(balance, 0), COALESCE(pat_paid_joined, 0), COALESCE(ins_paid, 0),
-                               action, action_on, status_class FROM ema_lines"""):
+                               action, action_on, status_class, COALESCE(noncontractual, 0), COALESCE(contractual, 0),
+                               COALESCE(charges, 0) FROM ema_lines"""):
     link = int(row[0])
     if link in links:
         ema[(link, d10(row[1]))].append(row)
@@ -119,13 +136,18 @@ for i in range(0, len(newest_lks), 500):
     for lk, amt in c.execute(f"SELECT line_key, SUM(amount_cents) FROM adjustments WHERE group_code = 'PR' AND line_key IN "
                              f"({','.join('?' * len(part))}) GROUP BY line_key", part):
         day_pr[lk_bs[lk]] += amt or 0
-sent = collections.defaultdict(list)
-for pcn, made in c.execute("SELECT patient_control_number, bht_created FROM claims_837"):
+sent = collections.defaultdict(list)       # (bill, svc, code) -> the days an 837 billed that service
+sent_to = collections.defaultdict(list)    # (bill, svc, code) -> (day, payer name, frequency code) of each 837
+for pcn, svc, code, made, payer, freq in c.execute("""SELECT l.patient_control_number, l.service_date, l.procedure_code,
+                                         c.bht_created, c.payer_name, c.frequency_code
+                                         FROM lines_837 l JOIN claims_837 c ON c.claim_837_key = l.claim_837_key"""):
     b = bill_of(pcn)
     if b in bills:
-        sent[b].append(d10(made))
-named, named_claims = set(), set()       # a name the row can show: its own remittance's (the app's _with_patient), else
-for ck, pcn in c.execute("""SELECT claim_key, patient_control_number FROM claims    # a remittance of its bill (_loose_people)
+        sent[(b, d10(svc), code)].append(d10(made))
+        sent_to[(b, d10(svc), code)].append((d10(made), payer, freq))
+# a name the row can show: its own remittance's (the app's _with_patient), else a remittance of its bill (_loose_people)
+named, named_claims = set(), set()
+for ck, pcn in c.execute("""SELECT claim_key, patient_control_number FROM claims
                             WHERE patient_last IS NOT NULL AND TRIM(patient_last) <> ''"""):
     named_claims.add(ck)
     b = bill_of(pcn)
@@ -154,10 +176,41 @@ def ar_rows(it):
 
 # ----------------------------------------------------------------------------------------------------------- the checks
 CHECKS = ("patient_paid_on_line", "patient_money_not_tied_that_day", "patient_paid_beyond_share_that_day",
-          "gap_is_patient_share_on_835", "later_remit_paid_it", "later_remit_answered", "ema_line_closed",
-          "ema_action_after_answer", "ar_note_after_answer", "ar_note_unread_after_answer", "claim_sent_again",
-          "ema_moved_to_patient", "no_ema_line_found")
+          "gap_is_patient_share_on_835", "later_remit_paid_it", "later_remit_answered", "ema_closed_paid",
+          "ema_closed_written_off", "ema_closed_other", "ema_action_after_answer", "ar_note_after_answer",
+          "ar_note_unread_after_answer", "service_sent_again", "ema_moved_to_patient", "no_ema_line_found")
 FIND = ("no_claim_id_in_ema_shape", "no_name_on_any_remittance", "no_ema_claim_link")
+
+
+def days(a, b):
+    from datetime import date
+    try:
+        return (date.fromisoformat(b) - date.fromisoformat(a)).days
+    except (TypeError, ValueError):
+        return None
+
+
+def facts(it):
+    """One item's numbers for --sample: no ids, names or dates (days counted from the item's anchor day only)."""
+    rows = []
+    for link in it["links"]:
+        rows += [r for r in ema.get((link, it["svc"]), []) if r[2] in it["codes"]]
+    people = {person_of.get((link, it["svc"])) for link in it["links"]} - {None}
+    day_paid = sum(paid_day[(p, it["svc"])] for p in people)
+    tied = sum(joined[(p, it["svc"])] for p in people)
+    ans = sorted({(days(it["on"], x[0]), x[1], x[2]) for cd in it["codes"] for x in later.get((it["bill"], it["svc"], cd), [])},
+                 key=lambda x: (x[0] is None, x[0]))
+    a = ar_rows(it)
+    u = lambda c: f"{(c or 0) / 100:.2f}"   # noqa: E731
+    return (f"{it['fid']} {it['signal']} [{it['group']}] codes {sorted(it['codes'])} amount {u(it['short'])} expected {u(it['exp'])} "
+            f"paid835 {u(it['paid'])} pr835line {u(pr_line[it['line_key']])} | ema lines {len(rows)}: "
+            + "; ".join(f"chg {u(r[12])} ins {u(r[6])} pat {u(r[5])} co {u(r[11])} wo {u(r[10])} bal {u(r[4])} {r[9]}"
+                        + (f" action +{days(it['on'], d10(r[8]))}d" if r[7] not in (None, '', 'None') else "") for r in rows)
+            + f" | patient that day {u(day_paid)} (tied {u(tied)}), 835 PR that day {u(day_pr[(it['bill'], it['svc'])])}"
+            + f" | answers (day, paid, status): {[(d, u(p), st) for d, p, st in ans][:6]}"
+            + f" | ar: {[(x[0], u(x[1]), 'note' if x[2] else '', days(it['on'], x[3]) if x[3] else None, x[4]) for x in a][:4]}"
+            + f" | sent (+days, payer, freq): {sorted({(days(it['on'], d), p, f) for cd in it['codes'] for d, p, f in sent_to.get((it['bill'], it['svc'], cd), [])}, key=lambda x: (x[0] is None, x[0]))[:4]}"
+            + f" | rule {it['rule']} block {it['block']}")
 
 
 def checks(it):
@@ -187,7 +240,15 @@ def checks(it):
         if short and sum(p for _, p, _ in ans) >= target:
             hit.add("later_remit_paid_it")
     if rows and all(r[4] <= 100 for r in rows):
-        hit.add("ema_line_closed")
+        # closed by money (what EMA holds from insurance and the patient covers what the item reads as paid plus its
+        # amount) or by a write-off (EMA's posting rule or a person: the money can still be the payer's)
+        came = sum(r[6] + r[5] for r in rows)
+        if short and came >= it["paid"] + target:
+            hit.add("ema_closed_paid")
+        elif any(r[10] > 0 for r in rows):
+            hit.add("ema_closed_written_off")
+        else:
+            hit.add("ema_closed_other")
     if any(r[7] not in (None, "", "None") and d10(r[8]) >= it["on"] for r in rows):
         hit.add("ema_action_after_answer")
     a = ar_rows(it)
@@ -197,8 +258,8 @@ def checks(it):
             hit.add("ar_note_unread_after_answer")
     if any(x[0] == "Patient" and x[1] > 0 for x in a):
         hit.add("ema_moved_to_patient")
-    if it["bill"] and any(s > it["on"] for s in sent.get(it["bill"], [])):
-        hit.add("claim_sent_again")
+    if it["bill"] and any(d > it["on"] for cd in it["codes"] for d in sent.get((it["bill"], it["svc"], cd), [])):
+        hit.add("service_sent_again")
     if not it["bill"]:
         hit.add("no_claim_id_in_ema_shape")
     if (it["claim_key"] not in named_claims) if it["claim_key"] else (it["bill"] not in named):
@@ -220,8 +281,8 @@ def report(title, its):
         s = by_sig[it["signal"]]
         s[0] += 1; s[1] += it["short"]
         settled = h & {"patient_paid_on_line", "patient_money_not_tied_that_day", "patient_paid_beyond_share_that_day",
-                       "gap_is_patient_share_on_835", "later_remit_paid_it", "ema_line_closed", "ema_moved_to_patient"}
-        worked = h & {"ema_action_after_answer", "ar_note_after_answer", "claim_sent_again", "later_remit_answered"}
+                       "gap_is_patient_share_on_835", "later_remit_paid_it", "ema_closed_paid", "ema_moved_to_patient"}
+        worked = h & {"ema_action_after_answer", "ar_note_after_answer", "service_sent_again", "later_remit_answered"}
         for k in sorted(h) + (["ANY_SIGN_SETTLED"] if settled else []) + (["ANY_SIGN_WORKED"] if worked else []) \
                 + (["ANY_SIGN"] if settled or worked else []):
             n[k] += 1; amt[k] += it["short"]; s[2][k] += 1; s[3][k] += it["short"]
@@ -240,4 +301,11 @@ def report(title, its):
 print(f"list_check on {TODAY}: billers' list {len(items)} items ({len(money)} with money), owner's line {len(owner)} (left out)")
 report("billers' Work now, items with money", money)
 with_money = {it["fid"] for it in money}
+if SAMPLE:
+    import hashlib
+    sign, k = SAMPLE
+    pick = sorted((it for it in items if sign in checks(it)), key=lambda it: hashlib.sha256(it["fid"].encode()).hexdigest())[:k]
+    print(f"\n== sample of {len(pick)} items showing {sign}")
+    for it in pick:
+        print(" -", facts(it))
 report("billers' Work now, items with no money figure", [it for it in items if it["fid"] not in with_money])
