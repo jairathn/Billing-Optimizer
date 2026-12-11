@@ -131,6 +131,8 @@ WORKED_KINDS = frozenset(WORK_KINDS) | {"started", "no_appeal", "new_claim"}
 CORRECTABLE_SIGNALS = ("DENIED_AUTH", "DENIED_MISSING_MODIFIER", "DENIED_CODING", "EM_BUNDLED_NO_MODIFIER", "EM_BUNDLED_MOD57_MINOR",
                        "DENIED_MISSING_INFO", "DENIED_REFERRAL")
 AUTH_CARCS = frozenset({"197", "198", "243", "288", "15", "62", "39"})
+# of them, the reasons that name a referral (a member's primary care office's), whose number a claim carries in REF*9F
+REFERRAL_CARCS = frozenset({"243", "288"})
 # remarks naming a code, a modifier or a diagnosis that is missing or wrong: a Medicare reopening can fix those (a clerical
 # error); a wrong diagnosis behind a medical-necessity denial is one too (C24), and so is a drug's code (C59, M51)
 CLERICAL_RARCS = frozenset({"M51", "M76", "M81", "MA63", "M20", "M67", "M77"})
@@ -1825,16 +1827,19 @@ def _s837(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
     has_lines = _table(conn, "lines_837")
     # the claim's COB loop (2330B and AMT*D): the payer that answered before the one it went to, and what that payer paid
     # (settled.secondary_sends: a second payer's claim built from the first payer's answer); the authorization number it
-    # carried (REF*G1), where the store keeps it (the dashboard's copy does not: 'auth' is then absent, never empty)
+    # carried (REF*G1), where the store keeps it (the dashboard's copy does not: 'auth' is then absent, never empty), and its
+    # referral number (REF*9F, kept since the 837 reader's version 7: 'referral' with the claim's 'read_version')
     ccols = _cols(conn, "claims_837")
-    cob = ", ".join(f"c.{c}" if c in ccols else "NULL" for c in ("other_payer_name", "other_paid_cents", "prior_auth"))
+    cob = ", ".join(f"c.{c}" if c in ccols else "NULL" for c in ("other_payer_name", "other_paid_cents", "prior_auth", "referral",
+                                                                 "read_version"))
     has_auth = "prior_auth" in ccols
+    has_ref = "referral" in ccols
     lcols = _cols(conn, "lines_837") if has_lines else set()
     lmore = ", ".join(f"l.{c}" if c in lcols else "NULL" for c in ("modifiers", "units"))
     for part in _chunks(sorted(want)):
         _temp(conn, "st_8b", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
         sends: dict[str, dict] = {}
-        for b, key, cid, bht, freq, pid, pname, oname, opaid, auth in conn.execute(
+        for b, key, cid, bht, freq, pid, pname, oname, opaid, auth, ref, rv in conn.execute(
                 f"""SELECT b.bill, c.claim_837_key, c.patient_control_number, c.bht_created, TRIM(COALESCE(c.frequency_code, '')),
                           c.payer_id, c.payer_name, {cob}
                    FROM temp.st_8b b JOIN claims_837 c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi"""):
@@ -1842,7 +1847,8 @@ def _s837(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
                 continue
             sends[key] = {"bill": b, "key": key, "claim_id": cid, "date": str(bht)[:10], "freq": freq, "payer_id": pid, "payer": pname,
                           "services": set(), "other_payer": oname, "other_paid": opaid, "lines": [],
-                          **({"auth": str(auth or "").strip()} if has_auth else {})}
+                          **({"auth": str(auth or "").strip()} if has_auth else {}),
+                          **({"referral": str(ref or "").strip(), "read_version": int(rv or 0)} if has_ref else {})}
         if has_lines and sends:
             for key, dos, code, mods, units in conn.execute(
                     f"""SELECT l.claim_837_key, l.service_date, l.procedure_code, {lmore} FROM temp.st_8b b
@@ -7543,14 +7549,26 @@ def nothing_sent_since(fx: dict, until: str | None) -> dict | None:
     return {"answer": answer, "feed_to": hi, "row": {"source": "837", "kind": "sends", "date": hi, "text": text}}
 
 
+def referral_denial(f: dict) -> bool:
+    """An authorization denial whose reason names a referral (REFERRAL_CARCS, or the signal DENIED_REFERRAL)."""
+    return str(f.get("carc") or "") in REFERRAL_CARCS or f.get("signal") == "DENIED_REFERRAL"
+
+
+def resend_lacks(f: dict) -> str:
+    """What a claim sent again unchanged after the item's denial carried none of, in the words of the state and the step."""
+    return "no referral or authorization number" if referral_denial(f) else "no authorization number"
+
+
 def resend_unchanged(fx: dict, row: dict | None) -> dict | None:
     """A claim sent again to the denying payer after an authorization or referral denial (AUTH_CARCS) that carries nothing
     the denial asked for: {'answered', 'resent', 'row'}, else None. The 837s show the resend went as an original again
     (frequency 1) with the same lines as the claim the payer answered (dates, codes, modifiers, units) and the same
     authorization number, none (the judge's reads of 11 Dec 2026: a Medicaid plan's missing referral, the claim sent again
-    unchanged a fortnight later, followed up by a call months on; a call cannot fix a referral the claim never carried).
-    The referral number itself (REF*9F) is not read from the 837s, so the step says to check the plan's portal for one put
-    on file before the resend. Only on a store that keeps the authorization number (the dashboard's copy does not:
+    unchanged a fortnight later, followed up by a call months on; a call cannot fix a referral the claim never carried),
+    and no referral number (REF*9F). A referral denial's resend must have been read since the 837 reader keeps that number
+    (x12_837.REFERRAL_SINCE): one read before may have carried the referral, unread until its file is read again (the
+    review of 11 Dec 2026, M2: such a resend read as carrying nothing). The step still says to check the plan's portal for a
+    referral put on file before the resend. Only on a store that keeps both numbers (the dashboard's copy keeps neither:
     COPY_BLIND_RULES); a resend to another payer, a corrected claim (7) or a changed line is real work and keeps its rules."""
     f = fx["item"]
     if not row or row.get("source") != "837" or row.get("kind") != "resubmitted" or row.get("other_payer") or row.get("before_answer"):
@@ -7562,6 +7580,11 @@ def resend_unchanged(fx: dict, row: dict | None) -> dict | None:
     answer = str(f.get("payment_date") or "")[:10]
     if not resent or "auth" not in resent or resent.get("freq") not in ("1", "") or not resent.get("lines") or not answer:
         return None
+    if resent.get("referral"):
+        return None             # it carried a referral number: what a referral denial asks for, maybe an authorization's too
+    from .x12_837 import REFERRAL_SINCE
+    if referral_denial(f) and ("referral" not in resent or int(resent.get("read_version") or 0) < REFERRAL_SINCE):
+        return None             # read before the reader kept REF*9F: whether it carried the referral is not known
     from .settled import SEND_LEAD_DAYS
     recv = answered_received(fx, answer)
     floor = _add(answer, -SEND_LEAD_DAYS) or answer
@@ -7574,7 +7597,7 @@ def resend_unchanged(fx: dict, row: dict | None) -> dict | None:
     if sorted(answered.get("lines") or []) != sorted(resent["lines"]) or answered.get("auth") != resent.get("auth") or resent.get("auth"):
         return None
     text = (f"837 claim files of this bill: the claim the payer answered, sent {day(answered['date'])}, and the one sent again on "
-            f"{day(resent['date'])} as an original with the same lines and no authorization number")
+            f"{day(resent['date'])} as an original with the same lines and {resend_lacks(f)}")
     return {"answered": answered["date"], "resent": resent["date"],
             "row": {"source": "837", "kind": "sends", "date": resent["date"], "text": text}}
 
@@ -8127,7 +8150,7 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
         # the claim was sent again with nothing the authorization or referral denial asked for: a call about it fixes
         # nothing, so the denial's own work is due (route_of: the authorization's decision), with the 837s as proof
         res["appeal_block"] = None
-        tail = (". It went as an original again with the same lines and no authorization number, so it carries nothing the "
+        tail = (f". It went as an original again with the same lines and {resend_lacks(f)}, so it carries nothing the "
                 "denial asked for: get the authorization or referral, then send a corrected claim with its number")
         return put("work_now", RESEND_UNCHANGED_RULE, _fit(f"{text}; no answer by {day(follow)}{tail}", f"{text}{tail}"),
                    rows + [same["row"]], follow=follow)

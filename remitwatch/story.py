@@ -4033,7 +4033,7 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
             # the claim was sent again unchanged and not answered by its day (states.resend_unchanged): no call fixes it
             sent = day((st.get("work") or {}).get("date"))
             steps.insert(0, f"Do not call {grp} about the claim sent again on {sent}: it went as an original again with the same lines and "
-                            f"no authorization number, so {grp} will deny it again unless the referral or authorization was put on file "
+                            f"{S.resend_lacks(f)}, so {grp} will deny it again unless the referral or authorization was put on file "
                             f"with it before it went (check {_poss(grp)} portal). Send the corrected claim (frequency 7) with the number.")
         return (f"{grp} denied it because {what} ({words}): {lead} for {day(f.get('service_date'))}, or get one after the fact.", steps,
                 "Referral coordinator, then the biller", std + ["mark_sent"])

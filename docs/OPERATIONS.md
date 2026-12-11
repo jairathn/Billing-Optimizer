@@ -387,9 +387,11 @@ A sweep of every listed item found items already worked or settled that the rule
   (the judge's reads of 11 Dec 2026: a Medicaid plan's missing referral, the claim sent again unchanged, then a call due
   months on). A call cannot fix a referral the claim never carried. The item is the denial's own work: find the
   authorization or referral, or get one after the fact, then send a corrected claim with its number. Its step says not to
-  call, and to check the payer's portal first for a referral put on file before the claim went again (the 837s do not
-  carry the referral number). A corrected claim, a changed line or an authorization number on the claim sent again keeps
-  the follow-up. The serverless site's drawer shows the state the analysis stored: its copy keeps no authorization number.
+  call, and to check the payer's portal first for a referral put on file before the claim went again. A corrected claim, a
+  changed line, or an authorization or referral number on the claim sent again keeps the follow-up. For a referral denial
+  the claim sent again must have been read since the 837 reader keeps the referral number (REF*9F, its version 7): read
+  before that, its referral number is not known until its file is read again, and the follow-up stands meanwhile (the
+  review of 11 Dec 2026). The serverless site's drawer shows the state the analysis stored: its copy keeps neither number.
 - A denial only EMA shows (no remittance on file) whose reason names a missing authorization or referral (197, 198, 15,
   39, 62, 243, 288) is worked by finding the authorization or referral, or getting one after the fact. Its step never
   starts with getting the EOB: EMA's posting already gives the reason, and an appeal of the record does not fix a missing
@@ -1336,7 +1338,8 @@ A payment below the payer's own rate found too late. A payment short of the rate
 The AWS server updates itself: a merge to main is deployed within about 5 minutes (`docs/SERVER_RUNBOOK.md`, "Automatic deploys"). On another host: `git pull`, then `REMITWATCH_COMMIT=$(git rev-parse HEAD) docker compose build` (with the commit, `/api/health` says what runs; a plain `docker compose build` shows `"commit": null`), then `docker compose up -d`, each with `sudo` where Docker is root's. The store is migrated on start. Detection keeps every status, note and appeal date across runs, including when a new rule changes how a line is classified.
 
 A release that reads more of each 837 claim file (the patient, the payer's place on the claim, the other payer and what it
-answered; since the insurer map, the plan's group, the office and the rendering clinician's taxonomy) reads every 837 file
+answered; since the insurer map, the plan's group, the office and the rendering clinician's taxonomy; since version 7, the
+referral number) reads every 837 file
 read before it again, once, on each host: the server from the copy it read, or from a file of the same name and the same
 bytes under its Dropbox mirror (`REMITWATCH_DATA_DIR`) or its kept uploads, or from a zip it holds there (a member of the
 file's name and bytes); Vercel from the Dropbox folder, by the name each file was read under, and a file that came only in

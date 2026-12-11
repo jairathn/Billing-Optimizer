@@ -40,12 +40,16 @@ TODAY = dd(160)
 LINES = (("99204", ""), ("87102", ""))
 
 
-def _send(s, *, day: str, freq: str = "1", lines=LINES, auth: str | None = None) -> None:
+def _send(s, *, day: str, freq: str = "1", lines=LINES, auth: str | None = None, referral: str | None = None,
+          version: int = x12_837.READ_VERSION) -> None:
+    """One 837 claim of the bill as the reader of `version` keeps it: its authorization number (REF*G1) and, since version
+    7, its referral number (REF*9F)."""
     x12_837.ensure_schema(s.conn)
     cid = F.claim_id(1)
     key = f"K837-{day}-{freq}"
     s.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id, "
-                   "prior_auth) VALUES (?,?,?,?,?,?,?)", (key, cid, day, freq, PLAN_835, "BIG01", auth))
+                   "prior_auth, referral, read_version) VALUES (?,?,?,?,?,?,?,?,?)",
+                   (key, cid, day, freq, PLAN_835, "BIG01", auth, referral, version))
     for i, (code, mods) in enumerate(lines):
         s.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, modifiers, "
                        "service_date, units) VALUES (?,?,?,?,?,?,?,?)", (f"{key}-{i}", key, cid, i + 1, code, mods or None,
@@ -63,7 +67,7 @@ def _world(s, ledger, tmp_path, *, resend: dict | None = None, carc: str = "288"
                claims=[{"pcn": F.claim_id(1), "cfi": "MC", "received": dd(8),
                         "lines": [ln("99204", 245, 0, [(group, carc, 245)], svc=VISIT.isoformat(), lcn="1"),
                                   ln("87102", 40, 0, [(group, carc, 40)], svc=VISIT.isoformat(), lcn="2")]}])
-    sig, act = ("DENIED_REFERRAL", "correct_and_resubmit") if carc == "288" else ("DENIED_MISSING_INFO", "correct_and_resubmit")
+    sig, act = {"288": "DENIED_REFERRAL", "197": "DENIED_AUTH"}.get(carc, "DENIED_MISSING_INFO"), "correct_and_resubmit"
     ev = {"carc_group": group, "payer_rate_cents": 5115, "payer_rate_basis": "Bigco Health Medicaid's usual 2026 rate for 99204"}
     if group == "PR":
         ev["patient_share"] = {"cents": 24500, "pr": [[f"PR-{carc}", 24500]], "charge_cents": 24500, "payers_paid_cents": 0}
@@ -91,19 +95,34 @@ def test_a_resend_that_changed_nothing_is_no_follow_up_the_referral_is_the_work(
     x = _state(store)
     assert (x["work_state"], x["rule"]) == ("work_now", states.RESEND_UNCHANGED_RULE), (x["rule"], x["state_basis"])
     assert x["route"] == "decide" and x["appeal_block"] == "check_first", (x["route"], x["appeal_block"])
-    assert "same lines and no authorization number" in x["state_basis"] and "corrected claim" in x["state_basis"], x["state_basis"]
+    assert "same lines and no referral or authorization number" in x["state_basis"] and "corrected claim" in x["state_basis"], \
+        x["state_basis"]
     row = next(r for r in x["evidence"] if r["source"] == "837" and r["kind"] == "sends")
     assert row["date"] == dd(28), row
     assert insights.work_type("DENIED_REFERRAL", "correct_and_resubmit", "288", x["rule"]) != "follow"
 
 
-@pytest.mark.parametrize("case", ["corrected", "changed_line", "authorization", "missing_info"])
+@pytest.mark.parametrize("case", ["corrected", "changed_line", "authorization", "referral", "read_before_referrals_were_kept",
+                                  "missing_info"])
 def test_a_corrected_claim_a_changed_line_a_number_or_another_denial_keep_the_follow_up(store, ledger, tmp_path, case):
+    """The review of 11 Dec 2026 (M2) added two: a resend that carried a referral number (REF*9F, which the 837 reader keeps
+    since its version 7) carried what the denial asked for, and a resend read before that version may have carried one
+    that was never read (until its file is read again), so neither is read as sent again unchanged."""
     kw = {"corrected": dict(resend={"freq": "7"}), "changed_line": dict(resend={"lines": (("99204", "25"), ("87102", ""))}),
-          "authorization": dict(resend={"auth": "REF-TEST-1"}), "missing_info": dict(carc="16", group="CO")}[case]
+          "authorization": dict(resend={"auth": "REF-TEST-1"}), "referral": dict(resend={"referral": "RFTEST00007"}),
+          "read_before_referrals_were_kept": dict(resend={"version": 6}), "missing_info": dict(carc="16", group="CO")}[case]
     _world(store, ledger, tmp_path, **kw)
     x = _state(store)
     assert x["rule"] == "follow_up_due", (case, x["rule"], x["state_basis"])
+
+
+def test_an_authorization_denials_resend_is_read_by_its_authorization_number_whenever_it_was_read(store, ledger, tmp_path):
+    """REF*G1, the authorization number, has always been read: an authorization denial's resend read before version 7, with
+    none, is still read as sent again unchanged; the words name the authorization alone."""
+    _world(store, ledger, tmp_path, carc="197", group="CO", resend={"version": 6})
+    x = _state(store)
+    assert (x["work_state"], x["rule"]) == ("work_now", states.RESEND_UNCHANGED_RULE), (x["rule"], x["state_basis"])
+    assert "same lines and no authorization number" in x["state_basis"], x["state_basis"]
 
 
 @pytest.mark.parametrize("host", ["server", "dashboard copy"])
