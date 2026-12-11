@@ -17,9 +17,11 @@ a line as detection reads them, so it never counts as money on no list a line de
   only, and holds a second or later one, or one cut under the payer's multiple-procedure reason (CARC 59), to the payer's
   share for that year and rank, less seven points (detection's MPPR_EXCESS starts below that): short of it, it is
   counted at what it is short of the share.
-- SP6, a rate too few lines show. Detection calls no line short on a rate fewer than 20 of the payer's lines show
-  (_backed: trace finding T-N4). The audit read a rate from 8 lines and counted every line short of it as money no list
-  holds. A line short of a rate fewer than 20 lines show is now counted apart (the row's note), never a line in the gap.
+- SP6, a rate too few lines show. Detection calls no line short on a rate the payer's lines do not prove (_backed and
+  FULL_SHARE: trace finding T-N4): twenty or more of its clean first procedures of the code, those under a modifier that
+  does not price them apart (25 beside a procedure, 59 or XS for a distinct lesion, RT for a side) among them, 60% of
+  them at the rate. The audit read a rate from 8 lines and counted every line short of it as money no list holds. A
+  line short of a rate the payer's lines do not prove is now counted apart (the row's note), never a line in the gap.
 
 Invented data only: made-up claim ids (ZZ00T....), payers, plans and amounts (tests/test_selfcheck.py's builders). Every
 test runs on the server's file store, the compact store of the serverless host and that store's image opened again (the
@@ -45,11 +47,14 @@ OTHER_PAYER = dict(payer=OTHER["payer"], payer_id=OTHER["payer_id"])
 
 # ------------------------------------------------------------------------------------------------------------ the world
 def _visit(c, n: int, code: str, paid: float, *, pos: str | None = None, charge: float = 150, svc: str = SP_SVC,
-           paid_on: str = SP_PAID, payer: dict | None = None, group: str | None = None, adj: list | None = None) -> str:
+           paid_on: str = SP_PAID, payer: dict | None = None, group: str | None = None, adj: list | None = None,
+           mods: list | None = None) -> str:
     """One paid one-unit line of bill ZZ00T<n>, seen on `svc` and allowed what it paid (the rest contractual unless `adj`
-    says otherwise): its claim's place of service (CLP08) and employer group (REF*1L) as given."""
+    says otherwise): its claim's place of service (CLP08) and employer group (REF*1L) as given, under the modifiers `mods`
+    where given."""
     adj = [("CO", "45", round(charge - paid, 2))] if adj is None else adj
-    lk = remit(c, paid_on, f"ZZ00T{n:04d}C001", [(code, charge, paid, adj, svc)], **(payer or {}))[0]
+    extra = {"mods": json.dumps(mods)} if mods else {}
+    lk = remit(c, paid_on, f"ZZ00T{n:04d}C001", [(code, charge, paid, adj, svc, extra)], **(payer or {}))[0]
     if pos or group:
         c.execute("UPDATE claims SET facility_type_code = ?, group_number = ? WHERE claim_key = (SELECT claim_key FROM lines "
                   "WHERE line_key = ?)", (pos, group, lk))
@@ -782,10 +787,92 @@ def test_a_line_short_of_a_rate_fewer_than_twenty_lines_show_is_counted_apart_ne
     assert lines == ([(_key(31, "17110"), gap)] if gap else []), (case, lines)
     assert (r.get("thin_rate_n"), r.get("thin_rate_cents")) == (apart, 2000 * apart), (case, r)
     if apart:
-        assert ("1 line below a rate fewer than 20 of the payer's own lines show: up to $20 short. Too few lines prove that "
-                "rate, so nothing proves it short: not counted.") in words, words
+        assert ("1 line below a rate fewer than 20 of the payer's own lines show, or under 60% of them: up to $20 short. Too "
+                "few lines prove that rate, so nothing proves it short: not counted.") in words, words
     else:
         assert "fewer than 20" not in words, words
+
+
+PROOF_CASES = {
+    # case: the modifiers of more of the payer's destructions, how many, what they were allowed; the gap the line judged
+    # (plain, allowed $80 of the $100 rate fifteen plain lines show) leaves; the lines counted apart
+    "ten_naming_a_distinct_lesion": (["59"], 10, 100, 2000, 0),
+    "ten_naming_a_side_and_a_distinct_lesion": (["RT", "XS"], 10, 100, 2000, 0),
+    "four_naming_a_distinct_lesion": (["59"], 4, 100, 2000, 0),        # twenty lines with the line judged
+    "three_naming_a_distinct_lesion": (["59"], 3, 100, 0, 1),          # nineteen
+    "ten_reduced_services": (["52"], 10, 100, 0, 1),                    # priced apart: no proof of the rate
+    "ten_at_another_amount": (["59"], 10, 60, 0, 1),                    # $100 on fifteen of twenty-six lines: 58%
+}
+
+
+@pytest.mark.parametrize("case", sorted(PROOF_CASES))
+def test_a_rate_is_proven_by_the_payers_lines_under_a_modifier_that_does_not_price_them(kind, case):
+    """Detection proves a payer's rate on all its clean first procedures of the code (_rate_line, _backed): those with no
+    modifier and those under one that does not price the service apart (59 or XS for a distinct lesion, RT for a side,
+    25 for a visit beside a procedure), and it needs twenty of them, 60% of them at the rate (FULL_SHARE). Testcare
+    allowed 17110 $100 on fifteen plain lines: with ten more naming a distinct lesion or a side, allowed $100 too, a
+    plain line allowed $80 is $20 short of a rate twenty-six lines prove, and detection lists it. The audit counted the
+    plain lines only, sixteen, and called the rate thin: the line was counted apart and an item listing it left the
+    measure. Four more make twenty with the line judged: proven; three make nineteen: not. Lines the payer prices apart
+    (a reduced service, 52) prove nothing, and ten at $60 leave $100 on fifteen of twenty-six lines, under 60%: no rate
+    is proven (detection lists nothing), and the line is counted apart, never a gap."""
+    c = kind.conn
+    mods, more, paid, gap, apart = PROOF_CASES[case]
+    _rate(c, "17110", 100, 15, start=400, charge=180)
+    _rate(c, "17110", paid, more, start=500, charge=180, mods=mods)
+    _visit(c, 31, "17110", 80, charge=180)
+    r, lines, _w = _short(kind)
+    assert lines == ([(_key(31, "17110"), gap)] if gap else []), (case, lines)
+    assert (r.get("thin_rate_n") or 0, r.get("thin_rate_cents") or 0) == (apart, 2000 * apart), (case, r)
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_a_rate_proven_with_visits_beside_a_procedure_holds_a_plain_visit(kind, listed):
+    """Testcare allowed 99213 $90 on fifteen plain visits and on ten more beside a procedure (modifier 25): twenty-six
+    lines prove the rate, and detection lists a plain visit allowed $70 $20 short. The audit called the rate thin: the
+    line was counted apart, and with detection's item on it the listed $20 left the measure. It is $20 short: a gap with
+    no item, listed with one."""
+    c = kind.conn
+    _rate(c, "99213", 90, 15, start=400)
+    _rate(c, "99213", 90, 10, start=500, mods=["25"])
+    _visit(c, 31, "99213", 70)
+    if listed:
+        add_item(c, "F-mod-031", signal="UNDERPAID_VS_OWN_RATE", category="underpayment",
+                 patient_control_number="ZZ00T0031C001", service_date=SP_SVC, procedure_code="99213", payment_date=SP_PAID,
+                 expected_cents=9000, shortfall_cents=2000, paid_cents=7000)
+    r, lines, _w = _short(kind)
+    assert (r["listed_n"], r["listed_cents"], r["gap_n"], r["gap_cents"]) == ((1, 2000, 0, 0) if listed else (0, 0, 1, 2000)), r
+    assert not r.get("thin_rate_n"), r
+
+
+def test_a_rate_most_of_the_payers_lines_do_not_show_proves_no_line_short(kind):
+    """A rate needs 60% of the payer's clean lines of the code, those under a modifier that does not price them among
+    them, however many show it. Testcare allowed 99213 $90 on twenty-five plain visits and $45 on twenty beside a
+    procedure (modifier 25: its cut of such visits): $90 is on twenty-five of forty-six lines, 54%, and detection reads
+    no rate it can prove, so it lists a plain visit allowed $70 nowhere. The audit read the plain visits only and counted
+    the line $20 short, in the gap. It is counted apart now, and the page says why."""
+    c = kind.conn
+    _rate(c, "99213", 90, 25, start=400)
+    _rate(c, "99213", 45, 20, start=500, mods=["25"])
+    _visit(c, 31, "99213", 70)
+    r, lines, words = _short(kind)
+    assert lines == [] and (r["gap_n"], r.get("thin_rate_n"), r.get("thin_rate_cents")) == (0, 1, 2000), (lines, r)
+    assert ("1 line below a rate fewer than 20 of the payer's own lines show, or under 60% of them: up to $20 short."
+            in words), words
+
+
+def test_the_payers_later_procedures_never_prove_its_rate(kind):
+    """Detection reads and proves a rate on first procedures only. Testcare allowed the smaller excision its $200 on
+    fifteen claims of its own and on ten more as the second procedure beside the larger excision: sixteen first
+    procedures (the line judged among them) prove nothing, so one allowed $160 is counted apart ($40), never a gap."""
+    c = kind.conn
+    _rate(c, LES, LES_RATE, 15, start=400, charge=LES_CHARGE)
+    _rate(c, EXC, EXC_RATE, 60, start=500, charge=EXC_CHARGE)
+    for i in range(10):
+        _day(c, 700 + i, [_first(), _second(LES_RATE)])
+    _visit(c, 31, LES, 160, charge=LES_CHARGE)
+    r, lines, _w = _short(kind)
+    assert lines == [] and (r.get("thin_rate_n"), r.get("thin_rate_cents")) == (1, 4000), (lines, r)
 
 
 @pytest.mark.parametrize("rate_lines", [8, 7])
