@@ -342,11 +342,12 @@ def test_the_follow_up_kind_never_says_the_item_was_worked():
     assert not re.search(r"(?i)\b(already|worked|work done)\b", words), words
 
 
-def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
+def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover(tmp_path):
     """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
     tables: a second payer billed since says Follow up with the payer and Follow up now, the state's words on hover; a note
     EMA holds says Check first; the same kinds with nothing done keep their first problem's kind and date; and no row under
-    a rule nobody at the practice acted on says the item was worked."""
+    a rule nobody at the practice acted on says the item was worked. The brief is written in the test's own folder, never
+    the machine's shared one (other checkouts' runs use it too: tests/conftest.py)."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
@@ -354,12 +355,8 @@ def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover():
              "still_unanswered": sorted(states.STILL_UNANSWERED),
              "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
                         for k, v in insights.SIGNAL_LABELS.items()}}
-    path = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"worked_row_brief_{os.getpid()}.json")
-    with open(path, "w") as fh:
-        json.dump(brief, fh)
-    try:
-        r = subprocess.run([node, os.path.join(HERE, "worked_row_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"), path],
-                           capture_output=True, text=True, timeout=60)
-    finally:
-        os.remove(path)
+    path = tmp_path / "worked_row_brief.json"
+    path.write_text(json.dumps(brief))
+    r = subprocess.run([node, os.path.join(HERE, "worked_row_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"), str(path)],
+                       capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
