@@ -209,7 +209,12 @@ from the Claim & Claim Status report is listed too. With names shown, each shows
 EMA's rows (the claim's policy number; the name from a remittance for another claim of the same EMA patient, when there
 is one); with names off, initials, as for every other item. Each is
 sized by the payer's usual rate for its codes and units (a second and later surgical procedure at the payer's usual
-share), and one charge listed by two export layouts counts once. The newest export decides a claim's status: a
+share), and one charge listed by two export layouts counts once. A payer with no remittance of its own on file is sized
+as the kind of payer its name says, where Medicare's fee prices that kind: VA community care (no remittance of the VA's
+has ever arrived) and TRICARE at Medicare's rate, which they pay by regulation, and Medicare, its Advantage plans and a
+supplement the same way. A denial only EMA shows is sized by the same rule (the judge's reads of 11 Dec 2026: a VA
+referral denial was sized at the typical amount of commercial plans, about two thirds of what the VA pays). Where
+Medicare's own remittances price no such code, the other plans' typical amount is used, as before. The newest export decides a claim's status: a
 spreadsheet's own creation time, or for a CSV the newest date among its rows.
 
 Claims are read as far back as an item can still be open (the longest first-filing limit and appeal window); one sent

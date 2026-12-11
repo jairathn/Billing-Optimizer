@@ -13383,15 +13383,37 @@ class Detector:
         its facility amount; else its product class's typical amount across settings. A claim with no remittance is never
         sized at nothing (its charge, in EMA's checks) for want of one setting's lines. The class's lines of one setting too
         few for a typical amount, or of every setting together, are read only in the last pass: the payer's own facility
-        amount comes first (fix7c)."""
+        amount comes first (fix7c). A group with no remittance lines of its own is read as the kind its name gives where
+        Medicare's fee prices it (_priced_kind: the VA's community care at Medicare's rate), else as before."""
         if not code:
             return None
-        for pos in ("office", "facility", "any"):
-            rate, _b, _r = self.usual_rate({"payer_group": payer_group, "year": str(year or ""), "provider_tier": "unknown",
-                                            "pos_class": pos, "pool": pos == "any"}, code)
-            if rate is not None:
-                return rate
+        for kind in self._priced_kinds(payer_group):
+            for pos in ("office", "facility", "any"):
+                rate, _b, _r = self.usual_rate({"payer_group": payer_group, "payer_kind": kind, "year": str(year or ""),
+                                                "provider_tier": "unknown", "pos_class": pos, "pool": pos == "any"}, code)
+                if rate is not None:
+                    return rate
         return None
+
+    def _priced_kind(self, payer_group: str | None) -> str | None:
+        """The kind a payer group no remittance line of its own carries is priced as (_rate, _rate_as_sent: the lines of a
+        claim only EMA shows): the kind its name gives (the payer name rules, the VA's network) where Medicare's fee prices
+        that kind (MEDICARE_PRICED: the VA's community care and TRICARE by regulation, Medicare, its Advantage plans, a
+        supplement's share); None for a group whose own lines give its kind (the yardstick reads that, as before) and for
+        any other name (the commercial class, as before). No remittance of the VA's community care reaches the practice,
+        so its lines were read as a commercial plan's and sized by commercial plans' typical amounts (the judge's reads of
+        11 Dec 2026: a VA referral denial at about two thirds of what the VA pays)."""
+        g = " ".join(str(payer_group or "").split())
+        if not g or self.kinds.get(g) or self.kind_of_group.get(g):
+            return None
+        kind = VA_GROUP[1] if g == VA_GROUP[0] else next((k for _p, grp, k in _codes.PAYER_RULES if grp == g), None)
+        return kind if kind in MEDICARE_PRICED else None
+
+    def _priced_kinds(self, payer_group: str | None) -> tuple:
+        """The kinds a bare payer group is priced as, in turn: its kind by name (_priced_kind) first, where it has one, then
+        none (the yardstick's reading, as before), so a code Medicare's own remittances do not price keeps the size it had."""
+        kind = self._priced_kind(payer_group)
+        return (kind, None) if kind else (None,)
 
     def _not_pursued_alone(self, lines: list[dict], code: str, dos: str | None, top: str | None) -> bool:
         """Whether a service a whole claim's denial lists unpaid (its code and date, among the claim's `lines`) is one the rules
@@ -13590,12 +13612,13 @@ class Detector:
             return None
         line = {"payer_group": payer_group, "year": str(year or ""), "provider_tier": "nonphysician" if np_ else "unknown",
                 "pos": pos if fac else None, "office_837": state}
-        for p in (("facility", "any") if fac else ("office", "facility", "any")):
-            rate, _b, _r = self.usual_rate(dict(line, pos_class=p, pool=p == "any"), code)
-            if rate is not None:
-                words = " and ".join(w for w, on in ((" for a PA or NP (the clinician the claim's 837 names)", np_),
-                                                      (f" at a facility (place of service {pos} on the claim's 837)", fac)) if on)
-                return rate, words.replace("  ", " ")
+        for kind in self._priced_kinds(payer_group):
+            for p in (("facility", "any") if fac else ("office", "facility", "any")):
+                rate, _b, _r = self.usual_rate(dict(line, payer_kind=kind, pos_class=p, pool=p == "any"), code)
+                if rate is not None:
+                    words = " and ".join(w for w, on in ((" for a PA or NP (the clinician the claim's 837 names)", np_),
+                                                          (f" at a facility (place of service {pos} on the claim's 837)", fac)) if on)
+                    return rate, words.replace("  ", " ")
         return None
 
     def _ratio(self, payer_group: str | None, code: str | None) -> float | None:
