@@ -134,3 +134,16 @@ def test_the_drawer_says_not_to_call_and_to_send_the_corrected_claim(tmp_path, h
     assert n["steps"][0].startswith("Do not call Bigco Health Medicaid about the claim sent again on"), n["steps"]
     assert "frequency 7" in n["steps"][0] and "A Medicaid member cannot be billed" in " ".join(n["steps"]), n["steps"]
     assert n["deadline"] == dd(365), n["deadline"]
+
+
+def test_a_line_whose_units_are_no_number_never_stops_the_states(store, ledger, tmp_path):
+    """An 837 line read with units that are no number (a file read wrong) is compared as its text: the state is still
+    decided, and a claim whose lines differ so is not read as sent again unchanged."""
+    _world(store, ledger, tmp_path)
+    store.conn.execute("UPDATE lines_837 SET units = 'n/a' WHERE claim_837_key = ? AND line_seq = 1", (f"K837-{dd(8)}-1",))
+    store.conn.commit()
+    x = _state(store)
+    assert (x["work_state"], x["rule"]) == ("work_now", "follow_up_due"), (x["rule"], x["state_basis"])
+    store.conn.execute("UPDATE lines_837 SET units = 1.0 WHERE claim_837_key = ? AND line_seq = 1", (f"K837-{dd(8)}-1",))
+    store.conn.commit()
+    assert _state(store)["rule"] == states.RESEND_UNCHANGED_RULE

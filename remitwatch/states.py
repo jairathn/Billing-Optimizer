@@ -1848,12 +1848,23 @@ def _s837(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]:
                     s["services"].add((str(dos or "")[:10], code))
                     # each line as sent (date, code, modifiers in order of no account, units): resend_unchanged compares them
                     s["lines"].append((str(dos or "")[:10], code, ",".join(sorted(m for m in str(mods or "").split(",") if m.strip())),
-                                       float(units) if units not in (None, "") else 1.0))
+                                       _units(units)))
         for s in sends.values():
             for fid in want.get(s["bill"], []):
                 out[fid].append(s)
     _drop(conn, "st_8b")
     return out
+
+
+def _units(v: Any) -> str:
+    """An 837 line's units as sent, as text that compares alike for the same number ('1' when none is given): the stored
+    text itself when it is no number, so a file read wrong never stops the states and its lines still sort."""
+    if v in (None, ""):
+        return "1"
+    try:
+        return f"{float(v):g}"
+    except (TypeError, ValueError):
+        return str(v)
 
 
 def _837_payer(s: dict) -> tuple[str, str]:
