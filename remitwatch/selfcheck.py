@@ -5403,11 +5403,13 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
 # payments too recent or too old to check against EMA (unchecked), a denial part paid with no usual payment to judge it,
 # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
 # holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
-# line in a facility setting whose payer has no facility rate of its own to judge it by (no_facility_rate)
+# line in a facility setting whose payer has no facility rate of its own to judge it by (no_facility_rate), a line short
+# of a rate too few of the payer's lines show to prove it (thin_rate)
 NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
-                "not_chased_n", "not_chased_cents", "no_facility_rate_n", "no_facility_rate_cents")
+                "not_chased_n", "not_chased_cents", "no_facility_rate_n", "no_facility_rate_cents", "thin_rate_n",
+                "thin_rate_cents")
 PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
 PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
 WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
@@ -7238,6 +7240,9 @@ OFFICE_COLS = {"facility_state", "billing_state", "facility_npi", "facility_name
 # a plan's own rate for a code that year (_plan_rate): this many of its lines, two in three of them at one amount
 # (detection's PRODUCT_MIN_LINES and its test of a product's own amount, K12)
 PLAN_RATE_MIN_LINES = 3
+# the lines a payer's rate is read on (SHORT_PAY_MIN_LINES or more, 60% at one amount: _short_pay_lines), and the lines
+# that prove it (detection's evidence rule, T-N4: _backed calls no line short on a rate fewer than 20 lines back)
+SHORT_PAY_MIN_LINES, SHORT_PAY_BACKED = 8, 20
 
 
 def _office_states(conn: sqlite3.Connection) -> dict[str, str]:
@@ -7534,7 +7539,10 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
     rate of its own is counted apart, with what it falls below the office rate (the most it could be short; the row's
     note, inside its window), never a line: nothing proves it short. Its lines are read in streamed passes (the rates,
     the lines short of them, the rates of their plans), never held in memory at once: the audit's peak is here, on the
-    serverless host's tidy run."""
+    serverless host's tidy run. A rate read on fewer than 20 lines (SHORT_PAY_BACKED) proves no line short, as detection's
+    evidence rule says (_backed, trace finding T-N4: detection lists none): a line short of it is counted apart, with
+    what it falls short of that rate (the row's note, inside its window), never a line, so the edge stays named on the
+    page and never sends anyone after money no rule can show."""
     conn = facts.conn
     if not facts.has_835:
         return []
@@ -7588,7 +7596,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
     for k, cnt in modes.items():
         n = sum(cnt.values())
         top, m = cnt.most_common(1)[0]
-        if n >= 8 and m / n >= 0.6:
+        if n >= SHORT_PAY_MIN_LINES and m / n >= 0.6:
             usual[k] = (top, cnt, n)
     del modes
     shares = _mppr_shares(later_paid, usual)
@@ -7628,7 +7636,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
                 or _paid_as_cut(allowed, rate, exp, share, code, mppr):
             continue
         short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated,
-                      share))
+                      share, n < SHORT_PAY_BACKED))
     del usual, splits
     if not short:
         return []
@@ -7649,7 +7657,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
                     if (k, code, yr, setting) in want:
                         own[(k, code, yr, setting)][allowed] += 1
     out = []
-    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share in short:
+    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share, thin in short:
         rate = base_rate
         for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
             got = _plan_rate(own.get((k, code, str(svc)[:4], setting)))
@@ -7676,6 +7684,12 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
             # what it falls below the office rate (the most it could be short), never a line and never past its window
             if deadline and deadline >= facts.today:
                 facts.note("short_vs_payer_rate", no_facility_rate_n=1, no_facility_rate_cents=int(gap))
+            continue
+        if thin:
+            # a rate fewer than SHORT_PAY_BACKED lines show proves no line short (detection lists none: _backed, T-N4):
+            # counted apart inside its window, with what it falls short of that rate, never a line and never past it
+            if deadline and deadline >= facts.today:
+                facts.note("short_vs_payer_rate", thin_rate_n=1, thin_rate_cents=int(gap))
             continue
         ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "short_vs_payer_rate", "reason": "below_own_rate",
                                           "payer_group": grp, "month": key[1][:7], "cents": int(gap), "deadline": deadline}))
@@ -8371,6 +8385,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
     if r.get("to_patient_n"):
         out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
                    "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")
+    if r.get("thin_rate_n"):
+        out.append(f"{_lines_word(r['thin_rate_n'])} below a rate fewer than {SHORT_PAY_BACKED} of the payer's own lines show: "
+                   f"up to {_dollars(r['thin_rate_cents'])} short. Too few lines prove that rate, so nothing proves "
+                   f"{'it' if r['thin_rate_n'] == 1 else 'them'} short: not counted.")
     if r.get("no_facility_rate_n"):
         out.append(f"{_lines_word(r['no_facility_rate_n'])} in a facility setting whose payer has no facility rate of its own on "
                    f"file: up to {_dollars(r['no_facility_rate_cents'])} below its office rate, which a facility setting is "

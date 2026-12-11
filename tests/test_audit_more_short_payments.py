@@ -748,3 +748,114 @@ def test_a_later_procedure_of_a_plan_is_held_to_its_plans_own_rate_and_share(kin
     _day(c, 32, [_first(), _second(72)], group="BIG001")
     r, lines, _w = _short(kind)
     assert lines == [(_key(31, LES), 1600)], lines
+
+
+# ============================================================================== SP6: a rate too few lines show
+THIN_CASES = {
+    # case: lines the payer allowed the destruction its $100 (the line judged, allowed $80, is one more of its lines); the
+    # gap the line leaves; the lines counted apart
+    "twenty_five_lines": (25, 2000, 0),
+    "twenty_lines_with_the_line_judged": (19, 2000, 0),
+    "nineteen_lines_with_the_line_judged": (18, 0, 1),
+    "sixteen_lines": (15, 0, 1),
+}
+
+
+@pytest.mark.parametrize("case", sorted(THIN_CASES))
+def test_a_line_short_of_a_rate_fewer_than_twenty_lines_show_is_counted_apart_never_a_gap(kind, case):
+    """Detection calls no line short on a rate fewer than 20 of the payer's clean lines back (_backed: trace finding T-N4,
+    the owner's rule on rate evidence), so it lists none of them. Testcare allowed 17110 $100 on fifteen lines and $80 on
+    one: the audit read a rate from 8 lines and counted the $80 line $20 short, money no list holds. A rate fewer than
+    20 lines show now proves no line short: the line is counted apart, with the $20 it falls short of that rate (the
+    row's note), never in the gap. With twenty lines or more (the line judged among them) the rate is proven and the
+    line is $20 short."""
+    c = kind.conn
+    n, gap, apart = THIN_CASES[case]
+    _rate(c, "17110", 100, n, start=400, charge=180)
+    _visit(c, 31, "17110", 80, charge=180)
+    r, lines, words = _short(kind)
+    assert lines == ([(_key(31, "17110"), gap)] if gap else []), (case, lines)
+    assert (r.get("thin_rate_n"), r.get("thin_rate_cents")) == (apart, 2000 * apart), (case, r)
+    if apart:
+        assert ("1 line below a rate fewer than 20 of the payer's own lines show: up to $20 short. Too few lines prove that "
+                "rate, so nothing proves it short: not counted.") in words, words
+    else:
+        assert "fewer than 20" not in words, words
+
+
+@pytest.mark.parametrize("rate_lines", [8, 7])
+def test_a_rate_is_still_read_on_eight_lines_or_more(kind, rate_lines):
+    """The audit still reads a rate on eight lines or more (60% of them at one amount), to count apart the lines short of
+    it: the smaller excision's $200 rate on eight claims holds a second excision allowed $80 (40%) $20 short of its half,
+    counted apart. On seven claims no rate is read, and nothing is counted. (A later procedure is judged here: an odd
+    amount on one of so few first procedures is a tenth of them, another schedule of the payer's.)"""
+    c = kind.conn
+    _rate(c, LES, LES_RATE, rate_lines, start=400, charge=LES_CHARGE)
+    _rate(c, EXC, EXC_RATE, 60, start=500, charge=EXC_CHARGE)
+    _day(c, 31, [_first(), _second(80)])
+    r, lines, _w = _short(kind)
+    apart = 1 if rate_lines == 8 else 0
+    assert lines == [] and (r.get("thin_rate_n"), r.get("thin_rate_cents")) == (apart, 2000 * apart), (rate_lines, lines, r)
+
+
+def test_a_rate_fewer_than_twenty_lines_show_proves_no_line_an_item_lists_either(kind):
+    """A line short of a rate fewer than 20 lines show is counted apart even where an item lists it (one an earlier
+    release made): no rule proves it short, so it is never counted as listed money either."""
+    c = kind.conn
+    _rate(c, "17110", 100, 15, start=400, charge=180)
+    _visit(c, 31, "17110", 80, charge=180)
+    add_item(c, "F-thin-031", signal="UNDERPAID_VS_OWN_RATE", category="underpayment", patient_control_number="ZZ00T0031C001",
+             service_date=SP_SVC, procedure_code="17110", payment_date=SP_PAID, expected_cents=10000, shortfall_cents=2000,
+             paid_cents=8000)
+    kind.reopen()
+    r = audit(kind.conn, SP_TODAY)["rows"]["short_payments"]
+    assert (r["listed_n"], r["gap_n"], r["thin_rate_n"], r["thin_rate_cents"]) == (0, 0, 1, 2000), r
+
+
+def test_a_line_short_of_a_rate_too_few_lines_show_past_its_window_is_not_counted_apart(kind):
+    """A line short of a rate fewer than 20 lines show whose window has closed is not counted apart, and never past its
+    window either: nothing proves it short."""
+    c = kind.conn
+    _rate(c, "17110", 100, 15, start=400, charge=180)
+    _visit(c, 31, "17110", 80, charge=180)
+    deadline = sc._appeal_end("Testcare Health", "other", SP_PAID, SP_SVC, **TC, paid=True)
+    kind.reopen()
+    a = audit(kind.conn, plus(deadline, 10))
+    r = a["rows"]["short_payments"]
+    assert not r.get("thin_rate_n") and r["gap_n"] == 0 and not (a.get("past_window") or {}).get("short_payments"), r
+
+
+def test_a_facility_rate_too_few_lines_show_counts_its_lines_apart(kind):
+    """The payer's facility rate for 11102 is $70 on twelve facility lines (and its office rate $100 on sixty): too few
+    to prove it. A facility line allowed $50 is counted apart as short of a rate too few lines show ($20), never a gap,
+    and never as a line with no facility rate of its own."""
+    c = kind.conn
+    _rate(c, "11102", 100, 60, start=400, pos="11")
+    _rate(c, "11102", 70, 12, start=500, pos="22")
+    _visit(c, 31, "11102", 50, pos="22")
+    r, lines, _w = _short(kind)
+    assert lines == [] and (r.get("thin_rate_n"), r.get("thin_rate_cents")) == (1, 2000), (lines, r)
+    assert not r.get("no_facility_rate_n"), r
+
+
+def test_a_later_procedure_short_of_its_share_of_a_rate_too_few_lines_show_is_counted_apart(kind):
+    """The smaller excision's $200 rate rests on fifteen lines: too few to prove it. A second excision allowed $80 (40%)
+    is $20 short of its half of that rate: counted apart, never a gap (detection lists no multiple-procedure item on a
+    rate fewer than 20 lines back)."""
+    c = kind.conn
+    _rate(c, LES, LES_RATE, 15, start=400, charge=LES_CHARGE)
+    _rate(c, EXC, EXC_RATE, 60, start=500, charge=EXC_CHARGE)
+    _day(c, 31, [_first(), _second(80)])
+    r, lines, _w = _short(kind)
+    assert lines == [] and (r.get("thin_rate_n"), r.get("thin_rate_cents")) == (1, 2000), (lines, r)
+
+
+def test_a_facility_line_with_no_facility_rate_is_counted_apart_as_such_whatever_its_office_rate_rests_on(kind):
+    """A facility line whose payer has no facility rate of its own is counted apart as such, even where the office rate
+    it falls below rests on fewer than 20 lines: the setting is why nothing proves it short, and it is counted once."""
+    c = kind.conn
+    _rate(c, "11102", 100, 15, start=400, pos="11")
+    _visit(c, 31, "11102", 70, pos="22")
+    r, lines, _w = _short(kind)
+    assert lines == [] and (r.get("no_facility_rate_n"), r.get("no_facility_rate_cents")) == (1, 3000), (lines, r)
+    assert not r.get("thin_rate_n"), r
