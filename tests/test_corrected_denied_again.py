@@ -39,25 +39,31 @@ def dd(n: int) -> str:
 TODAY = dd(651)
 
 
-def _send(s, *, day: str, freq: str = "1") -> None:
+ORIGINAL = (("99214", "24"), ("11305", None))
+
+
+def _send(s, *, day: str, freq: str = "1", lines=ORIGINAL) -> None:
     x12_837.ensure_schema(s.conn)
     cid = F.claim_id(1)
     key = f"K837-{day}-{freq}"
     s.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name, payer_id) "
                    "VALUES (?,?,?,?,?,?)", (key, cid, day, freq, "BLUE CROSS TEST", "BCBS1"))
-    s.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, modifiers, "
-                   "service_date, units) VALUES (?,?,?,?,?,?,?,?)", (key + "-1", key, cid, 1, "99214", "24", VISIT.isoformat(), 1))
+    for i, (code, mods) in enumerate(lines):
+        s.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, modifiers, "
+                       "service_date, units) VALUES (?,?,?,?,?,?,?,?)", (f"{key}-{i + 1}", key, cid, i + 1, code, mods, VISIT.isoformat(), 1))
     s.conn.commit()
 
 
-def _world(s, ledger, tmp_path, *, corrected: str | None = dd(40), again: tuple = ("CO", "97"), resent_after: str | None = None) -> None:
-    """The claim went on day 2; Blue Cross denied the visit on day 9 (CO-97, M144); the corrected claim (frequency 7) went
-    on `corrected`; Blue Cross processed it on day 47 (CO-129, N770), then on day 82 reversed its first answer and answered
-    the corrected claim (`again`). EMA wrote the visit off the day it posted that answer."""
+def _world(s, ledger, tmp_path, *, corrected: str | None = dd(40), again: tuple = ("CO", "97"), resent_after: str | None = None,
+           freq: str = "7", lines=ORIGINAL) -> None:
+    """The claim (the visit and a shave the payer paid) went on day 2; Blue Cross denied the visit on day 9 (CO-97, M144);
+    the corrected claim (frequency `freq`, its lines `lines`) went on `corrected`; Blue Cross processed it on day 47 (CO-129,
+    N770), then on day 82 reversed its first answer and answered the corrected claim (`again`). EMA wrote the visit off the
+    day it posted that answer."""
     svc = VISIT.isoformat()
     _send(s, day=dd(2))
     if corrected:
-        _send(s, day=corrected, freq="7")
+        _send(s, day=corrected, freq=freq, lines=lines)
     if resent_after:
         _send(s, day=resent_after, freq="7")
     remit(s, trace=F.check_no(1), paid_on=dd(9), claims=[{"pcn": F.claim_id(1), "status": "4", "received": dd(2), "pccn": "PCN-A",
@@ -104,6 +110,29 @@ def test_another_reason_no_claim_in_between_or_one_sent_after_keep_their_rules(s
     assert x["rule"] != states.CORRECTED_AGAIN_RULE, (case, x["rule"], x["state_basis"])
     if case == "nothing_sent_between":
         assert "nobody has worked it" in x["state_basis"].lower(), x["state_basis"]
+
+
+@pytest.mark.parametrize("case", ["another_line_corrected", "sent_again_unchanged"])
+def test_a_claim_that_left_the_items_line_as_it_was_is_not_its_work(store, ledger, tmp_path, case):
+    """The review of 11 Dec 2026 (M1): only a claim that changed the item's own line (or a corrected claim that changed no
+    line the 837s show: its fix is in what they do not compare, the diagnoses say) is the work the payer denied again. A
+    corrected claim that changed only another line of the claim, or a claim sent again unchanged, never fixed this one: its
+    denial's own fix is still due."""
+    kw = {"another_line_corrected": dict(lines=(("99214", "24"), ("11305", "59"))),
+          "sent_again_unchanged": dict(freq="1")}[case]
+    _world(store, ledger, tmp_path, **kw)
+    x = _state(store)
+    assert x["rule"] != states.CORRECTED_AGAIN_RULE, (case, x["rule"], x["state_basis"])
+    assert x["work_state"] == "work_now" and "nobody has worked it" in x["state_basis"], (case, x["work_state"], x["rule"], x["state_basis"])
+
+
+def test_a_claim_that_changed_the_items_own_line_is_its_work(store, ledger, tmp_path):
+    """A claim sent again (an original, frequency 1) whose visit line changed (modifier 25 beside 24), denied again the
+    same way: the work was done and the denial upheld."""
+    _world(store, ledger, tmp_path, freq="1", lines=(("99214", "24,25"), ("11305", None)))
+    x = _state(store)
+    assert (x["work_state"], x["rule"]) == ("work_now", states.CORRECTED_AGAIN_RULE), (x["rule"], x["state_basis"])
+    assert "claim sent again of Mar 8, 2025 was denied again the same way" in x["state_basis"], x["state_basis"]
 
 
 @pytest.mark.parametrize("host", ["server", "dashboard copy"])

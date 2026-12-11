@@ -5744,7 +5744,10 @@ def corrected_denied_again(fx: dict) -> dict | None:
     The work was done and the denial upheld (the judge's reads of 11 Dec 2026: a visit with modifier 24 denied as inside a
     procedure's global period, M144; a corrected claim six weeks later; the payer reversed its answer and denied it again
     the same way, and the item read "nobody has worked it" and offered to fix and resubmit). What is left is a person's
-    decision, whether to dispute it, never the same claim again."""
+    decision, whether to dispute it, never the same claim again. Only a send that fixed the item's own line is that work:
+    its line (date, code, modifiers, units) changed from the claim the payer first answered, or a corrected claim (7) that
+    changed no line the 837s show (its fix is in what they do not compare, the diagnoses say); never a corrected claim that
+    changed only another line, a claim sent again unchanged, or one whose first send is not on file to compare."""
     f = fx["item"]
     answer = str(f.get("payment_date") or "")[:10]
     carc = str(f.get("carc") or "")
@@ -5772,6 +5775,22 @@ def corrected_denied_again(fx: dict) -> dict | None:
     if not ours:
         return None
     sent = max(ours, key=lambda s: s["date"])
+    # the work is a claim that fixed the item's own line (the review of 11 Dec 2026, M1): its line changed from the claim the
+    # payer first answered, or a corrected claim (7) changed no line the 837s show (its fix is in what they do not compare:
+    # the diagnoses, a note). A corrected claim that changed only another line of the claim, or a claim sent again unchanged,
+    # never fixed this one, and neither can be told without the claim the payer first answered on file
+    frecv = answered_received(fx, first)
+    ffloor = _add(first, -SEND_LEAD_DAYS) or first
+    before = [s for s in sends if _837_payer(s)[1] == company and s.get("lines") and (s["date"] <= frecv if frecv else s["date"] < ffloor)]
+    if not before or not sent.get("lines"):
+        return None
+    was = max(before, key=lambda s: s["date"])
+    days = {(str(d or "")[:10], c) for d, c in keys}
+
+    def part(s: dict, own: bool) -> list:
+        return sorted(ln for ln in s["lines"] if ((ln[0], ln[1]) in days) == own)
+    if part(was, True) == part(sent, True) and (sent.get("freq") != "7" or part(was, False) != part(sent, False)):
+        return None
     codes = sorted({f"{g}-{c}" for x in now for g, c, _a in x["adj"] if g != "PR" or c not in PATIENT_SHARE}
                    | {str(r) for x in now for r in x.get("rmk") or [] if r})
     what = "corrected claim" if sent.get("freq") == "7" else "claim sent again"

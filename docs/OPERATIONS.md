@@ -411,7 +411,11 @@ A sweep of every listed item found items already worked or settled that the rule
   has worked it" and offered to fix and resubmit). It is a person's decision, "Check first": its step says not to send it
   again, and for a global-period reason to read the visit note, then dispute the denial where the visit treated a separate
   problem, or let it go. A new answer with another reason, no claim sent in between, and a claim sent after the answer
-  keep their rules.
+  keep their rules. The claim sent in between counts as the work only when it changed the item's own line (its code,
+  modifiers or units) from the claim the payer first answered, or when it is a corrected claim (frequency 7) that changed
+  no line the 837s show, so that its fix is in what they do not compare, such as the diagnoses. A corrected claim that
+  changed only another line of the claim, a claim sent again unchanged, and a claim whose first send is not on file to
+  compare leave the denial's own work due (the review of 11 Dec 2026).
 - A visit denied as bundled that falls in the global period of the patient's procedure a payer paid (10 or 90 days, no
   procedure that day), whose claim the practice sent again with modifier 24 as its only change and the payer denied again
   the same way (its remittance, or EMA's posting of its answer), is post-op care, part of the surgery's payment: done,
