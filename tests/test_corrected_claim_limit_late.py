@@ -177,3 +177,43 @@ def test_every_appeal_denial_a_corrected_claim_can_fix_names_what_the_claim_chan
         words = story._corrected_change(f, fx)
         assert "as the reason and remark codes say" not in words, (sig, words)
         assert "frequency 7" in words and "appeal" not in words.lower(), (sig, words)
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_the_worklist_export_says_the_corrected_claim_and_its_last_day(host, tmp_path, monkeypatch):
+    """The Worklist's export, as the drawer: past the window to appeal its "What to do" is the corrected claim, never the
+    signal's appeal, and its "File by" is the corrected-claim limit the Due column shows, never the target date that passed."""
+    import csv
+    import io
+
+    from remitwatch import appeals, insights
+    from tests.test_dispute_after_corrected_limit import _send_site
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _postop_visit(w)
+    w.run(today=LATE)
+    f = _item(w)
+    assert (f["state_rule"], f["late_kind"], f["closes_on"]) == ("open_late", "corrected", "2027-04-01"), f["state_basis"]
+    c = _send_site(w, host, tmp_path, monkeypatch, LATE)
+    table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if r["Claim ID"] == VISIT]
+    labels = {t["key"]: t["label"] for t in insights.WORK_TYPES}
+    assert [(r["File by"], r["Kind of work"], r["What to do"]) for r in table] == [("2027-04-01", labels["fix"], appeals.LATE_FIX_NEXT)], table
+    assert appeals.LATE_FIX_NEXT.startswith("Do not appeal"), appeals.LATE_FIX_NEXT
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_the_worklist_export_dates_a_late_dispute_by_its_dispute_window(host, tmp_path, monkeypatch):
+    """The other way round, in the export: a corrected claim's denial past the plan's corrected-claim limit is filed by the
+    plan's window to dispute, the day its Due column shows, and its "What to do" is the dispute."""
+    import csv
+    import io
+
+    from remitwatch import appeals
+    from tests.test_dispute_after_corrected_limit import LATE as LATE_DISPUTE
+    from tests.test_dispute_after_corrected_limit import VISIT as DISPUTED
+    from tests.test_dispute_after_corrected_limit import _send_site, _surgery_day
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _surgery_day(w)
+    w.run(today=LATE_DISPUTE)
+    c = _send_site(w, host, tmp_path, monkeypatch, LATE_DISPUTE)
+    table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if r["Claim ID"] == DISPUTED]
+    assert [(r["File by"], r["What to do"]) for r in table] == [("2027-04-06", appeals.LATE_DISPUTE_NEXT)], table

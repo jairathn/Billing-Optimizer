@@ -131,6 +131,8 @@ MEDICARE_NEXT = {
 
 LATE_DISPUTE_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the note before its "
                      "window to dispute closes: ask it to reprocess the claim as billed where the note supports it.")
+LATE_FIX_NEXT = ("Do not appeal: the payer's window to appeal has passed. Send a corrected claim before its corrected-claim limit, only "
+                 "with what the claim can change (the item says what); if a corrected claim changes nothing, let it go.")
 AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit note: it paid its other lines denied the same way as "
                   "billed (the item names them). Do not send a corrected claim changing the modifier.")
 GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim; let it "
@@ -145,12 +147,14 @@ def as_billed(f: dict) -> dict | None:
 
 
 def next_step(f: dict) -> str | None:
-    """What to do, where the payer's own route differs from the plain label: a Medicare Part B fix goes by its route, and a
-    corrected claim's denial past the payer's corrected-claim limit is disputed (late_dispute). A claim no payer answered,
-    or one rejected before reaching the payer, has no remittance to reopen or redetermine: its label says what to do
-    (detect.run_ema_open_claims)."""
+    """What to do, where the payer's own route differs from the plain label: a Medicare Part B fix goes by its route, a
+    corrected claim's denial past the payer's corrected-claim limit is disputed (late_dispute), and an appeal's denial past
+    its window to appeal is corrected (late_fix). A claim no payer answered, or one rejected before reaching the payer, has
+    no remittance to reopen or redetermine: its label says what to do (detect.run_ema_open_claims)."""
     if f.get("signal") in ("NO_ANSWER", "REJECTED_PRE_PAYER"):
         return None
+    if late_fix(f):
+        return LATE_FIX_NEXT
     if late_dispute(f):
         return LATE_DISPUTE_NEXT
     if as_billed(f):
@@ -337,6 +341,16 @@ def _cost_share_words(ev: dict) -> str:
     if not isinstance(share, dict) or not share:
         return ""
     return " and ".join(k for k in ("deductible", "coinsurance", "copay") if share.get(k)) or "cost share"
+
+
+def late_fix(f: dict) -> bool:
+    """An appeal's (or a check's) denial open only under its payer's later corrected-claim window (states' open_late with the
+    late window 'corrected', as the analysis stored it: past its window to appeal): worked by a corrected claim, never an
+    appeal, as its kind of work says in every list (insights.work_type, LATE_FIX_FROM; the review of 11 Dec 2026: the export
+    said "Fix and resubmit" beside the signal's appeal)."""
+    from .insights import LATE_FIX_FROM, LATE_FIX_NOT, work_type
+    return (f.get("state_rule") == "open_late" and f.get("late_kind") == "corrected" and f.get("signal") not in LATE_FIX_NOT
+            and work_type(f.get("signal"), f.get("actionable"), f.get("carc")) in LATE_FIX_FROM)
 
 
 def late_dispute(f: dict) -> bool:

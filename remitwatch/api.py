@@ -2127,11 +2127,17 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
     _delta, each = _pattern_cents(w, params, deadline)
     if SHOW_PHI:
         _with_patient(data)
+
+    def file_by(r: dict) -> str | None:
+        # the day the row's Due column shows (desk.js dueOf): a routine-rate pattern's claims in range by theirs; an item past
+        # its own date and open only under a later window by that window's last day (states.last_day: closes_on), never the
+        # target date that passed (review of 11 Dec 2026); else the target date
+        if r.get("state_rule") == "open_late" and (r.get("late_until") or r.get("closes_on")):
+            return r.get("closes_on") or r.get("late_until")
+        return each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline")
     # the owner's work after every item a biller works, as the page lists it (detect.OWNER_WORK_SIGNALS), its kind of work
     # said as "For the owner"
-    data.sort(key=lambda r: (r.get("signal") in OWNER_WORK_SIGNALS,
-                             (each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline")) is None,
-                             each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline") or "", -(r.get("shortfall_cents") or 0)))
+    data.sort(key=lambda r: (r.get("signal") in OWNER_WORK_SIGNALS, file_by(r) is None, file_by(r) or "", -(r.get("shortfall_cents") or 0)))
     cols = ["File by", "Kind of work", "What happened", "What to do", "Payer", "Code", SKIN_CSV_COLUMN, SERVICE_CSV_COLUMN, FLAGS_CSV_COLUMN,
             "Date of service", "Claim ID"] \
         + (["Patient", "Member ID"] if SHOW_PHI else []) + ["Amount ($)", "Status", "Payer's reason", "Filing window"]
@@ -2142,10 +2148,10 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
         out.writerow(cols)
         for i, r in enumerate(data):
             label, nxt = SIGNAL_LABELS.get(r.get("signal") or "", (r.get("title") or "", ""))
-            cents, due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
+            cents, _due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
             kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("late_kind")), "")
-            row = [due or r.get("appeal_deadline") or "", kind, label,
+            row = [file_by(r) or "", kind, label,
                    next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
