@@ -2395,6 +2395,17 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
         return ([note + " showing a problem unrelated to the earlier surgery"],
                 "Modifier 24: the visit treated a problem unrelated to the surgery whose post-op period it falls in; a wound check or suture "
                 "removal of that surgery is in its global package (billed as 99024).")
+    strap = S._ev(f).get("strap_with") if sig == "PROCEDURE_BUNDLED" else None
+    if strap:
+        # a strap denied CO-96 with N180 beside a surgery the payer paid that day (detect.strap_with): the payer's coding rule,
+        # disputed with the note; never a benefits check, never the patient's (the judge read of 11 Dec 2026)
+        return ([f"the operative note showing {code} as a service separate from {strap} (its own site or problem)"],
+                f"{code} was a service separate from the same-day {strap}, as the operative note documents. {f.get('payer_group') or 'The payer'} "
+                f"denied it as not meeting the criteria of the category billed ({_carcs(fx)}{' with ' + str(f.get('rarc')) if f.get('rarc') else ''}): "
+                f"its coding rule for a strap applied "
+                f"with a surgery, not a benefit the plan excludes. Send a corrected claim with XS (or 59) on {code} only where the note "
+                f"shows a distinct site, if the payer takes one instead; if the strap was part of the surgery's own care, let it go. Do "
+                "not bill the patient: the denial is the practice's (group CO).")
     if sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
         said = sorted(rarcs & {"N525", "M144"})
         if carc == "97" and said:

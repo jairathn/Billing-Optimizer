@@ -191,6 +191,11 @@ CONTRACT_REMARKS = {"N381"}         # "consult our contractual agreement": a CO-
 PAIR_ORDER_MIN, PAIR_ORDER_SHARE = 5, 0.8   # a payer's own ranking of two procedures: claims needed, share ranked first
 IGNORE_CARCS = {"45", "253", "144", "23", "94", "187", "59", "131", "237", "A2", "P1", "W1", "3", "2", "1"}
 MODIFIER_RARCS = {"N822", "N823", "N519", "M78", "N793"}
+# CPT's application of casts and strapping (29000 to 29799), and the remark that a service does not meet the criteria of the
+# category it was billed under: together, beside a surgery the payer paid that day, the payer's coding rule for a strap
+# applied with a surgery, never a benefit the plan excludes (Detector.strap_with)
+STRAP_RE = re.compile(r"^29[0-7]\d\d$")
+CRITERIA_RARCS = frozenset({"N180"})
 # the payer's words for a line it denied as inside another surgery's global period: M144 (pre- and post-operative care is
 # in the surgery's payment) and N525 (not covered within the global period of another service)
 GLOBAL_RARCS = frozenset({"M144", "N525"})
@@ -4647,6 +4652,26 @@ class Detector:
         them, else 1."""
         return abs(l.get("original_units") or 0) or abs(l.get("paid_units") or 0) or self._units_from_bill(l) or 1
 
+    def strap_with(self, l: dict, top: str | None, rarcs) -> str | None:
+        """A cast or strapping code (STRAP_RE) denied CO-96 with N180 (CRITERIA_RARCS: not the criteria of the category it was
+        billed under), on a claim whose same-day surgery (a procedure with a global period, not a strap or a visit) the payer
+        paid and has not taken back: that surgery's code, the one with the longest global period first; else None. The payer
+        applied its coding rule for a strap applied with a surgery: a dispute with the operative note showing a separate
+        service, or a corrected claim with XS (or 59) where the note shows a distinct site (the judge read of 11 Dec 2026)."""
+        code = str(l.get("procedure_code") or "")
+        if top != "96" or not STRAP_RE.match(code) or not (set(rarcs or ()) & CRITERIA_RARCS):
+            return None
+        dos, best = l.get("service_date"), None
+        for o in self.lines_by_claim.get(l["claim_key"], ()):
+            oc = str(o.get("procedure_code") or "")
+            if o["line_key"] == l["line_key"] or o.get("service_date") != dos or not oc or STRAP_RE.match(oc) or oc in EM_CODES:
+                continue
+            if GLOBAL_DAYS.get(oc) not in (0, 10, 90) or not ((o.get("paid_cents") or 0) > 0 and self.standing.get(o["line_key"])):
+                continue
+            if best is None or GLOBAL_DAYS[oc] > GLOBAL_DAYS[best]:
+                best = oc
+        return best
+
     def global_79_twin(self, l: dict, top: str | None, rarcs, mods) -> dict | None:
         """A procedure denied CO-97 with the payer's words for another surgery's global period (GLOBAL_RARCS, on the line or
         its claim), billed without modifier 79, beside a line of the same claim and day billed with 79 that the payer paid
@@ -7296,7 +7321,19 @@ class Detector:
                     self._emit = emit
                     continue
                 if top in NONCOV_CARCS:
-                    self._emit("DENIED_NONCOVERED", "denial", "low", "review", f"{code} not covered ({top})", l, exp, exp, top, rarc, {"basis": basis})
+                    surgery = self.strap_with(l, top, rarcs)
+                    if surgery:
+                        # a strap denied CO-96 with N180 beside a surgery the payer paid that day (strap_with): the payer's coding
+                        # rule, worked as a procedure bundled into that surgery, never a benefits check or a bill to the patient
+                        # (the judge read of 11 Dec 2026). The id the line had stays
+                        comp = sorted({o["procedure_code"] for o in self.lines_by_claim[l["claim_key"]]
+                                       if o["line_key"] != l["line_key"] and o.get("procedure_code")})
+                        self._emit("PROCEDURE_BUNDLED", "bundling", "medium", "appeal",
+                                   f"{code} denied beside the same-day {surgery} ({top} {rarc}): the payer's coding rule for a strap, not a "
+                                   "benefit exclusion", l, exp, exp, top, rarc, {"basis": basis, "same_day_codes": comp, "strap_with": surgery},
+                                   id_signal="DENIED_NONCOVERED")
+                    else:
+                        self._emit("DENIED_NONCOVERED", "denial", "low", "review", f"{code} not covered ({top})", l, exp, exp, top, rarc, {"basis": basis})
                     self._emit = emit
                     continue
                 if cat not in ("postop",):

@@ -495,6 +495,23 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         ])
         ask = f"Requested action: reprocess line {code}-{mod} and pay the allowed amount of {money(f.get('expected_cents'))}."
         attachments += ["Complete progress note for the date of service showing the separate E/M work", "Procedure note for the same-day procedure"]
+    elif sig == "PROCEDURE_BUNDLED" and (f.get("evidence") or {}).get("strap_with"):
+        # a strap denied CO-96 with N180 beside a surgery the plan paid that day (detect.strap_with): the plan's coding rule
+        surgery = f["evidence"]["strap_with"]
+        subject = f"Request for reconsideration: {code} denied beside {surgery} ({f.get('carc')} {CARC.get(f.get('carc') or '', '')})"
+        body = "\n".join([
+            f"CPT {code} on the date of service above was denied with reason code {f.get('carc')}: {CARC.get(f.get('carc') or '', '')}"
+            + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}" if f.get("rarc") else "")
+            + f", beside CPT {surgery} on the same claim, which the plan paid.",
+            "",
+            "The denial applies the plan's coding rule for a strap applied with a surgery, not a benefit the plan excludes. The strapping "
+            f"was a service separate from {surgery}, as the attached operative note documents: "
+            + ("\n\n" + "\n".join("  " + p for p in clinical) if clinical else "[describe the site and the problem it treated]."),
+            "",
+            "We ask that the line be reprocessed and paid.",
+        ])
+        ask = f"Requested action: reprocess CPT {code} and pay the allowed amount of {money(f.get('expected_cents'))}."
+        attachments += ["Operative note for the date of service"]
     elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
         same_day = ", ".join((f.get("evidence") or {}).get("same_day_codes") or [])
         subject = f"Request for reconsideration: {code} denied as included in another service ({f.get('carc')})"
