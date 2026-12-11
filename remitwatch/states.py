@@ -6463,14 +6463,16 @@ def _decide(fx: dict, today: str) -> dict:
             # again since on a check no 835 on file carries (EMA posted it after the takeback), and what came back is still
             # there: done. What came back is those payments less any money taken from the line after the first of them,
             # never what EMA still holds of the payment the payer took (EMA may never have posted the takeback, or the payer
-            # took only part of a payment). A negative posting on an 835 dated on or before that first payment is no taking of
-            # it: it is the takeback this item measures (or an earlier one) that the biller posted late (takebacks-4)
+            # took only part of a payment). A negative posting on an 835 dated on or before the takeback is no taking of it:
+            # it is the takeback this item measures (or an earlier one) that the biller posted late (takebacks-4). The bar is
+            # the takeback's own 835 date, never the repayment's EMA posting date: a recoupment on a later 835 dated before a
+            # paper check was posted still takes money from the line, so when unsure the item stays work now
             pays = fx["ema"]["pays"]
             again = [p for p in pays if (p["cents"] or 0) > 0 and (p["posted"] or "") > str(tb["date"]) and not p.get("in_835")]
             first = (again[0]["posted"] or "") if again else ""
             back = (sum(p["cents"] or 0 for p in again)
                     + sum(p["cents"] or 0 for p in pays if (p["cents"] or 0) < 0 and (p["posted"] or "") > first
-                          and not (p.get("in_835") and p.get("trace_date") and str(p["trace_date"])[:10] <= first[:10]))
+                          and not (p.get("in_835") and p.get("trace_date") and str(p["trace_date"])[:10] <= str(tb["date"])[:10]))
                     if again else 0)
             if again and back >= 0.95 * int(tb.get("cents") or 0):
                 p0 = again[0]

@@ -3,7 +3,7 @@ takeback as paid again on what came back after it (tests/test_taken_back_states.
 on checks no 835 carries, less what was taken from the line after the first of them. A biller often posts the 835's
 recoupment days or weeks late, after the paper repayment. That negative posting is the takeback the item already measures,
 not money taken from the repayment: it must not cancel the repayment. A recoupment on a later 835, dated after the
-repayment, still does. Every row is invented; each test runs on the server's file store, the serverless compact store and
+takeback, still does, even when it is dated before EMA posted the repayment. Every row is invented; each test runs on the server's file store, the serverless compact store and
 that store's image."""
 from __future__ import annotations
 
@@ -100,5 +100,20 @@ def test_a_small_repayment_with_the_late_takeback_stays_work_now(kind, kstore, l
     load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
                                     pay(F.link_no(1), "PAPER-778", 5.00, posted=D(2026, 5, 10)),
                                     pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)), later(posted=D(2026, 5, 17))])
+    st = _state(kind, kstore, "2026-05-18")
+    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
+
+
+def test_recoupment_dated_between_takeback_and_repayment_posting(kind, kstore, ledger, tmp_path):
+    """Blue Cross pays $34.00 (check 1), recoups it on its 835 of April 20 (check 2, the item), and recoups $34.00 from the
+    line again on its 835 of May 5 (check 3). A $34.00 paper repayment is posted May 10; the biller posts both recoupments
+    late (May 15 and 16). On the money $34.00 is still owed: the May 5 recoupment is dated after the takeback, so it counts
+    against the repayment even though it is dated before the repayment's posting. Still work now."""
+    _paid_then_taken(kstore)
+    _recouped_again(kstore, "2026-05-05", 34.00)
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
+                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
+                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 5, 15)),
+                                    pay(F.link_no(1), F.check_no(3), -34.00, posted=D(2026, 5, 16)), later(posted=D(2026, 5, 17))])
     st = _state(kind, kstore, "2026-05-18")
     assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
