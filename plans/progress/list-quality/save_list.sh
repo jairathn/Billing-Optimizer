@@ -1,5 +1,5 @@
 #!/bin/bash
-# Save the list-fix builders' worktrees (l-unposted, l-story, l-states, l-amounts, l-patient, made at 074e68c, the merged
+# Save the list-fix builders' worktrees (l-unposted, l-story, l-states, l-amounts, l-patient, and l-prows, the answer to the row fix's review, made at 074e68c, the merged
 # head of 11 Dec 08:00) beside this script: for each, its commits as `git format-patch --zero-commit --full-index` files in
 # l-<name>/, and the work in hand as l-<name>/uncommitted.diff (new scratch tests, tests/test_scratch_*, left out).
 # To make one again: git worktree add -b list/<name> <folder> 074e68c; then in it: git am <saved folder>/0*.patch and,
@@ -9,7 +9,7 @@ set -eu
 WT=${1:?usage: save_list.sh <folder of the worktrees>}
 HERE=$(cd "$(dirname "$0")" && pwd)
 BASE=074e68c
-for name in unposted story states amounts patient; do
+for name in unposted story states amounts patient prows; do
   d="$WT/l-$name"
   [ -d "$d" ] || continue
   out="$HERE/l-$name"
