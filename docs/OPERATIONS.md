@@ -759,7 +759,15 @@ dropped.
   allowed amount leaves beyond the insurance money) settles it with what came in, and a line whose charge EMA reversed
   (a claim voided) is no money. A second payer's denial of the share the first payer left it (CO-16, information
   missing, for one) is a denial too, worth that share less what any later payer paid, dated by the second payer's
-  window. Detection's whole-claim denial item (no code on it) holds the claim's lines. A post-op visit (99024) has no
+  window. Detection's whole-claim denial item (no code on it) holds only the services its evidence lists (the whole bill
+  only when it lists none), and a takeback only when its denial came on or after the day of the payment the takeback
+  took back; a code the owner never pursues that such an item left out is held by the owner's decision, never counted
+  on the item's list. A person's decision on an item the rules no longer raise holds only lines of the work it was about
+  (a denial, a takeback, the payer's rate, a claim's chase, the next payer, a payment to post), never beside a current
+  item of that work: a denial, or EMA's write-off of one, only when that denial came on or before the decision (or, with
+  no day of the decision on file, on or before the answer its item was raised on), and a takeback only when the decision
+  came on or after it; a denial marked Paid never holds the takeback of that payment unless the denial came after the
+  payment. A post-op visit (99024) has no
   fee, and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters
   MM13473): neither is counted, as a denial or as EMA's automatic write-off. A G2211 its payer denies under its G2211
   policy, or EMA wrote off, is held by the owner's G2211 question for that payer and year, on the owner's line while
@@ -791,7 +799,11 @@ dropped.
   never more than one payment, however many times it was taken back. What a repayment leaves short of a higher usual
   amount is a short payment's to count, and a service both rules find is counted once, as a takeback. EMA's postings
   from a payer after the takeback, on a check no 835 on file carries (a paper check), count as paid again, the proof
-  the takeback's own item closes on; a posting of an 835's check never counts twice. What the taking payer's new
+  the takeback's own item closes on; a posting of an 835's check never counts twice. The item closes as paid again when
+  those payments, less what was taken from the line since, reach 95% of what was taken: a recoupment on an 835 dated
+  after the takeback counts whatever day EMA posted it, the takeback's own recoupment posted late never does, and any
+  other negative posting counts once posted after the first repayment (or after the takeback, when the takeback's own
+  835 posting is on file). What the taking payer's new
   answer put on the patient (a deductible, a coinsurance or a copay) is the patient's to pay: a line it brings to half
   of its worth is counted apart in the row's note, never on the table. So is a takeback of G2211 or of a post-op visit
   (99024): RemitWatch does not chase these codes' takebacks. Dated by the window of the payer that took it back, from

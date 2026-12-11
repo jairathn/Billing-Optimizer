@@ -5573,7 +5573,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
                         "to $0",
                    "4": "a payer's usual rate read from what it allowed beside the patient's share, where its remittance "
                         "repeats the payment as the amount allowed, and in the line of business a plan's contract class "
-                        "names (a Medicare Advantage plan filed as commercial)"}
+                        "names (a Medicare Advantage plan filed as commercial); a whole claim's denial holding only the "
+                        "services it lists, and a person's decision on an item the rules no longer raise holding only the "
+                        "work it was about"}
 AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
 PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
 PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
