@@ -1323,6 +1323,18 @@ _EMA_CLAIM_ID = re.compile(r"([A-Z]{2}\d{2}[A-Z0-9]{5,6})C\d{0,3}")
 GAVE_UP_IN_EMA = ("WRITE_OFF", "TRANSFER_RESPONSIBILITY")
 
 
+def _file_by_into(ev: dict, dt: dict) -> None:
+    """A never-answered claim sent on time is dated past its first-filing limit (Detector._open_claim_dates): the evidence
+    keeps that limit ('file_by', and 'file_by_early', the shorter common limit where the payer's own is not known), the day
+    a claim the payer has no record of must reach it by (the judge read of 11 Dec 2026: a step said it must reach the payer
+    by the later date, a window to dispute a timely-filing denial)."""
+    for k in ("file_by", "file_by_early"):
+        if dt.get(k):
+            ev[k] = dt[k]
+        else:
+            ev.pop(k, None)
+
+
 _REASON = re.compile(r"^\s*(CO|PR|OA|PI|CR)?\s*-?\s*([A-Z0-9]{1,4})\s*$", re.I)
 
 
@@ -5851,21 +5863,26 @@ class Detector:
         rule = appeal_rule(grp, kind, **facts)
         # the line's own remarks, as the underpayment loop hands them to a one-off item of the line
         rems = ",".join(self.rem.get(l["line_key"]) or [])
-        due, legal, label = self._dated(l, rule, facts, kind, grp, pay, signal, "underpayment", "appeal", top, rems or None, None)
+        due, legal, label, _later = self._dated(l, rule, facts, kind, grp, pay, signal, "underpayment", "appeal", top, rems or None, None)
         return ((due, legal if legal and legal > due else None) if due else None), label or ""
 
     def _dated(self, base: dict, rule: dict, facts: dict, kind: str | None, grp: str | None, pay_date: str | None, signal: str,
                category: str | None, actionable: str | None, carc: str | None, rarc: str | None,
-               fid: str | None) -> tuple[str | None, str | None, str | None]:
+               fid: str | None) -> tuple[str | None, str | None, str | None, dict | None]:
         """When an item of this line (or claim) is due, the payer's own last day for it, and the words of the rule that dates
-        them: (due, last day, words), by the rule of its plan facts (`rule`, `facts`), its payer kind and group and the
+        them: (due, last day, words, later), by the rule of its plan facts (`rule`, `facts`), its payer kind and group and the
         remittance's payment date as the caller worked them out. One block for a one-off item (_emit) and for each claim of
         an item that stands for many claims (_claim_last_day), so a claim is dated the same whichever way it is listed
         (release check F1: a pattern took the later of the two as its claims' due date while a one-off of the same claim
         showed the earlier, so T-N4 let in a new pattern whose claims were all past their due dates). The item keeps the
         last day apart, where it is later (legal_deadline). fid: the item's id, for the authorization check (None for a
-        claim of a pattern)."""
+        claim of a pattern). `later`: where that last day is another request's limit, not the item's own request's (an
+        appeal's item whose corrected-claim limit runs past its appeal window: a year from the date of service beside a few
+        months to appeal), {'process': 'corrected', 'date': that limit, 'own_limit': the appeal's own last day or None,
+        'basis': that limit's rule}; else None. The states read it: past the appeal window only a corrected claim can go (the judge
+        read of 11 Dec 2026: a step said "the payer's own limit ... send it now" with an appeal packet)."""
         deadline, deadline_basis, legal = None, None, None
+        later = None
         fix = None
         # a payer that takes no appeal of an ordinary claim denial (Kentucky Medicaid, 907 KAR 1:671) is worked by a corrected
         # or new claim inside its filing limit, so the item is dated as one; a takeback is a determination it does hear
@@ -5932,10 +5949,12 @@ class Detector:
                     c_safe, c_legal = corrected_window(alt, self._first_service_day(base), pay_date)
                     cdate = c_legal or c_safe
                     if cdate and deadline and cdate > (legal or deadline):
+                        later = {"process": "corrected", "date": cdate, "own_limit": legal if legal and legal > deadline else None,
+                                 "basis": alt["label"] + ("" if alt["verified"] else " (not confirmed against the payer's current manual)")}
                         legal = cdate
                         deadline_basis += (f". A corrected claim with what was missing (such as the authorization number) can still go "
                                            f"until {cdate}: {alt['label']}")
-        return deadline, legal, deadline_basis
+        return deadline, legal, deadline_basis, later
 
     def _emit_old_schedule(self, kp: tuple, year: str, group: list, start: str | None, gone: list, continues: str | None,
                            worked: bool = False, own_start: dict | None = None) -> None:
@@ -6687,7 +6706,11 @@ class Detector:
         plan = base.get("plan") or (base.get("contract_class") or "").strip() or None
         facts = rule_facts(base, carc=carc, plan=plan)   # which plan of the group: the plan's or payer's name, the reason, paid or not
         rule = appeal_rule(grp, kind, **facts)
-        deadline, legal, deadline_basis = self._dated(base, rule, facts, kind, grp, pay_date, signal, category, actionable, carc, rarc, fid)
+        deadline, legal, deadline_basis, later = self._dated(base, rule, facts, kind, grp, pay_date, signal, category, actionable, carc,
+                                                             rarc, fid)
+        if later and legal and deadline and legal > deadline:
+            # the payer's last day is the corrected-claim limit, past the appeal window (states.windows reads it so)
+            evidence = dict(evidence, legal_route=later)
         code = base.get("procedure_code")
         billed = evidence.get("billed_code") or base.get("original_procedure_code") or evidence.get("charge_implies") or code
         fam_b, fam_p = family_of(billed), family_of(code)
@@ -10822,6 +10845,7 @@ class Detector:
                                     visit_first, pcn)
         timely, deadline, dbasis, file_legal = dt["timely"], dt["deadline"], dt["basis"], dt["legal"]
         soon = bool(dt["first"]) and dt["first"] <= _add_days(newest, 30)
+        _file_by_into(ev, dt)
         if unsized and (expected is None or expected == by_lines):
             # sized in part: its size is its lines' own sum, which leaves these out (named with their charges). A size
             # another figure set (what the payer before it left, the claim's charges) covers every line: nothing left out
@@ -11004,7 +11028,11 @@ class Detector:
                           f"If the payer has no record of the claim, it must reach the payer by this date: {limit}")
         on_time = timely or bool(prior)
         return {"timely": on_time, "deadline": deadline, "basis": dbasis, "legal": legal,
-                "first": early_by or (file_by if on_time else deadline), "prior": prior}
+                "first": early_by or (file_by if on_time else deadline), "prior": prior,
+                # a claim sent on time is dated past its first-filing limit: that limit, and the shorter common limit where the
+                # payer's own is not known, are what a claim the payer has no record of must reach it by (story._call_step)
+                "file_by": file_by if on_time and file_by and deadline and file_by < deadline else None,
+                "file_by_early": early_by if on_time and early_by and file_by and early_by < file_by else None}
 
     def run_837_open_claims(self) -> None:
         """Claims the 837s show sent that no payer answered and that EMA's weekly exports do not list (the catch-up trace's
@@ -11578,6 +11606,98 @@ class Detector:
         out["sent_by_week"] = dict(sorted(weeks.items()))
         self.waiting_837 = out
 
+    def _payer_id_twins(self) -> int:
+        """A claim no payer answered that went under one payer id, whose patient's other claim to the same payer went under
+        that id with no answer, then went again under another payer id of the same payer and was paid (the judge read of 11
+        Dec 2026: one payer's two ids, one that answered almost none of the claims sent to it): the item's evidence names that
+        other id and the claim that shows it ('payer_id_twin': {'sent_to', 'use', 'service_date', 'resent', 'paid_on'}, the
+        newest such claim), and its step says to send it there. One patient as the one-visit rule tells one: the 837's keyed
+        name and its member id's core. A claim its payer answered under the first id, or one paid only before the second
+        send, shows nothing. Returns how many items name one."""
+        want: dict[str, tuple] = {}
+        for fid, f in self.findings.items():
+            if f.get("signal") != "NO_ANSWER" or f.get("stale") or not f.get("payer_group"):
+                continue
+            try:
+                ev = json.loads(f.get("evidence") or "{}")
+            except ValueError as exc:
+                from . import runlog
+                runlog.caught(exc, "detect.payer_id_twins", level="warning")
+                continue
+            s8 = ev.get("sent_837") if isinstance(ev, dict) else None
+            if isinstance(s8, dict) and str(s8.get("payer_id") or "").strip() and s8.get("claim_837_key"):
+                # the group its own 837 names the payer by: a send under another id must name the same group
+                own = normalize_payer(s8["payer"])[0] if s8.get("payer") else f["payer_group"]
+                want[fid] = (f, ev, str(s8["payer_id"]).strip(), s8["claim_837_key"], own)
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(claims_837)")}
+        if not want or not {"patient_key", "subscriber_id"} <= cols:
+            return 0
+        keys = sorted({x[3] for x in want.values()})
+        me: dict[str, tuple] = {}
+        for i in range(0, len(keys), 500):
+            part = keys[i:i + 500]
+            for k, pkey, member in self.conn.execute(
+                    f"SELECT claim_837_key, patient_key, subscriber_id FROM claims_837 WHERE claim_837_key IN ({','.join('?' * len(part))})", part):
+                if pkey is not None and member_core(member):
+                    me[k] = (pkey, member_core(member))
+        if not me:
+            return 0
+        # every 837 send of those patients (one scan: their keyed names in a temporary table), then the 835 answers of their bills
+        self.conn.execute("CREATE TEMP TABLE IF NOT EXISTS tw_keys (k INTEGER PRIMARY KEY)")
+        self.conn.execute("DELETE FROM temp.tw_keys")
+        self.conn.executemany("INSERT OR IGNORE INTO temp.tw_keys VALUES (?)", [(v[0],) for v in me.values()])
+        bills: dict[tuple, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+        try:
+            for pcn, bht, pid, pname, member, pkey, dos, freq in self.conn.execute(
+                    """SELECT patient_control_number, bht_created, payer_id, payer_name, subscriber_id, patient_key, service_date,
+                              TRIM(COALESCE(frequency_code, ''))
+                       FROM claims_837 WHERE patient_key IN (SELECT k FROM temp.tw_keys) AND patient_control_number IS NOT NULL"""):
+                day = real_day(bht)
+                if day and freq != "8":
+                    bills[(pkey, member_core(member))][bill_of(pcn)].append((day, str(pid or "").strip(), pname, real_day(dos)))
+        finally:
+            self.conn.execute("DROP TABLE IF EXISTS temp.tw_keys")
+        n = 0
+        answers = self.__dict__.setdefault("_tw_answers", {})
+        for fid, (f, ev, sent_to, key, named) in sorted(want.items()):
+            who = me.get(key)
+            if who is None:
+                continue
+            own, grp, best = bill_of(f.get("patient_control_number")), f["payer_group"], None
+            for b, sends in (bills.get(who) or {}).items():
+                if b == own:
+                    continue
+                first = min((d for d, pid, _n, _s in sends if pid == sent_to), default=None)
+                again = sorted((d, pid, dos) for d, pid, pname, dos in sends
+                               if first and d > first and pid and pid != sent_to and pname and normalize_payer(pname)[0] == named)
+                if not again:
+                    continue
+                resent, use, _dos = again[0]
+                if b not in answers:
+                    answers[b] = [(str(day or "")[:10], st, paid or 0, payer_group_kind(pname, cfi)[0] if pname else "")
+                                  for day, st, paid, pname, cfi in self.conn.execute(
+                                      """SELECT t.payment_date, c.claim_status_code, c.paid_cents, c.payer_name, c.claim_filing_indicator
+                                         FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key
+                                         WHERE c.patient_control_number >= ? AND c.patient_control_number < ?
+                                           AND COALESCE(t.superseded, 0) = 0""", (b, b + "~"))]
+                # the payer's answers by its company (an 835 names a company's Medicare Advantage product as a group of its own)
+                mine = [a for a in answers[b] if a[3] and payer_company(a[3]) == payer_company(grp)]
+                # unanswered under the first id: nothing from the payer until the second send; then paid as its primary
+                if any(first <= a[0] < resent for a in mine):
+                    continue
+                paid = [a for a in mine if a[0] >= resent and a[1] in ("1", "19") and a[2] > 0]
+                if not paid:
+                    continue
+                dos = min((x[3] for x in sends if x[3]), default=None)
+                twin = {"sent_to": sent_to, "use": use, "service_date": dos, "resent": resent, "paid_on": min(a[0] for a in paid)}
+                if best is None or twin["paid_on"] > best["paid_on"]:
+                    best = twin
+            if best:
+                ev["payer_id_twin"] = best
+                f["evidence"] = json.dumps(ev, default=str)
+                n += 1
+        return n
+
     def _837_send_info(self, keys) -> dict[str, dict]:
         """What the 837 reader keeps since READ_VERSION 2 for these sends ({claim_837_key: {...}}): the patient's keyed name,
         keyed name and birth date and (since READ_VERSION 3) keyed first name, the relationship, the payer's place on the
@@ -11957,6 +12077,9 @@ class Detector:
             # the payer's own last day for that window where later, as _emit_open_claim keeps it (catch-up review D)
             legal = dt["legal"] if dt["legal"] and dt["deadline"] and dt["legal"] > dt["deadline"] else None
             f["appeal_deadline"], f["deadline_basis"], f["legal_deadline"] = dt["deadline"], dt["basis"], legal
+            if isinstance(ev, dict):
+                _file_by_into(ev, dt)
+                f["evidence"] = json.dumps(ev, default=str)
 
     def _fold_837_into(self, fid: str, olds, signal: str = OPEN_837_ID) -> None:
         """The never-answered items of the older bills a carrier item now stands for (the one-visit rule), named in its
@@ -17533,6 +17656,7 @@ class Detector:
         self.run_837_open_claims()      #    claims the 837s show sent that the exports do not list (before the reports' own)
         self.__dict__.pop("_s837", None)
         self.run_ema_report_claims()    #    never sent, rejected, unanswered (from the reports)
+        self.ema_counts["payer_id_twins"] += self._ema_step("payer_id_twins", self._payer_id_twins) or 0
         self.run_ema_denials()          # 6: denials only EMA saw (C5)
         self.run_aggregate_rules()      # 7
         self.run_ema_contractual()      #    denials posted as contractual (C7)

@@ -189,13 +189,17 @@ SHORT_LABELS: dict[str, str] = {
 }
 
 
-def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None) -> str:
-    """The kind of work an item takes (WORK_TYPES): what is due now when its state says the work was done and it is back
-    in Work now (states.WORK_AGAIN: a follow-up, or a check first), else what its signal's problem takes. `rule` is the
-    item's state rule as the run stored it (findings.state_rule); kind_sql reads it the same way."""
-    from .states import WORK_AGAIN
-    if rule and rule in WORK_AGAIN:
-        return WORK_AGAIN[rule]
+# An item open only under a later window whose work is a corrected claim (states' open_late with the late window
+# 'corrected', route_of's corrected route: an appeal's denial past its window to appeal, inside its payer's corrected-claim
+# limit) takes a corrected claim, whatever its signal's own appeal or check (the judge read of 11 Dec 2026: "Appeal with the
+# visit note" over a step that says not to appeal). A denial only EMA saw gets its EOB first (route eob_first): its own kind.
+# today.js kindFor reads the same rule.
+LATE_FIX_FROM = ("note", "rule", "check")
+LATE_FIX_NOT = ("EMA_DENIED",)
+
+
+def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
+    """The kind its signal's problem takes (work_type with no state rule)."""
     if signal in CLAIM_DENIALS:
         if actionable == "correct_and_resubmit":
             return "fix"
@@ -205,13 +209,41 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
     return {"correct_and_resubmit": "fix", "appeal": "rule"}.get(actionable or "", "check")
 
 
+def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None,
+              late: str | None = None) -> str:
+    """The kind of work an item takes (WORK_TYPES): what is due now when its state says the work was done and it is back
+    in Work now (states.WORK_AGAIN: a follow-up, or a check first), a corrected claim when it is open only under a later
+    corrected-claim window (LATE_FIX_FROM), else what its signal's problem takes. `rule` is the item's state rule as the
+    run stored it (findings.state_rule) and `late` its later window's kind (findings.late_kind); kind_sql reads them the
+    same way."""
+    from .states import WORK_AGAIN
+    if rule and rule in WORK_AGAIN:
+        return WORK_AGAIN[rule]
+    kind = _signal_kind(signal, actionable, carc)
+    if rule == "open_late" and late == "corrected" and kind in LATE_FIX_FROM and signal not in LATE_FIX_NOT:
+        return "fix"
+    return kind
+
+
 def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
     """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted. `cols`, the
     findings table's columns: where it keeps state_rule, an item back in Work now after its work (states.WORK_AGAIN) is of
-    the kind its rule names, never of its signal's, as work_type reads it; a store without the column goes by the signal."""
+    the kind its rule names, never of its signal's, as work_type reads it, and where it keeps late_kind too, an item open
+    only under a later corrected-claim window is "fix"; a store without the columns goes by the signal."""
     base, params = _signal_kind_sql(kind)
     if not cols or "state_rule" not in cols:
         return base, params
+    if "late_kind" in cols and (kind == "fix" or kind in LATE_FIX_FROM):
+        # open only under a later corrected-claim window (work_type): a corrected claim, whatever the signal's own kind
+        late = (f"(COALESCE(state_rule,'') = 'open_late' AND COALESCE(late_kind,'') = 'corrected' "
+                f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_FIX_NOT))}))")
+        if kind == "fix":
+            parts = [_signal_kind_sql(k) for k in LATE_FIX_FROM]
+            base = f"({base} OR ({late} AND ({' OR '.join(p[0] for p in parts)})))"
+            params = params + list(LATE_FIX_NOT) + [x for p in parts for x in p[1]]
+        else:
+            base = f"({base} AND NOT {late})"
+            params = params + list(LATE_FIX_NOT)
     from .states import WORK_AGAIN
     again = sorted(WORK_AGAIN)
     mine = sorted(r for r, k in WORK_AGAIN.items() if k == kind)
@@ -231,6 +263,12 @@ def _work_again() -> dict[str, str]:
 def _rule_col(conn: sqlite3.Connection) -> str:
     """findings.state_rule as SQL, or NULL on a store or copy that does not keep it yet (work_type then goes by the signal)."""
     return "state_rule" if "state_rule" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
+
+
+def _late_col(conn: sqlite3.Connection) -> str:
+    """findings.late_kind as SQL (the later window an item past its own deadline is open under), or NULL on a store or copy
+    that does not keep it yet (work_type then goes by the signal and the rule)."""
+    return "late_kind" if "late_kind" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
 
 
 def _signal_kind_sql(kind: str) -> tuple[str, list]:
@@ -414,8 +452,10 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
     legal = _last_day_cols(conn)
     skin = _not_skin(conn) + _billers()
     rule = _rule_col(conn)      # the kind as the lists hold it (work_type, kind_sql): an item back in Work now goes by its rule
-    for fid, sig, act, carc, status, dl0, lg, cl, cents, rl in conn.execute(
-            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0), {rule} FROM findings
+    late = _late_col(conn)      # ... and one open only under a later window by that window's work
+    for fid, sig, act, carc, status, dl0, lg, cl, cents, rl, lk in conn.execute(
+            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0), {rule}, {late}
+                FROM findings
                 WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
                   AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", TODO):
         dl = last_day(dl0, lg, today, cl)   # inside its window until its last window closes (states.last_day, e-1)
@@ -437,7 +477,7 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
         else:
             d7 = (1, cents) if dl < soon7 else (0, 0)
             d30 = (1, cents) if dl < soon30 else (0, 0)
-        w = out[work_type(sig, act, carc, rl)]
+        w = out[work_type(sig, act, carc, rl, lk)]
         # the whole count is the list it stands for: Work's "valid" keeps our target date (api._filters, orchestrator
         # decision 2), so an item past its target and inside a later window counts in its 7- and 30-day parts only
         if fid in wins or str(dl0)[:10] >= today:
@@ -1262,12 +1302,12 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict
     d14 = (date.fromisoformat(today) + timedelta(days=14)).isoformat()
     wins = claim_windows(conn, OPEN, today)
     out: dict[tuple, dict] = {}
-    for fid, sig, act, carc, status, dl, cents, payer, claim, code, rl in conn.execute(
+    for fid, sig, act, carc, status, dl, cents, payer, claim, code, rl, lk in conn.execute(
             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, COALESCE(shortfall_cents,0), COALESCE(payer_group,'Unknown'),
-                       COALESCE(claim_key, patient_control_number), procedure_code, {_rule_col(conn)}
+                       COALESCE(claim_key, patient_control_number), procedure_code, {_rule_col(conn)}, {_late_col(conn)}
                 FROM findings WHERE status IN ({','.join('?' * len(OPEN))}) AND COALESCE(stale,0)=0 AND appeal_deadline >= ?
                   AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}{_billers()}""", OPEN + (today,) + MONEY_CATEGORIES):
-        kind = work_type(sig, act, carc, rl)
+        kind = work_type(sig, act, carc, rl, lk)
         b = out.setdefault((kind, payer), {"kind": kind, "payer_group": payer, "n": 0, "cents": 0, "claims": set(), "pattern_claims": 0,
                                            "first_deadline": None, "due7_n": 0, "due14_n": 0, "started_n": 0, "sent_n": 0, "codes": {}})
         if status == "appealed":

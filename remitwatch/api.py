@@ -2144,7 +2144,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
             label, nxt = SIGNAL_LABELS.get(r.get("signal") or "", (r.get("title") or "", ""))
             cents, due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
-            kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule")), "")
+            kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("late_kind")), "")
             row = [due or r.get("appeal_deadline") or "", kind, label,
                    next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
@@ -4159,9 +4159,10 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
     # the kind as the list filtered by it holds it (insights.kind_sql): an item back in Work now after its work goes by its
     # state rule (states.WORK_AGAIN)
     rule = "state_rule" if "state_rule" in _columns() else "NULL"
-    for r in rows(f"SELECT signal, actionable, carc, {rule} AS rule, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} "
-                  "GROUP BY 1,2,3,4", tuple(params)):
-        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"])
+    late = "late_kind" if "late_kind" in _columns() else "NULL"     # an item open only under a later window: its kind
+    for r in rows(f"SELECT signal, actionable, carc, {rule} AS rule, {late} AS late, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents "
+                  f"FROM findings{w} GROUP BY 1,2,3,4,5", tuple(params)):
+        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])
         k = out.setdefault(wt, {"key": wt, "n": 0, "cents": 0})
         k["n"] += r["n"]
         k["cents"] += r["cents"]
@@ -4171,11 +4172,11 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
     delta, each = _pattern_cents(w, params, deadline)
     if each and deadline in DEADLINE_RANGES:
         # a routine-rate review and a repricing request count the cents of their claims in range, each in its own reason
-        for r in rows(f"SELECT finding_id, signal, actionable, carc, {rule} AS rule, COALESCE(shortfall_cents,0) c FROM findings"
-                      f"{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params)):
+        for r in rows(f"SELECT finding_id, signal, actionable, carc, {rule} AS rule, {late} AS late, COALESCE(shortfall_cents,0) c "
+                      f"FROM findings{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params)):
             if r["finding_id"] in each:
                 d = each[r["finding_id"]][0] - r["c"]
-                out[work_type(r["signal"], r["actionable"], r["carc"], r["rule"])]["cents"] += d
+                out[work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])]["cents"] += d
                 if r["signal"] in by_signal:
                     by_signal[r["signal"]]["cents"] += d
     kinds = list(out.values())
@@ -4260,9 +4261,11 @@ def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, p
                          ema=ema, state=state, owner=owner, pattern=pattern, family=family, flag=flag)
     kinds = {t["key"]: {"key": t["key"], "n": 0, "cents": 0, "payers": {}} for t in WORK_TYPES}
     rule = "state_rule" if "state_rule" in _columns() else "NULL"      # the kind as its list holds it (work_type, kind_sql)
-    for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, {rule} AS rule, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents
-                      FROM findings{w} GROUP BY 1,2,3,4,5""", tuple(params)):
-        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"])
+    late = "late_kind" if "late_kind" in _columns() else "NULL"
+    for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, {rule} AS rule, {late} AS late, COUNT(*) n,
+                             COALESCE(SUM(shortfall_cents),0) cents
+                      FROM findings{w} GROUP BY 1,2,3,4,5,6""", tuple(params)):
+        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])
         k = kinds.setdefault(wt, {"key": wt, "n": 0, "cents": 0, "payers": {}})
         k["n"] += r["n"]
         k["cents"] += r["cents"]
@@ -4272,9 +4275,9 @@ def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, p
     delta, each = _pattern_cents(w, params, deadline)
     if each and deadline in DEADLINE_RANGES:
         # a routine-rate pattern counts the cents of its claims in range, in its kind and in its payer's pile
-        full = {r["finding_id"]: (r["pg"], r["c"], work_type(r["signal"], r["actionable"], r["carc"], r["rule"])) for r in rows(
-            f"SELECT finding_id, payer_group pg, signal, actionable, carc, {rule} AS rule, COALESCE(shortfall_cents,0) c FROM findings"
-            f"{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params))}
+        full = {r["finding_id"]: (r["pg"], r["c"], work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])) for r in rows(
+            f"SELECT finding_id, payer_group pg, signal, actionable, carc, {rule} AS rule, {late} AS late, COALESCE(shortfall_cents,0) c "
+            f"FROM findings{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params))}
         for fid, (cents, _d, _n) in each.items():
             if fid in full:
                 g, c, wt = full[fid]

@@ -2869,7 +2869,17 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
     if deadline:
         out.append({"what": "the item's deadline", "date": str(deadline)[:10], "basis": dbasis, "process": process, "own": True})
     legal = str(f.get("legal_deadline") or "")[:10]
-    if legal and (not deadline or legal > str(deadline)[:10]):
+    later = legal_route(f)
+    if legal and (not deadline or legal > str(deadline)[:10]) and later:
+        # the payer's last day is its corrected-claim limit, past the appeal window (detect._dated): a later window of its own
+        # route, never more time for the appeal; the appeal's own last day, where later than the date shown, is the item's
+        own = str(later.get("own_limit") or "")[:10]
+        if own and (not deadline or own > str(deadline)[:10]):
+            out.append({"what": "the payer's own limit", "date": own, "basis": "the payer's own limit for the same request",
+                        "process": process, "own": True})
+        out.append({"what": "the corrected-claim limit", "date": legal, "basis": later.get("basis") or dbasis, "process": "corrected",
+                    "own": False})
+    elif legal and (not deadline or legal > str(deadline)[:10]):
         out.append({"what": "the payer's own limit", "date": legal, "basis": "the payer's own limit for the same request",
                     "process": process, "own": True})
     pay = f.get("payment_date")
@@ -2918,6 +2928,18 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
             seen.add((w["what"], w["date"]))
             uniq.append(w)
     return uniq
+
+
+def legal_route(f: dict) -> dict | None:
+    """Where an appeal's item keeps its payer's corrected-claim limit as its last day (detect._dated's 'legal_route': a year
+    from the date of service for a corrected claim beside a few months to appeal), that limit's facts: {'process':
+    'corrected', 'date', 'own_limit': the appeal's own last day or None, 'basis'}; None for any other item. Past the appeal window
+    only a corrected claim can go (the judge read of 11 Dec 2026: "the payer's own limit ... send it now" with an appeal)."""
+    later = _ev(f).get("legal_route")
+    if not isinstance(later, dict) or later.get("process") != "corrected" or f.get("actionable") == "correct_and_resubmit":
+        return None
+    # only while the item's last day is that limit (an item dated again since keeps its own reading)
+    return later if f.get("legal_deadline") and str(f["legal_deadline"])[:10] == str(later.get("date") or "")[:10] else None
 
 
 def post_payment_review(fx: dict | None) -> bool:
@@ -6261,6 +6283,9 @@ def _decide(fx: dict, today: str) -> dict:
     lastw = lastw_["date"] if lastw_ else None
     res["last_window"] = lastw_
     legal = str(f.get("legal_deadline") or "")[:10]
+    if legal_route(f):
+        # its last day is the corrected-claim limit, a later window (windows): the appeal's own last day is the item's own
+        legal = str(legal_route(f).get("own_limit") or "")[:10]
     res["legal_deadline"] = legal if legal and (not deadline or legal > str(deadline)[:10]) else None
     own_last = _later(deadline, res["legal_deadline"])
     if own_last and today > own_last and lastw and lastw >= today and not lastw_["own"]:

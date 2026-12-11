@@ -1,0 +1,179 @@
+"""
+An appeal's denial whose payer takes a corrected claim later than an appeal (the judge read of 11 Dec 2026). Some plans
+take an appeal within a few months of the remittance and a corrected claim within a year of the date of service. Detection
+keeps that later day as the payer's last day (legal_deadline), and the states read it as more time for the appeal: past
+the appeal window, a visit denied as post-op care (an office visit billed with modifier 24, CO-97) said "the safe date
+passed ..., but the payer's own limit is ...: send it now. Appeal to ..." with an appeal packet. Past the appeal window
+only a corrected claim can go, and only for what a claim can change (here the diagnosis pointed to the visit).
+
+Now detection records that the last day is the corrected-claim limit (evidence legal_route, with the appeal's own last
+day), the states read it as a later window of its own route (states.legal_route, windows), and past the appeal's own last
+day the item is open only under it (open_late, late window 'corrected'): its next step is a corrected claim with what it
+changes, never an appeal, and it expires on the same day as before. Inside the appeal window, and up to the appeal's own
+last day, nothing changes.
+
+Every claim, patient, payer and amount here is invented (tests/review3/r3helpers, tests/test_expected_amounts). Each test
+runs detection on the server's store file and on the compact in-memory store the serverless cycle builds.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from remitwatch import story
+from tests.review3.r3helpers import clm, sv
+from tests.test_expected_amounts import World, usual, who
+
+KINDS = ["file", "compact"]
+# a Medicaid plan: 90 days from the remittance to appeal (125 its own last day), a corrected claim within 365 days of the
+# date of service
+PLAN = {"payer": "ANTHEM KENTUCKY MEDICAID TEST", "payer_id": "AKMTS"}
+HUMANA = {"payer": "HUMANA CARE PLAN", "payer_id": "HUMNA"}
+VISIT = "CB0000801C017"
+LATE = "2026-12-31"           # past the appeal's own last day (Sep 12, 2026), inside the corrected-claim year (Apr 1, 2027)
+
+
+def _mc(text: str) -> str:
+    """A claim filed as Medicaid (CLP06 MC)."""
+    return text.replace("*0.00*12*", "*0.00*MC*")
+
+
+def _postop_visit(w: World, *, code_line: str | None = None, payer: dict = PLAN) -> None:
+    """The plan's usual rates; an excision with a layered repair (10-day global) on Mar 25, paid; then the visit of Apr 1
+    billed 99214-24, denied CO-97 with N525 (inside the global period of another service), answered May 10."""
+    cfi = "MC" if payer is PLAN else "12"
+    w.remit(usual("99214", "210.00", "88.00", 100, payer_cfi=cfi) + usual("11644", "520.00", "260.00", 200, payer_cfi=cfi)
+            + usual("13132", "610.00", "300.00", 300, payer_cfi=cfi) + usual("11305", "160.00", "70.00", 400, payer_cfi=cfi), "20260310",
+            **payer)
+    wrap = _mc if payer is PLAN else (lambda t: t)
+    surg = (sv("11644", "520.00", "260.00", 1, "CAS*CO*45*260.00~", "20260325", allowed="260.00")
+            + sv("13132", "610.00", "150.00", 1, "CAS*CO*45*310.00~CAS*CO*59*150.00~", "20260325", allowed="150.00", mods="51"))
+    w.remit([wrap(clm("CB0000800C017", "1", "1130.00", "410.00", surg, who=who(800), payer_ctl="KM800A", dos="20260325"))], "20260401",
+            **payer)
+    line = code_line or sv("99214", "210.00", "0.00", 1, "CAS*CO*97*210.00~LQ*HE*N525~", "20260401", mods="24")
+    w.remit([wrap(clm(VISIT, "1", "210.00", "0.00", line, who=who(800), payer_ctl="KM801A", dos="20260401"))], "20260510", **payer)
+
+
+def _item(w: World, signal: str = "EM_BUNDLED_MOD24") -> dict:
+    got = w.rows("signal=? AND patient_control_number=?", signal, VISIT)
+    assert len(got) == 1, [(r["signal"], r["procedure_code"]) for r in w.rows("patient_control_number=?", VISIT)]
+    return got[0]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_post_op_visit_past_the_appeal_window_is_worked_by_a_corrected_claim_never_an_appeal(tmp_path, kind):
+    """The judge's shape: a visit billed with modifier 24 denied as inside another service's global period, past the plan's
+    window to appeal and inside its year for a corrected claim. The step says not to appeal, names the corrected-claim
+    limit, and asks for a corrected claim only where the note shows an unrelated problem whose diagnosis the claim did not
+    point to the visit; a wound check or suture removal is let go. No appeal packet. Its last day and its amount stay."""
+    w = World(tmp_path, kind)
+    _postop_visit(w)
+    w.run(today=LATE)
+    f = _item(w)
+    assert (f["appeal_deadline"], f["legal_deadline"]) == ("2026-08-08", "2027-04-01")
+    route = json.loads(f["evidence"])["legal_route"]
+    assert (route["process"], route["date"], route["own_limit"]) == ("corrected", "2027-04-01", "2026-09-12"), route
+    assert (f["work_state"], f["state_rule"], f["late_until"], f["late_kind"]) == ("work_now", "open_late", "2027-04-01", "corrected"), \
+        f["state_basis"]
+    assert f["closes_on"] == "2027-04-01"
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+    words = " ".join([nxt["action"]] + list(nxt["steps"]))
+    assert nxt["route"] == "corrected", nxt["route"]
+    assert nxt["action"].startswith("Do not appeal: Anthem / BCBS Medicaid's window to appeal closed on Sep 12, 2026. A corrected "
+                                    "claim can still go until Apr 1, 2027"), nxt["action"]
+    assert "point that problem's own diagnosis to 99214-24" in nxt["action"] and "frequency 7" in nxt["action"], nxt["action"]
+    assert "wound check or suture removal, let it go" in nxt["action"], nxt["action"]
+    assert "Appeal to" not in words and "send it now" not in words, words
+    assert "build_packet" not in nxt["buttons"] and not nxt["appeal_ok"], nxt["buttons"]
+    assert nxt["deadline"] == "2027-04-01" and nxt["expected_cents"] == f["shortfall_cents"] == 8800
+    # the day after the corrected-claim limit, nothing is open any more
+    w.run(run_id="r2", today="2027-04-02")
+    assert _item(w)["work_state"] == "expired"
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_inside_the_appeal_window_and_its_own_last_day_the_same_visit_is_still_appealed(tmp_path, kind):
+    """The rule's real cases: before the 90 days end the step is the appeal with the visit note, as before; past them and
+    inside the plan's own 125 days it is still the appeal, sent now ("the safe date passed"). The corrected-claim year stays
+    the item's last day."""
+    w = World(tmp_path, kind)
+    _postop_visit(w)
+    w.run(today="2026-07-01")
+    f = _item(w)
+    assert (f["work_state"], f["state_rule"], f["late_until"]) == ("work_now", "open", None), f["state_basis"]
+    assert f["closes_on"] == "2027-04-01"
+    nxt = story.next_step(w.store.conn, f["finding_id"], today="2026-07-01")
+    assert nxt["route"] == "appeal" and nxt["action"].startswith("Appeal to Anthem / BCBS Medicaid"), nxt["action"]
+    assert "build_packet" in nxt["buttons"]
+    w.run(run_id="r2", today="2026-08-20")
+    f = _item(w)
+    assert (f["state_rule"], f["late_until"]) == ("open", None), f["state_basis"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today="2026-08-20")
+    assert nxt["route"] == "appeal" and nxt["action"].startswith("The safe date passed on Aug 8, 2026, but Anthem / BCBS Medicaid's own "
+                                                                 "limit is Sep 12, 2026"), nxt["action"]
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_bundled_procedure_past_the_appeal_window_names_the_modifier_a_corrected_claim_changes(tmp_path, kind):
+    """The same rule for a procedure denied as bundled (CO-97) with modifier 59 at the same plan: past its window to appeal,
+    a corrected claim with XS in place of 59 where the note shows a separate lesion, else let it go; never an appeal."""
+    w = World(tmp_path, kind)
+    line = (sv("11644", "520.00", "260.00", 1, "CAS*CO*45*260.00~", "20260401", allowed="260.00")
+            + sv("11305", "160.00", "0.00", 1, "CAS*CO*97*160.00~", "20260401", mods="59"))
+    _postop_visit(w, code_line=line)
+    w.run(today=LATE)
+    f = _item(w, "PROCEDURE_BUNDLED")
+    assert (f["state_rule"], f["late_kind"]) == ("open_late", "corrected"), f["state_basis"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+    assert nxt["route"] == "corrected" and nxt["action"].startswith("Do not appeal:"), nxt["action"]
+    assert "change modifier 59 on it to XS" in nxt["action"] and "same lesion or site, let it go" in nxt["action"], nxt["action"]
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_payer_whose_appeal_window_outlasts_its_corrected_claim_year_keeps_its_own_limit(tmp_path, kind):
+    """Humana Medicare Advantage takes a dispute within 18 months, longer than its corrected-claim year: its last day is the
+    appeal's own, no corrected-claim limit is read as a later window, and the item is appealed as before."""
+    w = World(tmp_path, kind)
+    _postop_visit(w, payer=HUMANA)
+    w.run(today=LATE)
+    f = _item(w)
+    assert "legal_route" not in json.loads(f["evidence"]), f["evidence"]
+    assert (f["state_rule"], f["late_until"]) == ("open", None), f["state_basis"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+    assert nxt["route"] == "appeal", (nxt["route"], nxt["action"])
+    w.store.close()
+
+
+def test_the_dashboards_copy_gives_the_same_corrected_claim_step(tmp_path):
+    """The serverless dashboard's copy keeps the item's evidence and its stored state: its next step is the same corrected
+    claim, never the appeal."""
+    from tests.test_story import dashboard_copy
+    w = World(tmp_path, "file")
+    _postop_visit(w)
+    w.run(today=LATE)
+    f = _item(w)
+    server = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+    copy = dashboard_copy(w.store, tmp_path)
+    there = story.next_step(copy.conn, f["finding_id"], today=LATE)
+    assert (there["route"], there["action"]) == (server["route"], server["action"]), there["action"]
+    copy.close()
+    w.store.close()
+
+
+def test_every_appeal_denial_a_corrected_claim_can_fix_names_what_the_claim_changes():
+    """Each denial detection dates by a corrected-claim limit beside its appeal window (detect.CORRECTABLE_APPEAL_SIGNALS)
+    has its own corrected-claim words: what the claim changes, never the generic "as the reason codes say", never an
+    appeal. An authorization denial finds the authorization first (states.route_of), so it has none here."""
+    from remitwatch.detect import CORRECTABLE_APPEAL_SIGNALS
+    fx = {"item": {}, "r835": {"rows": [], "day_rows": []}}
+    for sig in sorted(CORRECTABLE_APPEAL_SIGNALS - {"DENIED_AUTH"}):
+        code = "17003" if sig in ("DENIED_MISSING_PRIMARY", "ADDON_BUNDLED") else "99214" if sig.startswith("EM_") else "11305"
+        f = {"signal": sig, "procedure_code": code, "modifiers": "59", "service_date": "2026-04-01", "payer_group": "Testcare Health"}
+        fx["item"] = f
+        words = story._corrected_change(f, fx)
+        assert "as the reason and remark codes say" not in words, (sig, words)
+        assert "frequency 7" in words and "appeal" not in words.lower(), (sig, words)

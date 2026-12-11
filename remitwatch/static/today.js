@@ -64,10 +64,17 @@ async function goWorkFirst(filt, label){
   openDetail(ids[0], {walk: true});
 }
 // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
-// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); a whole claim denied by its action and reason
+// due now (b.work_again, from states.WORK_AGAIN: follow up on work done, or check first); one open only under a later
+// corrected-claim window (open_late, late_kind 'corrected': insights.LATE_FIX_FROM) takes a corrected claim, whatever its
+// signal's own appeal or check, except a denial only EMA saw (its EOB first); a whole claim denied by its action and reason
 function kindFor(b, r){
   const again = ((b && b.work_again) || {})[r.state_rule];
   if(again) return again;
+  const k = signalKindFor(b, r);
+  if(r.state_rule === 'open_late' && r.late_kind === 'corrected' && r.signal !== 'EMA_DENIED' && ['note', 'rule', 'check'].includes(k)) return 'fix';
+  return k;
+}
+function signalKindFor(b, r){
   if(r.signal === 'CLAIM_DENIED_UNPAID'){
     if(r.actionable === 'correct_and_resubmit') return 'fix';
     const ck = b.claim_kinds || {};
