@@ -4254,6 +4254,18 @@ def _main_procedure_step(conn: sqlite3.Connection, f: dict, fx: dict, std: list[
                     f"the request asked for {code} too; if it did not, ask {grp} to reprocess {code} with {pc}.", [], "Biller", check)
         return (f"Check first: {head}, and {pc} is not on the Work now list. If that denial stands, let {code} go with the same reason; "
                 f"if not, work {_poss(pc)} denial and ask {grp} to reprocess the two together.", [], "Biller", check)
+    zeroed = [x for x in rows if (x.get("paid") or 0) <= 0 and (x.get("allowed") or 0) <= 0 and not _denial_reasons(x)]
+    if zeroed:
+        # on the claim, answered $0 with only the contract's write-down (CO-45 of the whole charge) and no denial reason: not
+        # "none of them is on this claim", and never a corrected claim adding a second line of it (review of 11 Dec 2026)
+        z = pick(zeroed)
+        pc = z["code"]
+        said = ", ".join(dict.fromkeys(f"{g}-{c}" for g, c, a in z.get("adj") or () if (a or 0) > 0)) or "no reason code"
+        whole = sum(a or 0 for _g, _c, a in z.get("adj") or ()) >= (z.get("charge") or 0) > 0
+        return (f"Check first: {grp} answered {pc}, this add-on's main procedure, {where(z)} with nothing paid and no denial reason "
+                f"({said}{' for the whole charge' if whole else ''}), and denied {code} ({carcs}) with it. Ask {grp} (call or portal) "
+                f"why it paid nothing for {pc}: if it reprocesses {pc}, ask it to reprocess {code} with it; if its $0 stands, let {code} "
+                f"go too. Do not send a corrected claim adding {pc}: it is on the claim already.", [], "Biller", check)
     gone = [x for x in answers if (x.get("paid") or 0) > 0 and x.get("status") != "22" and x not in paid]
     if gone:
         g = pick(gone)

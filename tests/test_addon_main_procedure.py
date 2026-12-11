@@ -209,3 +209,21 @@ def test_the_dashboards_copy_gives_the_same_step(tmp_path):
     assert (there["action"], there["expected_cents"]) == (server["action"], server["expected_cents"]), there["action"]
     copy.close()
     s.close()
+
+
+def test_a_main_procedure_answered_with_nothing_paid_and_no_denial_reason_is_on_the_claim(store):
+    """The punch biopsy (11104) on the claim answered $0 with only the contract's write-down of its whole charge (CO-45), no
+    denial reason, and its add-on (11105) denied CO-B15. The main procedure is on the claim: the step never says none of
+    them is, nor asks for a corrected claim adding it (a second 11104 line); it says to ask why the payer paid nothing for
+    it, and to let the add-on go too if that $0 stands."""
+    tk = _claim(store, [ln("11104", 130, 0, [("CO", "45", 130)], mods="59", lcn="1"),
+                        ln("11105", 61, 0, [("CO", "B15", 61)], mods="59", lcn="2")])
+    _addon_item(store, tk, 1, units=1, cents=3900)
+    nxt = _step(store)
+    words = _words(nxt)
+    assert "none of them is on this claim" not in words and "send a corrected claim with it" not in words, words
+    assert nxt["action"].startswith("Check first: Anthem / BCBS answered 11104, this add-on's main procedure, on the same claim with "
+                                    "nothing paid and no denial reason (CO-45 for the whole charge)"), nxt["action"]
+    assert "Do not send a corrected claim adding 11104: it is on the claim" in nxt["action"], nxt["action"]
+    assert "if its $0 stands, let 11105 go too" in nxt["action"], nxt["action"]
+    assert nxt["expected_cents"] == 3900
