@@ -191,6 +191,9 @@ CONTRACT_REMARKS = {"N381"}         # "consult our contractual agreement": a CO-
 PAIR_ORDER_MIN, PAIR_ORDER_SHARE = 5, 0.8   # a payer's own ranking of two procedures: claims needed, share ranked first
 IGNORE_CARCS = {"45", "253", "144", "23", "94", "187", "59", "131", "237", "A2", "P1", "W1", "3", "2", "1"}
 MODIFIER_RARCS = {"N822", "N823", "N519", "M78", "N793"}
+# the payer's words for a line it denied as inside another surgery's global period: M144 (pre- and post-operative care is
+# in the surgery's payment) and N525 (not covered within the global period of another service)
+GLOBAL_RARCS = frozenset({"M144", "N525"})
 # a modifier denial the payer's own record pays as billed (Detector.paid_as_billed): at least this many of its other lines
 # of the same kind paid as billed after the same denial, and more than were paid only once corrected
 PAID_AS_BILLED_MIN = 3
@@ -4644,6 +4647,25 @@ class Detector:
         them, else 1."""
         return abs(l.get("original_units") or 0) or abs(l.get("paid_units") or 0) or self._units_from_bill(l) or 1
 
+    def global_79_twin(self, l: dict, top: str | None, rarcs, mods) -> dict | None:
+        """A procedure denied CO-97 with the payer's words for another surgery's global period (GLOBAL_RARCS, on the line or
+        its claim), billed without modifier 79, beside a line of the same claim and day billed with 79 that the payer paid
+        and has not taken back: that line, {'code', 'paid_cents', 'remark'}; else None. The 79 says the visit's procedures
+        were unrelated to the earlier surgery, and the payer took it so on the other line: this line lacks only the 79 (the
+        judge read of 11 Dec 2026), a clerical fix (a corrected claim, or a Medicare reopening) rather than an appeal."""
+        if top != "97" or "79" in (mods or ()):
+            return None
+        said = (set(rarcs or ()) | set(self.claim_rem.get(l["claim_key"], ()))) & GLOBAL_RARCS
+        if not said:
+            return None
+        dos = l.get("service_date")
+        for o in self.lines_by_claim.get(l["claim_key"], ()):
+            if o["line_key"] == l["line_key"] or o.get("service_date") != dos or "79" not in (o.get("modifiers_list") or ()):
+                continue
+            if (o.get("paid_cents") or 0) > 0 and self.standing.get(o["line_key"]):
+                return {"code": o.get("procedure_code"), "paid_cents": int(o.get("paid_cents") or 0), "remark": sorted(said)[0]}
+        return None
+
     def paid_as_billed(self, l: dict, top: str | None, rarcs) -> dict | None:
         """The payer's own record for a modifier denial (CO-16 with N822 and the like): its other lines of the same code
         family with the same modifiers that it denied with the same reason and remark, then paid on a later answer as billed
@@ -7191,8 +7213,18 @@ class Detector:
                         self._emit("ADDON_BUNDLED", "bundling", "high", "appeal", f"Add-on {code} paid $0 as bundled (add-ons are payable with their primary)", l, exp, exp, top, rarc, {"basis": basis})
                     else:
                         comp = sorted({o["procedure_code"] for o in self.lines_by_claim[l["claim_key"]] if o["line_key"] != l["line_key"] and o.get("procedure_code")})
-                        self._emit("PROCEDURE_BUNDLED", "bundling", "high" if (exp or 0) >= 10000 else "medium", "appeal",
-                                   f"{code} bundled into another same-day service ({top})", l, exp, exp, top, rarc, {"basis": basis, "same_day_codes": comp})
+                        twin = self.global_79_twin(l, top, rarcs, mods)
+                        if twin:
+                            # inside another surgery's global period, billed without the 79 a paid line of the same claim and
+                            # day carries (global_79_twin): the 79 left off one line, fixed by adding it, never an appeal that
+                            # the codes are separately reportable (the judge read of 11 Dec 2026). The id the line had stays
+                            self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit",
+                                       f"{code} denied inside another surgery's global period ({top} {twin['remark']}), billed without the "
+                                       f"79 that {twin['code']}-79 on the same claim carries", l, exp, exp, top, rarc,
+                                       {"basis": basis, "same_day_codes": comp, "global_79": twin}, id_signal="PROCEDURE_BUNDLED")
+                        else:
+                            self._emit("PROCEDURE_BUNDLED", "bundling", "high" if (exp or 0) >= 10000 else "medium", "appeal",
+                                       f"{code} bundled into another same-day service ({top})", l, exp, exp, top, rarc, {"basis": basis, "same_day_codes": comp})
                     self._emit = emit
                     continue
                 if top in INFO_CARCS:

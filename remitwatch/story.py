@@ -2180,6 +2180,13 @@ def _corrected_change(f: dict, fx: dict) -> str:
     if sig == "EM_BUNDLED_MOD57_MINOR" or (sig == "DENIED_MISSING_MODIFIER" and "57" in mods and minor):
         return (f"Change modifier 57 to 25 on {code} when the note shows a separate evaluation: the same-day procedures "
                 f"({', '.join(same)}) have a 0- or 10-day global period, so 57 does not apply{tail_}; repeat every other line unchanged")
+    g79 = S._ev(f).get("global_79")
+    if sig == "DENIED_MISSING_MODIFIER" and isinstance(g79, dict) and g79.get("code"):
+        # denied inside another surgery's global period without the 79 a paid line of the claim carries (detect.global_79_twin)
+        said = _carcs(fx) + (f" with {g79['remark']}" if g79.get("remark") else "")
+        return (f"Add modifier 79 to {code}, as {g79['code']}-79 on the same claim, which {f.get('payer_group') or 'the payer'} paid: "
+                f"{code} was denied as inside another surgery's global period ({said}), and 79 says it was unrelated to that "
+                f"surgery{tail_}; if the note shows {code} was part of that surgery's own care, let it go")
     if sig == "DENIED_MISSING_MODIFIER" and S.paid_as_billed(f):
         # past its window to dispute, inside a later corrected-claim limit: a corrected claim changes only the claim
         return (f"{f.get('payer_group') or 'The payer'} paid its other lines denied this way as billed, but its window to dispute has "
@@ -2294,10 +2301,48 @@ def _payer_paid_like(conn: sqlite3.Connection, f: dict) -> dict | None:
         if grp and not S._same_payer(S.row_group({"payer": payer, "cfi": cfi})[0], grp):
             continue
         hits.setdefault(svc, paid)
+    # a payment on a day whose surgery's global period covers this date is that surgery's own, the very payment the denial
+    # puts this line inside (the judge read of 11 Dec 2026): never evidence that the payer pays this line
+    for d in _surgery_days(conn, f, list(hits)):
+        hits.pop(d, None)
     if not hits:
         return None
     dates = sorted(hits)
     return {"n": len(dates), "dates": dates[:4], "paid": hits[dates[0]]}
+
+
+def _surgery_days(conn: sqlite3.Connection, f: dict, days: list) -> set:
+    """Of `days` (dates before the item's), those on which the patient had a procedure with a 10- or 90-day global period
+    paid whose period covers the item's date (codes.GLOBAL_DAYS), on the item's bill or the patient's other claims as
+    _payer_paid_like reads them."""
+    from .codes import GLOBAL_DAYS
+    svc0 = f.get("service_date")
+    days = sorted({str(d) for d in days if d and svc0 and str(d) < str(svc0)})
+    if not days or not S._table(conn, "claims") or not S._table(conn, "lines"):
+        return set()
+    marks = ",".join("?" * len(days))
+    b = S.bill_of(f.get("patient_control_number"))
+    rows: list = []
+    if b:
+        rows += [r[:2] for r in conn.execute(
+            f"""SELECT COALESCE(l.service_date, c.statement_from), l.procedure_code, c.patient_control_number
+                FROM claims c JOIN transactions t ON t.transaction_key = c.transaction_key JOIN lines l ON l.claim_key = c.claim_key
+                WHERE c.patient_control_number >= ? AND c.patient_control_number < ? AND COALESCE(t.superseded, 0) = 0
+                  AND COALESCE(l.paid_cents, 0) > 0 AND COALESCE(l.service_date, c.statement_from) IN ({marks})""",
+            (b, b + "~", *days)) if S.bill_of(r[2]) == b]
+    if "patient_id" in S._cols(conn, "claims") and f.get("claim_key"):
+        rows += S._same_patient_rows(
+            conn, f["claim_key"],
+            f"""SELECT l.service_date, l.procedure_code, c.patient_id, c.patient_last, c.patient_first
+                FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = c.transaction_key
+                WHERE COALESCE(t.superseded, 0) = 0 AND COALESCE(l.paid_cents, 0) > 0 AND l.service_date IN ({marks})
+                  AND rw_member_core(c.patient_id) = ?""", tuple(days))
+    out = set()
+    for d, code in rows:
+        g, n = GLOBAL_DAYS.get(str(code or "")), S._days(d, svc0)
+        if g in (10, 90) and n is not None and 1 <= n <= g:
+            out.add(d)
+    return out
 
 
 def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str], str]:
@@ -2351,10 +2396,15 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
                 "Modifier 24: the visit treated a problem unrelated to the surgery whose post-op period it falls in; a wound check or suture "
                 "removal of that surgery is in its global package (billed as 99024).")
     if sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
-        if carc == "97" and "N525" in rarcs:
+        said = sorted(rarcs & {"N525", "M144"})
+        if carc == "97" and said:
+            # M144 (pre- and post-operative care is in the surgery's payment), like N525, is another surgery's global period
+            # (the judge read of 11 Dec 2026): the modifier 79 question, never NCCI. Medicare Part B takes no corrected claim
+            how = ("ask in the redetermination for 79, with the operative note" if f.get("payer_kind") == "medicare" else
+                   "send a corrected claim with 79 or appeal with the note")
             return (["the operative note showing the procedure was unrelated to the earlier surgery"],
-                    f"CO-97 with N525 puts {code} inside another surgery's global period: when it was unrelated, the right modifier is 79 "
-                    "(not 59 or XS); send a corrected claim with 79 or appeal with the note.")
+                    f"CO-97 with {' and '.join(said)} puts {code} inside another surgery's global period: when it was unrelated, the right "
+                    f"modifier is 79 (not 59 or XS); {how}.")
         if is_radiation_code(code):      # every radiation code (codes.is_radiation_code), the label's own rule
             return (["the treatment record of the course (each fraction and what was delivered)", "the physician's order for the course"],
                     f"{code} is a service separate from the radiation delivery it was bundled into, documented on its own in the treatment "
@@ -2770,9 +2820,19 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                          "what the denial asks for within 12 months of the date of service (907 KAR 1:673), or within 6 months of "
                          "Medicare's answer where Medicare answered it first and that is later (907 KAR 3:005).")
         medicare_fix = f.get("payer_kind") == "medicare" and sig not in ("REJECTED_PRE_PAYER", "NOT_SENT") and not isinstance(sp, dict)
+        g79 = S._ev(f).get("global_79") if medicare_fix else None
         if medicare_fix:
             from . import appeals
             nxt = appeals.next_step(dict(f, evidence=S._ev(f)))
+            if isinstance(g79, dict) and g79.get("code") and appeals._medicare_route(dict(f, evidence=S._ev(f))) == "reopening":
+                # the 79 left off one line (detect.global_79_twin): the reopening says what it changes and why
+                code_ = f.get("procedure_code") or "the line"
+                said = _carcs(fx) + (f" with {g79['remark']}" if g79.get("remark") else "")
+                nxt = (f"Ask {grp} for a reopening to add modifier 79 to {code_}: a clerical error, within a year of the remittance. "
+                       f"{grp} denied {code_} as inside another surgery's global period ({said}), and {g79['code']}-79 on the same "
+                       "claim, which it paid, says the procedures of this visit were unrelated to that surgery.")
+            else:
+                g79 = None
             if nxt:
                 action = nxt
         if late and late.get("process") == "corrected":
@@ -2788,6 +2848,11 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                 steps.append("Send it from EMA through the clearinghouse as a new claim and keep the acceptance report (proof of timely filing).")
             elif mroute == "reopening":
                 steps.append(f"Ask for the reopening on {_mac_portal(f)} or by phone; write its reference number in Mark sent.")
+                redet = next((c["date"] for c in clocks if c["process"] == "appeal" and c["date"] and c["date"] >= t), None)
+                if g79 and redet:
+                    steps.append(f"If {grp} refuses the reopening, file a redetermination by {day(redet)} with the operative note showing "
+                                 f"{f.get('procedure_code') or 'the line'} was unrelated to the earlier surgery; Medicare takes no faxed "
+                                 "redeterminations.")
             else:
                 steps.append(f"File the redetermination on {_mac_portal(f)} or by mail, with the records the remark asks for; "
                              "Medicare takes no faxed redeterminations.")

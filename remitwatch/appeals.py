@@ -133,6 +133,8 @@ LATE_DISPUTE_NEXT = ("Do not send a corrected claim: the payer's limit for one h
                      "window to dispute closes: ask it to reprocess the claim as billed where the note supports it.")
 AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit note: it paid its other lines denied the same way as "
                   "billed (the item names them). Do not send a corrected claim changing the modifier.")
+GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim; let it "
+                  "go if the note shows the line was part of the earlier surgery's own care.")
 
 
 def as_billed(f: dict) -> dict | None:
@@ -153,6 +155,10 @@ def next_step(f: dict) -> str | None:
         return LATE_DISPUTE_NEXT
     if as_billed(f):
         return AS_BILLED_NEXT
+    from .states import _ev
+    g79 = _ev(f).get("global_79")       # the row's evidence, parsed or as the store keeps it
+    if isinstance(g79, dict) and f.get("payer_kind") != "medicare" and f.get("actionable") == "correct_and_resubmit":
+        return GLOBAL_79_NEXT           # the 79 left off one line (detect.global_79_twin); Medicare's reopening is below
     if f.get("payer_kind") == "medicare" and f.get("actionable") == "correct_and_resubmit":
         return MEDICARE_NEXT[_medicare_route(f)]
     return None
@@ -608,6 +614,11 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             "DENIED_MISSING_INFO": f"Supply the missing information named by the remark code ({f.get('rarc')}) and resubmit (corrected claim or attachment, per the payer's instructions).",
             "CLAIM_DENIED_UNPAID": "Correct the error named by the reason and remark codes and resubmit the claim.",
         }
+        g79 = ev0.get("global_79") if isinstance(ev0, dict) else None
+        if sig == "DENIED_MISSING_MODIFIER" and isinstance(g79, dict) and g79.get("code"):
+            # the 79 left off one line (detect.global_79_twin): what the correction adds, and why
+            fixes[sig] = (f"Add modifier 79 to {code} (unrelated to the earlier surgery whose global period the line fell in, as "
+                          f"{g79['code']}-79 on the same claim, which the plan paid) and submit a corrected claim (frequency code 7).")
         corrected_claim = fixes.get(sig, "Correct the claim and resubmit.")
         if f.get("payer_kind") == "medicare":
             # Medicare Part B takes no corrected claims (frequency code 7): a clerical error is fixed by a reopening, a claim
@@ -616,7 +627,9 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             what = {
                 "EM_BUNDLED_NO_MODIFIER": f"Add modifier 25 to {code} (if the visit was significant and separately identifiable from the same-day procedure).",
                 "EM_BUNDLED_MOD57_MINOR": f"Change modifier 57 to 25 on {code}: the same-day procedure has a 0- or 10-day global period.",
-                "DENIED_MISSING_MODIFIER": f"Add or correct the modifier on {code} that the remark code names ({f.get('rarc') or 'see the remittance'}).",
+                "DENIED_MISSING_MODIFIER": (f"Add modifier 79 to {code}, as {g79['code']}-79 on the same claim, which Medicare paid."
+                                            if isinstance(g79, dict) and g79.get("code") else
+                                            f"Add or correct the modifier on {code} that the remark code names ({f.get('rarc') or 'see the remittance'})."),
                 "DENIED_CODING": f"Correct the code or modifier combination on {code} ({f.get('carc') or ''} {f.get('rarc') or ''}).".replace("( ", "(").replace(" )", ")"),
             }.get(sig, "Correct the error the reason and remark codes name.")
             if route == "new_claim":
