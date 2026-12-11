@@ -121,6 +121,9 @@ def test_the_dashboards_copy_gives_the_same_dispute(tmp_path):
     copy = dashboard_copy(w.store, tmp_path)
     there = story.next_step(copy.conn, f["finding_id"], today=TODAY)
     assert (there["route"], there["action"]) == (server["route"], server["action"]), there["action"]
+    # the copy's own step, not only its agreement with the server's: the coding dispute, never the benefits check
+    assert there["route"] == "appeal" and there["action"].startswith("Appeal to UHC Medicare Advantage: 29581 was a service separate "
+                                                                     "from the same-day 12034"), there["action"]
     copy.close()
     w.store.close()
 

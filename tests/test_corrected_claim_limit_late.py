@@ -160,6 +160,10 @@ def test_the_dashboards_copy_gives_the_same_corrected_claim_step(tmp_path):
     copy = dashboard_copy(w.store, tmp_path)
     there = story.next_step(copy.conn, f["finding_id"], today=LATE)
     assert (there["route"], there["action"]) == (server["route"], server["action"]), there["action"]
+    # the copy's own step, not only its agreement with the server's: the corrected claim, never the appeal
+    assert there["route"] == "corrected" and there["action"].startswith("Do not appeal: Anthem / BCBS Medicaid's window to appeal "
+                                                                        "closed on Sep 12, 2026"), there["action"]
+    assert "point that problem's own diagnosis to 99214-24" in there["action"], there["action"]
     copy.close()
     w.store.close()
 
