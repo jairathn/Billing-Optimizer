@@ -50,11 +50,24 @@ const NOBODY = {
                           state_basis: 'The payer paid as secondary less than it owes for the service in that role' }),
 };
 Object.assign(cases, NOBODY);
+// dates: the day a follow-up row names is the day the counts above it use (states.last_day: our target while it is open),
+// the same day the row of the same item under no such rule names, never the latest day still open (the review's row: our
+// target in 5 days, so Today counts it as closing this week, and the payer's own limit months later)
+const DATES = {
+  soon: { appeal_deadline: '2026-11-29', legal_deadline: '2027-06-30' },
+  last_chance: { appeal_deadline: '2026-11-01', legal_deadline: '2027-06-30' },
+  later_window: { appeal_deadline: '2026-10-01', legal_deadline: '2026-11-01', closes_on: '2026-12-15' },
+};
+for (const [k, d] of Object.entries(DATES)) {
+  cases['date_' + k] = row(Object.assign({ finding_id: 'd_' + k, signal: 'SECONDARY_NOT_BILLED', state_rule: 'follow_up_due', state_basis: BASIS }, d));
+  cases['plain_' + k] = row(Object.assign({ finding_id: 'p_' + k, signal: 'SECONDARY_NOT_BILLED', state_rule: 'open' }, d));
+}
 const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
 const kind = h => { const m = h.match(/<span class="kind [^"]*">([^<]*)<\/span>/); return m ? m[1] : null; };
 const out = {};
-for (const [k, r] of Object.entries(cases)) { const h = ctx.rowHtml(BRIEF, r, {}); out[k] = { kind: kind(h), due: cell(h) }; }
+for (const [k, r] of Object.entries(cases)) { const h = ctx.rowHtml(BRIEF, r, {}); out[k] = { kind: kind(h), due: cell(h), closed: /data-closed="1"/.test(h) }; }
+const dayIn = t => { const m = String(t || '').match(/[A-Z][a-z]{2} \d{1,2}(, \d{4})?/); return m ? m[0] : null; };
 const unesc = s => String(s || '').replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 const checks = {
   bill_open: out.bill_open.kind === label('bill') && /^Bill by Jan 15/.test(out.bill_open.due.l1),
@@ -64,7 +77,11 @@ const checks = {
   auth_open: out.auth_open.kind === label('auth') && /^Appeal by Jan 15/.test(out.auth_open.due.l1),
   sent: /^Sent /.test(out.sent.due.l1),
   // a window already closed is never offered as the day to file by
-  closed_window: out.closed_window.due.l1 === 'Follow up now' && !/file by/.test(out.closed_window.due.l2),
+  closed_window: out.closed_window.due.l1 === 'Follow up now' && out.closed_window.due.l2 === 'window closed Oct 1' && out.closed_window.closed,
+  date_soon: out.date_soon.due.l2 === 'file by Nov 29, in 5 days',
+  date_last_chance: out.date_last_chance.due.l2 === 'file by Jun 30, 2027, last chance',
+  date_later_window: out.date_later_window.due.l2 === 'file by Dec 15, last chance',
+  same_day_as_its_plain_row: Object.keys(DATES).every(k => dayIn(out['date_' + k].due.l2) && dayIn(out['date_' + k].due.l2) === dayIn(out['plain_' + k].due.l1)),
   chase_again: out.chase_again.kind === label('chase') && out.chase_again.due.l1 === 'Follow up now',
   chase_answered: out.chase_answered.kind === label('follow') && out.chase_answered.due.l1 === 'Follow up now',
   // nobody worked these: their rows and kinds say what is due, never that someone worked them

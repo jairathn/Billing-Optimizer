@@ -548,6 +548,17 @@ function shortDay(d){
   if(isNaN(x)) return String(d || '');
   return x.toLocaleDateString('en-US', Object.assign({month:'short', day:'numeric', timeZone:'UTC'}, s.slice(0, 4) === String(siteDay()).slice(0, 4) ? {} : {year:'numeric'}));
 }
+// the day a row is dated by, as every count above it dates the item (states.last_day, and dueOf's own cases below): our
+// target while it is open, then the payer's own limit, then a later window the run named (closes_on). {d, n, last} while
+// one is open (last: past our target, the last chance), {d, closed} once every one has closed, null with no date at all
+function rowDay(r){
+  const own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline, open = d => !!d && daysUntil(d) >= 0;
+  if(!own) return null;
+  if(open(own)) return {d: own, n: daysUntil(own)};
+  if(open(legal)) return {d: legal, n: daysUntil(legal), last: true};
+  if(r.closes_on && r.closes_on > own && open(r.closes_on)) return {d: r.closes_on, n: daysUntil(r.closes_on), last: true};
+  return {d: [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own, closed: true};
+}
 function dueOf(b, r){
   const verb = DUE_VERB[kindFor(b, r)] || 'Due', own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
   const est = /not confirmed/.test(r.deadline_basis || '') ? ' (an estimated rule: confirm it in the payer agreement)' : '';
@@ -562,10 +573,13 @@ function dueOf(b, r){
   // basis), the last day to file beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager). The
   // words never say it was worked: under some of these rules nobody at the practice did anything (a payer forwarded the
   // claim or said it paid, EMA shows the line settled; the review of 11 Dec 2026)
+  // Its day is the one every other row and every count above it uses (rowDay: our target while it is open), never the
+  // latest day still open: an item Today counts as closing this week says so (the review of 11 Dec 2026)
   const again = (b.work_again || {})[r.state_rule];
-  if(again){ const last = [own, legal, r.closes_on].filter(d => d && daysUntil(d) >= 0).sort().pop();
-    return {l1: again === 'follow' ? 'Follow up now' : 'Check first', l2: last ? `file by ${shortDay(last)}` : '',
-            cls: 'due-now', title: r.state_basis || (again === 'follow' ? 'Follow up with the payer: its next step says what to ask' : 'Check this before working it')}; }
+  if(again){ const day = rowDay(r);
+    const when = !day ? '' : day.closed ? `window closed ${shortDay(day.d)}` : `file by ${shortDay(day.d)}, ${day.last ? 'last chance' : left(day.n)}`;
+    return {l1: again === 'follow' ? 'Follow up now' : 'Check first', l2: when, cls: 'due-now', closed: !!(day && day.closed),
+            title: r.state_basis || (again === 'follow' ? 'Follow up with the payer: its next step says what to ask' : 'Check this before working it')}; }
   // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
   if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.closes_on || r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
     const d = open.length ? open[open.length - 1] : days[days.length - 1];

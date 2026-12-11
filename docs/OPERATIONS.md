@@ -331,7 +331,8 @@ A sweep of every listed item found items already worked or settled that the rule
   practice is "Check first". So is an item the trace put back on Work now (something happened on its claim since it was
   listed, and its wait passed or a payer answered since): its next step says what happened ("Check it before working it"),
   never the appeal of its first denial. Every list, count, Today's plan and the export say so, and the item's row says
-  "Follow up now" or "Check first" where its date goes, with what happened on hover and the last day to file beside it.
+  "Follow up now" or "Check first" where its date goes, with what happened on hover and the day to file by beside it: the
+  same day every other row and count goes by (the target date while it is open, then the payer's own limit).
   Neither says someone worked the item: under some of these rules nobody at the practice did anything (a payer forwarded
   the claim, EMA shows the line settled). None of these is ever appealed in bulk. "Chase the payer" stays every
   claim no payer ever answered, worked once or not: one sent again and still unanswered, or forwarded to a carrier that
