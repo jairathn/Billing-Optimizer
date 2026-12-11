@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 9 Dec 2026 22:01:03 +0000
-Subject: [PATCH 04/12] Audit: a Medicaid second payer's denial counts only up
+Subject: [PATCH 04/14] Audit: a Medicaid second payer's denial counts only up
  to Medicaid's rate
 
 When the payer that denied an automatic write-off is the claim's second payer on file and that payer is Medicaid, the

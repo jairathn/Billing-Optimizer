@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 04:43:26 +0000
-Subject: [PATCH 08/12] Audit: an automatic write-off is dated from the payer's
+Subject: [PATCH 08/14] Audit: an automatic write-off is dated from the payer's
  835, as detection dates its item
 
 The weekly self-audit dated EMA's automatic write-off from the day EMA posted the denial, while detection dates its item

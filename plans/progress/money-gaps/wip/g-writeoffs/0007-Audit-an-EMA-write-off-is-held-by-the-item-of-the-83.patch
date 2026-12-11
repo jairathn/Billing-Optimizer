@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 04:30:05 +0000
-Subject: [PATCH 07/12] Audit: an EMA write-off is held by the item of the 835
+Subject: [PATCH 07/14] Audit: an EMA write-off is held by the item of the 835
  EMA posted on it, under that 835's bill
 
 When EMA's A/R names another claim id for its claim than the 835 that answered it (a claim made again under a new id),

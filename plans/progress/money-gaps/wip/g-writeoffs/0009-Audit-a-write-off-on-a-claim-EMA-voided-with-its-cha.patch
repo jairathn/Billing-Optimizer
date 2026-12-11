@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 04:46:28 +0000
-Subject: [PATCH 09/12] Audit: a write-off on a claim EMA voided with its
+Subject: [PATCH 09/14] Audit: a write-off on a claim EMA voided with its
  charge kept is counted apart, never a gap
 
 When EMA's newest status for a written-off line says its claim was voided while the charge stays on the line, and no

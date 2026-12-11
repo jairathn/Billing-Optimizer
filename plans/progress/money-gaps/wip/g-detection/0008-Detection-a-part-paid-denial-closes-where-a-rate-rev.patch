@@ -1,0 +1,336 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 07:34:14 +0000
+Subject: [PATCH 8/8] Detection: a part-paid denial closes where a rate review
+ or another payer answers it, and the states count that payment once (DN2
+ review)
+
+Found in review of 97699fa. Three problems, each on the file, compact and
+image stores.
+
+The same money on two items. Where the payer paid the corrected claim an
+amount the rate rules send to a review for many claims (its routine lower
+amount, one plan's, a clinician's own level, or its previous year's
+schedule), that review lists the paying line with its gap. It is made after
+the line rules, so the denial did not see it and stayed listed at the same
+rest: $100 on Work now for $50 of money. Now the lines those reviews will
+list carry the rest, as a listed short payment of the line already did: the
+denial closes on the payment, as before 97699fa.
+
+Another payer read by payer id alone. The company's Medicaid product answers
+under the same payer id: it paid its own $40 in full, and the denial stayed
+listed at $50 as partly paid. Now another payer is another payer group (the
+company's Medicaid or Medicare Advantage plan among them), or another payer
+name in a group of many payers (the self-funded plans' administrators, the
+Medigap carriers). Its payment as the payer that pays first closes the
+denial at any amount, as before. A token the denying payer sends under
+another payer id is measured like any of its answers.
+
+The level denial closed by the payment it was sized net of. A level denial
+(DOWNCODE_LEVEL_DENIED) is a downcoding, which the item states settle at 95%
+of its size, and its size is already what the later payment left: $44 of a
+$90 visit read as 95% of the $46 it left, and the states closed the item
+while the weekly self-audit counted the $46. Now the states count only money
+beyond that payment, as the precision checks do.
+
+Where detection has no rate for the code, the denial's worth is unknown and
+any later payment still closes it, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/detect.py                 |  44 +++++--
+ remitwatch/states.py                 |   6 +
+ tests/test_detect_more_money_gaps.py | 164 ++++++++++++++++++++++++++-
+ 3 files changed, 202 insertions(+), 12 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 5cc21ecd836a739faa16ad09ba30c6fe7c9e1d89..f27e71883e390e5906475061ed7561bee874d311 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -4896,9 +4896,11 @@ class Detector:
+         settles it only at half of that, or at 80% of it with what those answers put on the patient's share (PR 1-3): the
+         self-audit's test for the same money (selfcheck._cov_denials). A token ($3.50 of a usual $90) or $40 of $90 closes
+         nothing here: the line is recorded in self.paid_short, and the denial stays listed at the rest, unless the paying
+-        line's own short payment is listed (_note_paid_short). Another payer's payment as the payer that pays first is that
+-        payer's answer at its own rate, and a later answer that denied the rest again lists that rest on its own
+-        (_emit_rests): either settles the denial as before.
++        line's own short payment is listed or goes to a rate review (_note_paid_short). Another payer's payment as the payer
++        that pays first (another payer group, the company's Medicaid or Medicare Advantage product among them: _paid_short)
++        is that payer's answer at its own rate, and a later answer that denied the rest again lists that rest on its own
++        (_emit_rests): either settles the denial as before. With no rate for the code (`expected` unknown), any later
++        payment settles it.
+         The event carries (LaterPayment.wants) what the closure's recovery is measured from (_recover): the service, the
+         line's own units, every later payment of the service that counts as paying it, and the part of the service the
+         line bills. A payment pays the line's own part only (component_of, pays_part): a TC payment on the same bill never
+@@ -4953,11 +4955,17 @@ class Detector:
+         cents paid, cents they put on the patient's share, the claims they came on), or None when they settle it. Unsettled:
+         the payer that denied it paid them all, together under half of what the line is worth (`expected`, the item's own
+         size) and, with the patient's share on those answers (PR 1-3), under 80% of it: the self-audit's test
+-        (selfcheck.SETTLED_SHARE, _cov_denials). Never for another payer's payment as the payer that pays first (its answer
+-        at its own rate, not the denying payer's). The -59 twin paid in the denial's own answer (once.twin_paid) paid another
+-        unit of the code, whose own rate rules judge its amount: its money is left out of this line's."""
+-        me = l.get("payer_id") or l.get("payer_name")
+-        if any(e[6] != me and e[3] in ("1", "19") for e in events):
++        (selfcheck.SETTLED_SHARE, _cov_denials). Never for another payer's payment as the payer that pays first: its answer
++        at its own rate, not the denying payer's. Another payer is another payer group (another company, or the company's
++        other product, its Medicaid or Medicare Advantage plan by the claim filing indicator: the readers' dn2d, its own $40
++        paid in full), or in a group of many payers (MANY_PAYER_GROUPS: the Medigap carriers, the self-funded plans'
++        administrators) another payer name, as _settle_co45_candidates reads who answered. Another payer id of the same
++        payer is that payer, whose token is measured like any of its answers. The -59 twin paid in the denial's own answer
++        (once.twin_paid) paid another unit of the code, whose own rate rules judge its amount: its money is left out of
++        this line's."""
++        # never by payer id alone: the company's Medicaid product shares its id, and one company answers under two (DN2 review)
++        who = lambda x: (x.get("payer_group"), x.get("payer_name") if x.get("payer_group") in MANY_PAYER_GROUPS else None)   # noqa: E731
++        if any(e[3] in ("1", "19") and who(self._line_of(e[8]) or {}) != who(l) for e in events):
+             return None
+         # the -59 twin paid in the denial's own answer (once.twin_paid) paid another unit of the code: its money is never
+         # this line's, which only the payments after it can settle
+@@ -4970,6 +4978,14 @@ class Detector:
+             return None
+         return min(events), paid, moved, list(dict.fromkeys(e[4] for e in sorted(events)))
+ 
++    def _line_of(self, line_key: str) -> dict | None:
++        """A line by its key (a payment event names its paying line only): the index is built once a run, when first asked,
++        and let go when the line rules end (run_line_rules)."""
++        got = self.__dict__.get("_line_by_key")
++        if got is None:
++            got = self._line_by_key = {x["line_key"]: x for x in self.lines}
++        return got.get(line_key)
++
+     def _note_paid_short(self) -> None:
+         """A denial whose later payment did not settle it (later_payment's `denied`, _paid_short) stays listed for the rest
+         (DN2, AW7b): its size is what that payment and the patient's share on its answer leave of the item's own size (the
+@@ -4979,13 +4995,20 @@ class Detector:
+         checks that answer first, and no bulk appeal takes it). Where the paying line's own short payment is listed (an
+         underpayment or a downcode the rate rules measured on it: a corrected claim paid, or reprocessed, below the payer's
+         rate), that item carries the rest: the denial closes on the payment as before, its recovery counted as _emit counts
+-        it, so the money is on one item. An item another rule closed since is left as it is, and so is one sized at
+-        nothing."""
++        it, so the money is on one item. So it does where the rate rules sent the paying line to a review for many claims,
++        made after the line rules: the payer's routine lower amount or one plan's (emit_second_rates), a clinician's own
++        level (emit_provider_gaps), the payer's previous year's schedule (emit_old_schedules). That review lists the line
++        and its gap, or a one-off item of the line does. An item another rule closed since is left as it is, and so is one
++        sized at nothing."""
+         if not self.paid_short:
+             return
+         # the open short payments measured on a line (an underpayment or a downcode of the paying line itself)
+         carried = {g["line_key"] for g in self.findings.values() if g.get("line_key") and not g.get("auto_status")
+                    and g.get("category") in ("underpayment", "downcoding") and (g.get("shortfall_cents") or 0) > 0}
++        # and the lines a review for many claims will list, made after the line rules, so not among the items yet: without
++        # them the denial and the review both listed the same rest (DN2 review: $100 on Work now for $50 of money)
++        for groups in (self.second_rates, self.provider_gaps, self.old_schedule):
++            carried.update(x[0]["line_key"] for xs in groups.values() for x in xs)
+         for f in self.findings.values():
+             got = self.paid_short.get(f.get("line_key") or "")
+             if not got or f.get("auto_status") or (f.get("shortfall_cents") or 0) <= 0:
+@@ -7443,6 +7466,7 @@ class Detector:
+         self._note_paid_short()         # a denial's later payment that did not settle it: listed for the rest (DN2, AW7b)
+         self._note_second_shares()      # a second payer's denial of the share: the share in its item's evidence (DN7)
+         self.__dict__.pop("_svc_by_payer", None)       # (_svc_index: no rule reads it after the line rules)
++        self.__dict__.pop("_line_by_key", None)        # (_line_of: _paid_short's, read by the line rules only)
+ 
+     def _emit_rests(self) -> None:
+         """The rest of a part payment as an item of its own (the owner, 2 Dec 2026: worked, then partly paid, comes back for
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index be6762227be570808f9dc3bff46a94ecb587ccde..97286fb6039b12be2d858cfdbf53a4f7cb8735fe 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -3282,6 +3282,12 @@ def paid_proof(fx: dict) -> dict | None:
+             mine_ = [x for x in later_paid if _same_payer(row_group(x)[0], denier) and x["status"] not in SECOND_STATUS]
+             taken = sum(x["paid"] or 0 for x in own if x.get("reversed_by") and (x["paid"] or 0) > 0)
+             net = sum(x["paid"] or 0 for x in mine_) - taken
++            ps = _ev(f).get("paid_short")
++            if isinstance(ps, dict):
++                # a level denial detection sized at what a later payment left (paid_short, DN2): that payment is in its size
++                # already, so only money beyond it pays the rest, as selfcheck.later_payments counts it. Else $44 of the
++                # visit's $90 read as 95% of the $46 it left, and closed the item (DN2 review)
++                net -= int(ps.get("paid_cents") or 0)
+             # a line the payer put wholly on the patient (detect's build 1, paid $0): a later payment pays what the patient
+             # owed of the allowed amount, and only what the payer allowed above the item's own allowed amount is the gap (the
+             # check of 5 Dec, problem 1: paid again at the same allowed amount, the item said to mark it Paid)
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index af0c7447e141c824ed8d23e3eeee78839710c912..02b6118f56e18b762dd0d1797508670c6304c808 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -7,8 +7,11 @@ held.
+   its later answers must reach half of what the service brings, or with what those answers put on the patient's share
+   (PR 1-3) 80% of it: the self-audit's own test for the same money (selfcheck._cov_denials). A token payment ($3.50 of
+   $90) or $40 of $90 leaves the denial listed, sized at the rest, the payment its evidence and a hint to check it. Another
+-  payer's payment as primary is that payer's answer at its own rate and closes it as before. The precision checks (the
+-  per-run guard and the weekly list precision) read that payment as counted in the rest, never as paying it.
++  payer's payment as primary (another payer group, the company's Medicaid or Medicare Advantage product among them, or
++  another payer name in a group of many payers) is that payer's answer at its own rate and closes it as before. Where the
++  paying line's own short payment is listed, or a rate review for many claims lists it, that item carries the rest and
++  the denial closes. The precision checks (the per-run guard and the weekly list precision) and the item states (a
++  level denial is settled at 95% of its size) read that payment as counted in the rest, never as paying it.
+ - TB7: a payment the payer took back, then an answer of the same payer paying $0 with a reason no rule lists. The whole
+   charge as CO-45: the payment taken back answers nothing, so the CO-45 is listed as the payer's denial with the takeback
+   named on it. OA-23 (another payer adjudicated it) with no other payer's answer on file: the takeback stays listed. A
+@@ -437,6 +440,163 @@ def test_the_part_payment_a_denial_is_sized_net_of_is_no_new_money_to_the_precis
+     assert (got[fid]["total"], got[fid]["same_payer"]) == (rest, rest), got
+ 
+ 
++# ---------------------------------------------- DN2 review: who carries the rest, whose answer it is, the level denial's rest
++DOC, DOC2 = "1555555551", "1555555552"      # invented clinicians' NPIs (tests/test_sizes_and_rates.py's)
++
++
++def _visits(c, allowed: float, n: int, start: int, svc: str = "2026-02-01", paid_on: str = "2026-02-05", plan: str | None = None,
++            **kw) -> None:
++    """n visits (99213, charged $150) the payer allowed `allowed`: 80% of it paid, PR-2 the rest, CO-45 the charge above it.
++    `plan`: the claims' contract class; kw: remit's (the clinician's npi)."""
++    paid = round(allowed * 0.8, 2)
++    for i in range(n):
++        pcn = f"ZZ00T{start + i:04d}C001"
++        remit(c, paid_on, pcn, [("99213", 150, paid, [("PR", "2", round(allowed - paid, 2)), ("CO", "45", round(150 - allowed, 2))],
++                                svc, {"allowed": allowed})], **dict(TC, **kw))
++        if plan:
++            c.execute("UPDATE claims SET contract_class = ? WHERE patient_control_number = ?", (plan, pcn))
++    c.commit()
++
++
++def _rate_world(c, world: str) -> dict:
++    """The payer's amounts for the visit in each world, and what the denied bill's claims carry with them (the plan, the
++    clinician)."""
++    if world == "routine":          # its routine lower amount: $40 on six visits beside its $90 on 24
++        _visits(c, 90, 24, 800)
++        _visits(c, 40, 6, 850)
++        return {}
++    if world == "one_plan":         # one plan's own amount: $40 on the 12 visits of PLAN-H (the readers' dn2c)
++        _visits(c, 90, 30, 800)
++        _visits(c, 40, 12, 850, plan="PLAN-H")
++        return {"plan": "PLAN-H"}
++    if world == "clinician":        # one clinician's own level: $36 on her 10 visits, $90 to the other clinician
++        _visits(c, 90, 30, 800, npi=DOC)
++        _visits(c, 36, 10, 850, npi=DOC2)
++        return {"npi": DOC2}
++    _visits(c, 40, 20, 700, svc="2025-03-01", paid_on="2025-03-05")       # its previous year's schedule: $40 in 2025,
++    _visits(c, 90, 24, 800)                                                 # $90 since February 2026
++    return {}
++
++
++@pytest.mark.parametrize("world, signal, allowed", [("routine", "SECOND_RATE", 40), ("one_plan", "SECOND_RATE", 40),
++                                                    ("clinician", "PROVIDER_RATE_GAP", 36), ("old_schedule", "OLD_FEE_SCHEDULE", 40)])
++def test_a_part_payment_a_rate_review_lists_closes_the_denial_on_it(kind, world, signal, allowed):
++    """The corrected claim was paid an amount the rate rules send to one review for many claims, which is made after the
++    line rules: the payer's routine lower amount (SECOND_RATE), one plan's (SECOND_RATE, the readers' dn2c), a clinician's
++    own level (PROVIDER_RATE_GAP) or the payer's previous year's schedule (OLD_FEE_SCHEDULE). That review lists the paying
++    line with its gap, so the denial closes on the payment as before 97699fa, which left it listed at the same rest: two
++    items on Work now ($100 shown for $50 of money)."""
++    c = kind.conn
++    who = _rate_world(c, world)
++    plan = who.pop("plan", None)
++    paid = round(allowed * 0.8, 2)
++    remit(c, "2026-09-25", "ZZ00T0118C001", [("99213", 150, 0, [("CO", "16", 150)], SVC)], **dict(TC, **who))
++    lk = remit(c, "2026-10-20", "ZZ00T0118C002", [("99213", 150, paid, [("PR", "2", round(allowed - paid, 2)), ("CO", "45", 150 - allowed)],
++                                                  SVC, {"allowed": allowed})], **dict(TC, **who))[0]
++    if plan:
++        c.execute("UPDATE claims SET contract_class = ? WHERE patient_control_number LIKE 'ZZ00T0118%'", (plan,))
++    # the remittances name the clinicians (their own levels are read for named clinicians only)
++    c.execute("""UPDATE claims SET rendering_provider_first = 'ONE', rendering_provider_last = 'DOCTOR'
++                 WHERE rendering_provider_npi IS NOT NULL""")
++    c.commit()
++    detect(kind)
++    c = kind.conn
++    got = items(c, "ZZ00T0118")
++    assert [(i["signal"], i["work_state"], i["status"], i["recovered_cents"], i["hint"]) for i in got] == \
++        [("DENIED_MISSING_INFO", "done", "resolved", int(round(paid * 100)), None)], got
++    assert "paid_short" not in got[0]["evidence"] and got[0]["evidence"]["paid_later"]["payment_date"] == "2026-10-20", got[0]
++    # the money is on one item: the review, with the paying line and its gap
++    open_ = [(r[0], r[1]) for r in c.execute("""SELECT signal, shortfall_cents FROM findings WHERE COALESCE(stale, 0) = 0
++                                                AND work_state IN ('work_now', 'waiting')""")]
++    assert open_ == [(signal, 9000 - allowed * 100)], open_
++    ev = json.loads(c.execute("SELECT evidence FROM findings WHERE signal = ? AND COALESCE(stale, 0) = 0", (signal,)).fetchone()[0])
++    assert lk in ev["line_keys"], ev
++
++
++@pytest.mark.parametrize("cfi", ["MC", "16"], ids=["medicaid_product", "medicare_advantage_product"])
++def test_the_companys_other_product_paying_its_own_rate_closes_the_denial(kind, cfi):
++    """The readers' dn2d: the corrected claim came back from the same payer id under another product of the company (CLP06
++    MC, the payer group 'Testcare Health Medicaid', or 16, its Medicare Advantage plan), which paid its own $40 in full.
++    That is another payer group's answer as the payer that pays first, at its own rate, never a token of the denying
++    plan's $90: the denial closes on it, as before 97699fa (which compared payer ids alone and listed $50 'Partly paid')."""
++    _denied_then(kind.conn, [("99213", 150, 40, [("CO", "45", 110)], SVC, {"allowed": 40})], payer=dict(TC, cfi=cfi))
++    detect(kind)
++    got = items(kind.conn, "ZZ00T0111")
++    assert [(i["pcn"], i["signal"], i["work_state"], i["status"], i["recovered_cents"], i["hint"]) for i in got] == \
++        [("ZZ00T0111C001", "DENIED_MISSING_INFO", "done", "resolved", 4000, None)], got
++    assert "paid_short" not in got[0]["evidence"], got
++
++
++def test_a_token_from_the_same_company_under_another_payer_id_leaves_the_denial_listed(kind):
++    """The token came under another payer id of the company (TC002, the same payer group 'Testcare Health'): the denying
++    payer's own answer, measured like any of its answers. Before: another payer id read as another payer, and the token
++    closed the denial while the self-audit counted the rest."""
++    _denied_then(kind.conn, [("99213", 150, 3.50, [("CO", "45", 146.50)], SVC, {"allowed": 3.50})], payer=dict(TC, payer_id="TC002"))
++    detect(kind)
++    got = items(kind.conn, "ZZ00T0111")
++    assert [(i["work_state"], i["status"], i["shortfall_cents"]) for i in got] == [("work_now", "open", 8650)], got
++    assert got[0]["evidence"]["paid_short"]["paid_cents"] == 350, got
++    assert audit_line(kind.conn, "ZZ00T0111|2026-09-10|99213") == [("listed", 8650)]
++
++
++@pytest.mark.parametrize("payer, want", [
++    (dict(payer="TEST BENEFIT ADMINISTRATORS", payer_id="TB001"), ("done", "resolved", 9000)),
++    (dict(payer="TPA TEST ADMINISTRATORS", payer_id="TT002"), ("work_now", "open", 6000)),
++], ids=["another_administrator", "the_same_administrator_under_another_id"])
++def test_in_a_group_of_many_payers_the_payers_name_says_whose_answer_it_is(kind, payer, want):
++    """The self-funded plans' administrators are one payer group of many payers (MANY_PAYER_GROUPS). The claim sent to
++    another administrator, which paid $30 as the payer that pays first, is that payer's answer at its own rate: the
++    denial closes on it. The denying administrator's own $30 under another payer id is its answer, measured like any: $30
++    of its $90 leaves $60 listed."""
++    c = kind.conn
++    tpa = dict(payer="TPA TEST ADMINISTRATORS", payer_id="TT001")
++    usual(c, payer=tpa)
++    remit(c, "2026-09-25", "ZZ00T0111C001", [("99213", 150, 0, [("CO", "16", 150)], SVC)], **tpa)
++    remit(c, "2026-10-20", "ZZ00T0111C002", [("99213", 150, 30, [("CO", "45", 120)], SVC, {"allowed": 30})], **payer)
++    detect(kind)
++    got = items(kind.conn, "ZZ00T0111")
++    assert [(i["pcn"], i["work_state"], i["status"], i["shortfall_cents"]) for i in got] == [("ZZ00T0111C001",) + want], got
++    assert ("paid_short" in got[0]["evidence"]) == (want[0] == "work_now"), got
++
++
++def test_the_run_lets_go_of_its_index_of_lines_by_key(kind):
++    """_paid_short reads who paid a later answer through an index of the lines by key, built once a run when first asked:
++    the line rules let go of it when they end, as of every index only they read (the serverless host's memory)."""
++    _denied_then(kind.conn, [("99213", 150, 3.50, [("CO", "45", 146.50)], SVC, {"allowed": 3.50})])
++    kind.reopen()
++    det = Detector(kind.store, "d1", today=TODAY)
++    det.run()
++    assert det.paid_short and "_line_by_key" not in det.__dict__
++
++
++@pytest.mark.parametrize("paid, pr", [(44, 0), (31, 27)], ids=["44_alone", "31_and_27_on_the_patient"])
++def test_a_level_denial_sized_at_the_rest_is_never_settled_by_the_payment_it_is_sized_net_of(kind, paid, pr):
++    """The level denial (DOWNCODE_LEVEL_DENIED) is a downcoding, which the item states settle at 95% of its size, and its
++    size is what the later payment left: $46 of the visit's $90 after $44, $32 after $31 and $27 on the patient's share.
++    That payment is in its size already, so it never pays the rest. Before, it read as 95% of the rest it left: the
++    states closed the item (done, paid_later_835) and the self-audit counted the rest as a gap. Money beyond it settles it:
++    the payer paid the rest on a third answer."""
++    c = kind.conn
++    usual(c)
++    remit(c, "2026-09-25", "ZZ00T0119C001", [("99213", 150, 0, [("CO", "150", 150)], SVC)], **TC)
++    adj = [("CO", "45", 150 - paid - pr)] + ([("PR", "2", pr)] if pr else [])
++    remit(c, "2026-10-20", "ZZ00T0119C002", [("99213", 150, paid, adj, SVC, {"allowed": paid + pr})], **TC)
++    detect(kind)
++    c = kind.conn
++    got = items(c, "ZZ00T0119")
++    rest = 9000 - 100 * (paid + pr)
++    assert [(i["signal"], i["work_state"], i["state_rule"], i["shortfall_cents"]) for i in got] == \
++        [("DOWNCODE_LEVEL_DENIED", "work_now", "open", rest)], got
++    assert got[0]["evidence"]["paid_short"]["paid_cents"] == 100 * paid, got
++    assert audit_line(c, "ZZ00T0119|2026-09-10|99213") == [("listed", rest)]
++    remit(c, "2026-11-02", "ZZ00T0119C003", [("99213", 150, rest / 100, [("CO", "45", 150 - rest / 100)], SVC, {"allowed": rest / 100})],
++          **TC)
++    detect(kind)
++    got = items(kind.conn, "ZZ00T0119")
++    assert [(i["signal"], i["work_state"]) for i in got] == [("DOWNCODE_LEVEL_DENIED", "done")], got
++    assert audit_line(kind.conn, "ZZ00T0119|2026-09-10|99213") == []
++
++
+ # ================================================================== TB7: taken back, then answered again with $0 and no reason
+ # The payer's remittances as 835 text (the ledger pairs a reversal with the payment it takes back by the payer, the claim's
+ # payer number and the amount; the claims carry a patient, as every real remittance does)
+-- 
+2.43.0
+

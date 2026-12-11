@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 10 Dec 2026 07:10:05 +0000
-Subject: [PATCH 1/7] Detection: a later payment closes a denial only when it
+Subject: [PATCH 1/8] Detection: a later payment closes a denial only when it
  settles it (DN2, AW7b)
 
 A denial closed on any later payment of the service, a token $3.50 of a usual

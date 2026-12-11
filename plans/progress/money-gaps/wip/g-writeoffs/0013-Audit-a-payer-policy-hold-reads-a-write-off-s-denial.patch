@@ -1,3 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 06:42:43 +0000
+Subject: [PATCH 13/14] Audit: a payer-policy hold reads a write-off's denial
+ reasons as the denial rule does
+
+The weekly self-audit's hold for an accepted payer-policy pattern (catalog AW6a with DN8) read every reason of an EMA
+write-off, the money for a next payer (CO-209), the reporting code (CO-246) and EMA's own adjustment kinds among them,
+while the denial rule reads a remittance's denial reasons without them. No evidence ever names an adjustment of EMA's
+own, so a write-off of CO-96 beside CO-209 or beside EMA's 'Small Balance' stayed a gap with no item, although the 835's
+denial of the same code with the same two reasons was held and detection takes all of them off the lists
+(fold_payer_policy, C5). The hold now reads only the payer's denial reasons of a write-off. The line's reason and the
+owner's write-off patterns still read every reason, and a denial reason the evidence never named still counts the line.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+---
+ remitwatch/selfcheck.py            | 15 +++++++++++----
+ tests/test_audit_more_writeoffs.py | 22 ++++++++++++++++++++++
+ 2 files changed, 33 insertions(+), 4 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 29ef89e641f3ed501b2c45dee684c3fe03b6ac3e..eb3015e3eaed7f92461f2affad5e0200533977d5 100644
 --- a/remitwatch/selfcheck.py
@@ -64,3 +85,6 @@ index b660b69ad5c738d80db079a5c7c6c353268a26f6..18ccd21196c8657fcb33ed3eaa85e099
  # ------------------------------------------------------------------------------------------------ the worlds, end to end
  P = F.PAYERS
  MC = "MEDICARE PART B TEST"
+-- 
+2.43.0
+

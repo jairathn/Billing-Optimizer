@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 05:04:04 +0000
-Subject: [PATCH 12/12] Audit: the denying payer's own name is tested with an
+Subject: [PATCH 12/14] Audit: the denying payer's own name is tested with an
  invented administrator
 
 The test that the payer which denied a write-off gives its own name to the rules (catalog AW9b) used a real insurer's
