@@ -355,7 +355,7 @@ def _work_kind(f: dict) -> dict:
     from .insights import WORK_TYPES, work_type
     if f.get("signal") in _owner_signals():
         return {"key": "owner", "label": "For the owner"}
-    key = work_type(f.get("signal"), f.get("actionable"), f.get("carc"))
+    key = work_type(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"))
     w = next((x for x in WORK_TYPES if x["key"] == key), None) or {}
     return {"key": key, "label": w.get("label"), "needs": w.get("needs"), "how": w.get("how")}
 

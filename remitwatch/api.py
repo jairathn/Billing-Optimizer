@@ -1407,7 +1407,7 @@ def _filters(signal, category, payer, year, status, severity, actionable, q, pro
         params += sigs
     if kind:
         from .insights import kind_sql
-        clause, kparams = kind_sql(kind)
+        clause, kparams = kind_sql(kind, _columns())
         where.append(clause)
         params += kparams
     if category:
@@ -2144,7 +2144,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
             label, nxt = SIGNAL_LABELS.get(r.get("signal") or "", (r.get("title") or "", ""))
             cents, due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
-            kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc")), "")
+            kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule")), "")
             row = [due or r.get("appeal_deadline") or "", kind, label,
                    next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
@@ -4156,8 +4156,13 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
                          owner=None if owner == "all" else (owner or None), pattern=pattern, family=family, flag=flag)
     out = {t["key"]: {"key": t["key"], "n": 0, "cents": 0} for t in WORK_TYPES}
     by_signal: dict[str, dict] = {}
-    for r in rows(f"SELECT signal, actionable, carc, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} GROUP BY 1,2,3", tuple(params)):
-        k = out.setdefault(work_type(r["signal"], r["actionable"], r["carc"]), {"key": work_type(r["signal"], r["actionable"], r["carc"]), "n": 0, "cents": 0})
+    # the kind as the list filtered by it holds it (insights.kind_sql): an item back in Work now after its work goes by its
+    # state rule (states.WORK_AGAIN)
+    rule = "state_rule" if "state_rule" in _columns() else "NULL"
+    for r in rows(f"SELECT signal, actionable, carc, {rule} AS rule, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} "
+                  "GROUP BY 1,2,3,4", tuple(params)):
+        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"])
+        k = out.setdefault(wt, {"key": wt, "n": 0, "cents": 0})
         k["n"] += r["n"]
         k["cents"] += r["cents"]
         sg = by_signal.setdefault(r["signal"] or "", {"signal": r["signal"], "n": 0, "cents": 0})
@@ -4166,11 +4171,11 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
     delta, each = _pattern_cents(w, params, deadline)
     if each and deadline in DEADLINE_RANGES:
         # a routine-rate review and a repricing request count the cents of their claims in range, each in its own reason
-        for r in rows(f"SELECT finding_id, signal, actionable, carc, COALESCE(shortfall_cents,0) c FROM findings{w}{' AND' if w else ' WHERE'} "
-                      f"signal IN {PATTERN_SQL}", tuple(params)):
+        for r in rows(f"SELECT finding_id, signal, actionable, carc, {rule} AS rule, COALESCE(shortfall_cents,0) c FROM findings"
+                      f"{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params)):
             if r["finding_id"] in each:
                 d = each[r["finding_id"]][0] - r["c"]
-                out[work_type(r["signal"], r["actionable"], r["carc"])]["cents"] += d
+                out[work_type(r["signal"], r["actionable"], r["carc"], r["rule"])]["cents"] += d
                 if r["signal"] in by_signal:
                     by_signal[r["signal"]]["cents"] += d
     kinds = list(out.values())
@@ -4254,9 +4259,10 @@ def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, p
     w, params = _filters(signal, category, payer, year, status, None, None, q, None, None, deadline, handling, None, None, None, True, paid_days, min_dollars,
                          ema=ema, state=state, owner=owner, pattern=pattern, family=family, flag=flag)
     kinds = {t["key"]: {"key": t["key"], "n": 0, "cents": 0, "payers": {}} for t in WORK_TYPES}
-    for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w}
-                      GROUP BY 1,2,3,4""", tuple(params)):
-        wt = work_type(r["signal"], r["actionable"], r["carc"])
+    rule = "state_rule" if "state_rule" in _columns() else "NULL"      # the kind as its list holds it (work_type, kind_sql)
+    for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, {rule} AS rule, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents
+                      FROM findings{w} GROUP BY 1,2,3,4,5""", tuple(params)):
+        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"])
         k = kinds.setdefault(wt, {"key": wt, "n": 0, "cents": 0, "payers": {}})
         k["n"] += r["n"]
         k["cents"] += r["cents"]
@@ -4266,9 +4272,9 @@ def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, p
     delta, each = _pattern_cents(w, params, deadline)
     if each and deadline in DEADLINE_RANGES:
         # a routine-rate pattern counts the cents of its claims in range, in its kind and in its payer's pile
-        full = {r["finding_id"]: (r["pg"], r["c"], work_type(r["signal"], r["actionable"], r["carc"])) for r in rows(
-            f"SELECT finding_id, payer_group pg, signal, actionable, carc, COALESCE(shortfall_cents,0) c FROM findings{w}{' AND' if w else ' WHERE'} "
-            f"signal IN {PATTERN_SQL}", tuple(params))}
+        full = {r["finding_id"]: (r["pg"], r["c"], work_type(r["signal"], r["actionable"], r["carc"], r["rule"])) for r in rows(
+            f"SELECT finding_id, payer_group pg, signal, actionable, carc, {rule} AS rule, COALESCE(shortfall_cents,0) c FROM findings"
+            f"{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params))}
         for fid, (cents, _d, _n) in each.items():
             if fid in full:
                 g, c, wt = full[fid]
@@ -5264,7 +5270,7 @@ def _note_batch_since() -> str | None:
     through them: where ModMed lets this app only export, one export from that day serves every item of a batch instead
     of a new one for each earlier claim (modmed.note_for_claim, `since`)."""
     from .insights import kind_sql
-    cond, params = kind_sql("note")
+    cond, params = kind_sql("note", _columns())
     r = one(f"""SELECT MIN(service_date) d FROM findings WHERE {cond} AND status IN ('open','in_progress') AND COALESCE(stale,0)=0
                 AND claim_key IS NOT NULL AND (appeal_deadline IS NULL OR appeal_deadline >= ?)""", tuple(params) + (_day(0),))
     d = (r or {}).get("d")
@@ -5356,7 +5362,7 @@ def appeals_ema_queue(limit: int = Query(20, ge=1, le=200), ready: int = Query(0
     store can tell (on a serverless host each item is checked as it is built). ready=1 (a server): only the items an
     uploaded note covers."""
     from .insights import kind_sql
-    cond, params = kind_sql("note")
+    cond, params = kind_sql("note", _columns())
     skip_built = not runtime.serverless() and has_table("appeal_packets")
     # left out as well: items with a packet on a serverless host (marked when it was built), and items the batch found no
     # note (or more than one) for in the last few days: without that, every press works the same first items again
@@ -5469,7 +5475,7 @@ def uploads_needed(limit: int = Query(100, ge=1, le=500), _: str = Depends(requi
     yet, soonest window first; each says whether an uploaded note already covers it (as an appeal would find it)."""
     _uploads_here()
     from .insights import kind_sql
-    cond, params = kind_sql("note")
+    cond, params = kind_sql("note", _columns())
     built = "AND finding_id NOT IN (SELECT finding_id FROM appeal_packets WHERE finding_id IS NOT NULL)" if has_table("appeal_packets") else ""
     items = rows(f"""SELECT finding_id, claim_key, patient_control_number, service_date, appeal_deadline, payer_group, shortfall_cents,
                             procedure_code, title FROM findings
@@ -5723,8 +5729,9 @@ def _appealable_cond() -> tuple[str, list]:
     from . import fax
     from .insights import kind_sql
     parts, params = [], []
+    cols = _columns()
     for k in fax.APPEALABLE:
-        c, p = kind_sql(k)
+        c, p = kind_sql(k, cols)
         parts.append(c)
         params += p
     return "(" + " OR ".join(parts) + ")", params
@@ -6456,7 +6463,7 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
     detail = finding_detail(fid, "ok")
     f = detail["finding"]
     from .insights import work_type
-    kind = work_type(f.get("signal"), f.get("actionable"), f.get("carc"))
+    kind = work_type(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"))
     out = {"finding_id": fid, "payer_group": f.get("payer_group"), "cents": f.get("shortfall_cents"), "kind": kind}
 
     def held(code: str, reason: str, **kw) -> dict:

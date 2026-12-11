@@ -14,6 +14,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from datetime import date, timedelta
+from typing import Any
 
 OPEN = ("open", "in_progress", "appealed")
 TODO = ("open", "in_progress")          # still to do: an item sent to the payer waits on the payer, not on a person
@@ -182,7 +183,13 @@ SHORT_LABELS: dict[str, str] = {
 }
 
 
-def work_type(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
+def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None) -> str:
+    """The kind of work an item takes (WORK_TYPES): what is due now when its state says the work was done and it is back
+    in Work now (states.WORK_AGAIN: a follow-up, or a check first), else what its signal's problem takes. `rule` is the
+    item's state rule as the run stored it (findings.state_rule); kind_sql reads it the same way."""
+    from .states import WORK_AGAIN
+    if rule and rule in WORK_AGAIN:
+        return WORK_AGAIN[rule]
     if signal in CLAIM_DENIALS:
         if actionable == "correct_and_resubmit":
             return "fix"
@@ -192,8 +199,36 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
     return {"correct_and_resubmit": "fix", "appeal": "rule"}.get(actionable or "", "check")
 
 
-def kind_sql(kind: str) -> tuple[str, list]:
-    """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted."""
+def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
+    """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted. `cols`, the
+    findings table's columns: where it keeps state_rule, an item back in Work now after its work (states.WORK_AGAIN) is of
+    the kind its rule names, never of its signal's, as work_type reads it; a store without the column goes by the signal."""
+    base, params = _signal_kind_sql(kind)
+    if not cols or "state_rule" not in cols:
+        return base, params
+    from .states import WORK_AGAIN
+    again = sorted(WORK_AGAIN)
+    mine = sorted(r for r, k in WORK_AGAIN.items() if k == kind)
+    out = f"({base} AND COALESCE(state_rule,'') NOT IN ({','.join('?' * len(again))}))"
+    params = params + again
+    if mine:
+        out = f"({out} OR COALESCE(state_rule,'') IN ({','.join('?' * len(mine))}))"
+        params += mine
+    return out, params
+
+
+def _work_again() -> dict[str, str]:
+    from .states import WORK_AGAIN
+    return dict(WORK_AGAIN)
+
+
+def _rule_col(conn: sqlite3.Connection) -> str:
+    """findings.state_rule as SQL, or NULL on a store or copy that does not keep it yet (work_type then goes by the signal)."""
+    return "state_rule" if "state_rule" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
+
+
+def _signal_kind_sql(kind: str) -> tuple[str, list]:
+    """The kind its signal names (work_type with no state rule), as a condition on the findings table."""
     parts, params = [], []
     named = sorted(sg for sg, k in SIGNAL_WORK.items() if k == kind)
     if named:
@@ -372,8 +407,9 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
     from .states import last_day
     legal = _last_day_cols(conn)
     skin = _not_skin(conn) + _billers()
-    for fid, sig, act, carc, status, dl0, lg, cl, cents in conn.execute(
-            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings
+    rule = _rule_col(conn)      # the kind as the lists hold it (work_type, kind_sql): an item back in Work now goes by its rule
+    for fid, sig, act, carc, status, dl0, lg, cl, cents, rl in conn.execute(
+            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0), {rule} FROM findings
                 WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
                   AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", TODO):
         dl = last_day(dl0, lg, today, cl)   # inside its window until its last window closes (states.last_day, e-1)
@@ -395,7 +431,7 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
         else:
             d7 = (1, cents) if dl < soon7 else (0, 0)
             d30 = (1, cents) if dl < soon30 else (0, 0)
-        w = out[work_type(sig, act, carc)]
+        w = out[work_type(sig, act, carc, rl)]
         # the whole count is the list it stands for: Work's "valid" keeps our target date (api._filters, orchestrator
         # decision 2), so an item past its target and inside a later window counts in its 7- and 30-day parts only
         if fid in wins or str(dl0)[:10] >= today:
@@ -1220,12 +1256,12 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict
     d14 = (date.fromisoformat(today) + timedelta(days=14)).isoformat()
     wins = claim_windows(conn, OPEN, today)
     out: dict[tuple, dict] = {}
-    for fid, sig, act, carc, status, dl, cents, payer, claim, code in conn.execute(
+    for fid, sig, act, carc, status, dl, cents, payer, claim, code, rl in conn.execute(
             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, COALESCE(shortfall_cents,0), COALESCE(payer_group,'Unknown'),
-                       COALESCE(claim_key, patient_control_number), procedure_code
+                       COALESCE(claim_key, patient_control_number), procedure_code, {_rule_col(conn)}
                 FROM findings WHERE status IN ({','.join('?' * len(OPEN))}) AND COALESCE(stale,0)=0 AND appeal_deadline >= ?
                   AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}{_billers()}""", OPEN + (today,) + MONEY_CATEGORIES):
-        kind = work_type(sig, act, carc)
+        kind = work_type(sig, act, carc, rl)
         b = out.setdefault((kind, payer), {"kind": kind, "payer_group": payer, "n": 0, "cents": 0, "claims": set(), "pattern_claims": 0,
                                            "first_deadline": None, "due7_n": 0, "due14_n": 0, "started_n": 0, "sent_n": 0, "codes": {}})
         if status == "appealed":
@@ -1375,4 +1411,7 @@ def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
             "causes": denial_causes(conn, feed or newest), "health": data_health(conn, newest, today, feed), "work_types": WORK_TYPES,
             "labels": {k: {"label": v[0], "next": v[1], "work": SIGNAL_WORK.get(k), "short": SHORT_LABELS.get(k, v[0])} for k, v in SIGNAL_LABELS.items()},
             "statuses": STATUS_LABELS,
-            "claim_kinds": {k: sorted(v) for k, v in CLAIM_KIND_CARCS.items()}}
+            "claim_kinds": {k: sorted(v) for k, v in CLAIM_KIND_CARCS.items()},
+            # an item back in Work now after its work: the kind its state rule names (states.WORK_AGAIN, work_type), for
+            # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf)
+            "work_again": _work_again()}

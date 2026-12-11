@@ -557,6 +557,13 @@ function dueOf(b, r){
     return {l1: `Follow up ${shortDay(r.follow_up_on)}`, l2: n <= 0 ? 'due now' : left(n), cls: n <= 0 ? 'due-now' : '',
             title: 'Waiting on the payer. Follow up on ' + shortDay(r.follow_up_on) + (r.state_basis ? ': ' + r.state_basis : '')}; }
   if(!live) return {l1: r.status === 'appealed' && r.appealed_at ? `Sent ${shortDay(practiceDate(r.appealed_at))}` : String(STATUS_WORDS[r.status] || r.status), l2: '', cls: 'muted', title: ''};
+  // back in Work now after its work (b.work_again, states.WORK_AGAIN): what is due now, never the verb of its first problem
+  // ("Bill by", "Appeal by" over a second payer billed weeks ago); what was done and what came of it on hover (the state's
+  // basis), the last day to file beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager)
+  const again = (b.work_again || {})[r.state_rule];
+  if(again){ const last = [own, legal, r.closes_on].filter(d => d && daysUntil(d) >= 0).sort().pop();
+    return {l1: again === 'chase' ? 'Follow up now' : 'Check first', l2: last ? `worked before; file by ${shortDay(last)}` : 'worked before',
+            cls: 'due-now', title: r.state_basis || (again === 'chase' ? 'The work was done and nothing has come of it yet: follow up' : 'Check this before working it')}; }
   // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
   if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.closes_on || r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
     const d = open.length ? open[open.length - 1] : days[days.length - 1];

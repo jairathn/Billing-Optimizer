@@ -63,8 +63,11 @@ async function goWorkFirst(filt, label){
   state.queueLabel = label;
   openDetail(ids[0], {walk: true});
 }
-// the kind of work an item takes, as insights.work_type decides it: a whole claim denied goes by its action and reason
+// the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
+// due now (b.work_again, from states.WORK_AGAIN: a follow-up, or a check first); a whole claim denied by its action and reason
 function kindFor(b, r){
+  const again = ((b && b.work_again) || {})[r.state_rule];
+  if(again) return again;
   if(r.signal === 'CLAIM_DENIED_UNPAID'){
     if(r.actionable === 'correct_and_resubmit') return 'fix';
     const ck = b.claim_kinds || {};
