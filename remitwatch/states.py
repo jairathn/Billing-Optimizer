@@ -7584,10 +7584,13 @@ def note_of_answered_send(fx: dict, e: dict) -> dict | None:
     return {"answer": answer, "sent": sent, "feed_to": hi, "row": {"source": "837", "kind": "sends", "date": sent, "text": text}}
 
 
-def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired, past_all: bool) -> dict:
+def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired, past_all: bool, *, then: str = "",
+                    extra: Sequence[dict] = ()) -> dict:
     """An item whose only work is a billing note RemitWatch cannot read (an A/R reader that does not classify notes) or
     a follow-up date a person set in EMA: never 'nobody has worked it'. A follow-up date still ahead holds the item until
-    that day; one that passed is a follow-up due; a note alone is read first, and never appealed in bulk."""
+    that day; one that passed is a follow-up due; a note alone is read first, and never appealed in bulk. `then`: the
+    words of the work the note's reading leads to, after a note's own words (Medicare's open denial, _medicare_open);
+    `extra`: that work's evidence rows, kept beside the note's."""
     notes = [e for e in work_ev if e["kind"] == "note"]
     fus = [e for e in work_ev if e["kind"] == "follow_up"]
     note = max(notes, key=lambda e: e.get("date") or "") if notes else None
@@ -7600,6 +7603,10 @@ def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired
     lead = " and ".join(bits)
     rows = [e for e in (note, fu) if e]
     anchor = max((e.get("date") or "" for e in rows), default="") or None
+    rows += list(extra)
+
+    def told(words: str) -> str:
+        return _fit(f"{words}. {then}", words) if then else words
     answers = _payer_answers_after(fx, anchor) if anchor else []
     if answers:
         a = answers[-1]
@@ -7619,8 +7626,8 @@ def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired
         # note's date for that work to show, then a person reads the note first
         res["appeal_block"] = "waiting"
         res["work"] = note
-        return put("waiting", "note_waiting", f"{lead}, written after the payer's answer: a person is working it; read the note first. "
-                   f"It waits until {day(held)}", rows, follow=held)
+        return put("waiting", "note_waiting", told(f"{lead}, written after the payer's answer: a person is working it; read the note "
+                                                   f"first. It waits until {day(held)}"), rows, follow=held)
     if fu and fu["follow_up"] >= today:
         res["appeal_block"] = "waiting"
         res["work"] = fu
@@ -7643,7 +7650,7 @@ def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired
         return put("work_now", "follow_up_due", f"{lead}; that day passed with no answer from the payer on file: read the claim's notes in "
                    "EMA, then follow up", rows, follow=fu["follow_up"])
     res["appeal_block"] = "note"
-    return put("work_now", "note_unread", f"{lead}: read it before working (RemitWatch cannot read what it says)", rows)
+    return put("work_now", "note_unread", told(f"{lead}: read it before working (RemitWatch cannot read what it says)"), rows)
 
 
 def _billed_patient(res: dict, fx: dict, billed: dict, who: str, today: str, put) -> dict:
@@ -7807,13 +7814,16 @@ WINDOW_THEN = {"appeal": "an appeal", "reopening": "a reopening of a clerical er
 
 
 def _medicare_open(res: dict, fx: dict, a: dict, ag: str, text: str, closes: str | None, mw: dict, today: str, put,
-                   rows: list) -> dict:
+                   rows: list, notes: Sequence[dict] = ()) -> dict:
     """Work now as traditional Medicare's own answer (_follow): another payer answered (a, of group ag) after Medicare's
     crossover or the claim sent to it, and Medicare's last window (mw) is still open. Routed like Medicare's denial
     (route_of reads no rule of this one), with no appeal block of its own. The words name the window to act by first, as
     an item open under its own date says it (the item's own deadline while it is open, then the later window it is open
     under, late_window), by what it is for, and Medicare's last window after it; the other payer's window while it is
-    open too. A payment Medicare made short is never called a denial."""
+    open too. A payment Medicare made short is never called a denial. `notes`: billing notes on the line no reader could
+    classify, from Medicare's answer on: a person's work of a kind nobody knows, which may be the reopening or the
+    redetermination already sent. Such a note is read first and never appealed in bulk, as a note is on any item
+    (_note_or_follow), with Medicare's denial and its window as the work after it (the judge's reads of 11 Dec 2026)."""
     f = fx["item"]
     res["appeal_block"] = None
     res["medicare_window"] = {"date": mw["date"], "basis": mw.get("basis"), "what": mw.get("what"), "process": mw.get("process")}
@@ -7827,6 +7837,8 @@ def _medicare_open(res: dict, fx: dict, a: dict, ag: str, text: str, closes: str
         act += f", then {WINDOW_THEN[_window_kind(mw)]} until {day(mw['date'])}"
     open_, _closed = answer_window_words(ag, res.get("answer_window"))
     tail = f"; {open_} {day(closes)}" if closes and today <= closes else ""
+    if notes:
+        return _note_or_follow(res, fx, list(notes), today, put, None, False, then=f"{stands}: {act}", extra=rows)
     head, short, core = f"{text}; {ag} {said} on {day(a['date'])}", f"{ag} {said} on {day(a['date'])}", f". {stands}: {act}"
     # the other payer's open window comes before the crossover's sentence (that sentence is the evidence row's own words):
     # a window nothing else in the drawer names is never cut first (review 2, mw2-2)
@@ -7976,7 +7988,10 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
                                                     and not medicare_held(f, fx, ev)) else {}
             mlast = mw.get("date")
             if mlast and today <= mlast:
-                return _medicare_open(res, fx, a, ag, text, closes, mw, today, put, rows + [answer_row])
+                # a billing note on the line no reader could classify, from Medicare's answer on (_work_seen's reading of a
+                # note), is read before Medicare's denial is worked
+                unread = [e for e in ev if e.get("kind") == "note" and (e.get("date") or "") >= str(f.get("payment_date") or "")]
+                return _medicare_open(res, fx, a, ag, text, closes, mw, today, put, rows + [answer_row], unread)
             # a payer Medicare crossed the claim to (a supplement) that answered only by following Medicare's own answer
             # (OA-23, the prior payer's adjudication: nothing paid, no reason of its own) has nothing of its own to dispute:
             # its answer opens no window, so once Medicare's last window has closed nothing is left (K6: a supplement's
