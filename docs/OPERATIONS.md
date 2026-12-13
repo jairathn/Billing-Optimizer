@@ -770,7 +770,13 @@ dropped.
   side: paid by the patient, adjusted there or still owed) settles it with what came in, and a line whose charge EMA
   reversed (a claim voided) is no money. A visit the payer priced and denied (bundled into a procedure paid the same
   day, say) with nothing put on the patient left the patient nothing once EMA wrote it off: its allowed amount is the
-  money denied, and the line counts, as detection lists it. An automatic write-off is dated and sized by the payer
+  money denied, and the line counts, as detection lists it. A line whose charge EMA posted before its Production
+  report begins has no charge row, so what the charge left on the patient's side cannot be read. There, EMA's allowed
+  amount beyond the insurance money is the patient's only where EMA posted a patient's share (the deductible, say)
+  under the payer that denied the line; otherwise none of it is. A share the first payer put on the patient never
+  settles a second payer's denial of it. Detection's check of EMA's automatic write-offs (C5) leaves out such a line,
+  as its charge reads $0, so with no 835 on file a denial the audit counts there is a gap with no item. An automatic
+  write-off is dated and sized by the payer
   that denied it (the payer EMA posted the denial's reasons under on the day of the first denial; of two, the one
   whose reasons hold more money), never by EMA's primary payer when that is another payer group: its window, its usual
   payment and its own rules. Its window runs from the payer's 835 when the check EMA posted on the day of the first

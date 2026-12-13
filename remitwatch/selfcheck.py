@@ -5600,10 +5600,11 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
                         "run from that payer's remittance, a write-off pattern read with the modifier the line was billed "
                         "with, a Medicaid second payer's denial counted up to Medicaid's rate, and a denial the payer "
                         "priced that EMA wrote off counted, its allowed amount the patient's share only as far as EMA left "
-                        "that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing "
-                        "on the patient or a next payer counted as the denial of the whole line; a short payment read in its "
-                        "setting (a facility line held to the payer's facility rate), and a later procedure held to the "
-                        "payer's own share of its rate"}
+                        "that money on the patient's side (for a charge posted before EMA's Production report begins, only "
+                        "where EMA posted a patient's share under the payer that denied); CO-42 or B6 alone on a line that "
+                        "brought nothing and put nothing on the patient or a next payer counted as the denial of the whole "
+                        "line; a short payment read in its setting (a facility line held to the payer's facility rate), and a "
+                        "later procedure held to the payer's own share of its rate"}
 AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
 PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
 PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
@@ -6358,6 +6359,23 @@ class _Facts:
         return max(0, sum(int(pr or 0) for _d, _p, st, py, cf, pr, _lk in self.answers(key)
                           if st not in LATER_ANSWER and _group_kind(py, cf)[0] == group))
 
+    def share_posted(self, key: tuple, e: dict, group: Any) -> bool:
+        """Whether EMA posted a patient's share on an EMA line (a reason of group PR: the deductible, coinsurance or copay)
+        under a name of payer group `group`, the payer that denied it: that payer put money on the patient. A share another
+        payer put on the patient (the first payer's, which a second payer was asked to pay) is not this payer's. Read only
+        for a line whose charge EMA holds no row of (_allowed_to_patient), by its key (ema_line_reasons' own index)."""
+        if not group or not e["links"] or not _has_table(self.conn, "ema_line_reasons"):
+            return False
+        if self._reason_cols is None:
+            self._reason_cols = set(_cols(self.conn, "ema_line_reasons"))
+        if "payer" not in self._reason_cols:
+            return False                        # whose share it was cannot be read: nothing is read as the patient's
+        from .ema_checks import _same_payer
+        q = ",".join("?" * len(e["links"]))
+        return any(_same_payer(self.group_of(payer)[0], group) for (payer,) in self.conn.execute(
+            f"""SELECT DISTINCT payer FROM ema_line_reasons WHERE link IN ({q}) AND svc = ? AND cpt = ?
+                AND reason_class = 'patient'""", (*e["links"], key[1], key[2])))
+
     def paid_net(self, key: tuple) -> int | None:
         """What a service's payers paid it, net, in every remittance not superseded (a reversal or a negative line takes
         its payment back), as the run's 835 table keys it (bill, date of service, code); None when that cannot be read
@@ -6737,14 +6755,19 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
     return out
 
 
-def _allowed_to_patient(e: dict) -> int:
+def _allowed_to_patient(e: dict, share_posted: bool = False) -> int:
     """What EMA's allowed amount for a line (_Facts.ema) leaves beyond the insurance money on the patient's side: only as far
     as EMA left it there, what the charge leaves past the insurance money and every adjustment (paid by the patient,
     adjusted there or owed: the ledger's identity). A denial the payer priced (its allowed amount reported, nothing put on
     the patient) that EMA wrote off left nothing there, and its allowed amount is the very money denied (the review's
-    denials_writeoffs-1); a line whose charge EMA holds no row of leaves nothing to read."""
-    left = max(0, int(e["charges"]) - int(e["ins_paid"]) - int(e["adjusted"]))
-    return min(max(0, int(e["allowed"]) - int(e["ins_paid"])), left)
+    denials_writeoffs-1). A line whose charge EMA holds no row of (charged before Production's span begins) leaves no
+    identity to read: there the allowed amount beyond the insurance money is the patient's only where EMA posted the
+    patient's share under the payer that denied the line (`share_posted`: _Facts.share_posted), and nothing is otherwise
+    (the review's second round: a deductible beside a cut EMA wrote off was a gap the payer owed nothing of)."""
+    want = max(0, int(e["allowed"]) - int(e["ins_paid"]))
+    if int(e["charges"]) == 0 and not e["first_charge"]:
+        return want if share_posted else 0
+    return min(want, max(0, int(e["charges"]) - int(e["ins_paid"]) - int(e["adjusted"])))
 
 
 def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
@@ -6783,14 +6806,15 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     lists it: _Facts.refused_whole); what the payer allowed onto the patient's share (the 835's
     PR 1-3 of its answers, or what EMA's allowed amount leaves beyond the insurance money as far as EMA left it on the
     patient's side: what the charge leaves past the insurance money and every adjustment, so a denial the payer priced and
-    EMA wrote off leaves the patient nothing) is the patient's, never the payer's: with what came in it settles the line
-    at 80% of the usual amount, and an open line is worth what both leave; and a line whose charge EMA reversed (a claim
-    voided: net charges at or below zero after a charge posting) is no money. When EMA's A/R names another claim id than
-    the 835 whose check EMA posted on the line (_Facts.posted_835: the same date, code and patient), that bill's items of
-    the service hold the line when nothing holds its own key, as they hold the 835's own line. A line whose claim EMA
-    shows voided (its newest status) while its charge stays, with no item that holds it, is counted apart (voided: its
-    count, its usual payment and the charge of one no usual payment sizes), never a gap with no item and never
-    dropped."""
+    EMA wrote off leaves the patient nothing; with no charge row of the line in Production's span, only where EMA posted
+    the patient's share under the payer that denied it) is the patient's, never the payer's: with what came in it
+    settles the line at 80% of the usual amount, and an open line is worth what both leave; and a line whose charge EMA
+    reversed (a claim voided: net charges at or below zero after a charge posting) is no money. When EMA's A/R names
+    another claim id than the 835 whose check EMA posted on the line (_Facts.posted_835: the same date, code and
+    patient), that bill's items of the service hold the line when nothing holds its own key, as they hold the 835's own
+    line. A line whose claim EMA shows voided (its newest status) while its charge stays, with no item that holds it, is
+    counted apart (voided: its count, its usual payment and the charge of one no usual payment sizes), never a gap with
+    no item and never dropped."""
     from .ema_checks import _same_payer
 
     def reached(e: dict) -> bool:
@@ -6840,10 +6864,13 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         # what the payer allowed onto the patient's share: the patient's to pay, never the payer's. EMA's allowed amount
         # beyond the insurance money is the patient's only as far as EMA left it on the patient's side (_allowed_to_patient):
         # a denial the payer priced that EMA wrote off left nothing there, and detection lists it (EMA_DENIED, or the 835's
-        # own item; the review's denials_writeoffs-1). The share the first payer left (EMA's allowed amount beyond the
-        # insurance money) is what Medicaid as the second payer covers up to its rate, never the member's to pay (the answer
-        # key's R3): only Medicaid's own patient share counts there
-        moved = max(facts.patient_share(key, grp), 0 if second_medicaid else _allowed_to_patient(e))
+        # own item; the review's denials_writeoffs-1); with no charge row of the line in the span, only where EMA posted the
+        # patient's share under the payer that denied it (read for such a line alone). The share the first payer left (EMA's
+        # allowed amount beyond the insurance money) is what Medicaid as the second payer covers up to its rate, never the
+        # member's to pay (the answer key's R3): only Medicaid's own patient share counts there
+        no_charge_row = int(e["charges"]) == 0 and not e["first_charge"]
+        moved = max(facts.patient_share(key, grp), 0 if second_medicaid else _allowed_to_patient(
+            e, share_posted=no_charge_row and facts.share_posted(key, e, grp)))
         if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
                 or (e["last_paid"] and e["last_paid"] > e["den_first"])):
             continue
