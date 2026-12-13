@@ -199,6 +199,11 @@ CRITERIA_RARCS = frozenset({"N180"})
 # the payer's words for a line it denied as inside another surgery's global period: M144 (pre- and post-operative care is
 # in the surgery's payment) and N525 (not covered within the global period of another service)
 GLOBAL_RARCS = frozenset({"M144", "N525"})
+# the modifiers a line inside an earlier surgery's global period says itself how it relates to that surgery with (as
+# appeals.GLOBAL_MODIFIERS reads them): 79 unrelated to it, 58 staged or planned at it or more extensive than it, 78 a return
+# to the operating or procedure room for a complication of it. A line billed with one never lacks only the 79 a paid line of
+# its claim carries (Detector.global_79_twin; review 3 of 13 Dec 2026)
+GLOBAL_MODIFIERS = frozenset({"79", "58", "78"})
 # a modifier denial the payer's own record pays as billed (Detector.paid_as_billed): at least this many of its other lines
 # of the same kind paid as billed after the same denial, and more than were paid only once corrected
 PAID_AS_BILLED_MIN = 3
@@ -4677,8 +4682,10 @@ class Detector:
         its claim), billed without modifier 79, beside a line of the same claim and day billed with 79 that the payer paid
         and has not taken back: that line, {'code', 'paid_cents', 'remark'}; else None. The 79 says the visit's procedures
         were unrelated to the earlier surgery, and the payer took it so on the other line: this line lacks only the 79 (the
-        judge read of 11 Dec 2026), a clerical fix (a corrected claim, or a Medicare reopening) rather than an appeal."""
-        if top != "97" or "79" in (mods or ()):
+        judge read of 11 Dec 2026), a clerical fix (a corrected claim, or a Medicare reopening) rather than an appeal. A line
+        billed 58 or 78 says itself it was not unrelated to that surgery (GLOBAL_MODIFIERS): it stays a bundled procedure,
+        argued as billed, never told to add 79 (review 3 of 13 Dec 2026)."""
+        if top != "97" or GLOBAL_MODIFIERS & set(mods or ()):
             return None
         said = (set(rarcs or ()) | set(self.claim_rem.get(l["claim_key"], ()))) & GLOBAL_RARCS
         if not said:

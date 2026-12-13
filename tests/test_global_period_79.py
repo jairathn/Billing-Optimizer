@@ -116,14 +116,15 @@ def test_another_payer_takes_a_corrected_claim_adding_the_79(tmp_path, kind):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("case", ["twin_without_79", "twin_denied", "no_global_remark", "line_has_79"])
+@pytest.mark.parametrize("case", ["twin_without_79", "twin_denied", "no_global_remark", "line_has_79", "line_has_58", "line_has_78"])
 def test_without_a_paid_twin_line_carrying_79_it_stays_a_bundled_procedure(tmp_path, kind, case):
     """The real cases the rule leaves alone: the same-claim graft billed without 79, a graft with 79 that was denied too, a
-    CO-97 with no global-period remark (a same-day bundle question), and a line that carries 79 itself: a bundled
-    procedure, as before."""
+    CO-97 with no global-period remark (a same-day bundle question), a line that carries 79 itself, and a line billed 58 or
+    78, which says itself how it relates to the earlier surgery (review 3 of 13 Dec 2026): a bundled procedure, as before."""
     w = World(tmp_path, kind)
     _graft_days(w, **{"twin_without_79": {"graft_mods": ""}, "twin_denied": {"graft_paid": False},
-                      "no_global_remark": {"remark": ""}, "line_has_79": {"line_mods": "79"}}[case])
+                      "no_global_remark": {"remark": ""}, "line_has_79": {"line_mods": "79"}, "line_has_58": {"line_mods": "58"},
+                      "line_has_78": {"line_mods": "78"}}[case])
     w.run(today=TODAY)
     f = _item(w)
     assert f["signal"] == "PROCEDURE_BUNDLED" and "global_79" not in json.loads(f["evidence"]), (case, f["signal"])
@@ -623,3 +624,33 @@ def test_each_hosts_letter_box_and_export_argue_a_58_line_as_billed(host, tmp_pa
     table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
     (row,) = [r for r in table if r["Code"] == "15002"]
     assert row["What to do"] == want, row["What to do"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("payer", [MEDICARE, PLAN], ids=["medicare", "plan"])
+@pytest.mark.parametrize("mods", ["58", "78"])
+def test_a_line_billed_58_or_78_beside_a_paid_79_line_is_appealed_as_billed_never_told_to_add_79(tmp_path, kind, payer, mods):
+    """The graft billed 79 and paid says the graft was unrelated to the earlier surgery. Its site preparation billed 58 or 78
+    says itself how it relates to that surgery, so it does not lack only the 79 (review 3 of 13 Dec 2026): it stays an appeal
+    argued as billed, with the operative note, by the appeal's own date (Medicare's redetermination). Never "add modifier 79",
+    never a reopening or a corrected claim adding it; 79 takes the place of 58 or 78 only where the note shows the line was
+    unrelated. It keeps its id and its amount."""
+    from remitwatch import appeals
+    w = World(tmp_path, kind)
+    _graft_days(w, payer, line_mods=mods)
+    w.run(today=TODAY)
+    f = _item(w)
+    assert f["signal"] == "PROCEDURE_BUNDLED" and "global_79" not in json.loads(f["evidence"]), f["signal"]
+    assert f["finding_id"] == _fid("PROCEDURE_BUNDLED", f["line_key"]) and f["actionable"] == "appeal", f["actionable"]
+    if payer is MEDICARE:       # dated as the appeal it is: the redetermination's 120 days (and 5), not a clerical reopening's year
+        assert f["appeal_deadline"] == "2026-08-17", (f["appeal_deadline"], f["deadline_basis"])
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
+    words = _words(nxt)
+    assert nxt["route"] == "appeal" and nxt["expected_cents"] == f["shortfall_cents"], nxt["route"]
+    assert f"15002 was billed with modifier {mods}, yet CO-97 with M144 puts it inside another surgery's global period" in nxt["action"], \
+        nxt["action"]
+    assert "add modifier 79" not in words and "reopening to add" not in words and f"79 in place of {mods}" in words, words
+    want = (appeals.GLOBAL_PERIOD_AS_BILLED_MEDICARE_NEXT if payer is MEDICARE else appeals.GLOBAL_PERIOD_AS_BILLED_NEXT)[mods]
+    assert appeals.next_step(f) == want, appeals.next_step(f)
+    assert f"We ask that CPT 15002-{mods} be reprocessed as billed and paid." in _packet(f)["letter"]
+    w.store.close()
