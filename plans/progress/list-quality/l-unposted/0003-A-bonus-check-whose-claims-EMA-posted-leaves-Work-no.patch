@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 14:10:18 +0000
-Subject: [PATCH 3/7] A bonus check whose claims EMA posted leaves Work now on
- purpose
+Subject: [PATCH 03/10] A bonus check whose claims EMA posted leaves Work now
+ on purpose
 
 The biller could keep seeing a fund's check on Work now as "posted short"
 by the fund's bonus, with the hint that RemitWatch's self-check kept it

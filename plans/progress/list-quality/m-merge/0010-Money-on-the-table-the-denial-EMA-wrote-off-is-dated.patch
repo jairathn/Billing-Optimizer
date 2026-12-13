@@ -1,0 +1,320 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 21:24:56 +0000
+Subject: [PATCH 10/16] Money on the table: the denial EMA wrote off is dated
+ by the 835 EMA posted, one posted before its date too
+
+The write-off's denied_on took only the 835 answers dated on or before the day EMA posted the denial, else that
+day, while the same line's window already ran from the 835 whose check EMA posted that day, whatever its date. An
+ERA reaches the practice a day or three before the payment date it carries, and EMA posts it then. So the same
+denial, or an older own denial dated between EMA's posting and the 835's date, read as newer than the one EMA
+wrote off, and since 5db3495f a newer denial's line takes the line when it counts first (the fourth review's f1):
+an owner's accepted write-off pattern (probe s1: CO-16 accepted, the 835 of Mar 30 posted Mar 28) and the other
+bill's item in Work now or decided (probe s3: bill 691's ERA of Mar 30 posted on line 681 on Mar 28, bill 681's
+own denial of Mar 29) both became a $100 gap with no item, the share on the lists 0.0, with or without the
+ledger's exact check match for s1.
+
+denied_on now also takes the day of the 835 EMA posted before its date when that is later: the 835 whose check
+EMA posted on the day of the first denial is matched exactly to it (the one the window runs from), or, with no
+such match, an 835 of the line's own bill dated up to settled.SEND_LEAD_DAYS (3) days after EMA's posting, from
+the payer group that denied, that paid nothing and gave the line the denial reasons EMA posted that day, each
+with the money EMA posted for it, unless an 835 on or before that day gave the same (_Facts.early_answer). Any
+other later 835 is a later denial, as before: a gap shows rather than hides. The same day serves _live (a
+decision must reach the denial EMA wrote off, that 835's answer as the docs say) and the newer test.
+
+Tests (invented data, the three stores): s1 with and without the check match is held by the owner's pattern
+(the write-off's $100 gap with no decision); s3 is listed or decided by bill 691's item, share 1.0 or held; with
+no check match, EMA's other money for the two reasons, one reason for the whole $200, an 835 four days after the
+posting, or an earlier 835 with the same reasons and money each leave the 835 a later denial ($100 gap). They
+fail on 0deefca2 (s1 and s3, 12 cases). Breaks: dropping the new day fails 12; the check match alone fails s1
+without it (3); comparing reasons without money fails 3; no bound on the days fails 3; taking the later 835
+beside an earlier one with the same reasons and money fails 3.
+
+docs/OPERATIONS.md (One service, several kinds of money) says how the denial EMA wrote off is dated, and the
+comment above AUDIT_VERSION names it among version 4's rules.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                 | 25 +++++---
+ remitwatch/selfcheck.py            | 83 +++++++++++++++++++++----
+ tests/test_audit_more_writeoffs.py | 97 +++++++++++++++++++++++++++++-
+ 3 files changed, 182 insertions(+), 23 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 5b3d158be25d75da37d30cc1dd5e1853157ce5fe..b22d10af0ee309a571180aebe8fbe7621233b7e4 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -741,16 +741,21 @@ dropped.
+   Both count for the 835's line under another claim, and on one claim when the payer denied the service again after
+   the denial EMA wrote off, so a decision on that denial never holds a later denial nobody decided. Otherwise the
+   write-off's reading counts: an older denial of its claim, or the same denial read another way, never takes the line
+-  from what holds the denial EMA wrote off. When the two readings agree, the line is the first rule's in the audit's
+-  order. Money of the same kind from several checks is one line whose dollars are their sum: two checks EMA never
+-  posted, or a check never posted and one EMA posted short, with both reasons kept. Money of different kinds on one
+-  service is two lines, each in its own row: a check EMA posted short ($110 to post) and the payer's short payment
+-  against its own rate ($10 to collect). So is the money of two payers: a short payment (the first payer owes more) and
+-  the coinsurance or CO-209 money a second payer on file was never billed for. A rule that reads what is owed from
+-  EMA's postings also reads the payments EMA never posted (or that are too recent to check), so those dollars are never
+-  said twice: EMA's automatic write-off of a service the payer then paid is no money to collect, never past its window
+-  and never lost to timely filing; with no usual payment on file it is counted apart once, as part paid. Every other
+-  line is listed, decided or a gap by the items on its own service.
++  from what holds the denial EMA wrote off. The denial EMA wrote off is dated by the newest 835 on or before the day
++  EMA posted it, or that day with none. An ERA reaches the practice a day or three before the payment date it carries,
++  so an 835 dated after EMA's posting dates it too when it is the one EMA posted: its check matched exactly to EMA's
++  posting, or with no such match, an 835 of the line's own claim dated up to three days after the posting that gave
++  the line the reasons EMA posted, each with the same money, when no earlier 835 did. Any other later 835 is a later
++  denial. When the two readings agree, the line is the first rule's in the audit's order. Money of the same kind from
++  several checks is one line whose dollars are their sum: two checks EMA never posted, or a check never posted and one
++  EMA posted short, with both reasons kept. Money of different kinds on one service is two lines, each in its own row: a
++  check EMA posted short ($110 to post) and the payer's short payment against its own rate ($10 to collect). So is the
++  money of two payers: a short payment (the first payer owes more) and the coinsurance or CO-209 money a second payer on
++  file was never billed for. A rule that reads what is owed from EMA's postings also reads the payments EMA never posted
++  (or that are too recent to check), so those dollars are never said twice: EMA's automatic write-off of a service the
++  payer then paid is no money to collect, never past its window and never lost to timely filing; with no usual payment
++  on file it is counted apart once, as part paid. Every other line is listed, decided or a gap by the items on its own
++  service.
+ - **The dollars of a line** are the audit's own: a denial's, an automatic write-off's or a claim never answered's usual
+   payment for the code less what came in (up to EMA's own amount, said beside it: the owner's choice 2, so these figures
+   dropped when 3c shipped), a short payment below the payer's rate, a second payer's share as the first payer's 835 names
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 59f98a9266ad8e75e16b829d5f445ca21293be3e..be13b524259975dc0cf9e0f200f563fbd58c0d10 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5587,7 +5587,8 @@ ON_TABLE_KINDS = ("collect", "post")
+ # whole claim's denial holding only the services it lists, and a person's decision on an item the rules no longer raise
+ # holding only the work it was about (the holdings review), never a later denial of the service nobody decided where EMA
+ # wrote off an earlier one (the merge's second review: the newer denial's reading beside the write-off's, a gap when
+-# either is one); an automatic write-off dated and sized by the payer that denied it, its window run from that payer's
++# either is one; the denial EMA wrote off dated by the 835 EMA posted, one posted before the payment date it carries too:
++# the fourth review); an automatic write-off dated and sized by the payer that denied it, its window run from that payer's
+ # remittance, a write-off pattern read with the line's first modifier, and a Medicaid second payer's denial counted up to
+ # Medicaid's rate (AW9b, AW2, AW6c, AW8 (ii)); a short payment read in its setting and a later procedure held to the
+ # payer's own share of the rate (SP3, SP8). A rule that only takes lines out, holds them or counts them apart (AW6a,
+@@ -5789,6 +5790,8 @@ def _one_per_kind(lines: list[dict], past: Iterable[tuple] = ()) -> tuple[list[d
+         # on one key the write-off (first in CATEGORY_ORDER) reads the denial EMA wrote off with every item that holds it,
+         # the other bill's too; the 835's line reads only its own bill's items. Only a denial the payer sent after the one
+         # EMA wrote off is a matter the write-off's reading cannot see: an older one, or the same, never takes the line
++        # (the write-off's denied_on dates the denial EMA wrote off by the 835 it posted, one posted before the payment
++        # date it carries too: _cov_auto_writeoffs)
+         if had is None or (_one_denial(had, ln) and str(ln.get("denied_on") or "") > str(had.get("denied_on") or "")
+                            and _counts_first(ln) < _counts_first(had)):
+             first[ident] = ln
+@@ -6485,6 +6488,57 @@ class _Facts:
+                                     LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
+                                     WHERE s.bill = ? AND s.svc = ? AND s.code = ?""", key).fetchall()
+ 
++    def early_answer(self, key: tuple, day: str, group: Any, answers: list | None = None) -> str | None:
++        """The payment date of the 835 of a line's own bill that EMA posted before that date, when no check match says
++        which answer EMA posted on the day of its first denial (`day`): an ERA reaches the practice up to
++        settled.SEND_LEAD_DAYS days before the payment date it carries. Of the answers of the payer group that denied
++        (`group`) that paid the line nothing, dated after that day by no more than those days, the first that gave the
++        line the reasons EMA posted that day, each with the money EMA posted for it, unless an answer dated on or before
++        that day gave it them too (then that one is the denial EMA wrote off, the later one a denial after it). The
++        reasons are the payers' denial reasons, as the denial rule reads a remittance's: the line's own, never a routine
++        reason, the money for a next payer or the reporting code. None when no answer is: nothing on file says that 835
++        is the denial EMA wrote off. `answers`: the line's answers when the caller has read them (_Facts.answers)."""
++        from .ema_checks import _same_payer
++        from .settled import SEND_LEAD_DAYS
++        e, last = self.ema.get(key), _add(day, SEND_LEAD_DAYS)
++        if not e or not last or not self.has_835:
++            return None
++        ans = sorted((str(d)[:10], lk) for d, paid, _st, py, cf, _pr, lk in (self.answers(key) if answers is None else answers)
++                     if d and lk and not paid and str(d)[:10] <= last and _same_payer(_group_kind(py, cf)[0], group))
++        if not any(d > day for d, _lk in ans):
++            return None
++        said = self._said(e["links"], key, day)
++        if not said:
++            return None
++        early = [d for d, lk in ans if self._said_by(lk) == said]
++        return early[0] if early and early[0] > day else None
++
++    def _said(self, links: Iterable[Any], key: tuple, day: str) -> dict[str, int]:
++        """The denial reasons EMA posted on a line on `day` (first posted that day: ema_line_reasons), each with its money,
++        as the denial rule reads a remittance's (_Facts.early_answer)."""
++        out: dict[str, int] = defaultdict(int)
++        for link in links:
++            for grp, code, cls, cents, first in self.conn.execute(
++                    """SELECT grp, code, reason_class, COALESCE(contractual, 0) + COALESCE(noncontractual, 0), first_posted
++                       FROM ema_line_reasons WHERE link = ? AND svc = ? AND cpt = ?""", (link, key[1], key[2])):
++                c = str(code or "").strip().upper()
++                if (str(first or "")[:10] == day and str(grp or "").strip().upper() in ("CO", "OA", "PI", "CR")
++                        and cls not in ("routine", "patient", "none", "ema_kind") and c not in ROUTINE_CARCS
++                        and c not in EXCLUDED_DENIAL_CARCS):
++                    out[c] += int(cents or 0)
++        return dict(out)
++
++    def _said_by(self, line_key: Any) -> dict[str, int]:
++        """The denial reasons an 835 line gave, each with its money (_said's shape)."""
++        out: dict[str, int] = defaultdict(int)
++        for code, cents in self.conn.execute(
++                """SELECT reason_code, amount_cents FROM adjustments WHERE line_key = ? AND amount_cents > 0
++                   AND group_code IN ('CO', 'OA', 'PI', 'CR')""", (line_key,)):
++            c = str(code or "").strip().upper()
++            if c not in ROUTINE_CARCS and c not in EXCLUDED_DENIAL_CARCS:
++                out[c] += int(cents or 0)
++        return dict(out)
++
+     def patient_share(self, key: tuple, group: str) -> int:
+         """What a payer group's answers to a service put on the patient's share (PR 1-3, a reversal's own taken back), as
+         the run's 835 table keys it: the patient's to pay, never the payer's."""
+@@ -6927,9 +6981,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # payer's when no reason names one), is matched exactly to an 835 that answered the service (its own line, or the
+         # same patient's under another bill), the newest of two such answers as the denial rule dates a service; another
+         # payer's 835 posted that day (a supplement's crossover) never dates it; EMA's posting otherwise
+-        answered = max((p for _b, p, d, same, py in posted.get(key, ())
+-                        if same and p and d == e["den_first"] and (not by or py.strip().upper() == str(by).strip().upper())),
+-                       default=None) or e["den_first"]
++        matched = max((p for _b, p, d, same, py in posted.get(key, ())
++                       if same and p and d == e["den_first"] and (not by or py.strip().upper() == str(by).strip().upper())),
++                      default=None)
++        answered = matched or e["den_first"]
+         deadline = _appeal_end(grp, kind, answered, key[1], **_rule_facts(
+             plan=plan, payer_name=payer, carc=top[0] if len(top) == 1 else None, paid=e["ins_paid"] > 0))
+         if not deadline or amount <= 0:
+@@ -6954,14 +7009,20 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
+         # patient's line on the same check
+         alt = sorted({f"{b}|{key[1]}|{key[2]}" for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
+-        # the denial's day, which a person's decision on an item no longer raised must reach (_live): the newest 835 answer
+-        # on or before EMA's posting of it (EMA posts after the payer's check), the line's own or the one of the same
+-        # patient under the bill of another claim id that EMA posted on the line (alt: the same denial), else that
+-        # posting's day
++        # the denial's day, which a person's decision on an item no longer raised must reach (_live) and a denial of the
++        # line's own bill must come after to take the line from the write-off's reading (_one_per_kind): the newest 835
++        # answer on or before EMA's posting of it, the line's own or the one of the same patient under the bill of
++        # another claim id that EMA posted on the line (alt: the same denial), else that posting's day; or the day of the
++        # 835 EMA posted before the payment date it carries (an ERA reaches the practice a day or three before it), when
++        # later: the one the window runs from (its check matched exactly), or with no such match, an 835 of the line's
++        # own bill that gave the line the reasons and money EMA posted (_Facts.early_answer). Never a later 835 that
++        # nothing on file ties to EMA's posting: that is a denial after the one EMA wrote off
+         posted_on = str(e["den_first"])[:10]
+-        denied_on = max([str(d)[:10] for d, *_r in facts.answers(key) if d and str(d)[:10] <= posted_on]
+-                        + [p for b, p, _d, same, _py in posted.get(key, ()) if same and b != key[0] and p and p <= posted_on],
+-                        default=posted_on)
++        ans = facts.answers(key)
++        wrote = str(matched)[:10] if matched else facts.early_answer(key, posted_on, grp, ans)
++        denied_on = max([str(d)[:10] for d, *_r in ans if d and str(d)[:10] <= posted_on]
++                        + [p for b, p, _d, same, _py in posted.get(key, ()) if same and b != key[0] and p and p <= posted_on]
++                        + [d for d in (wrote,) if d], default=posted_on)
+         hold = {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who, "denied_on": denied_on}
+         if alt:
+             hold["alt"] = alt
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index b4da2dc7e032553d713a3c28763a109aef0cf87e..93c724b750ef10584e38b9832423526bd95e5725 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -11,8 +11,11 @@ that item too when made on or after that 835's answer (the holdings review's day
+ (a gap when either reading is one, else listed when either reading's item lists it: the merge's reviews), and a newer
+ denial of the line's own bill that nobody decided is a gap, never held by a decision on the denial EMA wrote off (the
+ second review), while an older denial of that bill, or the same one read by one reason, never takes the line from the
+-reading of the denial EMA wrote off (the third review); the window runs from that 835's payment date; and a claim EMA
+-voided with its charge kept is counted apart, never a gap.
++reading of the denial EMA wrote off (the third review), and that denial is dated by the 835 EMA posted, one posted
++before the payment date it carries too, known by its check or by the reasons and money EMA posted (the fourth review);
++two of EMA's written-off lines are two lines past their windows, even while one that names the other's bill is inside
++its own (the fourth review); the window runs from that 835's payment date; and a claim EMA voided with its charge kept
++is counted apart, never a gap.
+ 
+ Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
+ builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
+@@ -956,6 +959,96 @@ def test_the_owners_write_off_pattern_holds_a_denial_ema_wrote_off_whatever_reas
+     assert (a["gaps_n"], a["gaps_cents"]) == ((0, 0) if accept else (1, 10000))
+ 
+ 
++# what EMA posted on line 681 on Mar 28 against the 835's CO-16 $150 and CO-197 $50: the same reasons and money, the same
++# reasons with other money, or one reason for the whole $200
++EMA_SAID = {"same": (("CO", "16", "other", BC_EMA, 15000), ("CO", "197", "other", BC_EMA, 5000)),
++            "other_money": (("CO", "16", "other", BC_EMA, 10000), ("CO", "197", "other", BC_EMA, 10000)),
++            "one_reason": (("CO", "16", "other", BC_EMA, 20000),)}
++
++
++def posted_before_its_date(c, *, match: bool, said: str = "same", day: str = "2026-03-30", before: str | None = None) -> None:
++    """Blue Cross's 835 denied bill 681's 11102 with CO-16 ($150) and CO-197 ($50), dated `day` (and an earlier 835 the
++    same way, dated `before`); EMA posted a denial on line 681 on Mar 28 with the reasons and money `said` names
++    (EMA_SAID), under the check the ledger matched exactly to the 835 of `day` (`match`) or under one no 835 carries, and
++    its posting rule wrote the line off."""
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    for d in [x for x in (before,) if x] + [day]:
++        lk = remit(c, d, "ZZ00T0681C001", [("11102", 200, 0, [("CO", "16", 150), ("CO", "197", 50)], "2026-03-02")], **BC)[0]
++    c.execute("UPDATE claims SET patient_last = 'TESTPATIENT', patient_first = 'ALPHA'")
++    c.commit()
++    written_off(c, 681, code="11102", payer=BC_EMA, charges=20000, written=20000, reasons=EMA_SAID[said])
++    tk = c.execute("SELECT transaction_key FROM lines WHERE line_key = ?", (lk,)).fetchone()[0]
++    posted(c, 681, tk if match else None)
++
++
++@pytest.mark.parametrize("match", [True, False], ids=["check_matched", "no_check_match"])
++@pytest.mark.parametrize("accept", [None, "CO-16"])
++def test_an_era_ema_posted_before_its_payment_date_is_the_denial_ema_wrote_off_never_a_later_one(kind, match, accept,
++                                                                                                 monkeypatch):
++    """The world above with the 835's payment date Mar 30, two days after EMA posted it on Mar 28: an ERA reaches the
++    practice a day or three before the payment date it carries. That 835 is the denial EMA wrote off, known by the
++    ledger's exact check match, or with none by the reasons and money EMA posted that day (CO-16 $150 and CO-197 $50, as
++    the 835 gave them), never a denial after it: the owner's CO-16 pattern holds the line, never a $100 gap with no item
++    and a share on the lists of 0 (the fourth review's s1). With no decision it is the write-off's $100 gap."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    posted_before_its_date(c, match=match)
++    if accept:
++        decide(c, f"Anthem / BCBS|11102||{accept}")
++    a, got = every_list(kind)
++    line = [(K681, CAT, 10000, None)]
++    assert got == {"gap": [] if accept else line, "listed": [], "held": line if accept else []}, got
++    cov = a["coverage"]
++    assert (a["gaps_n"], a["gaps_cents"], cov["lines"], cov["held_by_reason"]) == ((0, 0, 1, 1) if accept else (1, 10000, 1, 0))
++
++
++@pytest.mark.parametrize("said,day,before", [("other_money", "2026-03-30", None), ("one_reason", "2026-03-30", None),
++                                             ("same", "2026-04-01", None), ("same", "2026-03-30", "2026-03-20")])
++def test_an_era_dated_after_emas_posting_is_a_later_denial_when_nothing_on_file_says_it_is_the_one_ema_wrote_off(
++        kind, said, day, before, monkeypatch):
++    """The world above with no check match, where EMA posted other money for the two reasons ($100 each), or one reason for
++    the whole $200, or the 835 is dated Apr 1, four days after EMA's posting (more than the days an ERA comes before its
++    date), or Blue Cross denied the line the same way on Mar 20 too (that answer, before EMA's posting, is the one EMA
++    wrote off): nothing on file says the 835 dated after EMA's posting is the denial EMA wrote off, so it is read as a
++    later one, and the owner's CO-16 pattern the write-off's reading finds never hides the 835's line no decision holds
++    (the denial rule reads it by CO-197): one $100 gap, never held."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    posted_before_its_date(c, match=False, said=said, day=day, before=before)
++    decide(c, "Anthem / BCBS|11102||CO-16")
++    a, got = every_list(kind)
++    assert got == {"gap": [(K681, "denial_in_window", 10000, None)], "listed": [], "held": []}, got
++    assert (a["gaps_n"], a["gaps_cents"], a["coverage"]["lines"]) == (1, 10000, 1)
++
++
++@pytest.mark.parametrize("other", ["listed", "let_go"])
++def test_an_own_denial_older_than_the_other_bills_era_ema_posted_before_its_date_never_takes_the_line_from_its_item(
++        kind, other, monkeypatch):
++    """Bill 681's own 835 denied 11102 on Mar 29 and no item names it. Bill 691's ERA is dated Mar 30, and EMA posted its
++    check on line 681 on Mar 28, two days before that date (matched exactly to the 835), and wrote the line off. The
++    denial EMA wrote off is bill 691's of Mar 30, so bill 681's of Mar 29 is older: it never takes the line from bill
++    691's item, in Work now or let go on Apr 2. The line is listed or decided by that item, never a $100 gap with no item
++    (the fourth review's s3)."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    answered(c, 681, day="2026-03-29")
++    tk = answered(c, 691, day="2026-03-30")
++    written_off(c, 681, code="11102", payer=BC_EMA, reasons=(("CO", "97", "bundling"),), charges=20000, written=20000)
++    posted(c, 681, tk)
++    if other == "listed":
++        bill_item(c, 691, "2026-03-30")
++    else:
++        bill_item(c, 691, "2026-03-30", status_changed_at="2026-04-02T15:00:00+00:00", **LET_GO)
++    a, got = every_list(kind)
++    lst = "listed" if other == "listed" else "held"
++    assert got == {x: [(K681, CAT, 10000, F691)] if x == lst else [] for x in ("gap", "listed", "held")}, got
++    cov = a["coverage"]
++    want = (1, 1, 0, 0, 1.0) if other == "listed" else (1, 0, 1, 0, None)
++    assert (cov["lines"], cov["listed"], cov["held_by_reason"], cov["missed"], cov["share"]) == want, cov
++    assert (a["gaps_n"], a["gaps_cents"]) == (0, 0)
++
++
+ @pytest.mark.parametrize("again", ["other_bill", "own_bill", "other_bill_own_before"])
+ def test_one_service_under_two_bills_is_counted_once_inside_a_window_or_past_it(kind, again, monkeypatch):
+     """Bill 691's denial of Mar 20 2026 is the one EMA posted on line 681 on Mar 28 and wrote off: the write-off's window
+-- 
+2.43.0
+

@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 16:10:08 +0000
-Subject: [PATCH 5/8] Money on the table: the docs, version 4's words and AW9's
- catalog entry for one service's two readings
+Subject: [PATCH 05/16] Money on the table: the docs, version 4's words and
+ AW9's catalog entry for one service's two readings
 
 docs/OPERATIONS.md: the general rule (One service, several kinds of money) now says its exception: a denial and
 EMA's automatic write-off of it are two readings of one denial, and their one line is a gap when either reading

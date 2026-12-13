@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 14:34:20 +0000
-Subject: [PATCH 3/3] Audit: a G2211 EMA wrote off is held by the question of
+Subject: [PATCH 3/4] Audit: a G2211 EMA wrote off is held by the question of
  the payer its 835 names
 
 In a group of many payers (the self-funded plans' administrators, the Medicare supplement carriers) each payer has its

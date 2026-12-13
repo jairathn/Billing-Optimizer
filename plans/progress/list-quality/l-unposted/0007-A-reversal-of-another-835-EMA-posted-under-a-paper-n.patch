@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 15:21:39 +0000
-Subject: [PATCH 7/7] A reversal of another 835 EMA posted under a paper number
- is that payment's story
+Subject: [PATCH 07/10] A reversal of another 835 EMA posted under a paper
+ number is that payment's story
 
 The biller could see a payment a person had backed out of EMA listed
 for less than the back-out. The payer had paid a second unit on an 835

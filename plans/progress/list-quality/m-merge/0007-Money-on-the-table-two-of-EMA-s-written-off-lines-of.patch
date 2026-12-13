@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 17:41:39 +0000
-Subject: [PATCH 7/8] Money on the table: two of EMA's written-off lines of one
- service are two lines past their window too
+Subject: [PATCH 07/16] Money on the table: two of EMA's written-off lines of
+ one service are two lines past their window too
 
 15fd9b13 dropped one of EMA's two written-off lines from the past-window figure, though _same_service says two of
 EMA's lines are never one service and the count inside the windows keeps both (the third review's q5). Two

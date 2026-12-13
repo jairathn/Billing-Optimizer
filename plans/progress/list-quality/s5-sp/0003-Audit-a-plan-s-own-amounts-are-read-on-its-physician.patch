@@ -1,0 +1,379 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 20:38:18 +0000
+Subject: [PATCH 3/9] Audit: a plan's own amounts are read on its physicians'
+ lines only, never a PA's or NP's
+
+What the owner saw: an employer group seen mostly by a PA was read by the weekly
+self-audit as a plan with a schedule of its own. The PA's visits, paid 85% of the
+payer's rates as a PA is paid, made the group's own amounts look lower than the
+payer's on two codes. The audit then held the group's physician visits to those
+lower amounts, so a physician visit $10 short of the payer's rate fell off Money on
+the table and off the coverage figure, while detection listed it in Work now.
+
+What the rule now does: detection reads a plan's own amounts on its physicians'
+lines only (_plan_schedules). The audit now does the same. It types each clinician
+as detection types one: by Medicare's usual 99213, 99214 and 99203 amounts against
+the top clinician's, else by a Medicare Advantage plan's, else by the taxonomy most
+of the clinician's 837s state (a plan's amounts and the 837 type only a person's
+NPI). A PA's or NP's lines then never make a plan's own amounts. A group that pays
+its physicians 85% of the payer's rates is still a schedule of its own: the amount
+alone decides nothing.
+
+Tests (file store, compact image and image): the PA typed by each of the three
+sources, the audit and detection agree on the $10 before and after detection; a
+group paying its physician 85% on 12 lines (not proven, counted apart) and on 25
+(listed $12). Break checks: reading every line's amount again fails the nine P1
+cases; leaving out the Medicare Advantage step fails only its three, the taxonomy
+step only its three; each restored exactly.
+
+AUDIT_VERSION's words (NEW_RULES_WORDS) are unchanged: the fix counts no line the
+audit before the plan rule did not count.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                            |   5 +-
+ remitwatch/selfcheck.py                       | 109 +++++++++++++-
+ .../test_audit_review_fixes_short_payments.py | 138 ++++++++++++++++++
+ 3 files changed, 243 insertions(+), 9 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index f3425d3a30db36af6492ba7e95ef59999cd977d6..aeafd552648290c37c42b952a9a17db4da4e136b 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -823,7 +823,10 @@ dropped.
+   business its contract class names (a Medicare Advantage plan filed as commercial is held to the payer's Medicare
+   Advantage rate). A plan pays a schedule of its own only where detection reads it apart: an employer group, a product
+   type or a named product with ten clean first procedures or more, whose own amounts differ from the payer's rates on
+-  two codes or more, by 5% and $2 each, and on more codes than they agree. Such a plan holds its lines to the lower of
++  two codes or more, by 5% and $2 each, and on more codes than they agree. Its own amounts are read on its physicians'
++  lines only. A PA's or NP's lines never make them, so a group seen mostly by a PA paid 85% is no schedule of its own.
++  The clinician is typed as detection types one: by Medicare's payments, else a Medicare Advantage plan's, else the
++  taxonomy its 837s state. Such a plan holds its lines to the lower of
+   its own amount for the code and the payer's rate (a plan that pays more never makes a line short), and its own lines
+   must prove that amount as the payer's lines prove a rate. A line of such a plan that shows no amount of its own for
+   the code goes in the row's note, never on the table: nothing proves it short. A few lines of any other plan make no
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index aff55626257b63df9f68b6f712cd2358665fa02e..7d8316bf60aa2fb67b781c2a12ef409349ed765f 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7684,12 +7684,14 @@ def _second_end(conn: sqlite3.Connection, second: str, svc: str | None, first_pa
+ ALLOWED_SQL = """CASE WHEN b.line_key IS NOT NULL THEN MAX(l.allowed_cents, l.charge_cents - COALESCE(b.payer_adj, 0))
+                       ELSE COALESCE(l.allowed_cents, 0) END"""
+ # the place of service of a line as detection reads it (detect.load, _fill_setting): the remittance's own (CLP08), else
+-# that of the claim id's latest 837 (temp.sc_pos), which is never read over the remittance's. Last, the line's rank as a
+-# later procedure (temp.sc_mppr: None for any other line)
++# that of the claim id's latest 837 (temp.sc_pos), which is never read over the remittance's. Then the line's rank as a
++# later procedure (temp.sc_mppr: None for any other line), and its clinician (a PA's or NP's lines make no plan's own
++# amounts: _clinician_types)
+ SHORT_PAY_SQL = f"""SELECT l.line_key, l.patient_control_number, l.service_date, l.procedure_code, l.payment_date, l.payer_name,
+                           c.claim_filing_indicator, {ALLOWED_SQL}, COALESCE(l.paid_cents, 0), l.modifiers,
+                           c.contract_class, c.payer_id, COALESCE(l.charge_cents, 0), l.line_control_number,
+-                          NULLIF(TRIM(c.group_number), ''), l.payer_id, COALESCE(NULLIF(c.facility_type_code, ''), p.pos), m.rk
++                          NULLIF(TRIM(c.group_number), ''), l.payer_id, COALESCE(NULLIF(c.facility_type_code, ''), p.pos), m.rk,
++                          l.rendering_provider_npi
+                    FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
+                    LEFT JOIN temp.sc_b6 b ON b.line_key = l.line_key LEFT JOIN temp.sc_pos p ON p.pcn = l.patient_control_number
+                    LEFT JOIN temp.sc_mppr m ON m.line_key = l.line_key
+@@ -7791,6 +7793,11 @@ class _Plans:
+             got = self._base[k] = p.rate_base if p else _group_kind(name, cfi)[0]
+         return got
+ 
++    def kind(self, name, cfi, cc, pid) -> str | None:
++        """The kind of a line's rate base (a Medicare Advantage plan's, whatever it was filed as: _clinician_types)."""
++        p = self._product(name, cfi, cc, None, pid)[0]
++        return p.rate_kind if p else None
++
+     def split(self, name, cfi, cc, grp_no, pid) -> tuple:
+         """The plans a line can be read apart by (insurer_key.split_keys), in detection's order."""
+         return self._product(name, cfi, cc, grp_no, pid)[1]
+@@ -7813,6 +7820,87 @@ class _Plans:
+         return got
+ 
+ 
++# a clinician's type, as detection types one (Detector._type_clinicians, the insurer map 4.4): the usual amounts of these
++# visit codes, each year, against the top clinician's; a middle ratio under TIER_RATIO is a PA's or NP's (Medicare pays them
++# 85 percent). The visits are read on every year's clean answers, as detection reads them (the allowed amount beside
++# temp.sc_b6, so a line before SERVICE_FROM is read as its AMT*B6 stands)
++TIER_CODES, TIER_RATIO = ("99213", "99214", "99203"), 0.92
++TIER_SQL = f"""SELECT l.rendering_provider_npi,
++                      COALESCE(l.service_date,
++                               CASE WHEN l.service_period_start = COALESCE(l.service_period_end, l.service_period_start)
++                                    THEN l.service_period_start END,
++                               CASE WHEN c.statement_from = COALESCE(c.statement_to, c.statement_from) THEN c.statement_from END),
++                      l.payment_date, l.procedure_code, {ALLOWED_SQL}, l.modifiers, l.payer_name, c.claim_filing_indicator,
++                      c.contract_class, l.payer_id
++               FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
++               LEFT JOIN temp.sc_b6 b ON b.line_key = l.line_key
++               WHERE COALESCE(t.superseded, 0) = 0 AND l.procedure_code IN ({','.join(repr(x) for x in TIER_CODES)})
++                 AND l.claim_status_code IN ('1','19') AND COALESCE(l.paid_cents, 0) > 0
++                 AND COALESCE(l.original_procedure_code, '') = '' AND COALESCE(l.rendering_provider_npi, '') <> ''"""
++# the NPIs the remittances give a person's first name for (detection's _person_npis): only those are typed by a plan's
++# amounts or the 837 (a group's NPI stands for clinicians of both types)
++PERSON_SQL = """SELECT DISTINCT rendering_provider_npi FROM claims WHERE rendering_provider_npi IS NOT NULL
++                AND COALESCE(rendering_provider_first, '') <> ''"""
++TAXONOMY_SQL = """SELECT rendering_npi, UPPER(TRIM(rendering_taxonomy)), COUNT(*) FROM claims_837 WHERE rendering_npi IS NOT NULL
++                  AND COALESCE(TRIM(rendering_taxonomy), '') <> '' GROUP BY 1, 2"""
++
++
++def _clinician_types(conn: sqlite3.Connection, plans: _Plans) -> frozenset:
++    """The NPIs of the clinicians detection types as PAs or NPs (Detector._type_clinicians), by the first source that
++    tells: Medicare's payments (each clinician's usual 99213, 99214 and 99203 amounts against the top clinician's, by year
++    and code; a middle ratio under TIER_RATIO), else the same vote on a Medicare Advantage plan's lines (against the top
++    clinician's in the same plan, year and code, where another clinician was paid too), else the taxonomy most of the
++    clinician's 837 claims state (363A a PA, 363L an NP, 20... a physician). The last two type only a person's NPI
++    (PERSON_SQL). Read beside temp.sc_b6. A plan's own amounts are read on its physicians' lines only (_short_pay_lines)."""
++    from .detect import top_of, usual_amount
++
++    def middle(ratios: list) -> str:
++        return "nonphysician" if sorted(ratios)[len(ratios) // 2] < TIER_RATIO else "physician"
++    medicare: dict[tuple, Counter] = defaultdict(Counter)
++    ma: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))
++    priced: dict = {}
++    for npi, svc, paid_on, code, allowed, mods, name, cfi, cc, pid in conn.execute(TIER_SQL):
++        if not allowed or _priced_apart(mods, priced):
++            continue
++        yr = str(svc or paid_on or "")[:4]
++        if _group_kind(name, cfi)[1] == "medicare":
++            medicare[(npi, yr, code)][allowed] += 1
++        elif plans.kind(name, cfi, cc, pid) == "medicare_advantage":
++            ma[(plans.base(name, cfi, cc, pid), yr, code)][npi][allowed] += 1
++    modes = {k: usual_amount(cnt)[0] for k, cnt in medicare.items()}
++    top: dict[tuple, int] = {}
++    for (_npi, yr, code), mode in modes.items():
++        top[(yr, code)] = max(top.get((yr, code), 0), mode)
++    votes: dict[str, list] = defaultdict(list)
++    for (npi, yr, code), mode in modes.items():
++        if top[(yr, code)]:
++            votes[npi].append(mode / top[(yr, code)])
++    tier = {npi: middle(r) for npi, r in votes.items()}
++    person = {r[0] for r in conn.execute(PERSON_SQL)}
++    votes = defaultdict(list)
++    for per_npi in ma.values():
++        if len(per_npi) < 2:
++            continue                        # the only clinician the plan paid: nobody to be measured against
++        cell = {npi: usual_amount(cnt)[0] for npi, cnt in per_npi.items()}
++        best = max(cell.values())
++        for npi, mode in cell.items():
++            if best and npi not in tier and npi in person:
++                votes[npi].append(mode / best)
++    tier.update((npi, middle(r)) for npi, r in votes.items())
++    if "rendering_taxonomy" in _cols(conn, "claims_837"):
++        tax: dict[str, Counter] = defaultdict(Counter)
++        for npi, code, n in conn.execute(TAXONOMY_SQL):
++            if npi not in tier and npi in person:
++                tax[npi][code] += n
++        for npi, cnt in tax.items():
++            code = top_of(cnt)[0]
++            if code.startswith(("363A", "363L")):
++                tier[npi] = "nonphysician"
++            elif code.startswith("20"):
++                tier[npi] = "physician"
++    return frozenset(npi for npi, t in tier.items() if t == "nonphysician")
++
++
+ def _own_amount(cnt: Counter | None, code: str) -> int | None:
+     """A plan's own amount for a code that year in a setting, as detection reads one (_plan_schedules): the payer's full
+     rate (detect.full_rate) of PLAN_APART_MIN of its lines or more, SHORT_PAY_SHARE of them at it; None where it shows none."""
+@@ -8165,7 +8253,9 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     whose contract class names another line of business is read in that line's base). A line of a plan detection reads
+     apart, a schedule of its own (its employer group, product type or contract class, with PLAN_APART_LINES clean first
+     procedures or more whose own amounts differ from its base's rates on two codes or more, and on more codes than they
+-    agree: _read_apart), is held to the lower of the plan's own amount for the code and its base's rate, proven by the
++    agree: _read_apart; its own amounts are read on its physicians' lines only, never a PA's or NP's, the clinician typed
++    as detection types one: _clinician_types), is held to the lower of the plan's own amount for the code and its base's
++    rate, proven by the
+     plan's own lines (a plan that pays more never makes a line short); where the plan shows no amount of its own for the
+     code, nothing proves the line short and it is counted apart with the lines short of a rate too few lines show. A few
+     lines of an employer group, a product type or a contract class make no rate of their own, and their lines are held
+@@ -8242,7 +8332,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     later_paid: dict[tuple, Counter] = defaultdict(Counter)
+     priced: dict = {}
+     for (_lk, _pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, _grp_no,
+-         lpid, pos, rk) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
++         lpid, pos, rk, _npi) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
+         if allowed <= 0:
+             continue
+         plain = not (mods and mods not in ("[]", ""))
+@@ -8285,7 +8375,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     splits = {tuple(r[:5]): (int(r[5] or 0), int(r[6] or 0)) for r in conn.execute(SPLIT_SQL, (SERVICE_FROM,))}
+     short = []
+     for (lk, pcn, svc, code, paid_on, name, cfi, allowed, paid, mods, cc, pid, charge, lcn, grp_no,
+-         lpid, pos, rk) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
++         lpid, pos, rk, _npi) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
+         if (mods and mods not in ("[]", "")) or is_facility(pcn) or allowed <= 0:
+             continue
+         base, yr, setting = plans.base(name, cfi, cc, lpid), str(svc)[:4], pos_class(pos)
+@@ -8355,9 +8445,10 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     if want or groups:
+         from .codes import component_of
+         codes_years = {(w[1], w[2]) for w in want}
++        pa_np = _clinician_types(conn, plans) if groups else frozenset()
+         parts: dict = {}                    # each modifiers value's part of the service (26, TC or the whole), remembered
+         for (_lk, pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, grp_no,
+-             lpid, pos, rk) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
++             lpid, pos, rk, npi) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
+             if allowed <= 0:
+                 continue
+             yr, setting = str(svc)[:4], pos_class(pos)
+@@ -8384,7 +8475,9 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                     base = plans.base(name, cfi, cc, lpid)
+                 plan_size[k] += 1
+                 plan_home[k][base] += 1
+-                if plain:
++                if plain and npi not in pa_np:
++                    # its own amounts on its physicians' lines only, as detection reads them (_plan_schedules): a PA's or
++                    # NP's 85 percent made a group of the payer's rates look like a schedule of its own
+                     plan_amt[k][(code, yr, setting)][allowed] += 1
+                 if (k, code, yr, setting) in plan_want:
+                     plan_clean[(k, code, yr, setting)][allowed] += 1
+diff --git a/tests/test_audit_review_fixes_short_payments.py b/tests/test_audit_review_fixes_short_payments.py
+index ab25d0b34d9090449e40596cb2c1e0190b192ab8..5f60b0500b7ed8890c354783ba318c12318770a8 100644
+--- a/tests/test_audit_review_fixes_short_payments.py
++++ b/tests/test_audit_review_fixes_short_payments.py
+@@ -547,3 +547,141 @@ def test_a_later_claim_billing_the_lines_unit_beside_another_lesion_pays_the_oth
+     if item["work_state"] not in ("work_now", "waiting"):
+         assert [(x["key"], x["cents"], x["finding_id"]) for x in gaps(kind.conn, "short_payments")] == [
+             (SHORT_LESION, 5000, item["finding_id"])], item
++
++
++# ============================================================================== short_payments-1, reviewed again (13 Dec)
++# The review of the fix found four more places where the audit read a plan otherwise than detection does: a group's PA or
++# NP visits made its own amounts (P1), a product type was read on the lines an employer group read apart already holds
++# (P6), the owner's routine-rate question counted the lines of a plan read apart as the payer's own (P3), and a product's
++# own amount (K12) left out its lines on the deductible (P2). Each world below is read by the audit with no item on file,
++# then by the real detection, then by the audit again.
++MD, PA = "1111111116", "2222222224"         # an invented physician and an invented PA (NPIs of the right shape only)
++
++
++def _seen(c, n: int, code: str, paid: float, *, npi: str | None = None, group: str | None = None, cfi: str = "CI",
++          state: str | None = None, allowed: float | None = None, adj: list | None = None, payer: str = "TESTCARE HEALTH",
++          payer_id: str = "TC001", plan: str | None = None, svc: str = SP_SVC, paid_on: str = SP_PAID) -> str:
++    """One one-unit visit of bill ZZ00T<n> charged $250, allowed what it paid unless `allowed` says otherwise (the rest
++    contractual), seen by the clinician `npi`, of the employer group (REF*1L), contract class (REF*CE) and filing
++    indicator given, in an office of the state given (its 837's service facility)."""
++    pcn = f"ZZ00T{n:04d}C001"
++    al = paid if allowed is None else allowed
++    adj = adj if adj is not None else [("CO", "45", round(250 - al, 2))]
++    lk = remit(c, paid_on, pcn, [(code, 250, paid, adj, svc, {} if allowed is None else {"allowed": allowed})], npi=npi,
++               payer=payer, payer_id=payer_id, cfi=cfi)[0]
++    if group or plan:
++        c.execute("UPDATE claims SET group_number = ?, contract_class = ? WHERE claim_key = (SELECT claim_key FROM lines "
++                  "WHERE line_key = ?)", (group, plan, lk))
++    if state:
++        from remitwatch import x12_837
++        x12_837.ensure_schema(c)
++        c.execute("""INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code, payer_name,
++                     payer_id, facility_name, facility_state, billing_state) VALUES (?,?,?,?,?,?,?,?,?)""",
++                  (f"K837-{pcn}", pcn, svc, "1", payer, payer_id, "TEST OFFICE", state, "KY"))
++    c.commit()
++    return lk
++
++
++def _all_items(c) -> list[tuple]:
++    """Detection's items for a payer's rate, open or not: (signal, claim id or None, dollars, list, status)."""
++    return sorted((tuple(r) for r in c.execute(f"""SELECT signal, patient_control_number, shortfall_cents, work_state, status
++                                FROM findings WHERE signal IN ({','.join('?' * len(RATE_ITEMS))}) AND COALESCE(stale, 0) = 0""",
++                                                RATE_ITEMS)), key=lambda x: (x[0], str(x[1])))
++
++
++def _person(c, npi: str) -> None:
++    """The remittances give the clinician a person's first name (NM1*82*1): detection types only a person's NPI by a plan's
++    amounts or the 837 (a group's NPI stands for clinicians of both types)."""
++    c.execute("UPDATE claims SET rendering_provider_first = 'TEST' WHERE rendering_provider_npi = ?", (npi,))
++    c.commit()
++
++
++def _type_pa(c, source: str) -> None:
++    """The PA typed as detection types a clinician, by one source: Medicare's payments (its 99213 and 99214 at 85 percent of
++    the physician's), a Medicare Advantage plan's (the same, filed CLP06 16), or the taxonomy its 837s state (363A). The
++    last two type only a person's NPI (_person, once the PA's claims are on file)."""
++    n = 9000
++    if source in ("medicare", "medicare_advantage"):
++        payer = ("MEDICARE", "MED01", "MB") if source == "medicare" else ("TESTCARE HEALTH", "TC001", "16")
++        for npi, share in ((MD, 1.0), (PA, 0.85)):
++            for code, amt in (("99213", 100), ("99214", 140)):
++                for _ in range(5):
++                    _seen(c, n, code, round(amt * share, 2), npi=npi, payer=payer[0], payer_id=payer[1], cfi=payer[2],
++                          svc="2026-02-01", paid_on="2026-02-05")
++                    n += 1
++    else:
++        from remitwatch import x12_837
++        x12_837.ensure_schema(c)
++        if "rendering_taxonomy" not in {r[1] for r in c.execute("PRAGMA table_info(claims_837)")}:
++            c.execute("ALTER TABLE claims_837 ADD COLUMN rendering_taxonomy TEXT")
++        for k in range(3):
++            c.execute("""INSERT INTO claims_837 (claim_837_key, patient_control_number, rendering_npi, rendering_taxonomy,
++                         frequency_code, bht_created, service_date) VALUES (?,?,?,?,'1','2026-02-01','2026-02-01')""",
++                      (f"T837-{k}", f"ZZ00T{9500 + k:04d}C001", PA, "363A00000X"))
++        c.commit()
++
++
++def _pa_group_world(c) -> None:
++    """The payer's rates: 99213 $120 and 99214 $170 (sixty of the physician's visits of each, and ten of the PA's at 85
++    percent). An employer group (REF*1L) has seven of the PA's visits of each code at 85 percent and three of the
++    physician's at the payer's rates; the physician's 99213 of the group (bill 31) is allowed $110, $10 short."""
++    n = 1000
++    for code, full in (("99213", 120), ("99214", 170)):
++        for _ in range(60):
++            _seen(c, n, code, full, npi=MD, svc="2026-02-01", paid_on="2026-02-05"); n += 1
++        for _ in range(10):
++            _seen(c, n, code, round(full * 0.85, 2), npi=PA, svc="2026-02-01", paid_on="2026-02-05"); n += 1
++        for _ in range(7):
++            _seen(c, n, code, round(full * 0.85, 2), npi=PA, group="BIG777"); n += 1
++        for _ in range(3):
++            _seen(c, n, code, full, npi=MD, group="BIG777"); n += 1
++    _seen(c, 31, "99213", 110, npi=MD, group="BIG777")
++
++
++@pytest.mark.parametrize("source", ["medicare", "medicare_advantage", "837"])
++def test_a_groups_pa_visits_never_make_its_own_amounts(kind, source):
++    """P1. Detection reads a plan's own amounts on its physicians' lines only: a PA's or NP's lines (the clinician typed as
++    detection types one: Medicare's payments, else a Medicare Advantage plan's, else the 837's taxonomy) never make them.
++    The group's physicians are paid the payer's rates, so it is no schedule of its own, and its physician's visit allowed
++    $110 is $10 short of $120 (Work now). The audit read the group's own amounts on every line, the PA's 85 percent among
++    them: two codes differed, it read the group apart, held the visit to $102 and dropped it, no gap and nothing listed."""
++    c = kind.conn
++    _type_pa(c, source)
++    _pa_group_world(c)
++    if source != "medicare":
++        _person(c, PA)
++    before = _row(kind)
++    assert (before["gap_n"], before["gap_cents"]) == (1, 1000), (source, before)
++    _detect(kind)
++    assert ("UNDERPAID_VS_OWN_RATE", "ZZ00T0031C001", 1000, "work_now", "open") in _all_items(kind.conn), source
++    after = _row(kind)
++    assert (after["listed_n"], after["listed_cents"], after["gap_n"]) == (1, 1000, 0), (source, after)
++
++
++@pytest.mark.parametrize("lines", [12, 25])
++def test_a_group_paying_its_physicians_85_percent_of_the_payers_rates_is_a_schedule_of_its_own(kind, lines):
++    """The other side of P1: an employer group whose physician is paid 85 percent of the payer's rates on both codes ($102
++    and $144.50, as a product at 110 percent of Medicare's fees beside a network at 130 would be) pays a schedule of its
++    own, whatever the amount: detection reads it apart, and its physician's visit allowed $90 is $12 short of the
++    group's $102, never $30 of the payer's $120. On twelve lines of each code its rate is not proven (twenty are needed):
++    detection lists nothing and the audit counts the $12 apart in the row's note. On twenty-five it lists $12. (Reading a
++    PA's or NP's line by its amount alone, 85 percent of the payer's rate, would leave this group's own amounts out.)"""
++    c = kind.conn
++    _type_pa(c, "medicare")
++    n = 1000
++    for code, full in (("99213", 120), ("99214", 170)):
++        for _ in range(60):
++            _seen(c, n, code, full, npi=MD, svc="2026-02-01", paid_on="2026-02-05"); n += 1
++        for _ in range(10):
++            _seen(c, n, code, round(full * 0.85, 2), npi=PA, svc="2026-02-01", paid_on="2026-02-05"); n += 1
++        for _ in range(lines):
++            _seen(c, n, code, round(full * 0.85, 2), npi=MD, group="BIG777"); n += 1
++    _seen(c, 31, "99213", 90, npi=MD, group="BIG777")
++    kind.reopen()
++    r = audit(kind.conn, SP_TODAY)["rows"]["short_payments"]
++    want = (0, 0, 1, 1200) if lines == 12 else (1, 1200, 0, 0)
++    assert (r["gap_n"], r["gap_cents"], r.get("thin_rate_n"), r.get("thin_rate_cents")) == want, (lines, r)
++    _detect(kind)
++    assert _work_now(kind.conn) == ([] if lines == 12 else [("UNDERPAID_VS_OWN_RATE", "ZZ00T0031C001", 1200)]), lines
++    after = _row(kind)
++    assert (after["listed_n"], after["listed_cents"], after["gap_n"]) == ((0, 0, 0) if lines == 12 else (1, 1200, 0)), after
+-- 
+2.43.0
+

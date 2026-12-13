@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 15:57:56 +0000
-Subject: [PATCH 3/8] Money on the table: a service a Work now item lists is
+Subject: [PATCH 03/16] Money on the table: a service a Work now item lists is
  listed, whatever a decision on its other reading
 
 When neither reading of one service is a gap (EMA's write-off and the 835's denial line, on one bill or two),

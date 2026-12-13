@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 14:28:48 +0000
-Subject: [PATCH 2/3] Audit: CO-42 or B6 alone on a line nothing paid is a
+Subject: [PATCH 2/4] Audit: CO-42 or B6 alone on a line nothing paid is a
  denial, as detection lists it
 
 The weekly self-audit read CO-42 (charges above the payer's fee schedule) and B6 (a cut for the type of clinician) as

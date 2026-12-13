@@ -1,0 +1,145 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 21:22:28 +0000
+Subject: [PATCH 7/9] Audit: the short-payment rule's plan counts take less
+ memory
+
+What changed for the owner: nothing on the page. The three fixes before this one
+count each clean first procedure of the plans the short lines need in its cell
+(its plans and its base). On an invented store of 150,000 lines with 10,000
+short ones, the rule's peak (Python's own allocations) rose from 45 MB to 78 MB;
+the audit's peak is this rule, on the serverless host's tidy run.
+
+What the rule now does: the same, in flat counts. A cell's own amounts and clean
+amounts are one count per cell, code, year, setting and amount; the clean amounts
+are kept only for a short line's code and plans, and the routine count only at a
+routine candidate's own amount in its base; one string is kept per code and year.
+The same store now peaks at 56 MB and gives the same row (780 lines, the same
+dollars, the same lines counted apart), in the same time.
+
+Tests: the short-payment files and the docs pass unchanged (924 passed). Break
+checks: keeping no clean amounts fails six of the new cases, keeping no routine
+count fails six; each restored exactly.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py | 53 +++++++++++++++++++++++++++--------------
+ 1 file changed, 35 insertions(+), 18 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index caa324857dfac1a98fd794959969d05ddf04237d..c350df54082e589d264b29f47e8cdefb186e495f 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -8470,13 +8470,19 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+         del held_by
+     del prod_n, big
+     # each clean first procedure of those plans is counted once, in its cell (its plans and its base): its own amounts
+-    # (on the codes a rate is read for, and the short lines' own) and, for the short lines' codes, its clean amounts
+-    short_cys = {(x[2], str(x[1])[:4], x[13]) for x in short}
+-    keep_cys = {k[1:] for k in rates} | short_cys
++    # (on the codes a rate is read for, and the short lines' own); for a short line's code and plan, its clean amounts
++    # (its plan's proof and routine amount); and at a routine candidate's amount in its base, how many (those the plans
++    # read apart hold are no lines of the payer's own)
++    plan_want = {(k, x[2], str(x[1])[:4], x[13]) for x in short for k in plans.split(x[4], x[5], x[7], x[10], x[11])}
++    routine_want = {(plans.base(x[4], x[5], x[7], x[11]), x[2], str(x[1])[:4], x[13], x[6]) for x in short
++                    if x[15] is None and x[17] >= ROUTINE_MIN_LINES}
++    keep_cys = {k[1:] for k in rates} | {(x[2], str(x[1])[:4], x[13]) for x in short}
+     own: dict[tuple, Counter] = defaultdict(Counter)
+     cell_n: Counter = Counter()                                             # (plans, base) -> clean first procedures
+-    cell_amt: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))  # ... -> (code, year, setting) -> plain amounts
+-    cell_clean: dict[tuple, Counter] = defaultdict(Counter)                 # ... + (code, year, setting) -> clean amounts
++    cell_amt: Counter = Counter()           # (plans, base, code, year, setting, amount) -> plain lines at it
++    cell_clean: Counter = Counter()         # (plans, base, code, year, setting, amount) -> clean lines at it
++    cell_routine: Counter = Counter()       # ... -> clean lines at a routine candidate's amount
++    pool: dict = {}                         # one string per code and year: each row's own would be kept in every key
+     if want or need:
+         from .codes import component_of
+         codes_years = {(w[1], w[2]) for w in want}
+@@ -8489,6 +8495,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+             if allowed <= 0:
+                 continue
+             yr, setting = str(svc)[:4], pos_class(pos)
++            yr, code = pool.setdefault(yr, yr), pool.setdefault(code, code)
+             if (code, yr) in codes_years:
+                 part = parts.get(mods)
+                 if part is None:
+@@ -8507,15 +8514,18 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+             ks = plans.split(name, cfi, cc, grp_no, lpid)
+             if not any(k in need for k in ks):
+                 continue
+-            cell = (ks, plans.base(name, cfi, cc, lpid))
++            base = plans.base(name, cfi, cc, lpid)
++            cell = (ks, base)
+             cell_n[cell] += 1
+             cys = (code, yr, setting)
+             if plain and npi not in pa_np and cys in keep_cys:
+                 # its own amounts on its physicians' lines only, as detection reads them (_plan_schedules): a PA's or
+                 # NP's 85 percent made a group of the payer's rates look like a schedule of its own
+-                cell_amt[cell][cys][allowed] += 1
+-            if cys in short_cys:
+-                cell_clean[cell + cys][allowed] += 1
++                cell_amt[cell + cys + (allowed,)] += 1
++            if any((k,) + cys in plan_want for k in ks):
++                cell_clean[cell + cys + (allowed,)] += 1
++            if (base,) + cys + (allowed,) in routine_want:
++                cell_routine[cell + cys + (allowed,)] += 1
+     # each dimension in turn, on the cells no plan read apart before holds: a product type read on the lines of an employer
+     # group read apart (whose own amounts they are) took the group's schedule for the type's, and held its other lines to it
+     apart: set = set()
+@@ -8524,27 +8534,34 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+         size: Counter = Counter()
+         home: dict[tuple, Counter] = defaultdict(Counter)
+         amt: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))
++        mine: dict[tuple, tuple] = {}       # cell -> the plan of this dimension it counts for
+         for (ks, b), n in cell_n.items():
+             k = next((x for x in ks if x[0] == dim), None)
+             if k is None or k not in need or any(x in apart for x in ks):
+                 continue
++            mine[(ks, b)] = k
+             size[k] += n
+             home[k][b] += n
+-            for cys, cnt in cell_amt.get((ks, b), {}).items():
+-                amt[k][cys].update(cnt)
++        for (ks, b, *cys, allowed), n in cell_amt.items():
++            k = mine.get((ks, b))
++            if k is not None:
++                amt[k][tuple(cys)][allowed] += n
++        del mine
+         for k, n in size.items():
+             if _read_apart(amt[k], n, home[k], rates):
+                 apart.add(k)
+                 plan_amt[k] = amt[k]
+     del cell_amt, cell_n
+     plan_clean: dict[tuple, Counter] = defaultdict(Counter)    # (plan, code, year, setting) -> the clean amounts it holds
+-    taken: dict[tuple, Counter] = defaultdict(Counter)         # (base, code, year, setting) -> those the plans hold there
+-    for (ks, b, *cys), cnt in cell_clean.items():
++    for (ks, _b, *cys, allowed), n in cell_clean.items():
+         k = next((x for x in ks if x in apart), None)
+         if k is not None:
+-            plan_clean[(k, *cys)].update(cnt)
+-            taken[(b, *cys)].update(cnt)
+-    del cell_clean
++            plan_clean[(k, *cys)][allowed] += n
++    taken: Counter = Counter()              # (base, code, year, setting, amount) -> those lines the plans hold there
++    for (ks, *rest), n in cell_routine.items():
++        if any(x in apart for x in ks):
++            taken[tuple(rest)] += n
++    del cell_clean, cell_routine
+     out = []
+     for (pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share, thin,
+          at_amount, lk) in short:
+@@ -8553,8 +8570,8 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+         plan = next((k for k in plans.split(name, cfi, cc, grp_no, lpid) if k in apart), None)
+         # the payer's routine lower amount, on its own lines: those of the plans read apart left out (detection's
+         # SECOND_RATE counts the lines of the line's rate group, and a plan read apart is a rate group of its own)
+-        held = taken.get((plans.base(name, cfi, cc, lpid), code, yr, setting))
+-        routine = at_amount - (held.get(allowed, 0) if held else 0) >= ROUTINE_MIN_LINES
++        held = taken.get((plans.base(name, cfi, cc, lpid), code, yr, setting, allowed), 0)
++        routine = at_amount - held >= ROUTINE_MIN_LINES
+         if plan is not None:
+             # a plan that pays a schedule of its own, read apart as detection reads one: the line is held to the lower of
+             # the plan's own amount for the code and its base's rate (a plan that pays more never makes a line short), and
+-- 
+2.43.0
+

@@ -1,0 +1,458 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 23:25:44 +0000
+Subject: [PATCH 13/16] Money on the table: a second payer's denial is a line
+ of its own beside EMA's write-off of the first payer's denial
+
+The fifth review (r3-second-payer-denial-takes-write-off): on one key, a second payer's denial of the share the first
+payer left (_second_denials) and EMA's write-off of the first payer's denial had one identity, so the newer-denial
+rule read them as two readings of one denial and the second payer's line took the write-off's. When the write-off was
+decided, its dollars left every figure (a $60 line held became one $10 gap); under two bills and past the windows the
+same identity merged or dropped one payer's money too.
+
+A line now says whose turn its money is (_turn): 'second' on a second payer's denial and on EMA's write-off of a denial
+the second payer on file sent (one denial read twice, still one line); the category's turn otherwise. The identity,
+the write-offs' service map, and the lines past their windows (the past tuple carries the turn) all use it, so two
+payers' money on one service is two lines inside and past their windows, on one key or under two bills, and the
+newer-denial rule only ever compares one payer's lines. The stored lists keep no turn, so a second payer's line is
+also read by the identity its category gives (the same gap week to week), and a second line of one row on a service
+is stored under its key with its row and turn (never two lines under one key).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 127 +++++++++++++++++---------
+ tests/test_audit_more_writeoffs.py | 142 ++++++++++++++++++++++++++++-
+ 2 files changed, 224 insertions(+), 45 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index be13b524259975dc0cf9e0f200f563fbd58c0d10..b3b15a0463292d2a259073d18e73e739ae1f22c6 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5590,12 +5590,13 @@ ON_TABLE_KINDS = ("collect", "post")
+ # either is one; the denial EMA wrote off dated by the 835 EMA posted, one posted before the payment date it carries too:
+ # the fourth review); an automatic write-off dated and sized by the payer that denied it, its window run from that payer's
+ # remittance, a write-off pattern read with the line's first modifier, and a Medicaid second payer's denial counted up to
+-# Medicaid's rate (AW9b, AW2, AW6c, AW8 (ii)); a short payment read in its setting and a later procedure held to the
+-# payer's own share of the rate (SP3, SP8). A rule that only takes lines out, holds them or counts them apart (AW6a,
+-# AW9a, AW10, SP6; one service under two bills counted once, inside a window or past it; one service a Work now item
+-# lists counted as listed; an older denial never taking a line from the write-off's reading, and two of EMA's lines of
+-# one service counted past their windows as two, even while one that names the other's bill is inside its own: the
+-# merge's third and fourth reviews) needs no new version.
++# Medicaid's rate (AW9b, AW2, AW6c, AW8 (ii)); a second payer's denial counted beside the first payer's money on the
++# same service, never in its line (the merge's fifth review); a short payment read in its setting and a later procedure
++# held to the payer's own share of the rate (SP3, SP8). A rule that only takes lines out, holds them or counts them
++# apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once, inside a window or past it; one service a
++# Work now item lists counted as listed; an older denial never taking a line from the write-off's reading, and two of
++# EMA's lines of one service counted past their windows as two, even while one that names the other's bill is inside
++# its own: the merge's third and fourth reviews) needs no new version.
+ # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
+ AUDIT_VERSION = "4"
+ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
+@@ -5610,7 +5611,8 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "work it was about, never a later denial of the same service, even where EMA wrote off the earlier "
+                         "one; an automatic write-off dated and sized by the payer that denied it, its window run from that "
+                         "payer's remittance, a write-off pattern read with the modifier the line was billed with, and a "
+-                        "Medicaid second payer's denial counted up to Medicaid's rate; a short payment read in its setting "
++                        "Medicaid second payer's denial counted up to Medicaid's rate; a second payer's denial counted "
++                        "beside the first payer's money on the same service; a short payment read in its setting "
+                         "(a facility line held to the payer's facility rate), and a later procedure held to the payer's "
+                         "own share of its rate"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+@@ -5660,21 +5662,36 @@ NEXT_PAYER = frozenset({"secondary_not_billed", "open_balance_in_window"})
+ 
+ 
+ def _turn_of(category: Any) -> str:
+-    """Whose turn the money of a line is: a next payer's ('next': NEXT_PAYER) or the first payer's ('first': a denial, a
+-    write-off, a takeback, a short payment, a claim never answered; and the money to post, owed back or withheld)."""
++    """Whose turn the money of a line is, by its category: a next payer's ('next': NEXT_PAYER) or the first payer's
++    ('first': a denial, a write-off, a takeback, a short payment, a claim never answered; and the money to post, owed back
++    or withheld). A second payer's denial says so on its line (_turn)."""
+     return "next" if str(category or "") in NEXT_PAYER else "first"
+ 
+ 
++def _turn(ln: dict) -> str:
++    """Whose turn a line's money is: 'second' on a second payer's denial of the share the first payer left (its 835's
++    line, _second_denials, and EMA's write-off of a denial the second payer on file sent, _cov_auto_writeoffs: one denial
++    read twice), else its category's (_turn_of). The second payer's money is never the first payer's on the same service:
++    a line of each is two lines (_one_per_kind), inside their windows or past them."""
++    return str(ln.get("turn") or _turn_of(ln.get("category")))
++
++
+ def _ident(ln: dict) -> tuple[str, str, str]:
+-    """A line's identity among the audit's lines: its service's key, its kind of money and whose turn the money is."""
+-    return ln["key"], _kind_of(ln), _turn_of(ln.get("category"))
++    """A line's identity among the audit's lines: its service's key, its kind of money and whose turn the money is
++    (_turn)."""
++    return ln["key"], _kind_of(ln), _turn(ln)
+ 
+ 
+ def _idents(ln: dict) -> list[tuple[str, str, str]]:
+     """A line's identity (_ident) and, for one service under two bills, the other bill's (_one_service: 'also'): a gap is
+-    the same line as last week's, or as an earlier run's of the week, under either bill."""
+-    kind, turn = _kind_of(ln), _turn_of(ln.get("category"))
+-    return [_ident(ln)] + [(k, kind, turn) for k in ln.get("also") or ()]
++    the same line as last week's, or as an earlier run's of the week, under either bill. The stored lists keep no turn
++    (_line_id reads it from a line's category), so a second payer's denial is also the identity its category gives: the
++    same line as its own stored one. A first payer's line of the same kind stored on the service reads as it too, so a gap
++    of one of the two payers new beside the other's earlier gap is not flagged new (it is listed and counted all the
++    same)."""
++    kind = _kind_of(ln)
++    turns = dict.fromkeys((_turn(ln), _turn_of(ln.get("category"))))
++    return [(k, kind, t) for k in [ln["key"]] + list(ln.get("also") or ()) for t in turns]
+ 
+ 
+ def _rank(category: Any) -> int:
+@@ -5704,7 +5721,7 @@ def _write_offs(lines: list[dict], past: Iterable[tuple]) -> list[tuple[tuple, t
+     the keys of the bills of the 835s EMA posted on it that answered another claim id of the same service
+     (_Facts.posted_835)."""
+     wos = [(_ident(ln), tuple(ln.get("alt") or ())) for ln in lines if ln.get("category") == "auto_written_off_appealable"]
+-    wos += [((p[0], ROWS[row_of(p[1])]["kind"], _turn_of(p[1])), tuple(p[9] or ())) for p in past
++    wos += [((p[0], ROWS[row_of(p[1])]["kind"], p[10]), tuple(p[9] or ())) for p in past
+             if p[1] == "auto_written_off_appealable"]
+     return wos
+ 
+@@ -5762,9 +5779,10 @@ class _Inside(NamedTuple):
+ 
+ def _one_per_kind(lines: list[dict], past: Iterable[tuple] = ()) -> tuple[list[dict], _Inside]:
+     """The audit's lines, one per service (its key), kind of money (its row's: to collect, to post, owed back, withheld)
+-    and payer whose turn it is (_turn_of: the first payer's money, or a next payer's), in CATEGORY_ORDER. Two rules that
+-    find the same kind of one payer's money on one service find the same dollars: they are counted once, by the first of
+-    CATEGORY_ORDER (the answer key's R20). A denial and EMA's write-off of it are two readings of one denial (the
++    and payer whose turn it is (_turn: the first payer's money, a second payer's denial, or a next payer's), in
++    CATEGORY_ORDER. Two rules that find the same kind of one payer's money on one service find the same dollars: they are
++    counted once, by the first of CATEGORY_ORDER (the answer key's R20). A denial and EMA's write-off of it are two readings
++    of one denial (the
+     write-off's by the denial EMA wrote off, with every item that holds it, the other bill's too; the 835's line's by its
+     own bill's items and its newest denial). The write-off's reading counts them, unless the payer denied the service
+     again after the denial EMA wrote off: then the one _counts_first puts first counts them, a gap when either reading
+@@ -5773,13 +5791,15 @@ def _one_per_kind(lines: list[dict], past: Iterable[tuple] = ()) -> tuple[list[d
+     write-off of a denial whose 835 answered another bill of the same service and that 835's own line under its bill are
+     counted once too (_one_service; the write-offs past their window among `past` name them as well). Lines of different
+     kinds, or of two payers, on one service are different money (a check EMA posted short and a short payment against
+-    the payer's own rate; a short payment and the coinsurance the second payer owes): each stays, in its own row, judged
+-    by that service's items. A next payer's line sized from EMA's balance (basis 'ema': no 835 named its share) keeps
+-    only what is left beyond the first payer's own line on the service (unless EMA wrote that line's money off by its
+-    posting rule: then its balance never held it). Each line gets the key the audit's lists store it under ('skey'): its
+-    service's key, and for a second line on one service the key with its row added (a list keeps one line per key).
+-    Returns the lines and what the rules found inside a window (_Inside: _past_window counts a service once). The lines
+-    are changed in place (no copy: the tidy run's memory)."""
++    the payer's own rate; a short payment and the coinsurance the second payer owes; EMA's write-off of the first payer's
++    denial and the second payer's denial of the share the first payer left): each stays, judged by that service's items,
++    in its own row or beside the other in one. A next payer's line sized from EMA's balance (basis 'ema': no 835 named
++    its share) keeps only what is left beyond the first payer's own line on the service (unless EMA wrote that line's
++    money off by its posting rule: then its balance never held it). Each line gets the key the audit's lists store it
++    under ('skey'): its service's key, for a second line on one service the key with its row added, and for a second
++    line of that row there (the two payers' denials) its turn too (a list keeps one line per key). Returns the lines and
++    what the rules found inside a window (_Inside: _past_window counts a service once). The lines are changed in place
++    (no copy: the tidy run's memory)."""
+     first: dict[tuple, dict] = {}
+     wrote_off: set[tuple] = set()       # the services whose first line in CATEGORY_ORDER is EMA's write-off
+     for ln in sorted(lines, key=lambda x: _rank(x["category"])):
+@@ -5791,7 +5811,8 @@ def _one_per_kind(lines: list[dict], past: Iterable[tuple] = ()) -> tuple[list[d
+         # the other bill's too; the 835's line reads only its own bill's items. Only a denial the payer sent after the one
+         # EMA wrote off is a matter the write-off's reading cannot see: an older one, or the same, never takes the line
+         # (the write-off's denied_on dates the denial EMA wrote off by the 835 it posted, one posted before the payment
+-        # date it carries too: _cov_auto_writeoffs)
++        # date it carries too: _cov_auto_writeoffs). One identity is one payer's money: a second payer's denial is never a
++        # newer denial of the first payer's write-off (_turn), nor the first payer's of the second's
+         if had is None or (_one_denial(had, ln) and str(ln.get("denied_on") or "") > str(had.get("denied_on") or "")
+                            and _counts_first(ln) < _counts_first(had)):
+             first[ident] = ln
+@@ -5818,15 +5839,25 @@ def _one_per_kind(lines: list[dict], past: Iterable[tuple] = ()) -> tuple[list[d
+                 if left <= 0:
+                     continue
+                 ln["cents"] = left
+-        ln["skey"] = key if key not in stored else f"{key}|{row_of(ln['category'])}"
+-        stored.add(key)
++        ln["skey"] = _skey(key, row_of(ln["category"]), turn, stored)
+         out.append(ln)
+     return out, _Inside(set(first), near, same, ema)
+ 
+ 
++def _skey(key: str, row: str, turn: str, stored: set[str]) -> str:
++    """The key a list stores a line under, not yet taken among `stored` (added to it): its service's key, else the key
++    with its row added, else with its turn too (the two payers' denials on one service are lines of one row). One line
++    per service, kind and turn makes the last one free."""
++    sk = next((k for k in (key, f"{key}|{row}", f"{key}|{row}|{turn}") if k not in stored), f"{key}|{row}|{turn}")
++    stored.add(sk)
++    return sk
++
++
+ def _line_id(key: Any, category: Any) -> tuple[str, str, str]:
+-    """A stored line's identity: its service's key (whatever key it was stored under: _one_per_kind adds a row to a second
+-    line's), its kind of money and whose turn the money is (_ident). A credit's or a month's payment fees' key is its own."""
++    """A stored line's identity: its service's key (whatever key it was stored under: _one_per_kind adds a row, and a turn,
++    to a second line's), its kind of money and whose turn the money is by its category (_turn_of: a list keeps no turn, so
++    a second payer's denial reads as the first payer's money here, and _idents gives it that identity too). A credit's or
++    a month's payment fees' key is its own."""
+     k = str(key or "")
+     if not k.startswith((CREDIT_KEY, FEE_KEY)):
+         k = "|".join(k.split("|")[:3])
+@@ -5865,7 +5896,8 @@ def _past_window(past: list[tuple], inwin: _Inside, idx: dict, today: str) -> tu
+     bills (_same_service) is one service, past its window only when none of its lines is inside one, and EMA's write-off
+     past its window whose 835's line under another bill is inside its own is that line's money (each unit of it), but
+     never when that bill's key is one of EMA's own written-off lines (`inwin.ema`): two of EMA's lines are two services,
+-    each counted past its window when it is. Returns, per row, {n, cents, recent_n, recent_cents, and the lines no usual
++    each counted past its window when it is. A second payer's denial is never the first payer's money (_turn: the turn
++    each line past its window carries). Returns, per row, {n, cents, recent_n, recent_cents, and the lines no usual
+     payment sizes with their charge: unsized_n, unsized_charge_cents, recent_unsized_n, recent_unsized_charge_cents}
+     (recent: closed within PAST_RECENT_DAYS; rows with none left out), the totals over every row, and the recent lines
+     for the list ('past_window', with the item that holds each when there is one)."""
+@@ -5878,9 +5910,9 @@ def _past_window(past: list[tuple], inwin: _Inside, idx: dict, today: str) -> tu
+     def inside(ident: tuple) -> bool:
+         return ident in inwin.lines or ident in inwin.near
+ 
+-    for key, cat, reason, grp, month, cents, deadline, sized, charge, alt in sorted(
++    for key, cat, reason, grp, month, cents, deadline, sized, charge, alt, turn in sorted(
+             past, key=lambda x: (CATEGORY_ORDER.index(x[1]) if x[1] in CATEGORY_ORDER else 99, str(x[0]))):
+-        kind, turn = ROWS[row_of(cat)]["kind"], _turn_of(cat)
++        kind = ROWS[row_of(cat)]["kind"]
+         ident = (key, kind, turn)
+         one = inwin.same.get(ident, ident)      # the service's identity (one service under two bills: the write-off's)
+         if inside(ident) or inside(one) or one in seen or any(
+@@ -5902,10 +5934,9 @@ def _past_window(past: list[tuple], inwin: _Inside, idx: dict, today: str) -> tu
+             ents = _key_entries(idx, key)
+             ents = idx["service"].get(tuple(str(key).split("|"))) if ents is None else ents
+             _how, fid = _held_as(ents or [])
+-            recent.append({"key": key if key not in stored else f"{key}|{row_of(cat)}", "category": cat, "reason": reason,
++            recent.append({"key": _skey(key, row_of(cat), turn, stored), "category": cat, "reason": reason,
+                            "payer_group": grp, "month": month, "cents": int(cents or 0), "deadline": deadline,
+                            "sized": bool(sized), "charge_cents": charge, "finding_id": fid})
+-            stored.add(key)
+     totals = {f: sum(r[f] for r in rows.values()) for f in PAST_FIGURES}
+     return rows, totals, recent
+ 
+@@ -6623,7 +6654,8 @@ class _Facts:
+             return ln
+         sized = ln.get("sized", True) is not False
+         self.past.append((ln["key"], ln["category"], ln.get("reason"), ln.get("payer_group"), ln.get("month"),
+-                          int(ln.get("cents") or 0) if sized else 0, d, sized, _charge_of(ln), tuple(ln.get("alt") or ())))
++                          int(ln.get("cents") or 0) if sized else 0, d, sized, _charge_of(ln), tuple(ln.get("alt") or ()),
++                          _turn(ln)))
+         return None
+ 
+     def close(self) -> None:
+@@ -6849,7 +6881,9 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
+     payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
+     (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. The owner's acceptance
+     of the second payer's policy for the code holds it when its evidence named every reason of the lines that answer
+-    denied (`said`: {(service, answer day, claim): reasons}; _Facts.policy_holds)."""
++    denied (`said`: {(service, answer day, claim): reasons}; _Facts.policy_holds). The second payer's money, never the
++    first payer's ('turn': a line of its own beside EMA's write-off of the first payer's denial or a short payment on the
++    same service: _one_per_kind)."""
+     out = []
+     for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in later.items():
+         if key in first_denied:
+@@ -6878,7 +6912,7 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
+             continue
+         ln = _line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
+                               "month": key[1][:7], "cents": cents, "deadline": deadline,
+-                              "denied_on": str(paid_on or "")[:10]})
++                              "denied_on": str(paid_on or "")[:10], "turn": "second"})
+         if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (said or {}).get((key, str(paid_on), ck)) or (carc,)):
+             ln["held"] = "reason"               # the owner accepted the second payer's policy for the code: the owner decided
+         ln = facts.dated(ln)
+@@ -6909,7 +6943,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     service (the line's own, or the same patient's under another bill: _Facts.posted_835; the newest of two), else that
+     day; a line past it is counted past its window. The payer is the one that denied, whose name EMA posted the first
+     denial's reasons under (_Facts.denier), never EMA's primary payer when that is another payer group: its window, its
+-    usual payment and its rules size and date the line. When that payer is Medicaid as the second payer on file, it owes
++    usual payment and its rules size and date the line. When that payer is the second payer on file, the line is the
++    second payer's money (_turn): a line of its own beside the first payer's on the service, and the same denial as that
++    payer's 835 line (_second_denials), counted once. When that payer is Medicaid as the second payer on file, it owes
+     nothing beyond its own rate (the answer key's R3): the line counts, at Medicaid's usual payment less what came in,
+     only where that usual payment is above what came in, and the share the first payer left is never read as the
+     patient's there (a Medicaid member is never billed for it); with no Medicaid rate on file for the code what it owes
+@@ -6949,12 +6985,15 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # payer, which need not be the payer whose denial EMA posted (a Medicare denial is dated by Medicare's window)
+         by = facts.denier(key, e["den_first"])
+         dgrp, dkind = facts.group_of(by)
+-        second_medicaid = False
++        second = second_medicaid = False
+         if dgrp and not _same_payer(dgrp, grp):
+             sgrp, skind = facts.group_of(e.get("second"))
+-            # Medicaid, the second payer on file, denied the share the first payer left: it owes nothing beyond its own
+-            # rate (the answer key's R3). Detection's C5 leaves out every such line whatever that rate (second_payer_medicaid)
+-            second_medicaid = bool(sgrp) and _same_payer(dgrp, sgrp) and "medicaid" in (skind, dkind)
++            # the second payer on file denied the share the first payer left: its money, never the first payer's (a line of
++            # its own beside the first payer's on the service, and the same denial as its 835's line: _second_denials)
++            second = bool(sgrp) and _same_payer(dgrp, sgrp)
++            # Medicaid, the second payer on file, denied that share: it owes nothing beyond its own rate (the answer key's
++            # R3). Detection's C5 leaves out every such line whatever that rate (second_payer_medicaid)
++            second_medicaid = second and "medicaid" in (skind, dkind)
+             grp, kind, payer, plan = dgrp, dkind or "other", by, None
+         if facts.policy(grp, key[2]) or key[2] == "99024":
+             continue                            # a code the payer never pays; a post-op visit (no fee: nothing to pursue)
+@@ -7058,6 +7097,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+               "sized": bool(usual), "charge_cents": amount, "basis": "ema", "g2211": who, "denied_on": denied_on}
+         if alt:
+             ln["alt"] = alt                     # every reader of the line finds the same items (_line_entries)
++        if second:
++            ln["turn"] = "second"               # the second payer's money (_turn)
+         if only_timely and deadline >= facts.today:
+             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
+                                  "facts": _rule_facts(plan=plan, payer_name=payer)})
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 3caa7de13dec69898022be589516035daa96c8e5..04571d8450be4ad91aed0796b536b7b645170486 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -14,8 +14,11 @@ second review), while an older denial of that bill, or the same one read by one
+ reading of the denial EMA wrote off (the third review), and that denial is dated by the 835 EMA posted, one posted
+ before the payment date it carries too, known by its check or by the reasons and money EMA posted, for a newer denial
+ and a person's decision alike (the fourth review); two of EMA's written-off lines are two lines past their windows,
+-even while one that names the other's bill is inside its own (the fourth review); the window runs from that 835's
+-payment date; and a claim EMA voided with its charge kept is counted apart, never a gap.
++even while one that names the other's bill is inside its own (the fourth review); a second payer's denial of the share
++the first payer left is a line of its own beside EMA's write-off of the first payer's denial, inside a window or past
++it, on one key or under two bills, and the same line week to week, while EMA's write-off of a denial the second payer
++on file sent is that denial read twice, one line (the fifth review); the window runs from that 835's payment date; and
++a claim EMA voided with its charge kept is counted apart, never a gap.
+ 
+ Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
+ builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
+@@ -1078,6 +1081,141 @@ def test_a_decision_on_an_older_denial_never_holds_the_write_off_of_an_era_ema_p
+         assert (a["gaps_n"], a["gaps_cents"]) == (0, 0)
+ 
+ 
++# --------------------------------- two payers' money on one service: a second payer's denial beside EMA's write-off of the first's
++TESTCARE = dict(payer="TESTCARE HEALTH", payer_id="TC001")          # an invented second payer (its 835s)
++TC_EMA = "Testcare Health"                                          # EMA's spelling of it
++BC2 = dict(payer="BLUE CROSS TEST", payer_id="BC002")               # a second Blue Cross plan: the first payer's group
++K681D = K681 + "|denials"           # the second line on line 681's service, in the denials row (the key the lists store it under)
++
++
++def second_denied(c, bill: int, *, second: dict | None = None) -> None:
++    """Blue Cross paid $20 of claim ZZ00T<bill>C001's 11102 on Mar 20 (CO-45 $110, CO-97 $60 bundled, PR-2 $10: the
++    coinsurance, the second payer's share) and the second payer (Testcare, or the plan `second` names) denied that $10 on
++    Apr 15 (CO-16), its window closing on Oct 12 2026. EMA posted Blue Cross's check on line 681 on Mar 28 (matched
++    exactly) and its posting rule wrote the $60 off (usual $100), its window closing on Mar 20 2028."""
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    lk = remit(c, "2026-03-20", f"ZZ00T{bill:04d}C001",
++               [("11102", 200, 20, [("CO", "45", 110), ("CO", "97", 60), ("PR", "2", 10)], "2026-03-02")], **BC)[0]
++    remit(c, "2026-04-15", f"ZZ00T{bill:04d}C001", [("11102", 200, 0, [("CO", "16", 10)], "2026-03-02")], status="2",
++          **(second or TESTCARE))
++    c.execute("UPDATE claims SET patient_last = 'TESTPATIENT', patient_first = 'ALPHA'")
++    c.commit()
++    written_off(c, 681, code="11102", payer=BC_EMA, reasons=(("CO", "97", "bundling", BC_EMA, 6000),), charges=20000,
++                written=6000, ins_paid=2000)
++    posted(c, 681, c.execute("SELECT transaction_key FROM lines WHERE line_key = ?", (lk,)).fetchone()[0])
++
++
++@pytest.mark.parametrize("bills,how,second", [
++    ("one_key", "accepted", "testcare"), ("one_key", "let_go", "testcare"), ("one_key", "none", "testcare"),
++    ("one_key", "work_now", "testcare"), ("one_key", "accepted", "blue_cross"), ("two_bills", "accepted", "testcare"),
++    ("two_bills", "let_go", "testcare"), ("two_bills", "none", "testcare")])
++def test_a_second_payers_denial_beside_emas_write_off_of_the_first_payers_denial_is_a_line_of_its_own(
++        kind, bills, how, second, monkeypatch):
++    """Blue Cross paid $20 of 11102 and bundled $60 of it (CO-97), which EMA wrote off, and the second payer (Testcare, or
++    a second Blue Cross plan: the same payer group) denied the $10 coinsurance on Apr 15, and no item names that denial.
++    The $60 is the first payer's money and the $10 the second payer's: two payers' money, never two readings of one
++    denial, so each is a line of its own (the fifth review's r3). The owner's CO-97 pattern, or a person's decision on Mar
++    25 on the item of Blue Cross's denial, holds the $60, which stays in the held figures, and the $10 is a gap with no
++    item: never one $10 gap with the decided $60 in no figure. With no decision both are gaps, and an item in Work now
++    lists both. So under two bills, when Blue Cross's 835 answered bill 691 and EMA posted its check on line 681: the
++    second payer's denial under bill 691 is never merged into the write-off."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    other = 681 if bills == "one_key" else 691
++    second_denied(c, other, second=BC2 if second == "blue_cross" else None)
++    if how == "accepted":
++        decide(c, "Anthem / BCBS|11102||CO-97")
++    elif how == "let_go":
++        bill_item(c, other, "2026-03-20", status_changed_at="2026-03-25T15:00:00+00:00", **LET_GO)
++    elif how == "work_now":
++        bill_item(c, other, "2026-03-20")
++    a, got = every_list(kind)
++    item = f"{other:024d}" if how in ("let_go", "work_now") else None
++    wo = (K681, CAT, 6000, item)
++    den = (K681D if bills == "one_key" else K691, "denial_in_window", 1000, item if how == "work_now" else None)
++    want = {"accepted": {"held": [wo], "gap": [den]}, "let_go": {"held": [wo], "gap": [den]},
++            "none": {"gap": sorted([wo, den])}, "work_now": {"listed": sorted([wo, den])}}[how]
++    assert got == {x: want.get(x, []) for x in ("gap", "listed", "held")}, got
++    cov = a["coverage"]
++    figures = {"accepted": (1, 1000, 0, 1, 6000), "let_go": (1, 1000, 0, 1, 6000), "none": (2, 7000, 0, 0, 0),
++               "work_now": (0, 0, 2, 0, 0)}[how]
++    assert (a["gaps_n"], a["gaps_cents"], cov["listed"], cov["held_by_reason"], a["matrix"]["held_by_reason"]["cents"]) == figures
++    assert cov["lines"] == 2 and a["totals"]["past_window"]["n"] == 0, (cov, a["totals"]["past_window"])
++
++
++@pytest.mark.parametrize("today,want,past", [
++    ("2027-06-01", [(K681, CAT, 6000, None)], (1, 1000)),     # the second payer's window closed on Oct 12 2026, the first's not
++    ("2028-06-01", [], (2, 7000)),                            # both closed: two lines past their windows
++])
++@pytest.mark.parametrize("bills", ["one_key", "two_bills"])
++def test_two_payers_money_on_one_service_is_two_lines_past_their_windows_too(kind, bills, today, want, past, monkeypatch):
++    """The world above with no decision. Once the second payer's window has closed and the first payer's has not, the $60
++    is a gap and the $10 is counted past its window; once both have closed, both are counted past their windows: $70 in
++    two lines, never the $60 alone (the first payer's line never stands for the second payer's money, nor the second
++    payer's for the first's, on one key or under two bills)."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    second_denied(c, 681 if bills == "one_key" else 691)
++    a, got = every_list(kind, today)
++    assert got == {"gap": want, "listed": [], "held": []}, got
++    p = a["totals"]["past_window"]
++    assert (p["n"], p["cents"]) == past, p
++
++
++def test_two_payers_gaps_on_one_service_are_the_same_lines_the_next_week(kind, monkeypatch):
++    """The world above with no decision: the $60 and the $10 are two gaps. The next week they are the same two lines as
++    last week's, never new gaps (the lists keep no turn: the second payer's denial is read by the line it was stored as)."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    second_denied(kind.conn, 681)
++    want = sorted([(K681, CAT, 6000, None), (K681D, "denial_in_window", 1000, None)])
++    a, got = every_list(kind, "2026-05-04")
++    assert got["gap"] == want, got
++    w, got = every_list(kind, "2026-05-11")
++    assert got["gap"] == want, got
++    assert w["new_gaps_n"] == 0 and not w["new_big_gaps"] and [x["new"] for x in gaps(kind.conn)] == [0, 0]
++
++
++def test_three_lines_of_one_service_are_stored_under_three_keys():
++    """A payment EMA never posted, EMA's write-off of the first payer's denial and the second payer's denial on one
++    service are three lines, two of them in the denials row: the lists store each under a key of its own (the service's,
++    with its row, and with its turn too), never two lines under one key (a list keeps one line per key)."""
++    lines = [{"key": K681, "category": "era_payment_not_posted", "cents": 500, "held": None},
++             {"key": K681, "category": CAT, "cents": 6000, "held": None},
++             {"key": K681, "category": "denial_in_window", "cents": 1000, "held": None, "turn": "second"}]
++    out, _inside = sc._one_per_kind(lines)
++    assert sorted((x["skey"], x["category"]) for x in out) == [
++        (K681, "era_payment_not_posted"), (K681 + "|denials", CAT), (K681 + "|denials|second", "denial_in_window")]
++
++
++@pytest.mark.parametrize("today", [TODAY, "2026-10-01"])
++@pytest.mark.parametrize("decided", [False, True])
++def test_a_second_payers_denial_ema_wrote_off_is_one_denial_read_twice(kind, decided, today, monkeypatch):
++    """Blue Cross paid $20 of 11102 on Mar 20 and put $10 on the coinsurance; Testcare, the second payer on file, denied
++    that $10 on Mar 25 (CO-16), and EMA posted Testcare's check on line 681 on Mar 28 (matched exactly) and wrote the $10
++    off. The write-off and the 835's denial line are two readings of one payer's denial, Testcare's: one line of $10,
++    never two, a gap with no decision and held by the owner's pattern for Testcare's CO-16 (the fifth review's r3: only
++    two payers' money is two lines). Past its window (Sep 21 2026) it is one line past its window too."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    usual(c, code="11102", paid=100, charge=200, start=420, **TESTCARE)
++    remit(c, "2026-03-20", "ZZ00T0681C001", [("11102", 200, 20, [("CO", "45", 170), ("PR", "2", 10)], "2026-03-02")], **BC)
++    lk = remit(c, "2026-03-25", "ZZ00T0681C001", [("11102", 200, 0, [("CO", "16", 10)], "2026-03-02")], status="2",
++               **TESTCARE)[0]
++    c.execute("UPDATE claims SET patient_last = 'TESTPATIENT', patient_first = 'ALPHA'")
++    c.commit()
++    written_off(c, 681, code="11102", payer=BC_EMA, charges=20000, written=1000, ins_paid=2000, secondary_payer=TC_EMA,
++                reasons=(("CO", "16", "info", TC_EMA, 1000),))
++    posted(c, 681, c.execute("SELECT transaction_key FROM lines WHERE line_key = ?", (lk,)).fetchone()[0], payer=TC_EMA)
++    if decided:
++        decide(c, "Testcare Health|11102||CO-16")
++    a, got = every_list(kind, today)
++    line = [(K681, CAT, 1000, None)] if today == TODAY else []
++    assert got == {"gap": [] if decided else line, "listed": [], "held": line if decided else []}, got
++    p = a["totals"]["past_window"]
++    assert (a["coverage"]["lines"], p["n"], p["cents"]) == ((1, 0, 0) if today == TODAY else (0, 1, 1000)), (a["coverage"], p)
++
++
+ @pytest.mark.parametrize("again", ["other_bill", "own_bill", "other_bill_own_before"])
+ def test_one_service_under_two_bills_is_counted_once_inside_a_window_or_past_it(kind, again, monkeypatch):
+     """Bill 691's denial of Mar 20 2026 is the one EMA posted on line 681 on Mar 28 and wrote off: the write-off's window
+-- 
+2.43.0
+

@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 23:17:15 +0000
+Subject: [PATCH 33/33] An appeal on the coding rules says "You need: the
+ operative or procedure note", never "Nothing extra"
+
+A procedure denied inside an earlier surgery's global period, or bundled into a same-day procedure, is an appeal on the
+coding rules. Its item box and the home screen's kinds of work said "You need: Nothing extra: the letter cites the rule",
+while its letter attaches the operative or procedure note and its step asks for that note.
+
+Now the kind says "You need: The operative or procedure note for the date of service, from EMA (the letter cites the coding
+rule)". Wording only: the letter, the step, the amount and the state do not change. Tested through the site on the
+server's store and the serverless dashboard's copy.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/insights.py         |  3 ++-
+ tests/test_global_period_79.py | 23 +++++++++++++++++++++++
+ 2 files changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index 7d37465aa62f2a993c487ddfdd0203dd6d842cd7..dddee1d112d80c3414d790306a3e9af9f7a30dbb 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -31,7 +31,8 @@ WORK_TYPES: list[dict] = [
+     {"key": "note", "label": "Appeal with the visit note", "needs": "The visit or procedure note from EMA",
+      "short": "Send the appeal letter with the visit note from EMA.",
+      "how": "The payer says the visit or level was not supported, or bundled a separately documented visit. Build the appeal letter, attach the note for that date, send it, then press Mark sent."},
+-    {"key": "rule", "label": "Appeal on the coding rules", "needs": "Nothing extra: the letter cites the rule",
++    # every letter of the kind attaches the operative or procedure note (appeals.build_packet), so the box names it
++    {"key": "rule", "label": "Appeal on the coding rules", "needs": "The operative or procedure note for the date of service, from EMA (the letter cites the coding rule)",
+      "short": "Send the appeal letter; it cites the coding rule.",
+      "how": "The payer bundled a procedure or add-on that the coding rules let you bill. Appeal with the letter; if the rule allows a modifier and the sites were separate, add 59 or XS and resubmit instead."},
+     {"key": "rate", "label": "Ask for the usual rate", "needs": "The payer's phone line or portal",
+diff --git a/tests/test_global_period_79.py b/tests/test_global_period_79.py
+index b91d76d0840046a74273f09ac24a3a604dbf31c1..dc03df7d59208d9553540583737505b229aa3e9c 100644
+--- a/tests/test_global_period_79.py
++++ b/tests/test_global_period_79.py
+@@ -675,3 +675,26 @@ def test_a_medicare_line_billed_with_79_reads_file_a_redetermination_in_the_box(
+     assert "billed with modifier 79" in want and "58 in place of 79" in want and "corrected claim" not in want, want
+     assert appeals.GLOBAL_PERIOD_HAS_79_NEXT.startswith("Appeal with the operative note: the payer put the line")
+     w.store.close()
++
++
++# ------------------------------------------------------------- the box's "You need" names the note the letter attaches
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_each_hosts_box_says_an_appeal_on_the_coding_rules_needs_the_note_its_letter_attaches(host, tmp_path, monkeypatch):
++    """An appeal on the coding rules (insights.WORK_TYPES 'rule': a procedure denied inside an earlier surgery's global
++    period, or bundled into a same-day procedure) sends a letter that attaches the operative or procedure note. The item box
++    and the home screen's kinds of work said "You need: Nothing extra: the letter cites the rule" (review 3 of 13 Dec 2026).
++    Now they name the note, on each host, beside letters that list it."""
++    from tests.test_dispute_after_corrected_limit import _send_site
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _graft_days(w, PLAN, graft_mods="")
++    _same_day_bundle(w, "M144")
++    w.run(today=TODAY)
++    (bundle,) = [r for r in w.rows("patient_control_number=? AND procedure_code='11305'", SAME_DAY) if r["category"] in ("denial", "bundling")]
++    items = [_item(w), bundle]
++    assert [(f["signal"], _kind(f)) for f in items] == [("PROCEDURE_BUNDLED", "rule")] * 2, [(f["signal"], _kind(f)) for f in items]
++    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
++    needs = {k["key"]: k["needs"] for k in c.get("/api/brief").json()["work_types"]}["rule"]
++    assert "Nothing extra" not in needs and needs.startswith("The operative or procedure note for the date of service"), needs
++    for f in items:
++        p = c.get(f"/api/appeal/{f['finding_id']}").json()
++        assert [a for a in p["attachments"] if a.startswith(("Operative note", "Operative or procedure note"))], p["attachments"]
+-- 
+2.43.0
+

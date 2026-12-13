@@ -123,6 +123,22 @@ notes-only commits. None of it is on main. The session works in a second checkou
   unposted and patient in 2 (states.py, story.py), and one file (states.py, selfcheck.py or docs/OPERATIONS.md) for
   each of these pairs: unposted with states, prows and each step-5 branch; states with amounts and patient; story
   with patient; amounts with prows; patient with prows.
+- 22:41: merge_r20's third review (of c73a3a8c) said fix again: one high (a second payer's denial took the line from
+  EMA's write-off of the first payer's money on one key, so a decided write-off's dollars left every figure), one
+  medium (a newer own-bill denial dated before EMA's posting folded into the older denial's day) and one low. The
+  script was let run a fourth round (fix3 with a note to keep each fix small and to read the one-key rule as one payer's
+  money only, then review4). If review4 still has a high or medium, release 1 reverts the chain 0af102a8..its head and
+  keeps R20 as a known, documented fault for release 2.
+- 22:05: list/prows accepted at 96fc9526, no commit left out. Merge batch C (list/amounts and list/prows) waits for
+  the merge worktree; its args are ready (scratch r21/batch_c_args.json). The first reviews of story and patient said
+  fix (each one new medium); story's second answer is in, patient's is next. The step-5 answers (short payments 7
+  commits, denials and write-offs 1) and unposted's second answer (3) are in; states' second answer is next.
+- Whole suite on python3: list/prows 96fc9526 (12,592) and list/states 5754ef49 (12,716) pass too. On Python
+  3.11.1 (SQLite 3.40.0) the merge branch fails only for want of Connection.serialize, but for one test that main
+  fails there too: test_panel.py's keyboard test, server cases (after Let go the panel stays on the item; it passes
+  on 3.12 and 3.13 with the same FastAPI and Starlette). Fix it before release 1's check on 3.11.
+- Usage: at 23:19 and 23:45 the two list rounds were stopped as their next agent started (window at 71% and rising
+  about 23% an hour); they resume after the 01:10 reset. The seven-day window was at 26%.
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 

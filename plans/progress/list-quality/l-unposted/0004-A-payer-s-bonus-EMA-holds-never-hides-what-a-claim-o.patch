@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 14:45:49 +0000
-Subject: [PATCH 4/7] A payer's bonus EMA holds never hides what a claim of its
- check lacks
+Subject: [PATCH 04/10] A payer's bonus EMA holds never hides what a claim of
+ its check lacks
 
 The biller could see nothing listed, or too little, for a fund's check
 whose claims EMA had posted short. EMA had posted the fund's bonus on one

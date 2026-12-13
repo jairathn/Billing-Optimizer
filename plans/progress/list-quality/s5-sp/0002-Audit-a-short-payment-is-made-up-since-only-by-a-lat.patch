@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 15:42:43 +0000
-Subject: [PATCH 2/2] Audit: a short payment is made up since only by a later
+Subject: [PATCH 2/9] Audit: a short payment is made up since only by a later
  answer of its own line
 
 The weekly self-audit drops a short payment the same payer made up since (_made_up_since). It summed

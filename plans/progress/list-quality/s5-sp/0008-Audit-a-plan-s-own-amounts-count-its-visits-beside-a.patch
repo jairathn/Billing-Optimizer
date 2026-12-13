@@ -1,0 +1,247 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 21:40:32 +0000
+Subject: [PATCH 8/9] Audit: a plan's own amounts count its visits beside a
+ procedure, as detection's do
+
+What the owner saw: an employer group that pays its own schedule (90% of the
+payer's rates) billed most of its visits beside a procedure, under modifier 25.
+The weekly self-audit read a plan's own amounts on its lines with no modifier
+only. Once the PA's and NP's lines were left out (the commit before), two or three
+plain visits of a code were too few to show the group's own amounts. The audit
+then held the group's visits to the payer's rates and counted them on Money on
+the table as gaps nobody should work, while detection reads the group apart and
+lists nothing. On an invented 30,000-claim store read by the real detection, the
+audit's gaps rose from 42 lines ($572.05) before these fixes to 62 ($909.75).
+
+What the rule now does: detection reads a plan's own amounts on its physicians'
+clean first procedures (_rate_line): plain, or under a modifier that does not
+price them apart, such as 25 beside a procedure, 59 or RT. The audit now reads
+them on the same lines, its physicians' only. On the invented store the audit's
+gaps fall to 25 lines ($354.63), every one of them also counted before these
+fixes, and the plans it reads apart are detection's but one (a group whose codes
+the audit finds no payer rate for: the known difference between the payer's rate
+and detection's "rest of the base").
+
+Tests (file store, compact image and image): a group paying 90% on two plain
+visits of each code and ten more under 25 (its rate not proven: the $13 short of
+its own $108 is counted apart, nothing listed) and on twenty-three more (detection
+lists $13, the audit agrees before and after). Break check: reading the plain
+visits only again fails all six; restored exactly (md5). The rule's peak memory
+on an invented 150,000-line store rose from 55.7 MB to 59.1 MB, its time the same.
+
+AUDIT_VERSION's words (NEW_RULES_WORDS) are unchanged: the fix counts no line the
+audit before the plan rule did not count.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                            | 52 ++++++++++---------
+ remitwatch/selfcheck.py                       | 27 +++++-----
+ .../test_audit_review_fixes_short_payments.py | 42 +++++++++++++--
+ 3 files changed, 80 insertions(+), 41 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 904ee1d37b4ba368c5bc18f4565a0ac597e6ff04..d4db0fbc8023fab8a270c88ee714bc45a65eea83 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -825,31 +825,33 @@ dropped.
+   type or a named product with ten clean first procedures or more, whose own amounts differ from the payer's rates on
+   two codes or more, by 5% and $2 each, and on more codes than they agree. Detection reads them in that order, each on
+   the lines no plan read apart before holds: a product type on its lines outside the employer groups read apart, a
+-  named product on its lines outside both. Its own amounts are read on its physicians' lines only. A PA's or NP's lines never make them, so a group seen mostly by a PA paid 85% is no schedule of its own.
+-  The clinician is typed as detection types one: by Medicare's payments, else a Medicare Advantage plan's, else the
+-  taxonomy its 837s state. Such a plan holds its lines to the lower of
+-  its own amount for the code and the payer's rate (a plan that pays more never makes a line short), and its own lines
+-  must prove that amount as the payer's lines prove a rate. A line of such a plan that shows no amount of its own for
+-  the code goes in the row's note, never on the table: nothing proves it short. A few lines of any other plan make no
+-  rate of their own, and its lines are held to the payer's rate, as detection holds them. A line allowed exactly its
+-  own product's amount is no short payment. That is the amount on two in three of three lines or more of the code that
+-  year in its setting, of its named product, else of every plan, with its filing indicator in its office's state (the
+-  state its 837 names), and on another line than itself. Every line allowed an amount counts, paid or not, so a line
+-  on the patient's deductible counts too. It is never read where the office's state is not known. It
+-  never takes away an amount the payer allows on five or more of the lines its rate is read on: that is the payer's
+-  routine lower amount, the owner's routine-rate question, and the line stays money on the owner's line. The lines of a
+-  plan read apart are the plan's own, never the payer's, so they never count toward those five. A service the
+-  payer split into pieces that share its line control number on one remittance (MA15) is
+-  judged by its pieces together. A shortfall the same payer made up since on that line (paid again, a supplemental
+-  payment, or a later answer that allowed 99% of the rate) is no money, nor is one EMA shows paid in full by insurance
+-  and the patient with no balance. A later answer is that line's when the line's claim bills the code once that day
+-  (an office visit always counts as once), when it carries the line's control number on the same claim, or when its
+-  modifiers that make a line another unit (59, XS, RT and the like), and its charge where those fit two lines, point
+-  to that line alone. A later answer of another lesion or specimen of the code never makes up this one, and nor does
+-  one that cannot be told apart. A routine-rate review, a clinician's rate gap and a repricing request stand for many
+-  claims and name none on their own row: each holds the short payment of every line its evidence lists (by the line,
+-  or by the claim row beside it when a remittance delivered again gave the line a new key), on the owner's line while
+-  it is open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
++  named product on its lines outside both. Its own amounts are read on its physicians' lines only, those with no
++  modifier and those under one that does not change the price, such as 25 on a visit beside a procedure. A PA's or
++  NP's lines never make them, so a group seen mostly by a PA paid 85% is no schedule of its own. The clinician is
++  typed as detection types one: by Medicare's payments, else a Medicare Advantage plan's, else the taxonomy its 837s
++  state. Such a plan holds its lines to the lower of its own amount for the code and the payer's rate (a plan that
++  pays more never makes a line short), and its own lines must prove that amount as the payer's lines prove a rate. A
++  line of such a plan that shows no amount of its own for the code goes in the row's note, never on the table: nothing
++  proves it short. A few lines of any other plan make no rate of their own, and its lines are held to the payer's
++  rate, as detection holds them. A line allowed exactly its own product's amount is no short payment. That is the
++  amount on two in three of three lines or more of the code that year in its setting, of its named product, else of
++  every plan, with its filing indicator in its office's state (the state its 837 names), and on another line than
++  itself. Every line allowed an amount counts, paid or not, so a line on the patient's deductible counts too. It is
++  never read where the office's state is not known. It never takes away an amount the payer allows on five or more of
++  the lines its rate is read on: that is the payer's routine lower amount, the owner's routine-rate question, and the
++  line stays money on the owner's line. The lines of a plan read apart are the plan's own, never the payer's, so they
++  never count toward those five. A service the payer split into pieces that share its line control number on one
++  remittance (MA15) is judged by its pieces together. A shortfall the same payer made up since on that line (paid
++  again, a supplemental payment, or a later answer that allowed 99% of the rate) is no money, nor is one EMA shows
++  paid in full by insurance and the patient with no balance. A later answer is that line's when the line's claim bills
++  the code once that day (an office visit always counts as once), when it carries the line's control number on the
++  same claim, or when its modifiers that make a line another unit (59, XS, RT and the like), and its charge where
++  those fit two lines, point to that line alone. A later answer of another lesion or specimen of the code never makes
++  up this one, and nor does one that cannot be told apart. A routine-rate review, a clinician's rate gap and a
++  repricing request stand for many claims and name none on their own row: each holds the short payment of every line
++  its evidence lists (by the line, or by the claim row beside it when a remittance delivered again gave the line a new
++  key), on the owner's line while it is open. It never holds a takeback or a denial of the same service: its rate is
++  all it asks for.
+ - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again:
+   what was taken, up to what the payments left short of what the service is worth; nothing when the payments left
+   reach half of it (paid again, or a duplicate payment returned). It is worth the usual amount of the payer that has
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index c350df54082e589d264b29f47e8cdefb186e495f..060c33c74dc4e7dde3d93f796db30d731b11a53b 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7916,10 +7916,10 @@ def _own_amount(cnt: Counter | None, code: str) -> int | None:
+ def _read_apart(amounts: dict, size: int, home: Counter, rates: dict) -> bool:
+     """Whether detection reads a plan apart from its base, a schedule of its own (_plan_schedules, fix7c): PLAN_APART_LINES
+     or more of its clean first procedures (`size`), and its own amounts (`amounts`: {(code, year, setting): Counter} of its
+-    plain first procedures, _own_amount) differing from its home base's rates (the base most of its lines are in, `home`;
+-    `rates`: {(base, code, year, setting): rate}) on PLAN_APART_CODES codes or more, each by PLAN_APART_GAP and $2, and on
+-    more codes than they agree (within 1%). A few lines of an employer group, or a plan that differs on one code, never
+-    are: detection holds them to the payer's rate, and a routine lower amount is the owner's question."""
++    physicians' clean first procedures, _own_amount) differing from its home base's rates (the base most of its lines are
++    in, `home`; `rates`: {(base, code, year, setting): rate}) on PLAN_APART_CODES codes or more, each by PLAN_APART_GAP
++    and $2, and on more codes than they agree (within 1%). A few lines of an employer group, or a plan that differs on one
++    code, never are: detection holds them to the payer's rate, and a routine lower amount is the owner's question."""
+     if size < PLAN_APART_LINES or not home:
+         return False
+     base = min(home.items(), key=lambda kv: (-kv[1], kv[0]))[0]
+@@ -8257,7 +8257,8 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     procedures or more whose own amounts differ from its base's rates on two codes or more, and on more codes than they
+     agree: _read_apart; read in detection's order, each on the lines no plan read apart before holds: a product type on
+     its lines outside the employer groups read apart, a contract class on its lines outside both; its own amounts are read
+-    on its physicians' lines only, never a PA's or NP's, the clinician typed as detection types one: _clinician_types), is
++    on its physicians' clean first procedures (plain or under a modifier that does not price them apart, 25 beside a
++    procedure too), never a PA's or NP's, the clinician typed as detection types one: _clinician_types), is
+     held to the lower of the plan's own amount for the code and its base's rate, proven by the plan's own lines (a plan
+     that pays more never makes a line short); where the plan shows no amount of its own for the code, nothing proves the
+     line short and it is counted apart with the lines short of a rate too few lines show. A few lines of an employer
+@@ -8479,7 +8480,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     keep_cys = {k[1:] for k in rates} | {(x[2], str(x[1])[:4], x[13]) for x in short}
+     own: dict[tuple, Counter] = defaultdict(Counter)
+     cell_n: Counter = Counter()                                             # (plans, base) -> clean first procedures
+-    cell_amt: Counter = Counter()           # (plans, base, code, year, setting, amount) -> plain lines at it
++    cell_amt: Counter = Counter()           # (plans, base, code, year, setting, amount) -> physicians' clean lines at it
+     cell_clean: Counter = Counter()         # (plans, base, code, year, setting, amount) -> clean lines at it
+     cell_routine: Counter = Counter()       # ... -> clean lines at a routine candidate's amount
+     pool: dict = {}                         # one string per code and year: each row's own would be kept in every key
+@@ -8506,8 +8507,9 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                             own[(k, code, yr, setting)][allowed] += 1
+             if rk is not None or not need or paid <= 0:
+                 continue
+-            # a plan's own amounts are read as its payer's rate is, on its plain first procedures; its size and its rate's
+-            # proof on its clean ones (plain or under a modifier that does not price them apart)
++            # a plan's size, its own amounts and its rate's proof are read on its clean first procedures (plain or under a
++            # modifier that does not price them apart), as detection reads them (_rate_line); its own amounts on its
++            # physicians' only (below)
+             plain = not (mods and mods not in ("[]", ""))
+             if not (plain or not _priced_apart(mods, priced)):
+                 continue
+@@ -8518,9 +8520,10 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+             cell = (ks, base)
+             cell_n[cell] += 1
+             cys = (code, yr, setting)
+-            if plain and npi not in pa_np and cys in keep_cys:
+-                # its own amounts on its physicians' lines only, as detection reads them (_plan_schedules): a PA's or
+-                # NP's 85 percent made a group of the payer's rates look like a schedule of its own
++            if npi not in pa_np and cys in keep_cys:
++                # its own amounts on its physicians' clean lines, as detection reads them (_plan_schedules on _rate_line's
++                # lines): a PA's or NP's 85 percent made a group of the payer's rates look like a schedule of its own,
++                # and its plain lines alone left a group whose visits are mostly beside a procedure (25) too few to read
+                 cell_amt[cell + cys + (allowed,)] += 1
+             if any((k,) + cys in plan_want for k in ks):
+                 cell_clean[cell + cys + (allowed,)] += 1
+@@ -8529,7 +8532,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     # each dimension in turn, on the cells no plan read apart before holds: a product type read on the lines of an employer
+     # group read apart (whose own amounts they are) took the group's schedule for the type's, and held its other lines to it
+     apart: set = set()
+-    plan_amt: dict[tuple, dict] = {}        # plan read apart -> (code, year, setting) -> the plain amounts of its lines
++    plan_amt: dict[tuple, dict] = {}        # plan read apart -> (code, year, setting) -> its physicians' clean amounts
+     for dim in ("g", "t", "c"):
+         size: Counter = Counter()
+         home: dict[tuple, Counter] = defaultdict(Counter)
+diff --git a/tests/test_audit_review_fixes_short_payments.py b/tests/test_audit_review_fixes_short_payments.py
+index 5221289d13b10c3f6b68b17480f7f11436a27923..8440128e3790db308b74a8d166af04f6b74c9c31 100644
+--- a/tests/test_audit_review_fixes_short_payments.py
++++ b/tests/test_audit_review_fixes_short_payments.py
+@@ -560,15 +560,19 @@ MD, PA = "1111111116", "2222222224"         # an invented physician and an inven
+ 
+ def _seen(c, n: int, code: str, paid: float, *, npi: str | None = None, group: str | None = None, cfi: str = "CI",
+           state: str | None = None, allowed: float | None = None, adj: list | None = None, payer: str = "TESTCARE HEALTH",
+-          payer_id: str = "TC001", plan: str | None = None, svc: str = SP_SVC, paid_on: str = SP_PAID) -> str:
++          payer_id: str = "TC001", plan: str | None = None, svc: str = SP_SVC, paid_on: str = SP_PAID,
++          mods: str | None = None) -> str:
+     """One one-unit visit of bill ZZ00T<n> charged $250, allowed what it paid unless `allowed` says otherwise (the rest
+     contractual), seen by the clinician `npi`, of the employer group (REF*1L), contract class (REF*CE) and filing
+-    indicator given, in an office of the state given (its 837's service facility)."""
++    indicator given, in an office of the state given (its 837's service facility), under the modifiers given (a JSON
++    list)."""
+     pcn = f"ZZ00T{n:04d}C001"
+     al = paid if allowed is None else allowed
+     adj = adj if adj is not None else [("CO", "45", round(250 - al, 2))]
+-    lk = remit(c, paid_on, pcn, [(code, 250, paid, adj, svc, {} if allowed is None else {"allowed": allowed})], npi=npi,
+-               payer=payer, payer_id=payer_id, cfi=cfi)[0]
++    extra = {} if allowed is None else {"allowed": allowed}
++    if mods:
++        extra["mods"] = mods
++    lk = remit(c, paid_on, pcn, [(code, 250, paid, adj, svc, extra)], npi=npi, payer=payer, payer_id=payer_id, cfi=cfi)[0]
+     if group or plan:
+         c.execute("UPDATE claims SET group_number = ?, contract_class = ? WHERE claim_key = (SELECT claim_key FROM lines "
+                   "WHERE line_key = ?)", (group, plan, lk))
+@@ -687,6 +691,36 @@ def test_a_group_paying_its_physicians_85_percent_of_the_payers_rates_is_a_sched
+     assert (after["listed_n"], after["listed_cents"], after["gap_n"]) == ((0, 0, 0) if lines == 12 else (1, 1200, 0)), after
+ 
+ 
++@pytest.mark.parametrize("beside", [10, 23])
++def test_a_groups_own_amounts_count_its_visits_beside_a_procedure(kind, beside):
++    """P1, on detection's lines. Detection reads a plan's own amounts on its physicians' clean first procedures (_rate_line):
++    plain, or under a modifier that does not price them apart, such as 25 on a visit beside a procedure. The payer's
++    rates are 99213 $120 and 99214 $170 (sixty plain visits of each). An employer group pays 90 percent of them, $108 and
++    $153, on two plain visits of each code and on `beside` more under 25: detection reads it apart, and its plain visit
++    allowed $95 is $13 short of the group's $108, never $25 of the payer's $120. On twelve visits of each code that rate is
++    not proven (twenty are needed): detection lists nothing and the audit counts the $13 apart in the row's note. On
++    twenty-five it lists $13. The audit read the group's own amounts on its plain visits only: two or three of a code were
++    too few, it held the group's visits to the payer's rates and counted $25 and the group's own $108 and $153 as gaps."""
++    c = kind.conn
++    n = 1000
++    for code, full, mine in (("99213", 120, 108), ("99214", 170, 153)):
++        for _ in range(60):
++            _seen(c, n, code, full, npi=MD, svc="2026-02-01", paid_on="2026-02-05"); n += 1
++        for _ in range(2):
++            _seen(c, n, code, mine, npi=MD, group="BIG666"); n += 1
++        for _ in range(beside):
++            _seen(c, n, code, mine, npi=MD, group="BIG666", mods='["25"]'); n += 1
++    _seen(c, 31, "99213", 95, npi=MD, group="BIG666")
++    kind.reopen()
++    r = audit(kind.conn, SP_TODAY)["rows"]["short_payments"]
++    want = (0, 0, 1, 1300) if beside == 10 else (1, 1300, 0, 0)
++    assert (r["gap_n"], r["gap_cents"], r.get("thin_rate_n"), r.get("thin_rate_cents")) == want, (beside, r)
++    _detect(kind)
++    assert _work_now(kind.conn) == ([] if beside == 10 else [("UNDERPAID_VS_OWN_RATE", "ZZ00T0031C001", 1300)]), beside
++    after = _row(kind)
++    assert (after["listed_n"], after["listed_cents"], after["gap_n"]) == ((0, 0, 0) if beside == 10 else (1, 1300, 0)), after
++
++
+ PLAN_DIM_CASES = {
+     # case: (the second plan's dimension, its lines' filing indicator and contract class): read on the lines the group
+     # does not hold, seven are too few
+-- 
+2.43.0
+

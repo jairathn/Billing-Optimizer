@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 14:53:28 +0000
-Subject: [PATCH 5/7] A reversed claim's step never says to post it all again
+Subject: [PATCH 05/10] A reversed claim's step never says to post it all again
  when part is elsewhere
 
 The biller could read two amounts in one item's steps. A person had

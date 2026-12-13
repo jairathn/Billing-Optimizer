@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 21:43:11 +0000
+Subject: [PATCH 9/9] Tests: say exactly why the audit missed the group whose
+ visits are beside a procedure
+
+The test added in the commit before said two or three plain visits of a code were
+too few. Exactly: three plain visits of 99213 showed the group's own amount, two of
+99214 showed none, so the group differed from the payer's rates on one code only
+and was not read apart. The audit then counted $83 as gaps (the visit's $25, and
+$12 and $17 of each of the group's own plain visits), as the test's failure before
+that fix shows (5 lines, $83.00). Words only: the test is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ tests/test_audit_review_fixes_short_payments.py | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/tests/test_audit_review_fixes_short_payments.py b/tests/test_audit_review_fixes_short_payments.py
+index 8440128e3790db308b74a8d166af04f6b74c9c31..8f18d21968adb3171320efc7b72e0a79bd6b241e 100644
+--- a/tests/test_audit_review_fixes_short_payments.py
++++ b/tests/test_audit_review_fixes_short_payments.py
+@@ -699,8 +699,10 @@ def test_a_groups_own_amounts_count_its_visits_beside_a_procedure(kind, beside):
+     $153, on two plain visits of each code and on `beside` more under 25: detection reads it apart, and its plain visit
+     allowed $95 is $13 short of the group's $108, never $25 of the payer's $120. On twelve visits of each code that rate is
+     not proven (twenty are needed): detection lists nothing and the audit counts the $13 apart in the row's note. On
+-    twenty-five it lists $13. The audit read the group's own amounts on its plain visits only: two or three of a code were
+-    too few, it held the group's visits to the payer's rates and counted $25 and the group's own $108 and $153 as gaps."""
++    twenty-five it lists $13. The audit read the group's own amounts on its plain visits only: three of 99213 showed one,
++    two of 99214 none, so the group differed on one code and was not read apart. It held the group's visits to the payer's
++    rates and counted $83 as gaps: the $25 of the visit at $95, and $12 and $17 of each of its plain visits at $108 and
++    $153."""
+     c = kind.conn
+     n = 1000
+     for code, full, mine in (("99213", 120, 108), ("99214", 170, 153)):
+-- 
+2.43.0
+

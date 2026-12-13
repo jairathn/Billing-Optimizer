@@ -1,0 +1,284 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 20:49:51 +0000
+Subject: [PATCH 4/9] Audit: a product type or named product is read apart only
+ on the lines no employer group read apart holds
+
+What the owner saw: an employer group paying a schedule of its own sat inside a
+product type (an HMO) or a named product. The weekly self-audit read the type or
+product on all its lines, the group's among them. The group's own amounts then
+looked like the type's, the audit read the type apart too, and held the type's
+other visits to the group's lower amounts. A visit of the type $10 short of the
+payer's rate fell off Money on the table and off the coverage figure, while
+detection listed it in Work now.
+
+What the rule now does: detection reads plans apart one dimension at a time, each
+on the lines no earlier one holds (_plan_schedules): the employer group, then the
+product type, then the named product. The audit now does the same. It counts each
+clean first procedure once, by its plans and its base, then reads the groups, then
+the types on the lines no group read apart holds, then the named products on the
+lines neither holds. Only plans with ten clean first procedures or more can be
+read apart, and the plans of an earlier dimension that share lines with a short
+line's plan are read too. A line is held by the first of its plans read apart, as
+before, and that plan's own amounts and proof are read on the lines it holds.
+
+Tests (file store, compact image and image): a group read apart inside a product
+type and inside a named product, with seven other visits of the type or product
+(the $10 is money, as detection lists it) and with twelve more of its own at the
+lower amounts (read apart, no short payment, as detection reads it). Break check:
+reading each dimension on all its lines again fails the six cases with seven
+other visits; restored exactly.
+
+AUDIT_VERSION's words (NEW_RULES_WORDS) are unchanged: the fix counts no line the
+audit before the plan rule did not count.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                            |   5 +-
+ remitwatch/selfcheck.py                       | 120 ++++++++++++------
+ .../test_audit_review_fixes_short_payments.py |  43 +++++++
+ 3 files changed, 130 insertions(+), 38 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index aeafd552648290c37c42b952a9a17db4da4e136b..f504a087ff0fc983d093ee8b15c06243ea813cbb 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -823,8 +823,9 @@ dropped.
+   business its contract class names (a Medicare Advantage plan filed as commercial is held to the payer's Medicare
+   Advantage rate). A plan pays a schedule of its own only where detection reads it apart: an employer group, a product
+   type or a named product with ten clean first procedures or more, whose own amounts differ from the payer's rates on
+-  two codes or more, by 5% and $2 each, and on more codes than they agree. Its own amounts are read on its physicians'
+-  lines only. A PA's or NP's lines never make them, so a group seen mostly by a PA paid 85% is no schedule of its own.
++  two codes or more, by 5% and $2 each, and on more codes than they agree. Detection reads them in that order, each on
++  the lines no plan read apart before holds: a product type on its lines outside the employer groups read apart, a
++  named product on its lines outside both. Its own amounts are read on its physicians' lines only. A PA's or NP's lines never make them, so a group seen mostly by a PA paid 85% is no schedule of its own.
+   The clinician is typed as detection types one: by Medicare's payments, else a Medicare Advantage plan's, else the
+   taxonomy its 837s state. Such a plan holds its lines to the lower of
+   its own amount for the code and the payer's rate (a plan that pays more never makes a line short), and its own lines
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 7d8316bf60aa2fb67b781c2a12ef409349ed765f..fcbd0d5e68a8ce6931dbd315b051331b3e480e53 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -8253,13 +8253,14 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     whose contract class names another line of business is read in that line's base). A line of a plan detection reads
+     apart, a schedule of its own (its employer group, product type or contract class, with PLAN_APART_LINES clean first
+     procedures or more whose own amounts differ from its base's rates on two codes or more, and on more codes than they
+-    agree: _read_apart; its own amounts are read on its physicians' lines only, never a PA's or NP's, the clinician typed
+-    as detection types one: _clinician_types), is held to the lower of the plan's own amount for the code and its base's
+-    rate, proven by the
+-    plan's own lines (a plan that pays more never makes a line short); where the plan shows no amount of its own for the
+-    code, nothing proves the line short and it is counted apart with the lines short of a rate too few lines show. A few
+-    lines of an employer group, a product type or a contract class make no rate of their own, and their lines are held
+-    to the base's rate, as detection holds them. A first procedure allowed exactly its own product's amount (detection's
++    agree: _read_apart; read in detection's order, each on the lines no plan read apart before holds: a product type on
++    its lines outside the employer groups read apart, a contract class on its lines outside both; its own amounts are read
++    on its physicians' lines only, never a PA's or NP's, the clinician typed as detection types one: _clinician_types), is
++    held to the lower of the plan's own amount for the code and its base's rate, proven by the plan's own lines (a plan
++    that pays more never makes a line short); where the plan shows no amount of its own for the code, nothing proves the
++    line short and it is counted apart with the lines short of a rate too few lines show. A few lines of an employer
++    group, a product type or a contract class make no rate of their own, and their lines are held to the base's rate, as
++    detection holds them. A first procedure allowed exactly its own product's amount (detection's
+     K12: two in three of PRODUCT_MIN_LINES lines or more of the code that year in its setting, of its contract class,
+     else of every plan, within its base, filing indicator and office's state, on another line than itself:
+     _product_amount) is no short payment, unless the payer allows that amount on ROUTINE_MIN_LINES of the lines its rate
+@@ -8330,8 +8331,9 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     modes: dict[tuple, Counter] = defaultdict(Counter)
+     backing: dict[tuple, Counter] = defaultdict(Counter)
+     later_paid: dict[tuple, Counter] = defaultdict(Counter)
++    prod_n: Counter = Counter()             # each product value's clean first procedures: the plans large enough to read
+     priced: dict = {}
+-    for (_lk, _pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, _grp_no,
++    for (_lk, _pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, grp_no,
+          lpid, pos, rk, _npi) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
+         if allowed <= 0:
+             continue
+@@ -8343,6 +8345,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                 # rule counts it (_rate_line, _backed). The rate itself is read on the plain ones
+                 k = (plans.base(name, cfi, cc, lpid), code, str(svc)[:4], pos_class(pos))
+                 backing[k][allowed] += 1
++                prod_n[(name, cfi, cc, grp_no, lpid)] += 1
+                 if plain:
+                     modes[k][allowed] += 1
+         elif rk >= 2 and (plain or not _priced_apart(mods, priced)):
+@@ -8428,24 +8431,45 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     if not short:
+         return []
+     # what the lines short of their base's rate are read against besides it (one more pass, counting only what these lines
+-    # need): the plans they can be read apart by, each plan's lines (how many, in which bases, and its own amounts for
+-    # every code, year and setting, to tell whether detection reads it apart: _read_apart), and what each product (in its
+-    # office's state) pays these lines' codes that year in their setting (detection's K12, read on every line of the code
+-    # but a part of it, 26 or TC, as detection reads it)
++    # need): the plans they can be read apart by and those read before them, each plan's lines (how many, in which bases,
++    # and its own amounts, to tell whether detection reads it apart: _read_apart), and what each product (in its office's
++    # state) pays these lines' codes that year in their setting (detection's K12, read on every line of the code but a
++    # part of it, 26 or TC, as detection reads it)
+     plans.states = _office_states(conn)
+     want = {(k, x[2], str(x[1])[:4], x[13]) for x in short if x[15] is None
+             for k in plans.keys(x[0], x[4], x[5], x[7], x[11])}
+-    groups = {k for x in short for k in plans.split(x[4], x[5], x[7], x[10], x[11])}
+-    plan_want = {(k, x[2], str(x[1])[:4], x[13]) for x in short for k in plans.split(x[4], x[5], x[7], x[10], x[11])}
++    # the plans that can hold a short line. Detection reads plans apart one dimension at a time, each on the lines no
++    # earlier one holds (_plan_schedules): the employer group, then the product type, then the named product. So a plan is
++    # read on its lines no plan of an earlier dimension read apart holds, and those plans, on the lines they share with it,
++    # are read too. Only a plan with PLAN_APART_LINES clean first procedures or more on all its lines can be read apart
++    key_n: Counter = Counter()
++    for pv, n in prod_n.items():
++        for k in plans.split(*pv):
++            key_n[k] += n
++    big = {k for k, n in key_n.items() if n >= PLAN_APART_LINES}
++    del key_n
++    need = {k for x in short for k in plans.split(x[4], x[5], x[7], x[10], x[11]) if k in big}
++    if need:
++        held_by = {plans.split(*pv) for pv in prod_n}
++        for dim in ("c", "t"):
++            for ks in held_by:
++                for i, k in enumerate(ks):
++                    if k[0] == dim and k in need:
++                        need.update(x for x in ks[:i] if x in big)
++        del held_by
++    del prod_n, big
++    # each clean first procedure of those plans is counted once, in its cell (its plans and its base): its own amounts
++    # (on the codes a rate is read for, and the short lines' own) and, for the short lines' codes, its clean amounts
++    short_cys = {(x[2], str(x[1])[:4], x[13]) for x in short}
++    keep_cys = {k[1:] for k in rates} | short_cys
+     own: dict[tuple, Counter] = defaultdict(Counter)
+-    plan_size: Counter = Counter()                                          # plan -> its clean first procedures
+-    plan_home: dict[tuple, Counter] = defaultdict(Counter)                  # plan -> the bases they are in
+-    plan_amt: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))  # plan -> (code, year, setting) -> plain amounts
+-    plan_clean: dict[tuple, Counter] = defaultdict(Counter)                 # (plan, code, year, setting) -> clean amounts
+-    if want or groups:
++    cell_n: Counter = Counter()                                             # (plans, base) -> clean first procedures
++    cell_amt: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))  # ... -> (code, year, setting) -> plain amounts
++    cell_clean: dict[tuple, Counter] = defaultdict(Counter)                 # ... + (code, year, setting) -> clean amounts
++    if want or need:
+         from .codes import component_of
+         codes_years = {(w[1], w[2]) for w in want}
+-        pa_np = _clinician_types(conn, plans) if groups else frozenset()
++        pa_np = _clinician_types(conn, plans) if need else frozenset()
+         parts: dict = {}                    # each modifiers value's part of the service (26, TC or the whole), remembered
+         for (_lk, pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, grp_no,
+              lpid, pos, rk, npi) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
+@@ -8460,28 +8484,52 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                     for k in plans.keys(pcn, name, cfi, cc, lpid):
+                         if (k, code, yr, setting) in want:
+                             own[(k, code, yr, setting)][allowed] += 1
+-            if rk is not None or not groups:
++            if rk is not None or not need:
+                 continue
+             # a plan's own amounts are read as its payer's rate is, on its plain first procedures; its size and its rate's
+             # proof on its clean ones (plain or under a modifier that does not price them apart)
+             plain = not (mods and mods not in ("[]", ""))
+             if not (plain or not _priced_apart(mods, priced)):
+                 continue
+-            base = None
+-            for k in plans.split(name, cfi, cc, grp_no, lpid):
+-                if k not in groups:
+-                    continue
+-                if base is None:
+-                    base = plans.base(name, cfi, cc, lpid)
+-                plan_size[k] += 1
+-                plan_home[k][base] += 1
+-                if plain and npi not in pa_np:
+-                    # its own amounts on its physicians' lines only, as detection reads them (_plan_schedules): a PA's or
+-                    # NP's 85 percent made a group of the payer's rates look like a schedule of its own
+-                    plan_amt[k][(code, yr, setting)][allowed] += 1
+-                if (k, code, yr, setting) in plan_want:
+-                    plan_clean[(k, code, yr, setting)][allowed] += 1
+-    apart = {k for k in groups if _read_apart(plan_amt[k], plan_size[k], plan_home[k], rates)}
++            ks = plans.split(name, cfi, cc, grp_no, lpid)
++            if not any(k in need for k in ks):
++                continue
++            cell = (ks, plans.base(name, cfi, cc, lpid))
++            cell_n[cell] += 1
++            cys = (code, yr, setting)
++            if plain and npi not in pa_np and cys in keep_cys:
++                # its own amounts on its physicians' lines only, as detection reads them (_plan_schedules): a PA's or
++                # NP's 85 percent made a group of the payer's rates look like a schedule of its own
++                cell_amt[cell][cys][allowed] += 1
++            if cys in short_cys:
++                cell_clean[cell + cys][allowed] += 1
++    # each dimension in turn, on the cells no plan read apart before holds: a product type read on the lines of an employer
++    # group read apart (whose own amounts they are) took the group's schedule for the type's, and held its other lines to it
++    apart: set = set()
++    plan_amt: dict[tuple, dict] = {}        # plan read apart -> (code, year, setting) -> the plain amounts of its lines
++    for dim in ("g", "t", "c"):
++        size: Counter = Counter()
++        home: dict[tuple, Counter] = defaultdict(Counter)
++        amt: dict[tuple, dict] = defaultdict(lambda: defaultdict(Counter))
++        for (ks, b), n in cell_n.items():
++            k = next((x for x in ks if x[0] == dim), None)
++            if k is None or k not in need or any(x in apart for x in ks):
++                continue
++            size[k] += n
++            home[k][b] += n
++            for cys, cnt in cell_amt.get((ks, b), {}).items():
++                amt[k][cys].update(cnt)
++        for k, n in size.items():
++            if _read_apart(amt[k], n, home[k], rates):
++                apart.add(k)
++                plan_amt[k] = amt[k]
++    del cell_amt, cell_n
++    plan_clean: dict[tuple, Counter] = defaultdict(Counter)    # (plan, code, year, setting) -> the clean amounts it holds
++    for (ks, _b, *cys), cnt in cell_clean.items():
++        k = next((x for x in ks if x in apart), None)
++        if k is not None:
++            plan_clean[(k, *cys)].update(cnt)
++    del cell_clean
+     out = []
+     for (pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share, thin,
+          routine, lk) in short:
+diff --git a/tests/test_audit_review_fixes_short_payments.py b/tests/test_audit_review_fixes_short_payments.py
+index 5f60b0500b7ed8890c354783ba318c12318770a8..8d1ed1f1693ad37b733666c00dc8b5400362bfb9 100644
+--- a/tests/test_audit_review_fixes_short_payments.py
++++ b/tests/test_audit_review_fixes_short_payments.py
+@@ -685,3 +685,46 @@ def test_a_group_paying_its_physicians_85_percent_of_the_payers_rates_is_a_sched
+     assert _work_now(kind.conn) == ([] if lines == 12 else [("UNDERPAID_VS_OWN_RATE", "ZZ00T0031C001", 1200)]), lines
+     after = _row(kind)
+     assert (after["listed_n"], after["listed_cents"], after["gap_n"]) == ((0, 0, 0) if lines == 12 else (1, 1200, 0)), after
++
++
++PLAN_DIM_CASES = {
++    # case: (the second plan's dimension, its lines' filing indicator and contract class): read on the lines the group
++    # does not hold, seven are too few
++    "product_type": ("HM", None),
++    "named_product": ("CI", "TEST CHOICE PLAN"),
++}
++
++
++@pytest.mark.parametrize("own", [False, True])
++@pytest.mark.parametrize("case", sorted(PLAN_DIM_CASES))
++def test_a_type_or_product_is_read_apart_on_the_lines_no_employer_group_read_apart_holds(kind, case, own):
++    """P6. Detection reads plans apart one dimension at a time, each on the lines no earlier one holds: the employer group,
++    then the product type, then the named product. The payer's visits: 99213 $120 and 99214 $170 on 120 each (PPO, CLP06
++    12). An employer group of an HMO type (CLP06 HM) or of a named product (REF*CE) pays its own schedule ($108 and $150
++    on twelve visits of each code): read apart first. Its type's or product's other visits are seven: too few to read it
++    apart, so they stay at the payer's rates, and one of them allowed $110 is $10 short of $120 (Work now). The audit read
++    the type or product on every one of its lines, the group's among them: two codes differed, the visit was held to $108
++    and dropped. Where twelve more of the type's or product's own visits of each code pay $108 and $150 (`own`), it is a
++    schedule of its own on its own lines: detection reads it apart too, and the visit at $110 is no short payment."""
++    c = kind.conn
++    cfi, plan = PLAN_DIM_CASES[case]
++    n = 1000
++    for code, full in (("99213", 120), ("99214", 170)):
++        for _ in range(120):
++            _seen(c, n, code, full, cfi="12", svc="2026-02-01", paid_on="2026-02-05"); n += 1
++    for code, mine in (("99213", 108), ("99214", 150)):
++        for _ in range(12):
++            _seen(c, n, code, mine, group="BIG555", cfi=cfi, plan=plan); n += 1
++        for _ in range(12 if own else 0):
++            _seen(c, n, code, mine, cfi=cfi, plan=plan); n += 1
++    for code, full in (("99213", 120), ("99214", 170)):
++        for _ in range(3):
++            _seen(c, n, code, full, cfi=cfi, plan=plan); n += 1
++    _seen(c, 31, "99213", 110, cfi=cfi, plan=plan)
++    want = (0, 0) if own else (1, 1000)
++    before = _row(kind)
++    assert (before["gap_n"], before["gap_cents"]) == want, (case, own, before)
++    _detect(kind)
++    assert _work_now(kind.conn) == ([] if own else [("UNDERPAID_VS_OWN_RATE", "ZZ00T0031C001", 1000)]), (case, own)
++    after = _row(kind)
++    assert (after["listed_n"], after["listed_cents"], after["gap_n"]) == want + (0,), (case, own, after)
+-- 
+2.43.0
+
