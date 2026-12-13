@@ -402,16 +402,16 @@ def _no_modifier_day(w: World) -> None:
     w.remit([clm(VISIT, "1", "910.00", "500.00", lines, who=who(900), payer_ctl="UH900A", dos=DOS)], "20260406", **PLAN)
 
 
-def _postop_visit_day(w: World) -> None:
-    """The plan's usual rates; an incision and drainage (a 10-day global period) on Mar 1, paid; then the same patient's visit
+def _postop_visit_day(w: World, payer: dict = PLAN) -> None:
+    """The payer's usual rates; an incision and drainage (a 10-day global period) on Mar 1, paid; then the same patient's visit
     on Mar 4, alone on its claim with no modifier and no procedure that day, denied CO-97 with M144, answered Apr 6: a post-op
     visit (stakes.postop_of)."""
     w.remit(usual("99214", "200.00", "120.00", 100, dos="20260202") + usual("10060", "150.00", "95.00", 200, dos="20260202"),
-            "20260216", **PLAN)
+            "20260216", **payer)
     drain = sv("10060", "150.00", "95.00", 1, "CAS*CO*45*55.00~", "20260301", allowed="95.00")
-    w.remit([clm("CB0000902C017", "1", "150.00", "95.00", drain, who=who(900), payer_ctl="UH902A", dos="20260301")], "20260320", **PLAN)
+    w.remit([clm("CB0000902C017", "1", "150.00", "95.00", drain, who=who(900), payer_ctl="UH902A", dos="20260301")], "20260320", **payer)
     visit = sv("99214", "200.00", "0.00", 1, "CAS*CO*97*200.00~LQ*HE*M144~", "20260304")
-    w.remit([clm(VISIT, "1", "200.00", "0.00", visit, who=who(900), payer_ctl="UH900A", dos="20260304")], "20260406", **PLAN)
+    w.remit([clm(VISIT, "1", "200.00", "0.00", visit, who=who(900), payer_ctl="UH900A", dos="20260304")], "20260406", **payer)
 
 
 def _info_day(remark: str):
@@ -532,6 +532,61 @@ def test_each_hosts_letter_and_export_ask_for_the_25_past_the_limit(host, tmp_pa
     table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
     (row,) = [r for r in table if r["Code"] == "99215"]
     assert row["What to do"] == appeals.LATE_ADD_25_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, row["What to do"]
+
+
+MEDICARE = {"payer": "KY MEDICARE", "payer_id": "MCRKY"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("payer", [PLAN, MEDICARE], ids=["plan", "medicare"])
+def test_inside_the_limit_a_post_op_visits_packet_and_what_to_do_say_24_never_25(tmp_path, kind, payer):
+    """Inside the corrected-claim limit, the step of a post-op visit (no procedure that day, inside the same clinician's
+    earlier surgery's global period) adds 24, and only for a problem unrelated to that surgery (guard JLM, K9). The packet's
+    correction instructions and the item box's and the Worklist's "What to do" say the same, never "append modifier 25 ...
+    from the same-day procedure": there is no procedure that day. Medicare Part B takes the change as a reopening, and its
+    step names it too."""
+    from remitwatch import appeals
+    w = World(tmp_path, kind)
+    _postop_visit_day(w, payer)
+    w.run(today=EARLY)
+    f = _item(w, "EM_BUNDLED_NO_MODIFIER")
+    assert (f["actionable"], f["work_state"], f["state_rule"]) == ("correct_and_resubmit", "work_now", "open"), f["state_basis"]
+    medicare = payer is MEDICARE
+    want = appeals.MEDICARE_POSTOP_24_NEXT if medicare else appeals.POSTOP_24_NEXT
+    assert appeals.next_step(f) == want, appeals.next_step(f)
+    assert "modifier 24" in want and "unrelated to the earlier surgery" in want and "25" not in want, want
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=EARLY)
+    if medicare:
+        assert nxt["action"] == want, nxt["action"]
+    else:
+        assert "with modifier 24 and the note only if the note shows a problem unrelated to that surgery" in nxt["action"], nxt["action"]
+    p = appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})
+    fix = p["corrected_claim_instructions"]
+    assert fix.startswith("Add modifier 24 to 99214, only if the note shows a problem unrelated to the 10060 of 2026-03-01, whose "
+                          "10-day global period the visit falls in"), fix
+    assert "25" not in fix.split(" (frequency code")[0] and "same-day procedure" not in fix, fix
+    assert ("reopening" in fix) is medicare and ("frequency code 7" in fix) is not medicare, fix
+    w.store.close()
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_each_hosts_packet_box_and_export_of_a_post_op_visit_say_24_inside_the_limit(host, tmp_path, monkeypatch):
+    """Through the site, on the server's store and on the serverless dashboard's copy: inside the corrected-claim limit, the
+    post-op visit's packet, item box and Worklist export say 24, as its step does."""
+    import csv
+    import io
+
+    from remitwatch import appeals
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _postop_visit_day(w)
+    w.run(today=EARLY)
+    fid = _item(w, "EM_BUNDLED_NO_MODIFIER")["finding_id"]
+    c = _send_site(w, host, tmp_path, monkeypatch, EARLY)
+    assert c.get(f"/api/appeal/{fid}").json()["corrected_claim_instructions"].startswith("Add modifier 24 to 99214, only if the note")
+    assert c.get(f"/api/findings/{fid}").json()["finding"]["next_step"] == appeals.POSTOP_24_NEXT
+    table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
+    (row,) = [r for r in table if r["Code"] == "99214"]
+    assert row["What to do"] == appeals.POSTOP_24_NEXT, row["What to do"]
 
 
 @pytest.mark.parametrize("host", ["server", "serverless"])

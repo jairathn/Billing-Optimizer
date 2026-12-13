@@ -183,6 +183,15 @@ MEDICARE_MINOR_57_NEXT = ("Medicare Part B takes no corrected claims. Ask the Me
                           "modifier 57 to 25 on the visit, through its portal, by phone or in writing, within a year of the remittance: the "
                           "day's procedures have a 0- or 10-day global period, so 57 does not apply; let it go if the note shows no "
                           "separate evaluation.")
+# a visit billed with no modifier inside the same clinician's earlier surgery's global period, with no procedure that day
+# (named_change's add 24, stakes.postop_step; guard JLM, K9), while the payer still takes the change: 24, and only for a
+# problem unrelated to that surgery, never the 25 of a visit beside a same-day procedure
+POSTOP_24_NEXT = ("Only if the visit note shows a problem unrelated to the earlier surgery whose global period the visit fell in, add "
+                  "modifier 24 to the visit and send a corrected claim. A post-op visit of that surgery is in its payment: let it go.")
+MEDICARE_POSTOP_24_NEXT = ("Medicare Part B takes no corrected claims. Only if the visit note shows a problem unrelated to the earlier "
+                           "surgery whose global period the visit fell in, ask the Medicare contractor for a reopening (a clerical error) "
+                           "to add modifier 24 to the visit, through its portal, by phone or in writing, within a year of the remittance. "
+                           "A post-op visit of that surgery is in its payment: let it go.")
 # a procedure the payer put inside an earlier surgery's global period (global_period_remarks), with no paid line carrying 79:
 # the appeal's question is modifier 79, never a separate lesion or site (the label's 59 or XS answers a bundle of the same day)
 GLOBAL_PERIOD_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period. If the note shows "
@@ -257,14 +266,17 @@ def next_step(f: dict) -> str | None:
     g79 = _ev(f).get("global_79")       # the row's evidence, parsed or as the store keeps it
     if isinstance(g79, dict) and f.get("payer_kind") != "medicare" and f.get("actionable") == "correct_and_resubmit":
         return GLOBAL_79_NEXT           # the 79 left off one line (detect.global_79_twin); Medicare's reopening is below
-    if f.get("signal") == "DENIED_MISSING_MODIFIER" and f.get("actionable") == "correct_and_resubmit":
-        # 57 beside only minor procedures: the change is 25 in place of 57, as the step says (story._corrected_change)
-        chg = named_change(f)
-        if chg and chg.get("replaces") == "57":
+    if f.get("signal") in ("DENIED_MISSING_MODIFIER", "EM_BUNDLED_NO_MODIFIER") and f.get("actionable") == "correct_and_resubmit":
+        # the change the item's own facts name, as the step says (story._corrected_change): 25 in place of 57 beside only
+        # minor procedures; 24 for a post-op visit, and only for an unrelated problem (stakes.postop_step)
+        chg = named_change(f) or {}
+        texts = ((MINOR_57_NEXT, MEDICARE_MINOR_57_NEXT) if chg.get("replaces") == "57" else
+                 (POSTOP_24_NEXT, MEDICARE_POSTOP_24_NEXT) if chg.get("add") == "24" else None)
+        if texts:
             if f.get("payer_kind") != "medicare":
-                return MINOR_57_NEXT
+                return texts[0]
             if _medicare_route(f) == "reopening":
-                return MEDICARE_MINOR_57_NEXT
+                return texts[1]
     if f.get("payer_kind") == "medicare" and f.get("actionable") == "correct_and_resubmit":
         return MEDICARE_NEXT[_medicare_route(f)]
     return None
@@ -934,13 +946,22 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             # 57 beside only minor procedures (named_change): the correction replaces it with 25, as the step says
             fixes[sig] = (f"Replace modifier 57 with modifier 25 on {code}: {minor57}, so modifier 57 does not apply. Submit a corrected "
                           "claim (frequency code 7).")
+        chg24 = named_change(f) if sig == "EM_BUNDLED_NO_MODIFIER" else None
+        post = chg24.get("postop") if chg24 and chg24.get("add") == "24" else None
+        postop24 = (f"only if the note shows a problem unrelated to the {post.get('procedure')} of {post.get('procedure_date')}, whose "
+                    f"{post.get('global_days')}-day global period the visit falls in" if isinstance(post, dict) else "")
+        if postop24:
+            # a post-op visit with no procedure that day (stakes.postop_step, K9): 24, never the 25 of a same-day procedure
+            fixes[sig] = (f"Add modifier 24 to {code}, {postop24}, and submit a corrected claim (frequency code 7, original payer claim "
+                          "number in the reference field). A post-op visit of that surgery is in its payment: send nothing.")
         corrected_claim = fixes.get(sig, "Correct the claim and resubmit.")
         if f.get("payer_kind") == "medicare":
             # Medicare Part B takes no corrected claims (frequency code 7): a clerical error is fixed by a reopening, a claim
             # returned as unprocessable by a new claim, and anything that needs records by a redetermination
             route = _medicare_route(f)
             what = {
-                "EM_BUNDLED_NO_MODIFIER": f"Add modifier 25 to {code} (if the visit was significant and separately identifiable from the same-day procedure).",
+                "EM_BUNDLED_NO_MODIFIER": (f"Add modifier 24 to {code}, {postop24}; a post-op visit of that surgery is in its payment." if postop24 else
+                                           f"Add modifier 25 to {code} (if the visit was significant and separately identifiable from the same-day procedure)."),
                 "EM_BUNDLED_MOD57_MINOR": f"Change modifier 57 to 25 on {code}: the same-day procedure has a 0- or 10-day global period.",
                 "DENIED_MISSING_MODIFIER": (f"Add modifier 79 to {code}, as {g79['code']}-79 on the same claim, which Medicare paid."
                                             if isinstance(g79, dict) and g79.get("code") else
