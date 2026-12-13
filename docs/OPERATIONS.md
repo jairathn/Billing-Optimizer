@@ -199,11 +199,12 @@ payer group (another state's program, or another plan in "Medicaid (other)"). Th
 worth, for each service, the plan's own rate (from its remittances, or its allowed amounts in EMA's postings) less what was
 paid before it (from the bill's remittances, else EMA's insurance payments on the visit), never below $0 and never more
 than the share left. When that is $0 for every service, the claim is not chased: it is counted with the share's dollars
-(meta ema:wiring, open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel names those claims and
-their dollars. The member cannot be billed: when the plan's $0 answer comes, adjust the share off in EMA. When part is
-owed, the item is that part, and its hint shows each service's figures and how many of the plan's answers paid so. A plan
-whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for, or a
-payment before it that no source shows, keeps the share as the size.
+(meta ema:wiring, open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel counts those claims
+with their dollars. It does not list them one by one, and no page or Ask figure names them yet. The member cannot be
+billed: when the plan's $0 answer comes (the answer names its claim), adjust the share off in EMA. When part is owed,
+the item is that part, and its hint shows each service's figures and how many of the plan's answers paid so. A plan
+whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for,
+or a payment before it that no source shows, keeps the share as the size.
 
 A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
 the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks

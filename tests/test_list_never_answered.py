@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 
 import pytest
 
@@ -246,8 +247,9 @@ def test_m1_the_plans_own_answers_are_known_by_its_payer_id_its_name_or_the_837_
 @pytest.mark.parametrize("kind", KINDS)
 def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path, kind, monkeypatch):
     """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
-    page. The Data tab's "Running on its own" panel names the claims and the shares they carried, from the run's own count
-    (meta ema:wiring, so the dashboard's copy shows it too), and Ask reads the same figure."""
+    page. The Data tab's "Running on its own" panel counts the claims and the shares they carried, from the run's own count
+    (meta ema:wiring, so the dashboard's copy shows it too), and Ask reads the same figure. The panel names no claim, and
+    the biller's guide says so instead of promising names it does not give (the second review of 13 Dec 2026, R2-3)."""
     from remitwatch import ask_status, selfcheck
     s, lg = m1_world(tmp_path, kind, monkeypatch)
     det, listed, unseen = _run(s, lg, today=TODAY)
@@ -257,6 +259,11 @@ def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path
     line = [t for t in panel["lines"] if "Medicaid" in t]
     assert line and "1 claim" in line[0] and "$43" in line[0] and "adjust the share off in EMA" in line[0], panel["lines"]
     assert ask_status._money(panel)["claims_to_medicaid_not_chased"]["claims"] == 1, ask_status._money(panel)
+    assert not any(F.claim_id(77) in t for t in panel["lines"]), panel["lines"]
+    ops = " ".join(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "OPERATIONS.md"),
+                        encoding="utf-8").read().split())
+    assert ('"Running on its own" panel counts those claims with their dollars. It does not list them one by one' in ops
+            and "panel names those claims" not in ops), "docs/OPERATIONS.md must say what the panel shows of these claims"
     s.close()
 
 
