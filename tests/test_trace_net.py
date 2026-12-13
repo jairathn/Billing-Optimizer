@@ -208,8 +208,21 @@ def test_an_item_the_trace_put_back_is_checked_first_and_never_appealed_in_bulk(
     nxt = story.next_step(store.conn, it["finding_id"], today=today)
     assert nxt["route"] == "decide" and nxt["appeal_ok"] is False, nxt
     assert not {"build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
-    # the step is what the trace found ("Check it before working it"), never the appeal of the first denial
+    # the step is what the trace found, never the appeal of the first denial: "Check it before working it" while no payer
+    # answered since, "Worked since ..." and the payer's new answer's next step once one did. Either way the steps open with
+    # reading in EMA what was done on the claim since it was listed
     assert nxt["action"] == it["state_basis"], (nxt["action"], it["state_basis"])
+    quote = {"back": "Check it before working it", "answered": "Worked since"}[how]
+    assert quote in nxt["action"] and ("Check it before working it" in nxt["action"]) == (how == "back"), nxt["action"]
+    assert nxt["steps"][0].startswith("Open the claim in EMA (and the payer's portal): read what was done on it since it was "
+                                      "listed"), nxt["steps"]
+    # the operations guide quotes the words this item shows (the review of 13 Dec 2026: it quoted "Check it before working
+    # it" for both rules, while an item a payer answered since never says it)
+    from pathlib import Path
+    guide = " ".join((Path(__file__).resolve().parents[1] / "docs" / "OPERATIONS.md").read_text(encoding="utf-8").split())
+    trace = guide[guide.index("So is an item the trace put back on Work now"):]
+    trace = trace[:trace.index("Every list, count")]
+    assert f'"{quote}' in trace, (quote, trace)
     from remitwatch import insights
     assert insights.work_type(it["signal"], it["actionable"], it["carc"], it["state_rule"]) == "check"
 
