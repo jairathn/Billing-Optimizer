@@ -188,9 +188,9 @@ GLOBAL_PERIOD_HAS_79_NEXT = ("Appeal with the operative note: the payer put the 
 
 
 # The signals whose next_step reads the item's evidence (a payer's record of paying the denial as billed, the 79 a paid twin
-# line carries, the earlier surgery a bundled procedure falls after): a caller holding rows without the evidence column (the
-# Worklist export) reads it for these
-STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER", "PROCEDURE_BUNDLED", "ADDON_BUNDLED")
+# line carries, the earlier surgery a bundled procedure or a post-op visit falls after): a caller holding rows without the
+# evidence column (the Worklist export) reads it for these
+STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER", "PROCEDURE_BUNDLED", "ADDON_BUNDLED", "EM_BUNDLED_NO_MODIFIER")
 
 
 def global_period_remarks(f: dict) -> list[str]:

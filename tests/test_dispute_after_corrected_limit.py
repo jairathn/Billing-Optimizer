@@ -532,3 +532,24 @@ def test_each_hosts_letter_and_export_ask_for_the_25_past_the_limit(host, tmp_pa
     table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
     (row,) = [r for r in table if r["Code"] == "99215"]
     assert row["What to do"] == appeals.LATE_ADD_25_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, row["What to do"]
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_each_hosts_export_of_a_post_op_visit_past_the_limit_says_24_as_the_item_box_does(host, tmp_path, monkeypatch):
+    """The Worklist export's rows carry no evidence, and the earlier surgery a post-op visit falls after is in it: the export
+    reads it, as the item box does, so a post-op visit past the corrected-claim limit says 24 in both, never the 25 of a
+    visit beside a same-day procedure."""
+    import csv
+    import io
+
+    from remitwatch import appeals
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _postop_visit_day(w)
+    w.run(today=LATE)
+    fid = _item(w, "EM_BUNDLED_NO_MODIFIER")["finding_id"]
+    c = _send_site(w, host, tmp_path, monkeypatch, LATE)
+    want = appeals.LATE_24_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT
+    assert c.get(f"/api/findings/{fid}").json()["finding"]["next_step"] == want
+    table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
+    (row,) = [r for r in table if r["Code"] == "99214"]
+    assert row["What to do"] == want, row["What to do"]
