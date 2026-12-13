@@ -2484,6 +2484,15 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
         if said:
             # N525, and M144 with an earlier surgery's global period on file over the date (_global_period_remarks; the judge
             # read of 11 Dec 2026): the modifier 79 question, never NCCI. Medicare Part B takes no corrected claim
+            if "79" in {m.strip().upper() for m in str(f.get("modifiers") or "").split(",") if m.strip()}:
+                # already billed with 79: the appeal shows it was unrelated, as billed; a correction can change only the
+                # diagnosis pointed to it, as _corrected_change says (review of 11 Dec 2026)
+                fix = "a reopening" if f.get("payer_kind") == "medicare" else "a corrected claim"
+                return (["the operative note showing the procedure was unrelated to the earlier surgery"],
+                        f"{code} was billed with modifier 79, yet CO-97 with {' and '.join(said)} puts it inside another surgery's global "
+                        f"period: the operative note has to show it was unrelated to that surgery. If the claim did not point that "
+                        f"unrelated problem's own diagnosis to {code}, {fix} pointing it there instead may do; if the note shows {code} "
+                        "was part of that surgery's own care, let it go.")
             how = ("ask in the redetermination for 79, with the operative note" if f.get("payer_kind") == "medicare" else
                    "send a corrected claim with 79 or appeal with the note")
             return (["the operative note showing the procedure was unrelated to the earlier surgery"],

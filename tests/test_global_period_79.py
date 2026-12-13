@@ -450,3 +450,25 @@ def test_each_hosts_letter_and_export_argue_79_for_a_global_period_denial(host, 
     table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
     (row,) = [r for r in table if r["Code"] == "15002"]
     assert row["What to do"] == appeals.GLOBAL_PERIOD_NEXT, row["What to do"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("payer, graft", [(PLAN, ""), (PLAN, "79"), (MEDICARE, "")])
+def test_a_line_billed_with_79_is_never_told_to_add_79(tmp_path, kind, payer, graft):
+    """A procedure already billed with 79 and denied inside an earlier surgery's global period: its appeal shows with the
+    operative note that it was unrelated to that surgery, as billed. It is never told that the right modifier is 79 or to
+    send a corrected claim adding it; a corrected claim (a reopening for Medicare) can change only the diagnosis pointed to
+    it. Whether or not a paid line of the same claim also carries 79."""
+    w = World(tmp_path, kind)
+    _graft_days(w, payer, graft_mods=graft, line_mods="79")
+    w.run(today=TODAY)
+    f = _item(w)
+    assert f["signal"] == "PROCEDURE_BUNDLED", f["signal"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
+    words = _words(nxt)
+    assert nxt["route"] == "appeal" and nxt["expected_cents"] == f["shortfall_cents"], nxt["route"]
+    assert "15002 was billed with modifier 79, yet CO-97 with M144 puts it inside another surgery's global period" in nxt["action"], nxt["action"]
+    assert "the right modifier is 79" not in words and "corrected claim with 79" not in words and "NCCI" not in words, words
+    fix = "a reopening" if payer is MEDICARE else "a corrected claim"
+    assert f"{fix} pointing it there instead" in words and "part of that surgery's own care, let it go" in words, words
+    w.store.close()
