@@ -352,11 +352,15 @@ def test_s1_controls_a_second_payer_that_may_pay_is_followed_up_as_before(world,
 
 GAP_837 = ("TESTGAP SUPPLEMENT", "TGS01")           # a Medigap carrier (codes: Medicare Supplement carriers; invented)
 GAP_EMA = "Testgap Supplement"
+# a Medigap carrier with a payer group of its own (codes: AARP Medicare Supplement (UHC), kind supplement; payer id invented)
+OWN_GAP_837 = ("AARP MEDICARE SUPPLEMENT", "AMS01")
+OWN_GAP_EMA = "AARP Medicare Supplement"
 TPA_837 = ("TESTSHARE BENEFIT PLAN", "TSB01")       # a self-funded plan's administrator (codes: Self-funded plan TPAs)
 TPA_EMA = "Testshare Benefit Plan"
 
 
-@pytest.mark.parametrize("case", ["deductible_only_before", "across_one_year_end", "supplement", "many_insurers"])
+@pytest.mark.parametrize("case", ["deductible_only_before", "across_one_year_end", "supplement", "supplement_own_group",
+                                  "many_insurers"])
 def test_s1_a_zero_answer_that_says_nothing_of_this_share_keeps_the_follow_up(world, tmp_path, case):
     """The review of 11 Dec 2026 (F4): a $0 answer counts only where the first payer left the same kind of share on that bill,
     and over a year or more, and never for a Medigap carrier, which pays the coinsurance Medicare leaves by design, nor for
@@ -364,15 +368,23 @@ def test_s1_a_zero_answer_that_says_nothing_of_this_share_keeps_the_follow_up(wo
     bills each left only the Part B deductible (a supplement pays $0 on it, and pays coinsurance), this visit's share being
     coinsurance; three bills six weeks apart across one year's end (two calendar years, 84 days); a Medigap carrier whose
     answers paid $0 on the coinsurance of bills over two years (a lapsed policy or a misread answer is the payer's to
-    explain, never the patient's to pay on a guess); and a self-funded plan's administrator, whose group's answers on the
-    patient's earlier bills may be another plan's."""
+    explain, never the patient's to pay on a guess); the same with a Medigap carrier that has a payer group of its own
+    (AARP Medicare Supplement), which only the kind of payer leaves out (the second review of 11 Dec 2026, R2-5: the other
+    carrier's group, Medicare Supplement carriers, is also a group of many insurers); and a self-funded plan's
+    administrator, whose group's answers on the patient's earlier bills may be another plan's."""
     store, lg = world
     kw = {"deductible_only_before": dict(deductible_before=True),
           "across_one_year_end": dict(earlier=(D(2024, 12, 2), D(2025, 1, 13), D(2025, 2, 24))),
-          "supplement": dict(second=(GAP_837, GAP_EMA)), "many_insurers": dict(second=(TPA_837, TPA_EMA))}[case]
+          "supplement": dict(second=(GAP_837, GAP_EMA)), "supplement_own_group": dict(second=(OWN_GAP_837, OWN_GAP_EMA)),
+          "many_insurers": dict(second=(TPA_837, TPA_EMA))}[case]
     cid = s1_world(store, lg, tmp_path, **kw)
     run(store, "2026-04-29")
     r = s1_item(store, cid)
+    if case == "supplement_own_group":
+        ev = json.loads(r["evidence"])
+        h = ev.get("second_history") or {}
+        assert (ev.get("second_payer"), ev.get("second_payer_kind")) == ("AARP Medicare Supplement (UHC)", "supplement"), ev
+        assert (h.get("n"), h.get("left_n"), h.get("paid_cents")) == (4, 4, 0), h   # only the kind of payer leaves it out
     assert r["work_state"] == "waiting", brief([r])
     assert not drawer(store, r, "2026-04-29")["next_step"]["action"].startswith("Expect a $0 answer"), case
     due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
