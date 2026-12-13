@@ -59,3 +59,6 @@ A list it cannot find is printed as SKIPPED, never passed over in silence.
   holds) in a diff or in files. On 11 Dec two list-fix reviews found that builders had copied a few of them, with code
   combinations and day offsets, into early test commits that later commits replaced; the saved list patches held 5 of
   them. Every list branch is folded into clean commits before it is merged, and the saved patches are made again.
+  It looks for 1234.56, 1,234.56 and the cents form 123456. On 13 Dec the cents form's eight hits on the branch were all
+  line numbers and hashes (a saved patch's hunk headers and index lines, `detect.py 7668-7700`), so the cents form is no
+  longer looked for there or beside a letter. Planted values in an amount's places are still found.

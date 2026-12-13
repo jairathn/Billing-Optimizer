@@ -37,11 +37,28 @@ for whole, cents in vals:
     for s in forms:
         pats[s] = (whole, cents)
 rx = re.compile(r'(?<![\d.,])(' + '|'.join(sorted(map(re.escape, pats), key=len, reverse=True)) + r')(?![\d])') if pats else None
+# The bare cents form (12345 for $123.45) also matches line numbers and hashes, which cannot hold an amount (13 Dec: all
+# eight hits of a branch were these). It is not looked for in a saved patch's own hunk headers and index lines, beside
+# a letter (a hash, an id), or as a line reference (detect.py 7668, test.py:7668, lines 7668-7700).
+META = re.compile(r'(@@ -\d+(,\d+)? \+\d|index [0-9a-f]{7,}\.\.[0-9a-f]{7,}|diff --git |similarity index )')
+LINEREF = re.compile(r'(\.(py|js|md|json|jsonl|sh|html|css|sql|txt)(:|\s|#L)*|\blines?\s+)(\d+[-–])?$')
+
+def bare_not_amount(ln, m):
+    if not m.group(1).isdigit():
+        return False
+    if META.match(ln.lstrip(' +-')):
+        return True
+    before, after = ln[m.start() - 1:m.start()] if m.start() else '', ln[m.end():m.end() + 1]
+    if before.isalpha() or after.isalpha():
+        return True
+    return bool(LINEREF.search(ln[max(0, m.start() - 30):m.start()]))
 
 def scan(lines, where):
     hits = {}
     for ln in lines:
         for m in rx.finditer(ln):
+            if bare_not_amount(ln, m):
+                continue
             hits.setdefault(pats[m.group(1)], []).append(where)
     return hits
 
