@@ -8085,18 +8085,22 @@ SECOND_NOTHING_SPAN_DAYS = 365
 
 
 def second_pays_nothing(f: dict) -> dict | None:
-    """The second payer's earlier answers for this patient when every one paid $0 (the evidence second_history: at least
-    SECOND_NOTHING_MIN bills that left the patient a share of the item's kind, the first and the last at least
-    SECOND_NOTHING_SPAN_DAYS apart, and nothing paid on the bills it answered that left another kind), else None. The judges'
-    read of 11 Dec 2026: a second payer whose answers came under another payer's name had paid $0 on every one of the
-    patient's earlier claims and left the share to the patient; chasing it again was no work. Never a Medigap carrier (it
-    pays the coinsurance Medicare leaves by design: its $0 is a lapse or a misread answer for the payer to explain) nor a
-    group of many insurers (its group's answers on the patient's earlier bills may be another insurer's): the review of 11
-    Dec 2026, F4."""
+    """The second payer's earlier answers for this patient when every one paid $0 and put the share on the patient (the
+    evidence second_history: at least SECOND_NOTHING_MIN bills that left the patient a share of the item's kind, each
+    answered by putting that whole share on the patient, the first and the last at least SECOND_NOTHING_SPAN_DAYS apart, and
+    nothing paid on the bills it answered that left another kind), else None. The judges' read of 11 Dec 2026: a second
+    payer whose answers came under another payer's name had paid $0 on every one of the patient's earlier claims and left
+    the share to the patient; chasing it again was no work. A $0 answer that wrote the share off as contractual (the patient
+    may not be billed) or asked for the first payer's payment (the claim is to be sent again) is no such answer: the
+    follow-up stands (the second review of 11 Dec 2026, R2-2; evidence written before left_n was kept counts none). Never a
+    Medigap carrier (it pays the coinsurance Medicare leaves by design: its $0 is a lapse or a misread answer for the payer
+    to explain) nor a group of many insurers (its group's answers on the patient's earlier bills may be another insurer's):
+    the review of 11 Dec 2026, F4."""
     e = _ev(f)
     h = e.get("second_history")
     if not isinstance(h, dict) or not h.get("share") or int(h.get("n") or 0) < SECOND_NOTHING_MIN \
-            or int(h.get("paid_cents") or 0) != 0 or int(h.get("other_paid_cents") or 0) != 0:
+            or int(h.get("paid_cents") or 0) != 0 or int(h.get("other_paid_cents") or 0) != 0 \
+            or int(h.get("left_n") or 0) != int(h.get("n") or 0):
         return None
     span = _days(h.get("first"), h.get("last"))
     if span is None or span < SECOND_NOTHING_SPAN_DAYS:
@@ -8122,7 +8126,8 @@ def _second_nothing_due(res: dict, fx: dict, got: dict, put) -> dict:
     rows = list(got.get("evidence") or []) + [{
         "source": "835", "kind": "history", "date": h.get("last"),
         "text": f"{second}'s answers to this patient's {h['n']} earlier bills ({day(h.get('first'))} to {day(h.get('last'))}"
-                + (f", under the name {', '.join(h.get('under') or [])}" if h.get("under") else "") + "): each paid $0.00"}]
+                + (f", under the name {', '.join(h.get('under') or [])}" if h.get("under") else "") + "): each paid $0.00 and put "
+                "the share on the patient"}]
     res["appeal_block"] = "bill"
     return put("work_now", "second_pays_nothing", f"Bill the patient {usd(owed)}: nothing came from {second}"
                + (f" by {day(follow)}" if follow else "") + f", and its answers to this patient's {h['n']} earlier bills since "

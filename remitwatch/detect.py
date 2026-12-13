@@ -15995,8 +15995,11 @@ class Detector:
         or PR-3, for an item with either; else the deductible, PR-1): a Medigap plan pays $0 on a Part B deductible and does
         pay coinsurance, and a second payer pays $0 where nothing was left (the review of 11 Dec 2026, F4). Kept in the
         item's evidence (second_history: n bills, what they paid in all, the first and last dates, the years, the payer
-        names the answers came under, the kind of share, and the bills it answered that left another kind or none, with
-        what it paid on them), for states.second_pays_nothing. Nothing is decided here."""
+        names the answers came under, the kind of share, how many of the n bills it answered by putting the whole share the
+        payers before it left on the patient (left_n: PR, to a dollar, on each of its answers to the bill; a $0 answer that
+        wrote the share off or asked for the first payer's payment did not: the second review of 11 Dec 2026, R2-2), and the
+        bills it answered that left another kind or none, with what it paid on them), for states.second_pays_nothing.
+        Nothing is decided here."""
         if not listed:
             return
         from . import ema_checks as ec
@@ -16045,12 +16048,26 @@ class Detector:
                 if not mine:
                     continue
                 paid = sum(int(x.get("paid_cents") or 0) for x in mine)
-                # what the payers before it left the patient on the bill: their answers as the first payer (and reversals)
+                # what the payers before it left the patient on the bill: their answers as the first payer (and reversals),
+                # never a reversal of its own answer, which can come under a name of another group (the 837 ties it)
+                own_names = {x.get("payer_name") for x in mine if x.get("payer_name")}
                 left = kind_left([a for x in rows if x.get("claim_status_code") in ("1", "19", "22")
                                   and not (x.get("payer_group") and ec._same_payer(x["payer_group"], sgrp))
+                                  and not (x.get("claim_status_code") == "22" and x.get("payer_name") in own_names)
                                   for a in self.adj.get(x["line_key"], [])])
                 if left[kind] > 0:
-                    got.append((dos, paid, {x.get("payer_name") or "" for x in mine}))
+                    # whether each of its answers on the bill put that whole share on the patient (PR, its lines' and its
+                    # claim's, to a dollar): a $0 answer that wrote the share off as contractual (CO-45: the patient may not
+                    # be billed) or asked for the first payer's payment (CO-16, MA04: send it again) left the patient
+                    # nothing (the second review of 11 Dec 2026, R2-2)
+                    on_patient: dict[str, int] = defaultdict(int)
+                    for x in mine:
+                        on_patient[x.get("claim_key") or ""] += sum(a or 0 for g, _rc, a in self.adj.get(x["line_key"], []) if g == "PR")
+                    for ck in [k for k in on_patient if k]:
+                        on_patient[ck] += sum(a or 0 for g, _rc, a in self.claim_adj.get(ck, ()) if g == "PR")
+                    whole = left["coinsurance"] + left["deductible"]
+                    got.append((dos, paid, {x.get("payer_name") or "" for x in mine},
+                                all(v >= whole - 100 for v in on_patient.values())))
                 else:
                     other.append(paid)          # another kind of share, or none: its $0 says nothing of this one
             if got:
@@ -16058,6 +16075,7 @@ class Detector:
                 ev["second_history"] = {"n": len(got), "paid_cents": sum(g[1] for g in got), "first": min(g[0] for g in got),
                                         "last": max(g[0] for g in got), "years": sorted({g[0][:4] for g in got}),
                                         "under": sorted({n for g in got for n in g[2] if n})[:3], "share": kind,
+                                        "left_n": sum(1 for g in got if g[3]),
                                         "other_n": len(other), "other_paid_cents": sum(other)}
                 f["evidence"] = json.dumps(ev, default=str)
                 self.ema_counts["snb_second_history"] += 1

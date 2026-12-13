@@ -241,11 +241,15 @@ def sent837(store, *, cid: str, day: str, svc: str, payer: tuple = SHARE_837, re
 
 def s1_world(store, lg, tmp_path, *, earlier=(D(2024, 3, 11), D(2024, 9, 16), D(2025, 2, 17), D(2025, 8, 4)), paid_once: float = 0.0,
              earlier_to: tuple | None = None, current_837: bool = True, n0: int = 40, second: tuple = (SHARE_837, SHARE_EMA),
-             deductible_before: bool = False) -> str:
+             deductible_before: bool = False, answer: str = "share") -> str:
     """The patient's earlier visits (`earlier`): Medicare paid each 99213 ($80.00, $20.00 coinsurance left; with
     deductible_before, $0.00 with the whole $100.00 allowed on the deductible), the bill went to Testshare Health Plan as
     the second payer (its 837, or to `earlier_to`), and the answer came on an 835 under Testcarrier One's name as second
-    payer (claim status 2) paying $0 (the first one `paid_once`), the share left on the patient. This visit (Mar 2, 2026):
+    payer (claim status 2) paying $0 (the first one `paid_once`). `answer`: what each answer did with the share Medicare
+    left: put it on the patient (share, PR), wrote it off as contractual (contractual, CO-45: the patient may not be
+    billed), or asked for the first payer's payment information (info, CO-16 with remark MA04: send the claim again); or
+    only the first bill's answer wrote it off (one_contractual); or the first bill's answer put it on the patient and ten
+    days later the payer reversed that answer and answered again, writing it off (reprocessed). This visit (Mar 2, 2026):
     Medicare paid on Mar 18 and left $20.00 of coinsurance; EMA posted it on Mar 20 and holds Testshare Health Plan as the
     second payer; its 837 went to Testshare on Mar 23 (`current_837`), and nothing answered it. `second`: the second payer
     as the 837s name it and as EMA does. Returns this visit's claim id."""
@@ -259,9 +263,18 @@ def s1_world(store, lg, tmp_path, *, earlier=(D(2024, 3, 11), D(2024, 9, 16), D(
         sent837(store, cid=cid, day=(when + dt.timedelta(days=20)).isoformat(), svc=s, payer=earlier_to or to837)
         pay_ = paid_once if i == 0 else 0.0
         left = (100.00 if deductible_before else 20.00) - pay_
+        how = {"one_contractual": "contractual" if i == 0 else "share", "reprocessed": "share"}.get(answer, answer)
+        kinds = {"share": ([("OA", "23", 150.00 - left - pay_), ("PR", "1", left)], ()),
+                 "contractual": ([("OA", "23", 150.00 - left - pay_), ("CO", "45", left)], ()),
+                 "info": ([("CO", "16", 150.00 - pay_)], ("MA04",))}
+        adj_, rmk_ = kinds[how]
         remit(store, trace=f"6620{n0 + i:02d}1", paid_on=(when + dt.timedelta(days=35)).isoformat(), payer=UNDER,
-              claims=[{"pcn": cid, "status": "2", "lines": [ln("99213", 150, pay_, [("OA", "23", 150.00 - left - pay_), ("PR", "1", left)],
-                                                                 svc=s)]}])
+              claims=[{"pcn": cid, "status": "2", "lines": [ln("99213", 150, pay_, adj_, svc=s, rmk=rmk_)]}])
+        if answer == "reprocessed" and i == 0:
+            back = [(g, r, -a) for g, r, a in adj_]
+            remit(store, trace=f"6620{n0 + i:02d}2", paid_on=(when + dt.timedelta(days=45)).isoformat(), payer=UNDER,
+                  claims=[{"pcn": cid, "status": "22", "lines": [ln("99213", -150, -pay_, back, svc=s)]},
+                          {"pcn": cid, "status": "2", "lines": [ln("99213", 150, pay_, kinds["contractual"][0], svc=s)]}])
     cid, link, s = F.claim_id(n0 + 9), F.link_no(n0 + 9), SVC_S1.isoformat()
     remit(store, trace=f"6610{n0 + 9:02d}1", paid_on="2026-03-18", payer="MEDICARE TEST",
           claims=[{"pcn": cid, "cfi": "MB", "lines": [ln("99213", 150, 80.00, [("CO", "45", 50.00), ("PR", "2", 20.00)], svc=s,
@@ -300,7 +313,7 @@ def test_s1_a_second_payer_that_paid_nothing_on_every_earlier_bill_is_a_patient_
     run(store, "2026-04-29")
     r = s1_item(store, cid)
     h = json.loads(r["evidence"]).get("second_history")
-    assert h and (h["n"], h["paid_cents"], h["years"], h["under"]) == (4, 0, ["2024", "2025"], [UNDER]), h
+    assert h and (h["n"], h["paid_cents"], h["years"], h["under"], h.get("left_n")) == (4, 0, ["2024", "2025"], [UNDER], 4), h
     assert r["work_state"] == "waiting" and r["follow_up_on"], brief([r])
     nxt = drawer(store, r, "2026-04-29")["next_step"]
     assert nxt["action"].startswith("Expect a $0 answer from Testshare Health Plan"), nxt["action"]
@@ -367,6 +380,34 @@ def test_s1_a_zero_answer_that_says_nothing_of_this_share_keeps_the_follow_up(wo
     r = s1_item(store, cid)
     assert (r["work_state"], r["state_rule"]) == ("work_now", "follow_up_due"), (case, brief([r]), r["state_basis"])
     assert drawer(store, r, due)["next_step"]["action"].startswith("Ask "), case
+
+
+@pytest.mark.parametrize("answer", ["contractual", "info", "one_contractual", "reprocessed"])
+def test_s1_a_zero_answer_that_did_not_leave_the_share_to_the_patient_keeps_the_follow_up(world, tmp_path, answer):
+    """The second review of 11 Dec 2026 (R2-2): the rule read only what the second payer's earlier answers paid, never what
+    they did with the share, yet its words say each "left the share to the patient". The four earlier bills over two
+    years, each answered with $0 that left nothing on the patient: the second payer wrote the $20.00 off as contractual
+    (CO-45: the patient may not be billed for it), or asked for Medicare's payment information (CO-16 with MA04: the claim
+    is to be sent again). The evidence counts no bill that left the share to the patient, and the item is followed up with
+    the payer as before, never "expect a $0 answer" or a bill to the patient with "Do not call". One such answer among the
+    four is enough to keep the follow-up: the first bill's answer wrote the share off, or put it on the patient and was
+    reversed and answered again writing it off (the two answers' shares are not added together)."""
+    store, lg = world
+    cid = s1_world(store, lg, tmp_path, answer=answer)
+    run(store, "2026-04-29")
+    r = s1_item(store, cid)
+    h = json.loads(r["evidence"]).get("second_history")
+    left_n = 3 if answer in ("one_contractual", "reprocessed") else 0
+    assert h and (h["n"], h["paid_cents"], h.get("left_n")) == (4, 0, left_n), h
+    assert r["work_state"] == "waiting", brief([r])
+    assert not drawer(store, r, "2026-04-29")["next_step"]["action"].startswith("Expect a $0 answer"), answer
+    due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
+    run(store, due)
+    r = s1_item(store, cid)
+    assert (r["work_state"], r["state_rule"]) == ("work_now", "follow_up_due"), (answer, brief([r]), r["state_basis"])
+    assert "Do not call" not in r["state_basis"], r["state_basis"]
+    nxt = drawer(store, r, due)["next_step"]
+    assert nxt["action"].startswith("Ask Testshare Health Plan") and nxt["route"] != "bill_patient", (answer, nxt["action"])
 
 
 def test_a_second_payer_of_a_group_of_many_insurers_is_named_by_its_own_name(world, tmp_path):
