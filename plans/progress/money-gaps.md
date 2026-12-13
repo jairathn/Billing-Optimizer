@@ -94,6 +94,35 @@ notes-only commits. None of it is on main. The session works in a second checkou
   answered and never posted, round 3's audit part A and detection), then round 3's audit part B (round3b.js, AUDIT_B
   only). It saves the g-* worktrees with wip/save.sh and pushes to `claude/serene-rubin-r2` only; this session brings
   that branch in before release 2's merges.
+- The five-hour usage window is shared by every session and agent of the account: about 3 agents at once (with this
+  session's own turns) use it at the rate it refills; 5 used 70% in 90 minutes. At 18:12 and 18:28 the merge's and the
+  second list round's workflows were stopped as their next agent started, and resumed at 20:13 after the reset
+  (Workflow with resumeFromRunId and the same args: every finished agent came from the cache). Each full window also
+  uses about 13% of the seven-day one.
+- 17:24: merge_r20's first review of a4b946d9 said fix. One high: on one key, an older or same-day denial of the A/R's
+  own bill took the line from the write-off that the other bill's item lists or a person decided. Two mediums: the
+  owner's accepted write-off pattern was overridden when the 835 names two reasons and the accepted one is not the
+  largest code; two of EMA's written-off lines were counted as one past their window. One low: the rule was said twice
+  in docs/OPERATIONS.md. Its builder fixed all four, test first, on the three stores (5db3495f, e087a461, 0deefca2);
+  its second review runs since 20:13.
+- 17:28: the second session stopped after detection's answer and pushed 7bf864f to `claude/serene-rubin-r2` (no
+  stream has its gate yet; takebacks' first review said fix). It waits for this session's message.
+- Gates so far: list/amounts accepted at 03d7773a, no commit left out (one old low and three new lows open). The first
+  review of list/states said fix (its high, Ask reading an 837's referral number with names off, and both mediums
+  fixed; a new medium, G1, comes from its head 5754ef49, which reverts cleanly). The first review of list/unposted said
+  fix (a new medium in the bonus rule; one commit to leave out if it stays open). Patient's answer (5 commits, R2-1 to
+  R2-5) and prows' answer (6 commits; one finding, the kind of work between two runs, not done) are in.
+- The round's agents run only the test files their change touches, so the whole suite runs on each head too, on
+  python3 (plans/tools/shard.sh, 3 shards, at low priority beside the agents; about 35 minutes): list/story 27042d67
+  (12,747 passed), list/patient 723e6a78 (12,659), list/amounts 03d7773a (12,621), merge/money-gaps 0deefca2 (12,960)
+  and list/unposted f83ecf61 (12,646), none failed.
+- A trial merge with `git merge-tree` (no agent): each branch alone into merge/money-gaps conflicts in one file at
+  most (list/unposted and s5/denials_writeoffs in selfcheck.py; list/amounts in tests/test_expected_amounts.py, where
+  list/amounts's version is taken). Between the branches: states and story in 5 files (docs/OPERATIONS.md, states.py,
+  today.js, story.py, a test), states and prows in 6, story and prows in 4 (api.py, insights.py, today.js, a test),
+  unposted and patient in 2 (states.py, story.py), and one file (states.py, selfcheck.py or docs/OPERATIONS.md) for
+  each of these pairs: unposted with states, prows and each step-5 branch; states with amounts and patient; story
+  with patient; amounts with prows; patient with prows.
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 

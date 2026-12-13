@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 18:49:57 +0000
+Subject: [PATCH 13/17] A denial only EMA saw takes the same kind of work on
+ its row as in its list and count
+
+The server works a denial only EMA saw (EMA_DENIED) like a whole claim denied: by its action, else by its reason
+(insights.CLAIM_DENIALS). The page read only CLAIM_DENIED_UNPAID that way, so an EMA denial with CO-50, counted and
+listed under "Appeal with the visit note", showed a "Check first" badge and "Decide by" on its row. The review of 11 Dec
+2026 found these were the only rows whose kind differed from the server's.
+
+The brief now names the signals worked like a whole claim denied (claim_denials), and today.js signalKindFor reads them.
+
+tests/kind_parity_check.js compares today.js kindFor with insights.work_type for every labelled signal (and one not
+labelled), each action, the reason codes that decide a whole claim's kind and every state rule, 22,320 cases, with the
+server's own brief on both hosts. Before the fix 590 differed, all EMA_DENIED.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/insights.py     |  3 +++
+ remitwatch/static/today.js | 11 ++++++-----
+ tests/kind_parity_check.js | 25 +++++++++++++++++++++++++
+ tests/test_work_again.py   | 24 ++++++++++++++++++++++++
+ 4 files changed, 58 insertions(+), 5 deletions(-)
+ create mode 100644 tests/kind_parity_check.js
+
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index a218f433ce425001ce35ce2d1f35986f2060e077..3421a2edc0f3715625a05a6eb7da4f48235eabfd 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -1453,6 +1453,9 @@ def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
+             "labels": {k: {"label": v[0], "next": v[1], "work": SIGNAL_WORK.get(k), "short": SHORT_LABELS.get(k, v[0])} for k, v in SIGNAL_LABELS.items()},
+             "statuses": STATUS_LABELS,
+             "claim_kinds": {k: sorted(v) for k, v in CLAIM_KIND_CARCS.items()},
++            # the signals worked like a whole claim denied, by their action and reason (CLAIM_DENIALS), for the rows' kind
++            # of work (today.js signalKindFor): a denial only EMA saw among them
++            "claim_denials": list(CLAIM_DENIALS),
+             # an item back in Work now after its work: the kind its state rule names (states.WORK_AGAIN, work_type), for
+             # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf); and the rules under which a
+             # claim no payer ever answered stays "chase" (states.STILL_UNANSWERED)
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index d8fe90434d5a1c17715b2c9a3471c4ee5b1e910a..a8059eae910c9e23c49f46354ae43ba5fbaf5cc9 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -73,12 +73,13 @@ function kindFor(b, r){
+   return again;
+ }
+ // the kind its signal names, whatever its state says is due now (insights.work_type with no state rule): a whole claim
+-// denied by its action and reason. A person's own appeal by fax goes by it, as the server's send does (api.appeals_send):
+-// the item's panel offers its fax, its packet and its letter's preview by it, so an appeal sent again after every fax
+-// failed, or a letter a person sends after checking the item, is never refused by the page while the server takes it
+-// (the review of 11 Dec 2026). The lists, the counts and a bulk send go by kindFor.
++// denied, and a denial only EMA saw, by its action and reason (b.claim_denials, insights.CLAIM_DENIALS; the review of 11
++// Dec 2026: an EMA denial's row named another kind than its list and count). A person's own appeal by fax goes by it, as
++// the server's send does (api.appeals_send): the item's panel offers its fax, its packet and its letter's preview by it,
++// so an appeal sent again after every fax failed, or a letter a person sends after checking the item, is never refused by
++// the page while the server takes it (the review of 11 Dec 2026). The lists, the counts and a bulk send go by kindFor.
+ function signalKindFor(b, r){
+-  if(r.signal === 'CLAIM_DENIED_UNPAID'){
++  if(((b && b.claim_denials) || ['CLAIM_DENIED_UNPAID']).includes(r.signal)){
+     if(r.actionable === 'correct_and_resubmit') return 'fix';
+     const ck = (b && b.claim_kinds) || {};
+     return Object.keys(ck).find(k => (ck[k]||[]).includes(String(r.carc||''))) || 'check';
+diff --git a/tests/kind_parity_check.js b/tests/kind_parity_check.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..9257087a94a4197c3eee0c730039c9203cdaf04e
+--- /dev/null
++++ b/tests/kind_parity_check.js
+@@ -0,0 +1,25 @@
++// Every row's kind of work on the page (today.js kindFor) is the server's (insights.work_type) for the signal, action,
++// reason code and state rule of each case the test gives, with the server's answer beside it. The row's badge, its date's
++// verb (desk.js dueOf) and its fax paths read that kind, so a row says what the list and the count it sits in say. The
++// review of 11 Dec 2026: a denial only EMA saw (EMA_DENIED), which the server works like a whole claim denied
++// (insights.CLAIM_DENIALS: by its action, else by its reason), was read by its label alone on the page, so a CO-50 one
++// counted under "Appeal with the visit note" showed "Check first" and "Decide by" on its row (invented data).
++// Usage: node kind_parity_check.js <static dir> <brief.json> <cases.json>. Exit 1 when one differs.
++const fs = require('fs'), vm = require('vm'), path = require('path');
++const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
++const html = read('index.html');
++const grab = (src, re) => { const m = src.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
++const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc = [^\n]*\n/, /const SIGNAL_HELP = \{[\s\S]*?\n\};/].map(re => grab(html, re)).join('\n');
++const BRIEF = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
++const CASES = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
++const ctx = { console, state: { brief: BRIEF }, api: async () => ({}), render: async () => {}, openDetail: () => {}, closeDetail: () => {}, showPhi: () => false };
++vm.createContext(ctx);
++for (const src of [helpers, read('features.js'), read('today.js')]) vm.runInContext(src, ctx);
++const wrong = [];
++for (const [signal, actionable, carc, state_rule, want] of CASES) {
++  const got = ctx.kindFor(BRIEF, { signal, actionable, carc, state_rule });
++  if (got !== want) wrong.push({ signal, actionable, carc, state_rule, want, got });
++}
++const signals = [...new Set(wrong.map(w => w.signal))];
++console.log(JSON.stringify({ cases: CASES.length, wrong: wrong.length, signals, first: wrong.slice(0, 5) }));
++process.exit(CASES.length && !wrong.length ? 0 : 1);
+diff --git a/tests/test_work_again.py b/tests/test_work_again.py
+index 0df903db8517c4aac9ede6b5649e8466de11855a..2515744129f464a04edb9a4aefb62ac3b13e6b18 100644
+--- a/tests/test_work_again.py
++++ b/tests/test_work_again.py
+@@ -489,3 +489,27 @@ def test_asks_item_says_what_is_due_now_beside_its_kind(step_site, monkeypatch):
+             assert got["what_to_do"] == words, k
+     blob = json.dumps(fake.sent)
+     assert not any(c in blob for c in STEP_CLAIMS.values())
++
++
++def test_every_rows_kind_on_the_page_is_the_servers(client, tmp_path):
++    """today.js kindFor against insights.work_type for every signal the labels name (and one they do not), each action, the
++    reason codes that decide a whole claim denial's kind, and every state rule (tests/kind_parity_check.js): a row's badge,
++    its date's verb and its fax paths say the kind its list and its count put it under. The review of 11 Dec 2026: a denial
++    only EMA saw (EMA_DENIED, which the server works like a whole claim denied: insights.CLAIM_DENIALS) took another kind
++    on its row. The page reads the server's own brief (GET /api/brief), on both hosts."""
++    node = shutil.which("node")
++    if not node:
++        pytest.skip("node is not installed")
++    carcs = sorted({c for v in insights.CLAIM_KIND_CARCS.values() for c in v} | {"16", "999"})
++    cases = [[sig, act, carc, rule, insights.work_type(sig, act, carc, rule)]
++             for sig in sorted(insights.SIGNAL_LABELS) + ["NOT_A_KNOWN_SIGNAL", None]
++             for act in (None, "appeal", "correct_and_resubmit", "review", "bill")
++             for carc in ([None, ""] + carcs if sig in insights.CLAIM_DENIALS else [None, "50"])
++             for rule in RULES]
++    assert {"EMA_DENIED", "CLAIM_DENIED_UNPAID"} <= set(insights.CLAIM_DENIALS)
++    brief, cases_path = tmp_path / "kind_brief.json", tmp_path / "kind_cases.json"
++    brief.write_text(json.dumps(client.get("/api/brief").json()))
++    cases_path.write_text(json.dumps(cases))
++    r = subprocess.run([node, os.path.join(HERE, "kind_parity_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"),
++                        str(brief), str(cases_path)], capture_output=True, text=True, timeout=120)
++    assert r.returncode == 0, r.stdout + r.stderr
+-- 
+2.43.0
+

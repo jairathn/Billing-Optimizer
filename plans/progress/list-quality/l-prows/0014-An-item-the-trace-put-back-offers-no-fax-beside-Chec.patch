@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 18:54:23 +0000
+Subject: [PATCH 14/17] An item the trace put back offers no fax beside "Check
+ it before working it", before the next analysis too
+
+On a site whose newest analysis ran before the trace's two rules became checks, an item the trace put back on Work now
+(touched_unsettled, touched_answered) holds no appeal block until the next analysis. Its panel's next step, worked out
+again with the new rules, says "Check it before working it", but the fax box read the stored block and still offered
+"Appeal by fax" right under it, which faxed the appeal without the check. On the serverless site that lasts until
+someone presses "Run the analysis now".
+
+The fax box now reads an item the lists call a follow-up or a check first (the brief's work_again) with the block the
+analysis gives its route where it holds none yet: 'call' for a follow-up, 'check_first' for a check (states.ROUTE_BLOCKS).
+So it offers no fax beside a check first, as it does once the analysis has run, and an appeal whose every fax failed is
+still offered "Send the appeal again" once its follow-up came due.
+
+tests/fax_kind_check.js: the trace's two rules with no block, and an open follow-up with no block, offer no fax; the
+failed appeal with no block is still offered again. test_fax pins the box's two blocks to states.ROUTE_BLOCKS. The
+operations guide says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md         |  3 ++-
+ remitwatch/static/faxes.js |  9 +++++++--
+ tests/fax_kind_check.js    | 18 ++++++++++++++----
+ tests/test_fax.py          | 13 ++++++++++---
+ 4 files changed, 33 insertions(+), 10 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 22345ee4b38922bbb2c0619685ce1ae240c0219f..d3818fadd144b6204e64c3f3176e3b8c486eccad 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1143,7 +1143,8 @@ An item that cannot go is held, with why:
+ Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed. Nor is an item the lists
+ call "Follow up" or "Check first" ever faxed in bulk, even from a list drawn before the newest analysis: its panel says
+ what to do first. A person's own fax from an item's panel goes by the appeal the item is about, whatever the lists call it
+-now: an appeal whose every fax failed is offered "Send the appeal again" once its follow-up came due too.
++now: an appeal whose every fax failed is offered "Send the appeal again" once its follow-up came due too. An item whose
++panel says to check it first offers no fax there, even on a site whose newest analysis ran before that rule.
+ 
+ **Setting up the line (once).** The service is SRFax (srfax.com): HIPAA plans, a business associate agreement for healthcare accounts, sending and receiving by an API. Sign up for a plan with a fax number, sign its business associate agreement, then set in the host's settings and redeploy:
+ 
+diff --git a/remitwatch/static/faxes.js b/remitwatch/static/faxes.js
+index eda70a3679243d6bd49bd72818947543ba643128..28429189d8ee135fc44f6a715daa79f5e578671f 100644
+--- a/remitwatch/static/faxes.js
++++ b/remitwatch/static/faxes.js
+@@ -252,8 +252,13 @@ function faxDrawerHtml(f, r){
+     <td>${x.direction==='in' ? '' : `<span class="${x.status==='failed'?'sev-high':x.status==='sent'?'ok':'muted'}">${esc(x.status||'')}</span>`}</td>
+     <td class="small muted">${esc(x.summary||x.error||'')}</td><td><a href="/api/faxes/pdf?key=${encodeURIComponent(x.fax_key)}" target="_blank" rel="noopener">PDF</a></td></tr>`;
+   // an item whose own next step says not to appeal (paid, settled, credited, reprocessed or waiting) offers no fax; an
+-  // appeal sent again after every fax failed waits only because of its own Marked Sent, so that block alone does not stop it
+-  const blocked = !!f.appeal_block && !(again && SENT_BLOCKS.has(f.appeal_block));
++  // appeal sent again after every fax failed waits only because of its own Marked Sent, so that block alone does not stop it.
++  // An item the lists call a follow-up or a check first (b.work_again) is read with the block the analysis gives its route
++  // (states.ROUTE_BLOCKS: 'call', 'check_first') where it holds none yet: a store analysed before the trace's two rules
++  // were checks, whose panel already says "Check it before working it" (the review of 11 Dec 2026)
++  const due = ((state.brief && state.brief.work_again) || {})[f.state_rule];
++  const block = f.appeal_block || ({follow: 'call', check: 'check_first'})[due] || '';
++  const blocked = !!block && !(again && SENT_BLOCKS.has(block));
+   return `<div class="fax-box" style="margin:8px 0">${can && !blocked ? `<div class="actions" id="fxOneRow"><button id="fxOne">${again ? 'Send the appeal again' : 'Appeal by fax'}</button><span class="small muted">${again
+       ? 'Its faxes never got through. It goes to the number saved for the payer now.' : 'You read the packet first; it goes to the payer\'s confirmed number and the item is marked Sent.'}</span></div>` : ''}
+     ${list.length ? `<h3 class="small">Faxes</h3><table class="small"><tbody>${list.map(row).join('')}</tbody></table>` : ''}
+diff --git a/tests/fax_kind_check.js b/tests/fax_kind_check.js
+index c92b289e68f678c5870fa2c3c255c796514b2d06..27180ecfef568c93222d1e36ebb75aaa7f2121e3 100644
+--- a/tests/fax_kind_check.js
++++ b/tests/fax_kind_check.js
+@@ -2,10 +2,13 @@
+ // whatever the lists call the item now (the review of 11 Dec 2026; invented data):
+ // - "Send the appeal again" for an appeal whose every fax failed, also once its follow-up came due (follow_up_due, block
+ //   'call', which faxes.js SENT_BLOCKS lists for exactly this);
+-// - "Appeal by fax" for an open item a store analysed before its block holds under the trace's rule (no block);
+ // - the preview of a rate letter, which needs no packet, whatever the state rule (features.js xpFaxPreview).
+ // A block still decides (an item whose next step is a check offers no fax), and the lists still call these items a
+-// follow-up or a check first (today.js kindFor): only the fax paths go by the signal (signalKindFor).
++// follow-up or a check first (today.js kindFor): only the fax paths go by the signal (signalKindFor). An item under a
++// follow-up or a check first with no block (a store analysed before the trace's two rules were checks) is read with the
++// block the next analysis gives it ('call', 'check_first'), as its panel's next step already says: never "Appeal by fax"
++// beside "Check it before working it", and still "Send the appeal again" once a follow-up came due (the review of 11 Dec
++// 2026, fax-box-before-reanalysis).
+ // Usage: node fax_kind_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
+ const fs = require('fs'), vm = require('vm'), path = require('path');
+ const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
+@@ -31,8 +34,12 @@ const cases = {
+   again_waiting: [item({ status: 'appealed', state_rule: 'work_waiting', appeal_block: 'waiting' }), failed],
+   // the same appeal once its follow-up day passed: follow_up_due, block 'call'
+   again_due: [item({ status: 'appealed', state_rule: 'follow_up_due', appeal_block: 'call' }), failed],
+-  // an open item the trace put back, as a store analysed before its block holds it
++  // an open item the trace put back, as a store analysed before its block holds it (no block): its panel says check first
+   open_touched: [item({ status: 'open', state_rule: 'touched_answered', appeal_block: null }), none],
++  open_touched_back: [item({ status: 'open', state_rule: 'touched_unsettled', appeal_block: null }), none],
++  // an open follow-up with no block, and an appeal whose every fax failed once its follow-up came due, with no block
++  open_follow: [item({ status: 'open', state_rule: 'follow_up_due', appeal_block: null }), none],
++  again_due_unblocked: [item({ status: 'appealed', state_rule: 'follow_up_due', appeal_block: null }), failed],
+   open_plain: [item({ status: 'open', state_rule: 'open', appeal_block: null }), none],
+   // the same item as the analysis now leaves it: its next step is a check, so no fax beside it
+   open_checked: [item({ status: 'open', state_rule: 'touched_answered', appeal_block: 'check_first' }), none],
+@@ -55,7 +62,10 @@ const d = { querySelector: q => el('d_' + q.replace('#', '')) };
+   const checks = {
+     again_waiting: out.again_waiting.again && !out.again_waiting.fax,
+     again_due: out.again_due.again && out.again_due.listed_as === 'follow',
+-    open_touched: out.open_touched.fax && out.open_touched.listed_as === 'check',
++    open_touched: !out.open_touched.fax && !out.open_touched.again && out.open_touched.listed_as === 'check',
++    open_touched_back: !out.open_touched_back.fax && out.open_touched_back.listed_as === 'check',
++    open_follow: !out.open_follow.fax && out.open_follow.listed_as === 'follow',
++    again_due_unblocked: out.again_due_unblocked.again && !out.again_due_unblocked.fax,
+     open_plain: out.open_plain.fax && out.open_plain.listed_as === 'note',
+     open_checked: !out.open_checked.fax && !out.open_checked.again,
+     rate_letters: ['open', 'touched_unsettled', 'follow_up_due'].every(k => out['rate_' + k].preview_open && !out['rate_' + k].asked_for_a_packet),
+diff --git a/tests/test_fax.py b/tests/test_fax.py
+index f65519c6e04a188021e8d7b35dd6b619bd013e1e..c1f6b622c9a619456b79f0fe8e4853c3587eb88b 100644
+--- a/tests/test_fax.py
++++ b/tests/test_fax.py
+@@ -1594,9 +1594,11 @@ def _panel_brief(tmp_path) -> str:
+ def test_the_panel_offers_a_persons_own_fax_by_the_kind_its_signal_names(tmp_path):
+     """The review of 11 Dec 2026: the panel's fax box, the preview of a rate letter, the packet's button and the note's fold
+     went by the kind the lists show, while the server's send goes by the signal's (api.appeals_send). An appeal whose
+-    every fax failed lost "Send the appeal again" once its follow-up came due, an open item the trace held lost "Appeal by
+-    fax", and a rate letter under such a rule was told to build a packet it never has. tests/fax_kind_check.js, invented
+-    rows; the server's half: tests/test_api_review.py (the appeal sent again once its follow-up came due)."""
++    every fax failed lost "Send the appeal again" once its follow-up came due, and a rate letter under such a rule was told
++    to build a packet it never has. An item the trace put back is a check first, so its box offers no fax, also on a store
++    analysed before its block was given (its panel says check first then too: the review of 11 Dec 2026).
++    tests/fax_kind_check.js, invented rows; the server's half: tests/test_api_review.py (the appeal sent again once its
++    follow-up came due)."""
+     import os
+     import shutil
+     import subprocess
+@@ -1617,3 +1619,8 @@ def test_the_panel_offers_a_persons_own_fax_by_the_kind_its_signal_names(tmp_pat
+     assert "kind = state.brief ? signalKindFor(state.brief, f) : ''" in preview
+     assert "const kind = state.brief ? signalKindFor(state.brief, f) : '', b = d.querySelector('#builderFold');" in src["index.html"]
+     assert not re.search(r"(?<![A-Za-z])kindFor\(", src["faxes.js"])
++    # an item under a follow-up or a check first with no block yet is read with the block the analysis gives its route
++    # (states.ROUTE_BLOCKS: a follow-up's route is 'call', a check's 'decide'): the box's copy of those two is the server's
++    from remitwatch import states
++    m = re.search(r"\(\{follow: '(\w+)', check: '(\w+)'\}\)\[due\]", src["faxes.js"])
++    assert m and (m.group(1), m.group(2)) == (states.ROUTE_BLOCKS["call"], states.ROUTE_BLOCKS["decide"])
+-- 
+2.43.0
+
