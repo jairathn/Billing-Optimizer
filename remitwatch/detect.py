@@ -10429,29 +10429,51 @@ class Detector:
     # that paid the whole share instead, before a claim to it is sized so (the review of 11 Dec 2026, F5)
     MEDICAID_LATER_MIN = 3
 
-    def _medicaid_later_answers(self, grp: str | None) -> dict:
-        """How the Medicaid plan `grp` pays as a later payer, read from its own answers on file (the review of 11 Dec 2026, F5:
-        a state's plan may pay the whole Medicare coinsurance of its dual-eligible members, so a rule of how every Medicaid
-        plan pays is no proof of what this one does). Each of its answers processed as the second or third payer (claim
-        status 2, 3, 20 or 21) of a service whose payers before it (their answers as first payer on the same bill, code and
-        date, reversals netted) left the patient a share larger, by more than a dollar, than the plan's own rate less what
-        they paid: 'less' when it paid that rate less their payment (to a dollar; $0 where they paid more than its rate),
-        'full' when it paid the whole share, 'other' otherwise. Its rate: its usual rate for the code where that is its own
-        (usual_rate), else the answer's own allowed amount; an answer with neither is not read. Built once a run per plan:
-        {'less', 'full', 'other'}."""
+    def _medicaid_later_answers(self, grp: str | None, ids=(), names=()) -> dict:
+        """How the Medicaid plan the claim went to pays as a later payer, read from its own answers on file (the review of
+        11 Dec 2026, F5: a state's plan may pay the whole Medicare coinsurance of its dual-eligible members, so a rule of how
+        every Medicaid plan pays is no proof of what this one does). The plan is the claim's own payer, never its group's
+        family: Kentucky's, Indiana's and the group of the Medicaid plans the payer-name rules do not name ('Medicaid
+        (other)', other states' programs and companies' plans) are one family, so another plan's answers would retire this
+        plan's claims or put them back (the second review of 11 Dec 2026, R2-1). An answer of the payer group's family is
+        the plan's own where its remittance gives one of the payer ids the claim was sent under (`ids`: its 837's, EMA's),
+        or the exact name it was sent to (`names`, case and spacing aside), or where every 837 that sent its bill to a
+        later payer sent it to the plan (by one of those ids or names). Each such answer processed as the second or third
+        payer (claim status 2, 3, 20 or 21) of a service whose payers before it (their answers as first payer on the same
+        bill, code and date, reversals netted) left the patient a share larger, by more than a dollar, than the plan's own
+        rate less what they paid: 'less' when it paid that rate less their payment (to a dollar; $0 where they paid more
+        than its rate), 'full' when it paid the whole share, 'other' otherwise. Its rate: its usual rate for the code where
+        that is its own (usual_rate), else the answer's own allowed amount; an answer with neither is not read. Built once a
+        run per plan: {'less', 'full', 'other'}; none read where the claim names no payer id or name."""
+        def pid_(v) -> str:
+            return str(v or "").strip().upper()
+
+        def name_(v) -> str:
+            return " ".join(str(v or "").upper().split())
+        ids = frozenset(i for i in map(pid_, ids) if i)
+        names = frozenset(n for n in map(name_, names) if n)
         memo = self.__dict__.setdefault("_medicaid_later", {})
-        if grp in memo:
-            return memo[grp]
+        key = (grp, ids, names)
+        if key in memo:
+            return memo[key]
         from . import ema_checks as ec
         got = {"less": 0, "full": 0, "other": 0}
-        memo[grp] = got
-        if not grp:
+        memo[key] = got
+        if not grp or not (ids or names):
             return got
         by_bill = self._bills_index()
-        for x in self.lines:
-            if x.get("claim_status_code") not in ("2", "3", "20", "21") or not x.get("payer_group") \
-                    or not ec._same_payer(x["payer_group"], grp) or not x.get("patient_control_number"):
-                continue
+        fam = self.__dict__.setdefault("_medicaid_later_family", {})
+        if grp not in fam:
+            # the family's answers as a later payer and the 837s that sent their bills, once a run per group
+            cand = [x for x in self.lines if x.get("claim_status_code") in ("2", "3", "20", "21") and x.get("payer_group")
+                    and ec._same_payer(x["payer_group"], grp) and x.get("patient_control_number")]
+            fam[grp] = (cand, self._837_later_payers(sorted({bill_of(x["patient_control_number"]) for x in cand})))
+        cand, sends = fam[grp]
+        for x in cand:
+            to = sends.get(bill_of(x["patient_control_number"])) or ()
+            if not (pid_(x.get("payer_id")) in ids or name_(x.get("payer_name")) in names
+                    or (to and all(pid_(i) in ids or name_(n) in names for i, n in to))):
+                continue                # another plan's answer, or one nothing ties to this plan
             code, dos = x.get("procedure_code"), x.get("service_date")
             if not code or not dos:
                 continue
@@ -10903,7 +10925,11 @@ class Detector:
             # (_medicaid_after_paid), and where the plan's own answers as a later payer show it pays so, none of them the
             # whole share (_medicaid_later_answers, the review's F5); else the size stays the share, as before
             mr = self._medicaid_after_paid(pcn, grp, cd.get("ema_link"), lines, owns)
-            how = self._medicaid_later_answers(grp) if mr is not None else None
+            # (the plan's own answers: by the payer ids the claim went under and the names it went to, never by its group,
+            # which may hold many plans: the second review's R2-1)
+            how = (self._medicaid_later_answers(grp, ids=[payer_id] + ([r8[4]] if r8 is not None else []),
+                                                names=[ema_payer] + ([r8[5]] if r8 is not None else []))
+                   if mr is not None else None)
             if how is not None and (how["full"] or how["less"] < self.MEDICAID_LATER_MIN):
                 # the plan's own answers as a later payer do not show that it pays so (or show it pays the whole share):
                 # the size stays the share, as before, counted for the maintainers
@@ -16049,6 +16075,16 @@ class Detector:
     def _837_later_sends(self, bills: list[str]) -> dict[str, set]:
         """{bill: the payer groups its 837s went to as the second or third payer (SBR01 S or T)}, for these bills."""
         out: dict[str, set] = defaultdict(set)
+        for b, sent in self._837_later_payers(bills).items():
+            for _pid, name in sent:
+                if name:
+                    out[b].add(normalize_payer(name)[0])
+        return out
+
+    def _837_later_payers(self, bills: list[str]) -> dict[str, set]:
+        """{bill: the payers its 837s went to as the second or third payer (SBR01 S or T), as (payer id, payer name), each
+        as the 837 writes it}, for these bills."""
+        out: dict[str, set] = defaultdict(set)
         c = self.conn
         try:
             cols = {r[1] for r in c.execute("PRAGMA table_info(claims_837)")}
@@ -16058,15 +16094,17 @@ class Detector:
                 c.execute("DROP TABLE IF EXISTS temp.snb_b8")
                 c.execute("CREATE TEMP TABLE snb_b8 (bill TEXT PRIMARY KEY, hi TEXT)")
                 c.executemany("INSERT OR IGNORE INTO temp.snb_b8 VALUES (?, ?)", [(b, b + "~") for b in bills[i:i + 500]])
-                for b, pcn, name in c.execute("""SELECT x.bill, c8.patient_control_number, c8.payer_name FROM temp.snb_b8 x
-                                                 JOIN claims_837 c8 ON c8.patient_control_number >= x.bill AND c8.patient_control_number < x.hi
-                                                 WHERE UPPER(TRIM(COALESCE(c8.payer_resp, ''))) IN ('S', 'T')"""):
-                    if bill_of(pcn) == b and name:
-                        out[b].add(normalize_payer(name)[0])
+                for b, pcn, pid, name in c.execute(
+                        """SELECT x.bill, c8.patient_control_number, c8.payer_id, c8.payer_name FROM temp.snb_b8 x
+                           JOIN claims_837 c8 ON c8.patient_control_number >= x.bill AND c8.patient_control_number < x.hi
+                           WHERE UPPER(TRIM(COALESCE(c8.payer_resp, ''))) IN ('S', 'T')"""):
+                    if bill_of(pcn) == b:
+                        out[b].add((pid, name))
             c.execute("DROP TABLE IF EXISTS temp.snb_b8")
         except sqlite3.Error as exc:
             from . import runlog
-            runlog.caught(exc, "detect.837_later_sends", level="warning")      # the history then reads the answers' own names
+            # the history then reads the answers' own names, and a Medicaid plan's own answers its remittances' ids and names
+            runlog.caught(exc, "detect.837_later_sends", level="warning")
         return out
 
     def run_credit_balances(self) -> None:

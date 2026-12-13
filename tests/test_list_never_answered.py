@@ -55,15 +55,21 @@ def m1_world(tmp_path, kind, monkeypatch, *, n: int = 77, first_paid=(79.00, 58.
         if co:
             rows.append(adj(F.link_no(n), "CO-45", co, cpt=code, posted=D(2026, 3, 8), contractual=True, payer=med, **v, **both))
     s, lg = _world(tmp_path, kind, monkeypatch, rows)
-    own = [claim(500 + i, svc("99212", "120.00", "41.00", "41.00", "CAS*CO*45*79.00~", dos="20260510")
-                 + svc("17000", "110.00", "29.00", "29.00", "CAS*CO*45*81.00~", dos="20260510"), cfi="MC", dos="20260510")
-           for i in range(25)]
-    _remits(s, tmp_path, own, "20260525", payer=second[0], payer_id=second[1])
+    m1_own(s, tmp_path, second)
     if later:
         m1_later(s, tmp_path, second, full=later == "full")
     send(s, tmp_path, [clm837_second(F.claim_id(n), [(c, f"{a:.2f}", "20260305") for c, a in zip(codes, charges)], second,
                                      f"MEMBER0000{n}", paid=f"{sum(first_paid):.2f}", left=left, who=F.x12_name(1))], "20260309")
     return s, lg
+
+
+def m1_own(s, tmp_path, plan: tuple, start: int = 500) -> None:
+    """`plan`'s own remittances (name, payer id): 25 claims of its own members (from `start`), as their first payer, paying
+    99212 at $41.00 and 17000 at $29.00, reaching May 25."""
+    own = [claim(start + i, svc("99212", "120.00", "41.00", "41.00", "CAS*CO*45*79.00~", dos="20260510")
+                 + svc("17000", "110.00", "29.00", "29.00", "CAS*CO*45*81.00~", dos="20260510"), cfi="MC", dos="20260510")
+           for i in range(25)]
+    _remits(s, tmp_path, own, "20260525", payer=plan[0], payer_id=plan[1])
 
 
 # Medicare's answers on four other members' visits of April 14 (paid, the coinsurance left), and the plan's answer to each as
@@ -74,18 +80,25 @@ M1_LATER = (("99212", "130.00", "66.00", "16.50"), ("17000", "105.00", "43.00", 
             ("17000", "105.00", "47.00", "9.00"))
 
 
-def m1_later(s, tmp_path, plan: tuple, *, full: bool) -> None:
-    first = [claim(600 + i, svc(code, charge, paid, f"{float(paid) + float(share):.2f}",
-                                f"CAS*CO*45*{float(charge) - float(paid) - float(share):.2f}~CAS*PR*2*{share}~", dos="20260414"),
-                   cfi="MB", dos="20260414") for i, (code, charge, paid, share) in enumerate(M1_LATER)]
+def m1_later(s, tmp_path, plan: tuple, *, full: bool, start: int = 600, rows: tuple = M1_LATER, sent: tuple | None = None) -> None:
+    """Medicare's answers to `rows` (claims from `start`) and the second payer's answer to each, on its 835s under `plan`
+    (name, payer id); with `sent`, the practice sent each bill to `sent` (name, payer id) as the second payer on an 837,
+    under the bill's next claim id, and the answer is to that claim id."""
+    first = [claim(start + i, svc(code, charge, paid, f"{float(paid) + float(share):.2f}",
+                                  f"CAS*CO*45*{float(charge) - float(paid) - float(share):.2f}~CAS*PR*2*{share}~", dos="20260414"),
+                   cfi="MB", dos="20260414") for i, (code, charge, paid, share) in enumerate(rows)]
     _remits(s, tmp_path, first, "20260424", payer="MEDICARE TEST", payer_id="00888")
     rate = {"99212": 41.00, "17000": 29.00}
     second = []
-    for i, (code, charge, paid, share) in enumerate(M1_LATER):
+    for i, (code, charge, paid, share) in enumerate(rows):
         owed = float(share) if full else max(0.0, min(float(share), rate[code] - float(paid)))
-        second.append(claim(600 + i, svc(code, charge, f"{owed:.2f}", None, f"CAS*OA*23*{float(charge) - owed:.2f}~", dos="20260414"),
-                            status="2", cfi="MC", dos="20260414"))
+        clp = claim(start + i, svc(code, charge, f"{owed:.2f}", None, f"CAS*OA*23*{float(charge) - owed:.2f}~", dos="20260414"),
+                    status="2", cfi="MC", dos="20260414")
+        second.append(clp.replace(f"CLP*CB{start + i:07d}C017*", f"CLP*CB{start + i:07d}C018*", 1) if sent else clp)
     _remits(s, tmp_path, second, "20260508", payer=plan[0], payer_id=plan[1])
+    if sent:
+        send(s, tmp_path, [clm837_second(f"CB{start + i:07d}C018", [(code, charge, "20260414")], sent, f"MEMBER{start + i:06d}",
+                                         paid=paid, left=share) for i, (code, charge, paid, share) in enumerate(rows)], "20260425")
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -163,6 +176,70 @@ def test_m1_a_plan_whose_own_later_answers_do_not_show_the_rule_keeps_the_share(
     assert "medicaid_rate_less_paid" not in json.loads(item["evidence"]), item["evidence"]
     assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
     assert det.ema_counts.get("open_claim_medicaid_rule_unproven") == 1, dict(det.ema_counts)
+    s.close()
+
+
+OTHER = ("OTHERSTATE MEDICAID", "OSM01")     # another state's Medicaid plan, in the same payer group as Teststate's (invented)
+OTHER_EMA = "Otherstate Medicaid"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["another_plans_less", "another_plans_full"])
+def test_m1_only_the_plans_own_later_answers_count_never_another_plan_of_its_group(tmp_path, kind, monkeypatch, case):
+    """The second review of 11 Dec 2026 (R2-1): the plan's later-payer answers were read by payer family, and every
+    Medicaid plan the payer-name rules file as Kentucky's, Indiana's or the group of other states' and companies' plans
+    ('Medicaid (other)') is one family. Two plans of that group, both paying $41.00 and $29.00 on their own members' claims:
+    (another_plans_less) the claim went to Otherstate Medicaid, which has no answer as a later payer on file, while
+    Teststate Medicaid's four answers paid its rate less Medicare's payment: the claim was retired on Teststate's answers.
+    Its own answers do not show the rule, so it is chased at the $43.00 share, the rule counted as not proven.
+    (another_plans_full) the claim went to Teststate Medicaid, whose own four answers show the rule, and Otherstate's one
+    answer as a second payer paid Medicare's whole share: that one answer put Teststate's claim back on the list at the
+    $43.00. It is another plan's answer: the claim stays retired at $0, counted with its $43.00."""
+    if case == "another_plans_less":
+        s, lg = m1_world(tmp_path, kind, monkeypatch, n=84, second=OTHER, second_ema=OTHER_EMA, later=None)
+        m1_own(s, tmp_path, MCD, start=700)
+        m1_later(s, tmp_path, MCD, full=False)
+        n = 84
+    else:
+        s, lg = m1_world(tmp_path, kind, monkeypatch, n=85)
+        m1_later(s, tmp_path, OTHER, full=True, start=610, rows=M1_LATER[:1])
+        n = 85
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    fid = _fid("837_OPEN_CLAIM", F.claim_id(n))
+    if case == "another_plans_less":
+        item = listed.get(F.claim_id(n))
+        assert item is not None, (dict(det.ema_counts), det.retired.get(fid))
+        assert item["shortfall_cents"] == 4300, item["shortfall_cents"]
+        assert "medicaid_rate_less_paid" not in json.loads(item["evidence"]), item["evidence"]
+        assert det.ema_counts.get("open_claim_medicaid_rule_unproven") == 1, dict(det.ema_counts)
+    else:
+        assert F.claim_id(n) not in listed, (listed[F.claim_id(n)]["shortfall_cents"], listed[F.claim_id(n)]["hint"])
+        assert det.retired.get(fid) == "open_claim_medicaid_nothing_owed", det.retired.get(fid)
+        assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 4300, dict(det.ema_counts)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("how", ["payer_id", "name", "837", "none"])
+def test_m1_the_plans_own_answers_are_known_by_its_payer_id_its_name_or_the_837_that_sent_them(tmp_path, kind, monkeypatch, how):
+    """The second review of 11 Dec 2026 (R2-1): which answers are the plan's own. Its four answers as a later payer (its
+    rate less Medicare's payment) come on 835s under another spelling of the plan, 'MEDICAID OF TESTSTATE' (the same payer
+    group), and count where the remittance gives the payer id the claim was sent under (payer_id), where it gives the exact
+    name the claim was sent to (name, under another payer id), or where the practice's 837 sent each answered bill to the
+    plan as its second payer (837). Then the claim is retired at $0 as in the judges' case. Under another name and payer id,
+    with no 837 sending them to the plan (none), nothing says they are the plan's: the claim keeps the $43.00 share."""
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=86, later=None)
+    under, sent = {"payer_id": (("MEDICAID OF TESTSTATE", MCD[1]), None), "name": ((MCD[0], "TSM99"), None),
+                   "837": (("MEDICAID OF TESTSTATE", "MOT01"), MCD), "none": (("MEDICAID OF TESTSTATE", "MOT01"), None)}[how]
+    m1_later(s, tmp_path, under, full=False, sent=sent)
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    fid, cid = _fid("837_OPEN_CLAIM", F.claim_id(86)), F.claim_id(86)
+    if how == "none":
+        assert cid in listed and listed[cid]["shortfall_cents"] == 4300, (dict(det.ema_counts), det.retired.get(fid))
+        assert det.ema_counts.get("open_claim_medicaid_rule_unproven") == 1, dict(det.ema_counts)
+    else:
+        assert cid not in listed, (listed[cid]["shortfall_cents"], listed[cid]["hint"], dict(det.ema_counts))
+        assert det.retired.get(fid) == "open_claim_medicaid_nothing_owed", det.retired.get(fid)
     s.close()
 
 

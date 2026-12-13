@@ -192,7 +192,10 @@ A claim sent to a Medicaid plan after another payer answered (Dec 11, 2026). A M
 usually pays up to its own rate less what the payers before it paid, service by service, and its member cannot be billed
 for the rest. A state's plan may instead pay the whole Medicare coinsurance of its dual-eligible members, so the rule is
 used only where the plan's own answers as a later payer on file show it: at least three of them paid its rate less the
-payment before it (often $0), and none paid the whole share where its rate said less. Then such a claim nobody answered is
+payment before it (often $0), and none paid the whole share where its rate said less. An answer is the plan's own when its
+remittance gives the payer id the claim was sent under or the exact name it was sent to, or when the practice's 837 sent
+that bill to the plan as a later payer. Another plan's answers never count, even when RemitWatch files both plans in one
+payer group (another state's program, or another plan in "Medicaid (other)"). Then such a claim nobody answered is
 worth, for each service, the plan's own rate (from its remittances, or its allowed amounts in EMA's postings) less what was
 paid before it (from the bill's remittances, else EMA's insurance payments on the visit), never below $0 and never more
 than the share left. When that is $0 for every service, the claim is not chased: it is counted with the share's dollars
