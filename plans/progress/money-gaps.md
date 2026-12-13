@@ -58,6 +58,25 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
+## Resume here, 13 Dec (a session picking up the 11 Dec plan below): what is done, what is running
+
+- R0 done in the container of 10 Dec (its private world of 10 Dec is still there; the owner's download of 11 Dec, with
+  the judge's verdicts, is not uploaded yet: asked in the session). The worktrees came back with the counts of 11 Dec
+  16:30. check_push.sh on the branch head 33f71d8: every count 0, the docs test passed.
+- R2 step 0, first part, done on merge/money-gaps: the priced-denial test of tests/test_expected_amounts.py, the comment
+  of detect._priced_as_first and guard-DE.md's line tell that case in invented figures (list/amounts had already moved
+  its own copy of the test to invented figures; the step-4 merge takes that branch's version where the two differ).
+  Breaking the rule fails the test on both store kinds. main's other real case (tests/test_guard_b_ema_side.py) is told
+  in invented figures by list/unposted: release 1's tree must be checked for both before the push (a private list of
+  the figures, kept with the word lists).
+- R2 step 0, second part, running: `scratch/workflows/merge_r20.js` (the merge's open medium R20 and its three lows: a
+  builder in m-merge, test first, then a fresh reviewer until no high or medium is left).
+- R2 step 1 and 3, running: `scratch/workflows/list_round.js` (each stream: the answer to its open review, test first,
+  then a fresh skeptic that is also the gate and names any commit to leave out; one agent at a time beside the merge's
+  workflow), first for story, patient, amounts and prows; then the same script for unposted, states, s5-sp and s5-dw.
+- The release-1 worktrees are saved with `plans/progress/list-quality/save_list.sh` (it now saves m-merge too, its
+  commits since a23f74d, in list-quality/m-merge/).
+
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 
 The session of 11 Dec did the older "Resume here" (below) steps 1, 2 and 2a, most of step 3 and the first merges of step 4,

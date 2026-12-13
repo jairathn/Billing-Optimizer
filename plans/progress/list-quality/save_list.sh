@@ -9,6 +9,9 @@
 # To make one again, from the checkout: git worktree add -b list/<name> .claude/worktrees/l-<name> f6f2d07 (or
 # git worktree add -b s5/<stream> .claude/worktrees/s5-<sp|dw> dafa564); then in it: git am <saved folder>/0*.patch
 # (a folder with no patches has none to apply) and, if there is one, git apply <saved folder>/uncommitted.diff.
+# The merge worktree too, .claude/worktrees/m-merge (branch merge/money-gaps), its commits since a23f74da (the merge
+# branch's head merged into the work branch at 6e86766), in m-merge/: make it again with git worktree add -b
+# merge/money-gaps .claude/worktrees/m-merge a23f74da, then git am of m-merge/0*.patch (13 Dec on).
 # The files 0001-0003 directly in plans/progress/list-quality/ are the Work rows fix's own patches, already merged at
 # f6f2d07: never apply them.
 # usage, from the checkout of claude/serene-rubin-kr4sui: bash plans/progress/list-quality/save_list.sh <folder of the worktrees>
@@ -16,8 +19,12 @@ set -eu
 WT=${1:?usage: save_list.sh <folder of the worktrees>}
 HERE=$(cd "$(dirname "$0")" && pwd)
 BASE=f6f2d07
-for name in unposted story states amounts patient prows s5-sp s5-dw; do
-  case "$name" in s5-*) d="$WT/$name"; out="$HERE/$name"; base=dafa564 ;; *) d="$WT/l-$name"; out="$HERE/l-$name"; base=$BASE ;; esac
+for name in unposted story states amounts patient prows s5-sp s5-dw m-merge; do
+  case "$name" in
+    s5-*) d="$WT/$name"; out="$HERE/$name"; base=dafa564 ;;
+    m-merge) d="$WT/$name"; out="$HERE/$name"; base=a23f74da ;;
+    *) d="$WT/l-$name"; out="$HERE/l-$name"; base=$BASE ;;
+  esac
   [ -d "$d" ] || continue
   BASE_SAVED=$BASE; BASE=$base
   n=$(git -C "$d" rev-list --count "$BASE"..HEAD)
