@@ -255,13 +255,54 @@ def test_a_procedure_inside_an_earlier_surgerys_global_period_past_the_appeal_wi
     w.store.close()
 
 
+# what a procedure inside an earlier surgery's global period that was not unrelated to it takes instead of 79
+STAGED = "staged or planned at"
+WIDER = "more extensive than it (a wider re-excision for margins)"
+RETURN = "78 for a return to the operating or procedure room for a complication of"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("mods", ["", "59", "79"], ids=["none", "59", "79"])
+@pytest.mark.parametrize("today", ["2026-06-01", LATE], ids=["appeal", "corrected"])
+def test_a_procedure_inside_an_earlier_surgerys_global_period_names_58_and_78_beside_79(tmp_path, kind, mods, today):
+    """A wider re-excision of the same site for margins a week after the excision (a 10-day global period), denied CO-97
+    with N525. It was not unrelated to that surgery, so 79 does not fit, yet it is paid outside the surgery's package:
+    staged or planned at that surgery, or more extensive than it, it takes 58; a return to the operating or procedure room
+    for a complication of it takes 78, where the payer pays that. The step names both beside 79, inside the window to
+    appeal and past it (the corrected claim), whatever modifier the line carries, and the item box says the same; only the
+    surgery's own care is let go. A line billed with 79 is never told to add 79: it can take 58 in its place."""
+    from remitwatch import appeals
+    w = World(tmp_path, kind)
+    line = sv("11644", "520.00", "0.00", 1, "CAS*CO*97*520.00~LQ*HE*N525~", "20260401", mods=mods)
+    _postop_visit(w, code_line=line)
+    w.run(today=today)
+    f = _item(w, "PROCEDURE_BUNDLED")
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=today)
+    words = " ".join([nxt["action"]] + list(nxt["steps"]) + list(nxt["needs"]))
+    assert nxt["route"] == ("corrected" if today == LATE else "appeal"), (nxt["route"], nxt["action"])
+    assert STAGED in words and WIDER in words and RETURN in words, words
+    assert "part of that surgery's own care, let it go" in words, words
+    if mods == "79":
+        assert "58 in place of 79" in words and "add modifier 79" not in words and "the right modifier is 79" not in words, words
+    else:
+        assert "79" in words and ("add modifier 58" in words or "58 instead" in words or "replace 59 on it with 58" in words), words
+    box = appeals.next_step(f)
+    if today != LATE:           # past the window to appeal, the box defers to the item's own step (appeals.LATE_FIX_NEXT)
+        assert "58" in box and STAGED in box and RETURN in box, box
+    w.store.close()
+
+
 @pytest.mark.parametrize("sig, rarc, mods, ev, want", [
     ("PROCEDURE_BUNDLED", "M144", "", {"global_of": {"code": "11644", "date": "2026-03-25", "global_days": 10}},
      "CO-97 with M144 puts 11305 inside another surgery's global period. If the note shows 11305 was unrelated to that surgery, add "
      "modifier 79 to it (not 59 or XS)"),
     ("PROCEDURE_BUNDLED", "M144", "", {}, "If the note shows 11305 was done on a separate lesion or site, add modifier XS (or 59) to it"),
     ("PROCEDURE_BUNDLED", "N525", "59", {}, "If the note shows 11305 was unrelated to that surgery, replace 59 on it with 79"),
-    ("PROCEDURE_BUNDLED", "N525", "79", {}, "11305 already carries modifier 79: a corrected claim can change only the diagnosis pointed to it"),
+    # a line billed with 79: never told to add it, and 58 may take its place (review 2 of 12 Dec 2026)
+    ("PROCEDURE_BUNDLED", "N525", "79", {}, "11305 already carries modifier 79, so a corrected claim can change only that modifier or the "
+                                            "diagnosis pointed to it. If the note shows 11305 was staged or planned at the earlier surgery "
+                                            "whose global period it fell in, or more extensive than it (a wider re-excision for margins), "
+                                            "put 58 in place of 79"),
     ("PROCEDURE_BUNDLED", "", "59", {}, "change modifier 59 on it to XS (a separate structure)"),
     ("ADDON_BUNDLED", "N525", "", {}, "(modifier 79 on both, where the note shows they were unrelated to the earlier surgery whose "
                                       "global period this date falls in; not 59 or XS)"),

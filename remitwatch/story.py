@@ -2188,9 +2188,11 @@ def _corrected_change(f: dict, fx: dict) -> str:
     if sig == "DENIED_MISSING_MODIFIER" and isinstance(g79, dict) and g79.get("code"):
         # denied inside another surgery's global period without the 79 a paid line of the claim carries (detect.global_79_twin)
         said = _carcs(fx) + (f" with {g79['remark']}" if g79.get("remark") else "")
+        staged, ret = _staged_words(f)
         return (f"Add modifier 79 to {code}, as {g79['code']}-79 on the same claim, which {f.get('payer_group') or 'the payer'} paid: "
                 f"{code} was denied as inside another surgery's global period ({said}), and 79 says it was unrelated to that "
-                f"surgery{tail_}; if the note shows {code} was part of that surgery's own care, let it go")
+                f"surgery; if the note shows {code} was {staged}, add modifier 58 instead, or {ret}{tail_}; if the note shows {code} "
+                "was part of that surgery's own care, let it go")
     if sig == "DENIED_MISSING_MODIFIER" and S.paid_as_billed(f):
         # past its window to dispute, inside a later corrected-claim limit: a corrected claim changes only the claim
         return (f"{f.get('payer_group') or 'The payer'} paid its other lines denied this way as billed, but its window to dispute has "
@@ -2238,13 +2240,19 @@ def _corrected_change(f: dict, fx: dict) -> str:
             # inside another surgery's global period (N525, or M144 after an earlier surgery on file): the modifier 79 question,
             # as the appeal argues it (_appeal_needs), never XS or 59, which the payer denies again (review of 11 Dec 2026)
             if "79" in marks:
-                return (f"{code} already carries modifier 79: a corrected claim can change only the diagnosis pointed to it. If the note "
-                        f"shows a problem unrelated to the earlier surgery whose own diagnosis the claim did not point to {code}, point it "
-                        f"there{tail_}; if not, let it go")
+                # 79 may be the claim's error: a staged or more extensive procedure takes 58 in its place (_staged_words)
+                staged, ret = _staged_words(f, "the earlier surgery whose global period it fell in")
+                return (f"{code} already carries modifier 79, so a corrected claim can change only that modifier or the diagnosis "
+                        f"pointed to it. If the note shows {code} was {staged}, put 58 in place of 79, or {ret}; if it shows a problem "
+                        f"unrelated to that surgery whose own diagnosis the claim did not point to {code}, point it there{tail_}; if it "
+                        "was part of that surgery's own care, let it go")
             swap = sorted(marks & {"59", "XE", "XP", "XS", "XU"})
             mod = f"replace {' and '.join(swap)} on it with 79" if swap else "add modifier 79 to it (not 59 or XS)"
+            mod58 = f"replace {' and '.join(swap)} on it with 58" if swap else "add modifier 58 to it"
+            staged, ret = _staged_words(f)
             return (f"CO-97 with {' and '.join(said)} puts {code} inside another surgery's global period. If the note shows {code} was "
-                    f"unrelated to that surgery, {mod}{tail_}; if it was part of that surgery's own care, let it go")
+                    f"unrelated to that surgery, {mod}; if it was {staged}, {mod58} instead, or {ret}{tail_}; if it was part of that "
+                    "surgery's own care, let it go")
         have = sorted(marks & {"XE", "XP", "XS", "XU"})
         if have:
             return (f"{code} already carries modifier {have[0]}: a corrected claim can change only the diagnosis pointed to it. If the note "
@@ -2364,6 +2372,15 @@ def _surgery_days(conn: sqlite3.Connection, f: dict, days: list) -> set:
     return out
 
 
+def _staged_words(f: dict, surgery: str = "that surgery") -> tuple[str, str]:
+    """What a procedure inside an earlier surgery's global period takes when it was not unrelated to that surgery but is still
+    paid outside its package (appeals.STAGED_WORDS, RETURN_WORDS: 58, or 78 where the payer pays that; review 2 of 12 Dec
+    2026), with the payer's name."""
+    from . import appeals
+    return (appeals.STAGED_WORDS.format(surgery=surgery),
+            appeals.RETURN_WORDS.format(payer=f.get("payer_group") or "the payer"))
+
+
 def _global_period_remarks(f: dict) -> list[str]:
     """The payer's words that put a procedure denied as bundled (CO-97) inside another surgery's global period, where they
     do (appeals.global_period_remarks: N525 always, M144 only after an earlier surgery on file), read in one place so the
@@ -2439,8 +2456,8 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
             return ([f"the operative note showing {code} was unrelated to the earlier surgery"],
                     f"ask {payer} to reprocess {code} with modifier 79 added, as {chg['twin']}-79 on the same claim, which it paid: {code} "
                     f"was denied as inside another surgery's global period ({said}), and 79 says it was unrelated to that surgery. If "
-                    f"the note shows {code} was part of that surgery's own care, or {payer} takes no change past its corrected-claim "
-                    "limit, let it go.")
+                    f"the note shows {code} was {_staged_words(f)[0]}, ask for 58 instead, or {_staged_words(f)[1]}. If the note shows "
+                    f"{code} was part of that surgery's own care, or {payer} takes no change past its corrected-claim limit, let it go.")
         if chg:
             # modifier 57 on a day whose procedures all have a 0- or 10-day global period: 25 is the modifier there
             return ([note + " showing a significant, separately identifiable evaluation"],
@@ -2488,16 +2505,22 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
                 # already billed with 79: the appeal shows it was unrelated, as billed; a correction can change only the
                 # diagnosis pointed to it, as _corrected_change says (review of 11 Dec 2026)
                 fix = "a reopening" if f.get("payer_kind") == "medicare" else "a corrected claim"
+                staged, ret = _staged_words(f)
                 return (["the operative note showing the procedure was unrelated to the earlier surgery"],
                         f"{code} was billed with modifier 79, yet CO-97 with {' and '.join(said)} puts it inside another surgery's global "
                         f"period: the operative note has to show it was unrelated to that surgery. If the claim did not point that "
-                        f"unrelated problem's own diagnosis to {code}, {fix} pointing it there instead may do; if the note shows {code} "
-                        "was part of that surgery's own care, let it go.")
+                        f"unrelated problem's own diagnosis to {code}, {fix} pointing it there instead may do. If the note shows {code} "
+                        f"was {staged}, {fix} with 58 in place of 79 is the fix, or {ret}; if it shows {code} was part of that "
+                        "surgery's own care, let it go.")
             how = ("ask in the redetermination for 79, with the operative note" if f.get("payer_kind") == "medicare" else
                    "send a corrected claim with 79 or appeal with the note")
+            staged, ret = _staged_words(f)
+            # the letter asks for 79 (appeals.build_packet): where the note shows 58 or 78, the letter changes, or a correction goes
+            fix = "ask for a reopening with it" if f.get("payer_kind") == "medicare" else "send a corrected claim with it"
             return (["the operative note showing the procedure was unrelated to the earlier surgery"],
                     f"CO-97 with {' and '.join(said)} puts {code} inside another surgery's global period: when it was unrelated, the right "
-                    f"modifier is 79 (not 59 or XS); {how}.")
+                    f"modifier is 79 (not 59 or XS); {how}. When it was {staged}, the modifier is 58 instead, or {ret}: change the "
+                    f"letter's 79 to it, or {fix}; if it was part of that surgery's own care, let it go.")
         if is_radiation_code(code):      # every radiation code (codes.is_radiation_code), the label's own rule
             return (["the treatment record of the course (each fraction and what was delivered)", "the physician's order for the course"],
                     f"{code} is a service separate from the radiation delivery it was bundled into, documented on its own in the treatment "
@@ -2926,9 +2949,11 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                 # the 79 left off one line (detect.global_79_twin): the reopening says what it changes and why
                 code_ = f.get("procedure_code") or "the line"
                 said = _carcs(fx) + (f" with {g79['remark']}" if g79.get("remark") else "")
+                staged, ret = _staged_words(f)
                 nxt = (f"Ask {grp} for a reopening to add modifier 79 to {code_}: a clerical error, within a year of the remittance. "
                        f"{grp} denied {code_} as inside another surgery's global period ({said}), and {g79['code']}-79 on the same "
-                       "claim, which it paid, says the procedures of this visit were unrelated to that surgery.")
+                       f"claim, which it paid, says the procedures of this visit were unrelated to that surgery. If the note shows "
+                       f"{code_} was {staged}, ask for 58 instead, or {ret}.")
             else:
                 g79 = None
             if nxt:

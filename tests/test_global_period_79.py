@@ -209,6 +209,31 @@ def test_the_packets_correction_adds_the_79(tmp_path, payer, words):
     w.store.close()
 
 
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("payer", [MEDICARE, PLAN], ids=["medicare", "plan"])
+@pytest.mark.parametrize("today", [TODAY, "2026-07-15"], ids=["inside", "past_the_limit"])
+def test_the_79_a_paid_line_carries_is_not_the_only_modifier_the_step_names(tmp_path, kind, payer, today):
+    """The line lacking the 79 its paid twin carries may have been a re-excision of the earlier surgery's own site for
+    margins, or staged at it: 58 is its modifier then, and a return to the operating or procedure room for a complication of
+    that surgery takes 78 where the payer pays that. The step (Medicare's reopening, the plan's corrected claim, the dispute
+    past the plan's corrected-claim limit) and the item box's "What to do" name them beside 79."""
+    from remitwatch import appeals
+    w = World(tmp_path, kind)
+    _graft_days(w, payer)
+    w.run(today=today)
+    f = _item(w)
+    assert f["signal"] == "DENIED_MISSING_MODIFIER", f["signal"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=today)
+    words = _words(nxt)
+    staged, wider = "staged or planned at", "more extensive than it (a wider re-excision for margins)"
+    ret = "78 for a return to the operating or procedure room for a complication of"
+    assert "modifier 79" in words and "58" in words and staged in words and wider in words and ret in words, words
+    box = appeals.next_step(f)
+    if payer is PLAN:           # Medicare's box is its reopening route's (MEDICARE_NEXT), whatever the line
+        assert "58" in box and staged in box and ret in box, box
+    w.store.close()
+
+
 LATE = "2026-07-15"           # past the plan's corrected-claim limit (Jun 8, 2026), inside its 12 months to dispute (Apr 14, 2027)
 
 

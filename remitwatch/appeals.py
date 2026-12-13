@@ -137,10 +137,19 @@ LATE_FIX_NEXT = ("Do not appeal: the payer's window to appeal has passed. Send a
 # corrected claim
 UNCONFIRMED_LIMIT_NEXT = ("The corrected-claim limit used here is not confirmed for this practice: check the participation agreement "
                           "first, and if it allows a corrected claim later, send one instead.")
+# A procedure inside an earlier surgery's global period that was not unrelated to it can still be paid outside that surgery's
+# package (review 2 of 12 Dec 2026): staged or planned at it, or more extensive than it (a re-excision for margins), with 58;
+# a return to the operating or procedure room for a complication of it, with 78, where the payer pays that. Only that
+# surgery's own care (a post-op visit, a complication treated in the office) is in its payment. Every step of a
+# global-period denial names them beside 79 (story's words read these two).
+STAGED_WORDS = "staged or planned at {surgery}, or more extensive than it (a wider re-excision for margins)"
+RETURN_WORDS = "78 for a return to the operating or procedure room for a complication of that surgery, where {payer} pays that"
+OTHER_GLOBAL_NEXT = (f"If the note shows the line was {STAGED_WORDS.format(surgery='the earlier surgery')}, the modifier is 58 instead, or "
+                     f"{RETURN_WORDS.format(payer='the payer')}.")
 # a late dispute whose line went out wrong in a way the item's own facts name (named_change): the dispute asks for that change
 LATE_79_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the operative note before "
                 "its window to dispute closes: ask it to reprocess the line with modifier 79 added, as on the paid line of the same claim "
-                "that carries it; let it go if the note shows the line was part of the earlier surgery's own care.")
+                f"that carries it. {OTHER_GLOBAL_NEXT} Let it go if the note shows the line was part of the earlier surgery's own care.")
 LATE_25_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the visit note before its "
                 "window to dispute closes: ask it to reprocess the visit with modifier 25 in place of 57 (the day's procedures have a 0- or "
                 "10-day global period, so 57 does not apply); let it go if the note shows no separate evaluation.")
@@ -164,8 +173,8 @@ LATE_SUPPLY_NEXT = {
 }
 AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit note: it paid its other lines denied the same way as "
                   "billed (the item names them). Do not send a corrected claim changing the modifier.")
-GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim; let it "
-                  "go if the note shows the line was part of the earlier surgery's own care.")
+GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim. "
+                  f"{OTHER_GLOBAL_NEXT} Let it go if the note shows the line was part of the earlier surgery's own care.")
 # a visit billed with 57 on a day whose procedures all have a 0- or 10-day global period (named_change's 'replaces'), while the
 # payer still takes the change: 25 in place of 57, never a modifier added beside it (review 2 of 12 Dec 2026)
 MINOR_57_NEXT = ("Change modifier 57 to 25 on the visit and send a corrected claim: the day's procedures have a 0- or 10-day global "
@@ -177,13 +186,15 @@ MEDICARE_MINOR_57_NEXT = ("Medicare Part B takes no corrected claims. Ask the Me
 # a procedure the payer put inside an earlier surgery's global period (global_period_remarks), with no paid line carrying 79:
 # the appeal's question is modifier 79, never a separate lesion or site (the label's 59 or XS answers a bundle of the same day)
 GLOBAL_PERIOD_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period. If the note shows "
-                      "it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS (or send a corrected claim adding 79); "
-                      "if it was part of that surgery's own care, let it go.")
+                      "it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS (or send a corrected claim adding 79). "
+                      f"{OTHER_GLOBAL_NEXT} If it was part of that surgery's own care, let it go.")
 GLOBAL_PERIOD_MEDICARE_NEXT = ("File a redetermination with the operative note: Medicare put the line inside an earlier surgery's global "
-                               "period. If the note shows it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS; if it "
-                               "was part of that surgery's own care, let it go.")
+                               "period. If the note shows it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS. "
+                               f"{OTHER_GLOBAL_NEXT} If it was part of that surgery's own care, let it go.")
 GLOBAL_PERIOD_HAS_79_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period though it "
-                             "was billed with modifier 79. Show it was unrelated to that surgery; if it was part of that surgery's own "
+                             "was billed with modifier 79. Show it was unrelated to that surgery. If the note shows it was "
+                             f"{STAGED_WORDS.format(surgery='that surgery')}, the fix is 58 in place of 79 (a corrected claim, or a "
+                             f"reopening for Medicare), or {RETURN_WORDS.format(payer='the payer')}. If it was part of that surgery's own "
                              "care, let it go.")
 
 
