@@ -262,3 +262,65 @@ def test_a_57_beside_only_minor_procedures_never_borrows_the_payers_record_of_ma
         "17313)" in nxt["action"], nxt["action"]
     assert "as billed" not in " ".join([nxt["action"]] + list(nxt["steps"])), nxt["steps"]
     w.store.close()
+
+
+MEDICARE = {"payer": "KY MEDICARE", "payer_id": "MCRKY"}
+
+
+def _minor_world(w: World, payer: dict) -> None:
+    _rates(w, payer)
+    w.remit([_minor_claim(VISIT, 900, DOS, _denied_visit(DOS), "UH900A")], "20260406", **payer)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("payer", [PLAN, MEDICARE], ids=["plan", "medicare"])
+def test_inside_the_limit_the_packet_and_the_what_to_do_change_57_to_25_on_a_minor_day(tmp_path, kind, payer):
+    """Inside the corrected-claim limit, a visit billed with 57 on a day whose procedures all have a 0- or 10-day global
+    period is corrected to 25. The packet's correction instructions and the item box's and the Worklist's "What to do"
+    (appeals.next_step) say so, as the step does: never "add the missing or correct modifier the remark names", which leaves
+    a biller adding a modifier beside 57. Medicare Part B takes the change as a reopening, and its step names it too."""
+    from remitwatch import appeals
+    w = World(tmp_path, kind)
+    _minor_world(w, payer)
+    w.run(today=TODAY)
+    f = _item(w)
+    assert (f["actionable"], f["work_state"], f["state_rule"]) == ("correct_and_resubmit", "work_now", "open"), f["state_basis"]
+    medicare = payer is MEDICARE
+    want = appeals.MEDICARE_MINOR_57_NEXT if medicare else appeals.MINOR_57_NEXT
+    assert appeals.next_step(f) == want, appeals.next_step(f)
+    assert "modifier 57 to 25 on the visit" in want and "no separate evaluation" in want, want
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
+    if medicare:
+        assert nxt["action"] == want, nxt["action"]
+    else:
+        assert nxt["action"].startswith("Change modifier 57 to 25 on 99215 when the note shows a separate evaluation"), nxt["action"]
+    p = appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})
+    fix = p["corrected_claim_instructions"]
+    said = ("Change modifier 57 to 25 on 99215" if medicare else "Replace modifier 57 with modifier 25 on 99215") + \
+        ": the same-day procedures (12034, 17313) have a 0- or 10-day global period"
+    assert fix.startswith(said), fix
+    assert "missing or correct" not in fix and "Add or correct" not in fix, fix
+    assert ("reopening" in fix) is medicare and ("frequency code 7" in fix) is not medicare, fix
+    w.store.close()
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_each_hosts_packet_box_and_export_change_57_to_25_on_a_minor_day(host, tmp_path, monkeypatch):
+    """Through the site, on the server's store and on the serverless dashboard's copy: the packet's correction instructions,
+    the item box's "What to do" and the Worklist export's say 25 in place of 57."""
+    import csv
+    import io
+
+    from remitwatch import appeals
+    from tests.test_dispute_after_corrected_limit import _send_site
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _minor_world(w, PLAN)
+    w.run(today=TODAY)
+    fid = _item(w)["finding_id"]
+    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
+    p = c.get(f"/api/appeal/{fid}").json()
+    assert p["corrected_claim_instructions"].startswith("Replace modifier 57 with modifier 25 on 99215"), p["corrected_claim_instructions"]
+    assert c.get(f"/api/findings/{fid}").json()["finding"]["next_step"] == appeals.MINOR_57_NEXT
+    table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
+    (row,) = [r for r in table if r["Code"] == "99215"]
+    assert row["What to do"] == appeals.MINOR_57_NEXT, row["What to do"]

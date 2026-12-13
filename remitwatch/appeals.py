@@ -166,6 +166,14 @@ AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit
                   "billed (the item names them). Do not send a corrected claim changing the modifier.")
 GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim; let it "
                   "go if the note shows the line was part of the earlier surgery's own care.")
+# a visit billed with 57 on a day whose procedures all have a 0- or 10-day global period (named_change's 'replaces'), while the
+# payer still takes the change: 25 in place of 57, never a modifier added beside it (review 2 of 12 Dec 2026)
+MINOR_57_NEXT = ("Change modifier 57 to 25 on the visit and send a corrected claim: the day's procedures have a 0- or 10-day global "
+                 "period, so 57 does not apply; let it go if the note shows no separate evaluation.")
+MEDICARE_MINOR_57_NEXT = ("Medicare Part B takes no corrected claims. Ask the Medicare contractor for a reopening (a clerical error) to change "
+                          "modifier 57 to 25 on the visit, through its portal, by phone or in writing, within a year of the remittance: the "
+                          "day's procedures have a 0- or 10-day global period, so 57 does not apply; let it go if the note shows no "
+                          "separate evaluation.")
 # a procedure the payer put inside an earlier surgery's global period (global_period_remarks), with no paid line carrying 79:
 # the appeal's question is modifier 79, never a separate lesion or site (the label's 59 or XS answers a bundle of the same day)
 GLOBAL_PERIOD_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period. If the note shows "
@@ -238,6 +246,14 @@ def next_step(f: dict) -> str | None:
     g79 = _ev(f).get("global_79")       # the row's evidence, parsed or as the store keeps it
     if isinstance(g79, dict) and f.get("payer_kind") != "medicare" and f.get("actionable") == "correct_and_resubmit":
         return GLOBAL_79_NEXT           # the 79 left off one line (detect.global_79_twin); Medicare's reopening is below
+    if f.get("signal") == "DENIED_MISSING_MODIFIER" and f.get("actionable") == "correct_and_resubmit":
+        # 57 beside only minor procedures: the change is 25 in place of 57, as the step says (story._corrected_change)
+        chg = named_change(f)
+        if chg and chg.get("replaces") == "57":
+            if f.get("payer_kind") != "medicare":
+                return MINOR_57_NEXT
+            if _medicare_route(f) == "reopening":
+                return MEDICARE_MINOR_57_NEXT
     if f.get("payer_kind") == "medicare" and f.get("actionable") == "correct_and_resubmit":
         return MEDICARE_NEXT[_medicare_route(f)]
     return None
@@ -900,6 +916,13 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             # the 79 left off one line (detect.global_79_twin): what the correction adds, and why
             fixes[sig] = (f"Add modifier 79 to {code} (unrelated to the earlier surgery whose global period the line fell in, as "
                           f"{g79['code']}-79 on the same claim, which the plan paid) and submit a corrected claim (frequency code 7).")
+        chg57 = named_change(f) if sig == "DENIED_MISSING_MODIFIER" and not (isinstance(g79, dict) and g79.get("code")) else None
+        minor57 = f"the same-day procedures ({', '.join(chg57.get('same') or [])}) have a 0- or 10-day global period" \
+            if chg57 and chg57.get("replaces") == "57" else ""
+        if minor57:
+            # 57 beside only minor procedures (named_change): the correction replaces it with 25, as the step says
+            fixes[sig] = (f"Replace modifier 57 with modifier 25 on {code}: {minor57}, so modifier 57 does not apply. Submit a corrected "
+                          "claim (frequency code 7).")
         corrected_claim = fixes.get(sig, "Correct the claim and resubmit.")
         if f.get("payer_kind") == "medicare":
             # Medicare Part B takes no corrected claims (frequency code 7): a clerical error is fixed by a reopening, a claim
@@ -910,6 +933,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                 "EM_BUNDLED_MOD57_MINOR": f"Change modifier 57 to 25 on {code}: the same-day procedure has a 0- or 10-day global period.",
                 "DENIED_MISSING_MODIFIER": (f"Add modifier 79 to {code}, as {g79['code']}-79 on the same claim, which Medicare paid."
                                             if isinstance(g79, dict) and g79.get("code") else
+                                            f"Change modifier 57 to 25 on {code}: {minor57}." if minor57 else
                                             f"Add or correct the modifier on {code} that the remark code names ({f.get('rarc') or 'see the remittance'})."),
                 "DENIED_CODING": f"Correct the code or modifier combination on {code} ({f.get('carc') or ''} {f.get('rarc') or ''}).".replace("( ", "(").replace(" )", ")"),
             }.get(sig, "Correct the error the reason and remark codes name.")
