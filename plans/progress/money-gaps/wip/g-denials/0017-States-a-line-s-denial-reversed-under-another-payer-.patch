@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:04:58 +0000
+Subject: [PATCH 17/17] States: a line's denial reversed under another payer id
+ of the group still carries the resend's denial (DN9)
+
+The payer denied a line, then filed a reversal of that answer under another payer id of its group; the visit was sent
+again and denied as a whole claim, and a person took the charge off in EMA. Detection keys a reversal by claim id, code,
+date and payer id (else name), so for it the line stayed denied and the resend's denial was folded into the line's
+item. The states read the reversal by payer group, carried nothing, and the item was done as "moved" with the person's
+write-off on no report of staff write-offs.
+
+The states now read "reversed since" as detection does: a status-22 row of the same claim id, code and date under the
+same payer id (else name), dated after the line. The item is done as a charge removed, on the report once. A reversal
+under the same payer id still carries nothing, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+---
+ remitwatch/settled.py            | 35 ++++++++++++++++--------
+ tests/test_audit_more_denials.py | 47 ++++++++++++++++++++++++++++++--
+ 2 files changed, 68 insertions(+), 14 deletions(-)
+
+diff --git a/remitwatch/settled.py b/remitwatch/settled.py
+index 3e194583ffd421c866451ab2a17761f5ab653e40..a5c93f7b704e02742968f799fd4f48f887860b26 100644
+--- a/remitwatch/settled.py
++++ b/remitwatch/settled.py
+@@ -328,26 +328,39 @@ def applied_to_share(fx: dict, put) -> dict | None:
+ MOVED_CARCS = frozenset(S.OTHER_PAYER_CARCS | {"24", "B15", "26", "27", "31", "200"})
+ 
+ 
+-def _denied_as_line(x: dict) -> bool:
++def _reversed_since(x: dict, rows: list) -> bool:
++    """A reversal (claim status 22) of this 835 line's claim id, code and date by its payer (its id, else its name), dated
++    after it: run_claim_rules' reversed_at, which keys a reversal by payer id, never by group. The states' own pairing
++    (reversed_by) reads the payer group; a reversal filed under another payer id of the group leaves the line denied for
++    detection, which folds the resend's denial into this line's item, so the item must carry it."""
++    who = lambda r: r.get("payer_id") or r.get("payer")      # noqa: E731
++    d = str(x.get("date") or "")
++    return any(r.get("status") == "22" and r.get("pcn") == x.get("pcn") and r.get("code") == x.get("code")
++               and r.get("svc") == x.get("svc") and who(r) == who(x) and str(r.get("date") or "") > d for r in rows)
++
++
++def _denied_as_line(x: dict, rows: list) -> bool:
+     """The payer denied this 835 line outright as primary and stands by it: claim status 1 or 19, nothing paid or allowed,
+-    nothing on the patient's share, not reversed since. Detection reads a later whole-claim denial of its service, whoever
+-    sent it, as this line denied again (run_claim_rules' settled() names no payer) and lists it on the line's item."""
+-    return x.get("status") in ("1", "19") and not x.get("reversed_by") and not (x.get("paid") or 0) \
++    nothing on the patient's share, not reversed since (_reversed_since). Detection reads a later whole-claim denial of its
++    service, whoever sent it, as this line denied again (run_claim_rules' settled() names no payer) and lists it on the
++    line's item."""
++    return x.get("status") in ("1", "19") and not _reversed_since(x, rows) and not (x.get("paid") or 0) \
+         and not (x.get("allowed") or 0) > 0 and not any(g == "PR" for g, _c, _a in x.get("adj") or [])
+ 
+ 
+ def _dup_of_processed(me: dict, x: dict, fx: dict) -> bool:
+     """Detection's settled(), 'processed to the patient' with a duplicate's denial: the payer that allowed this line or put
+-    it on the patient's share and paid nothing for it, as primary and not reversed since, denied the claim sent again (x,
+-    a whole-claim denial of the line's service) under the same payer id, else name, and that claim's top reason (its own
+-    and its lines', the reasons detection ignores left out) is a duplicate's (CO-18, B13). Detection reads that denial as
+-    settled by this line and makes it no item of its own, so this line's item carries it."""
++    it on the patient's share and paid nothing for it, as primary and not reversed since (_reversed_since), denied the
++    claim sent again (x, a whole-claim denial of the line's service) under the same payer id, else name, and that claim's
++    top reason (its own and its lines', the reasons detection ignores left out) is a duplicate's (CO-18, B13). Detection
++    reads that denial as settled by this line and makes it no item of its own, so this line's item carries it."""
+     from collections import Counter
+     from .detect import IGNORE_CARCS, top_of
+     who = lambda r: r.get("payer_id") or r.get("payer")      # noqa: E731
+-    if me.get("status") not in ("1", "19") or me.get("reversed_by") or (me.get("paid") or 0) or who(me) != who(x):
+-        return False
+     r835 = fx.get("r835") or {}
++    if me.get("status") not in ("1", "19") or _reversed_since(me, r835.get("rows") or []) or (me.get("paid") or 0) \
++            or who(me) != who(x):
++        return False
+     lines = [r for r in (r835.get("rows") or []) + (r835.get("day_rows") or [])
+              if r.get("line_key") and r.get("claim_key") == x.get("claim_key")]
+     carcs = Counter(rc for _g, rc, _a in list(x.get("cadj") or []) + [a for r in lines for a in r.get("adj") or []]
+@@ -380,7 +393,7 @@ def _carried_answer(fx: dict) -> str:
+     rows = (fx.get("r835") or {}).get("rows") or []
+     who = lambda x: x.get("payer_id") or x.get("payer")      # noqa: E731  (run_claim_rules' payer: its id, else its name)
+     me = next((x for x in rows if line and x.get("line_key") == f["line_key"]), None)
+-    if me is not None and not _denied_as_line(me):
++    if me is not None and not _denied_as_line(me, rows):
+         # a line the payer allowed or put on the patient's share and paid nothing for carries only that payer's later denial
+         # of the claim sent again as a duplicate (detection's settled(): 'processed to the patient')
+         return max((str(x.get("date") or "")[:10] for x in rows if x.get("status") == "4" and x.get("line_key")
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index 439eed08468552a2b386bff1945cadc5ec31579c..28985cc0b960acb1331045a37df01a1046652184 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -1703,9 +1703,18 @@ def test_the_answer_an_item_carries_is_the_one_detection_folds_into_it():
+     assert carried(line, [dict(mine, status="19"), other]) == "2026-10-15"
+     for no in (row("2026-10-15", line=None), row("2026-10-15", "1"), row("2026-10-15", "22"), row("2026-02-01")):
+         assert carried(line, [mine, no]) == "2026-03-20", no
+-    for kw in (dict(paid=4000), dict(allowed=9000), dict(adj=[("CO", "16", 13000), ("PR", "3", 2000)]), dict(status="2"),
+-               dict(reversed_by="L9")):
++    for kw in (dict(paid=4000), dict(allowed=9000), dict(adj=[("CO", "16", 13000), ("PR", "3", 2000)]), dict(status="2")):
+         assert carried(line, [dict(mine, **kw), other, row("2026-10-15")]) == "2026-03-20", kw
++    # reversed since: a status-22 row of the same claim id, code and date by the same payer id (else name), after the line,
++    # as detection's reversed_at reads it; one under another payer id of the group leaves the line denied there
++    mine2 = dict(mine, pcn="P1", code="99213", svc="2026-03-02")
++    rev = row("2026-05-01", "22", line="L9", ck="K9", pcn="P1", code="99213", svc="2026-03-02")
++    assert carried(line, [mine2, rev, other, row("2026-10-15")]) == "2026-03-20"
++    assert carried(line, [mine2, dict(rev, payer_id=None), other]) == "2026-10-15"
++    assert carried(line, [dict(mine2, payer_id=None), dict(rev, payer_id=None), other]) == "2026-03-20"
++    for still in (dict(rev, payer_id="TC002"), dict(rev, pcn="P2"), dict(rev, code="99214"), dict(rev, svc="2026-03-03"),
++                  dict(rev, date="2026-03-19")):
++        assert carried(line, [mine2, still, other]) == "2026-10-15", still
+     # a line allowed (or put on the patient) and not paid carries the same payer's duplicate denial of the resend only
+     dup = row("2026-10-15", adj=[("CO", "18", 15000)])
+     for kw in (dict(allowed=9000), dict(adj=[("CO", "16", 13000), ("PR", "3", 2000)])):
+@@ -1714,8 +1723,10 @@ def test_the_answer_an_item_carries_is_the_one_detection_folds_into_it():
+         for no in (dict(dup, payer="OTHERPLAN HEALTH", payer_id="OP001"), dict(dup, payer_id="TC002"),
+                    dict(dup, adj=[("CO", "18", 5000), ("CO", "16", 10000), ("CO", "16", 1)]), dict(dup, status="1")):
+             assert carried(line, [dict(mine, **kw), no]) == "2026-03-20", (kw, no)
+-        for not_mine in (dict(paid=4000), dict(status="2"), dict(reversed_by="L9")):
++        for not_mine in (dict(paid=4000), dict(status="2")):
+             assert carried(line, [dict(mine, **kw, **not_mine), dup]) == "2026-03-20", (kw, not_mine)
++        assert carried(line, [dict(mine2, **kw), rev, dup]) == "2026-03-20", kw
++        assert carried(line, [dict(mine2, **kw), dict(rev, payer_id="TC002"), dup]) == "2026-10-15", kw
+     assert carried(line, [other, row("2026-10-15")]) == "2026-10-15"
+     assert carried(line, [other]) == "2026-03-20"
+     whole = dict(line_key=None, claim_key="K1")
+@@ -1791,3 +1802,33 @@ def test_another_payers_duplicate_denial_of_the_resend_of_a_bundled_line_is_its_
+     assert got == [("C001", "EM_BUNDLED_NO_MODIFIER", "done", "charge_moved"),
+                    ("C002", "CLAIM_DENIED_UNPAID", "done", "charge_removed")], got
+     assert staff == (1, 9000), (got, staff)
++
++
++def _reversed_then_resent(kind, rev_payer: dict, again: dict) -> tuple:
++    """TESTCARE HEALTH (TC001) denied the visit's only line (CO-22, C001) on Mar 20, listed Apr 1; a reversal of that answer
++    came May 1 under `rev_payer`, nothing in its place; the visit was sent again (C002, Oct 1) to `again`, which denied the
++    whole claim (CO-16) on Oct 15; then a person took the charge off in EMA."""
++    c = kind.conn
++    usual(c)
++    if again["payer_id"] != TC["payer_id"]:
++        usual(c, payer=again["payer"], payer_id=again["payer_id"], start=640)
++    send(c, "K1", RA + "C001", "2026-03-05", "1", svc=TB_SVC)
++    remit(c, "2026-03-20", RA + "C001", [("99213", 150, 0, [("CO", "22", 150)], TB_SVC)], status="1", **TC)
++    Detector(kind.store, "d1", today="2026-04-01").run()
++    kind.reopen()
++    c = kind.conn
++    remit(c, "2026-05-01", RA + "C001", [("99213", -150, 0, [("CO", "22", -150)], TB_SVC)], status="22", **rev_payer)
++    send(c, "K2", RA + "C002", "2026-10-01", "1", payer=again["payer"], svc=TB_SVC)
++    remit(c, "2026-10-15", RA + "C002", [("99213", 150, 0, [("CO", "16", 150)], TB_SVC)], status="4", **again)
++    return _rv4_removed(kind)
++
++
++@pytest.mark.parametrize("again", [TC, OP], ids=["resend_same_payer", "resend_other_payer"])
++def test_a_reversal_under_another_payer_id_of_the_group_is_read_as_detection_reads_it(kind, again):
++    """The payer reversed its denial of the line under another payer id of its group (TC002). Detection keys a reversal by
++    claim id, code, date and payer id, else name (run_claim_rules' reversed_at): the line stays denied there, and the
++    resend's whole-claim denial is folded into the line's item (no item of its own). The line's item carries it too:
++    charge_removed, on the owner's report of staff write-offs once (before, charge_moved and on no report)."""
++    got, r, staff = _reversed_then_resent(kind, dict(payer="TESTCARE HEALTH", payer_id="TC002"), again)
++    assert got == [("C001", "DENIED_OTHER", "done", "charge_removed")], got
++    assert staff == (1, 9000), (got, staff)
+-- 
+2.43.0
+
