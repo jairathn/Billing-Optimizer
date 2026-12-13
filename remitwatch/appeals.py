@@ -148,11 +148,45 @@ AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit
                   "billed (the item names them). Do not send a corrected claim changing the modifier.")
 GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim; let it "
                   "go if the note shows the line was part of the earlier surgery's own care.")
+# a procedure the payer put inside an earlier surgery's global period (global_period_remarks), with no paid line carrying 79:
+# the appeal's question is modifier 79, never a separate lesion or site (the label's 59 or XS answers a bundle of the same day)
+GLOBAL_PERIOD_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period. If the note shows "
+                      "it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS (or send a corrected claim adding 79); "
+                      "if it was part of that surgery's own care, let it go.")
+GLOBAL_PERIOD_MEDICARE_NEXT = ("File a redetermination with the operative note: Medicare put the line inside an earlier surgery's global "
+                               "period. If the note shows it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS; if it "
+                               "was part of that surgery's own care, let it go.")
+GLOBAL_PERIOD_HAS_79_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period though it "
+                             "was billed with modifier 79. Show it was unrelated to that surgery; if it was part of that surgery's own "
+                             "care, let it go.")
 
 
 # The signals whose next_step reads the item's evidence (a payer's record of paying the denial as billed, the 79 a paid twin
-# line carries): a caller holding rows without the evidence column (the Worklist export) reads it for these
-STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER",)
+# line carries, the earlier surgery a bundled procedure falls after): a caller holding rows without the evidence column (the
+# Worklist export) reads it for these
+STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER", "PROCEDURE_BUNDLED", "ADDON_BUNDLED")
+
+
+def global_period_remarks(f: dict) -> list[str]:
+    """The payer's words that put a procedure denied as bundled (CO-97) inside another surgery's global period, where they
+    do: N525 (not covered within the global period of another service) always; M144 (pre- and post-operative care is in the
+    surgery's payment) only where detection found an earlier surgery of the patient whose global period covers the date
+    (evidence 'global_of', detect.Detector.earlier_global, read the same on the dashboard's copy), for a payer also uses it
+    for a procedure bundled into a surgery of the same day. For these the question is modifier 79 (an unrelated procedure in
+    an earlier surgery's postoperative period); for a same-day bundle it is a separate lesion or site (59 or XS). The item's
+    step, its letter, the note review and "What to do" all read it here (reviews of 11 Dec 2026)."""
+    from .states import _ev
+    if str(f.get("carc") or "") != "97":
+        return []
+    said = sorted({x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()} & {"N525", "M144"})
+    if "N525" in said:
+        return said
+    return said if said and isinstance(_ev(f).get("global_of"), dict) else []
+
+
+def _marks(f: dict) -> list[str]:
+    """The line's modifiers as billed, in order."""
+    return [m.strip().upper() for m in str(f.get("modifiers") or "").split(",") if m.strip()]
 
 
 def as_billed(f: dict) -> dict | None:
@@ -177,6 +211,11 @@ def next_step(f: dict) -> str | None:
         return f"{text} {UNCONFIRMED_LIMIT_NEXT}" if limit_unconfirmed(f) else text
     if as_billed(f):
         return AS_BILLED_NEXT
+    if f.get("signal") in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED") and global_period_remarks(f):
+        # inside an earlier surgery's global period: the modifier 79 question the step argues, never the label's 59 or XS
+        if "79" in _marks(f):
+            return GLOBAL_PERIOD_HAS_79_NEXT
+        return GLOBAL_PERIOD_MEDICARE_NEXT if f.get("payer_kind") == "medicare" else GLOBAL_PERIOD_NEXT
     from .states import _ev
     g79 = _ev(f).get("global_79")       # the row's evidence, parsed or as the store keeps it
     if isinstance(g79, dict) and f.get("payer_kind") != "medicare" and f.get("actionable") == "correct_and_resubmit":
@@ -607,6 +646,46 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         ])
         ask = f"Requested action: reprocess CPT {code} and pay the allowed amount of {money(f.get('expected_cents'))}."
         attachments += ["Operative note for the date of service"]
+    elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED") and global_period_remarks(f):
+        # CO-97 with N525, or with M144 after an earlier surgery on file (global_period_remarks): the payer put the line inside
+        # another surgery's global period. The letter argues what the item's step argues, modifier 79 (a procedure unrelated to
+        # that surgery) with the operative note; never that no NCCI edit bundles the codes, nor a separate lesion, site or
+        # session, which answer a bundle of the same day and are denied again (review of 11 Dec 2026)
+        said = global_period_remarks(f)
+        g = ev0.get("global_of") if isinstance(ev0, dict) and isinstance(ev0.get("global_of"), dict) else {}
+        marks = _marks(f)
+        billed = f"{code}-{','.join(marks)}" if code and marks else code
+        swap = [m for m in marks if m in ("59", "XE", "XP", "XS", "XU")]
+        subject = f"Request for reconsideration: {code} denied inside another surgery's global period ({f.get('carc')} {' and '.join(said)})"
+        span = f"{g['global_days']}-day global period" if g.get("global_days") else "global period"
+        who = "Medicare" if f.get("payer_kind") == "medicare" else "The plan"
+        where = (f"{who} counted it as part of the global period of an earlier surgery, CPT {g['code']} on {g['date']}, whose {span} "
+                 "covers the date of service." if g.get("code") and g.get("date") else
+                 f"{who} counted it as part of the global period of an earlier surgery.")
+        why = (f"CPT {code} was unrelated to that surgery: it treated a different problem or site, as the attached operative note "
+               "documents" + (":\n\n" + "\n".join("  " + p for p in clinical) if clinical else
+                              ": [describe the problem or site it treated, and why it was not part of the earlier surgery's care]."))
+        rule79 = "Modifier 79, an unrelated procedure by the same physician during the postoperative period,"
+        if "79" in marks:
+            mod = "It was billed with modifier 79, an unrelated procedure by the same physician during the postoperative period, which says the same."
+            want, act = f"We ask that CPT {billed} be reprocessed as billed and paid.", f"reprocess CPT {billed} as billed"
+        elif swap:
+            mod = (f"{rule79} applies to it. Modifier{'s' if len(swap) > 1 else ''} {' and '.join(swap)}, which the claim carried, "
+                   f"describe{'' if len(swap) > 1 else 's'} a distinct procedure on the same day, not one in an earlier surgery's "
+                   "postoperative period.")
+            want = f"We ask that CPT {code} be reprocessed with modifier 79 in place of {' and '.join(swap)} and paid."
+            act = f"reprocess CPT {code} with modifier 79 in place of {' and '.join(swap)}"
+        else:
+            mod = f"{rule79} applies to it and was left off the claim."
+            want, act = f"We ask that CPT {code} be reprocessed with modifier 79 and paid.", f"reprocess CPT {code} with modifier 79"
+        body = "\n".join([
+            f"{'CPT ' + billed if billed else 'The line'} on the date of service above was denied with reason code {f.get('carc')}: "
+            f"{CARC.get(f.get('carc') or '', '')}"
+            + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}" if f.get("rarc") else "") + ".",
+            "", where, "", why, "", mod, "", want,
+        ])
+        ask = f"Requested action: {act} and pay the allowed amount of {money(f.get('expected_cents'))}."
+        attachments += ["Operative note for the date of service, signed"]
     elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
         same_day = ", ".join((f.get("evidence") or {}).get("same_day_codes") or [])
         subject = f"Request for reconsideration: {code} denied as included in another service ({f.get('carc')})"

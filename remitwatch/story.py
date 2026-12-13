@@ -2366,18 +2366,10 @@ def _surgery_days(conn: sqlite3.Connection, f: dict, days: list) -> set:
 
 def _global_period_remarks(f: dict) -> list[str]:
     """The payer's words that put a procedure denied as bundled (CO-97) inside another surgery's global period, where they
-    do: N525 (not covered within the global period of another service) always; M144 (pre- and post-operative care is in the
-    surgery's payment) only where detection found an earlier surgery of the patient whose global period covers the date
-    (evidence 'global_of', detect.Detector.earlier_global, read the same on the dashboard's copy), for a payer also uses it
-    for a procedure bundled into a surgery of the same day. For these the question is modifier 79 (an unrelated procedure in
-    an earlier surgery's postoperative period); for a same-day bundle it is a separate lesion or site (59 or XS) (review of
-    11 Dec 2026: every M144 was told 79 was right)."""
-    if str(f.get("carc") or "") != "97":
-        return []
-    said = sorted({x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()} & {"N525", "M144"})
-    if "N525" in said:
-        return said
-    return said if said and isinstance(S._ev(f).get("global_of"), dict) else []
+    do (appeals.global_period_remarks: N525 always, M144 only after an earlier surgery on file), read in one place so the
+    step, the packet's letter, the note review and "What to do" argue the same (reviews of 11 Dec 2026)."""
+    from . import appeals
+    return appeals.global_period_remarks(f)
 
 
 def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str], str]:

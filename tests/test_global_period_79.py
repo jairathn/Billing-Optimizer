@@ -352,3 +352,101 @@ def test_the_medicare_reopening_names_where_the_20_percent_goes_once_paid(tmp_pa
     assert any(s.startswith("Once Medicare KY (CGS J15) pays it, bill its 20 percent coinsurance to the patient's secondary payer, if "
                             "the patient has one, or to the patient") for s in nxt["steps"]), nxt["steps"]
     w.store.close()
+
+
+# ------------------------------------------------------------- the letter, the note review and "What to do" argue the same
+def _packet(f: dict) -> dict:
+    from remitwatch import appeals
+    return appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("payer, remark", [(PLAN, "M144"), (PLAN, "N525"), (MEDICARE, "M144")])
+def test_the_letter_of_a_global_period_denial_argues_79_never_ncci(tmp_path, kind, payer, remark):
+    """A global-period denial with no paid line carrying 79 stays an appeal, and its packet is what "Fax it to the payer" and
+    the bulk appeal send. The letter argues what the step argues: the line was unrelated to the earlier surgery whose global
+    period covers the date (named where detection found it), so it takes modifier 79, with the operative note. Never that
+    no NCCI edit bundles the codes, never a separate lesion, site or session, and the NCCI table is not enclosed. The note
+    review is asked the same question, and the item box's and the export's "What to do" say the same."""
+    from remitwatch import appeals, notes
+    w = World(tmp_path, kind)
+    _graft_days(w, payer, graft_mods="", remark=remark)
+    w.run(today=TODAY)
+    f = _item(w)
+    assert (f["signal"], f["actionable"], f["work_state"], f["appeal_block"]) == ("PROCEDURE_BUNDLED", "appeal", "work_now", None)
+    p = _packet(f)
+    letter = p["letter"]
+    word = "redetermination" if payer is MEDICARE else "reconsideration"
+    assert p["subject"] == f"Request for {word}: 15002 denied inside another surgery's global period (97 {remark})", p["subject"]
+    assert "NCCI" not in letter and "National Correct Coding Initiative" not in letter and "separately reportable" not in letter, letter
+    assert "separate lesion" not in letter and not any("NCCI" in a for a in p["attachments"]), (letter, p["attachments"])
+    assert "CPT 15002 was unrelated to that surgery" in letter, letter
+    assert "Modifier 79, an unrelated procedure by the same physician during the postoperative period, applies to it" in letter, letter
+    assert "We ask that CPT 15002 be reprocessed with modifier 79 and paid." in letter, letter
+    assert ("CPT 15220 on 2026-03-02, whose 90-day global period covers the date of service" in letter) == (remark == "M144"), letter
+    assert "Operative note for the date of service, signed" in p["attachments"], p["attachments"]
+    issue = notes.dispute_context({"finding": dict(f, evidence=json.loads(f["evidence"])), "lines": []})["issue"]
+    assert "separate lesion" not in issue and "unrelated to that surgery (modifier 79)" in issue, issue
+    want = appeals.GLOBAL_PERIOD_MEDICARE_NEXT if payer is MEDICARE else appeals.GLOBAL_PERIOD_NEXT
+    for row in (dict(f, evidence=json.loads(f["evidence"])), f):          # parsed, or as the store row keeps it (the export)
+        assert appeals.next_step(row) == want, appeals.next_step(row)
+    w.store.close()
+
+
+@pytest.mark.parametrize("mods, asks", [("79", "We ask that CPT 15002-79 be reprocessed as billed and paid."),
+                                        ("59", "We ask that CPT 15002 be reprocessed with modifier 79 in place of 59 and paid.")])
+def test_the_global_period_letter_reads_the_lines_own_modifier(tmp_path, mods, asks):
+    """A line billed with 79 already is asked for as billed, never with 79 added; one billed with 59 is asked for with 79 in
+    place of it: 59 says a distinct procedure of the same day, not one in an earlier surgery's postoperative period."""
+    from remitwatch import appeals
+    w = World(tmp_path, "file")
+    _graft_days(w, PLAN, graft_mods="", line_mods=mods)
+    w.run(today=TODAY)
+    f = _item(w)
+    assert f["signal"] == "PROCEDURE_BUNDLED", f["signal"]
+    letter = _packet(f)["letter"]
+    assert asks in letter and "NCCI" not in letter, letter
+    assert ("It was billed with modifier 79" in letter) == (mods == "79"), letter
+    assert appeals.next_step(f) == (appeals.GLOBAL_PERIOD_HAS_79_NEXT if mods == "79" else appeals.GLOBAL_PERIOD_NEXT), appeals.next_step(f)
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_same_day_bundles_letter_keeps_the_separate_lesion_argument(tmp_path, kind):
+    """The real case the rule leaves alone: M144 with no earlier surgery on file is a bundle of the same day, and its letter,
+    its note review and its "What to do" keep the separate lesion or site argument."""
+    from remitwatch import appeals, notes
+    w = World(tmp_path, kind)
+    _same_day_bundle(w, "M144")
+    w.run(today=TODAY)
+    (f,) = [r for r in w.rows("patient_control_number=? AND procedure_code='11305'", SAME_DAY) if r["category"] in ("denial", "bundling")]
+    assert f["signal"] == "PROCEDURE_BUNDLED" and "global_of" not in json.loads(f["evidence"]), f["evidence"]
+    p = _packet(f)
+    assert "separate lesion, separate site, or separate session" in p["letter"] and "modifier 79" not in p["letter"], p["letter"]
+    assert "global period" not in p["subject"], p["subject"]
+    issue = notes.dispute_context({"finding": dict(f, evidence=json.loads(f["evidence"])), "lines": []})["issue"]
+    assert "a separate lesion, site or session" in issue and "modifier 79" not in issue, issue
+    assert appeals.next_step(f) is None
+    w.store.close()
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_each_hosts_letter_and_export_argue_79_for_a_global_period_denial(host, tmp_path, monkeypatch):
+    """Through the site, on the server's store and on the serverless dashboard's copy (which lacks the earlier surgery's
+    bill): the item's letter names the earlier surgery and asks for 79, and the Worklist export's "What to do" says the same."""
+    import csv
+    import io
+
+    from remitwatch import appeals
+    from tests.test_dispute_after_corrected_limit import _send_site
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _graft_days(w, PLAN, graft_mods="")
+    w.run(today=TODAY)
+    fid = _item(w)["finding_id"]
+    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
+    p = c.get(f"/api/appeal/{fid}").json()
+    assert "NCCI" not in p["letter"] and "CPT 15220 on 2026-03-02, whose 90-day global period" in p["letter"], p["letter"]
+    assert "We ask that CPT 15002 be reprocessed with modifier 79 and paid." in p["letter"], p["letter"]
+    table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
+    (row,) = [r for r in table if r["Code"] == "15002"]
+    assert row["What to do"] == appeals.GLOBAL_PERIOD_NEXT, row["What to do"]
