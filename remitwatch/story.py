@@ -2461,8 +2461,11 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
               "patient_open": "what the payer put on the patient when it reprocessed the claim, at most what EMA shows still open",
               S.PREOP_SIZE: "nothing: pre-op care inside the surgery's global package (the visit's rate only if the note shows a "
                             "separate new problem, on a corrected claim with 25)",
-              S.PATIENT_CREDIT_SIZE: "nothing from the payer: the patient paid the claim, and more than its charge (the credit is the "
-                                     "patient's to refund or apply)"}
+              # (the patient's payments alone may be under the charge: what was taken off their balance can make the credit,
+              # the second review of 11 Dec 2026, R2-4)
+              S.PATIENT_CREDIT_SIZE: "nothing from the payer: no payer answered the claim, and the patient's side holds more than "
+                                     "its charge in payments and what was taken off (the credit is the patient's to refund or "
+                                     "apply)"}
 
 
 def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: dict, today: str | None) -> dict:
@@ -3869,8 +3872,8 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
         a, s_, w = _check_first_step(f, fx, st)
         return a, s_, w, check
     if rule == S.PATIENT_SIDE_CREDIT_RULE:
-        # no payer answered the claim and the patient paid more than its charge on EMA's patient side (the review of 11 Dec
-        # 2026, F6): the patient's credit is the work, never the payer
+        # no payer answered the claim and EMA's patient side holds more than its charge in the patient's payments and what was
+        # taken off their balance (the review of 11 Dec 2026, F6): the patient's credit is the work, never the payer
         ps = S.paid_on_patient_side(fx)
         credit = usd(ps["credit"]) if ps else ""
         # (the dashboard's copy keeps no patient keys, COPY_BLIND_RULES: there the words the run stored say what it found)

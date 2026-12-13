@@ -256,6 +256,27 @@ def test_n1_a_patient_who_paid_more_than_the_charge_is_a_credit_to_check_never_c
     assert (got["state"]["work_state"], got["state"]["rule"]) == ("work_now", "patient_side_credit"), got["state"]
 
 
+def test_n1_a_credit_made_by_what_was_taken_off_never_says_the_patient_paid_more_than_the_charge(world, tmp_path):
+    """The second review of 11 Dec 2026 (R2-4): the patient paid $120.00 and $90.00 against the $212.40 charge, and $10.00
+    was taken off their balance: a credit of $7.60 on the patient's side, though the patient paid $2.40 less than the
+    charge. The list says the credit and what EMA holds; the drawer's basis for the $0 size said "the patient paid the
+    claim, and more than its charge", which is not so. Both now say what is true: no payer owes the claim, and the patient's
+    side holds more than the charge."""
+    from remitwatch import story
+    store, lg = world
+    cid = n1_world(store, lg, tmp_path, n=47, paid=(120.00, 90.00), adj=10.00)
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "patient_side_credit", 0), \
+        (r["state_rule"], r["state_basis"])
+    assert r["state_basis"].startswith("A credit of $7.60 on the patient's side"), r["state_basis"]
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=TODAY_N1)["next_step"]
+    assert nxt["expected_cents"] == 0, (nxt["expected_cents"], nxt["expected_basis"])
+    assert "paid the claim" not in nxt["expected_basis"] and "more than its charge" in nxt["expected_basis"], nxt["expected_basis"]
+    assert nxt["expected_basis"].startswith("nothing from the payer: no payer answered the claim"), nxt["expected_basis"]
+
+
 def test_n1_the_summaries_keep_the_patients_own_postings_no_single_claim_line_takes(world, tmp_path):
     """What the ledger's summaries keep (ema_patient_side): the patient's own postings with no claim link of a day and code
     that none of the patient's claim lines has, when a charge is posted there (99214: kept, claim_lines 0), or that two of
