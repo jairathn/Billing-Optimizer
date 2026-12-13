@@ -7153,7 +7153,8 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
     """The checks the 835 payments `tks` came on, each judged whole, as detection's own check of unposted payments (ema_checks
     C4) judges a payment: what the 835's claims under the check's number paid (CLP04, every remittance of that number not
     superseded; a payer's bonus paid as a claim of its own, which EMA does not post to a claim, only where EMA holds it too:
-    more under the check than its claims paid, or a claim over by the bonus, ema_checks.bonus_on_claims) against EMA's
+    a claim over by the bonus, or, where EMA holds more under the check than its claims paid, its claims over by at least
+    the bonus, ema_checks.bonus_on_claims) against EMA's
     insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1
     matched or paired to one of its payments). A check EMA posted within max($1, 0.5%) of it (C4's DIFF_MIN, DIFF_SHARE)
     holds no money to post: EMA posted it, to other lines or claims where the bill-by-bill comparison sees a line short
@@ -7220,20 +7221,21 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
         # the audit has no dollar floor)
         full = po != 0 and short <= max(DIFF_MIN, DIFF_SHARE * abs(p))
         return {"paid": p, "posted": po, "short": max(0, short), "cap": 0 if full else short, "full": full}
-    maybe: dict[str, int] = {}          # check -> the payer's bonus beside its claims that EMA may hold on a claim
+    # check -> (the payer's bonus beside its claims that EMA may hold on a claim, what EMA holds under the check beyond what
+    # its claims paid, above C4's rounding)
+    maybe: dict[str, tuple[int, int]] = {}
     for k, ms in members.items():
         p = sum(paid.get(tk, 0) for tk, _d in ms)
         bonus = sum(extra.get(tk, 0) for tk, _d in ms)
         po = posted.get(k, 0)
         if bonus > 0 and po != 0 and p + bonus - po > max(DIFF_MIN, DIFF_SHARE * abs(p + bonus)):
             # EMA may hold the bonus too (the review of 11 Dec 2026: a bonus EMA posted on a claim, left out of the check's
-            # sum, hid what another claim lacked): it does when EMA holds more under the check than its claims paid, or when
-            # a claim holds the bonus beyond what it paid (C4's reading: ema_checks.bonus_on_claims, below). Then the check
-            # is judged whole, the bonus in its sum
-            if po - p > max(DIFF_MIN, DIFF_SHARE * abs(p)):
-                p += bonus
-            else:
-                maybe[k] = bonus
+            # sum, hid what another claim lacked): it does when a claim holds the bonus beyond what it paid, or, where EMA
+            # holds more under the check than its claims paid, the claims together hold at least the bonus beyond what they
+            # paid (C4's reading: ema_checks.bonus_on_claims, below). Never on EMA's money under the check alone: it may sit
+            # on another claim, another payment's or a claim's posted on the wrong claim (the review's third pass). Then
+            # the check is judged whole, the bonus in its sum
+            maybe[k] = (bonus, po - p if po - p > max(DIFF_MIN, DIFF_SHARE * abs(p)) else 0)
         checks[k] = judged(p, po)
     short_ones = {tk: day for k, ms in members.items() if not checks[k]["full"] or k in maybe for tk, day in ms}
     linked: set[str] = set()
@@ -7257,8 +7259,8 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
         except sqlite3.Error as exc:
             _caught(exc, "whole_check")
             missing, overs = {}, {}
-    for k, bonus in maybe.items():
-        if bonus_on_claims([x for tk, _d in members[k] for x in overs.get(tk, ())], bonus):
+    for k, (bonus, more) in maybe.items():
+        if bonus_on_claims([x for tk, _d in members[k] for x in overs.get(tk, ())], bonus, more):
             checks[k] = judged(checks[k]["paid"] + bonus, checks[k]["posted"])
     for k, ms in members.items():
         c = checks[k]

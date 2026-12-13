@@ -114,8 +114,10 @@ def test_a_bonus_ema_holds_beside_claims_it_over_posts_never_hides_what_a_claim_
     """The review of 11 Dec 2026: a check pays bill 961's 99213 $85 and bill 962's 99212 $55, and the payer's $45 bonus
     beside them. EMA posted $130 on bill 961's line (its $85 and the bonus) and $25 on bill 962's: bill 962 lacks $30. With
     the bonus left out of the check's sum, its claims ($140) read over-posted (EMA holds $155), and no gap was counted.
-    EMA holds more under the check than its claims paid: the bonus is in it, the check is judged whole, and bill 962's
-    $30 is money to post."""
+    EMA holds more under the check than its claims paid, and bill 961 holds the bonus beyond its own $85: the bonus is in
+    it, the check is judged whole, and bill 962's $30 is money to post. Where the bonus sits is read on the claims' own
+    side of EMA (each bill's EMA claim and EMA's postings on it under the check, as C4 reads them, which Production's
+    lines always come with): the review's third pass, EMA's money under a check on another claim is never the bonus."""
     c = kind.conn
     span(c)
     tk = check(c, "2026-09-01", [("ZZ00T0961", SVC2, "99213", 85), ("ZZ00T0962", SVC2, "99212", 55)])
@@ -124,6 +126,7 @@ def test_a_bonus_ema_holds_beside_claims_it_over_posts_never_hides_what_a_claim_
     ema_line(c, 961, svc=SVC2, cpt="99213", bill="ZZ00T0961", charges=20000, ins_charges=20000, ins_paid=13000, balance=7000,
              status_class="paid")
     ema_line(c, 962, svc=SVC2, cpt="99212", bill="ZZ00T0962", ins_paid=2500, balance=12500, status_class="pending")
+    _claims_with_links(c, tk, "CHK-961", {(961, "ZZ00T0961", "99213"): 130, (962, "ZZ00T0962", "99212"): 25})
     kind.reopen()
     audit(kind.conn, AFTER)
     got = [(x["key"], x["reason"], x["cents"]) for x in gaps(kind.conn, "not_posted")]
@@ -159,3 +162,50 @@ def test_a_bonus_on_a_claim_ema_over_posted_by_it_is_in_the_checks_sum(kind, on_
     audit(kind.conn, AFTER)
     got = [(x["key"], x["reason"], x["cents"]) for x in gaps(kind.conn, "not_posted")]
     assert got == [("ZZ00T0972|2026-08-20|99212", "posted_short", 7000 if on_971 == 130 else 5500)], got
+
+
+@pytest.mark.parametrize("with_bonus", [False, True], ids=["no_bonus", "bonus_beside"])
+def test_money_ema_holds_under_a_mixed_check_on_another_claim_is_never_its_bonus(kind, with_bonus):
+    """The review of 11 Dec 2026, its third pass: a check pays bill 981's 99213 $100 and, beside it, the payer's $40 bonus,
+    which EMA never posts. EMA posted $110 under the check: $60 on bill 981, and $50 on bill 983, a claim the check did
+    not pay ($40 of bill 981's money on the wrong claim, and $10 of another payment's). EMA holds the check's money, $40 of
+    it on the wrong claim: a posting to move, no money to post, as with no bonus. Counted as the bonus EMA holds, the $10
+    beyond the claim's money kept the bonus in the check's sum ($140, $30 short), and $30 of bill 981's $40 read as money
+    to post. EMA's money on another claim is never the bonus: only the check's own claims holding it beyond what they
+    paid are."""
+    c = kind.conn
+    span(c)
+    tk = check(c, "2026-09-01", [("ZZ00T0981", SVC2, "99213", 100)])
+    if with_bonus:
+        bonus_claim(c, tk, "QUALITYBONUS", 40)
+    ema_check(c, "CHK-981", "2026-09-05", "2026-09-05", trace_key=tk, cents=11000)
+    ema_line(c, 981, svc=SVC2, cpt="99213", bill="ZZ00T0981", ins_paid=6000, balance=9000, status_class="pending")
+    ema_line(c, 983, svc=SVC2, cpt="99212", bill="ZZ00T0983", ins_paid=5000, balance=10000, status_class="pending")
+    _claims_with_links(c, tk, "CHK-981", {(981, "ZZ00T0981", "99213"): 60, (983, "ZZ00T0983", "99212"): 50})
+    kind.reopen()
+    a = audit(kind.conn, AFTER)
+    np_row, moved = a["rows"]["not_posted"], a["rows"].get("posted_elsewhere") or {}
+    assert (np_row["gap_n"], np_row["gap_cents"], moved.get("moved_n"), moved.get("moved_cents")) == (0, 0, 1, 4000), (np_row, moved)
+
+
+def test_a_bonus_and_a_claims_money_on_one_claim_leave_the_rest_to_post(kind):
+    """A check pays bill 961's 99213 $85 and bill 962's 99212 $55, and the payer's $45 bonus. EMA posted $140 on bill 961
+    (its $85, the bonus and $10 of bill 962's money) and $25 on bill 962: bill 962 lacks $30, $10 of it on bill 961. EMA
+    holds more under the check than its claims paid, and bill 961 holds more than the bonus beyond its own money: the
+    bonus is in the check's sum ($185, $20 short). $20 of bill 962's $30 is money to post; the $10 on bill 961 is a
+    posting to move."""
+    c = kind.conn
+    span(c)
+    tk = check(c, "2026-09-01", [("ZZ00T0961", SVC2, "99213", 85), ("ZZ00T0962", SVC2, "99212", 55)])
+    bonus_claim(c, tk, "QUALITYBONUS", 45)
+    ema_check(c, "CHK-961", "2026-09-05", "2026-09-05", trace_key=tk, cents=16500)
+    ema_line(c, 961, svc=SVC2, cpt="99213", bill="ZZ00T0961", charges=20000, ins_charges=20000, ins_paid=14000, balance=6000,
+             status_class="paid")
+    ema_line(c, 962, svc=SVC2, cpt="99212", bill="ZZ00T0962", ins_paid=2500, balance=12500, status_class="pending")
+    _claims_with_links(c, tk, "CHK-961", {(961, "ZZ00T0961", "99213"): 140, (962, "ZZ00T0962", "99212"): 25})
+    kind.reopen()
+    a = audit(kind.conn, AFTER)
+    got = [(x["key"], x["reason"], x["cents"]) for x in gaps(kind.conn, "not_posted")]
+    assert got == [("ZZ00T0962|2026-08-20|99212", "posted_short", 2000)], got
+    moved = a["rows"].get("posted_elsewhere") or {}
+    assert (moved.get("moved_n"), moved.get("moved_cents")) == (1, 1000), moved

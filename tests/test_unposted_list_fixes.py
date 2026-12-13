@@ -330,6 +330,110 @@ def test_a_bonus_ema_never_posted_beside_a_claim_ema_lacks_is_left_out(world, tm
     assert (s["short_cents"], s["bonus_n"], s["bonus_cents"]) == (7800, 1, 6400), s
 
 
+def _another_payments_money(store, *, with_bonus, b_under_1=120, a_own=100, b_under_2=30, misplaced=0):
+    """The fund's check 1 (payment B) pays claim 1 $220, and EMA posted `b_under_1` dollars of it under check 1. Its check 2,
+    13 days later (payment A), pays claim 2 $100, claim 3 $97 when `misplaced` (some of whose money EMA posted on claim 2),
+    and, `with_bonus`, the fund's $64 bonus, which EMA never posts. Under check 2 EMA posted `a_own` dollars on claim 2
+    (and `misplaced` more of claim 3's), claim 3's $97 less the money on claim 2, and `b_under_2` dollars of claim 1's
+    money: payment B's, filed under check 2's number."""
+    tk_b = remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer=FUND,
+                 claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 300, 220, [("CO", "45", 80)])]}])
+    claims_a = [{"pcn": F.claim_id(2), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}]
+    if misplaced:
+        claims_a.append({"pcn": F.claim_id(3), "lines": [ln("99212", 120, 97, [("CO", "45", 23)])]})
+    if with_bonus:
+        claims_a.append(bonus("QUALITYBONUS", 64))
+    tk_a = remit(store, trace=F.check_no(2), paid_on="2026-04-02", payer=FUND, claims=claims_a)
+    rows = [charge(F.link_no(1), cpt="99214", amount=300, status="Payment Pending"), charge(F.link_no(2), status="Payment Pending"),
+            pay(F.link_no(1), F.check_no(1), b_under_1, cpt="99214", posted=D(2026, 3, 23)),
+            pay(F.link_no(2), F.check_no(2), a_own + misplaced, posted=D(2026, 4, 4)),
+            pay(F.link_no(1), F.check_no(2), b_under_2, cpt="99214", posted=D(2026, 4, 4)), later()]
+    if misplaced:
+        rows += [charge(F.link_no(3), cpt="99212", amount=120, status="Payment Pending"),
+                 pay(F.link_no(3), F.check_no(2), 97 - misplaced, cpt="99212", posted=D(2026, 4, 4))]
+    return tk_b, tk_a, rows, pairs(1, 2, 3) if misplaced else pairs(1, 2)
+
+
+def _bonus_cents_said(store):
+    """The bonus each item's evidence says EMA holds under its check."""
+    return [json.loads(f["evidence"]).get("bonus_held_cents") for f in unposted(store)]
+
+
+@pytest.mark.parametrize("with_bonus", [False, True], ids=["no_bonus", "bonus_beside"])
+@pytest.mark.parametrize("posted", [(120, 30), (190, 30), (150, 70)], ids=["b_short_70", "b_all_posted", "more_than_the_bonus"])
+def test_another_payments_money_ema_filed_under_a_mixed_check_is_never_its_bonus(world, tmp_path, with_bonus, posted):
+    """The review of 11 Dec 2026: check 2 pays claim 2 $100 beside the fund's $64 bonus, which EMA never posts, and EMA
+    holds more under it than its claim paid: claim 2's $100 and some of claim 1's money, which check 1 paid. Counted as
+    the bonus EMA holds, that money stayed in check 2's sum, so check 2 no longer offset check 1: check 1 was listed for
+    money EMA holds (all $100 it lacks under its own number when $70 is left to post, $30 when none is, and $64 when EMA
+    holds $70 of it under check 2). Money EMA holds under the check on another claim is never the bonus: the bonus is left
+    out, and the result is the same as with no bonus at all."""
+    store, lg = world
+    b_under_1, b_under_2 = posted
+    tk_b, tk_a, rows, ar = _another_payments_money(store, with_bonus=with_bonus, b_under_1=b_under_1, b_under_2=b_under_2)
+    load(store, lg, tmp_path, rows, ar)
+    run(store)
+    want = [("post_payment", 7000)] if posted == (120, 30) else []
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk_b)] == want, said(store, tk_b)
+    assert listed(store, tk_a) == [], said(store, tk_a)
+    if want:
+        assert json.loads(listed(store, tk_b)[0]["evidence"])["offset_cents"] == 3000
+    assert not any(_bonus_cents_said(store)), _bonus_cents_said(store)
+    s = summary(store)
+    assert (s["bonus_n"], s["bonus_cents"]) == ((1, 6400) if with_bonus else (0, 0)), s
+
+
+@pytest.mark.parametrize("with_bonus", [False, True], ids=["no_bonus", "bonus_beside"])
+def test_a_mixed_check_short_with_another_payments_money_under_it_lists_only_what_ema_lacks(world, tmp_path, with_bonus):
+    """The review of 11 Dec 2026: check 2 pays claim 2 $100 and the fund's $64 bonus; EMA holds $60 of claim 2 and $50 of
+    claim 1's money under it, and $170 of claim 1's $220 under check 1. EMA lacks $40 of claim 2 in all. Counted as the
+    bonus, the $10 more than check 2's claim paid made check 2 read short, the bonus in its sum: it was listed with a step
+    saying EMA holds the fund's bonus under it, and check 1 was listed for the $50 EMA holds under check 2 ($90 in all).
+    The bonus is left out: what is listed comes to the $40 EMA lacks, as with no bonus, and no step names a bonus."""
+    store, lg = world
+    tk_b, tk_a, rows, ar = _another_payments_money(store, with_bonus=with_bonus, b_under_1=170, a_own=60, b_under_2=50)
+    load(store, lg, tmp_path, rows, ar)
+    run(store)
+    got = listed(store, tk_a) + listed(store, tk_b)
+    assert sum(f["shortfall_cents"] for f in got) == 4000, (said(store, tk_a), said(store, tk_b))
+    assert not any(_bonus_cents_said(store)), _bonus_cents_said(store)
+    for f in got:
+        assert "bonus" not in _drawer(store, f, "2026-05-03")["text"], _drawer(store, f, "2026-05-03")["text"]
+
+
+@pytest.mark.parametrize("with_bonus", [False, True], ids=["no_bonus", "bonus_beside"])
+def test_a_claims_money_on_the_wrong_claim_beside_another_payments_money_is_never_the_bonus(world, tmp_path, with_bonus):
+    """Check 2 pays claim 2 $100, claim 3 $97 and the fund's $64 bonus, which EMA never posts. EMA posted $140 on claim 2
+    (its $100 and $40 of claim 3's), $57 on claim 3 and $30 of claim 1's money under check 2; check 1 paid claim 1 $220 and
+    EMA holds $190 of it there. Nothing is to post: claim 3's $40 sits on claim 2, and claim 1's $30 under check 2. Claim
+    2 holds $40 more than it paid, less than the bonus: that is a claim's money on the wrong claim, never the bonus, so
+    the bonus is left out and check 2's over-posting still offsets check 1, as with no bonus."""
+    store, lg = world
+    tk_b, tk_a, rows, ar = _another_payments_money(store, with_bonus=with_bonus, b_under_1=190, b_under_2=30, misplaced=40)
+    load(store, lg, tmp_path, rows, ar)
+    run(store)
+    assert listed(store, tk_a) == [], said(store, tk_a)
+    assert listed(store, tk_b) == [], said(store, tk_b)
+    assert not any(_bonus_cents_said(store)), _bonus_cents_said(store)
+
+
+def test_a_bonus_ema_posted_on_its_checks_claim_never_offsets_another_payments_shortfall(world, tmp_path):
+    """Control: check 2 pays claim 2 $100 and the fund's $64 bonus, and EMA posted $164 on claim 2 (its $100 and the
+    bonus) and $30 of claim 1's money under it; check 1 paid claim 1 $220, and EMA holds $120 of it there: EMA lacks $70
+    of claim 1. Claim 2 holds the bonus: it is in check 2's sum, whose over-posting is claim 1's $30 alone. With the bonus
+    left out, the whole $94 would offset check 1, leaving $6 (nothing listed). Check 2's claims are read for the bonus even
+    when the check reads over-posted with the bonus in."""
+    store, lg = world
+    tk_b, tk_a, rows, ar = _another_payments_money(store, with_bonus=True, b_under_1=120, a_own=164, b_under_2=30)
+    load(store, lg, tmp_path, rows, ar)
+    run(store)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk_b)] == [("post_payment", 7000)], said(store, tk_b)
+    assert json.loads(listed(store, tk_b)[0]["evidence"])["offset_cents"] == 3000
+    assert listed(store, tk_a) == [], said(store, tk_a)
+    s = summary(store)
+    assert (s["bonus_n"], s["over_n"], s["over_cents"]) == (0, 1, 3000), s
+
+
 def test_a_bonus_taken_back_beside_a_claim_ema_never_posted_never_hides_the_claims_money(world, tmp_path):
     """The fund's remittance pays a claim $82 that EMA never posted and takes $24 of an earlier bonus back (a bonus
     'claim' paid -$24): it was listed at the net $58, hiding $24 of the claim's money. The claim's $82 is to post; the
