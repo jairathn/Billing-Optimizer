@@ -1453,6 +1453,9 @@ def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
             "labels": {k: {"label": v[0], "next": v[1], "work": SIGNAL_WORK.get(k), "short": SHORT_LABELS.get(k, v[0])} for k, v in SIGNAL_LABELS.items()},
             "statuses": STATUS_LABELS,
             "claim_kinds": {k: sorted(v) for k, v in CLAIM_KIND_CARCS.items()},
+            # the signals worked like a whole claim denied, by their action and reason (CLAIM_DENIALS), for the rows' kind
+            # of work (today.js signalKindFor): a denial only EMA saw among them
+            "claim_denials": list(CLAIM_DENIALS),
             # an item back in Work now after its work: the kind its state rule names (states.WORK_AGAIN, work_type), for
             # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf); and the rules under which a
             # claim no payer ever answered stays "chase" (states.STILL_UNANSWERED)

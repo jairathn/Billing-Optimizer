@@ -73,12 +73,13 @@ function kindFor(b, r){
   return again;
 }
 // the kind its signal names, whatever its state says is due now (insights.work_type with no state rule): a whole claim
-// denied by its action and reason. A person's own appeal by fax goes by it, as the server's send does (api.appeals_send):
-// the item's panel offers its fax, its packet and its letter's preview by it, so an appeal sent again after every fax
-// failed, or a letter a person sends after checking the item, is never refused by the page while the server takes it
-// (the review of 11 Dec 2026). The lists, the counts and a bulk send go by kindFor.
+// denied, and a denial only EMA saw, by its action and reason (b.claim_denials, insights.CLAIM_DENIALS; the review of 11
+// Dec 2026: an EMA denial's row named another kind than its list and count). A person's own appeal by fax goes by it, as
+// the server's send does (api.appeals_send): the item's panel offers its fax, its packet and its letter's preview by it,
+// so an appeal sent again after every fax failed, or a letter a person sends after checking the item, is never refused by
+// the page while the server takes it (the review of 11 Dec 2026). The lists, the counts and a bulk send go by kindFor.
 function signalKindFor(b, r){
-  if(r.signal === 'CLAIM_DENIED_UNPAID'){
+  if(((b && b.claim_denials) || ['CLAIM_DENIED_UNPAID']).includes(r.signal)){
     if(r.actionable === 'correct_and_resubmit') return 'fix';
     const ck = (b && b.claim_kinds) || {};
     return Object.keys(ck).find(k => (ck[k]||[]).includes(String(r.carc||''))) || 'check';

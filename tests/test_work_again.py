@@ -489,3 +489,27 @@ def test_asks_item_says_what_is_due_now_beside_its_kind(step_site, monkeypatch):
             assert got["what_to_do"] == words, k
     blob = json.dumps(fake.sent)
     assert not any(c in blob for c in STEP_CLAIMS.values())
+
+
+def test_every_rows_kind_on_the_page_is_the_servers(client, tmp_path):
+    """today.js kindFor against insights.work_type for every signal the labels name (and one they do not), each action, the
+    reason codes that decide a whole claim denial's kind, and every state rule (tests/kind_parity_check.js): a row's badge,
+    its date's verb and its fax paths say the kind its list and its count put it under. The review of 11 Dec 2026: a denial
+    only EMA saw (EMA_DENIED, which the server works like a whole claim denied: insights.CLAIM_DENIALS) took another kind
+    on its row. The page reads the server's own brief (GET /api/brief), on both hosts."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    carcs = sorted({c for v in insights.CLAIM_KIND_CARCS.values() for c in v} | {"16", "999"})
+    cases = [[sig, act, carc, rule, insights.work_type(sig, act, carc, rule)]
+             for sig in sorted(insights.SIGNAL_LABELS) + ["NOT_A_KNOWN_SIGNAL", None]
+             for act in (None, "appeal", "correct_and_resubmit", "review", "bill")
+             for carc in ([None, ""] + carcs if sig in insights.CLAIM_DENIALS else [None, "50"])
+             for rule in RULES]
+    assert {"EMA_DENIED", "CLAIM_DENIED_UNPAID"} <= set(insights.CLAIM_DENIALS)
+    brief, cases_path = tmp_path / "kind_brief.json", tmp_path / "kind_cases.json"
+    brief.write_text(json.dumps(client.get("/api/brief").json()))
+    cases_path.write_text(json.dumps(cases))
+    r = subprocess.run([node, os.path.join(HERE, "kind_parity_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"),
+                        str(brief), str(cases_path)], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
