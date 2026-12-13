@@ -105,7 +105,8 @@ RARC: dict[str, str] = {
     "N781": "Alert: patient is a Medicaid/QMB beneficiary; do not bill", "N782": "Alert: patient is a Medicaid/QMB beneficiary; review patient liability",
     "N793": "Alert: service must be billed with the appropriate modifier", "N807": "Payment adjustment based on the Merit-based Incentive Payment System (MIPS)",
     "N822": "Missing procedure modifier(s)", "N823": "Incomplete/invalid procedure modifier(s)",
-    "MA63": "Missing/incomplete/invalid principal diagnosis", "MA67": "Correction to a prior claim",
+    "MA63": "Missing/incomplete/invalid principal diagnosis", "MA65": "Missing/incomplete/invalid admitting diagnosis",
+    "MA67": "Correction to a prior claim",
     "N104": "This claim/service is not payable under our claim jurisdiction area",
     "N89": "Alert: payment information for this claim has been forwarded to more than one other payer",
 }

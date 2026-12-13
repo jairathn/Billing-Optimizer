@@ -433,6 +433,10 @@ NAMED = {
     "diagnosis": (_info_day("M76"), "DENIED_MISSING_INFO", "ask UHC Medicare Advantage to reprocess 99214 with the diagnosis of the "
                   "condition treated listed first", "We ask that CPT 99214 be reprocessed with that diagnosis listed first and paid.",
                   "diagnosis"),
+    # the admitting diagnosis: the corrected claim's step lists the treated condition's diagnosis first for it, as for M76
+    "diagnosis_admitting": (_info_day("MA65"), "DENIED_MISSING_INFO", "ask UHC Medicare Advantage to reprocess 99214 with the diagnosis "
+                            "of the condition treated listed first", "We ask that CPT 99214 be reprocessed with that diagnosis listed first "
+                            "and paid.", "diagnosis"),
     "referrer": (_info_day("N286"), "DENIED_MISSING_INFO", "ask UHC Medicare Advantage to reprocess 99214 with the referring or ordering "
                  "provider's name and NPI", "We ask that CPT 99214 be reprocessed with that provider and paid.", "referrer"),
     "taxonomy": (_info_day("N255"), "DENIED_MISSING_INFO", "ask UHC Medicare Advantage to reprocess 99214 with the billing provider's "
@@ -473,6 +477,7 @@ def test_past_the_limit_a_line_its_own_facts_say_went_out_wrong_is_disputed_with
     p = appeals.build_packet({"finding": g, "remit": {}, "claim": {}, "lines": []})
     assert p["corrected_claim_instructions"] is None, p["corrected_claim_instructions"]
     assert "billed correctly" not in p["letter"] and "as billed" not in p["letter"] and letter_asks in p["letter"], p["letter"]
+    assert ": ." not in p["letter"], p["letter"]          # the remark the letter quotes says what it means
     w.store.close()
 
 
@@ -508,10 +513,16 @@ def test_past_the_limit_a_records_remark_is_still_disputed_as_billed_with_the_re
 
 
 def test_the_dispute_reads_the_remarks_the_corrected_claim_reads():
-    """The missing-information remarks the dispute supplies are ones the corrected claim's step reads the same way."""
+    """The missing-information remarks the dispute supplies are exactly the ones the corrected claim's step reads the same way:
+    a remark the corrected claim answers by listing the diagnosis, the referring provider or the taxonomy (MA65, the admitting
+    diagnosis, among them) is disputed with that change past the limit, never as billed (review of 13 Dec 2026)."""
     from remitwatch import appeals
+    for what, read in (("diagnosis", story._DIAGNOSIS_RARCS), ("referrer", story._REFERRER_RARCS), ("taxonomy", {"N255"})):
+        for remark in sorted(read):
+            f = {"signal": "DENIED_MISSING_INFO", "carc": "16", "rarc": remark}
+            assert appeals.named_change(f) == {"supply": what, "remark": remark}, (what, remark)
     sets = dict(appeals.SUPPLY_RARCS)
-    assert sets["diagnosis"] <= story._DIAGNOSIS_RARCS and sets["referrer"] <= story._REFERRER_RARCS and sets["taxonomy"] == {"N255"}
+    assert (sets["diagnosis"], sets["referrer"], sets["taxonomy"]) == (story._DIAGNOSIS_RARCS, story._REFERRER_RARCS, {"N255"})
 
 
 @pytest.mark.parametrize("host", ["server", "serverless"])

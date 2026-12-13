@@ -46,6 +46,7 @@ from typing import Any, Iterable, Sequence
 from . import note_reader
 from . import states as S
 from .actions import OWNER_RULE_BACK
+from .appeals import SUPPLY_RARCS
 from .codes import is_radiation_code
 from .states import day, tail, usd
 
@@ -2151,9 +2152,11 @@ def _rarc_words(rarc: str | None) -> str:
     return "; ".join(f"{x.strip()} ({_meaning(x.strip())})" if _meaning(x.strip()) else x.strip() for x in r.split(",") if x.strip())
 
 
-_DIAGNOSIS_RARCS = {"MA63", "M64", "M76", "M81", "MA65"}
+# what a missing-information remark says the claim went out without: the one table a late dispute reads too (appeals.SUPPLY_RARCS)
+_DIAGNOSIS_RARCS = dict(SUPPLY_RARCS)["diagnosis"]
 _RECORDS_RARCS = {"M127", "N29", "N706", "N393", "N395", "N457", "N461", "N791"}
-_REFERRER_RARCS = {"N285", "N286", "N264", "N265"}
+_REFERRER_RARCS = dict(SUPPLY_RARCS)["referrer"]
+_TAXONOMY_RARCS = dict(SUPPLY_RARCS)["taxonomy"]
 
 
 def _global_days(code: Any) -> int | None:
@@ -2210,7 +2213,7 @@ def _corrected_change(f: dict, fx: dict) -> str:
     if sig == "DENIED_MISSING_INFO":
         if rarcs & _DIAGNOSIS_RARCS:
             return f"List the treated condition's diagnosis first on {code} (the remark says the first diagnosis is missing or invalid){tail_}; repeat every line unchanged"
-        if "N255" in rarcs:
+        if rarcs & _TAXONOMY_RARCS:
             return f"Correct the billing provider's taxonomy on the claim of {code}{tail_}"
         if rarcs & _REFERRER_RARCS:
             return f"Add the referring or ordering provider's name and NPI to the claim of {code}{tail_}"

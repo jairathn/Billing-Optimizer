@@ -516,9 +516,10 @@ def late_fix(f: dict) -> bool:
             and work_type(f.get("signal"), f.get("actionable"), f.get("carc")) in LATE_FIX_FROM)
 
 
-# The remarks that say what a claim went out without, by what it lacked (story._corrected_change reads the same ones to say
-# what a corrected claim supplies): a late dispute asks for it (named_change's 'supply')
-SUPPLY_RARCS = (("diagnosis", frozenset({"MA63", "M64", "M76", "M81"})), ("taxonomy", frozenset({"N255"})),
+# The remarks that say what a claim went out without, by what it lacked: a late dispute asks for it (named_change's 'supply'),
+# and story._corrected_change reads this same table to say what a corrected claim supplies, so the two never part (review of
+# 13 Dec 2026: MA65 was a diagnosis to the corrected claim and nothing to the dispute, which then argued the claim as billed)
+SUPPLY_RARCS = (("diagnosis", frozenset({"MA63", "M64", "M76", "M81", "MA65"})), ("taxonomy", frozenset({"N255"})),
                 ("referrer", frozenset({"N285", "N286", "N264", "N265"})))
 
 
