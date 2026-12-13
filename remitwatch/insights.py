@@ -205,6 +205,20 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
     return own
 
 
+def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: str | None, basis: str | None) -> str | None:
+    """What to do on an item the lists call a follow-up or a check first (states.WORK_AGAIN, under the kind work_type names
+    for it): its state's own words, which say what happened and what is due now (its row shows them on hover, and its
+    panel's next step starts from them), else that kind's short words. None for any other item: its signal's step says
+    what to do (SIGNAL_LABELS), and a claim no payer ever answered keeps "Chase the payer" and its step. The Worklist's
+    export, Ask's item and the item's What to do box say these words, never the first step of the item's first problem
+    (the review of 11 Dec 2026: a second payer a person billed six weeks ago read "Send the claim to the second payer")."""
+    from .states import WORK_AGAIN
+    kind = WORK_AGAIN.get(rule or "")
+    if not kind or work_type(signal, actionable, carc, rule) != kind:
+        return None
+    return str(basis or "").strip() or next(t["short"] for t in WORK_TYPES if t["key"] == kind)
+
+
 def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
     """The kind of work its signal names (work_type with no state rule)."""
     if signal in CLAIM_DENIALS:

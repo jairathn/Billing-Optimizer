@@ -330,7 +330,9 @@ A sweep of every listed item found items already worked or settled that the rule
   a billing note RemitWatch cannot read, EMA showing the line settled or the patient paying what the payer put on the
   practice is "Check first". So is an item the trace put back on Work now (something happened on its claim since it was
   listed, and its wait passed or a payer answered since): its next step says what happened ("Check it before working it"),
-  never the appeal of its first denial. Every list, count, Today's plan and the export say so, and the item's row says
+  never the appeal of its first denial. Every list, count, Today's plan, the export and Ask say so. The export's "What to
+  do" column and Ask give what happened and what is due now, in the state's own words, as the item's panel does, never
+  the first step of its first problem ("Send the claim to the second payer" for one billed weeks ago). The item's row says
   "Follow up now" or "Check first" where its date goes, with what happened on hover and the day to file by beside it: the
   same day every other row and count goes by (the target date while it is open, then the payer's own limit).
   Neither says someone worked the item: under some of these rules nobody at the practice did anything (a payer forwarded

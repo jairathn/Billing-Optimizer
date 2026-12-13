@@ -363,13 +363,17 @@ def _work_kind(f: dict) -> dict:
 def _base(f: dict, secrets: tuple) -> dict:
     """The fields every answer about an item carries."""
     from .api import SERVICE_ROW_WORDS
-    from .insights import SIGNAL_LABELS, STATUS_LABELS
+    from .insights import SIGNAL_LABELS, STATUS_LABELS, due_now
     from .states import LABELS
     sig = f.get("signal")
     said = SIGNAL_LABELS.get(sig or "")
     ws = f.get("work_state")
+    # under a follow-up or a check first, what is due now (the state's own words, as the export says it), never the first
+    # step of the item's first problem beside a kind_of_work that names the follow-up
+    again = due_now(sig, f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"))
     return {
-        "id": f.get("finding_id"), "type": sig, "what_happened": said[0] if said else None, "what_to_do": said[1] if said else None,
+        "id": f.get("finding_id"), "type": sig, "what_happened": said[0] if said else None,
+        "what_to_do": _said(again, secrets) if again else (said[1] if said else None),
         "kind_of_work": _work_kind(f), "category": f.get("category"), "payer": f.get("payer_group"), "payer_kind": f.get("payer_kind"),
         "code": f.get("procedure_code"), "billed_code": f.get("billed_code"), "payer_changed_it_from": f.get("original_procedure_code"),
         "modifiers": f.get("modifiers"), "service": SERVICE_ROW_WORDS.get(f.get("service_family") or "unlabeled"),

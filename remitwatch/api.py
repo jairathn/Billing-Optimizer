@@ -2122,7 +2122,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
     """The worklist as the page shows it: the date it must be done by, the kind of work, what happened and what to do in
     plain words, the amount (a routine-rate pattern's claims in the date range), the status in the page's words."""
     from .appeals import next_step
-    from .insights import SIGNAL_LABELS, STATUS_LABELS, WORK_TYPES, work_type
+    from .insights import SIGNAL_LABELS, STATUS_LABELS, WORK_TYPES, due_now, work_type
     kinds = {t["key"]: t["label"] for t in WORK_TYPES}
     _delta, each = _pattern_cents(w, params, deadline)
     if SHOW_PHI:
@@ -2145,8 +2145,10 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
             cents, due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
             kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule")), "")
+            # what is due now under a follow-up or a check first (insights.due_now), never its first problem's step
+            again = due_now(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("state_basis"))
             row = [due or r.get("appeal_deadline") or "", kind, label,
-                   next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
+                   again or next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),
@@ -2341,6 +2343,10 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
     if anchor and "work_state" in f and str(f.get("status_changed_at") or "") > anchor:
         now = _report_state(rep, f)
         f.update(work_state=now[0], follow_up_on=now[1], state_basis=now[2], state_by_status=True)
+    # the What to do box, drawn when the next step cannot be worked out (today.js whatToDoHtml), says next_step before its
+    # signal's step: under a follow-up or a check first, what is due now, as the export and Ask say it (insights.due_now)
+    from .insights import due_now
+    f["next_step"] = due_now(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis")) or f.get("next_step")
     _with_flags([f])                    # its red boxes at the top of the panel, its one press, its chance (remitwatch.flags)
     # "Already worked or paid?" (remitwatch.mistakes): the report in force with its words and "Put it back on the list"; on an
     # item still on a list, whether it can be reported and the hint of a similar item a person reported

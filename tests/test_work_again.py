@@ -360,3 +360,132 @@ def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover(tmp_path):
     r = subprocess.run([node, os.path.join(HERE, "worked_row_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"), str(path)],
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+# ------------------------------------------------------------- what to do: the export, Ask and the panel's box say it
+def _short(kind: str) -> str:
+    return next(t["short"] for t in insights.WORK_TYPES if t["key"] == kind)
+
+
+STEP_BASIS = {
+    "bill": ("Billed to Otherplan Health by a person on Oct 1, 2026; nothing from Otherplan Health by Nov 1, 2026: ask "
+             "Otherplan Health whether it received the claim"),
+    "touched": "Nothing settled it by Jun 2, 2026. Something happened on this claim since Mar 28, 2026. Check it before working it.",
+    "mcr": "A reopening was asked of Medicare on Sep 1, 2026; no answer from the payer by Oct 31, 2026: follow up",
+    "chase": "Sent again per EMA on Sep 10, 2026; no answer from the payer by Oct 10, 2026: follow up",
+}
+STEP_IDS = {k: f"{i:02d}" * 12 for i, k in enumerate(("bill", "touched", "note", "mcr", "chase", "open"), start=1)}
+STEP_CLAIMS = {k: f"ZZ00T00{40 + i}C001" for i, k in enumerate(STEP_IDS)}
+
+
+def _step_world(conn) -> None:
+    """Six items in Work now: a second payer a person billed six weeks ago, no answer since (a follow-up); a medical
+    necessity denial the trace put back (something happened on its claim since it was listed: a check first); an
+    authorization denial with a billing note RemitWatch cannot read, stored with no words of its own (a check first); a
+    Medicare correction asked as a reopening and followed up (a follow-up, never Medicare's first route again); a claim no
+    payer ever answered, sent again and still unanswered (it stays "Chase the payer"); an authorization denial nobody
+    worked."""
+    common = dict(status="open", work_state="work_now", appeal_deadline="2027-03-01")
+    add_item(conn, STEP_IDS["bill"], signal="SECONDARY_NOT_BILLED", category="denial", actionable="bill", carc=None,
+             state_rule="follow_up_due", appeal_block="call", state_basis=STEP_BASIS["bill"], shortfall_cents=2200,
+             patient_control_number=STEP_CLAIMS["bill"], **common)
+    add_item(conn, STEP_IDS["touched"], signal="DENIED_MEDICAL_NECESSITY", category="denial", actionable="appeal", carc="50",
+             state_rule="touched_unsettled", appeal_block="check_first", state_basis=STEP_BASIS["touched"], shortfall_cents=5500,
+             patient_control_number=STEP_CLAIMS["touched"], **common)
+    add_item(conn, STEP_IDS["note"], signal="DENIED_AUTH", category="denial", actionable="appeal", carc="197", state_rule="note_unread",
+             appeal_block="check_first", state_basis=None, shortfall_cents=4400, patient_control_number=STEP_CLAIMS["note"], **common)
+    add_item(conn, STEP_IDS["mcr"], signal="DENIED_MISSING_MODIFIER", category="denial", actionable="correct_and_resubmit", carc="4",
+             payer_group="Medicare", payer_kind="medicare", deadline_basis="Medicare reopening: a year from the remittance",
+             state_rule="follow_up_due", appeal_block="call", state_basis=STEP_BASIS["mcr"], shortfall_cents=3300,
+             patient_control_number=STEP_CLAIMS["mcr"], **common)
+    add_item(conn, STEP_IDS["chase"], signal="NO_ANSWER", category="denial", actionable="review", carc=None, state_rule="follow_up_due",
+             appeal_block="call", state_basis=STEP_BASIS["chase"], shortfall_cents=1100, patient_control_number=STEP_CLAIMS["chase"],
+             **common)
+    add_item(conn, STEP_IDS["open"], signal="DENIED_AUTH", category="denial", actionable="appeal", carc="197", state_rule="open",
+             shortfall_cents=8800, patient_control_number=STEP_CLAIMS["open"], **common)
+
+
+# what each item's step says, and under which kind: the state's own words under a follow-up or a check first (the kind's
+# short words when the run stored none), its signal's step under any other kind (a claim nobody answered stays a chase)
+STEP_WANT = {"bill": ("follow", STEP_BASIS["bill"]), "touched": ("check", STEP_BASIS["touched"]), "note": ("check", _short("check")),
+             "mcr": ("follow", STEP_BASIS["mcr"]), "chase": ("chase", insights.SIGNAL_LABELS["NO_ANSWER"][1]),
+             "open": ("auth", insights.SIGNAL_LABELS["DENIED_AUTH"][1])}
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_what_to_do_follows_the_kind_the_lists_name(rule):
+    """insights.due_now, where the export, Ask and the item's box take what is due now: under every rule of
+    states.WORK_AGAIN and every signal, the state's own words (the kind's short words when the run stored none) exactly
+    where the item's kind is the rule's; None under any other rule, and for a claim no payer answered whose follow-up had
+    no answer either (it stays "Chase the payer", and its chase step says what to do)."""
+    for sig, act, carc in SIGNALS:
+        kind, again = insights.work_type(sig, act, carc, rule), states.WORK_AGAIN.get(rule or "")
+        mine = bool(again) and kind == again
+        assert insights.due_now(sig, act, carc, rule, "  Words of the state.  ") == ("Words of the state." if mine else None), (sig, rule)
+        assert insights.due_now(sig, act, carc, rule, None) == (_short(kind) if mine else None), (sig, rule)
+        if again and not mine:
+            assert kind == "chase" and rule in states.STILL_UNANSWERED, (sig, rule)
+
+
+@pytest.fixture(params=["server", "serverless"])
+def step_site(request, tmp_path, monkeypatch):
+    return _site(request.param, tmp_path, monkeypatch, _step_world)
+
+
+def test_the_exports_what_to_do_says_what_is_due_now_under_the_kind_it_names(step_site):
+    """The review of 11 Dec 2026 (export-and-ask-step): the Worklist export's "Kind of work" said "Follow up with the payer"
+    or "Check first", and its "What to do" beside it the first step of the item's first problem: "Send the claim to the
+    second payer" for a second payer a person billed six weeks ago, "Appeal with the visit note" for a denial the trace
+    put back to check first. It now says what is due: the state's own words (what happened and what to do, as the row shows
+    on hover), or the kind's when the run stored none; a Medicare correction followed up is never Medicare's first route
+    again. Every other item keeps its signal's step, a claim no payer answered its chase. On both hosts."""
+    import csv
+    import io
+    labels = {t["key"]: t["label"] for t in insights.WORK_TYPES}
+    rows = {r["Claim ID"]: r for r in csv.DictReader(io.StringIO(step_site.get("/api/findings.csv?status=all&view=worklist").text))}
+    got = {k: (rows[STEP_CLAIMS[k]]["Kind of work"], rows[STEP_CLAIMS[k]]["What to do"]) for k in STEP_IDS}
+    assert got == {k: (labels[kind], words) for k, (kind, words) in STEP_WANT.items()}
+
+
+def test_the_items_what_to_do_box_says_what_is_due_now(step_site):
+    """The item's What to do box, drawn when its next step cannot be worked out (today.js whatToDoHtml), says the finding's
+    next_step before its signal's: the same words as the export for an item under a follow-up or a check first."""
+    for k, (_kind, words) in STEP_WANT.items():
+        f = step_site.get(f"/api/findings/{STEP_IDS[k]}").json()["finding"]
+        assert f["next_step"] == (None if k in ("chase", "open") else words), k
+
+
+def test_asks_item_says_what_is_due_now_beside_its_kind(step_site, monkeypatch):
+    """Ask's item record (ask_items._base) gave "what_to_do" from the item's signal beside a "kind_of_work" of Follow up
+    with the payer or Check first. It gives the export's words, its dates as days from today and its claim id kept out,
+    as every sentence Ask passes on (ask_items._said)."""
+    from remitwatch import api, api_chat, ask_items
+    from tests.test_chat import FakeClient, text, tool_results, tool_use
+    monkeypatch.setattr(api, "PASSWORD", "")
+    monkeypatch.setattr(api, "OWNER_PASSWORD", "")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    for name in ("REMITWATCH_CHAT", "REMITWATCH_CHAT_MODEL", "REMITWATCH_CHAT_EFFORT"):
+        monkeypatch.delenv(name, raising=False)
+    names = {t["name"] for t in ask_items.TOOLS}
+    monkeypatch.setattr(api_chat, "TOOLS", [t for t in api_chat.TOOLS if t["name"] not in names] + ask_items.TOOLS)
+    monkeypatch.setattr(api_chat, "RUN", dict(api_chat.RUN, **ask_items.RUN))
+    monkeypatch.setattr(api_chat, "_MASKER", {"at": 0.0, "db": None, "names": frozenset(), "keep": frozenset()})
+    keys = list(STEP_IDS)
+    fake = FakeClient([([tool_use("item", {"id": STEP_IDS[k], "part": "route"}, f"t{i}") for i, k in enumerate(keys)], "tool_use"),
+                       ([text("Done.")], "end_turn")])
+    monkeypatch.setattr(api_chat, "_client", lambda: fake)
+    r = step_site.post("/api/chat", json={"messages": [{"role": "user", "text": "What is due on each?"}]}, headers=XHR)
+    assert r.status_code == 200, r.text
+    results = tool_results(fake.sent)
+    assert len(results) == len(keys) and not any(err for err, _got in results), results
+    for k, (_err, got) in zip(keys, results):
+        kind, words = STEP_WANT[k]
+        assert got["kind_of_work"]["key"] == kind, k
+        if k in STEP_BASIS and kind != "chase":
+            # the state's own words as Ask passes them on: the same sentence as its state_basis, dates as days from today
+            assert got["what_to_do"] == got["state_basis"] and got["what_to_do"] != words, k
+            assert "2026" not in got["what_to_do"] and "days ago]" in got["what_to_do"], k
+        else:
+            assert got["what_to_do"] == words, k
+    blob = json.dumps(fake.sent)
+    assert not any(c in blob for c in STEP_CLAIMS.values())
