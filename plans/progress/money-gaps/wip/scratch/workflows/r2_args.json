@@ -1,0 +1,82 @@
+{
+ "release": 2,
+ "slots": 1,
+ "streams": [
+  {
+   "name": "takebacks",
+   "kind": "audit2",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g-takebacks",
+   "branch": "g-takebacks",
+   "base": "0a348cbd",
+   "answerFirst": false,
+   "open": "the fifth review's findings (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/takebacks_round5.json) and the sixth fix's answer to them (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/takebacks_round6.json, entry sixth-fix:takebacks: its three commits and its not_done list, which names a third residual of TB15's reading that it left, and why AUDIT_VERSION and NEW_RULES_WORDS were left unchanged). The sixth review was stopped before it read anything. The sixth round's probes, if any: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/tkb6/.",
+   "unreviewed": [
+    "Money on the table: the paying payer's recode after its company's reversal by claim number pays the service again (takebacks-2)",
+    "Money on the table: a repayment its company's reversal took again by claim number never sets a takeback's price (takebacks-2)",
+    "Money on the table: of two takebacks on a service's newest day, the one whose line key comes last names and dates the line (takebacks-2)"
+   ]
+  },
+  {
+   "name": "detection",
+   "kind": "detection",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g-detection",
+   "branch": "g-detection",
+   "base": "0a348cbd",
+   "answerFirst": true,
+   "open": "the fourth review (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/detection_denials_round4.json, entry fourth-review:detection): the commit 'Detection: another payer's share sent with claim status 1 alone reads as the same share sent with claim status 2' is fix_needed (read its reasons in full: how a lone status 1 share of 40 to 50 percent of the full amount should read, and K14's 'Medicare paid again' check reading the payer id where it should read the payer group). Also the fourth fix's not_done list (entry fourth-fix:detection) and its notes, including the two problems the reviewer found already on the base (fix them if they are real and narrow, each with its own test). Earlier probes: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv4_detection/, /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv3det_k2/, /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/k2fix/.",
+   "unreviewed": []
+  },
+  {
+   "name": "denials",
+   "kind": "audit2",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g-denials",
+   "branch": "g-denials",
+   "base": "0a348cbd",
+   "answerFirst": true,
+   "open": "the fourth review (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/detection_denials_round4.json, entry fourth-review:denials): DN9's commit 'States: the denial an item carries is the one detection folds into it (DN9)' is fix_needed (read its reasons in full); TB12 was accepted. Also the fourth fix's not_done list (entry fourth-fix:denials) and its notes: a line the payer paid carrying no later whole-claim denial of its service; states.answered_again (DN3's window) still reading the payer by payer group; the builder's DN9 follow-ups (the audit reads no claim-level-only answer; a bare resend item stays in Work now beside a line's item). The owner's CO-18 question (does a copy denial of a resend open a new window?) needs the owner: leave it as it is and say so. Earlier probes: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv4_denials/, /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv3_denials/.",
+   "unreviewed": []
+  },
+  {
+   "name": "unanswered",
+   "kind": "audit2",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g2-unanswered",
+   "branch": "g2-unanswered",
+   "base": "0a348cbd",
+   "answerFirst": true,
+   "open": "round 2's re-review (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/round2a.json, entry re-review:unanswered): two commits are fix_needed, 'Money on the table: a line never answered is dated by its claims' newest status, as detection routes them (NA2)' and 'Money on the table: a copy needs a claim its payer paid in EMA or answered in an 835 (NA6)' (read those verdicts' reasons and the entry's notes in full); every other commit was accepted. Detection's side of never answered is a later group (not this branch). Earlier probes: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/na_review/.",
+   "unreviewed": []
+  },
+  {
+   "name": "r2_unposted",
+   "kind": "audit2",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g2-unposted",
+   "branch": "g2-unposted",
+   "base": "0a348cbd",
+   "answerFirst": true,
+   "open": "round 2's re-review (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/round2a.json, entry re-review:unposted): two commits are fix_needed, 'Money on the table: a check is one payer's when the audit judges it whole (NP7)' and 'Money on the table: a number two payers used, whose EMA check names neither, is one check (NP7, review)' (read those verdicts' reasons and the entry's notes in full); the others were accepted. Release 1's list/unposted branch changes the billers' never-posted items (ema_checks C4 and K8) on its own; this branch is the audit's side. Earlier probes: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv2_np_u8/, /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv_np_u7/.",
+   "unreviewed": []
+  },
+  {
+   "name": "second_audit",
+   "kind": "audit2",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g3-second_audit",
+   "branch": "g3-second_audit",
+   "base": "0a348cbd",
+   "answerFirst": false,
+   "open": "round 3's review (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/round3b.json, entry review:second_audit_a): 'SB1, OB1' was fix_needed and every other commit accepted; the builder answered it (entry after-review:second_audit_a and its notes) and the re-review was stopped before it read anything. Round 3's audit part B is not built and is not this round's work. Earlier probes: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/g3rev/.",
+   "unreviewed": [
+    "Audit: a second payer's turn counts from the first payer's payment that left the share, as detection dates its item (SB1 and OB1 review)"
+   ]
+  },
+  {
+   "name": "second_detect",
+   "kind": "detection",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g3-second_detect",
+   "branch": "g3-second_detect",
+   "base": "0a348cbd",
+   "answerFirst": true,
+   "open": "round 3's review (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/round3b.json, entry review:second_detect): two commits are fix_needed, 'Second payer's own claim: never closed by the first payer's payment (NEW1)' and 'Second payer never billed: a line the first payer recoded is read on EMA's line of the code billed (SB13)' (read those verdicts' reasons and the entry's notes in full); the rest were accepted. The answer was stopped before it committed anything. Earlier probes: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/g3sd/.",
+   "unreviewed": []
+  }
+ ]
+}

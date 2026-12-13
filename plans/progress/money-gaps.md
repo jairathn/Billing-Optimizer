@@ -87,6 +87,13 @@ notes-only commits. None of it is on main. The session works in a second checkou
   workflow), first for story, patient, amounts and prows; then the same script for unposted, states, s5-sp and s5-dw.
 - The release-1 worktrees are saved with `plans/progress/list-quality/save_list.sh` (it now saves m-merge too, its
   commits since a23f74d, in list-quality/m-merge/).
+- At 16:20 the second list round started beside the first (three agents in all, on the owner's "I really need this
+  application finished"). At 16:45, on the owner's "Do whatever will get this done ASAP", a second cloud session took
+  release 2's round on its own machine: `scratch/workflows/r2_round.js` (list_round.js with a detection context and the
+  release named in the gate) with `scratch/workflows/r2_args.json` (takebacks, detection, denials, round 2's never
+  answered and never posted, round 3's audit part A and detection), then round 3's audit part B (round3b.js, AUDIT_B
+  only). It saves the g-* worktrees with wip/save.sh and pushes to `claude/serene-rubin-r2` only; this session brings
+  that branch in before release 2's merges.
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 
