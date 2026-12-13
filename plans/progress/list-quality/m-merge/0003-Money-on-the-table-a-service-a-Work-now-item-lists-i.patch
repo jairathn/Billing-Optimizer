@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 15:57:56 +0000
+Subject: [PATCH 3/8] Money on the table: a service a Work now item lists is
+ listed, whatever a decision on its other reading
+
+When neither reading of one service is a gap (EMA's write-off and the 835's denial line, on one bill or two),
+the line that counted the service was the first of R20's order. So when a person let the write-off's own
+bill's current item go and the other bill's item was in Work now, the one line was reported as decided: the
+service dropped out of the listed figure and the share on the lists (the second review's pe: listed 0, held 1,
+share None, where every other tree shows the 835's line listed).
+
+_counts_first now puts a listed line before a decided one, after a gap: an item in Work now or Waiting that
+lists a line holds it whatever another item's decision, as _covered already reads a line's own items. Among
+equals the first of R20's order still counts the service. No dollar moves.
+
+Test (invented data, the three stores): bill 681's current item let go and bill 691's item in Work now give one
+listed line (bill 691's), share 100%. The existing one-service test's docstring now says the order (a gap,
+else listed, else decided); its expectations did not move.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 15 ++++++++------
+ tests/test_audit_more_writeoffs.py | 32 +++++++++++++++++++++++-------
+ 2 files changed, 34 insertions(+), 13 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 56df33516182c5cfd8f92c5c33b2884e87000c76..25a310abfc0f16111998a34f2c4af076346f33f8 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5677,9 +5677,11 @@ def _rank(category: Any) -> int:
+ 
+ def _counts_first(ln: dict) -> tuple[int, int]:
+     """Which of the lines that read one service's money apart counts it (_one_per_kind, _one_service): a gap first (no
+-    item holds it: one reading's gap is never hidden by another reading that holds it), else the first of
+-    CATEGORY_ORDER."""
+-    return (0 if ln.get("held") is None else 1), _rank(ln.get("category"))
++    item holds it: one reading's gap is never hidden by another reading that holds it), then a line an item in Work now
++    or Waiting lists (an item that lists a line holds it whatever another item's decision, as _covered reads a line's own
++    items), then a decided one; the first of CATEGORY_ORDER among equals."""
++    held = ln.get("held")
++    return (0 if held is None else 1 if held == "listed" else 2), _rank(ln.get("category"))
+ 
+ 
+ def _one_denial(a: dict, b: dict) -> bool:
+@@ -5708,9 +5710,10 @@ def _one_service(first: dict[tuple, dict], same: dict[tuple, tuple]) -> set[int]
+     that bill (the denial rule's line of that 835), are the same dollars, counted once. The rules read them apart (the
+     write-off both bills' items and the denial EMA wrote off, the 835's line its own bill's items and its newest
+     denial), so the line that counts them is the one _counts_first puts first: a gap when either reading is one, never
+-    held by a reading the other contradicts. Whatever line R20 counts on the write-off's own key stands for the
+-    write-off here (a newer denial of that bill, _one_per_kind). The line names every other bill's key of the service
+-    ('also': _idents), so a gap is the same line under either bill. Returns the ids of the lines another line counts."""
++    held by a reading the other contradicts; else listed when either reading's item lists it. Whatever line R20 counts
++    on the write-off's own key stands for the write-off here (a newer denial of that bill, _one_per_kind). The line
++    names every other bill's key of the service ('also': _idents), so a gap is the same line under either bill.
++    Returns the ids of the lines another line counts."""
+     groups: dict[tuple, list[tuple]] = defaultdict(list)
+     for other, wo in same.items():
+         groups[wo].append(other)
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 9131995e9608ecca6886d7e66ee995e2f0d256fc..7e33644434264a2b9b7c82fd7781b8ebee686d51 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -8,9 +8,9 @@ share it covers is never the member's, and its denial with no Medicaid rate on f
+ item under the bill of the 835 EMA posted on a line holds it when the A/R names another claim id, a person's decision on
+ that item too when made on or after that 835's answer (the holdings review's day of a denial, at the merge), and that
+ 835's own line under its bill is the same service's money, counted once with the write-off (a gap when either reading is
+-one: the merge's review), and a newer denial of the line's own bill that nobody decided is a gap, never held by a
+-decision on the denial EMA wrote off (the second review); the window runs from that 835's payment date; and a claim EMA
+-voided with its charge kept is counted apart, never a gap.
++one, else listed when either reading's item lists it: the merge's reviews), and a newer denial of the line's own bill
++that nobody decided is a gap, never held by a decision on the denial EMA wrote off (the second review); the window runs
++from that 835's payment date; and a claim EMA voided with its charge kept is counted apart, never a gap.
+ 
+ Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
+ builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
+@@ -699,10 +699,11 @@ CLOSED_BY_US = dict(status="resolved", auto_note="Paid on a later remittance", w
+     ("own_item", {"gap": [(K691, "denial_in_window", 10000, None)]}),
+ ])
+ def test_one_service_under_two_bills_is_one_line_and_a_gap_when_either_reading_finds_one(kind, world, want, monkeypatch):
+-    """EMA's write-off of a denial whose 835 answered another bill of the same service (the line's 'alt' key) and that 835's
+-    own denial line under its bill are the same $100: counted once, never twice (the write-off merge's review, p2 and p4).
+-    The line that counts it is a gap when either rule's reading of its items is one (a decision or an item only one of them
+-    reads never hides the other's gap), else the write-off line, the first of the rules' order."""
++    """EMA's write-off of a denial whose 835 answered another bill of the same service (the line's 'alt' key) and that
++    835's own denial line under its bill are the same $100: counted once, never twice (the write-off merge's review, p2
++    and p4). The line that counts it is a gap when either rule's reading of its items is one (a decision or an item only
++    one of them reads never hides the other's gap), else listed when either reading's item lists it, even beside a
++    decision the other reading finds; among equals, the write-off line (the first of the rules' order)."""
+     monkeypatch.delenv("REMITWATCH_TZ", raising=False)
+     c = kind.conn
+     two_bills(c, own_on="2026-03-10" if world in ("decided_before", "no_item") else None,
+@@ -859,6 +860,23 @@ def test_a_newer_denial_nobody_decided_is_a_gap_on_the_bill_ema_wrote_off_too(ki
+     assert (a["gaps_n"], a["gaps_cents"], a["coverage"]["lines"]) == (n, 10000 * n, 1), a["coverage"]
+ 
+ 
++def test_a_service_a_work_now_item_lists_under_one_bill_is_listed_whatever_a_decision_under_the_other(kind, monkeypatch):
++    """Bill 681's own item for the write-off is current (the rules still raise it) and a person let it go on Mar 30; bill
++    691's item, of the 835 EMA wrote off, is in Work now. The write-off's reading is decided, the 835's line's is listed:
++    the service's one line is listed, by bill 691's item, as an item in Work now lists a line whatever another item's
++    decision (the second review's pe). It is never reported as decided while a Work now item lists it, and it counts in
++    the share on the lists."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    two_bills(c)
++    bill_item(c, 681, POSTED, status="dismissed", work_state="done", status_changed_at="2026-03-30T15:00:00+00:00")
++    bill_item(c, 691, "2026-03-20")
++    a, got = every_list(kind)
++    assert got == {"gap": [], "listed": [(K691, "denial_in_window", 10000, F691)], "held": []}, got
++    cov = a["coverage"]
++    assert (cov["lines"], cov["listed"], cov["held_by_reason"], cov["missed"], cov["share"]) == (1, 1, 0, 0, 1.0), cov
++
++
+ # ------------------------------------------------------------------------------------------------ the world, end to end
+ @pytest.mark.parametrize("same_patient", [True, False], ids=["same_patient", "another_patient"])
+ def test_a_line_whose_ar_names_another_claim_id_than_the_835_is_held_by_that_835s_item(kstore, ledger, tmp_path, same_patient):
+-- 
+2.43.0
+

@@ -1,0 +1,231 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:36:57 +0000
+Subject: [PATCH 6/8] Money on the table: on one key only a denial newer than
+ the one EMA wrote off takes the line from the write-off
+
+0af102a8 let the 835's denial line replace EMA's write-off on one key whenever their readings disagreed. The
+write-off reads the denial EMA wrote off with every item that holds it, the other bill's too (AW9a); the 835's
+line reads only its own bill's items and its own newest denial. So an older denial of the line's own bill with no
+item that holds it (none, or one RemitWatch closed or let expire) took the line from the other bill's item that
+lists or decided it: in the usual rebill shape a service a Work now item lists became a $100 gap with no item and
+the share on the lists fell from 1.0 to 0.0 (the third review's q1, q1b and q4). The same rule let the denial
+rule's one-reason reading of the owner's write-off pattern override the write-off rule's reading of the same
+denial on the same day (q2b: a line the owner's accepted CO-16 pattern holds became a $100 gap).
+
+_one_per_kind now takes the line from the write-off only for a denial the payer sent after the one EMA wrote off
+(its denied_on later than the write-off's), when _counts_first puts it first: a newer denial nobody decided is
+still the gap (the second review's pa and pa_same_bill), and an older or same-day denial never takes the line.
+
+Tests (invented data, the three stores): the older own-bill denial beside the other bill's item in Work now, or
+let go after both denials, or with its own item closed by RemitWatch or expired, is one line, listed or held by
+that item, share 1.0; with that bill denied again on Sep 1 and its item in Work now it is listed inside every
+window, listed by the newer denial with nothing past on Apr 1 2028, and one line past its window on Sep 15 2028;
+the owner's CO-16 pattern holds a write-off whose 835 named CO-16 and CO-197 (a gap with no decision). They fail on
+a4b946d9 and pass on 6e7f3d5a (but the two 2028 dates, which 15fd9b13 fixed). Breaks: dropping the newer test
+fails 18; taking a same-day denial too fails the pattern test x3; taking an older one fails 21, pa and
+pa_same_bill among them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 54 +++++++++++---------
+ tests/test_audit_more_writeoffs.py | 82 +++++++++++++++++++++++++++++-
+ 2 files changed, 111 insertions(+), 25 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 9104b453c26a750e14ad9c089ccd6d0664a475f0..28934b5ad1ee97fa2750198cf481bba8324c2a93 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5313,9 +5313,9 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
+     notes, counted = cov["notes"], cov["counted"]
+     plb = cov["plb"] or {**{f"{b}_cents": 0 for b in PLB_BUCKETS}, "other_by_reason": {}, "total_cents": 0, "n": 0}
+     # one line per service, kind of money and payer: two rules that find the same kind of one payer's money on one service
+-    # count its dollars once (so do two bills of one service: _one_service; a denial and EMA's write-off of it are a gap
+-    # when either reading is one); money to post, the first payer's money and a next payer's on one service are lines of
+-    # their own, each in its own row (no dollar dropped)
++    # count its dollars once (so do two bills of one service: _one_service; EMA's write-off of a denial and a newer denial
++    # of the line's own bill are a gap when either reading is one); money to post, the first payer's money and a next
++    # payer's on one service are lines of their own, each in its own row (no dollar dropped)
+     uniq, inside = _one_per_kind(cov["lines"], cov["past"])
+     _hold_owner_codes(conn, uniq)
+     past_rows, past_totals, past_recent = _past_window(cov["past"], inside, idx, t)
+@@ -5680,10 +5680,11 @@ def _rank(category: Any) -> int:
+ 
+ 
+ def _counts_first(ln: dict) -> tuple[int, int]:
+-    """Which of the lines that read one service's money apart counts it (_one_per_kind, _one_service): a gap first (no
+-    item holds it: one reading's gap is never hidden by another reading that holds it), then a line an item in Work now
+-    or Waiting lists (an item that lists a line holds it whatever another item's decision, as _covered reads a line's own
+-    items), then a decided one; the first of CATEGORY_ORDER among equals."""
++    """Which of the lines that read one service's money apart counts it (_one_service; on one key, EMA's write-off and a
++    denial of the line's own bill newer than the one EMA wrote off: _one_per_kind): a gap first (no item holds it: one
++    reading's gap is never hidden by another reading that holds it), then a line an item in Work now or Waiting lists
++    (an item that lists a line holds it whatever another item's decision, as _covered reads a line's own items), then a
++    decided one; the first of CATEGORY_ORDER among equals."""
+     held = ln.get("held")
+     return (0 if held is None else 1 if held == "listed" else 2), _rank(ln.get("category"))
+ 
+@@ -5717,9 +5718,9 @@ def _one_service(first: dict[tuple, dict], same: dict[tuple, tuple]) -> set[int]
+     their window. The rules read them apart (the write-off both bills' items and the denial EMA wrote off, the 835's line
+     its own bill's items and its newest denial), so the line that counts them is the one _counts_first puts first: a
+     gap when either reading is one, never held by a reading the other contradicts; else listed when either reading's
+-    item lists it. Whatever line R20 counts on the write-off's own key stands for the write-off here (a newer denial of
+-    that bill, _one_per_kind). The line names every other bill's key of the service ('also': _idents), so a gap is the
+-    same line under either bill. Returns the ids of the lines another line counts."""
++    item lists it. Whatever line R20 counts on the write-off's own key stands for the write-off here (a denial of that
++    bill newer than the one EMA wrote off, _one_per_kind). The line names every other bill's key of the service ('also':
++    _idents), so a gap is the same line under either bill. Returns the ids of the lines another line counts."""
+     groups: dict[tuple, list[tuple]] = defaultdict(list)
+     for other, wo in same.items():
+         groups[wo].append(other)
+@@ -5750,18 +5751,21 @@ def _one_per_kind(lines: list[dict], past: Iterable[tuple] = ()) -> tuple[list[d
+     and payer whose turn it is (_turn_of: the first payer's money, or a next payer's), in CATEGORY_ORDER. Two rules that
+     find the same kind of one payer's money on one service find the same dollars: they are counted once, by the first of
+     CATEGORY_ORDER (the answer key's R20). A denial and EMA's write-off of it are two readings of one denial (the
+-    write-off's by the denial EMA wrote off, the 835's line's by its newest denial): the one _counts_first puts first
+-    counts them, a gap when either reading is one, so a person's decision on the denial EMA wrote off never hides a newer
+-    denial nobody decided. EMA's write-off of a denial whose 835 answered another bill of the same service and that 835's
+-    own line under its bill are counted once too (_one_service; the write-offs past their window among `past` name them
+-    as well). Lines of different kinds, or of two payers, on one service are different money (a check EMA posted short
+-    and a short payment against the payer's own rate; a short payment and the coinsurance the second payer owes): each
+-    stays, in its own row, judged by that service's items. A next payer's line sized from EMA's balance (basis 'ema': no
+-    835 named its share) keeps only what is left beyond the first payer's own line on the service (unless EMA wrote that
+-    line's money off by its posting rule: then its balance never held it). Each line gets the key the audit's lists store
+-    it under ('skey'): its service's key, and for a second line on one service the key with its row added (a list keeps
+-    one line per key). Returns the lines and what the rules found inside a window (_Inside: _past_window counts a service
+-    once). The lines are changed in place (no copy: the tidy run's memory)."""
++    write-off's by the denial EMA wrote off, with every item that holds it, the other bill's too; the 835's line's by its
++    own bill's items and its newest denial). The write-off's reading counts them, unless the payer denied the service
++    again after the denial EMA wrote off: then the one _counts_first puts first counts them, a gap when either reading
++    is one, so a person's decision on the denial EMA wrote off never hides a newer denial nobody decided, and an older
++    denial of the line's own bill never takes the line from the item that holds the denial EMA wrote off. EMA's
++    write-off of a denial whose 835 answered another bill of the same service and that 835's own line under its bill are
++    counted once too (_one_service; the write-offs past their window among `past` name them as well). Lines of different
++    kinds, or of two payers, on one service are different money (a check EMA posted short and a short payment against
++    the payer's own rate; a short payment and the coinsurance the second payer owes): each stays, in its own row, judged
++    by that service's items. A next payer's line sized from EMA's balance (basis 'ema': no 835 named its share) keeps
++    only what is left beyond the first payer's own line on the service (unless EMA wrote that line's money off by its
++    posting rule: then its balance never held it). Each line gets the key the audit's lists store it under ('skey'): its
++    service's key, and for a second line on one service the key with its row added (a list keeps one line per key).
++    Returns the lines and what the rules found inside a window (_Inside: _past_window counts a service once). The lines
++    are changed in place (no copy: the tidy run's memory)."""
+     first: dict[tuple, dict] = {}
+     wrote_off: set[tuple] = set()       # the services whose first line in CATEGORY_ORDER is EMA's write-off
+     near: set[tuple] = set()
+@@ -5772,7 +5776,11 @@ def _one_per_kind(lines: list[dict], past: Iterable[tuple] = ()) -> tuple[list[d
+             near.update((a, ident[1], ident[2]) for a in ln.get("alt") or ())
+             if had is None:
+                 wrote_off.add(ident)
+-        if had is None or (_one_denial(had, ln) and _counts_first(ln) < _counts_first(had)):
++        # on one key the write-off (first in CATEGORY_ORDER) reads the denial EMA wrote off with every item that holds it,
++        # the other bill's too; the 835's line reads only its own bill's items. Only a denial the payer sent after the one
++        # EMA wrote off is a matter the write-off's reading cannot see: an older one, or the same, never takes the line
++        if had is None or (_one_denial(had, ln) and str(ln.get("denied_on") or "") > str(had.get("denied_on") or "")
++                           and _counts_first(ln) < _counts_first(had)):
+             first[ident] = ln
+     same = _same_service(lines, past)
+     near.update(wo for other, wo in same.items() if other in first)
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 4832f1454a7ebc4dffc4cc5bbad370384aae45a7..d2e9122f989e2a014783f2b0cf00724b576b8d3d 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -10,8 +10,9 @@ that item too when made on or after that 835's answer (the holdings review's day
+ 835's own line under its bill is the same service's money, counted once with the write-off, inside a window or past it
+ (a gap when either reading is one, else listed when either reading's item lists it: the merge's reviews), and a newer
+ denial of the line's own bill that nobody decided is a gap, never held by a decision on the denial EMA wrote off (the
+-second review); the window runs from that 835's payment date; and a claim EMA voided with its charge kept is counted
+-apart, never a gap.
++second review), while an older denial of that bill, or the same one read by one reason, never takes the line from the
++reading of the denial EMA wrote off (the third review); the window runs from that 835's payment date; and a claim EMA
++voided with its charge kept is counted apart, never a gap.
+ 
+ Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
+ builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
+@@ -878,6 +879,83 @@ def test_a_service_a_work_now_item_lists_under_one_bill_is_listed_whatever_a_dec
+     assert (cov["lines"], cov["listed"], cov["held_by_reason"], cov["missed"], cov["share"]) == (1, 1, 0, 0, 1.0), cov
+ 
+ 
++@pytest.mark.parametrize("own,other", [("no_item", "listed"), ("no_item", "let_go"), ("closed_by_us", "listed"),
++                                       ("expired", "listed")])
++def test_an_older_denial_of_the_lines_own_bill_never_takes_the_line_from_the_item_of_the_denial_ema_wrote_off(
++        kind, own, other, monkeypatch):
++    """Bill 681's own 835 denied 11102 on Mar 10, and its item, if any, RemitWatch closed by itself or let expire. The
++    service was billed again as bill 691, which Blue Cross denied on Mar 20, and EMA posted that check on line 681 on Mar
++    28 and wrote it off. Bill 691's item is in Work now, or a person let it go on Mar 25, after both denials. The denial
++    EMA wrote off is the service's newest: bill 681's older denial is no newer matter nobody decided, so the write-off's
++    reading counts the one line, and bill 691's item holds it as it holds that bill's own line: listed, or decided, never
++    a $100 gap with no item (the third review's q1 and q1b)."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    two_bills(c, own_on="2026-03-10")
++    if own == "closed_by_us":
++        bill_item(c, 681, "2026-03-10", **CLOSED_BY_US)
++    elif own == "expired":
++        bill_item(c, 681, "2026-03-10", work_state="expired", status="open")
++    if other == "listed":
++        bill_item(c, 691, "2026-03-20")
++    else:
++        bill_item(c, 691, "2026-03-20", status_changed_at="2026-03-25T15:00:00+00:00", **LET_GO)
++    a, got = every_list(kind)
++    lst = "listed" if other == "listed" else "held"
++    assert got == {x: [(K681, CAT, 10000, F691)] if x == lst else [] for x in ("gap", "listed", "held")}, got
++    cov = a["coverage"]
++    want = (1, 1, 0, 0, 1.0) if other == "listed" else (1, 0, 1, 0, None)
++    assert (cov["lines"], cov["listed"], cov["held_by_reason"], cov["missed"], cov["share"]) == want, cov
++    assert (a["gaps_n"], a["gaps_cents"]) == (0, 0)
++
++
++@pytest.mark.parametrize("today,want,past", [
++    ("2026-10-01", {"listed": [(K681, CAT, 10000, F691)]}, (0, 0)),
++    ("2028-04-01", {"listed": [(K691, "denial_in_window", 10000, F691)]}, (0, 0)),
++    ("2028-09-15", {}, (1, 10000)),
++])
++def test_an_older_denial_of_the_lines_own_bill_beside_a_newer_one_in_work_now_inside_a_window_or_past_it(
++        kind, today, want, past, monkeypatch):
++    """The world above with bill 691 denied again on Sep 1 2026 and its item, raised on that answer, in Work now. Inside
++    every window the one line is listed by that item, never bill 681's older denial as a $100 gap (the third review's
++    q4); on Apr 1 2028 the write-off and the older denial are past their windows and bill 691's newer denial, inside its
++    own, is listed, with nothing past; on Sep 15 2028 every line is past its window: one line, $100."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    two_bills(c, own_on="2026-03-10")
++    answered(c, 691, day="2026-09-01")
++    bill_item(c, 691, "2026-09-01")
++    a, got = every_list(kind, today)
++    assert got == {x: want.get(x, []) for x in ("gap", "listed", "held")}, got
++    p = a["totals"]["past_window"]
++    assert (p["n"], p["cents"]) == past, p
++
++
++@pytest.mark.parametrize("accept", [None, "CO-16"])
++def test_the_owners_write_off_pattern_holds_a_denial_ema_wrote_off_whatever_reason_the_835s_line_is_read_by(
++        kind, accept, monkeypatch):
++    """One bill (681): Blue Cross's 835 denied 11102 on Mar 28 with CO-16 ($150) and CO-197 ($50), EMA posted both reasons
++    with the same money that day, and its posting rule wrote the line off. Detection names the write-off pattern by the
++    reason that took the most (CO-16), and the owner accepted that pattern. The write-off and the 835's line read the
++    same denial on the same day: the write-off's reading (every reason EMA posted) counts the line, held by the owner's
++    decision, never a $100 gap because the denial rule reads the 835's line by one reason (the third review's q2b). With
++    no decision it is a $100 gap."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    remit(c, POSTED, "ZZ00T0681C001", [("11102", 200, 0, [("CO", "16", 150), ("CO", "197", 50)], "2026-03-02")], **BC)
++    c.execute("UPDATE claims SET patient_last = 'TESTPATIENT', patient_first = 'ALPHA'")
++    c.commit()
++    written_off(c, 681, code="11102", payer=BC_EMA, charges=20000, written=20000,
++                reasons=(("CO", "16", "other", BC_EMA, 15000), ("CO", "197", "other", BC_EMA, 5000)))
++    if accept:
++        decide(c, f"Anthem / BCBS|11102||{accept}")
++    a, got = every_list(kind)
++    line = [(K681, CAT, 10000, None)]
++    assert got == {"gap": [] if accept else line, "listed": [], "held": line if accept else []}, got
++    assert (a["gaps_n"], a["gaps_cents"]) == ((0, 0) if accept else (1, 10000))
++
++
+ @pytest.mark.parametrize("again", ["other_bill", "own_bill", "other_bill_own_before"])
+ def test_one_service_under_two_bills_is_counted_once_inside_a_window_or_past_it(kind, again, monkeypatch):
+     """Bill 691's denial of Mar 20 2026 is the one EMA posted on line 681 on Mar 28 and wrote off: the write-off's window
+-- 
+2.43.0
+

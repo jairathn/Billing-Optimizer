@@ -1,0 +1,320 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 15:50:20 +0000
+Subject: [PATCH 21/28] The appeal letter for a procedure denied inside another
+ surgery's global period asks for 79, never argues NCCI
+
+A procedure denied CO-97 with N525, or with M144 after an earlier surgery on file, with no paid line
+carrying 79, stays an appeal whose step argues modifier 79. Its packet, which "Fax it to the payer" and
+the bulk appeal send, still said no NCCI edit bundles the codes and that the services were a separate
+lesion, site or session, and enclosed the NCCI table. The note review was asked the same question, and
+the item box and the Worklist export said to add 59 or XS.
+
+Now the letter says the line was unrelated to the earlier surgery (named with its date and global
+period where it is on file), so it takes modifier 79: added, in place of a 59 or X modifier the claim
+carried, or as billed where the line already carries 79. It encloses the operative note. The note
+review is asked whether the note shows the line was unrelated to that surgery, and "What to do" in the
+item and the export gives the same appeal (a redetermination for Medicare). A bundle of the same day
+(M144 with no earlier surgery on file) keeps its letter. The global-period reading lives in one place
+(appeals.global_period_remarks) for the step, the letter, the note review and the export. Tested on the
+file store, the compact store, and through the site on both hosts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md             |  2 +-
+ remitwatch/appeals.py          | 83 +++++++++++++++++++++++++++-
+ remitwatch/notes.py            | 11 +++-
+ remitwatch/story.py            | 16 ++----
+ tests/test_global_period_79.py | 98 ++++++++++++++++++++++++++++++++++
+ 5 files changed, 194 insertions(+), 16 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index b63ef35932d4b556f50d4ef185454a0b9ffcd9d8..c03e0e1291dfe81a0d8392adee2cb0c7a0e58bfb 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1194,7 +1194,7 @@ Every day (whoever works the claims):
+    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+    An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first. A main procedure the payer answered on the claim with nothing paid and no denial reason (only the contract's write-down of its charge) is on the claim: the step says to ask the payer why it paid nothing for it, and to let the add-on go too if that stands, never to send a corrected claim adding it.
+-   A procedure denied as inside another surgery's global period (CO-97 with M144, pre- and post-operative care in the surgery's payment, or N525), billed without modifier 79 while another line of the same claim and day was billed with 79 and paid, lacks only the 79: the paid line shows the visit's procedures were unrelated to the earlier surgery. It is listed as a modifier to fix ("Fix and resubmit"), never as a bundled procedure to appeal. For Medicare Part B the step asks for a reopening (a clerical error, within a year of the remittance) to add 79, naming the paid line, and if the reopening is refused, a redetermination with the operative note by its own date. Its steps also say where the 20 percent coinsurance goes once Medicare pays: to the supplement Medicare crossed the claim over to (check that it arrives), to the secondary payer EMA names, or else to the patient's secondary payer if there is one, or the patient. For other payers it is a corrected claim adding 79, let go if the note shows the line was part of the earlier surgery's own care; past the plan's corrected-claim limit, inside its window to dispute, the dispute asks for the line with 79 added, never as billed. No bulk appeal takes it. A global-period denial with no such paid line stays an appeal. Where the remark is N525, or M144 with an earlier surgery on file whose global period covers the date, its argument is modifier 79, never that the codes are separately reportable. M144 with no such surgery on file is read as a procedure bundled into a surgery of the same day (payers use M144 for that too): its argument is a separate lesion or site, and the step says 79 is right instead if an earlier surgery not on file covers the date. The payer's earlier payment of the same code on a day whose surgery's global period covers this date (that surgery's own payment) is never cited as the payer paying the code.
++   A procedure denied as inside another surgery's global period (CO-97 with M144, pre- and post-operative care in the surgery's payment, or N525), billed without modifier 79 while another line of the same claim and day was billed with 79 and paid, lacks only the 79: the paid line shows the visit's procedures were unrelated to the earlier surgery. It is listed as a modifier to fix ("Fix and resubmit"), never as a bundled procedure to appeal. For Medicare Part B the step asks for a reopening (a clerical error, within a year of the remittance) to add 79, naming the paid line, and if the reopening is refused, a redetermination with the operative note by its own date. Its steps also say where the 20 percent coinsurance goes once Medicare pays: to the supplement Medicare crossed the claim over to (check that it arrives), to the secondary payer EMA names, or else to the patient's secondary payer if there is one, or the patient. For other payers it is a corrected claim adding 79, let go if the note shows the line was part of the earlier surgery's own care; past the plan's corrected-claim limit, inside its window to dispute, the dispute asks for the line with 79 added, never as billed. No bulk appeal takes it. A global-period denial with no such paid line stays an appeal. Where the remark is N525, or M144 with an earlier surgery on file whose global period covers the date, its argument is modifier 79, never that the codes are separately reportable. Its packet's letter argues the same, with the operative note: the line was unrelated to the earlier surgery (named where it is on file), so it takes 79, in place of a 59 or X modifier the claim carried, or as billed where the line already carries 79. It never says no NCCI edit bundles the codes, nor a separate lesion, site or session. The note review is asked the same question, and the item's and the export's "What to do" say it too. M144 with no such surgery on file is read as a procedure bundled into a surgery of the same day (payers use M144 for that too): its argument is a separate lesion or site, and the step says 79 is right instead if an earlier surgery not on file covers the date. The payer's earlier payment of the same code on a day whose surgery's global period covers this date (that surgery's own payment) is never cited as the payer paying the code.
+    A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+ 4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index ba7024787943f12ad5b3d3adc521898306c3fc4a..34ba158489acd3cd77ebfee996380c271021177d 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -148,11 +148,45 @@ AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit
+                   "billed (the item names them). Do not send a corrected claim changing the modifier.")
+ GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim; let it "
+                   "go if the note shows the line was part of the earlier surgery's own care.")
++# a procedure the payer put inside an earlier surgery's global period (global_period_remarks), with no paid line carrying 79:
++# the appeal's question is modifier 79, never a separate lesion or site (the label's 59 or XS answers a bundle of the same day)
++GLOBAL_PERIOD_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period. If the note shows "
++                      "it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS (or send a corrected claim adding 79); "
++                      "if it was part of that surgery's own care, let it go.")
++GLOBAL_PERIOD_MEDICARE_NEXT = ("File a redetermination with the operative note: Medicare put the line inside an earlier surgery's global "
++                               "period. If the note shows it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS; if it "
++                               "was part of that surgery's own care, let it go.")
++GLOBAL_PERIOD_HAS_79_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period though it "
++                             "was billed with modifier 79. Show it was unrelated to that surgery; if it was part of that surgery's own "
++                             "care, let it go.")
+ 
+ 
+ # The signals whose next_step reads the item's evidence (a payer's record of paying the denial as billed, the 79 a paid twin
+-# line carries): a caller holding rows without the evidence column (the Worklist export) reads it for these
+-STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER",)
++# line carries, the earlier surgery a bundled procedure falls after): a caller holding rows without the evidence column (the
++# Worklist export) reads it for these
++STEP_EVIDENCE_SIGNALS = ("DENIED_MISSING_MODIFIER", "PROCEDURE_BUNDLED", "ADDON_BUNDLED")
++
++
++def global_period_remarks(f: dict) -> list[str]:
++    """The payer's words that put a procedure denied as bundled (CO-97) inside another surgery's global period, where they
++    do: N525 (not covered within the global period of another service) always; M144 (pre- and post-operative care is in the
++    surgery's payment) only where detection found an earlier surgery of the patient whose global period covers the date
++    (evidence 'global_of', detect.Detector.earlier_global, read the same on the dashboard's copy), for a payer also uses it
++    for a procedure bundled into a surgery of the same day. For these the question is modifier 79 (an unrelated procedure in
++    an earlier surgery's postoperative period); for a same-day bundle it is a separate lesion or site (59 or XS). The item's
++    step, its letter, the note review and "What to do" all read it here (reviews of 11 Dec 2026)."""
++    from .states import _ev
++    if str(f.get("carc") or "") != "97":
++        return []
++    said = sorted({x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()} & {"N525", "M144"})
++    if "N525" in said:
++        return said
++    return said if said and isinstance(_ev(f).get("global_of"), dict) else []
++
++
++def _marks(f: dict) -> list[str]:
++    """The line's modifiers as billed, in order."""
++    return [m.strip().upper() for m in str(f.get("modifiers") or "").split(",") if m.strip()]
+ 
+ 
+ def as_billed(f: dict) -> dict | None:
+@@ -177,6 +211,11 @@ def next_step(f: dict) -> str | None:
+         return f"{text} {UNCONFIRMED_LIMIT_NEXT}" if limit_unconfirmed(f) else text
+     if as_billed(f):
+         return AS_BILLED_NEXT
++    if f.get("signal") in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED") and global_period_remarks(f):
++        # inside an earlier surgery's global period: the modifier 79 question the step argues, never the label's 59 or XS
++        if "79" in _marks(f):
++            return GLOBAL_PERIOD_HAS_79_NEXT
++        return GLOBAL_PERIOD_MEDICARE_NEXT if f.get("payer_kind") == "medicare" else GLOBAL_PERIOD_NEXT
+     from .states import _ev
+     g79 = _ev(f).get("global_79")       # the row's evidence, parsed or as the store keeps it
+     if isinstance(g79, dict) and f.get("payer_kind") != "medicare" and f.get("actionable") == "correct_and_resubmit":
+@@ -607,6 +646,46 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
+         ])
+         ask = f"Requested action: reprocess CPT {code} and pay the allowed amount of {money(f.get('expected_cents'))}."
+         attachments += ["Operative note for the date of service"]
++    elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED") and global_period_remarks(f):
++        # CO-97 with N525, or with M144 after an earlier surgery on file (global_period_remarks): the payer put the line inside
++        # another surgery's global period. The letter argues what the item's step argues, modifier 79 (a procedure unrelated to
++        # that surgery) with the operative note; never that no NCCI edit bundles the codes, nor a separate lesion, site or
++        # session, which answer a bundle of the same day and are denied again (review of 11 Dec 2026)
++        said = global_period_remarks(f)
++        g = ev0.get("global_of") if isinstance(ev0, dict) and isinstance(ev0.get("global_of"), dict) else {}
++        marks = _marks(f)
++        billed = f"{code}-{','.join(marks)}" if code and marks else code
++        swap = [m for m in marks if m in ("59", "XE", "XP", "XS", "XU")]
++        subject = f"Request for reconsideration: {code} denied inside another surgery's global period ({f.get('carc')} {' and '.join(said)})"
++        span = f"{g['global_days']}-day global period" if g.get("global_days") else "global period"
++        who = "Medicare" if f.get("payer_kind") == "medicare" else "The plan"
++        where = (f"{who} counted it as part of the global period of an earlier surgery, CPT {g['code']} on {g['date']}, whose {span} "
++                 "covers the date of service." if g.get("code") and g.get("date") else
++                 f"{who} counted it as part of the global period of an earlier surgery.")
++        why = (f"CPT {code} was unrelated to that surgery: it treated a different problem or site, as the attached operative note "
++               "documents" + (":\n\n" + "\n".join("  " + p for p in clinical) if clinical else
++                              ": [describe the problem or site it treated, and why it was not part of the earlier surgery's care]."))
++        rule79 = "Modifier 79, an unrelated procedure by the same physician during the postoperative period,"
++        if "79" in marks:
++            mod = "It was billed with modifier 79, an unrelated procedure by the same physician during the postoperative period, which says the same."
++            want, act = f"We ask that CPT {billed} be reprocessed as billed and paid.", f"reprocess CPT {billed} as billed"
++        elif swap:
++            mod = (f"{rule79} applies to it. Modifier{'s' if len(swap) > 1 else ''} {' and '.join(swap)}, which the claim carried, "
++                   f"describe{'' if len(swap) > 1 else 's'} a distinct procedure on the same day, not one in an earlier surgery's "
++                   "postoperative period.")
++            want = f"We ask that CPT {code} be reprocessed with modifier 79 in place of {' and '.join(swap)} and paid."
++            act = f"reprocess CPT {code} with modifier 79 in place of {' and '.join(swap)}"
++        else:
++            mod = f"{rule79} applies to it and was left off the claim."
++            want, act = f"We ask that CPT {code} be reprocessed with modifier 79 and paid.", f"reprocess CPT {code} with modifier 79"
++        body = "\n".join([
++            f"{'CPT ' + billed if billed else 'The line'} on the date of service above was denied with reason code {f.get('carc')}: "
++            f"{CARC.get(f.get('carc') or '', '')}"
++            + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}" if f.get("rarc") else "") + ".",
++            "", where, "", why, "", mod, "", want,
++        ])
++        ask = f"Requested action: {act} and pay the allowed amount of {money(f.get('expected_cents'))}."
++        attachments += ["Operative note for the date of service, signed"]
+     elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
+         same_day = ", ".join((f.get("evidence") or {}).get("same_day_codes") or [])
+         subject = f"Request for reconsideration: {code} denied as included in another service ({f.get('carc')})"
+diff --git a/remitwatch/notes.py b/remitwatch/notes.py
+index 6f1d1320d8a4d332b93e7e98de917716f385a180..fa406d835ae62ed9839bea2995aa47c375eff925 100644
+--- a/remitwatch/notes.py
++++ b/remitwatch/notes.py
+@@ -34,7 +34,7 @@ from html.parser import HTMLParser
+ from email.message import EmailMessage
+ from typing import Any
+ 
+-from .appeals import DOWNCODE_LETTER_SIGNALS, PRACTICE, build_packet, money
++from .appeals import DOWNCODE_LETTER_SIGNALS, PRACTICE, build_packet, global_period_remarks, money
+ from .codes import EM_CODES
+ 
+ MODEL = os.environ.get("REMITWATCH_NOTE_MODEL", "claude-opus-5-5")
+@@ -291,6 +291,15 @@ def dispute_context(detail: dict) -> dict:
+         issue = (f"The payer reduced the visit billed as {billed}" + (f" to {code}" if code and code != billed else "")
+                  + (f", paying it at the {ev['paid_like']} rate with the code unchanged" if ev.get("paid_like") else "") + ".")
+         mode = "em_level"
++    elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED") and global_period_remarks(f):
++        # inside an earlier surgery's global period (appeals.global_period_remarks): the question the item's step and its
++        # letter argue, modifier 79, never a separate lesion, site or session (review of 11 Dec 2026)
++        g = ev.get("global_of") if isinstance(ev.get("global_of"), dict) else {}
++        surgery = (f"an earlier surgery ({g['code']}, with a {g['global_days']}-day global period)" if g.get("code") and g.get("global_days")
++                   else "an earlier surgery")
++        issue = (f"The payer denied {code} as inside the global period of {surgery}. The appeal must show {code} was unrelated to that "
++                 "surgery (modifier 79): a different problem or site than the surgery treated, not part of its own care.")
++        mode = "procedure"
+     elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
+         issue = (f"The payer denied {code} as included in the same-day service(s) "
+                  f"{', '.join(ev.get('same_day_codes') or []) or 'on the claim'}. The appeal must show it was distinct: a separate "
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 922422dbadd814fcad9123b236a970195d2fa128..5000fca982a8edb46c5c5b55d3b319966a9995cb 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2366,18 +2366,10 @@ def _surgery_days(conn: sqlite3.Connection, f: dict, days: list) -> set:
+ 
+ def _global_period_remarks(f: dict) -> list[str]:
+     """The payer's words that put a procedure denied as bundled (CO-97) inside another surgery's global period, where they
+-    do: N525 (not covered within the global period of another service) always; M144 (pre- and post-operative care is in the
+-    surgery's payment) only where detection found an earlier surgery of the patient whose global period covers the date
+-    (evidence 'global_of', detect.Detector.earlier_global, read the same on the dashboard's copy), for a payer also uses it
+-    for a procedure bundled into a surgery of the same day. For these the question is modifier 79 (an unrelated procedure in
+-    an earlier surgery's postoperative period); for a same-day bundle it is a separate lesion or site (59 or XS) (review of
+-    11 Dec 2026: every M144 was told 79 was right)."""
+-    if str(f.get("carc") or "") != "97":
+-        return []
+-    said = sorted({x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()} & {"N525", "M144"})
+-    if "N525" in said:
+-        return said
+-    return said if said and isinstance(S._ev(f).get("global_of"), dict) else []
++    do (appeals.global_period_remarks: N525 always, M144 only after an earlier surgery on file), read in one place so the
++    step, the packet's letter, the note review and "What to do" argue the same (reviews of 11 Dec 2026)."""
++    from . import appeals
++    return appeals.global_period_remarks(f)
+ 
+ 
+ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str], str]:
+diff --git a/tests/test_global_period_79.py b/tests/test_global_period_79.py
+index c58be15016bc7c0644ede061e1acff9401a97e44..df9e09f032b633bf2c86c74180d62d860a749d4a 100644
+--- a/tests/test_global_period_79.py
++++ b/tests/test_global_period_79.py
+@@ -352,3 +352,101 @@ def test_the_medicare_reopening_names_where_the_20_percent_goes_once_paid(tmp_pa
+     assert any(s.startswith("Once Medicare KY (CGS J15) pays it, bill its 20 percent coinsurance to the patient's secondary payer, if "
+                             "the patient has one, or to the patient") for s in nxt["steps"]), nxt["steps"]
+     w.store.close()
++
++
++# ------------------------------------------------------------- the letter, the note review and "What to do" argue the same
++def _packet(f: dict) -> dict:
++    from remitwatch import appeals
++    return appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("payer, remark", [(PLAN, "M144"), (PLAN, "N525"), (MEDICARE, "M144")])
++def test_the_letter_of_a_global_period_denial_argues_79_never_ncci(tmp_path, kind, payer, remark):
++    """A global-period denial with no paid line carrying 79 stays an appeal, and its packet is what "Fax it to the payer" and
++    the bulk appeal send. The letter argues what the step argues: the line was unrelated to the earlier surgery whose global
++    period covers the date (named where detection found it), so it takes modifier 79, with the operative note. Never that
++    no NCCI edit bundles the codes, never a separate lesion, site or session, and the NCCI table is not enclosed. The note
++    review is asked the same question, and the item box's and the export's "What to do" say the same."""
++    from remitwatch import appeals, notes
++    w = World(tmp_path, kind)
++    _graft_days(w, payer, graft_mods="", remark=remark)
++    w.run(today=TODAY)
++    f = _item(w)
++    assert (f["signal"], f["actionable"], f["work_state"], f["appeal_block"]) == ("PROCEDURE_BUNDLED", "appeal", "work_now", None)
++    p = _packet(f)
++    letter = p["letter"]
++    word = "redetermination" if payer is MEDICARE else "reconsideration"
++    assert p["subject"] == f"Request for {word}: 15002 denied inside another surgery's global period (97 {remark})", p["subject"]
++    assert "NCCI" not in letter and "National Correct Coding Initiative" not in letter and "separately reportable" not in letter, letter
++    assert "separate lesion" not in letter and not any("NCCI" in a for a in p["attachments"]), (letter, p["attachments"])
++    assert "CPT 15002 was unrelated to that surgery" in letter, letter
++    assert "Modifier 79, an unrelated procedure by the same physician during the postoperative period, applies to it" in letter, letter
++    assert "We ask that CPT 15002 be reprocessed with modifier 79 and paid." in letter, letter
++    assert ("CPT 15220 on 2026-03-02, whose 90-day global period covers the date of service" in letter) == (remark == "M144"), letter
++    assert "Operative note for the date of service, signed" in p["attachments"], p["attachments"]
++    issue = notes.dispute_context({"finding": dict(f, evidence=json.loads(f["evidence"])), "lines": []})["issue"]
++    assert "separate lesion" not in issue and "unrelated to that surgery (modifier 79)" in issue, issue
++    want = appeals.GLOBAL_PERIOD_MEDICARE_NEXT if payer is MEDICARE else appeals.GLOBAL_PERIOD_NEXT
++    for row in (dict(f, evidence=json.loads(f["evidence"])), f):          # parsed, or as the store row keeps it (the export)
++        assert appeals.next_step(row) == want, appeals.next_step(row)
++    w.store.close()
++
++
++@pytest.mark.parametrize("mods, asks", [("79", "We ask that CPT 15002-79 be reprocessed as billed and paid."),
++                                        ("59", "We ask that CPT 15002 be reprocessed with modifier 79 in place of 59 and paid.")])
++def test_the_global_period_letter_reads_the_lines_own_modifier(tmp_path, mods, asks):
++    """A line billed with 79 already is asked for as billed, never with 79 added; one billed with 59 is asked for with 79 in
++    place of it: 59 says a distinct procedure of the same day, not one in an earlier surgery's postoperative period."""
++    from remitwatch import appeals
++    w = World(tmp_path, "file")
++    _graft_days(w, PLAN, graft_mods="", line_mods=mods)
++    w.run(today=TODAY)
++    f = _item(w)
++    assert f["signal"] == "PROCEDURE_BUNDLED", f["signal"]
++    letter = _packet(f)["letter"]
++    assert asks in letter and "NCCI" not in letter, letter
++    assert ("It was billed with modifier 79" in letter) == (mods == "79"), letter
++    assert appeals.next_step(f) == (appeals.GLOBAL_PERIOD_HAS_79_NEXT if mods == "79" else appeals.GLOBAL_PERIOD_NEXT), appeals.next_step(f)
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_same_day_bundles_letter_keeps_the_separate_lesion_argument(tmp_path, kind):
++    """The real case the rule leaves alone: M144 with no earlier surgery on file is a bundle of the same day, and its letter,
++    its note review and its "What to do" keep the separate lesion or site argument."""
++    from remitwatch import appeals, notes
++    w = World(tmp_path, kind)
++    _same_day_bundle(w, "M144")
++    w.run(today=TODAY)
++    (f,) = [r for r in w.rows("patient_control_number=? AND procedure_code='11305'", SAME_DAY) if r["category"] in ("denial", "bundling")]
++    assert f["signal"] == "PROCEDURE_BUNDLED" and "global_of" not in json.loads(f["evidence"]), f["evidence"]
++    p = _packet(f)
++    assert "separate lesion, separate site, or separate session" in p["letter"] and "modifier 79" not in p["letter"], p["letter"]
++    assert "global period" not in p["subject"], p["subject"]
++    issue = notes.dispute_context({"finding": dict(f, evidence=json.loads(f["evidence"])), "lines": []})["issue"]
++    assert "a separate lesion, site or session" in issue and "modifier 79" not in issue, issue
++    assert appeals.next_step(f) is None
++    w.store.close()
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_each_hosts_letter_and_export_argue_79_for_a_global_period_denial(host, tmp_path, monkeypatch):
++    """Through the site, on the server's store and on the serverless dashboard's copy (which lacks the earlier surgery's
++    bill): the item's letter names the earlier surgery and asks for 79, and the Worklist export's "What to do" says the same."""
++    import csv
++    import io
++
++    from remitwatch import appeals
++    from tests.test_dispute_after_corrected_limit import _send_site
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _graft_days(w, PLAN, graft_mods="")
++    w.run(today=TODAY)
++    fid = _item(w)["finding_id"]
++    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
++    p = c.get(f"/api/appeal/{fid}").json()
++    assert "NCCI" not in p["letter"] and "CPT 15220 on 2026-03-02, whose 90-day global period" in p["letter"], p["letter"]
++    assert "We ask that CPT 15002 be reprocessed with modifier 79 and paid." in p["letter"], p["letter"]
++    table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
++    (row,) = [r for r in table if r["Code"] == "15002"]
++    assert row["What to do"] == appeals.GLOBAL_PERIOD_NEXT, row["What to do"]
+-- 
+2.43.0
+

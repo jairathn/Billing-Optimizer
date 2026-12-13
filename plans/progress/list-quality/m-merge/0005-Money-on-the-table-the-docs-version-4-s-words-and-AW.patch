@@ -1,0 +1,147 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 16:10:08 +0000
+Subject: [PATCH 5/8] Money on the table: the docs, version 4's words and AW9's
+ catalog entry for one service's two readings
+
+docs/OPERATIONS.md: the general rule (One service, several kinds of money) now says its exception: a denial and
+EMA's automatic write-off of it are two readings of one denial, and their one line is a gap when either reading
+finds nothing that holds it, else listed when either reading's item is in Work now or Waiting, else decided (the
+second review's r2-docs-one-service: the page said every merge went by the audit's order). The Denials paragraph
+says one service under two bills is counted once inside a window or past it, that a decision on the denial EMA
+wrote off never holds a later denial nobody decided, under either bill, and that an 835 claim of two units EMA
+posted on two of its lines counts each unit twice while both sides are inside their windows or both past them, a
+known fault left to fix.
+
+selfcheck.NEW_RULES_WORDS["4"] and the comment above AUDIT_VERSION: the audit can now count as a gap a later
+denial that a decision on an earlier one held before (where EMA wrote off the earlier one), so the first audit of
+version 4 names it in its alert. The version stays "4" (main is at 3; this release brings 4).
+
+plans/progress/money-gaps.md, AW9: Status names the three fixes (0af102a8, 64524194, 15fd9b13); Left drops the
+fixed one-key case and adds the one-key mirror of the leftover where only the write-off's reading finds an item,
+the two-unit double count in and past the window, and, for the takebacks group beside TB10, a takeback held by a
+decision on a denial since the payment that hides a newer denial nobody decided (a scratch probe on invented
+data: $90 held, no gap).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md           | 38 ++++++++++++++++++++++--------------
+ plans/progress/money-gaps.md |  2 +-
+ remitwatch/selfcheck.py      | 24 +++++++++++++----------
+ 3 files changed, 38 insertions(+), 26 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 17ba5fe6c36654c6be2e60bb5c44078494f18081..7d800f5162b34abe7a740ea9b1652c63868df58c 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -733,15 +733,20 @@ dropped.
+   and in the email, the exact cents on hover.
+ - **One service, several kinds of money.** Every dollar is counted once and none is dropped. Two rules that find the same
+   kind of one payer's money on one service find the same dollars: the service is one line, of the first rule in the
+-  audit's order. Money of the same kind from several checks is one line whose dollars are their sum: two checks EMA never
+-  posted, or a check never posted and one EMA posted short, with both reasons kept. Money of different kinds on one
+-  service is two lines, each in its own row: a check EMA posted short ($110 to post) and the payer's short payment
+-  against its own rate ($10 to collect). So is the money of two payers: a short payment (the first payer owes more) and
+-  the coinsurance or CO-209 money a second payer on file was never billed for. A rule that reads what is owed from EMA's
+-  postings also reads the payments EMA never posted (or that are too recent to check), so those dollars are never said
+-  twice: EMA's automatic write-off of a service the payer then paid is no money to collect, never past its window and
+-  never lost to timely filing; with no usual payment on file it is counted apart once, as part paid. Each line is listed,
+-  decided or a gap by the items on its own service.
++  audit's order. A denial and EMA's automatic write-off of it are the exception: two readings of one denial, which can
++  disagree (the write-off is read by the denial EMA wrote off, the denial's line by the payer's newest denial). Their
++  one line is a gap when either reading finds nothing that holds it, else listed when either reading's item is in Work
++  now or Waiting, else decided; when both readings agree, the line is the first rule's in the audit's order. Money of
++  the same kind from several checks is one line whose dollars are their sum: two checks EMA never posted, or a check
++  never posted and one EMA posted short, with both reasons kept. Money of different kinds on one service is two lines,
++  each in its own row: a check EMA posted short ($110 to post) and the payer's short payment against its own rate ($10
++  to collect). So is the money of two payers: a short payment (the first payer owes more) and the coinsurance or CO-209
++  money a second payer on file was never billed for. A rule that reads what is owed from EMA's postings also reads the
++  payments EMA never posted (or that are too recent to check), so those dollars are never said twice: EMA's automatic
++  write-off of a service the payer then paid is no money to collect, never past its window and never lost to timely
++  filing; with no usual payment on file it is counted apart once, as part paid. Each line is listed, decided or a gap by
++  the items on its own service (where EMA's A/R names another claim than the 835 that answered the service, the items
++  under both claims: see Denials).
+ - **The dollars of a line** are the audit's own: a denial's, an automatic write-off's or a claim never answered's usual
+   payment for the code less what came in (up to EMA's own amount, said beside it: the owner's choice 2, so these figures
+   dropped when 3c shipped), a short payment below the payer's rate, a second payer's share as the first payer's 835 names
+@@ -782,12 +787,15 @@ dropped.
+   written-off line, the items of the same service (same date, code and patient) under that 835's bill hold the line, as
+   they hold the 835's own line; another patient's line on the same check never does. That 835's answer is then the day
+   of the line's denial, which a person's decision on an item the rules no longer raise must reach. The write-off and
+-  that 835's own denial under its bill are one service's money, counted once. The two are read apart: the write-off
+-  with both bills' items and the denial EMA wrote off, the 835's line with its own bill's items and its newest denial.
+-  So the one line is a gap when either reading finds nothing that holds it, never held by one reading the other
+-  contradicts. Week to week it is the same line under either bill, never a new gap for changing bills. When EMA posted
+-  one 835 claim on two of its own lines, each of EMA's lines stays its own line, and so does the 835's. A second
+-  payer's denial of the share the first payer left it (CO-16, information
++  that 835's own denial under its bill are one service's money, counted once, inside a window or past it (past its
++  window only when no line of the service is inside one). The two are read apart: the write-off with both bills' items
++  and the denial EMA wrote off, the 835's line with its own bill's items and its newest denial. As on one bill (see
++  above), the one line is a gap when either reading finds nothing that holds it, never held by one reading the other
++  contradicts: a decision on the denial EMA wrote off never holds a later denial of the service that nobody decided,
++  under either bill. Week to week it is the same line under either bill, never a new gap for changing bills. When EMA
++  posted one 835 claim of two units on two of its own lines, nothing is merged: each of EMA's lines stays its own line,
++  and so does the 835's, so each unit is counted twice while both are inside their windows, or both past them (a known
++  fault, left to fix). A second payer's denial of the share the first payer left it (CO-16, information
+   missing, for one) is a denial too, worth that share less what any later payer paid, dated by the second payer's
+   window. Detection's whole-claim denial item (no code on it) holds only the services its evidence lists (the whole bill
+   only when it lists none), and a takeback only when its denial came on or after the day of the payment the takeback
+diff --git a/plans/progress/money-gaps.md b/plans/progress/money-gaps.md
+index 44c19b6ebe43eb83aed2b8ddef1049ff8bbea17b..6c12f12121acbf459fab2c4d00da1de1fe85e333 100644
+--- a/plans/progress/money-gaps.md
++++ b/plans/progress/money-gaps.md
+@@ -414,7 +414,7 @@ scenarios/writeoffs_scenarios.py). Each way's verdict and the fix it proposes ar
+ - **AW6** (audit overcounts, medium). Owner decisions the audit cannot read: accepted rarely-paid patterns, the owner's code rules (77600, any code the rule table names such as 96904), modifier-specific write-off patterns. *Status: built: (b) 17955c98; (a) e72f67e, 3b67bcc and 5e4ffd4, with DN8's left part (see DN8); (c) 98597f4: a write-off pattern names the first modifier the 835 billed the line with, as detection's item does (ema_checks._pattern), so a pattern accepted with no modifier never holds a line billed with 59; (a) and (c) merged on 11 Dec (6baa0a1). Left: DN8's reversed reasons; a line held only through AW9 (a)'s other bill reads no modifier (its 835 is under that bill), which matters only where that bill's item expired and a pattern with no modifier is accepted.*
+ - **AW7** (state closes, medium). Items closed by state rules that the audit reads as nobody's work: done, closed_by_remitwatch, cant_check. *Status: verified in part: (a) refuted (forwarded_late keeps it listed); (c) built, e731bc59; (b) a detection change: the denial closures that pass `later_payment(..., expected=exp)` should pass `min_paid = exp // 2` (detect.py, about lines 6862 to 6903), the same as DN2's token payment.*
+ - **AW8** (detection misses, medium). C5's floors and second-payer exclusions on EMA-only lines (under $5 net, $1 charge, Medicaid as second payer, second payer before first). *Status: verified, and built in part: (i) C5's $5 floor (ema_checks.DENIAL_MIN) against "recouping even $1 is worth it": the owner's question; (ii) built, merged on 11 Dec (6baa0a1): c296447, def180a and 809ee7c (the builder's edaab6a, 7696528 and b0aad90): a Medicaid second payer's denial counts at Medicaid's rate less what came in, and the share the first payer left is never read as the patient's there; C5 leaves out every such denial (second_payer_medicaid), so such a line is a gap with no item: detection's miss, or the owner's question on R3. With no Medicaid rate on file it is counted apart (medicaid_second), never dropped; a line an item holds keeps that holding, and one past its window is counted past it. Left: _second_denials (the denial rule's second payer) has no R3 cap: with both 835s on file it counts Medicaid's share in full, beside the write-off rule's note that the same service is not counted (the write-off re-review's P1, for the denials group: apply R3 there and count apart once per service); a Medicaid denial whose only reason is timely filing, with no rate, is noted apart before _cov_timely reads its proof (P3: no dollars either way); a commercial second payer's denial of the share is settled by AW5's reading of EMA's allowed amount (the same root as the review's denials_writeoffs-1); (iii) G8 counts a second payer's answer as the first payer's (ema_checks.unanswered_claims): a detection change, with the never-answered kind.*
+-- **AW9** (key mismatch, medium). Key mismatch: an item holds the line under another bill (the audit never reads its link index), or the line takes another payer's group. *Status: built, merged on 11 Dec (6baa0a1): (a) f01f034: the items of the same service under the bill of the 835 EMA posted on the line (the ledger's exact check match, ema_line_payments.trace_key; the same date, code and patient, never another patient's line on the check) hold it as they hold the 835's own line; the merge reads them with the line's own items through _live (a person's decision holds only the work it was about) and takes that 835's answer as the line's denial, so a decision on that bill's item made on or after it holds the write-off; (b) 6183f88: the payer that denied (the one EMA posted the first denial's reasons under) gives the window, the usual payment and the rules, never EMA's primary payer. The merge's review (11 Dec) found the write-off and that 835's own line under its bill counted twice, as two gaps where each side counted one: since ee6ef83 they are one service's money, counted once (selfcheck._one_service: a gap when either rule's reading is one, else the write-off line; a gap is the same line as last week's under either bill), and a59032f pins the other bill's whole-claim denial holding the line only for the services it lists. Left: a line past its window held through the other bill shows no finding id (_past_window reads its own key's items); where only the write-off's reading finds an item or a decision (on the A/R's own bill), the 835's line under the other bill is the gap, counted once (as before the merge: reading the one line with both bills' items and the newer denial of either would hold it); an 835 claim of two units EMA posted on two of its lines stays a line of its own beside both (each unit counted twice, as before the merge); on one key, a denial of the line's own bill newer than the one EMA wrote off, decided by nobody, is held by a decision on the older one, since the write-off's reading counts the service (R20): the holdings group's to look at.*
++- **AW9** (key mismatch, medium). Key mismatch: an item holds the line under another bill (the audit never reads its link index), or the line takes another payer's group. *Status: built, merged on 11 Dec (6baa0a1): (a) f01f034: the items of the same service under the bill of the 835 EMA posted on the line (the ledger's exact check match, ema_line_payments.trace_key; the same date, code and patient, never another patient's line on the check) hold it as they hold the 835's own line; the merge reads them with the line's own items through _live (a person's decision holds only the work it was about) and takes that 835's answer as the line's denial, so a decision on that bill's item made on or after it holds the write-off; (b) 6183f88: the payer that denied (the one EMA posted the first denial's reasons under) gives the window, the usual payment and the rules, never EMA's primary payer. The merge's review (11 Dec) found the write-off and that 835's own line under its bill counted twice, as two gaps where each side counted one: since ee6ef83 they are one service's money, counted once (selfcheck._one_service: a gap when either rule's reading is one, else the write-off line; a gap is the same line as last week's under either bill), and a59032f pins the other bill's whole-claim denial holding the line only for the services it lists. The merge's second review found three more, fixed on 13 Dec: since 0af102a8 a denial and EMA's write-off of it are read apart on one key too (_one_per_kind, _counts_first), so a decision on the denial EMA wrote off, under either bill, never holds a newer denial of the line's own bill that nobody decided (a gap; on one bill a decision made after the newer denial holds both), and whatever line is kept on the write-off's key carries the other bill's key (_same_service): one line, never two; since 64524194 a line an item in Work now or Waiting lists is listed whatever a decision on the other reading (a gap first, then listed, then decided, then the rules' order); since 15fd9b13 the service is counted once past its window too (the write-off's past entry carries its alt keys: past its window only when none of its lines is inside one, each unit of a two-unit claim too). Left: a line past its window held through the other bill shows no finding id (_past_window reads its own key's items); where only the write-off's reading finds an item or a decision (on the A/R's own bill), the 835's line under the other bill is the gap, counted once, and on one key, where only the write-off's reading finds an item (the other bill's), a newer denial of the line's own bill with no item of its own is the gap the same way (as before the merge: reading the one line with both bills' items and the newest denial of either would hold it when that item lists it or was decided after that denial); an 835 claim of two units EMA posted on two of its lines stays a line of its own beside both (each unit counted twice while both sides are inside their windows, or both past them, as before the merge; docs/OPERATIONS.md says so); outside the write-offs, for the takebacks group (beside TB10): on one key R20 counts a takeback ahead of a denial, so a takeback held by a decision on a denial that came since the payment hides a newer denial nobody decided (a scratch probe on invented data: $90 held, no gap).*
+ - **AW10** (audit overcounts, low). EMA lines that are not insurer money: voided, charge reversed, product or patient-side rows. *Status: built: e731bc59 (a charge EMA reversed) and 0ab2ac2, merged on 11 Dec (6baa0a1): a write-off on a claim EMA shows voided (its newest status) while its charge stays, with no item that holds it, is counted apart (voided: its count, its usual payment and the charge of one no usual payment sizes), never a gap and never dropped; past its window it is counted past it. Left: _cov_unanswered skips void lines with no count (the write-off builder's lead).*
+ 
+ ### Never answered (`unanswered_in_filing_limit`): 10 ways, verified on 10 Dec (readers/reproduce_unanswered_in_filing_limit.json)
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 107f13056bfa9502de0e8702c0113524d485242b..9104b453c26a750e14ad9c089ccd6d0664a475f0 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5585,11 +5585,14 @@ ON_TABLE_KINDS = ("collect", "post")
+ # (plans/progress/money-gaps.md): a payer's rate read from what it allowed beside the patient's share (a remittance whose
+ # allowed amount only repeats the payment) and in the line of business its plan's contract class names (SP4, SP7); a
+ # whole claim's denial holding only the services it lists, and a person's decision on an item the rules no longer raise
+-# holding only the work it was about (the holdings review); an automatic write-off dated and sized by the payer that
+-# denied it, its window run from that payer's remittance, a write-off pattern read with the line's first modifier, and a
+-# Medicaid second payer's denial counted up to Medicaid's rate (AW9b, AW2, AW6c, AW8 (ii)); a short payment read in its
+-# setting and a later procedure held to the payer's own share of the rate (SP3, SP8). A rule that only takes lines out,
+-# holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once) needs no new version.
++# holding only the work it was about (the holdings review), never a later denial of the service nobody decided where EMA
++# wrote off an earlier one (the merge's second review: the two readings of one denial, a gap when either is one); an
++# automatic write-off dated and sized by the payer that denied it, its window run from that payer's remittance, a
++# write-off pattern read with the line's first modifier, and a Medicaid second payer's denial counted up to Medicaid's
++# rate (AW9b, AW2, AW6c, AW8 (ii)); a short payment read in its setting and a later procedure held to the payer's own
++# share of the rate (SP3, SP8). A rule that only takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6;
++# one service under two bills counted once, inside a window or past it; one service a Work now item lists counted as
++# listed) needs no new version.
+ # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
+ AUDIT_VERSION = "4"
+ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
+@@ -5601,11 +5604,12 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "repeats the payment as the amount allowed, and in the line of business a plan's contract class "
+                         "names (a Medicare Advantage plan filed as commercial); a whole claim's denial holding only the "
+                         "services it lists, and a person's decision on an item the rules no longer raise holding only the "
+-                        "work it was about; an automatic write-off dated and sized by the payer that denied it, its window "
+-                        "run from that payer's remittance, a write-off pattern read with the modifier the line was billed "
+-                        "with, and a Medicaid second payer's denial counted up to Medicaid's rate; a short payment read in "
+-                        "its setting (a facility line held to the payer's facility rate), and a later procedure held to "
+-                        "the payer's own share of its rate"}
++                        "work it was about, never a later denial of the same service, even where EMA wrote off the earlier "
++                        "one; an automatic write-off dated and sized by the payer that denied it, its window run from that "
++                        "payer's remittance, a write-off pattern read with the modifier the line was billed with, and a "
++                        "Medicaid second payer's denial counted up to Medicaid's rate; a short payment read in its setting "
++                        "(a facility line held to the payer's facility rate), and a later procedure held to the payer's "
++                        "own share of its rate"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+-- 
+2.43.0
+

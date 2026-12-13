@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:54:52 +0000
+Subject: [PATCH 8/8] The guide says the Data tab counts the Medicaid claims
+ not chased, as it does, instead of naming them
+
+The biller's guide (docs/OPERATIONS.md) said the Data tab's "Running on its own" panel names the claims to a
+Medicaid plan that RemitWatch does not chase (the plan's own rate less what was paid before it is $0 on every
+service) and their dollars. The panel gives how many there are and the shares' dollars, and names none of them;
+no page or Ask figure does. The guide now says so, and says the plan's $0 answer, when it comes, names its claim:
+that is when the share is adjusted off in EMA. The panel's test now checks that the guide and the panel agree.
+
+Naming each claim on a page is not done here: it needs the claims' keys kept where the dashboard's copy reads
+them (never in meta ema:wiring, which goes into the diagnostic bundle) and a place on a page to show them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                | 11 ++++++-----
+ tests/test_list_never_answered.py | 11 +++++++++--
+ 2 files changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 39df7bb7df57a4e0d676a70d3ac8e092a6ebcee6..a1cf79219a181bf4a9744f1d5ced198d5fd09715 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -199,11 +199,12 @@ payer group (another state's program, or another plan in "Medicaid (other)"). Th
+ worth, for each service, the plan's own rate (from its remittances, or its allowed amounts in EMA's postings) less what was
+ paid before it (from the bill's remittances, else EMA's insurance payments on the visit), never below $0 and never more
+ than the share left. When that is $0 for every service, the claim is not chased: it is counted with the share's dollars
+-(meta ema:wiring, open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel names those claims and
+-their dollars. The member cannot be billed: when the plan's $0 answer comes, adjust the share off in EMA. When part is
+-owed, the item is that part, and its hint shows each service's figures and how many of the plan's answers paid so. A plan
+-whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for, or a
+-payment before it that no source shows, keeps the share as the size.
++(meta ema:wiring, open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel counts those claims
++with their dollars. It does not list them one by one, and no page or Ask figure names them yet. The member cannot be
++billed: when the plan's $0 answer comes (the answer names its claim), adjust the share off in EMA. When part is owed,
++the item is that part, and its hint shows each service's figures and how many of the plan's answers paid so. A plan
++whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for,
++or a payment before it that no source shows, keeps the share as the size.
+ 
+ A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
+ the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks
+diff --git a/tests/test_list_never_answered.py b/tests/test_list_never_answered.py
+index 4e7abd099fc504bf09eb9e48dc453880cae3718e..341ad481fb8cc17abf1dd1976bd6c7d122227907 100644
+--- a/tests/test_list_never_answered.py
++++ b/tests/test_list_never_answered.py
+@@ -16,6 +16,7 @@ from __future__ import annotations
+ 
+ import datetime as dt
+ import json
++import os
+ 
+ import pytest
+ 
+@@ -246,8 +247,9 @@ def test_m1_the_plans_own_answers_are_known_by_its_payer_id_its_name_or_the_837_
+ @pytest.mark.parametrize("kind", KINDS)
+ def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path, kind, monkeypatch):
+     """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
+-    page. The Data tab's "Running on its own" panel names the claims and the shares they carried, from the run's own count
+-    (meta ema:wiring, so the dashboard's copy shows it too), and Ask reads the same figure."""
++    page. The Data tab's "Running on its own" panel counts the claims and the shares they carried, from the run's own count
++    (meta ema:wiring, so the dashboard's copy shows it too), and Ask reads the same figure. The panel names no claim, and
++    the biller's guide says so instead of promising names it does not give (the second review of 13 Dec 2026, R2-3)."""
+     from remitwatch import ask_status, selfcheck
+     s, lg = m1_world(tmp_path, kind, monkeypatch)
+     det, listed, unseen = _run(s, lg, today=TODAY)
+@@ -257,6 +259,11 @@ def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path
+     line = [t for t in panel["lines"] if "Medicaid" in t]
+     assert line and "1 claim" in line[0] and "$43" in line[0] and "adjust the share off in EMA" in line[0], panel["lines"]
+     assert ask_status._money(panel)["claims_to_medicaid_not_chased"]["claims"] == 1, ask_status._money(panel)
++    assert not any(F.claim_id(77) in t for t in panel["lines"]), panel["lines"]
++    ops = " ".join(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "OPERATIONS.md"),
++                        encoding="utf-8").read().split())
++    assert ('"Running on its own" panel counts those claims with their dollars. It does not list them one by one' in ops
++            and "panel names those claims" not in ops), "docs/OPERATIONS.md must say what the panel shows of these claims"
+     s.close()
+ 
+ 
+-- 
+2.43.0
+

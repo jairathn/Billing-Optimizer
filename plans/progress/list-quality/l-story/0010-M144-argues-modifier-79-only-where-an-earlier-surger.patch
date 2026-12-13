@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 14:35:38 +0000
-Subject: [PATCH 10/20] M144 argues modifier 79 only where an earlier surgery's
+Subject: [PATCH 10/28] M144 argues modifier 79 only where an earlier surgery's
  global period on file covers the date
 
 What the biller saw: a procedure billed with 59 beside a Mohs stage on the same
