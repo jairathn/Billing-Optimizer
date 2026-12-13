@@ -277,6 +277,25 @@ def test_after_the_check_an_item_the_trace_put_back_says_what_its_own_work_is(wo
     assert nxt["route"] == "decide" and not {"build_packet", "fax_payer", "mark_sent", "mark_billed"} & set(nxt["buttons"]), nxt
 
 
+@pytest.mark.parametrize("case", ["appeal", "second"])
+def test_a_person_who_finds_nothing_settled_presses_started_and_the_items_own_step_follows_with_its_buttons(world, tmp_path, case):
+    """The review of 13 Dec 2026 asked for the work's own buttons (a packet, a fax, Mark sent) beside a put-back item's
+    check. They stay off it on purpose: the review of 11 Dec 2026 found such an item offered "Appeal to ..." and a bulk
+    appeal while every list called it a check first. The way from the check to the work is one click: a person who finds
+    nothing settled it presses Started, and the item's own next step follows at once, before any analysis, with its
+    buttons (the appeal's packet and Mark sent, the second payer's Mark billed)."""
+    store, lg = world
+    fid, today = put_back(store, lg, tmp_path, case)
+    status(store, fid, "in_progress", f"{today}T15:00:00Z")
+    nxt = story.next_step(store.conn, fid, today=today)
+    if case == "appeal":
+        assert (nxt["route"], nxt["appeal_ok"]) == ("appeal", True) and {"build_packet", "mark_sent"} <= set(nxt["buttons"]), nxt
+        assert nxt["action"].startswith("Appeal to Anthem / BCBS"), nxt["action"]
+    else:
+        assert nxt["route"] == "bill_secondary" and "mark_billed" in nxt["buttons"], nxt
+        assert nxt["action"].startswith("Bill Testcare Health for $"), nxt["action"]
+
+
 REST_CHECK = "555002016"         # the check of Blue Cross's answer of Apr 20 (denied_again's trace for CO-16)
 
 
@@ -495,6 +514,24 @@ def sent_837(store, payer, payer_id, on, claim=8):
                           payer_name, payer_id, service_date) VALUES (?,?,?,?,'1',?,?,?)""",
                        (f"K837-{claim}-{payer_id}-{on}", F.claim_id(claim), on, 15000, payer, payer_id, S))
     store.conn.commit()
+
+
+def test_a_second_payers_bill_a_person_started_says_to_bill_the_second_payer_never_to_appeal_the_first(world, tmp_path):
+    """Found while answering the review of 13 Dec 2026: a second payer never billed that a person marked Started said
+    "Appeal to Anthem / BCBS", the first payer, which had paid, with the appeal's packet, before the next analysis and
+    after it. The route of a person's Started item fell through to an appeal. Its work is still the bill to the second
+    payer, with Mark billed."""
+    store, lg = world
+    fid = snb_world(store, lg, tmp_path)["finding_id"]
+    status(store, fid, "in_progress", "2026-05-03T15:00:00Z")
+    for today in ("2026-05-03", "2026-05-04"):
+        if today == "2026-05-04":
+            run(store, today=today)
+            assert items(store, "finding_id = ?", fid)[0]["state_rule"] == "person_started"
+        nxt = story.next_step(store.conn, fid, today=today)
+        assert (nxt["route"], nxt["appeal_ok"]) == ("bill_secondary", False), (today, nxt["route"], nxt["action"])
+        assert nxt["action"].startswith("Bill Testcare Health for $30.00"), nxt["action"]
+        assert "mark_billed" in nxt["buttons"] and not {"build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
 
 
 def test_the_claim_sent_back_to_the_first_payer_never_holds_an_item_whose_work_is_the_next_payers_bill(world, tmp_path):

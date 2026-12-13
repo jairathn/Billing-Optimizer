@@ -5934,8 +5934,10 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "corrected"
     if rule == "rebill_covering_payer":
         return "cob"
-    if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer"):
-        return "bill_secondary"         # a stored state on the dashboard's copy keeps the signal's own work
+    if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer", "person_started"):
+        # a stored state on the dashboard's copy keeps the signal's own work, and so does a person's Started: the bill is
+        # still the work (found with the review of 13 Dec 2026: it fell through to an appeal of the first payer, which paid)
+        return "bill_secondary"
     if rule in CALL_RULES:
         return "call"
     if rule in DECIDE_RULES:
