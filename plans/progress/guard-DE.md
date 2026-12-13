@@ -121,7 +121,8 @@ Clusters: wave 1 K12, K13, K14 (`w1_causes.txt`); wave 2a `cluster:coding` K6 an
   self-check kept their old items as vanished (on the copy, the coding K6 and K12 items stayed listed). Each now retires
   its old item with a counter.
 - The facility figure: on the copy, Humana has no facility rate of its own for 11102, so the facility check never applied.
-- `_priced_as_first`: the day's ranking cut a denied 17110 to $60.36, below the $110.50 its own answer priced (3f6980bf).
+- `_priced_as_first`: the day's ranking cut a denied procedure to half its rate, below the price its own answer put on it
+  (3f6980bf).
 - Medicare's 80 percent: test_fx_recover.py showed a Medicare denial paid again since, the supplement paying after it,
   whose recovery was capped at 80 percent ($94.08 of the $105.00 that came back).
 - An unanswered PA's or NP's claim: its priced lines carry the 837's clinician, the claim id and the date, so the visit's

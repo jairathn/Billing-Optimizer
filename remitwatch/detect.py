@@ -4804,7 +4804,7 @@ class Detector:
         """Whether a denied line's own answer shows the payer priced it above a later procedure's share: the charge less the
         payer's contractual write-down (CO-45), the rest denied under another reason, is more than the payer's share of the
         rate for that rank by over $1. The payer did not take it as a later procedure, so the day's ranking does not cut it
-        (a 17110 the payer priced at $110.50 before denying it, OA-4, was sized at half its $120.73 rate as the day's
+        (a 17111 the payer priced at $112.00 before denying it, OA-4, was sized at half its $124.60 rate as the day's
         second, below what the payer itself priced)."""
         charge = l.get("charge_cents") or 0
         adj = self.adj.get(l["line_key"], [])
