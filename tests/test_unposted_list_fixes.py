@@ -970,6 +970,40 @@ def test_a_payment_ema_posted_under_the_reversals_number_is_still_offset_by_it(w
     assert (s["offset_n"], s["offset_cents"], s["over_n"], s["n"]) == (1, 7439, 1, 0), s
 
 
+def test_a_reversal_ema_posted_under_its_own_number_never_keeps_this_payment_off_the_offset(world, tmp_path):
+    """The review of 12 Dec 2026: the same shape (EMA filed the day-31 payment's four lines under the reversal remittance's
+    number), but EMA posted that reversal too, under its own number. That remittance then reads as EMA holding $74.39 more
+    than the supplement paid: all of it the day-31 payment's money. The rule kept the reversal's $15.54 off the offset
+    anyway, and listed 'Paid $74.39 ... not posted in EMA' for $15.54, with nothing owed. Only the part of a reversal EMA
+    did not post under its own number stays off; here none, and nothing is listed."""
+    store, lg = world
+    tk, rows, ar = _unit_two(store, reversal_posted=True, back_out=False, rev_on=D(2026, 5, 13))
+    for r in rows:
+        if r.get("Check Number") == "SUPEFT0031":
+            r["Check Number"] = "SUPEFT0104"        # EMA filed this payment under the reversal's number
+    load(store, lg, tmp_path, rows, ar)
+    run(store, today="2026-09-05")
+    assert listed(store, tk) == [], said(store, tk)
+    s = summary(store)
+    assert (s["offset_n"], s["offset_cents"], s["over_n"], s["over_cents"], s["n"]) == (1, 7439, 1, 7439, 0), s
+
+
+def test_a_reversal_ema_posted_as_a_paper_takeback_still_never_offsets_this_payment(world, tmp_path):
+    """Control for the one above: EMA posted the same reversal, but as a takeback under the paper payment's number, not
+    under the reversal's own. Its remittance still reads as EMA holding $15.54 more than the supplement paid, and that is
+    the paper payment's story: it never cuts the day-31 payment, which stays the $58.85 a person backed out."""
+    store, lg = world
+    tk, rows, ar = _unit_two(store, reversal_posted=True, rev_on=D(2026, 5, 13))
+    for r in rows:
+        if r.get("Check Number") == "SUPEFT0104":
+            r["Check Number"] = "SUPPAPER77"        # EMA posted the reversal against the paper payment
+    load(store, lg, tmp_path, rows, ar)
+    run(store, today="2026-09-05")
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk)] == [("post_backed_out", 5885)], said(store, tk)
+    s = summary(store)
+    assert (s["offset_n"], s["offset_cents"], s["over_n"], s["over_cents"]) == (0, 0, 1, 1554), s
+
+
 def test_a_payment_again_of_the_reversed_unit_is_offset_by_the_reversal_ema_never_posted(world, tmp_path):
     """Control: 45 days after that reversal the supplement paid the second unit again on an 835, and EMA posted neither the
     reversal nor the new payment: EMA still holds the paper payment, which stands for the new one, so the new payment
