@@ -234,6 +234,13 @@ GLOBAL_PERIOD_HAS_79_NEXT = ("Appeal with the operative note: the payer put the 
                              f"{STAGED_WORDS.format(surgery='that surgery')}, the fix is 58 in place of 79 (a corrected claim, or a "
                              f"reopening for Medicare), or {RETURN_WORDS.format(payer='the payer')}. If it was part of that surgery's own "
                              "care, let it go.")
+# the same at Medicare Part B, whose global-period texts all say redetermination (review 3 of 13 Dec 2026: its box said
+# "Appeal" beside the step's redetermination)
+GLOBAL_PERIOD_HAS_79_MEDICARE_NEXT = ("File a redetermination with the operative note: Medicare put the line inside an earlier surgery's "
+                                      "global period though it was billed with modifier 79. Show it was unrelated to that surgery. If the "
+                                      f"note shows it was {STAGED_WORDS.format(surgery='that surgery')}, the fix is 58 in place of 79 (a "
+                                      f"reopening), or {RETURN_WORDS.format(payer='Medicare')}. If it was part of that surgery's own care, "
+                                      "let it go.")
 
 
 # The signals whose next_step reads the item's evidence (a payer's record of paying the denial as billed, the 79 a paid twin
@@ -298,9 +305,9 @@ def next_step(f: dict) -> str | None:
         # inside an earlier surgery's global period: the modifier 79 question the step argues, never the label's 59 or XS; a
         # line billed with 79, 58 or 78 as billed (global_modifier)
         held = global_modifier(f)
-        if held == "79":
-            return GLOBAL_PERIOD_HAS_79_NEXT
         medicare = f.get("payer_kind") == "medicare"
+        if held == "79":
+            return GLOBAL_PERIOD_HAS_79_MEDICARE_NEXT if medicare else GLOBAL_PERIOD_HAS_79_NEXT
         if held:
             return (GLOBAL_PERIOD_AS_BILLED_MEDICARE_NEXT if medicare else GLOBAL_PERIOD_AS_BILLED_NEXT)[held]
         return GLOBAL_PERIOD_MEDICARE_NEXT if medicare else GLOBAL_PERIOD_NEXT

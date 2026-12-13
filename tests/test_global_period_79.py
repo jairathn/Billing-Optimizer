@@ -654,3 +654,24 @@ def test_a_line_billed_58_or_78_beside_a_paid_79_line_is_appealed_as_billed_neve
     assert appeals.next_step(f) == want, appeals.next_step(f)
     assert f"We ask that CPT 15002-{mods} be reprocessed as billed and paid." in _packet(f)["letter"]
     w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("remark", ["N525", "M144"])
+def test_a_medicare_line_billed_with_79_reads_file_a_redetermination_in_the_box(tmp_path, kind, remark):
+    """A Medicare Part B line billed with 79 and denied inside an earlier surgery's global period is worked by a
+    redetermination, as its step says. The item box's and the export's "What to do" say "File a redetermination" too, as every
+    other Medicare global-period text does, never a plan's "Appeal" (review 3 of 13 Dec 2026). A plan's line keeps its appeal."""
+    from remitwatch import appeals
+    w = World(tmp_path, kind)
+    _graft_days(w, MEDICARE, graft_mods="", line_mods="79", remark=remark)
+    w.run(today=TODAY)
+    f = _item(w)
+    assert (f["signal"], f["payer_kind"]) == ("PROCEDURE_BUNDLED", "medicare"), f["signal"]
+    want = appeals.GLOBAL_PERIOD_HAS_79_MEDICARE_NEXT
+    for row in (dict(f, evidence=json.loads(f["evidence"])), f):          # parsed, or as the store row keeps it (the export)
+        assert appeals.next_step(row) == want, appeals.next_step(row)
+    assert want.startswith("File a redetermination with the operative note: Medicare put the line") and "Appeal" not in want, want
+    assert "billed with modifier 79" in want and "58 in place of 79" in want and "corrected claim" not in want, want
+    assert appeals.GLOBAL_PERIOD_HAS_79_NEXT.startswith("Appeal with the operative note: the payer put the line")
+    w.store.close()
