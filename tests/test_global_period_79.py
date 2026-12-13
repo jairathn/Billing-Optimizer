@@ -526,3 +526,100 @@ def test_a_line_billed_with_79_is_never_told_to_add_79(tmp_path, kind, payer, gr
     fix = "a reopening" if payer is MEDICARE else "a corrected claim"
     assert f"{fix} pointing it there instead" in words and "part of that surgery's own care, let it go" in words, words
     w.store.close()
+
+
+# ------------------------------------------------------------- a line billed with 58 or 78 is argued as billed
+# 58 says the line was staged or planned at the earlier surgery, or more extensive than it (a wider re-excision of its site);
+# 78 says it was a return to the operating or procedure room for a complication of that surgery. Neither is unrelated to it,
+# so 79 takes their place only where the note shows the line was (review 3 of 13 Dec 2026)
+HELD = {"58": ("It was billed with modifier 58, a staged or related procedure by the same physician during the postoperative period",
+               "staged or planned at that surgery, or more extensive than it"),
+        "78": ("It was billed with modifier 78, an unplanned return to the operating or procedure room by the same physician for a "
+               "related procedure during the postoperative period",
+               "done on a return to the operating or procedure room for a complication of that surgery")}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("mods", ["58", "78"])
+@pytest.mark.parametrize("payer, remark", [(PLAN, "N525"), (PLAN, "M144"), (MEDICARE, "N525")], ids=["plan-N525", "plan-M144", "medicare"])
+def test_a_line_billed_58_or_78_is_appealed_as_billed_never_told_it_was_unrelated(tmp_path, kind, mods, payer, remark):
+    """A site preparation billed 58 (staged at the earlier graft, or more extensive than it) or 78 (a return to the operating
+    or procedure room for a complication of it), denied inside that graft's global period (N525, or M144 with the graft on
+    file), with no paid line of the claim carrying 79: an appeal. Its letter, which "Fax it to the payer" and the bulk appeal
+    send, argues the line as billed with the operative note: never that it was unrelated to that surgery, nor that 79 was
+    left off the claim, which the claim's own 58 or 78 contradicts. The step, the note review and the item box's and the
+    export's "What to do" argue the same; 79 takes the place of 58 or 78 only where the note shows the line was unrelated.
+    The amount stays the item's."""
+    from remitwatch import appeals, notes
+    w = World(tmp_path, kind)
+    _graft_days(w, payer, graft_mods="", line_mods=mods, remark=remark)
+    w.run(today=TODAY)
+    f = _item(w)
+    assert (f["signal"], f["actionable"], f["work_state"], f["appeal_block"]) == ("PROCEDURE_BUNDLED", "appeal", "work_now", None)
+    said, what = HELD[mods]
+    p = _packet(f)
+    letter = p["letter"]
+    assert f"CPT 15002-{mods} on the date of service above was denied with reason code 97" in letter, letter
+    assert f"CPT 15002 was {what}, as the attached operative note documents" in letter, letter
+    assert said in letter and f"We ask that CPT 15002-{mods} be reprocessed as billed and paid." in letter, letter
+    assert f"Requested action: reprocess CPT 15002-{mods} as billed and pay the allowed amount" in letter, letter
+    for wrong in ("unrelated", "left off the claim", "modifier 79", "NCCI", "separate lesion"):
+        assert wrong not in letter, (wrong, letter)
+    assert "Operative note for the date of service, signed" in p["attachments"], p["attachments"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
+    words = _words(nxt)
+    assert nxt["route"] == "appeal" and nxt["expected_cents"] == f["shortfall_cents"], nxt["route"]
+    assert (f"15002 was billed with modifier {mods}, yet CO-97 with {remark} puts it inside another surgery's global period: the "
+            "operative note has to show") in nxt["action"], nxt["action"]
+    assert f"Only if the note shows 15002 was unrelated to that surgery" in words and f"79 in place of {mods}" in words, words
+    for wrong in ("the right modifier is 79", "change the letter's 79", "add modifier 79", "add modifier 58", "corrected claim with 79 or appeal"):
+        assert wrong not in words, (wrong, words)
+    assert nxt["needs"] == [f"the operative note showing 15002 was {what.replace('that surgery', 'the earlier surgery')}"], nxt["needs"]
+    issue = notes.dispute_context({"finding": dict(f, evidence=json.loads(f["evidence"])), "lines": []})["issue"]
+    assert f"(modifier {mods}, as billed)" in issue and "unrelated to that surgery (modifier 79)" not in issue, issue
+    want = (appeals.GLOBAL_PERIOD_AS_BILLED_MEDICARE_NEXT if payer is MEDICARE else appeals.GLOBAL_PERIOD_AS_BILLED_NEXT)[mods]
+    for row in (dict(f, evidence=json.loads(f["evidence"])), f):          # parsed, or as the store row keeps it (the export)
+        assert appeals.next_step(row) == want, appeals.next_step(row)
+    assert f"billed with modifier {mods}" in want and f"79 in place of {mods}" in want and "add 79" not in want, want
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_78_the_payer_does_not_pay_is_let_go(tmp_path, kind):
+    """A return for a complication is paid only where the payer pays such a return, and a complication treated without one
+    is the surgery's own care: the 78 line's step and "What to do" say to let it go then, and its letter is never sent for
+    anything else."""
+    from remitwatch import appeals
+    w = World(tmp_path, kind)
+    _graft_days(w, PLAN, graft_mods="", line_mods="78", remark="N525")
+    w.run(today=TODAY)
+    f = _item(w)
+    words = _words(story.next_step(w.store.conn, f["finding_id"], today=TODAY))
+    assert "If UHC Medicare Advantage does not pay such a return" in words and "let it go" in words, words
+    assert "does not pay such a return" in appeals.next_step(f) and "let it go" in appeals.next_step(f), appeals.next_step(f)
+    w.store.close()
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_each_hosts_letter_box_and_export_argue_a_58_line_as_billed(host, tmp_path, monkeypatch):
+    """Through the site, on the server's store and on the serverless dashboard's copy (which lacks the earlier surgery's
+    bill): the 58 line's letter asks for it as billed and names the earlier surgery, and the item box's and the Worklist
+    export's "What to do" say the same."""
+    import csv
+    import io
+
+    from remitwatch import appeals
+    from tests.test_dispute_after_corrected_limit import _send_site
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _graft_days(w, PLAN, graft_mods="", line_mods="58")
+    w.run(today=TODAY)
+    fid = _item(w)["finding_id"]
+    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
+    p = c.get(f"/api/appeal/{fid}").json()
+    assert "We ask that CPT 15002-58 be reprocessed as billed and paid." in p["letter"] and "modifier 79" not in p["letter"], p["letter"]
+    assert "CPT 15220 on 2026-03-02, whose 90-day global period" in p["letter"], p["letter"]
+    want = appeals.GLOBAL_PERIOD_AS_BILLED_NEXT["58"]
+    assert c.get(f"/api/findings/{fid}").json()["finding"]["next_step"] == want
+    table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
+    (row,) = [r for r in table if r["Code"] == "15002"]
+    assert row["What to do"] == want, row["What to do"]

@@ -2246,6 +2246,18 @@ def _corrected_change(f: dict, fx: dict) -> str:
                         f"pointed to it. If the note shows {code} was {staged}, put 58 in place of 79, or {ret}; if it shows a problem "
                         f"unrelated to that surgery whose own diagnosis the claim did not point to {code}, point it there{tail_}; if it "
                         "was part of that surgery's own care, let it go")
+            from . import appeals
+            held = appeals.global_modifier(f)
+            if held in ("58", "78"):
+                # billed with 58 or 78, as the appeal argued it (_appeal_needs): only the modifier can change, to 79 only where
+                # the note shows the line was unrelated; as billed, a corrected claim changes nothing (review 3 of 13 Dec 2026)
+                other = "78" if held == "58" else "58"
+                swap = (f"put 78 in place of 58, where {f.get('payer_group') or 'the payer'} pays that" if held == "58" else
+                        "put 58 in place of 78")
+                return (f"{code} already carries modifier {held}, so a corrected claim can change only that modifier or the diagnosis "
+                        f"pointed to it. If the note shows {code} was unrelated to that surgery, put 79 in place of {held}; if it shows "
+                        f"{code} was {appeals.HELD_WORDS[other]}, {swap}{tail_}; if it shows {code} was {appeals.HELD_WORDS[held]}, as "
+                        "billed, or part of that surgery's own care, a corrected claim changes nothing: let it go")
             swap = sorted(marks & {"59", "XE", "XP", "XS", "XU"})
             mod = f"replace {' and '.join(swap)} on it with 79" if swap else "add modifier 79 to it (not 59 or XS)"
             mod58 = f"replace {' and '.join(swap)} on it with 58" if swap else "add modifier 58 to it"
@@ -2265,8 +2277,16 @@ def _corrected_change(f: dict, fx: dict) -> str:
         from .codes import ADD_ON_PRIMARIES
         mains = ADD_ON_PRIMARIES.get(code)
         main = f"its main procedure ({_codes_words(mains)})" if mains else "the main procedure it goes with"
-        how = ("modifier 79 on both, where the note shows they were unrelated to the earlier surgery whose global period this date "
-               "falls in; not 59 or XS" if sig == "ADDON_BUNDLED" and _global_period_remarks(f) else
+        from . import appeals
+        inside = sig == "ADDON_BUNDLED" and bool(_global_period_remarks(f))
+        held = appeals.global_modifier(f) if inside else None
+        # an add-on billed with 58 or 78 inside an earlier surgery's global period goes as billed, 79 in its place only where
+        # the note shows the procedures were unrelated to that surgery (review 3 of 13 Dec 2026)
+        how = (f"modifier {held} on both, as billed, where the note shows they were "
+               f"{appeals.HELD_WORDS[held].replace('that surgery', 'the earlier surgery whose global period this date falls in')}; 79 "
+               "in its place only where the note shows they were unrelated to that surgery" if held in ("58", "78") else
+               "modifier 79 on both, where the note shows they were unrelated to the earlier surgery whose global period this date "
+               "falls in; not 59 or XS" if inside else
                "a modifier such as XS for a separate lesion")
         return (f"Send {code} again with {main} on the same claim, the main procedure listed first and corrected as its own denial "
                 f"needs ({how}){tail_}; if the main procedure was not done, let it go")
@@ -2517,6 +2537,26 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
                         f"unrelated problem's own diagnosis to {code}, {fix} pointing it there instead may do. If the note shows {code} "
                         f"was {staged}, {fix} with 58 in place of 79 is the fix, or {ret}; if it shows {code} was part of that "
                         "surgery's own care, let it go.")
+            from . import appeals
+            held = appeals.global_modifier(f)
+            if held in ("58", "78"):
+                # billed with 58 or 78: the claim says the line was not unrelated to that surgery, so the appeal argues it as
+                # billed, as its letter does; 79 takes its place only where the note shows it was (review 3 of 13 Dec 2026)
+                fix = "a reopening" if f.get("payer_kind") == "medicare" else "a corrected claim"
+                payer = f.get("payer_group") or "the payer"
+                shown = _staged_words(f)[0] if held == "58" else appeals.HELD_WORDS["78"]
+                head = (f"{code} was billed with modifier {held}, yet CO-97 with {' and '.join(said)} puts it inside another surgery's "
+                        f"global period: the operative note has to show it was {shown}, as billed.")
+                if held == "58":
+                    rest = (f" Only if the note shows {code} was unrelated to that surgery, {fix} with 79 in place of 58 is the fix; if it "
+                            f"shows {code} was {appeals.HELD_WORDS['78']}, 78 in place of 58, where {payer} pays that. If it shows {code} "
+                            "was part of that surgery's own care, let it go.")
+                else:
+                    rest = (f" If {payer} does not pay such a return, or the note shows the complication was treated without one, let it "
+                            f"go: that is the surgery's own care. Only if the note shows {code} was unrelated to that surgery, {fix} with "
+                            f"79 in place of 78 is the fix; if it shows {code} was {appeals.HELD_WORDS['58']}, 58 in place of 78.")
+                return ([f"the operative note showing {code} was {appeals.HELD_WORDS[held].replace('that surgery', 'the earlier surgery')}"],
+                        head + rest)
             how = ("ask in the redetermination for 79, with the operative note" if f.get("payer_kind") == "medicare" else
                    "send a corrected claim with 79 or appeal with the note")
             staged, ret = _staged_words(f)

@@ -303,9 +303,19 @@ def test_a_procedure_inside_an_earlier_surgerys_global_period_names_58_and_78_be
                                             "diagnosis pointed to it. If the note shows 11305 was staged or planned at the earlier surgery "
                                             "whose global period it fell in, or more extensive than it (a wider re-excision for margins), "
                                             "put 58 in place of 79"),
+    # a line billed with 58 or 78 says how it relates to that surgery: never told to add 79 or 58 (review 3 of 13 Dec 2026)
+    ("PROCEDURE_BUNDLED", "N525", "58", {}, "11305 already carries modifier 58, so a corrected claim can change only that modifier or the "
+                                            "diagnosis pointed to it. If the note shows 11305 was unrelated to that surgery, put 79 in "
+                                            "place of 58"),
+    ("PROCEDURE_BUNDLED", "N525", "78", {}, "11305 already carries modifier 78, so a corrected claim can change only that modifier or the "
+                                            "diagnosis pointed to it. If the note shows 11305 was unrelated to that surgery, put 79 in "
+                                            "place of 78"),
     ("PROCEDURE_BUNDLED", "", "59", {}, "change modifier 59 on it to XS (a separate structure)"),
     ("ADDON_BUNDLED", "N525", "", {}, "(modifier 79 on both, where the note shows they were unrelated to the earlier surgery whose "
                                       "global period this date falls in; not 59 or XS)"),
+    ("ADDON_BUNDLED", "N525", "58", {}, "(modifier 58 on both, as billed, where the note shows they were staged or planned at the earlier "
+                                        "surgery whose global period this date falls in, or more extensive than it; 79 in its place only "
+                                        "where the note shows they were unrelated to that surgery)"),
     ("ADDON_BUNDLED", "", "", {}, "(a modifier such as XS for a separate lesion)"),
 ])
 def test_the_corrected_claim_names_79_only_inside_another_surgerys_global_period(sig, rarc, mods, ev, want):
@@ -316,3 +326,47 @@ def test_the_corrected_claim_names_79_only_inside_another_surgerys_global_period
          "payer_group": "Testcare Health", "evidence": ev}
     words = story._corrected_change(f, {"item": f, "r835": {"rows": [], "day_rows": []}})
     assert want.replace("11305", code) in words, words
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("code, mods, charge", [("11644", "58", "520.00"), ("13132", "78", "610.00")], ids=["re-excision-58", "return-78"])
+@pytest.mark.parametrize("today", ["2026-06-01", LATE], ids=["appeal", "corrected"])
+def test_a_procedure_billed_58_or_78_inside_an_earlier_surgerys_global_period_is_worked_as_billed(tmp_path, kind, code, mods, charge,
+                                                                                                    today):
+    """A wider re-excision of the excision's site a week later, billed 11644-58, or a return to the procedure room to repair
+    its wound again, billed 13132-78, denied CO-97 with N525 inside the excision's 10-day global period (review 3 of 13 Dec
+    2026). Inside the window to appeal the step appeals the line as billed with the operative note, and the letter asks for it
+    as billed. Past that window the corrected claim can change only the line's modifier or its diagnosis: 79 in place of 58 or
+    78 only where the note shows the line was unrelated to that surgery, and as billed a corrected claim changes nothing.
+    Never told to add 79 or 58, never that it was unrelated, never that 79 was left off the claim."""
+    from remitwatch import appeals
+    w = World(tmp_path, kind)
+    line = sv(code, charge, "0.00", 1, f"CAS*CO*97*{charge}~LQ*HE*N525~", "20260401", mods=mods)
+    _postop_visit(w, code_line=line)
+    w.run(today=today)
+    f = _item(w, "PROCEDURE_BUNDLED")
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=today)
+    words = " ".join([nxt["action"]] + list(nxt["steps"]) + list(nxt["needs"]))
+    for wrong in ("add modifier 79", "add modifier 58", "the right modifier is 79", "change the letter's 79", "left off the claim"):
+        assert wrong not in words, (wrong, words)
+    assert nxt["expected_cents"] == f["shortfall_cents"], (nxt["expected_cents"], f["shortfall_cents"])
+    if today == LATE:
+        assert (f["state_rule"], f["late_kind"]) == ("open_late", "corrected"), f["state_basis"]
+        assert nxt["route"] == "corrected" and nxt["action"].startswith("Do not appeal:"), nxt["action"]
+        assert (f"{code} already carries modifier {mods}, so a corrected claim can change only that modifier or the diagnosis pointed "
+                f"to it. If the note shows {code} was unrelated to that surgery, put 79 in place of {mods}") in nxt["action"], nxt["action"]
+        assert "frequency 7" in nxt["action"] and "a corrected claim changes nothing: let it go" in nxt["action"], nxt["action"]
+    else:
+        assert nxt["route"] == "appeal", nxt["route"]
+        assert f"{code} was billed with modifier {mods}, yet CO-97 with N525 puts it inside another surgery's global period" in nxt["action"], \
+            nxt["action"]
+        letter = appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})["letter"]
+        assert f"We ask that CPT {code}-{mods} be reprocessed as billed and paid." in letter, letter
+        assert "unrelated" not in letter and "modifier 79" not in letter, letter
+    if kind == "file":
+        from tests.test_story import dashboard_copy
+        copy = dashboard_copy(w.store, tmp_path)
+        there = story.next_step(copy.conn, f["finding_id"], today=today)
+        assert there["action"] == nxt["action"], there["action"]
+        copy.close()
+    w.store.close()

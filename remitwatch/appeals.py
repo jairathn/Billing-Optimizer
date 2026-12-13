@@ -146,6 +146,35 @@ STAGED_WORDS = "staged or planned at {surgery}, or more extensive than it (a wid
 RETURN_WORDS = "78 for a return to the operating or procedure room for a complication of that surgery, where {payer} pays that"
 OTHER_GLOBAL_NEXT = (f"If the note shows the line was {STAGED_WORDS.format(surgery='the earlier surgery')}, the modifier is 58 instead, or "
                      f"{RETURN_WORDS.format(payer='the payer')}.")
+# The modifiers that say how a line inside an earlier surgery's global period relates to that surgery, the first a line carries
+# in this order deciding (global_modifier): 79 unrelated to it; 58 staged or planned at it, or more extensive than it; 78 done
+# on a return to the operating or procedure room for a complication of it. A line billed with 58 or 78 is argued as billed,
+# with the operative note: the claim itself says it was not unrelated, so 79 takes its place only where the note shows it
+# was, and a 78 the payer does not pay is that surgery's own care (review 3 of 13 Dec 2026: the letter told the payer a 58 or
+# 78 line was unrelated and that 79 was left off the claim)
+GLOBAL_MODIFIERS = ("79", "58", "78")
+HELD_WORDS = {"58": "staged or planned at that surgery, or more extensive than it",
+              "78": "done on a return to the operating or procedure room for a complication of that surgery"}
+
+
+def _as_billed_next(held: str, medicare: bool) -> str:
+    """The item box's and the export's "What to do" for a line billed with 58 or 78 inside an earlier surgery's global period:
+    the appeal (Medicare's redetermination) as billed, and what takes the modifier's place where the note shows otherwise."""
+    who = "Medicare" if medicare else "the payer"
+    how = "File a redetermination with the operative note" if medicare else "Appeal with the operative note"
+    said = STAGED_WORDS.format(surgery="that surgery") if held == "58" else HELD_WORDS["78"]
+    head = (f"{how}, as billed: {who} put the line inside an earlier surgery's global period though it was billed with modifier "
+            f"{held}, {said}.")
+    if held == "58":
+        return (f"{head} Only if the note shows it was unrelated to that surgery, ask for 79 in place of 58; if it was "
+                f"{HELD_WORDS['78']}, 78 in place of 58, where {who} pays that. If it was part of that surgery's own care, let it go.")
+    return (f"{head} If {who} does not pay such a return, or the note shows the complication was treated without one, let it go: "
+            "that is the surgery's own care. Only if the note shows the line was unrelated to that surgery, ask for 79 in place of "
+            f"78; if it was {HELD_WORDS['58']}, 58 in place of 78.")
+
+
+GLOBAL_PERIOD_AS_BILLED_NEXT = {m: _as_billed_next(m, False) for m in ("58", "78")}
+GLOBAL_PERIOD_AS_BILLED_MEDICARE_NEXT = {m: _as_billed_next(m, True) for m in ("58", "78")}
 # a late dispute whose line went out wrong in a way the item's own facts name (named_change): the dispute asks for that change
 LATE_79_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the operative note before "
                 "its window to dispute closes: ask it to reprocess the line with modifier 79 added, as on the paid line of the same claim "
@@ -235,6 +264,14 @@ def _marks(f: dict) -> list[str]:
     return [m.strip().upper() for m in str(f.get("modifiers") or "").split(",") if m.strip()]
 
 
+def global_modifier(f: dict) -> str | None:
+    """The modifier the line was billed with that says how it relates to an earlier surgery whose global period it fell in
+    (GLOBAL_MODIFIERS: 79, else 58, else 78), or None. The item's step, its letter, the note review and "What to do" read it
+    here, so a line billed with one is argued as billed everywhere (review 3 of 13 Dec 2026)."""
+    marks = _marks(f)
+    return next((m for m in GLOBAL_MODIFIERS if m in marks), None)
+
+
 def as_billed(f: dict) -> dict | None:
     """A modifier denial detection gives a dispute because its payer paid its other lines denied the same way as billed
     (states.paid_as_billed): that record, else None."""
@@ -258,10 +295,15 @@ def next_step(f: dict) -> str | None:
     if as_billed(f):
         return AS_BILLED_NEXT
     if f.get("signal") in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED") and global_period_remarks(f):
-        # inside an earlier surgery's global period: the modifier 79 question the step argues, never the label's 59 or XS
-        if "79" in _marks(f):
+        # inside an earlier surgery's global period: the modifier 79 question the step argues, never the label's 59 or XS; a
+        # line billed with 79, 58 or 78 as billed (global_modifier)
+        held = global_modifier(f)
+        if held == "79":
             return GLOBAL_PERIOD_HAS_79_NEXT
-        return GLOBAL_PERIOD_MEDICARE_NEXT if f.get("payer_kind") == "medicare" else GLOBAL_PERIOD_NEXT
+        medicare = f.get("payer_kind") == "medicare"
+        if held:
+            return (GLOBAL_PERIOD_AS_BILLED_MEDICARE_NEXT if medicare else GLOBAL_PERIOD_AS_BILLED_NEXT)[held]
+        return GLOBAL_PERIOD_MEDICARE_NEXT if medicare else GLOBAL_PERIOD_NEXT
     from .states import _ev
     g79 = _ev(f).get("global_79")       # the row's evidence, parsed or as the store keeps it
     if isinstance(g79, dict) and f.get("payer_kind") != "medicare" and f.get("actionable") == "correct_and_resubmit":
@@ -778,8 +820,9 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
     elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED") and global_period_remarks(f):
         # CO-97 with N525, or with M144 after an earlier surgery on file (global_period_remarks): the payer put the line inside
         # another surgery's global period. The letter argues what the item's step argues, modifier 79 (a procedure unrelated to
-        # that surgery) with the operative note; never that no NCCI edit bundles the codes, nor a separate lesion, site or
-        # session, which answer a bundle of the same day and are denied again (review of 11 Dec 2026)
+        # that surgery) with the operative note, or the line as billed where it carries 79, 58 or 78 (global_modifier); never
+        # that no NCCI edit bundles the codes, nor a separate lesion, site or session, which answer a bundle of the same day and
+        # are denied again (review of 11 Dec 2026)
         said = global_period_remarks(f)
         g = ev0.get("global_of") if isinstance(ev0, dict) and isinstance(ev0.get("global_of"), dict) else {}
         marks = _marks(f)
@@ -791,12 +834,29 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
         where = (f"{who} counted it as part of the global period of an earlier surgery, CPT {g['code']} on {g['date']}, whose {span} "
                  "covers the date of service." if g.get("code") and g.get("date") else
                  f"{who} counted it as part of the global period of an earlier surgery.")
-        why = (f"CPT {code} was unrelated to that surgery: it treated a different problem or site, as the attached operative note "
-               "documents" + (":\n\n" + "\n".join("  " + p for p in clinical) if clinical else
-                              ": [describe the problem or site it treated, and why it was not part of the earlier surgery's care]."))
+        held = global_modifier(f)
+        if held in ("58", "78"):
+            # billed with 58 or 78: the claim says the line was not unrelated to that surgery, and the letter argues it as
+            # billed, never that it was unrelated or that 79 was left off (review 3 of 13 Dec 2026)
+            prompt = {"58": "[describe how it was staged or planned at the earlier surgery, or how it was more extensive than it]",
+                      "78": "[describe the complication of the earlier surgery and the return to the operating or procedure room to "
+                            "treat it]"}[held]
+            why = (f"CPT {code} was {HELD_WORDS[held]}, as the attached operative note documents"
+                   + (":\n\n" + "\n".join("  " + p for p in clinical) if clinical else f": {prompt}."))
+        else:
+            why = (f"CPT {code} was unrelated to that surgery: it treated a different problem or site, as the attached operative note "
+                   "documents" + (":\n\n" + "\n".join("  " + p for p in clinical) if clinical else
+                                  ": [describe the problem or site it treated, and why it was not part of the earlier surgery's care]."))
         rule79 = "Modifier 79, an unrelated procedure by the same physician during the postoperative period,"
-        if "79" in marks:
+        if held == "79":
             mod = "It was billed with modifier 79, an unrelated procedure by the same physician during the postoperative period, which says the same."
+            want, act = f"We ask that CPT {billed} be reprocessed as billed and paid.", f"reprocess CPT {billed} as billed"
+        elif held:
+            mod = {"58": "It was billed with modifier 58, a staged or related procedure by the same physician during the postoperative "
+                         "period, which is paid apart from the earlier surgery's global payment.",
+                   "78": "It was billed with modifier 78, an unplanned return to the operating or procedure room by the same physician "
+                         "for a related procedure during the postoperative period, which is paid apart from the earlier surgery's "
+                         "global payment."}[held]
             want, act = f"We ask that CPT {billed} be reprocessed as billed and paid.", f"reprocess CPT {billed} as billed"
         elif swap:
             mod = (f"{rule79} applies to it. Modifier{'s' if len(swap) > 1 else ''} {' and '.join(swap)}, which the claim carried, "
