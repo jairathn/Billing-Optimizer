@@ -60,9 +60,15 @@ notes-only commits. None of it is on main. The session works in a second checkou
 
 ## Resume here, 13 Dec (a session picking up the 11 Dec plan below): what is done, what is running
 
-- R0 done in the container of 10 Dec (its private world of 10 Dec is still there; the owner's download of 11 Dec, with
-  the judge's verdicts, is not uploaded yet: asked in the session). The worktrees came back with the counts of 11 Dec
-  16:30. check_push.sh on the branch head 33f71d8: every count 0, the docs test passed.
+- R0 done in the container of 10 Dec (its private world of 10 Dec is still there). The worktrees came back with the
+  counts of 11 Dec 16:30. check_push.sh on the branch head 33f71d8: every count 0, the docs test passed.
+- The owner uploaded the private download of 11 Dec into the session; it is unpacked in the private folder (mode 700).
+  Its store image and EMA's four reports have the hashes of store_image.sha256, so the judge's 162 verdicts match this
+  world's finding ids. Its word lists are merged with this container's (the docs test passes on main with them), its
+  task files are RW_TASKS for check_push.sh, its judge folder is RW_PRIVATE for measure.sh.
+- check_push.sh with the task files found 8 task-file amounts on the branch: all were the cents form matching line
+  numbers and hashes (saved patches' hunk headers and index lines, a `detect.py` line reference). taskvals_check.py no
+  longer looks for the cents form there; planted values in an amount's places are still found (privwords/README.md).
 - R2 step 0, first part, done on merge/money-gaps: the priced-denial test of tests/test_expected_amounts.py, the comment
   of detect._priced_as_first and guard-DE.md's line tell that case in invented figures (list/amounts had already moved
   its own copy of the test to invented figures; the step-4 merge takes that branch's version where the two differ).
