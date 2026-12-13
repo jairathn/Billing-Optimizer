@@ -252,8 +252,13 @@ function faxDrawerHtml(f, r){
     <td>${x.direction==='in' ? '' : `<span class="${x.status==='failed'?'sev-high':x.status==='sent'?'ok':'muted'}">${esc(x.status||'')}</span>`}</td>
     <td class="small muted">${esc(x.summary||x.error||'')}</td><td><a href="/api/faxes/pdf?key=${encodeURIComponent(x.fax_key)}" target="_blank" rel="noopener">PDF</a></td></tr>`;
   // an item whose own next step says not to appeal (paid, settled, credited, reprocessed or waiting) offers no fax; an
-  // appeal sent again after every fax failed waits only because of its own Marked Sent, so that block alone does not stop it
-  const blocked = !!f.appeal_block && !(again && SENT_BLOCKS.has(f.appeal_block));
+  // appeal sent again after every fax failed waits only because of its own Marked Sent, so that block alone does not stop it.
+  // An item the lists call a follow-up or a check first (b.work_again) is read with the block the analysis gives its route
+  // (states.ROUTE_BLOCKS: 'call', 'check_first') where it holds none yet: a store analysed before the trace's two rules
+  // were checks, whose panel already says "Check it before working it" (the review of 11 Dec 2026)
+  const due = ((state.brief && state.brief.work_again) || {})[f.state_rule];
+  const block = f.appeal_block || ({follow: 'call', check: 'check_first'})[due] || '';
+  const blocked = !!block && !(again && SENT_BLOCKS.has(block));
   return `<div class="fax-box" style="margin:8px 0">${can && !blocked ? `<div class="actions" id="fxOneRow"><button id="fxOne">${again ? 'Send the appeal again' : 'Appeal by fax'}</button><span class="small muted">${again
       ? 'Its faxes never got through. It goes to the number saved for the payer now.' : 'You read the packet first; it goes to the payer\'s confirmed number and the item is marked Sent.'}</span></div>` : ''}
     ${list.length ? `<h3 class="small">Faxes</h3><table class="small"><tbody>${list.map(row).join('')}</tbody></table>` : ''}

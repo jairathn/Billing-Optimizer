@@ -2,10 +2,13 @@
 // whatever the lists call the item now (the review of 11 Dec 2026; invented data):
 // - "Send the appeal again" for an appeal whose every fax failed, also once its follow-up came due (follow_up_due, block
 //   'call', which faxes.js SENT_BLOCKS lists for exactly this);
-// - "Appeal by fax" for an open item a store analysed before its block holds under the trace's rule (no block);
 // - the preview of a rate letter, which needs no packet, whatever the state rule (features.js xpFaxPreview).
 // A block still decides (an item whose next step is a check offers no fax), and the lists still call these items a
-// follow-up or a check first (today.js kindFor): only the fax paths go by the signal (signalKindFor).
+// follow-up or a check first (today.js kindFor): only the fax paths go by the signal (signalKindFor). An item under a
+// follow-up or a check first with no block (a store analysed before the trace's two rules were checks) is read with the
+// block the next analysis gives it ('call', 'check_first'), as its panel's next step already says: never "Appeal by fax"
+// beside "Check it before working it", and still "Send the appeal again" once a follow-up came due (the review of 11 Dec
+// 2026, fax-box-before-reanalysis).
 // Usage: node fax_kind_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
@@ -31,8 +34,12 @@ const cases = {
   again_waiting: [item({ status: 'appealed', state_rule: 'work_waiting', appeal_block: 'waiting' }), failed],
   // the same appeal once its follow-up day passed: follow_up_due, block 'call'
   again_due: [item({ status: 'appealed', state_rule: 'follow_up_due', appeal_block: 'call' }), failed],
-  // an open item the trace put back, as a store analysed before its block holds it
+  // an open item the trace put back, as a store analysed before its block holds it (no block): its panel says check first
   open_touched: [item({ status: 'open', state_rule: 'touched_answered', appeal_block: null }), none],
+  open_touched_back: [item({ status: 'open', state_rule: 'touched_unsettled', appeal_block: null }), none],
+  // an open follow-up with no block, and an appeal whose every fax failed once its follow-up came due, with no block
+  open_follow: [item({ status: 'open', state_rule: 'follow_up_due', appeal_block: null }), none],
+  again_due_unblocked: [item({ status: 'appealed', state_rule: 'follow_up_due', appeal_block: null }), failed],
   open_plain: [item({ status: 'open', state_rule: 'open', appeal_block: null }), none],
   // the same item as the analysis now leaves it: its next step is a check, so no fax beside it
   open_checked: [item({ status: 'open', state_rule: 'touched_answered', appeal_block: 'check_first' }), none],
@@ -55,7 +62,10 @@ const d = { querySelector: q => el('d_' + q.replace('#', '')) };
   const checks = {
     again_waiting: out.again_waiting.again && !out.again_waiting.fax,
     again_due: out.again_due.again && out.again_due.listed_as === 'follow',
-    open_touched: out.open_touched.fax && out.open_touched.listed_as === 'check',
+    open_touched: !out.open_touched.fax && !out.open_touched.again && out.open_touched.listed_as === 'check',
+    open_touched_back: !out.open_touched_back.fax && out.open_touched_back.listed_as === 'check',
+    open_follow: !out.open_follow.fax && out.open_follow.listed_as === 'follow',
+    again_due_unblocked: out.again_due_unblocked.again && !out.again_due_unblocked.fax,
     open_plain: out.open_plain.fax && out.open_plain.listed_as === 'note',
     open_checked: !out.open_checked.fax && !out.open_checked.again,
     rate_letters: ['open', 'touched_unsettled', 'follow_up_due'].every(k => out['rate_' + k].preview_open && !out['rate_' + k].asked_for_a_packet),

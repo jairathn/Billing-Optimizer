@@ -1143,7 +1143,8 @@ An item that cannot go is held, with why:
 Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed. Nor is an item the lists
 call "Follow up" or "Check first" ever faxed in bulk, even from a list drawn before the newest analysis: its panel says
 what to do first. A person's own fax from an item's panel goes by the appeal the item is about, whatever the lists call it
-now: an appeal whose every fax failed is offered "Send the appeal again" once its follow-up came due too.
+now: an appeal whose every fax failed is offered "Send the appeal again" once its follow-up came due too. An item whose
+panel says to check it first offers no fax there, even on a site whose newest analysis ran before that rule.
 
 **Setting up the line (once).** The service is SRFax (srfax.com): HIPAA plans, a business associate agreement for healthcare accounts, sending and receiving by an API. Sign up for a plan with a fax number, sign its business associate agreement, then set in the host's settings and redeploy:
 

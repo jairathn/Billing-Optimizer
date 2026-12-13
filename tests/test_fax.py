@@ -1594,9 +1594,11 @@ def _panel_brief(tmp_path) -> str:
 def test_the_panel_offers_a_persons_own_fax_by_the_kind_its_signal_names(tmp_path):
     """The review of 11 Dec 2026: the panel's fax box, the preview of a rate letter, the packet's button and the note's fold
     went by the kind the lists show, while the server's send goes by the signal's (api.appeals_send). An appeal whose
-    every fax failed lost "Send the appeal again" once its follow-up came due, an open item the trace held lost "Appeal by
-    fax", and a rate letter under such a rule was told to build a packet it never has. tests/fax_kind_check.js, invented
-    rows; the server's half: tests/test_api_review.py (the appeal sent again once its follow-up came due)."""
+    every fax failed lost "Send the appeal again" once its follow-up came due, and a rate letter under such a rule was told
+    to build a packet it never has. An item the trace put back is a check first, so its box offers no fax, also on a store
+    analysed before its block was given (its panel says check first then too: the review of 11 Dec 2026).
+    tests/fax_kind_check.js, invented rows; the server's half: tests/test_api_review.py (the appeal sent again once its
+    follow-up came due)."""
     import os
     import shutil
     import subprocess
@@ -1617,3 +1619,8 @@ def test_the_panel_offers_a_persons_own_fax_by_the_kind_its_signal_names(tmp_pat
     assert "kind = state.brief ? signalKindFor(state.brief, f) : ''" in preview
     assert "const kind = state.brief ? signalKindFor(state.brief, f) : '', b = d.querySelector('#builderFold');" in src["index.html"]
     assert not re.search(r"(?<![A-Za-z])kindFor\(", src["faxes.js"])
+    # an item under a follow-up or a check first with no block yet is read with the block the analysis gives its route
+    # (states.ROUTE_BLOCKS: a follow-up's route is 'call', a check's 'decide'): the box's copy of those two is the server's
+    from remitwatch import states
+    m = re.search(r"\(\{follow: '(\w+)', check: '(\w+)'\}\)\[due\]", src["faxes.js"])
+    assert m and (m.group(1), m.group(2)) == (states.ROUTE_BLOCKS["call"], states.ROUTE_BLOCKS["decide"])
