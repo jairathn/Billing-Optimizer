@@ -3,7 +3,7 @@
 # compared with the original world's (gold_check.py; its reviewers' part only when $RW_PRIVATE/gold.json exists), the
 # weekly self-audit (../probes/audit_probe.py, audit_out.json) and its gap lines by holding (../probes/gap_holdings.py,
 # gaps_out.json). Prints aggregates only; the copy is deleted unless KEEP_COPY=1.
-# usage: RW_PRIV=<private folder> [RW_PRIVATE=<private folder holding gold.json>] [KEEP_COPY=1] [REUSE_OUT=1] \
+# usage: RW_PRIV=<private folder> [RW_PRIVATE=<private folder holding gold.json>] [KEEP_COPY=1] [REUSE_OUT=1] [GOLD_TODAY=<day>] \
 #        bash measure.sh <code tree> <world.sqlite> <ema_ledger.sqlite> <out dir> <original world.sqlite>
 # ORIGINAL is the world whose Work now the measured one is compared with: for a branch, main's measured copy of the same
 # world (measure main first with KEEP_COPY=1); for main's own run, "-" (no comparison: an uncycled world has no
@@ -81,10 +81,13 @@ step="reading detect.OWNER_WORK_SIGNALS from the tree"
 OWNERS='import sys; sys.path.insert(0, sys.argv[1]); import remitwatch.detect as d; print(",".join(d.OWNER_WORK_SIGNALS))'
 TMPDIR=$OUT/tmp python3 -I -B -c "$OWNERS" "$TREE" > owner_signals.txt
 GOLD=/nonexistent; [ -n "${RW_PRIVATE:-}" ] && GOLD="$RW_PRIVATE/gold.json"
+# The lists are compared as the page showed them on the judge read's day (GOLD_TODAY, 11 Dec): a waiting item whose
+# follow-up came due by then was on it. With the cycle's own day (24 Nov), 6 of the 162 judged items (drawn ones,
+# waiting with a follow-up due between the two days) read as "not on the original Work now" and were not checked.
 if [ "$ORIG" = - ]; then echo "no ORIGINAL: no list comparison" > gold_out.txt; else
 BEFORE=; [ -f "$(dirname "$ORIG")/owner_signals.txt" ] && BEFORE=$(cat "$(dirname "$ORIG")/owner_signals.txt")
 GOLD_EXCLUDE_BEFORE=$BEFORE GOLD_EXCLUDE_AFTER=$(cat owner_signals.txt) \
-  python3 -I -B "$HERE/gold_check.py" "$ORIG" "$OUT/world.sqlite" 2026-11-24 "$GOLD" > gold_out.txt || echo "gold_check failed: gold_out.txt"
+  python3 -I -B "$HERE/gold_check.py" "$ORIG" "$OUT/world.sqlite" "${GOLD_TODAY:-2026-12-11}" "$GOLD" > gold_out.txt || echo "gold_check failed: gold_out.txt"
 fi
 step="the audit probe (audit_err.txt)"
 python3 -I -B "$HERE/../probes/audit_probe.py" "$TREE" "$OUT/world.sqlite" "$OUT/ema_ledger.sqlite" 2026-11-24 "$OUT/tmp_audit" > audit_out.json 2> audit_err.txt

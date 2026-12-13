@@ -66,6 +66,11 @@ notes-only commits. None of it is on main. The session works in a second checkou
   Its store image and EMA's four reports have the hashes of store_image.sha256, so the judge's 162 verdicts match this
   world's finding ids. Its word lists are merged with this container's (the docs test passes on main with them), its
   task files are RW_TASKS for check_push.sh, its judge folder is RW_PRIVATE for measure.sh.
+- main measured again on world3 here (the private m_main, kept as the head's ORIGINAL): its self-audit equals the
+  package's run of 11 Dec in all 88 figures (51% of lines on a list; precision 97.6%). The judge's part of measure.sh
+  now compares the lists on the read's day (GOLD_TODAY, 11 Dec): the judge drew from the page as it stood then, and
+  with the cycle's day (24 Nov) 6 drawn items, waiting with a follow-up due between the two days, were not checked. On
+  main against itself it reads all 162: R 107 kept, W 16 listed, S 26, A 11 (one already within $5 or 5%), U 2.
 - check_push.sh with the task files found 8 task-file amounts on the branch: all were the cents form matching line
   numbers and hashes (saved patches' hunk headers and index lines, a `detect.py` line reference). taskvals_check.py no
   longer looks for the cents form there; planted values in an amount's places are still found (privwords/README.md).
