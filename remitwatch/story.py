@@ -2404,7 +2404,35 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
         payer = f.get("payer_group") or "the payer"
         from . import appeals
         chg = appeals.named_change(f)
-        if chg and chg["add"] == "79":
+        if chg and chg.get("supply"):
+            # what a missing-information remark says the claim went out without: the dispute supplies it (review of 11 Dec 2026)
+            what, needs_, ask_ = {
+                "diagnosis": ("the claim's diagnosis was missing or invalid", note + " showing the condition treated",
+                              "with the diagnosis of the condition treated listed first, as the note records it"),
+                "taxonomy": ("the billing provider's taxonomy on the claim was missing or invalid",
+                             f"the billing provider's taxonomy as enrolled with {payer}", f"with the billing provider's taxonomy as enrolled with {payer}"),
+                "referrer": ("the referring or ordering provider on the claim was missing or invalid",
+                             "the referral or order naming the referring or ordering provider",
+                             "with the referring or ordering provider's name and NPI, from the referral or order"),
+            }[chg["supply"]]
+            return ([needs_], f"ask {payer} to reprocess {code} {ask_}: the remark, {_rarc_words(chg.get('remark'))}, says {what}. If "
+                              f"{payer} takes no change past its corrected-claim limit, let it go.")
+        if chg and chg.get("add") == "24":
+            # a post-op visit billed with no modifier (stakes.postop_of): 24, and only for a problem unrelated to that surgery
+            post = chg.get("postop") or {}
+            return ([note + " showing a problem unrelated to the earlier surgery"],
+                    f"only if the note shows a problem unrelated to the {post.get('procedure')} of {day(post.get('procedure_date'))}, whose "
+                    f"{post.get('global_days')}-day global period {code} falls in, ask {payer} to reprocess {code} with modifier 24 added. A "
+                    f"post-op visit of that surgery is in its payment: if the note shows the visit was its own care, or {payer} takes no "
+                    "change past its corrected-claim limit, let it go.")
+        if chg and chg.get("add") == "25" and not chg.get("replaces"):
+            # a visit billed with no modifier beside a same-day procedure (the rule's own title): 25, left off the claim
+            return ([note + " showing a significant, separately identifiable evaluation"],
+                    f"ask {payer} to reprocess {code} with modifier 25 added: the claim sent it with no modifier beside the same-day "
+                    f"{', '.join(chg.get('same') or []) or 'procedure'}, and 25 says the visit was a significant, separately identifiable "
+                    f"evaluation beyond the procedure's own. If the note shows no evaluation beyond the procedure's own, or {payer} takes "
+                    "no change past its corrected-claim limit, let it go.")
+        if chg and chg.get("add") == "79":
             # the 79 a paid line of the same claim carries, left off this one (detect.global_79_twin): as billed, without it, is
             # what the payer denied (review of 11 Dec 2026)
             said = _carcs(fx) + (f" with {chg['remark']}" if chg.get("remark") else "")

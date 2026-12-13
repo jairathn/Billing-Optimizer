@@ -92,6 +92,8 @@ RARC: dict[str, str] = {
     "N142": "The original claim was denied; resubmit a new claim, not a replacement", "N174": "This is not a covered service/procedure/equipment/bed; patient is liable",
     "N179": "Additional information has been requested from the member", "N185": "Alert: do not resubmit this claim; a replacement claim is being processed",
     "N198": "Rendering provider must be affiliated with the pay-to provider", "N255": "Missing/incomplete/invalid billing provider taxonomy",
+    "N264": "Missing/incomplete/invalid ordering provider name", "N265": "Missing/incomplete/invalid ordering provider primary identifier",
+    "N285": "Missing/incomplete/invalid referring provider name", "N286": "Missing/incomplete/invalid referring provider primary identifier",
     "N381": "Alert: consult contractual agreement for restrictions/billing/payment information", "N390": "This service/report cannot be billed separately",
     "N408": "This payer does not cover deductibles assessed by a previous payer", "N418": "Misrouted claim; see the payer's claim submission instructions",
     "N431": "Not covered with this procedure", "N463": "Missing support data for claim", "N519": "Invalid combination of HCPCS modifiers",

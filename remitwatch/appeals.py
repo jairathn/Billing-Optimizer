@@ -144,6 +144,24 @@ LATE_79_NEXT = ("Do not send a corrected claim: the payer's limit for one has pa
 LATE_25_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the visit note before its "
                 "window to dispute closes: ask it to reprocess the visit with modifier 25 in place of 57 (the day's procedures have a 0- or "
                 "10-day global period, so 57 does not apply); let it go if the note shows no separate evaluation.")
+LATE_ADD_25_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the visit note before its "
+                    "window to dispute closes: ask it to reprocess the visit with modifier 25 added (the claim sent it with no modifier "
+                    "beside a same-day procedure); let it go if the note shows no separate evaluation.")
+LATE_24_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Only if the visit note shows a problem unrelated to "
+                "the earlier surgery whose global period the visit fell in, dispute its answer before its window to dispute closes: ask it "
+                "to reprocess the visit with modifier 24 added. A post-op visit of that surgery is in its payment: let it go.")
+# a late dispute of a claim a missing-information remark says went out without something (named_change's 'supply')
+LATE_SUPPLY_NEXT = {
+    "diagnosis": ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the visit note before its "
+                  "window to dispute closes: ask it to reprocess the line with the diagnosis of the condition treated listed first, which the "
+                  "remark says was missing or invalid on the claim."),
+    "taxonomy": ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer before its window to dispute "
+                 "closes: ask it to reprocess the claim with the billing provider's taxonomy as enrolled with the payer, which the remark "
+                 "says was missing or invalid on the claim."),
+    "referrer": ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the referral or order before "
+                 "its window to dispute closes: ask it to reprocess the line with the referring or ordering provider's name and NPI, which "
+                 "the remark says were missing or invalid on the claim."),
+}
 AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit note: it paid its other lines denied the same way as "
                   "billed (the item names them). Do not send a corrected claim changing the modifier.")
 GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim; let it "
@@ -207,7 +225,7 @@ def next_step(f: dict) -> str | None:
         return LATE_FIX_NEXT
     if late_dispute(f):
         chg = named_change(f)
-        text = (LATE_79_NEXT if chg["add"] == "79" else LATE_25_NEXT) if chg else LATE_DISPUTE_NEXT
+        text = _late_change_next(chg) if chg else LATE_DISPUTE_NEXT
         return f"{text} {UNCONFIRMED_LIMIT_NEXT}" if limit_unconfirmed(f) else text
     if as_billed(f):
         return AS_BILLED_NEXT
@@ -410,14 +428,24 @@ def late_fix(f: dict) -> bool:
             and work_type(f.get("signal"), f.get("actionable"), f.get("carc")) in LATE_FIX_FROM)
 
 
+# The remarks that say what a claim went out without, by what it lacked (story._corrected_change reads the same ones to say
+# what a corrected claim supplies): a late dispute asks for it (named_change's 'supply')
+SUPPLY_RARCS = (("diagnosis", frozenset({"MA63", "M64", "M76", "M81"})), ("taxonomy", frozenset({"N255"})),
+                ("referrer", frozenset({"N285", "N286", "N264", "N265"})))
+
+
 def named_change(f: dict) -> dict | None:
     """The change to the line the item's own facts name, where the rules know how it went out wrong: modifier 79 left off a
     line denied inside another surgery's global period while a paid line of the same claim and day carries it
-    (detect.global_79_twin: {'add': '79', 'twin', 'remark'}), or modifier 57 on a visit whose same-day procedures all have a
+    (detect.global_79_twin: {'add': '79', 'twin', 'remark'}); modifier 57 on a visit whose same-day procedures all have a
     0- or 10-day global period, where 25 is the modifier (EM_BUNDLED_MOD57_MINOR, or a modifier denial whose evidence names
-    such a day: {'add': '25', 'replaces': '57', 'same'}). None where only the note can say. A dispute past the payer's
-    corrected-claim limit asks for that change, never for the line as billed, which is what the payer denied (review of 11
-    Dec 2026)."""
+    such a day: {'add': '25', 'replaces': '57', 'same'}); a visit billed with no modifier beside a same-day procedure, which
+    takes 25 ({'add': '25', 'same'}), or inside the same clinician's earlier surgery's global period with no procedure that
+    day, which takes 24 and only for an unrelated problem (EM_BUNDLED_NO_MODIFIER, stakes.postop_of: {'add': '24',
+    'postop'}); or what a missing-information remark says the claim lacked: the diagnosis of the condition treated, the
+    billing provider's taxonomy, the referring or ordering provider (DENIED_MISSING_INFO: {'supply': what, 'remark'}).
+    None where only the note can say. A dispute past the payer's corrected-claim limit asks for that change, never for the
+    line as billed, which is what the payer denied (reviews of 11 Dec 2026)."""
     from .codes import GLOBAL_DAYS
     from .states import _ev
     sig = f.get("signal") or ""
@@ -431,7 +459,30 @@ def named_change(f: dict) -> dict | None:
     minor = bool(same) and all((GLOBAL_DAYS.get(c) or 0) in (0, 10) for c in same)
     if sig == "EM_BUNDLED_MOD57_MINOR" or (sig == "DENIED_MISSING_MODIFIER" and "57" in mods and minor):
         return {"add": "25", "replaces": "57", "same": [c for c in same if GLOBAL_DAYS.get(c) in (0, 10)] or same}
+    if sig == "EM_BUNDLED_NO_MODIFIER":
+        # the rule's own title: billed with a procedure and no modifier 25; a post-op visit (story._corrected_change reads it
+        # first, through stakes.postop_step) takes 24 instead, and only for a problem unrelated to that surgery
+        post = ev.get("postop")
+        if isinstance(post, dict) and post.get("procedure"):
+            return {"add": "24", "postop": post}
+        return {"add": "25", "same": same}
+    if sig == "DENIED_MISSING_INFO":
+        rarcs = {x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()}
+        for what, said in SUPPLY_RARCS:
+            if rarcs & said:
+                return {"supply": what, "remark": sorted(rarcs & said)[0]}
     return None
+
+
+def _late_change_next(chg: dict) -> str:
+    """The Worklist's and the item box's "What to do" for a late dispute asking for the change named_change gives."""
+    if chg.get("supply"):
+        return LATE_SUPPLY_NEXT[chg["supply"]]
+    if chg.get("add") == "79":
+        return LATE_79_NEXT
+    if chg.get("replaces") == "57":
+        return LATE_25_NEXT
+    return LATE_24_NEXT if chg.get("add") == "24" else LATE_ADD_25_NEXT
 
 
 def limit_unconfirmed(f: dict) -> bool:
@@ -540,7 +591,46 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
                 f"{CARC.get(f.get('carc') or '', '')}" + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}"
                                                            if f.get("rarc") else "") + ".")
         note = ("\n\n" + "\n".join("  " + p for p in clinical)) if clinical else ""
-        if chg["add"] == "79":
+        if chg.get("supply"):
+            # what a missing-information remark says the claim went out without: the dispute supplies it
+            what, blank, want, encl = {
+                "diagnosis": ("the claim's diagnosis was missing or invalid", "The condition treated, as the attached note documents, "
+                              "is [the diagnosis code and its description]", "with that diagnosis listed first",
+                              ["Complete progress or procedure note for the date of service, signed"]),
+                "taxonomy": ("the billing provider's taxonomy on the claim was missing or invalid", "The billing provider's taxonomy, as "
+                             "enrolled with the plan, is [the taxonomy code]", "with that taxonomy", []),
+                "referrer": ("the referring or ordering provider on the claim was missing or invalid", "The referring or ordering provider "
+                             "is [the provider's name and NPI], as the attached referral or order documents", "with that provider",
+                             ["The referral or order naming the referring or ordering provider"]),
+            }[chg["supply"]]
+            body = "\n".join([said, "", f"The remark says {what}. {blank}." + (note if chg["supply"] == "diagnosis" else ""), "",
+                              f"We ask that CPT {code} be reprocessed {want} and paid."])
+            named = {"diagnosis": "with the diagnosis named above listed first", "taxonomy": "with the taxonomy named above",
+                     "referrer": "with the referring or ordering provider named above"}[chg["supply"]]
+            ask = f"Requested action: reprocess CPT {code} {named} and pay the allowed amount of {money(f.get('expected_cents'))}."
+            attachments += encl
+        elif chg.get("add") == "24":
+            # a post-op visit billed with no modifier (stakes.postop_of): 24, and only for a problem unrelated to that surgery
+            post = chg.get("postop") or {}
+            span = f"{post['global_days']}-day global period" if post.get("global_days") else "global period"
+            why = (f"The visit, CPT {code}, treated a problem unrelated to the earlier surgery, CPT {post.get('procedure')} on "
+                   f"{post.get('procedure_date')}, whose {span} the date of service falls in, as the attached note documents"
+                   + (":" + note if note else ": [describe the unrelated problem evaluated and managed]."))
+            body = "\n".join([said, "", why, "", "Modifier 24, an unrelated evaluation during a postoperative period, applies to it and "
+                              "was left off the claim.", "", f"We ask that CPT {code} be reprocessed with modifier 24 and paid."])
+            ask = f"Requested action: reprocess CPT {code} with modifier 24 and pay the allowed amount of {money(f.get('expected_cents'))}."
+            attachments += ["Complete progress note for the date of service, signed"]
+        elif chg.get("add") == "25" and not chg.get("replaces"):
+            # a visit billed with no modifier beside a same-day procedure: 25, left off the claim
+            same_day = ", ".join(chg.get("same") or []) or "procedure"
+            why = (f"The visit, CPT {code}, was a significant, separately identifiable evaluation beyond the pre-procedure work of the "
+                   f"same-day {same_day}, as the attached note documents" + (":" + note if note else ": [describe the separate problem "
+                                                                                      "evaluated and managed]."))
+            body = "\n".join([said, "", why, "", "Modifier 25 says so, and it was left off the claim.", "",
+                              f"We ask that CPT {code} be reprocessed with modifier 25 and paid."])
+            ask = f"Requested action: reprocess CPT {code} with modifier 25 and pay the allowed amount of {money(f.get('expected_cents'))}."
+            attachments += ["Complete progress note for the date of service, signed", "Procedure note for the same-day procedure"]
+        elif chg["add"] == "79":
             why = (f"CPT {code} was unrelated to the earlier surgery whose global period the date of service falls in, as the attached "
                    "operative note documents" + (":" + note if note else ": [describe the site or problem it treated, and why it was not "
                                                                         "part of the earlier surgery's care]."))

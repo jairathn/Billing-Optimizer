@@ -389,3 +389,146 @@ def test_the_late_dispute_says_whether_the_corrected_claim_limit_is_confirmed(co
         assert words.startswith("Do not send a corrected claim: Testcare Health's limit for one passed on May 31, 2026 (an estimate, not "
                                 "confirmed for this practice: if the participation agreement allows a corrected claim later"), words
         assert appeals.next_step(f) == appeals.LATE_DISPUTE_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, appeals.next_step(f)
+
+
+# ------------------------------------------------------- a line the item's own facts say went out wrong, past the limit
+def _no_modifier_day(w: World) -> None:
+    """The plan's usual rates; then one claim: a Mohs stage (a 0-day global period) paid, and the visit of the same day
+    billed with no modifier, denied CO-97 as bundled into it, answered Apr 6."""
+    w.remit(usual("99215", "260.00", "150.00", 100, dos="20260202") + usual("17311", "650.00", "500.00", 200, dos="20260202"),
+            "20260216", **PLAN)
+    lines = (sv("17311", "650.00", "500.00", 1, "CAS*CO*45*150.00~", DOS, allowed="500.00")
+             + sv("99215", "260.00", "0.00", 1, "CAS*CO*97*260.00~", DOS))
+    w.remit([clm(VISIT, "1", "910.00", "500.00", lines, who=who(900), payer_ctl="UH900A", dos=DOS)], "20260406", **PLAN)
+
+
+def _postop_visit_day(w: World) -> None:
+    """The plan's usual rates; an incision and drainage (a 10-day global period) on Mar 1, paid; then the same patient's visit
+    on Mar 4, alone on its claim with no modifier and no procedure that day, denied CO-97 with M144, answered Apr 6: a post-op
+    visit (stakes.postop_of)."""
+    w.remit(usual("99214", "200.00", "120.00", 100, dos="20260202") + usual("10060", "150.00", "95.00", 200, dos="20260202"),
+            "20260216", **PLAN)
+    drain = sv("10060", "150.00", "95.00", 1, "CAS*CO*45*55.00~", "20260301", allowed="95.00")
+    w.remit([clm("CB0000902C017", "1", "150.00", "95.00", drain, who=who(900), payer_ctl="UH902A", dos="20260301")], "20260320", **PLAN)
+    visit = sv("99214", "200.00", "0.00", 1, "CAS*CO*97*200.00~LQ*HE*M144~", "20260304")
+    w.remit([clm(VISIT, "1", "200.00", "0.00", visit, who=who(900), payer_ctl="UH900A", dos="20260304")], "20260406", **PLAN)
+
+
+def _info_day(remark: str):
+    def build(w: World) -> None:
+        """The plan's usual rate; then one claim: a visit denied CO-16 with `remark`, answered Apr 6."""
+        w.remit(usual("99214", "200.00", "120.00", 100, dos="20260202"), "20260216", **PLAN)
+        visit = sv("99214", "200.00", "0.00", 1, f"CAS*CO*16*200.00~LQ*HE*{remark}~", DOS)
+        w.remit([clm(VISIT, "1", "200.00", "0.00", visit, who=who(900), payer_ctl="UH900A", dos=DOS)], "20260406", **PLAN)
+    return build
+
+
+NAMED = {
+    # case: (build, signal, the dispute the step asks for, what the letter asks for, the "What to do" constant's name)
+    "no_modifier": (_no_modifier_day, "EM_BUNDLED_NO_MODIFIER", "ask UHC Medicare Advantage to reprocess 99215 with modifier 25 added",
+                    "We ask that CPT 99215 be reprocessed with modifier 25 and paid.", "LATE_ADD_25_NEXT"),
+    "postop": (_postop_visit_day, "EM_BUNDLED_NO_MODIFIER", "only if the note shows a problem unrelated to the 10060 of Mar 1, 2026, "
+               "whose 10-day global period 99214 falls in, ask UHC Medicare Advantage to reprocess 99214 with modifier 24 added",
+               "We ask that CPT 99214 be reprocessed with modifier 24 and paid.", "LATE_24_NEXT"),
+    "diagnosis": (_info_day("M76"), "DENIED_MISSING_INFO", "ask UHC Medicare Advantage to reprocess 99214 with the diagnosis of the "
+                  "condition treated listed first", "We ask that CPT 99214 be reprocessed with that diagnosis listed first and paid.",
+                  "diagnosis"),
+    "referrer": (_info_day("N286"), "DENIED_MISSING_INFO", "ask UHC Medicare Advantage to reprocess 99214 with the referring or ordering "
+                 "provider's name and NPI", "We ask that CPT 99214 be reprocessed with that provider and paid.", "referrer"),
+    "taxonomy": (_info_day("N255"), "DENIED_MISSING_INFO", "ask UHC Medicare Advantage to reprocess 99214 with the billing provider's "
+                 "taxonomy as enrolled with UHC Medicare Advantage", "We ask that CPT 99214 be reprocessed with that taxonomy and paid.",
+                 "taxonomy"),
+}
+
+
+def _todo(name: str) -> str:
+    from remitwatch import appeals
+    return appeals.LATE_SUPPLY_NEXT[name] if name in appeals.LATE_SUPPLY_NEXT else getattr(appeals, name)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", sorted(NAMED))
+def test_past_the_limit_a_line_its_own_facts_say_went_out_wrong_is_disputed_with_the_change_never_as_billed(tmp_path, kind, case):
+    """Past the plan's corrected-claim limit, a line whose rule says how it went out wrong is disputed with that change, never
+    as billed, which is what the plan denied: a visit billed with no modifier beside a same-day procedure (the rule's own
+    title: no modifier 25) asks for 25; a post-op visit asks for 24, only for an unrelated problem; a missing-information
+    remark asks for what it names (the diagnosis, the referring provider, the billing provider's taxonomy). The step, the
+    packet the fax sends and the export's "What to do" say the same; the amount stays the item's."""
+    from remitwatch import appeals
+    build, signal, asks, letter_asks, todo = NAMED[case]
+    w = World(tmp_path, kind)
+    build(w)
+    w.run(today=LATE)
+    f = _item(w, signal)
+    assert (f["work_state"], f["state_rule"], f["late_kind"]) == ("work_now", "open_late", "appeal"), f["state_basis"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+    words = " ".join([nxt["action"]] + list(nxt["steps"]) + list(nxt["needs"]))
+    assert nxt["route"] == "appeal" and nxt["action"].startswith("Do not send a corrected claim"), nxt["action"]
+    assert f"Dispute it with UHC Medicare Advantage: {asks}" in nxt["action"], nxt["action"]
+    assert "as billed" not in words and "billed correctly" not in words, words
+    assert nxt["expected_cents"] == f["shortfall_cents"] and f["shortfall_cents"] > 0, (nxt["expected_cents"], f["shortfall_cents"])
+    g = dict(f, evidence=json.loads(f["evidence"]))
+    for row in (g, f):                  # parsed, or as the store row keeps it (the export)
+        assert appeals.next_step(row) == _todo(todo) + " " + appeals.UNCONFIRMED_LIMIT_NEXT, appeals.next_step(row)
+    p = appeals.build_packet({"finding": g, "remit": {}, "claim": {}, "lines": []})
+    assert p["corrected_claim_instructions"] is None, p["corrected_claim_instructions"]
+    assert "billed correctly" not in p["letter"] and "as billed" not in p["letter"] and letter_asks in p["letter"], p["letter"]
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_inside_the_limit_a_visit_with_no_modifier_is_still_the_corrected_claim_adding_25(tmp_path, kind):
+    """The real case the dispute leaves alone: inside the corrected-claim limit the visit is the corrected claim adding 25, as
+    before, and its packet carries the correction."""
+    from remitwatch import appeals
+    w = World(tmp_path, kind)
+    _no_modifier_day(w)
+    w.run(today=EARLY)
+    f = _item(w, "EM_BUNDLED_NO_MODIFIER")
+    assert f["state_rule"] == "open", f["state_basis"]
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=EARLY)
+    assert nxt["route"] == "corrected" and nxt["action"].startswith("Add modifier 25 to 99215"), nxt["action"]
+    assert appeals.next_step(f) is None
+    p = appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})
+    assert "Append modifier 25 to 99215" in (p["corrected_claim_instructions"] or ""), p["corrected_claim_instructions"]
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_past_the_limit_a_records_remark_is_still_disputed_as_billed_with_the_records(tmp_path, kind):
+    """The other real case left alone: a remark asking for records says nothing went out wrong on the claim. Past the limit
+    it is disputed as billed, with the records the remark asks for, as before."""
+    w = World(tmp_path, kind)
+    _info_day("N29")(w)
+    w.run(today=LATE)
+    f = _item(w, "DENIED_MISSING_INFO")
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+    assert "Dispute it with UHC Medicare Advantage: where the note supports 99214 as billed" in nxt["action"], nxt["action"]
+    w.store.close()
+
+
+def test_the_dispute_reads_the_remarks_the_corrected_claim_reads():
+    """The missing-information remarks the dispute supplies are ones the corrected claim's step reads the same way."""
+    from remitwatch import appeals
+    sets = dict(appeals.SUPPLY_RARCS)
+    assert sets["diagnosis"] <= story._DIAGNOSIS_RARCS and sets["referrer"] <= story._REFERRER_RARCS and sets["taxonomy"] == {"N255"}
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_each_hosts_letter_and_export_ask_for_the_25_past_the_limit(host, tmp_path, monkeypatch):
+    """Through the site, on the server's store and on the serverless dashboard's copy: the packet of the visit billed with no
+    modifier asks for 25 and never says the claim was billed correctly, and the Worklist export's "What to do" says the same."""
+    import csv
+    import io
+
+    from remitwatch import appeals
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _no_modifier_day(w)
+    w.run(today=LATE)
+    fid = _item(w, "EM_BUNDLED_NO_MODIFIER")["finding_id"]
+    c = _send_site(w, host, tmp_path, monkeypatch, LATE)
+    p = c.get(f"/api/appeal/{fid}").json()
+    assert "billed correctly" not in p["letter"] and "We ask that CPT 99215 be reprocessed with modifier 25 and paid." in p["letter"], p["letter"]
+    table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
+    (row,) = [r for r in table if r["Code"] == "99215"]
+    assert row["What to do"] == appeals.LATE_ADD_25_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, row["What to do"]
