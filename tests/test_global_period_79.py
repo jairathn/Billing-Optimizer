@@ -39,16 +39,17 @@ TODAY = "2026-05-01"
 
 
 def _graft_days(w: World, payer: dict = MEDICARE, *, graft_mods: str = "79", graft_paid: bool = True, line_mods: str = "",
-                remark: str = "M144") -> None:
+                remark: str = "M144", graft_remark: str = "") -> None:
     """The payer's usual rates; a graft (90-day global) with its site preparation on Mar 2, both paid; then on Mar 10 the
-    same patient's second graft billed with `graft_mods`, paid unless `graft_paid` is False, and its site preparation billed
-    with `line_mods`, denied CO-97 with `remark`, answered Apr 14."""
+    same patient's second graft billed with `graft_mods`, paid unless `graft_paid` is False (with `graft_remark` on it), and
+    its site preparation billed with `line_mods`, denied CO-97 with `remark`, answered Apr 14."""
     w.remit(usual("15220", "800.00", "600.00", 100, dos="20260202") + usual("15002", "400.00", "300.00", 200, dos="20260202"),
             "20260216", **payer)
     first = (sv("15220", "800.00", "480.00", 1, "CAS*CO*45*200.00~CAS*PR*2*120.00~", FIRST_DOS, allowed="600.00")
              + sv("15002", "400.00", "240.00", 1, "CAS*CO*45*100.00~CAS*PR*2*60.00~", FIRST_DOS, allowed="300.00", mods="51"))
     w.remit([clm(FIRST, "1", "1200.00", "720.00", first, who=who(950), payer_ctl="MC950A", dos=FIRST_DOS)], "20260320", **payer)
-    graft = (sv("15220", "800.00", "480.00", 1, "CAS*CO*45*200.00~CAS*PR*2*120.00~", DOS, allowed="600.00", mods=graft_mods)
+    graft = (sv("15220", "800.00", "480.00", 1, "CAS*CO*45*200.00~CAS*PR*2*120.00~" + (f"LQ*HE*{graft_remark}~" if graft_remark else ""),
+                DOS, allowed="600.00", mods=graft_mods)
              if graft_paid else sv("15220", "800.00", "0.00", 1, "CAS*CO*97*800.00~LQ*HE*M144~", DOS, mods=graft_mods))
     rmk = f"LQ*HE*{remark}~" if remark else ""
     prep = sv("15002", "400.00", "0.00", 1, f"CAS*CO*97*400.00~{rmk}", DOS, mods=line_mods)
@@ -376,6 +377,34 @@ def test_the_medicare_reopening_names_where_the_20_percent_goes_once_paid(tmp_pa
     assert nxt["route"] == "corrected" and nxt["expected_cents"] == f["shortfall_cents"], nxt["route"]
     assert any(s.startswith("Once Medicare KY (CGS J15) pays it, bill its 20 percent coinsurance to the patient's secondary payer, if "
                             "the patient has one, or to the patient") for s in nxt["steps"]), nxt["steps"]
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("qmb", ["N781", "N782", "N783"])
+def test_a_qualified_medicare_beneficiarys_20_percent_is_never_billed_to_the_patient(tmp_path, kind, qmb):
+    """Medicare's remittance marks a Qualified Medicare Beneficiary on the claim's paid line (N781, N782 or N783: no
+    deductible, coinsurance or copayment may be collected from the patient). With no crossover and no secondary payer known,
+    the reopening's step never says to bill the 20 percent to the patient: it goes to Medicaid, never to the patient. The
+    route, the amount and the reopening do not change, and the dashboard's copy says the same."""
+    from tests.test_story import dashboard_copy
+    w = World(tmp_path, kind)
+    _graft_days(w, graft_remark=qmb)
+    w.run(today=TODAY)
+    f = _item(w)
+    nxt = story.next_step(w.store.conn, f["finding_id"], today=TODAY)
+    assert nxt["route"] == "corrected" and nxt["expected_cents"] == f["shortfall_cents"], nxt["route"]
+    assert nxt["action"].startswith("Ask Medicare KY (CGS J15) for a reopening to add modifier 79 to 15002"), nxt["action"]
+    words = _words(nxt)
+    assert "or to the patient" not in words, nxt["steps"]
+    assert any(s.startswith("Once Medicare KY (CGS J15) pays it, never bill its 20 percent coinsurance to the patient: Medicare's "
+                            f"remittance marks the patient as a Qualified Medicare Beneficiary ({qmb})") and "Medicaid" in s
+               for s in nxt["steps"]), nxt["steps"]
+    if kind == "file":
+        copy = dashboard_copy(w.store, tmp_path)
+        there = story.next_step(copy.conn, f["finding_id"], today=TODAY)
+        assert there["steps"] == nxt["steps"], there["steps"]
+        copy.close()
     w.store.close()
 
 

@@ -2372,6 +2372,11 @@ def _surgery_days(conn: sqlite3.Connection, f: dict, days: list) -> set:
     return out
 
 
+# Medicare's remarks that the patient is a Qualified Medicare Beneficiary: no deductible (N781), coinsurance (N782) or
+# copayment (N783) may be collected from the patient; it may be billed to Medicaid
+QMB_RARCS = frozenset({"N781", "N782", "N783"})
+
+
 def _staged_words(f: dict, surgery: str = "that surgery") -> tuple[str, str]:
     """What a procedure inside an earlier surgery's global period takes when it was not unrelated to that surgery but is still
     paid outside its package (appeals.STAGED_WORDS, RETURN_WORDS: 58, or 78 where the payer pays that; review 2 of 12 Dec
@@ -2982,9 +2987,16 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                     xo = next((x.get("crossover") for x in fx["r835"]["rows"] if x.get("crossover")), None)
                     sec = next((ln.get("secondary_payer") for ln in fx["ema"]["lines"] if ln.get("secondary_payer")
                                 and str(ln.get("secondary_payer")).strip().lower() not in ("none", "-", "")), None)
+                    # a Qualified Medicare Beneficiary (Medicare's own remark on the bill's lines or claims) owes no Medicare
+                    # deductible, coinsurance or copayment: it is never billed to the patient (review 2 of 12 Dec 2026)
+                    qmb = sorted({c for x in list(fx["r835"]["rows"]) + list(fx["r835"].get("day_rows") or [])
+                                  for c in list(x.get("rmk") or []) + list(x.get("crmk") or []) if c in QMB_RARCS})
                     steps.append(f"Once {grp} pays it, its 20 percent coinsurance goes to {xo} on Medicare's crossover, as the claim's "
                                  "first answer did: check that it arrives." if xo else
                                  f"Once {grp} pays it, bill its 20 percent coinsurance to the secondary payer, {sec}." if sec else
+                                 f"Once {grp} pays it, never bill its 20 percent coinsurance to the patient: Medicare's remittance marks "
+                                 f"the patient as a Qualified Medicare Beneficiary ({', '.join(qmb)}), who owes no Medicare deductible, "
+                                 "coinsurance or copayment. Bill it to the patient's Medicaid." if qmb else
                                  f"Once {grp} pays it, bill its 20 percent coinsurance to the patient's secondary payer, if the patient "
                                  "has one, or to the patient.")
             else:
