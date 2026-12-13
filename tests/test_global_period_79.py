@@ -675,3 +675,26 @@ def test_a_medicare_line_billed_with_79_reads_file_a_redetermination_in_the_box(
     assert "billed with modifier 79" in want and "58 in place of 79" in want and "corrected claim" not in want, want
     assert appeals.GLOBAL_PERIOD_HAS_79_NEXT.startswith("Appeal with the operative note: the payer put the line")
     w.store.close()
+
+
+# ------------------------------------------------------------- the box's "You need" names the note the letter attaches
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_each_hosts_box_says_an_appeal_on_the_coding_rules_needs_the_note_its_letter_attaches(host, tmp_path, monkeypatch):
+    """An appeal on the coding rules (insights.WORK_TYPES 'rule': a procedure denied inside an earlier surgery's global
+    period, or bundled into a same-day procedure) sends a letter that attaches the operative or procedure note. The item box
+    and the home screen's kinds of work said "You need: Nothing extra: the letter cites the rule" (review 3 of 13 Dec 2026).
+    Now they name the note, on each host, beside letters that list it."""
+    from tests.test_dispute_after_corrected_limit import _send_site
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _graft_days(w, PLAN, graft_mods="")
+    _same_day_bundle(w, "M144")
+    w.run(today=TODAY)
+    (bundle,) = [r for r in w.rows("patient_control_number=? AND procedure_code='11305'", SAME_DAY) if r["category"] in ("denial", "bundling")]
+    items = [_item(w), bundle]
+    assert [(f["signal"], _kind(f)) for f in items] == [("PROCEDURE_BUNDLED", "rule")] * 2, [(f["signal"], _kind(f)) for f in items]
+    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
+    needs = {k["key"]: k["needs"] for k in c.get("/api/brief").json()["work_types"]}["rule"]
+    assert "Nothing extra" not in needs and needs.startswith("The operative or procedure note for the date of service"), needs
+    for f in items:
+        p = c.get(f"/api/appeal/{f['finding_id']}").json()
+        assert [a for a in p["attachments"] if a.startswith(("Operative note", "Operative or procedure note"))], p["attachments"]

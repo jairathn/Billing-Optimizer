@@ -31,7 +31,8 @@ WORK_TYPES: list[dict] = [
     {"key": "note", "label": "Appeal with the visit note", "needs": "The visit or procedure note from EMA",
      "short": "Send the appeal letter with the visit note from EMA.",
      "how": "The payer says the visit or level was not supported, or bundled a separately documented visit. Build the appeal letter, attach the note for that date, send it, then press Mark sent."},
-    {"key": "rule", "label": "Appeal on the coding rules", "needs": "Nothing extra: the letter cites the rule",
+    # every letter of the kind attaches the operative or procedure note (appeals.build_packet), so the box names it
+    {"key": "rule", "label": "Appeal on the coding rules", "needs": "The operative or procedure note for the date of service, from EMA (the letter cites the coding rule)",
      "short": "Send the appeal letter; it cites the coding rule.",
      "how": "The payer bundled a procedure or add-on that the coding rules let you bill. Appeal with the letter; if the rule allows a modifier and the sites were separate, add 59 or XS and resubmit instead."},
     {"key": "rate", "label": "Ask for the usual rate", "needs": "The payer's phone line or portal",
