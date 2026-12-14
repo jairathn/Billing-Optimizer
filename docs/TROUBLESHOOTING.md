@@ -146,8 +146,11 @@ left for it, or a share the patient paid; `837_paid_under_another_bill`, `export
 `visit_answered_on_newer_bill`, a claim whose visit a payer paid, or answered as primary with nothing left to work, on
 another bill (a bill made again); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
 `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
-paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer); the unseen claims
-are counted in meta ema:unanswered_unseen and on the Data tab, the others in meta ema:wiring). A claim whose payer's
+paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
+`unposted_explained`, a payment to post whose own claims now explain what EMA lacks, and `unposted_bonus`, a payer's bonus
+check (every line procedure code BONUS), or a check whose claims EMA holds once the payer's bonus beside them is left
+out, never money to post, both counted in meta ema:unposted; the unseen claims are
+counted in meta ema:unanswered_unseen and on the Data tab, the others in meta ema:wiring). A claim whose payer's
 remittances stop before its due day is counted unseen too,
 but it is not retired: a listed one stays on Work now and an expired one is counted by `left_record`, so an outage of a
 payer's remittances never empties the list in silence. Detection hands the check the ids it retired, and the decision
@@ -335,14 +338,23 @@ remitwatch.cli self-audit`. A run by hand replaces this week's figure, and count
 week's audit, so it never clears their alert. "Not measured yet: the weekly self-audit has not run" means no audit ran
 since this build: the first one fills it.
 
-**A large AUDIT_GAPS alert after a release.** The first audit made by newer money rules (its alert says "the first audit
-with its new rules" and names them) counts lines the old rules never looked at: takebacks, credits, payment fees, checks
-EMA posted only in part, CO-209, CO-24 and CO-29 (version 2); claims denied as a whole, a second payer's denial, each
-lesion of one code denied, money paid at the claim's level, checks paid before EMA's Production report begins and checks a
-recoupment took to $0 (version 3). Most were there before. Read the Data tab's gap list by kind; a kind
-that should not count is a rule to fix, and the next week's audit counts its new gaps against this one, so the alert
-does not repeat. Lines with no usual payment on file show with their charge, not in the dollars; lines past RemitWatch's
-own windows are counted apart ("Past its window"), never on the table.
+**A large AUDIT_GAPS alert after a release.** The first audit made by newer money rules (its alert says "the first
+audit with its new rules" and names them) counts lines the old rules never looked at: takebacks, credits, payment
+fees, checks EMA posted only in part, CO-209, CO-24 and CO-29 (version 2); claims denied as a whole, a second payer's
+denial, each lesion of one code denied, money paid at the claim's level, checks paid before EMA's Production report
+begins and checks a recoupment took to $0 (version 3); a payer's usual rate read from what it allowed beside the
+patient's share, where its remittance repeats the payment as the amount allowed, and in the line of business a plan's
+contract class names (a Medicare Advantage plan filed as commercial); a whole claim's denial holding only the services
+it lists, and a person's decision on an item the rules no longer raise holding only the work it was about; an
+automatic write-off dated and sized by the payer that denied it, its window run from that payer's remittance, a
+write-off pattern read with the modifier the line was billed with, a Medicaid second payer's denial counted up to
+Medicaid's rate, and a denial the payer priced that EMA wrote off counted, its allowed amount the patient's share only
+as far as EMA left that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing
+on the patient or a next payer counted as the denial of the whole line; a short payment read in its setting, and a
+later procedure held to the payer's own share of its rate (version 4). Most were there before. Read the Data tab's
+gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
+this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
 
 **The weekly email did not come this week, or came twice.** It goes out once per ISO week (Monday to Sunday where the
 practice is), in the first run of the week that may send it, after that week's self-audit (`report.report_due`; meta

@@ -382,15 +382,21 @@ def test_rule8_a_plan_exclusion_raises_an_item_saying_who_pays_and_what_to_fix(s
     assert c["shortfall_cents"] == 9375 and "payer_rate_cents" not in c["evidence"]
 
 
-def test_rule8_a_medicaid_members_missing_referral_bills_the_patient_or_takes_a_retroactive_referral(store):
-    """The owner's decision 2: a Medicaid plan's patient-group answer follows the same rule (the payer itself assigned the
-    amount to the patient); the referral fix names the member's assigned primary care office."""
+def test_rule8_a_medicaid_members_missing_referral_takes_a_retroactive_referral_and_is_never_billed(store):
+    """The owner's decision 2, its follow-up: a Medicaid plan's member is never billed for a missing referral (the plan's
+    payment is payment in full), as the states, the drawer and the flags already read it; the hint the item carries says so
+    too (the judge's reads of 11 Dec 2026: it offered "Bill the patient" first). The referral fix names the member's
+    assigned primary care office. Another plan's member is still billed first (the owner's decision 2)."""
     remit(store, "2026-03-20", [cl("CB0000802C017", [ln("99204", 293.16, 0, None, [("PR", "288", 293.16)])], cfi="MC")],
           payer="STATE MEDICAID PLAN", payer_id="MCD1")
     a = only(ar.pr_group_denials(store.conn, []))
-    assert a["signal"] == "DENIED_REFERRAL" and a["who_should_pay"].startswith("the patient"), a["who_should_pay"]
-    assert "assigned primary care office" in a["what_to_fix"] and a["what_to_fix"].startswith("Bill the patient")
+    assert a["signal"] == "DENIED_REFERRAL" and a["who_should_pay"].startswith("the plan"), a["who_should_pay"]
+    assert "assigned primary care office" in a["what_to_fix"] and a["what_to_fix"].startswith("Get a referral"), a["what_to_fix"]
+    assert "Bill the patient" not in a["hint"] and "Do not bill the member" in a["hint"], a["hint"]
     assert a["shortfall_cents"] == 29316
+    remit(store, "2026-03-21", [cl("CB0000806C017", [ln("99204", 293.16, 0, None, [("PR", "288", 293.16)])])])
+    b = only([x for x in ar.pr_group_denials(store.conn, []) if x["claim_key"] != a["claim_key"]])
+    assert b["who_should_pay"].startswith("the patient") and b["what_to_fix"].startswith("Bill the patient"), b["what_to_fix"]
 
 
 def test_rule8_cost_share_listed_lines_and_paid_services_raise_nothing(store):
@@ -1152,6 +1158,34 @@ def test_rule8_a_medicaid_plan_is_sized_from_its_own_rates_only():
     commercial = dict(line, payer_kind="commercial", payer_group="Acme Health Plan")
     assert ar._det_rate(_RateDet(commercial, fallback=11760)).by_line("C1", "L1", "99214")[0] == 11760
     assert ar._det_rate(_RateDet(line, own=5032)).by_line("C1", "NOPE", "99214") is None
+
+
+class _BrokenRateDet(_RateDet):
+    """A Detector whose rate lookup fails, with a message that holds a value read from a file (an invented name)."""
+    def usual_rate(self, l, code):
+        raise ValueError("could not read the row of Testpatient, Alpha")
+
+
+def test_rule8_a_rate_lookup_that_fails_is_in_the_runs_error_log_never_its_message(tmp_path):
+    """The release review's amounts-7: _det_rate caught every exception of the rate lookup without runlog.caught, so a bug
+    in it left no event line, no stack and nothing in the diagnostic bundle, and the hook's summary kept the exception's
+    message, which can hold a value read from a file. Each failure is now in the run's error log under its step, and the
+    summary names only its kind."""
+    from remitwatch import runlog
+    line = {"claim_key": "C1", "line_key": "L1", "payer_group": "Bigco Health Medicaid", "payer_kind": "medicaid", "year": "2026",
+            "provider_tier": "physician", "pos_class": "office"}
+    rl = runlog.start_run("cycle", logs_dir=str(tmp_path / "logs"), host="server")
+    try:
+        rate = ar._det_rate(_BrokenRateDet(line))
+        got = rate.by_line("C1", "L1", "99214")
+        office = rate("Bigco Health Medicaid", "99214", "2026")
+    finally:
+        rl.finish(out={})
+    assert got == (None, "no size: the rate lookup failed (ValueError)", 1) and office is None, (got, office)
+    assert rate.errors == ["expected_allowed ValueError", "usual_rate ValueError"], rate.errors
+    errs = [e for e in rl.events if e.get("event") == "error"]
+    assert [e.get("step") for e in errs] == ["archive_rules.det_rate", "archive_rules.det_rate"], errs
+    assert "Testpatient" not in repr(rl.events) and "Testpatient" not in repr(rate.errors)
 
 
 @pytest.mark.parametrize("kind", ["file", "compact"])

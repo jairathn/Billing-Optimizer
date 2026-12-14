@@ -4,19 +4,33 @@ usage: python3 -I -B gold_check.py ORIG.sqlite NEW.sqlite [TODAY] [GOLD.json]"""
 import json, os, sqlite3, sys, collections
 orig, new = sys.argv[1], sys.argv[2]
 today = sys.argv[3] if len(sys.argv) > 3 else '2026-11-24'
-gold_p = sys.argv[4] if len(sys.argv) > 4 else os.path.join(os.environ['RW_PRIVATE'], 'gold.json')   # private: never in git
-gold = json.load(open(gold_p))
+gold_p = sys.argv[4] if len(sys.argv) > 4 else os.path.join(os.environ.get('RW_PRIVATE', '/nonexistent'), 'gold.json')
+gold = json.load(open(gold_p)) if os.path.isfile(gold_p) else {}   # private copy: no gold file, no gold part
 Q = ("select finding_id, signal, payer_group, shortfall_cents, coalesce(expected_value_cents, shortfall_cents) from findings "
      "where stale=0 and status in ('open','in_progress','appealed') and (work_state='work_now' or (work_state='waiting' and follow_up_on<=?))")
 def load(p):
     c = sqlite3.connect(f'file:{p}?mode=ro', uri=True)
-    return {r[0]: r[1:] for r in c.execute(Q, (today,))}, c
+    cols = {r[1] for r in c.execute("pragma table_info(findings)")}
+    q = Q
+    if "expected_value_cents" not in cols:     # an older store (the 11-24 image): its sort value is the shortfall
+        q = q.replace("coalesce(expected_value_cents, shortfall_cents)", "shortfall_cents")
+    missing = [col for col in ("work_state", "follow_up_on", "stale") if col not in cols]
+    if missing:   # an uncycled world: no Work now to compare (measure.sh takes "-" as ORIGINAL for main's own run)
+        sys.exit(f"gold_check: {p.rsplit('/', 1)[-1]} has no {', '.join(missing)} column: compare with a world a cycle ran on")
+    return {r[0]: r[1:] for r in c.execute(q, (today,))}, c
 a, ca = load(orig); b, cb = load(new)
-import os
-_ex = set(x for x in os.environ.get("GOLD_EXCLUDE_AFTER", "").split(",") if x)
-if _ex:   # the billers' list after a change that moves these signals to the owner's line (owner-work)
-    b = {k: v for k, v in b.items() if v[0] not in _ex}
-    print("after: leaving out the owner's work:", ",".join(sorted(_ex)))
+# The billers' lists leave out the owner's work (detect.OWNER_WORK_SIGNALS: such an item stays in work_state work_now on
+# the owner's line). GOLD_EXCLUDE_AFTER filters NEW's list; GOLD_EXCLUDE_BEFORE filters ORIG's, when ORIG is a world of
+# the same kind (measure.sh sets it when ORIG is another run's copy). A world from before the owner's line existed keeps
+# those items on its billers' list: leave GOLD_EXCLUDE_BEFORE empty there, so that they show as having left.
+for _name, _var in (("before", "GOLD_EXCLUDE_BEFORE"), ("after", "GOLD_EXCLUDE_AFTER")):
+    _ex = set(x for x in os.environ.get(_var, "").split(",") if x)
+    if _ex:
+        if _name == "before":
+            a = {k: v for k, v in a.items() if v[0] not in _ex}
+        else:
+            b = {k: v for k, v in b.items() if v[0] not in _ex}
+        print(f"{_name}: leaving out the owner's work:", ",".join(sorted(_ex)))
 d = lambda cents: f"${(cents or 0)/100:,.2f}"
 for name, src in (("before", a), ("after", b)):
     print(f"Work now {name}: {len(src)} items, shortfall {d(sum(x[2] or 0 for x in src.values()))}, sort value {d(sum(x[3] or 0 for x in src.values()))}")
@@ -46,6 +60,9 @@ for i, g in gold.items():
             r = g.get('r'); now = b[i][2] or 0
             ok = r is not None and abs(now - r) <= max(500, 0.05 * abs(r))
             tot['AMOUNT_OFF now right' if ok else 'AMOUNT_OFF still off'] += 1
+    elif v == 'S':   # right to list, wrong step (the judge read's verdict): it stays; its step is checked by reading it
+        if not on_b: bad.append((i, g.get('signal'), g.get('k'), 'STEP_WRONG (real) left Work now')); tot['STEP_WRONG left'] += 1
+        else: tot['STEP_WRONG kept (read its step)'] += 1
     else:
         tot[f'UNSURE {"listed" if on_b else "gone"}'] += 1
 print('gold:', dict(tot))

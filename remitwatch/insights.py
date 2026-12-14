@@ -14,6 +14,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from datetime import date, timedelta
+from typing import Any
 
 OPEN = ("open", "in_progress", "appealed")
 TODO = ("open", "in_progress")          # still to do: an item sent to the payer waits on the payer, not on a person
@@ -30,7 +31,8 @@ WORK_TYPES: list[dict] = [
     {"key": "note", "label": "Appeal with the visit note", "needs": "The visit or procedure note from EMA",
      "short": "Send the appeal letter with the visit note from EMA.",
      "how": "The payer says the visit or level was not supported, or bundled a separately documented visit. Build the appeal letter, attach the note for that date, send it, then press Mark sent."},
-    {"key": "rule", "label": "Appeal on the coding rules", "needs": "Nothing extra: the letter cites the rule",
+    # every letter of the kind attaches the operative or procedure note (appeals.build_packet), so the box names it
+    {"key": "rule", "label": "Appeal on the coding rules", "needs": "The operative or procedure note for the date of service, from EMA (the letter cites the coding rule)",
      "short": "Send the appeal letter; it cites the coding rule.",
      "how": "The payer bundled a procedure or add-on that the coding rules let you bill. Appeal with the letter; if the rule allows a modifier and the sites were separate, add 59 or XS and resubmit instead."},
     {"key": "rate", "label": "Ask for the usual rate", "needs": "The payer's phone line or portal",
@@ -43,6 +45,16 @@ WORK_TYPES: list[dict] = [
      "how": "EMA shows the claim sent and unpaid, and no answer from the payer has come back. Look it up on the payer's portal "
             "(or call). Not on file: send it again within the first-filing limit (see the filing window on the item). Rejected: "
             "correct it in EMA and send it again. Denied or paid: get the remittance or the EOB and work it here."},
+    {"key": "follow", "label": "Follow up with the payer", "needs": "The item's history, and the payer's portal or phone line",
+     "short": "Ask the payer where it stands, or work its answer.",
+     # states.WORK_AGAIN: an item in Work now under a follow-up rule (route_of's 'call' route), whatever its signal's own
+     # kind. Not every one follows a person's work (a payer forwarded the claim or said it paid; the archive's reversal), so
+     # the words never say someone worked it (the review of 11 Dec 2026)
+     "how": "The payer owes an answer, or gave one that needs working. Work sent to it may have had no answer in its usual "
+            "time (a claim sent again, an appeal, the second payer billed, a call). It may have answered, paid short or taken "
+            "its answer back. Or it said it paid or forwarded the claim and nothing came. The item's next step says what "
+            "happened and what to ask: look the claim up on the payer's portal or call, then work the answer or record what "
+            "you found."},
     {"key": "bill", "label": "Bill the second payer", "needs": "The first payer's remittance and the second payer's details in EMA",
      "short": "Send the claim to the second payer.",
      "how": "The first payer paid and left a share a second payer on file should pay, and nothing has come from it. Send the "
@@ -76,7 +88,7 @@ CLAIM_DENIAL = "CLAIM_DENIED_UNPAID"
 # a denial only EMA saw (no remittance on file) is worked like a whole claim denied: by its action, else by its reason
 CLAIM_DENIALS = (CLAIM_DENIAL, "EMA_DENIED")
 CLAIM_KIND_CARCS = {
-    "auth": {"197", "198", "15", "39", "210", "243"},
+    "auth": {"197", "198", "15", "39", "62", "210", "243", "288"},
     "note": {"50", "B12", "B22", "167", "56", "A1", "B5", "272", "58", "216", "150", "186", "151", "119", "222", "273", "B14", "35"},
     "rule": {"97", "B10", "236", "234", "231", "M15"},
 }
@@ -182,7 +194,69 @@ SHORT_LABELS: dict[str, str] = {
 }
 
 
-def work_type(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
+# An item open only under a later window whose work is a corrected claim (states' open_late with the late window
+# 'corrected', route_of's corrected route: an appeal's denial past its window to appeal, inside its payer's corrected-claim
+# limit) takes a corrected claim, whatever its signal's own appeal or check (the judge read of 11 Dec 2026: "Appeal with the
+# visit note" over a step that says not to appeal). A denial only EMA saw gets its EOB first (route eob_first): its own kind.
+# today.js signalKindFor reads the same rule. The same holds under every rule route_of reads the later window under
+# (states.LATE_KIND_RULES): a person's Started keeps the later window's work (the review of 14 Dec 2026, M1).
+LATE_FIX_FROM = ("note", "rule", "check")
+LATE_FIX_NOT = ("EMA_DENIED",)
+# The other way round: a corrected claim's denial open only under its payer's later window to dispute the answer (open_late
+# with the late window 'appeal', route_of's appeal route: past the payer's corrected-claim limit) takes a dispute with the
+# note, never the corrected claim its signal names (the judge read of 11 Dec 2026). A denial only EMA saw gets its EOB first,
+# and a claim that never reached a payer has no answer to dispute: their own kinds. today.js signalKindFor reads the same rule.
+LATE_DISPUTE_FROM = ("fix",)
+LATE_DISPUTE_TO = "note"
+LATE_DISPUTE_NOT = ("EMA_DENIED", "REJECTED_PRE_PAYER", "NOT_SENT")
+
+
+# A modifier denial detection gives a dispute (actionable 'appeal': its payer paid its other lines denied the same way as
+# billed, detect.Detector.paid_as_billed) is worked by a dispute with the visit note, never the corrected claim its signal
+# names (the judge read of 11 Dec 2026). today.js ownKindFor reads the same rule.
+AS_BILLED_SIGNALS = ("DENIED_MISSING_MODIFIER",)
+AS_BILLED_KIND = "note"
+
+
+def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None,
+              late: str | None = None) -> str:
+    """The kind of work an item takes (WORK_TYPES): what is due now when its state says it is back in Work now after its
+    work (states.WORK_AGAIN: a follow-up, or a check first), a corrected claim when it is open only under a later
+    corrected-claim window (LATE_FIX_FROM), a dispute with the note when a corrected claim's denial is open only under a
+    later dispute window (LATE_DISPUTE_FROM), else what its signal's problem takes. A claim no payer ever answered stays
+    "chase" while its follow-up has had no answer either (states.STILL_UNANSWERED). `rule` is the item's state rule as the
+    run stored it (findings.state_rule) and `late` its later window's kind (findings.late_kind); kind_sql reads them the
+    same way. The later window is read under the rules route_of works a denial by it under (states.LATE_KIND_RULES:
+    open_late, a person's Started, ...), none of them a rule of WORK_AGAIN, so the two readings never meet on one item."""
+    from .states import LATE_KIND_RULES, STILL_UNANSWERED, WORK_AGAIN
+    own = _signal_kind(signal, actionable, carc)
+    if rule and rule in WORK_AGAIN and not (own == "chase" and rule in STILL_UNANSWERED):
+        return WORK_AGAIN[rule]
+    if rule in LATE_KIND_RULES and late == "corrected" and own in LATE_FIX_FROM and signal not in LATE_FIX_NOT:
+        return "fix"
+    if rule in LATE_KIND_RULES and late == "appeal" and own in LATE_DISPUTE_FROM and signal not in LATE_DISPUTE_NOT:
+        return LATE_DISPUTE_TO
+    return own
+
+
+def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: str | None, basis: str | None) -> str | None:
+    """What to do on an item the lists call a follow-up or a check first (states.WORK_AGAIN, under the kind work_type names
+    for it): its state's own words, which say what happened and what is due now (its row shows them on hover, and its
+    panel's next step starts from them), else that kind's short words. None for any other item: its signal's step says
+    what to do (SIGNAL_LABELS), and a claim no payer ever answered keeps "Chase the payer" and its step. The Worklist's
+    export, Ask's item and the item's What to do box say these words, never the first step of the item's first problem
+    (the review of 11 Dec 2026: a second payer a person billed six weeks ago read "Send the claim to the second payer")."""
+    from .states import WORK_AGAIN
+    kind = WORK_AGAIN.get(rule or "")
+    if not kind or work_type(signal, actionable, carc, rule) != kind:
+        return None
+    return str(basis or "").strip() or next(t["short"] for t in WORK_TYPES if t["key"] == kind)
+
+
+def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
+    """The kind of work its signal names (work_type with no state rule)."""
+    if signal in AS_BILLED_SIGNALS and actionable == "appeal":
+        return AS_BILLED_KIND
     if signal in CLAIM_DENIALS:
         if actionable == "correct_and_resubmit":
             return "fix"
@@ -192,8 +266,83 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
     return {"correct_and_resubmit": "fix", "appeal": "rule"}.get(actionable or "", "check")
 
 
-def kind_sql(kind: str) -> tuple[str, list]:
-    """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted."""
+def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
+    """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted. `cols`, the
+    findings table's columns: where it keeps state_rule, an item back in Work now after its work (states.WORK_AGAIN) is of
+    the kind its rule names, never of its signal's, as work_type reads it, but a claim no payer ever answered keeps
+    "chase" under a rule that still means no answer (states.STILL_UNANSWERED); where it keeps late_kind too, an item open
+    only under a later corrected-claim window is "fix", and a corrected claim's denial open only under a later dispute
+    window is "note"; a store without the columns goes by the signal."""
+    base, params = _signal_kind_sql(kind)
+    if not cols or "state_rule" not in cols:
+        return base, params
+    if "late_kind" in cols and (kind == "fix" or kind in LATE_FIX_FROM):
+        from .states import LATE_KIND_RULES
+        rules = f"COALESCE(state_rule,'') IN ({','.join('?' * len(LATE_KIND_RULES))})"
+        # open only under a later corrected-claim window, under a rule route_of reads it under (work_type): a corrected
+        # claim, whatever the signal's own kind
+        late = (f"({rules} AND COALESCE(late_kind,'') = 'corrected' "
+                f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_FIX_NOT))}))")
+        late_p = list(LATE_KIND_RULES) + list(LATE_FIX_NOT)
+        # a corrected claim's denial open only under a later dispute window: a dispute with the note (work_type)
+        dispute = (f"({rules} AND COALESCE(late_kind,'') = 'appeal' "
+                   f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_DISPUTE_NOT))}))")
+        dispute_p = list(LATE_KIND_RULES) + list(LATE_DISPUTE_NOT)
+        if kind == "fix":
+            parts = [_signal_kind_sql(k) for k in LATE_FIX_FROM]
+            base = f"(({base} AND NOT {dispute}) OR ({late} AND ({' OR '.join(p[0] for p in parts)})))"
+            params = params + dispute_p + late_p + [x for p in parts for x in p[1]]
+        else:
+            base = f"({base} AND NOT {late})"
+            params = params + late_p
+            if kind == LATE_DISPUTE_TO:
+                parts = [_signal_kind_sql(k) for k in LATE_DISPUTE_FROM]
+                base = f"({base} OR ({dispute} AND ({' OR '.join(p[0] for p in parts)})))"
+                params = params + dispute_p + [x for p in parts for x in p[1]]
+    # then the rules of WORK_AGAIN, none of them a rule of states.LATE_KIND_RULES: an item under one is of the kind it
+    # names, unless it is a claim nobody answered whose rule still means no answer
+    from .states import STILL_UNANSWERED, WORK_AGAIN
+    again = sorted(WORK_AGAIN)
+    mine = sorted(r for r, k in WORK_AGAIN.items() if k == kind)
+    still, chase = sorted(STILL_UNANSWERED), sorted(sg for sg, k in SIGNAL_WORK.items() if k == "chase")
+    # kept by its signal: no such rule, or a claim nobody answered whose rule still means no answer (never NULL: COALESCE)
+    keep = (f"(COALESCE(state_rule,'') IN ({','.join('?' * len(still))}) AND COALESCE(signal,'') IN ({','.join('?' * len(chase))}))")
+    out = f"({base} AND (COALESCE(state_rule,'') NOT IN ({','.join('?' * len(again))}) OR {keep}))"
+    params = params + again + still + chase
+    if mine:
+        out = f"({out} OR (COALESCE(state_rule,'') IN ({','.join('?' * len(mine))}) AND NOT {keep}))"
+        params += mine + still + chase
+    return out, params
+
+
+def _work_again() -> dict[str, str]:
+    from .states import WORK_AGAIN
+    return dict(WORK_AGAIN)
+
+
+def _late_kind_rules() -> list[str]:
+    from .states import LATE_KIND_RULES
+    return list(LATE_KIND_RULES)
+
+
+def _still_unanswered() -> list[str]:
+    from .states import STILL_UNANSWERED
+    return sorted(STILL_UNANSWERED)
+
+
+def _rule_col(conn: sqlite3.Connection) -> str:
+    """findings.state_rule as SQL, or NULL on a store or copy that does not keep it yet (work_type then goes by the signal)."""
+    return "state_rule" if "state_rule" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
+
+
+def _late_col(conn: sqlite3.Connection) -> str:
+    """findings.late_kind as SQL (the later window an item past its own deadline is open under), or NULL on a store or copy
+    that does not keep it yet (work_type then goes by the signal and the rule)."""
+    return "late_kind" if "late_kind" in {r[1] for r in conn.execute("PRAGMA table_info(findings)")} else "NULL"
+
+
+def _signal_kind_sql(kind: str) -> tuple[str, list]:
+    """The kind its signal names (work_type with no state rule), as a condition on the findings table."""
     parts, params = [], []
     named = sorted(sg for sg, k in SIGNAL_WORK.items() if k == kind)
     if named:
@@ -216,7 +365,17 @@ def kind_sql(kind: str) -> tuple[str, list]:
         known = sorted(WORK_SIGNALS)
         parts.append(f"(COALESCE(signal,'') NOT IN ({','.join('?' * len(known))}) AND {fallback})")
         params += known
-    return ("(" + " OR ".join(parts) + ")") if parts else "0", params
+    # a modifier denial detection gives a dispute is of the dispute's kind, never its signal's (_signal_kind)
+    asb = sorted(AS_BILLED_SIGNALS)
+    as_billed = f"(COALESCE(signal,'') IN ({','.join('?' * len(asb))}) AND COALESCE(actionable,'') = 'appeal')"
+    if kind == AS_BILLED_KIND:
+        parts.append(as_billed)
+        params += asb
+    out = ("(" + " OR ".join(parts) + ")") if parts else "0"
+    if kind != AS_BILLED_KIND and any(SIGNAL_WORK.get(sg) == kind for sg in asb):
+        out = f"({out} AND NOT {as_billed})"
+        params += asb
+    return out, params
 
 
 def utc_today() -> str:
@@ -372,8 +531,11 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
     from .states import last_day
     legal = _last_day_cols(conn)
     skin = _not_skin(conn) + _billers()
-    for fid, sig, act, carc, status, dl0, lg, cl, cents in conn.execute(
-            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0) FROM findings
+    rule = _rule_col(conn)      # the kind as the lists hold it (work_type, kind_sql): an item back in Work now goes by its rule
+    late = _late_col(conn)      # ... and one open only under a later window by that window's work
+    for fid, sig, act, carc, status, dl0, lg, cl, cents, rl, lk in conn.execute(
+            f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, {legal}, COALESCE(shortfall_cents,0), {rule}, {late}
+                FROM findings
                 WHERE status IN ({','.join('?' * len(TODO))}) AND COALESCE(stale,0)=0 AND appeal_deadline IS NOT NULL
                   AND category IN ('denial','bundling','downcoding','underpayment'){skin}""", TODO):
         dl = last_day(dl0, lg, today, cl)   # inside its window until its last window closes (states.last_day, e-1)
@@ -395,7 +557,7 @@ def work(conn: sqlite3.Connection, today: str) -> dict:
         else:
             d7 = (1, cents) if dl < soon7 else (0, 0)
             d30 = (1, cents) if dl < soon30 else (0, 0)
-        w = out[work_type(sig, act, carc)]
+        w = out[work_type(sig, act, carc, rl, lk)]
         # the whole count is the list it stands for: Work's "valid" keeps our target date (api._filters, orchestrator
         # decision 2), so an item past its target and inside a later window counts in its 7- and 30-day parts only
         if fid in wins or str(dl0)[:10] >= today:
@@ -1220,12 +1382,12 @@ def batches(conn: sqlite3.Connection, today: str, limit: int = 200) -> list[dict
     d14 = (date.fromisoformat(today) + timedelta(days=14)).isoformat()
     wins = claim_windows(conn, OPEN, today)
     out: dict[tuple, dict] = {}
-    for fid, sig, act, carc, status, dl, cents, payer, claim, code in conn.execute(
+    for fid, sig, act, carc, status, dl, cents, payer, claim, code, rl, lk in conn.execute(
             f"""SELECT finding_id, signal, actionable, carc, status, appeal_deadline, COALESCE(shortfall_cents,0), COALESCE(payer_group,'Unknown'),
-                       COALESCE(claim_key, patient_control_number), procedure_code
+                       COALESCE(claim_key, patient_control_number), procedure_code, {_rule_col(conn)}, {_late_col(conn)}
                 FROM findings WHERE status IN ({','.join('?' * len(OPEN))}) AND COALESCE(stale,0)=0 AND appeal_deadline >= ?
                   AND category IN ({','.join('?' * len(MONEY_CATEGORIES))}){_not_skin(conn)}{_billers()}""", OPEN + (today,) + MONEY_CATEGORIES):
-        kind = work_type(sig, act, carc)
+        kind = work_type(sig, act, carc, rl, lk)
         b = out.setdefault((kind, payer), {"kind": kind, "payer_group": payer, "n": 0, "cents": 0, "claims": set(), "pattern_claims": 0,
                                            "first_deadline": None, "due7_n": 0, "due14_n": 0, "started_n": 0, "sent_n": 0, "codes": {}})
         if status == "appealed":
@@ -1375,4 +1537,14 @@ def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
             "causes": denial_causes(conn, feed or newest), "health": data_health(conn, newest, today, feed), "work_types": WORK_TYPES,
             "labels": {k: {"label": v[0], "next": v[1], "work": SIGNAL_WORK.get(k), "short": SHORT_LABELS.get(k, v[0])} for k, v in SIGNAL_LABELS.items()},
             "statuses": STATUS_LABELS,
-            "claim_kinds": {k: sorted(v) for k, v in CLAIM_KIND_CARCS.items()}}
+            "claim_kinds": {k: sorted(v) for k, v in CLAIM_KIND_CARCS.items()},
+            # the signals worked like a whole claim denied, by their action and reason (CLAIM_DENIALS), for the rows' kind
+            # of work (today.js signalKindFor): a denial only EMA saw among them
+            "claim_denials": list(CLAIM_DENIALS),
+            # an item back in Work now after its work: the kind its state rule names (states.WORK_AGAIN, work_type), for
+            # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf); and the rules under which a
+            # claim no payer ever answered stays "chase" (states.STILL_UNANSWERED)
+            "work_again": _work_again(), "still_unanswered": _still_unanswered(),
+            # the rules under which an item's later window decides its kind of work (states.LATE_KIND_RULES, work_type),
+            # for the rows' kind (today.js signalKindFor)
+            "late_kind_rules": _late_kind_rules()}

@@ -18,6 +18,8 @@ uploads/
 !remitwatch/cms/*.csv
 !tests/fixtures/*.xlsx
 PROFESSIONAL_Claims_*.txt
+# the serverless site's store image (store.sqlite.gz) and any other compressed copy of data
+*.gz
 .env
 .env.*
 !.env.example

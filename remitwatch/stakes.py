@@ -290,9 +290,13 @@ def emit_em_bundled(det: Any, l: dict, orig: str, code: str, top: str | None, ra
     sig, sev, act, title = em_bundle_signal(orig, mods, comp, top, rarcs)
     exp, basis = det.line_expected(view, orig)
     from .codes import GLOBAL_DAYS
-    det._emit(sig, "bundling", sev, act, f"{title} ({l.get('payer_group')}; reported under {code})", view, exp, exp, top, rarc,
-              {"basis": basis, "same_day_codes": comp, "global_days": [GLOBAL_DAYS.get(c) for c in comp],
-               "reported_as": code, "billed_code": orig}, id_signal=code_change_id(orig, code))
+    ev = {"basis": basis, "same_day_codes": comp, "global_days": [GLOBAL_DAYS.get(c) for c in comp], "reported_as": code,
+          "billed_code": orig}
+    pre = preop_of(det, view) if sig == "EM_BUNDLED_MOD57_MAJOR" else None
+    if pre:
+        title, ev["preop"] = preop_title(orig, pre), pre      # the same clinician planned the surgery before (preop_of)
+    det._emit(sig, "bundling", sev, act, f"{title} ({l.get('payer_group')}; reported under {code})", view, exp, exp, top, rarc, ev,
+              id_signal=code_change_id(orig, code))
 
 
 def n22_listed(det: Any, l: dict, short: int | None) -> bool:
@@ -450,6 +454,95 @@ def postop_of(det: Any, l: dict, adj_of: Any = None) -> dict | None:
 
 def _whose(post: dict) -> str:
     return "the same clinician's" if post.get("same_clinician", True) else "the practice's"
+
+
+# ------------------------------------------------------------------------- a visit with 57 on a surgery planned before
+PREOP_DAYS = 60                 # the decision for a surgery made at a biopsy or surgery this long before it (the judges' read)
+BIOPSY_CODES = frozenset({"11100", "11101", "11102", "11103", "11104", "11105", "11106", "11107"})
+MOHS_CODES = frozenset({"17311", "17312", "17313", "17314", "17315"})
+
+
+def _preop_people(det: Any) -> dict[str, list]:
+    """{claim key: the 835 lines of the same patient on the patient's other claims}, for the claims holding a visit billed
+    with modifier 57 and not paid (patient_claims). Built once a run, for those claims only."""
+    got = det.__dict__.get("_jlm_preop")
+    if got is not None:
+        return got
+    from .codes import EM_CODES
+    # (a visit the payer reported under the procedure's code keeps its own code and modifiers as billed: K3's em_bundled)
+    want = sorted({l["claim_key"] for l in det.lines if not (l.get("paid_cents") or 0) and l.get("claim_status_code") in ("1", "19")
+                   and ((l.get("procedure_code") in EM_CODES and "57" in _mods(l.get("modifiers_list")))
+                        or (l.get("original_procedure_code") in EM_CODES and "57" in _mods(l.get("original_modifiers"))))})
+    out: dict[str, list] = {}
+    det.__dict__["_jlm_preop"] = out
+    for ck, others in patient_claims(det, want, "jl_pre").items():
+        out[ck] = [x for other in others for x in det.lines_by_claim.get(other, ())]
+    return out
+
+
+def preop_of(det: Any, l: dict) -> dict | None:
+    """A visit billed with modifier 57 and denied as bundled beside a 90-day surgery, when the same clinician had already
+    biopsied the patient, done Mohs surgery on them or another 90-day surgery, on an earlier day of the PREOP_DAYS before
+    it (on any payer's answer, paid or not, never a reversal: it shows the service was done). The decision for surgery
+    was then made before this day, so the visit is the surgery's pre-op care inside its global package, and 57 does not
+    apply (the judges' read of 11 Dec 2026: a Mohs series planned at a biopsy visit six weeks before). Only the same
+    clinician counts: another clinician's biopsy, with the surgeon's first visit on the day of surgery, leaves that visit
+    the decision. Only the same series counts (the review of 11 Dec 2026, F3): a Mohs session or surgery plans this one only
+    on or after a biopsy by the same clinician in the window (one with none before it may be another lesion's), and
+    another clinician's biopsy on or after the same clinician's latest such day (a new lesion, referred) leaves this visit
+    the decision. Returns the latest such day: {'date', 'kind' (biopsy, mohs, surgery), 'codes', 'line', 'days_before'};
+    None when there is none (the item is decided as before)."""
+    from .codes import EM_CODES, GLOBAL_DAYS
+    dos, npi = l.get("service_date"), l.get("rendering_provider_npi")
+    if not dos or not npi:
+        return None
+    rows = _preop_people(det).get(l["claim_key"], [])
+    same_claim = [o for o in det.lines_by_claim.get(l["claim_key"], []) if o["line_key"] != l["line_key"]]
+    days: dict[str, list] = {}
+    referred: list[str] = []            # another clinician's biopsy days in the window
+    for x in rows + same_claim:
+        xc = x.get("procedure_code")
+        if not xc or x.get("claim_status_code") not in ("1", "2", "3", "19", "20", "21"):
+            continue
+        n = _days(x.get("service_date"), dos)
+        if n is None or not 1 <= n <= PREOP_DAYS:
+            continue
+        if x.get("rendering_provider_npi") != npi:
+            if xc in BIOPSY_CODES and x.get("rendering_provider_npi"):
+                referred.append(str(x.get("service_date")))
+            continue
+        kind = ("biopsy" if xc in BIOPSY_CODES else "mohs" if xc in MOHS_CODES else
+                "surgery" if xc not in EM_CODES and GLOBAL_DAYS.get(xc) == 90 else None)
+        if kind:
+            days.setdefault(x.get("service_date"), []).append((kind, xc, x.get("line_key")))
+    biopsied = min((d for d, got in days.items() if any(g[0] == "biopsy" for g in got)), default=None)
+    if biopsied is None:
+        return None                     # no biopsy of the same clinician's in the window: no series this visit belongs to
+    days = {d: got for d, got in days.items() if d >= biopsied}
+    last = max(days)
+    if any(d >= last for d in referred):
+        return None                     # another clinician biopsied the patient since: this visit may be the decision
+    got = days[last]
+    kind = next((k for k in ("mohs", "surgery", "biopsy") if any(g[0] == k for g in got)), got[0][0])
+    return {"date": last, "kind": kind, "codes": sorted({g[1] for g in got}), "line": got[0][2], "days_before": _days(last, dos)}
+
+
+def preop_title(code: str, pre: dict) -> str:
+    what = {"biopsy": "biopsy", "mohs": "Mohs surgery", "surgery": "surgery"}.get(pre.get("kind") or "", "procedure")
+    return (f"{code}-57 on a surgery the same clinician planned at the {what} of {_day(pre.get('date'))} "
+            f"({', '.join(pre.get('codes') or [])}): pre-op care inside the global package, not a decision for surgery")
+
+
+def preop_step(f: dict) -> str | None:
+    """The words for a visit with 57 the same clinician's earlier biopsy or surgery planned (preop_of)."""
+    pre = _ev(f).get("preop")
+    if not isinstance(pre, dict):
+        return None
+    code = f.get("procedure_code") or "the visit"
+    what = {"biopsy": "biopsy", "mohs": "Mohs surgery", "surgery": "surgery"}.get(pre.get("kind") or "", "procedure")
+    return (f"The same clinician's {what} of {_day(pre.get('date'))} ({', '.join(pre.get('codes') or [])}, "
+            f"{pre.get('days_before')} days before) planned this surgery, so {code} with 57 is pre-op care inside its global package: "
+            "the payer owes nothing for it")
 
 
 def postop_title(code: str, post: dict) -> str:
@@ -904,6 +997,7 @@ def facts(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
         _shared_facts(conn, items, out)
         _auth_facts(conn, items, out)
         _twin_facts(conn, items, out)
+        _postop_facts(conn, items, out)
     except sqlite3.Error as exc:
         from . import runlog
         runlog.caught(exc, "stakes:facts", level="warning")      # without them the items keep their usual states
@@ -1610,6 +1704,50 @@ def auth_on_claim(fx: dict) -> dict | None:
 TWIN_DAYS = 10                      # a 10-day global period, and the days in which one visit entered twice shows up again
 
 
+def _postop_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
+    """K9 at the state's time ('postop'), for a visit detection gave no post-op reading (a whole claim's denial of it): an
+    office visit billed with no modifier 24 and denied as bundled (CO-97, CO-236, CO-234 or B20 on the item), with no
+    procedure that day on the patient's claims, that falls in the global period of the patient's procedure with a 10- or
+    90-day global a payer paid or allowed, as detection's postop_of reads it ({'procedure', 'procedure_date', 'global_days',
+    'same_clinician'}). The patient's other claims are those of the same member id and first name (patient_claims). A store
+    that keeps neither (the dashboard's copy) has none: it shows the state the run stored."""
+    from types import SimpleNamespace
+
+    from .codes import EM_CODES, GLOBAL_DAYS
+    cand = [f for f in items if str(f.get("procedure_code") or "") in EM_CODES and f.get("category") in ("denial", "bundling")
+            and not isinstance(_ev(f).get("postop"), dict) and f.get("claim_key") and f.get("service_date")
+            and "24" not in _mods(f.get("modifiers")) and str(f.get("carc") or "") in (BUNDLE_CARCS | {"B20"})]
+    if not cand or not _table(conn, "claims") or not _table(conn, "lines") \
+            or not {"patient_id", "patient_first"} <= _cols(conn, "claims"):
+        return
+    others = patient_claims(SimpleNamespace(conn=conn), sorted({f["claim_key"] for f in cand}), "jl_po")
+    lcols = _cols(conn, "lines")
+    npi = "COALESCE(l.rendering_provider_npi, c.rendering_provider_npi)" if "rendering_provider_npi" in lcols else "c.rendering_provider_npi"
+    for f in cand:
+        keys = [f["claim_key"]] + list(others.get(f["claim_key"]) or [])
+        if len(keys) < 2:
+            continue
+        dos = str(f["service_date"])[:10]
+        rows = conn.execute(f"""SELECT l.claim_key, l.procedure_code, l.service_date, COALESCE(l.paid_cents, 0), COALESCE(l.allowed_cents, 0),
+                                       COALESCE(l.modifiers, ''), {npi}
+                                FROM lines l JOIN claims c ON c.claim_key = l.claim_key
+                                WHERE l.claim_key IN ({','.join('?' * len(keys))})""", keys).fetchall()
+        mine = next((r[6] for r in rows if r[0] == f["claim_key"] and r[1] == f.get("procedure_code")), None)
+        if any(str(r[2] or "")[:10] == dos and r[1] and r[1] not in EM_CODES and GLOBAL_DAYS.get(r[1]) in (0, 10, 90) for r in rows):
+            continue                # a procedure that day: the same-day visit's own question (modifier 25), never a post-op one
+        best = None
+        for ck, pc, svc, paid, allowed, mods, who in rows:
+            g = GLOBAL_DAYS.get(pc)
+            n = _days(str(svc or "")[:10], dos)
+            if ck == f["claim_key"] or g not in (10, 90) or "26" in _mods(mods) or n is None or not 1 <= n <= g or not (paid > 0 or allowed > 0):
+                continue
+            if best is None or str(svc or "") > str(best[1] or ""):
+                best = (pc, svc, g, who)
+        if best:
+            out[f["finding_id"]]["postop"] = {"procedure": best[0], "procedure_date": str(best[1] or "")[:10], "global_days": best[2],
+                                             "same_clinician": bool(mine) and best[3] == mine}
+
+
 def _twin_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> None:
     """C16: for an EMA denial, the patient's other EMA claim dated within the TWIN_DAYS before it that carried every code
     of this claim at the same charges and was paid, when a code among them is a procedure with a 10- or 90-day global
@@ -1679,8 +1817,8 @@ def decide(fx: dict, today: str, put, res: dict, past_all: bool) -> dict | None:
     if cat not in MONEY and sig not in CLAIM_ITEMS:
         return None
     j = fx.get("jlm") or {}
-    for rule in (_global_answered, _billed_in_parts, _postop_done, _filed_late, _auth_window_closed, _ready_for_posting,
-                 _nothing_at_stake):
+    for rule in (_global_answered, _billed_in_parts, _postop_done, _postop_resend_denied, _filed_late, _auth_window_closed,
+                 _ready_for_posting, _nothing_at_stake):
         got = rule(fx, j, today, put, res, past_all)
         if got:
             return got
@@ -1781,6 +1919,114 @@ def _postop_done(fx, j, today, put, res, past_all):
     rows = [{"source": "835", "kind": "proof", "date": post.get("procedure_date"),
              "text": f"{post.get('procedure')} on {_day(post.get('procedure_date'))}, {post.get('global_days')}-day global period"},
             {"source": "835", "kind": "proof", "date": r24.get("date"), "text": f"{code}-24 denied again on {_day(r24.get('date'))}"}]
+    res["appeal_block"] = "decided"
+    return put("done", "included_in_global", text, rows)
+
+
+def _only_24_added(before: list, after: list, code: str, dos: str) -> bool:
+    """Whether a claim sent again (`after`, the 837's lines: date, code, modifiers, units) differs from the claim the payer
+    answered (`before`) only by modifier 24 put on the visit (`code` on `dos`)."""
+    def mods(m: str) -> set:
+        return {x for x in str(m or "").split(",") if x}
+    b = [ln for ln in before if (ln[0], ln[1]) != (dos, code)]
+    a = [ln for ln in after if (ln[0], ln[1]) != (dos, code)]
+    bv = [ln for ln in before if (ln[0], ln[1]) == (dos, code)]
+    av = [ln for ln in after if (ln[0], ln[1]) == (dos, code)]
+    if sorted(a) != sorted(b) or len(av) != 1 or len(bv) != 1:
+        return False
+    return "24" not in mods(bv[0][2]) and mods(av[0][2]) == mods(bv[0][2]) | {"24"} and av[0][3] == bv[0][3]
+
+
+def _answers_to_send(fx: dict, sent: str) -> list[dict]:
+    """The item's payer's answers to a claim the practice sent on `sent`, as states._payer_answers_after gives answers
+    ({'date', 'source', 'paid', 'status', 'codes'}): an 835 of a claim the payer received on or after that day (one whose 835
+    gives no received date: of a claim other than the item's own answer, dated after the send), EMA's postings of a check no
+    835 on file carries (an answer that reached EMA only), and the reasons EMA posted on the line the day it posted such a
+    check. EMA's posting of a check an 835 on file carries repeats that 835, which is read by its own received date: a first
+    denial EMA posted after the claim was sent again, or the first answer of a claim the payer received before the resend, is
+    no answer to the resend (the review of 11 Dec 2026, H2: such a posting had closed the visit as included in the global
+    period while nothing had answered the claim sent again). A check is an 835's as the check match reads it
+    (states.posting_of_835), not only by its exact number: EMA keys a number with dashes, or only a long trace's last 10
+    characters, and a spreadsheet can damage one (the review's N2)."""
+    from .settled import same_company
+    from .states import PATIENT_SHARE, _grp_kind, posting_of_835, row_group
+    f = fx["item"]
+    grp = f.get("payer_group")
+
+    def ours(group: Any) -> bool:
+        return not group or not grp or same_company(group, grp)
+    out = []
+    for x in fx["r835"]["rows"]:
+        recv, when = str(x.get("received") or "")[:10], str(x.get("date") or "")[:10]
+        if not when or not ours(row_group(x)[0]):
+            continue
+        if (recv and recv >= sent) or (not recv and when > sent and x.get("claim_key") != f.get("claim_key")):
+            out.append({"date": when, "source": "835", "paid": x.get("paid") or 0, "status": x.get("status"),
+                        "codes": [f"{g}-{c}" for g, c, _a in x.get("adj") or [] if g != "PR" or c not in PATIENT_SHARE]})
+    ema_only: set = set()       # (link, svc, cpt, day): the payer's check no 835 on file carries, posted on that line that day
+    for p in fx["ema"]["pays"]:
+        posted = str(p.get("posted") or "")[:10]
+        if posted <= sent or not (p.get("cents") or p.get("check")) or posting_of_835(p):
+            continue
+        if not ours(p.get("group") or (_grp_kind(p["payer"])[0] if p.get("payer") else None)):
+            continue            # another payer's posting (the patient's second payer) answers nothing of this payer's
+        ema_only.add((p.get("link"), p.get("svc"), p.get("cpt"), posted))
+        out.append({"date": posted, "source": "production", "paid": p.get("cents") or 0, "status": None, "codes": []})
+    for z in fx["ema"]["reasons"]:
+        if z.get("grp") in ("", "PR", None) or z.get("cls") in ("routine", "none", "patient", "ema_kind"):
+            continue
+        # a reason EMA posted that day with such a check is that answer's; one posted on another day is a person's adjustment
+        days = sorted(d for d in {str(z.get("first") or "")[:10], str(z.get("last") or "")[:10]}
+                      if d and (z.get("link"), z.get("svc"), z.get("cpt"), d) in ema_only)
+        if days:
+            out.append({"date": days[-1], "source": "production", "paid": 0, "status": None, "codes": [f"{z['grp']}-{z['code']}"]})
+    return sorted(out, key=lambda a: (a["date"], a.get("status") != "22", a["paid"]))
+
+
+def _postop_resend_denied(fx, j, today, put, res, past_all):
+    """K9 when detection gave the visit no post-op reading of its own (a whole claim's denial of it, say): the visit lies in
+    the global period of the patient's procedure a payer paid or allowed (_postop_facts), the practice sent the claim again
+    with modifier 24 on the visit as its only change (the 837s), and the payer denied it again the same way, paying nothing
+    (_answers_to_send: an 835 of the claim received since it went, or EMA's posting of a check no 835 on file carries; never
+    EMA's late posting of the first denial). The visit is post-op care, part of the surgery's payment: done, included in the
+    global period (the judge's reads of 11 Dec 2026: a visit eight days after a flap repair, its corrected claim with 24
+    denied again CO-97, listed as "work its answer"). Not where the payer paid since, or the resend changed anything else."""
+    post = j.get("postop")
+    f = fx["item"]
+    code, dos, answer = f.get("procedure_code"), str(f.get("service_date") or "")[:10], str(f.get("payment_date") or "")[:10]
+    if not isinstance(post, dict) or not code or not dos or not answer:
+        return None
+    from .detect import payer_company
+    from .settled import SEND_LEAD_DAYS
+    from .states import _837_payer, answered_received
+    company = payer_company(f.get("payer_group"))
+    sends = [s for s in fx.get("s837") or [] if s.get("freq") != "8" and s.get("lines")]
+    recv = answered_received(fx, answer)
+    upto = recv or _add(answer, -SEND_LEAD_DAYS) or answer
+    first = [s for s in sends if s.get("claim_id") == f.get("patient_control_number") and s["date"] <= upto]
+    if not company or not first:
+        return None
+    answered = max(first, key=lambda s: s["date"])
+    resend = next((s for s in sorted(sends, key=lambda s: s["date"]) if s["date"] > upto and _837_payer(s)[1] == company
+                   and _only_24_added(answered["lines"], s["lines"], code, dos)), None)
+    if resend is None:
+        return None
+    after = [a for a in _answers_to_send(fx, resend["date"]) if a.get("status") != "22"]
+    if not after or any((a.get("paid") or 0) > 0 for a in after):
+        return None
+    denied = [a for a in after if any(str(c).split("-")[-1] in (BUNDLE_CARCS | {"B20"}) for c in a.get("codes") or [])]
+    if not denied:
+        return None
+    a = denied[-1]
+    said = ", ".join(sorted({str(c) for x in denied if x["date"] == a["date"] for c in x.get("codes") or []}))
+    text = (f"Included in the global period: {code} of {_day(dos)} came after {_whose(post)} {post.get('procedure')} of "
+            f"{_day(post.get('procedure_date'))} ({post.get('global_days')}-day global period), and the claim sent again on "
+            f"{_day(resend['date'])} with modifier 24 as its only change was denied again on {_day(a['date'])} ({said})")
+    rows = [{"source": "835", "kind": "proof", "date": post.get("procedure_date"),
+             "text": f"{post.get('procedure')} on {_day(post.get('procedure_date'))}, {post.get('global_days')}-day global period"},
+            {"source": "837", "kind": "sends", "date": resend["date"],
+             "text": f"{code} sent again on {_day(resend['date'])} with modifier 24, nothing else changed (837 claim file)"},
+            {"source": a.get("source") or "835", "kind": "proof", "date": a["date"], "text": f"{code}-24 denied again on {_day(a['date'])} ({said})"}]
     res["appeal_block"] = "decided"
     return put("done", "included_in_global", text, rows)
 
@@ -2017,14 +2263,23 @@ def _ready_for_posting(fx, j, today, put, res, past_all):
     lag = _lag((fx.get("ctx") or {}).get("posting_lag") or {}, f.get("payer_group"))
     follow = _add(since, lag)
     grp = f.get("payer_group") or "the payer"
+    # the payer answered, but its answer is not on file: the item's amount is the payer's rate for the claim, not what it paid
+    # or denied (the judges' read of 11 Dec 2026), and where its claims never get an ERA, only EMA's posting can show it
+    gap = _ev(f).get("payer_no_era")
+    rows = [{"source": "production", "kind": "status", "date": since, "text": f"EMA: {grp}'s remittance Ready for Posting since {_day(since)}"}]
+    if gap:
+        rows.append({"source": "837", "kind": "feed_gap", "date": None,
+                     "text": f"Almost none of {grp}'s claims sent under payer id {gap} get an 835: its answers reach RemitWatch only "
+                             "through EMA's postings"})
+    unsure = "its answer is not on file, so the amount is not confirmed" + ("; its 835s do not reach RemitWatch" if gap else "")
     if follow and follow >= today:
         res["appeal_block"] = "waiting"
         return put("waiting", "ready_for_posting", f"EMA shows {grp}'s remittance Ready for Posting since {_day(since)}: the payer "
-                   f"answered. It waits for EMA's posting (usually within {lag} days); check on {_day(follow)} if it is not posted",
-                   follow=follow)
+                   f"answered, but {unsure}. It waits for EMA's posting (usually within {lag} days); check on {_day(follow)} if it is "
+                   "not posted", rows, follow=follow)
     res["appeal_block"] = "post"
     return put("work_now", "ready_for_posting", f"EMA has held {grp}'s remittance Ready for Posting since {_day(since)}, longer than "
-               f"EMA usually takes ({lag} days): post it in EMA; the posting or the 835 closes the item")
+               f"EMA usually takes ({lag} days): post it in EMA; the posting or the 835 closes the item. Until then {unsure}", rows)
 
 
 def _nothing_at_stake(fx, j, today, put, res, past_all):
@@ -2067,10 +2322,44 @@ def _nothing_at_stake(fx, j, today, put, res, past_all):
 def ready_step(f: dict, fx: dict, st: dict):
     """The story's next step for EMA's Ready for Posting held past its usual lag (C25)."""
     grp = f.get("payer_group") or "the payer"
-    action = f"Post {grp}'s remittance in EMA: EMA shows it Ready for Posting and has not posted it."
+    action = (f"Post {grp}'s remittance in EMA: EMA shows it Ready for Posting and has not posted it. Until it is posted, whether "
+              f"{grp} paid or denied the claim, and the amount, are not confirmed.")
     steps = ["Open the claim in EMA and post the remittance that is waiting: payment, adjustments and patient share as the EOB shows.",
-             "If the remittance is not there, get the EOB from the payer's portal and post it."]
+             "If the remittance is not there, get the EOB from the payer's portal and post it.",
+             "Work it further only if the posting shows a denial or a short payment: the posting, or the payer's 835, closes this item."]
+    gap = _gap_step(f)
+    if gap:
+        steps.append(gap)
     return action, steps, "Payment poster", None, "Post it now: the payer has answered"
+
+
+def _gap_step(f: dict) -> str | None:
+    """The words for a payer whose claims never get an ERA (the item's evidence payer_no_era): the feed gap, and its fix."""
+    pid = _ev(f).get("payer_no_era")
+    if not pid:
+        return None
+    grp = f.get("payer_group") or "the payer"
+    return (f"{grp}'s 835s do not reach RemitWatch (almost none of its claims sent under payer id {pid} get one): ask TriZetto to "
+            "enroll its ERAs, so its answers come here and close items by themselves.")
+
+
+def ready_wait_step(f: dict, fx: dict, st: dict) -> tuple[str, list[str], str]:
+    """The story's step while EMA's Ready for Posting waits for its usual posting lag (C25): the payer answered, its answer is
+    not on file, so the amount is not confirmed; nothing to work unless the posting shows a denial or a short payment."""
+    grp = f.get("payer_group") or "the payer"
+    follow = st.get("follow_up_on")
+    steps = [f"Work it only if the posting shows a denial or a short payment: EMA's posting of {_poss_(grp)} remittance, or its 835, "
+             "closes this item."]
+    gap = _gap_step(f)
+    if gap:
+        steps.append(gap)
+    return (f"Wait for EMA's posting: {grp} answered (EMA shows its remittance Ready for Posting), but its answer is not on file here, "
+            f"so whether it paid or denied the claim, and the amount, are not confirmed. On {_day(follow)}, if EMA still shows it Ready "
+            f"for Posting, post {_poss_(grp)} remittance from EMA's posting queue.", steps, "Payment poster")
+
+
+def _poss_(name: str) -> str:
+    return name + ("'" if name.endswith("s") else "'s")
 
 
 def postop_step(f: dict) -> str | None:

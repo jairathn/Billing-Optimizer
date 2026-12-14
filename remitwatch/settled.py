@@ -124,24 +124,56 @@ def bulk_days(conn: sqlite3.Connection) -> tuple[set, dict]:
     split in two: ({(day, group, code)}: bulk postings, nobody's decision on the item; {(day, group, code): {'lines',
     'patients'}}: a person's clean-up of unpaid denied lines, read line by line as that person's decision). A day is a
     clean-up when at least half of its rows write off at least the line's charge less $1, on a line with no insurance
-    money, posted after the line's first insurance posting (the payer's answer), for a reason other than late filing."""
+    money, posted after the line's first insurance posting (the payer's answer), for a reason other than late filing. Each
+    reason counts on the day its money was posted, as staff_writeoff dates it (_money_day): a reason EMA kept with no money
+    on a remittance's posting counts on the later day it was written off, never on the remittance's day."""
     if not (S._table(conn, "ema_line_reasons") and S._table(conn, "ema_lines")):
         return set(), {}
-    no_pay = ("AND NOT EXISTS (SELECT 1 FROM ema_line_payments y WHERE y.link = z.link AND y.svc = z.svc AND y.cpt = z.cpt "
-              "AND y.posted = z.first_posted)") if S._table(conn, "ema_line_payments") else ""
+    pays = S._table(conn, "ema_line_payments")
     lcols = S._cols(conn, "ema_lines")
+    zcols = S._cols(conn, "ema_line_reasons")
+    # the day a reason's money was posted (_money_day, as staff_writeoff dates a write-off): its first posting, unless EMA
+    # kept the reason with no money on a remittance's posting that day and posted its money later. The line's first denial
+    # money then dates it, when it falls after that posting and by the reason's last, no remittance was posted on the line in
+    # between, and the reason is the line's only non-routine one with money (the review of 11 Dec 2026, H3: a bulk posting
+    # on the money day was never seen here, and each of its lines read as a person's write-off)
+    from .ema_ledger import _ignore_sql
+    ign = _ignore_sql()
+
+    def paid_on(cond: str) -> str:
+        return (f"EXISTS (SELECT 1 FROM ema_line_payments y WHERE y.link = z.link AND y.svc = z.svc AND y.cpt = z.cpt AND {cond} "
+                "AND (COALESCE(y.ins_paid, 0) <> 0 OR COALESCE(y.check_no, '') <> ''))")
+    kept = (f"""z.grp <> 'PR' AND COALESCE(z.code, '') NOT IN ({ign}) AND {paid_on('y.posted = z.first_posted')}
+               AND l.denial_first_posted > z.first_posted AND l.denial_first_posted <= z.last_posted
+               AND NOT {paid_on('y.posted > z.first_posted AND y.posted <= z.last_posted')}
+               AND NOT EXISTS (SELECT 1 FROM ema_line_reasons o WHERE o.link = z.link AND o.svc = z.svc AND o.cpt = z.cpt
+                               AND COALESCE(o.grp, '') NOT IN ('', 'PR') AND COALESCE(o.code, '') NOT IN ({ign})
+                               AND (o.grp <> z.grp OR COALESCE(o.code, '') <> COALESCE(z.code, ''))
+                               AND COALESCE(o.contractual, 0) + COALESCE(o.noncontractual, 0) <> 0)"""
+            if pays and "denial_first_posted" in lcols and "last_posted" in zcols else "0")
+    no_pay = ("AND NOT EXISTS (SELECT 1 FROM ema_line_payments y WHERE y.link = r.link AND y.svc = r.svc AND y.cpt = r.cpt "
+              "AND y.posted = r.day)") if pays else ""
     # a store whose lines carry no first insurance posting cannot tell a clean-up from a bulk posting: every such day stays bulk
-    whole = (f"""CASE WHEN COALESCE(l.charges, 0) > 0
-                       AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) >= COALESCE(l.charges, 0) - {WHOLE_CHARGE_SLACK_CENTS}
-                       AND COALESCE(l.ins_paid, 0) <= 0 AND l.first_ins_posting IS NOT NULL
-                       AND z.first_posted > l.first_ins_posting THEN 1 ELSE 0 END"""
+    whole = (f"""CASE WHEN COALESCE(r.charges, 0) > 0
+                       AND r.money >= COALESCE(r.charges, 0) - {WHOLE_CHARGE_SLACK_CENTS}
+                       AND COALESCE(r.ins_paid, 0) <= 0 AND r.first_ins_posting IS NOT NULL
+                       AND r.day > r.first_ins_posting THEN 1 ELSE 0 END"""
              if {"charges", "ins_paid", "first_ins_posting"} <= lcols else "0")
-    q = f"""SELECT z.first_posted, z.grp, z.code, COUNT(*), COUNT(DISTINCT COALESCE(l.person, -l.link)), SUM({whole})
-            FROM ema_line_reasons z
-            JOIN ema_lines l ON l.link = z.link AND l.svc = z.svc AND l.cpt = z.cpt
-            WHERE z.first_posted IS NOT NULL AND COALESCE(z.grp, '') <> ''
-              AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) > 0 {no_pay}
-            GROUP BY z.first_posted, z.grp, z.code HAVING COUNT(DISTINCT COALESCE(l.person, -l.link)) >= ?"""
+    first_ins = "l.first_ins_posting" if "first_ins_posting" in lcols else "NULL"
+    charges = "l.charges" if "charges" in lcols else "NULL"
+    ins_paid = "l.ins_paid" if "ins_paid" in lcols else "NULL"
+    q = f"""WITH r AS (
+                SELECT z.link AS link, z.svc AS svc, z.cpt AS cpt, z.grp AS grp, z.code AS code, l.person AS person,
+                       COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) AS money, {charges} AS charges,
+                       {ins_paid} AS ins_paid, {first_ins} AS first_ins_posting,
+                       CASE WHEN {kept} THEN l.denial_first_posted ELSE z.first_posted END AS day
+                FROM ema_line_reasons z
+                JOIN ema_lines l ON l.link = z.link AND l.svc = z.svc AND l.cpt = z.cpt
+                WHERE z.first_posted IS NOT NULL AND COALESCE(z.grp, '') <> ''
+                  AND COALESCE(z.contractual, 0) + COALESCE(z.noncontractual, 0) > 0)
+            SELECT r.day, r.grp, r.code, COUNT(*), COUNT(DISTINCT COALESCE(r.person, -r.link)), SUM({whole})
+            FROM r WHERE 1 {no_pay}
+            GROUP BY r.day, r.grp, r.code HAVING COUNT(DISTINCT COALESCE(r.person, -r.link)) >= ?"""
     batch: set = set()
     sweeps: dict = {}
     try:
@@ -441,6 +473,35 @@ def _early_answer(fx: dict, answers: list, keys: set) -> dict | None:
     return {"from": lead, "answer": ans, "kinds": kinds}
 
 
+def _money_day(z: dict, fx: dict, remit: set) -> str | None:
+    """The day a reason's money was posted on its EMA line (ema_line_reasons keeps only the reason's first and last
+    postings, money or not): its first posting, unless that was a remittance's posting that carried no money for it. EMA
+    keeps the payer's reason on the posting of its remittance with no money when its rule leaves the line open (the
+    judge's reads of 11 Dec 2026: Medicare's CO-97 kept so, written off months later). The line's first denial money
+    (ema_lines.denial_first_posted, the first day a non-routine reason was posted with money) then dates it, when it falls
+    after that posting and on or before the reason's last, on a day no remittance was posted, no remittance was posted on
+    the line in between, and the reason is the line's only non-routine one with money (that day is then its own)."""
+    first = str(z.get("first") or "")[:10]
+    if not first or first not in remit:
+        return z.get("first")
+    from .detect import IGNORE_CARCS
+
+    def nonroutine(y: dict) -> bool:
+        return y.get("grp") not in ("", "PR", None) and str(y.get("code") or "") not in IGNORE_CARCS
+
+    where = (z.get("link"), z.get("svc"), z.get("cpt"))
+    if not nonroutine(z):
+        return z.get("first")
+    ln = next((x for x in fx["ema"]["lines"] if (x.get("link"), x.get("svc"), x.get("cpt")) == where), None)
+    dfp, last = str((ln or {}).get("denial_first_posted") or "")[:10], str(z.get("last") or "")[:10]
+    if not dfp or not first < dfp <= last or dfp in remit or any(first < str(d)[:10] <= last for d in remit):
+        return z.get("first")
+    if any(y is not z and (y.get("link"), y.get("svc"), y.get("cpt")) == where and nonroutine(y)
+           and (y.get("contr") or 0) + (y.get("nonc") or 0) != 0 for y in fx["ema"]["reasons"]):
+        return z.get("first")
+    return dfp
+
+
 def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None = None) -> dict | None:
     """K1, L1, M, C19, K2: a write-off a person posted in EMA after the payer's last answer, on a day no remittance was
     posted on the line, that closed the line: that person's decision. The item leaves the billers' Work now (accepted)
@@ -450,7 +511,8 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
     and the patient paid nothing on: that is a person's decision at any size), a write-off older than the newest work on
     the item (the work reopened it), one a person set the item back to To do after (the owner's Pursue on the item), or
     one of a pattern the owner chose Pursue for on the Write-off policy page. The owner's switch staff_writeoffs turns the
-    rule off."""
+    rule off. A write-off is dated by the day its money was posted (_money_day): a reason EMA kept with no money on the
+    remittance's posting and wrote off later is the later day's."""
     if not switch_on(fx, "staff_writeoffs"):
         return None
     f = fx["item"]
@@ -466,9 +528,11 @@ def staff_writeoff(fx: dict, work_ev: list, today: str, put, lastw: str | None =
     last = max(answers + sorted(remit))
     batch = (fx.get("ctx") or {}).get("batch_days") or set()
     early = _early_answer(fx, answers, keys)
-    late = [z for z in ema["reasons"] if z.get("grp") not in ("", "PR", None) and (z.get("contr") or 0) + (z.get("nonc") or 0) > 0
-            and z.get("first") and z["first"] not in remit and (z["first"], z["grp"], z["code"]) not in batch
-            and (z["first"] > last or (early and early["from"] <= z["first"] < early["answer"] and z.get("cls") in early["kinds"]))]
+    days = {id(z): _money_day(z, fx, remit) for z in ema["reasons"]}
+    late = [dict(z, first=days[id(z)]) for z in ema["reasons"]
+            if z.get("grp") not in ("", "PR", None) and (z.get("contr") or 0) + (z.get("nonc") or 0) > 0
+            and days[id(z)] and days[id(z)] not in remit and (days[id(z)], z["grp"], z["code"]) not in batch
+            and (days[id(z)] > last or (early and early["from"] <= days[id(z)] < early["answer"] and z.get("cls") in early["kinds"]))]
     cents = sum((z.get("contr") or 0) + (z.get("nonc") or 0) for z in late)
     # the write-off is what closed the line: at least half of what the line carried after the insurance and patient money
     # (the item's own size when smaller), never a clean-up of cents beside an automatic write-off
@@ -698,31 +762,78 @@ def paid_on_work(fx: dict, anchor: str | None, text: str, rows: list, put) -> di
 
 
 # ------------------------------------------------------------------------------- a paper answer EMA posted (C07, K11)
+ADJUSTMENT_NOTICE = ("129", "N770")      # prior processing information incorrect; the adjustment request was processed
+
+
+def adjustment_notice(fx: dict) -> dict | None:
+    """The list fix of 11 Dec 2026: the item's own standing 835 answers are only the payer's note that it processed the
+    practice's adjustment request on the original claim: each pays nothing, gives reason 129 alone (on the line or the
+    claim) and carries remark N770 ("the adjustment request received from the provider has been processed; the original
+    claim has been adjusted"). That note answers no service: the original claim's processing does (the archive rules read it
+    so: archive_rules.Archive.adj_requests), and the item works from it. {'date', 'codes'} of the newest note, else None."""
+    rows = [x for x in S.own_rows(fx) if x.get("status") != "22" and not x.get("reversed_by")]
+    if not rows:
+        return None
+    for x in rows:
+        said = {(g, c) for g, c, a in list(x.get("adj") or []) + list(x.get("cadj") or []) if a}
+        if (x.get("paid") or 0) != 0 or not said or {c for _g, c in said} != {ADJUSTMENT_NOTICE[0]}:
+            return None
+        if ADJUSTMENT_NOTICE[1] not in set(x.get("rmk") or []) | set(x.get("crmk") or []):
+            return None
+    return {"date": max(str(x.get("date") or "")[:10] for x in rows),
+            "codes": sorted({f"{g}-{c}" for x in rows for g, c, a in list(x.get("adj") or []) + list(x.get("cadj") or []) if a})}
+
+
 def paper_answer(fx: dict, put) -> dict | None:
     """C07, K11: a claim no 835 answered (NO_ANSWER) whose EMA lines carry the payer's posting of an answer: an allowed
     amount and the contract's reduction taken off as contractual, under a check or EOB of the payer (any spelling of it).
-    That is the payer's answer on paper: done; what is open is the patient's share of the allowed amount."""
+    That is the payer's answer on paper: done; what is open is the patient's share of the allowed amount. So is a denial
+    whose own answers are only the payer's note that it processed the practice's adjustment request on the original claim
+    (adjustment_notice, the list fix of 11 Dec 2026), when EMA posted that processing after the note, under a check or EOB
+    no 835 on file carries, and every reduction on the lines came with it: the processing is the answer the note names."""
     f = fx["item"]
-    if f.get("signal") != "NO_ANSWER":
+    notice = adjustment_notice(fx) if f.get("signal") != "NO_ANSWER" and f.get("category") in ("denial", "bundling") else None
+    if f.get("signal") != "NO_ANSWER" and notice is None:
         return None
     lines = fx["ema"]["lines"]
     if not lines or not all((ln.get("contractual") or 0) > 0 for ln in lines):
         return None
     mine = f.get("payer_group")
+    since = notice["date"] if notice else ""
+    if notice and any(a.get("source") == "835" for a in S._payer_answers_after(fx, since)):
+        return None             # the processing's own 835 came after the note: the rules read it, never a paper copy
 
     def theirs(name: Any, group: Any = None) -> bool:
         return not mine or same_company(group or (S._grp_kind(name)[0] if name else ""), mine)
-    # the payer's posting: a check or EOB row of its own, or the contract's routine reduction it set (CO-45 and the like)
+
+    def after(d: Any) -> bool:
+        # after the note, the processing it names (any day for a claim no 835 answered)
+        return not notice or str(d or "")[:10] > since
+    # the payer's posting: a check or EOB row of its own, or the contract's routine reduction it set (CO-45 and the like).
+    # After a note, only a posting no 835 on file carries is the paper answer (EMA's posting of an 835 repeats that 835), an
+    # 835's as the check match reads it (states.posting_of_835), not only by its exact number: EMA keys a number with dashes
+    # (the release review's states-1)
     posts = [(p["posted"], p.get("payer")) for p in fx["ema"]["pays"] if p.get("posted") and (p.get("check") or p.get("cents"))
-             and theirs(p.get("payer"), p.get("group"))]
+             and theirs(p.get("payer"), p.get("group")) and after(p["posted"]) and not (notice and S.posting_of_835(p))]
+    if notice and not posts:
+        return None
     posts += [(z["first"], z.get("payer")) for z in fx["ema"]["reasons"] if z.get("first") and z.get("grp") == "CO"
-              and z.get("cls") == "routine" and (z.get("contr") or 0) > 0 and theirs(z.get("payer"))]
+              and z.get("cls") == "routine" and (z.get("contr") or 0) > 0 and theirs(z.get("payer")) and after(z["first"])]
     if not posts:
         return None
     tot = S._ema_line_totals(fx)
     if tot["several"] or tot["contractual"] <= 0 or tot["noncontractual"] > 0:
         return None
+    if notice and sum(int(z.get("contr") or 0) for z in fx["ema"]["reasons"] if after(z.get("first"))) != tot["contractual"]:
+        return None             # a reduction posted before the note belongs to an earlier answer
     allowed = tot["charges"] - tot["contractual"]
+    if notice and (allowed <= 0 or any(z.get("cls") != "routine" for z in fx["ema"]["reasons"] if after(z.get("first"))
+                                       and (z.get("contr") or 0) + (z.get("nonc") or 0) > 0)):
+        # the review of 11 Dec 2026 (F2): the processing the note names allows something and takes off only the contract's
+        # routine reduction (CO-45, CO-253). EMA posts some denials as contractual (a medical-necessity denial of the whole
+        # charge, a bundling denial beside the reduction): such a posting, or one that allows nothing, is a denial to work,
+        # never the answer that settles the item
+        return None
     p0 = min(posts, key=lambda p: p[0])
     p0 = {"posted": p0[0], "payer": p0[1]}
     who = p0.get("payer") or mine or "the payer"
@@ -730,10 +841,20 @@ def paper_answer(fx: dict, put) -> dict | None:
     rest = (f"; {_usd(tot['balance'])} of the allowed amount is the patient's share, open in EMA" if tot["balance"] > 0 else
             "; nothing is open")
     pat = f" (the patient has paid {_usd(tot['pat_paid'])})" if tot["pat_paid"] > 0 else ""
-    text = (f"Answered on paper: EMA posted {who}'s answer on {_day(p0['posted'])} (no 835 carries it): allowed {_usd(allowed)}, "
-            f"{_usd(tot['contractual'])} taken off as contractual{paid}{rest}{pat}")
-    return put("done", "paper_answer", text, [{"source": "production", "kind": "answer", "date": p0["posted"], "text": text},
-                                              _reconcile(tot)])
+    rows = []
+    if notice:
+        codes = ", ".join(notice["codes"]) or "CO-129"
+        text = (f"Answered on paper: the payer's note of {_day(notice['date'])} ({codes}, N770) says it processed the adjustment request on "
+                f"the original claim; EMA posted that answer on {_day(p0['posted'])} (no 835 carries it): allowed {_usd(allowed)}, "
+                f"{_usd(tot['contractual'])} taken off{paid}{rest}{pat}")
+        rows.append({"source": "835", "kind": "answer", "date": notice["date"],
+                     "text": f"{f.get('payer_group') or 'The payer'}'s answer of {_day(notice['date'])} paid nothing and said {codes} with "
+                             "remark N770: the adjustment request was processed on the original claim"})
+    else:
+        text = (f"Answered on paper: EMA posted {who}'s answer on {_day(p0['posted'])} (no 835 carries it): allowed {_usd(allowed)}, "
+                f"{_usd(tot['contractual'])} taken off as contractual{paid}{rest}{pat}")
+    return put("done", "paper_answer", text, rows + [{"source": "production", "kind": "answer", "date": p0["posted"], "text": text},
+                                                     _reconcile(tot)] + S.tied_rows(fx))
 
 
 def claim_on_patient(fx: dict) -> bool:
@@ -1000,16 +1121,55 @@ def _poss(name: Any) -> str:
 
 
 # ------------------------------------------------ a new claim to the payer the denial points to, pending in EMA (#706 a)
-def _says_other_payer(fx: dict) -> bool:
-    """The denial's own answer says the claim is another payer's to pay: a reason of states.OTHER_PAYER_CARCS (CO-109,
-    the coordination-of-benefits 22, the coverage dates), the reasons and remark states.names_other_payer reads on its
-    remittance, or a remark that another payer's answer is missing (detect.COB_RARCS): the reasons after which the 837
-    rule takes a bill to another payer as the denial's work (states._resends_837)."""
+def _own_says_other_payer(fx: dict) -> bool:
+    """_says_other_payer read on the item's own answer alone (its reasons, remarks and remittance rows)."""
     f = fx["item"]
     carcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("carc") or "").upper()) if c}
     rarcs = {c for c in re.split(r"[^A-Z0-9]+", str(f.get("rarc") or "").upper()) if c}
     from .detect import COB_RARCS
     return bool(carcs & S.OTHER_PAYER_CARCS or rarcs & (S.WRONG_PAYER_RARCS | frozenset(COB_RARCS))) or S.names_other_payer(fx)
+
+
+def _says_other_payer(fx: dict) -> bool:
+    """The denial's answer says the claim is another payer's to pay: its own answer (_own_says_other_payer: a reason of
+    states.OTHER_PAYER_CARCS, CO-109, the coordination-of-benefits 22, the coverage dates; the reasons and remark
+    states.names_other_payer reads on its remittance; a remark that another payer's answer is missing, detect.COB_RARCS:
+    the reasons after which the 837 rule takes a bill to another payer as the denial's work, states._resends_837), or the
+    same payer's later answer of the service (later_other_payer_answer: another Medicare contractor's PR-22)."""
+    return _own_says_other_payer(fx) or later_other_payer_answer(fx) is not None
+
+
+def later_other_payer_answer(fx: dict) -> dict | None:
+    """The same payer's later answer of the item's service that says another payer pays first, else None: a standing
+    answer paying nothing, dated after the item's own, from the item's payer (_is_the_payer: its company, or traditional
+    Medicare beside traditional Medicare, so another Medicare contractor's), with a reason of states.OTHER_PAYER_CARCS (the
+    coordination-of-benefits 22, CO-109 ...) on the line or its claim. The judge's reads of 11 Dec 2026: one Medicare
+    contractor returned the lines as unprocessable (MA130), the practice sent them as a new claim to the contractor whose
+    jurisdiction it was, and that one answered PR-22, processed as secondary: the denial's work then went to the payer
+    that pays first. {'date', 'group', 'codes'}: the newest."""
+    f = fx["item"]
+    pay_day = str(f.get("payment_date") or "")[:10]
+    if not pay_day:
+        return None
+    keys = _keys(f)
+    best = None
+    for x in S.standing_rows(fx["r835"]["rows"]):
+        day = str(x.get("date") or "")[:10]
+        if not _of_service(x, keys) or day <= pay_day or (x.get("paid") or 0) > 0:
+            continue
+        grp = S.row_group(x)[0]
+        if not _is_the_payer(grp, f):
+            continue
+        said = sorted({f"{g}-{c}" for g, c, _a in list(x.get("adj") or []) + list(x.get("cadj") or []) if str(c) in S.OTHER_PAYER_CARCS})
+        if said and (best is None or day > best["date"]):
+            best = {"date": day, "group": grp, "codes": said}
+    return best
+
+
+def answer_naming_other_payer(fx: dict) -> dict | None:
+    """The same payer's later answer that said another payer pays first (later_other_payer_answer), when the item's own
+    answer did not already say so: the answer the words name, else None."""
+    return None if _own_says_other_payer(fx) else later_other_payer_answer(fx)
 
 
 def _new_claim_item(fx: dict) -> bool:
@@ -1171,6 +1331,11 @@ def new_claim_pending_in_ema(fx: dict, work_ev: list, today: str, put, lost=None
         return None             # the new payer answered: its answer decides, as before
     denier = f.get("payer_group") or "the payer"
     said = S._carcs_text(fx)
+    later = answer_naming_other_payer(fx)
+    # who said another payer is the one to bill: the denial's own answer, or the same payer's later one (another Medicare
+    # contractor's answer of the claim sent again), named with its reasons, never the first answer's as if they had said so
+    named = (f"{later['group']} answered on {_day(later['date'])} that another payer pays first ({', '.join(later['codes'])})" if later
+             else f"{denier} said another payer is the one to bill ({said})")
     notes = [e for e in work_ev if e.get("kind") == "note"]
     read = "; EMA also has a billing note on this line: read it then" if notes else ""
     work = _new_claim_work(fx, mine)
@@ -1220,7 +1385,7 @@ def new_claim_pending_in_ema(fx: dict, work_ev: list, today: str, put, lost=None
     rows_ = [row] + notes[-1:] + fus[-1:]
     # short words: a basis is cut at 300 characters (states._decide's put); the row above and the next step say since when
     if follow and follow >= today:
-        return done("waiting", "new_claim_pending_in_ema", f"Sent to {to}: {denier} said another payer is the one to bill ({said}); "
+        return done("waiting", "new_claim_pending_in_ema", f"Sent to {to}: {named}; "
                     f"EMA's A/R of {_day(newest)} shows a new claim to {to}, Payment Pending; waiting for its answer until "
                     f"{_day(follow)}{read}", rows_, follow)
     return done("work_now", "follow_up_due", f"Nothing came from {to}: EMA shows the new claim to {to} Payment Pending since the "

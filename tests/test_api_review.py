@@ -822,6 +822,17 @@ def test_send_again_still_goes_when_it_waits_only_on_its_own_failed_fax(site, mo
     assert r["status"] == "sent" and len(site.line.sent) == 1, r
 
 
+def test_send_again_still_goes_once_its_follow_up_came_due(site, monkeypatch):  # noqa: F811
+    """The review of 11 Dec 2026: once the follow-up day of an appeal whose every fax failed has passed, the run gives it
+    follow_up_due with the 'call' block, and the lists call it a follow-up. A person's own second try still goes (it is
+    sent by its signal's kind): the panel offers it too (tests/fax_kind_check.js)."""
+    fid = _ready_to_fax(site, monkeypatch, status="appealed", appealed_at="2026-10-01T10:00:00+00:00", work_state="work_now",
+                        appeal_block="call", state_rule="follow_up_due", follow_up_on="2026-11-01")
+    _failed_try(site.db, fid)
+    r = site.c.post("/api/appeals/send", json={"finding_id": fid}, headers=XHR).json()
+    assert r["status"] == "sent" and len(site.line.sent) == 1, r
+
+
 @pytest.mark.parametrize("block", ["settled_in_ema", "likely_paid"])
 def test_a_line_ema_shows_settled_or_the_archive_shows_likely_paid_goes_only_after_a_person_checked(site, monkeypatch, block):  # noqa: F811
     """Review C1 (medium): the one-item send held only paid, credit, reprocessed and waiting; a line EMA shows settled, or
@@ -832,6 +843,52 @@ def test_a_line_ema_shows_settled_or_the_archive_shows_likely_paid_goes_only_aft
     assert r["status"] == "held" and r["code"] == "check_first" and r["block"] == block and site.line.sent == {}, r
     r = site.c.post("/api/appeals/send", json={"finding_id": fid, "checked": True}, headers=XHR).json()
     assert r["status"] == "sent" and len(site.line.sent) == 1, r
+
+
+@pytest.mark.parametrize("rule", ["touched_answered", "touched_unsettled", "follow_up_due", "note_unread"])
+def test_a_bulk_send_never_faxes_an_item_the_lists_call_a_follow_up_or_a_check(site, monkeypatch, rule):  # noqa: F811
+    """The review of 11 Dec 2026 (its first and worst defect): an item every list calls a follow-up or a check first
+    (states.WORK_AGAIN) was faxed by a bulk send, a ticked row on a page drawn before the run: the send re-checked only the
+    bulk rule, and hindsight's two rules left the item no appeal_block. The rate letter of the fax world, held under such a
+    rule with no block (hindsight's two, a follow-up, a check; tests/test_work_again.py sends every rule of the table on
+    both hosts), is never faxed in bulk; under no such rule the same letter goes."""
+    from remitwatch import states
+    assert rule in states.WORK_AGAIN
+    fid = _ready_to_fax(site, monkeypatch, status="open", work_state="work_now", appeal_block=None, state_rule=rule)
+    r = site.c.post("/api/appeals/send", json={"finding_id": fid, "bulk": True}, headers=XHR).json()
+    assert (r["status"], r.get("code")) == ("held", "left_out") and site.line.sent == {}, (rule, r)
+    conn = sqlite3.connect(site.db)
+    conn.execute("UPDATE findings SET state_rule='open' WHERE finding_id=?", (fid,))
+    conn.commit()
+    conn.close()
+    r = site.c.post("/api/appeals/send", json={"finding_id": fid, "bulk": True}, headers=XHR).json()
+    assert r["status"] == "sent" and len(site.line.sent) == 1, r
+
+
+@pytest.mark.parametrize("rule,block,reason", [("settled_in_ema", "settled_in_ema", "settled"), ("touched_answered", None, "check_first"),
+                                               ("follow_up_due", "call", "follow_up")])
+def test_the_bulk_lists_left_out_line_names_an_open_letter_the_lists_call_a_follow_up_or_a_check(site, monkeypatch, rule, block, reason):  # noqa: F811
+    """The review of 11 Dec 2026: "Appeal everything appealable" names what it leaves out and why. The fax world's rate
+    letter, EMA showing its line settled, or put back by the trace (a store analysed before its block), or its follow-up
+    due, was neither listed nor left out: it vanished from the view. It is left out, with why."""
+    fid = _ready_to_fax(site, monkeypatch, status="open", work_state="work_now", appeal_block=block, state_rule=rule)
+    a = site.c.get("/api/appeals/appealable").json()
+    assert fid not in {i["finding_id"] for i in a["items"]}
+    left = {i["finding_id"]: i["reason"] for i in a["left_out"]["items"]}
+    assert left.get(fid) == reason, (rule, a["left_out"]["line"])
+
+
+@pytest.mark.parametrize("block,rule", [("settled_in_ema", "settled_in_ema"), ("likely_paid", "check_first")])
+def test_a_check_first_item_goes_once_a_person_checked_whatever_its_state_rule(site, monkeypatch, block, rule):  # noqa: F811
+    """The kind of work a fax is checked against reads an item's later window (open_late), never the rule that puts it back
+    in Work now for a check (states.WORK_AGAIN, kind "check"): that rule's hold is the send's own check_first, which the
+    person's "Checked: still unpaid, fax it" lifts. Read as "check", the item could never be faxed after the check (the
+    review of 11 Dec 2026 asked for the state rule to be read; only its later window is)."""
+    fid = _ready_to_fax(site, monkeypatch, status="open", work_state="work_now", appeal_block=block, state_rule=rule)
+    r = site.c.post("/api/appeals/send", json={"finding_id": fid}, headers=XHR).json()
+    assert r["status"] == "held" and r["code"] == "check_first" and site.line.sent == {}, r
+    r = site.c.post("/api/appeals/send", json={"finding_id": fid, "checked": True}, headers=XHR).json()
+    assert r["status"] == "sent" and r["kind"] == "rate" and len(site.line.sent) == 1, r
 
 
 def test_one_item_inside_the_payers_own_limit_is_sent_from_its_panel(site, monkeypatch):  # noqa: F811

@@ -4,14 +4,18 @@ Unit B of the already-worked guard (the review of 2026-12-01, wave 1 K8 and wave
   1. A payment C4 (ema_checks.unposted_remits) now explains claim by claim leaves Work now. The claims explained it, so
      the run stopped raising its item, and the self-check's vanished check kept the old item (no route out): every K8
      item stayed listed. The run now retires such an item on purpose (Detector.retired, 'unposted_explained').
-  2. The review's RIGHT checks stay listed: a reversal EMA took back twice (EMA holds $0 from the payer against the
-     payer's final $157.33), and a payment EMA posted short whose reprocessing's takeback EMA posted as well (EMA holds
-     less than the payer's final word). What the payer's processings add up to is checked against all EMA holds from it.
+  2. The review's RIGHT check stays listed: a payment EMA posted short whose reprocessing's takeback EMA posted as well
+     (EMA holds less than the payer's final word). What the payer's processings add up to is checked against all EMA
+     holds from it. A reversal EMA took back twice (EMA holds $0 from the payer against the payer's final word) was a
+     RIGHT check too; the judge read of 11 Dec 2026 found that when the payer's own PLB credit naming the claim gave the
+     takeback back on the same remittance it is a posting to tidy in EMA with no cash in it, never money to post
+     (tests/test_unposted_list_fixes.py, part 3).
   3. C02: a payment reversed and repaid lower on another remittance, with EMA's total equal to the payer's final word,
      is not money to post.
   4. C04: money a payment's claims show paid too much is never "post it": a payment a person backed out of EMA under its
      own check, with nothing left open on the claim, waits 60 days for the payer to take it back, then is listed as a
-     refund to decide (ranked at $0). With money still open on the claim, it stays a payment to post.
+     refund to decide (ranked at $0). With money still open on the claim, it stays money to post, ranked in full: since
+     the judge read of 11 Dec 2026 a check first for a refund to the payer (post_backed_out), as a person reversed it.
 
 Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
 run the same detection.
@@ -63,31 +67,37 @@ def test_a_payment_the_claims_now_explain_leaves_work_now_on_purpose(world, tmp_
     assert summary(store)["accounted_n"] == 1
 
 
-# ------------------------------------------------------------------------------- 2. the review's RIGHT checks stay
-def test_a_reversal_ema_took_back_twice_stays_listed(world, tmp_path):
-    """RIGHT check (C02): a supplement paid claim 1 $157.33, reversed it on a remittance that moved no money (a PLB WO gave
-    the takeback back), and paid it again later. EMA posted the first payment and the second, and took the reversal back
-    twice: it holds $0 from the supplement against the supplement's final $157.33. The reversal's payment stays listed."""
+# ------------------------------------------------ 2. the review's RIGHT checks (the first read again, 11 Dec 2026)
+def test_a_reversal_ema_took_back_twice_where_the_payer_gave_it_back_is_not_money_to_post(world, tmp_path):
+    """Once a RIGHT check (C02), read again by the judge of 11 Dec 2026: a supplement paid claim 1 $143.18, reversed it on
+    a remittance that moved no money (a PLB WO naming the claim gave the takeback back, deferred), and paid it again later
+    on a remittance whose PLB WO naming the claim took the deferred $143.18 (again no money moved). EMA posted the first
+    payment and the second, and took the reversal back twice: it holds $0 from the supplement against the supplement's
+    final $143.18, yet the supplement's money on the claim came to $143.18 and EMA posted all of it. A posting to tidy in
+    EMA (one takeback too many), with no cash in it: the reversal's payment is no longer listed, and the credit is counted
+    apart."""
     store, lg = world
     sup = "SUPPLEMENT TEST MUTUAL"
     remit(store, trace=F.check_no(1), paid_on="2026-03-10", payer=sup,
-          claims=[{"pcn": F.claim_id(1), "status": "2", "lines": [ln("14021", 786.63, 157.33, [("OA", "23", 629.30)])]}])
-    tk = remit(store, trace=F.check_no(2), paid_on="2026-03-31", payer=sup, method="NON", plb=[("WO", F.claim_id(1), -157.33)],
-               claims=[{"pcn": F.claim_id(1), "status": "22", "lines": [ln("14021", -786.63, -157.33, [("OA", "23", -629.30)])]},
-                       {"pcn": F.claim_id(1), "status": "2", "freq": "7", "lines": [ln("14021", 786.63, 0, [("OA", "23", 786.63)])]}])
-    remit(store, trace=F.check_no(3), paid_on="2026-04-20", payer=sup, plb=[("WO", F.claim_id(1), 157.33)],
-          claims=[{"pcn": F.claim_id(1), "status": "2", "freq": "7", "lines": [ln("14021", 786.63, 157.33, [("OA", "23", 629.30)])]}])
+          claims=[{"pcn": F.claim_id(1), "status": "2", "lines": [ln("12032", 716.90, 143.18, [("OA", "23", 573.72)])]}])
+    tk = remit(store, trace=F.check_no(2), paid_on="2026-03-31", payer=sup, method="NON", plb=[("WO", F.claim_id(1), -143.18)],
+               claims=[{"pcn": F.claim_id(1), "status": "22", "lines": [ln("12032", -716.90, -143.18, [("OA", "23", -573.72)])]},
+                       {"pcn": F.claim_id(1), "status": "2", "freq": "7", "lines": [ln("12032", 716.90, 0, [("OA", "23", 716.90)])]}])
+    remit(store, trace=F.check_no(3), paid_on="2026-04-20", payer=sup, plb=[("WO", F.claim_id(1), 143.18)],
+          claims=[{"pcn": F.claim_id(1), "status": "2", "freq": "7", "lines": [ln("12032", 716.90, 143.18, [("OA", "23", 573.72)])]}])
     who = {"primary": P["medicare"], "secondary": "Supplement Test Mutual"}
-    rows = [charge(F.link_no(1), cpt="14021", amount=786.63, **who),
-            pay(F.link_no(1), "MCR000001", 629.11, cpt="14021", posted=D(2026, 3, 5), payer=P["medicare"], **who),
-            pay(F.link_no(1), F.check_no(1), 157.33, cpt="14021", posted=D(2026, 3, 12), payer=who["secondary"], **who),
-            pay(F.link_no(1), F.check_no(2), -157.33, cpt="14021", posted=D(2026, 4, 2), payer=who["secondary"], **who),
-            pay(F.link_no(1), F.check_no(2), -157.33, cpt="14021", posted=D(2026, 4, 3), payer=who["secondary"], **who),
-            pay(F.link_no(1), F.check_no(3), 157.33, cpt="14021", posted=D(2026, 4, 22), payer=who["secondary"], **who), later()]
+    rows = [charge(F.link_no(1), cpt="12032", amount=716.90, **who),
+            pay(F.link_no(1), "MCR000001", 572.72, cpt="12032", posted=D(2026, 3, 5), payer=P["medicare"], **who),
+            pay(F.link_no(1), F.check_no(1), 143.18, cpt="12032", posted=D(2026, 3, 12), payer=who["secondary"], **who),
+            pay(F.link_no(1), F.check_no(2), -143.18, cpt="12032", posted=D(2026, 4, 2), payer=who["secondary"], **who),
+            pay(F.link_no(1), F.check_no(2), -143.18, cpt="12032", posted=D(2026, 4, 3), payer=who["secondary"], **who),
+            pay(F.link_no(1), F.check_no(3), 143.18, cpt="12032", posted=D(2026, 4, 22), payer=who["secondary"], **who), later()]
     load(store, lg, tmp_path, rows, pairs(1))
     run(store)
     got = listed(store, tk)
-    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 15733)], [(f["title"], f["state_rule"]) for f in got]
+    assert got == [], [(f["title"], f["state_rule"], f["shortfall_cents"]) for f in got]
+    s = summary(store)
+    assert (s["credited_n"], s["credited_cents"], s["short_n"]) == (1, 14318, 0), s
 
 
 def test_a_payment_posted_short_beside_its_reprocessings_takeback_stays_listed(world, tmp_path):
@@ -192,11 +202,15 @@ def test_a_payment_a_person_backed_out_with_nothing_open_waits_for_the_takeback_
 
 def test_a_payment_backed_out_while_the_claim_still_owes_it_stays_a_payment_to_post(world, tmp_path):
     """C04 control: Medicare paid $150, so the claim still owes the $50 a person backed out: posting it again leaves the
-    claim at $0, not in credit. That is money to post."""
+    claim at $0, not in credit. That is money still to post, never money paid too much, ranked in full. A person reversed
+    it under the payment's own check with no 835 behind it, so the judge read of 11 Dec 2026 makes it a check first for a
+    refund to the payer before it is posted again (post_backed_out; tests/test_unposted_list_fixes.py, part 6)."""
     store, lg = world
     tk = _backed_out_world(store, lg, tmp_path, medicare_paid=150)
     run(store)
-    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk)] == [("post_payment", 5000)]
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["work_state"], f["shortfall_cents"]) for f in got] == [("post_backed_out", "work_now", 5000)]
+    assert selfcheck.expected_value(got[0], {})[0] == 5000
 
 
 def test_an_overpaid_item_is_ranked_as_money_owed_back():

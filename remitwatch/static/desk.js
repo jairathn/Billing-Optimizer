@@ -65,8 +65,9 @@ const LOW_CHANCE = 0.35, HIGH_CHANCE = 0.75;
 // their own (/api/desk tiles.owner), whose click lists them (OWNER_FILT, the API's OWNER_GO)
 const OWNER_FILT = {owner:'only', state:'work_now,waiting', status:'all', deadline:'', sort:'value'};
 const OWNER_TIP = "Contract questions for the owner: a payer's rates against its contract or Medicare, a fee schedule loaded late, a payment vendor's fees. The owner settles each once with the payer or the vendor; no biller appeals them, so they are in none of the counts beside this.";
-// the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8)
-function byPayerView(f){ return f.kind === 'chase' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
+// the views a biller works one payer at a time, on the payer's portal or the phone (CRITIQUE_biller change 8): the claims to
+// chase, and the follow-ups (due on the Waiting list, or in Work now under the kind Follow up with the payer)
+function byPayerView(f){ return f.kind === 'chase' || f.kind === 'follow' || f.signal === 'NO_ANSWER' || f.state === 'followup_due' || f.deadline === 'followup'; }
 const DESK_QUIET = [['done','Done','paid or settled, with proof'], ['accepted','Accepted','let go, lost or the owner\'s write-off policy'],
   ['st_expired','Expired','past every window'], ['cant_check','Can\'t be checked','the money reaches no source we read']];
 const QUIET_STATE = {done:'done', accepted:'accepted', st_expired:'expired', cant_check:'cant_check'};
@@ -548,8 +549,22 @@ function shortDay(d){
   if(isNaN(x)) return String(d || '');
   return x.toLocaleDateString('en-US', Object.assign({month:'short', day:'numeric', timeZone:'UTC'}, s.slice(0, 4) === String(siteDay()).slice(0, 4) ? {} : {year:'numeric'}));
 }
+// the day a row is dated by, as every count above it dates the item (states.last_day, and dueOf's own cases below): our
+// target while it is open, then the payer's own limit, then a later window the run named (closes_on). {d, n, last} while
+// one is open (last: past our target, the last chance), {d, closed} once every one has closed, null with no date at all
+function rowDay(r){
+  const own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline, open = d => !!d && daysUntil(d) >= 0;
+  if(!own) return null;
+  if(open(own)) return {d: own, n: daysUntil(own)};
+  if(open(legal)) return {d: legal, n: daysUntil(legal), last: true};
+  if(r.closes_on && r.closes_on > own && open(r.closes_on)) return {d: r.closes_on, n: daysUntil(r.closes_on), last: true};
+  return {d: [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own, closed: true};
+}
 function dueOf(b, r){
-  const verb = DUE_VERB[kindFor(b, r)] || 'Due', own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
+  // a decision not to appeal that EMA's note records beside other work is a person's to confirm (states.py
+  // decided_no_appeal in Work now: "If that decision stands, Let go; if not, appeal by ..."): never "Appeal by" over it
+  const decide = r.state_rule === 'decided_no_appeal' && r.work_state === 'work_now';
+  const verb = (decide ? 'Decide by' : DUE_VERB[kindFor(b, r)]) || 'Due', own = r.next_deadline || r.appeal_deadline, legal = r.legal_deadline;
   const est = /not confirmed/.test(r.deadline_basis || '') ? ' (an estimated rule: confirm it in the payer agreement)' : '';
   const live = !r.status || r.status === 'open' || r.status === 'in_progress';
   const left = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
@@ -557,6 +572,18 @@ function dueOf(b, r){
     return {l1: `Follow up ${shortDay(r.follow_up_on)}`, l2: n <= 0 ? 'due now' : left(n), cls: n <= 0 ? 'due-now' : '',
             title: 'Waiting on the payer. Follow up on ' + shortDay(r.follow_up_on) + (r.state_basis ? ': ' + r.state_basis : '')}; }
   if(!live) return {l1: r.status === 'appealed' && r.appealed_at ? `Sent ${shortDay(practiceDate(r.appealed_at))}` : String(STATUS_WORDS[r.status] || r.status), l2: '', cls: 'muted', title: ''};
+  // in Work now under a follow-up or a check first (b.work_again, states.WORK_AGAIN): what is due now, never the verb of its
+  // first problem ("Bill by", "Appeal by" over a second payer billed weeks ago); what happened on hover (the state's
+  // basis), the day to file by beside it (the owner, 11 Dec 2026: items "already worked" kept reaching the manager). The
+  // words never say it was worked: under some of these rules nobody at the practice did anything (a payer forwarded the
+  // claim or said it paid, EMA shows the line settled). Its day is the one every other row and every count above it uses
+  // (rowDay: our target while it is open), never the latest day still open, so an item Today counts as closing this week
+  // says so (the review of 11 Dec 2026)
+  const again = (b.work_again || {})[r.state_rule];
+  if(again){ const day = rowDay(r);
+    const when = !day ? '' : day.closed ? `window closed ${shortDay(day.d)}` : `file by ${shortDay(day.d)}, ${day.last ? 'last chance' : left(day.n)}`;
+    return {l1: again === 'follow' ? 'Follow up now' : 'Check first', l2: when, cls: 'due-now', closed: !!(day && day.closed),
+            title: r.state_basis || (again === 'follow' ? 'Follow up with the payer: its next step says what to ask' : 'Check this before working it')}; }
   // let go by the owner's skin substitute policy: no call to work it, never red. The last day still open, muted
   if(r.state_rule === SKIN_RULE){ const days = [own, legal, r.closes_on || r.late_until].filter(Boolean).sort(), open = days.filter(d => daysUntil(d) >= 0);
     const d = open.length ? open[open.length - 1] : days[days.length - 1];

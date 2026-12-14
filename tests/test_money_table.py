@@ -91,7 +91,7 @@ def world(c) -> None:
     lk3 = denial(c, 3)
     add_item(c, "F-held", line_key=lk3, patient_control_number="ZZ00T0003C001", service_date=SVC, payment_date="2026-10-01",
              status="dismissed", work_state="accepted")
-    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 10)
+    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 20)
     short = remit(c, "2026-10-01", "ZZ00T0005C001", [("99214", 200, 110, [("CO", "45", 90)], SVC)])[0]
     remit(c, "2026-10-01", "ZZ00T0006C001", [("99212", 80, 50, [("CO", "45", 30)], SVC)])
     ema_check(c, "CHK-A", "2026-06-01", "2026-06-01")
@@ -128,7 +128,7 @@ def test_the_self_audit_counts_listed_decided_and_missing_dollars_by_row(kind):
     assert t["share_cents"] == 0.375 and t["share_n"] == 0.25
     assert t["by_kind"]["collect"]["on_table_cents"] == 19000 and t["by_kind"]["post"]["on_table_cents"] == 5000
     assert t["beside"] == {"owed_back_cents": 0, "withheld_cents": 0, "moved_n": 0, "moved_cents": 0}
-    assert a["week"] == "2026-W47" and a["audit_version"] == sc.AUDIT_VERSION == "3"
+    assert a["week"] == "2026-W47" and a["audit_version"] == sc.AUDIT_VERSION == "4"
     # the counts by category and the coverage read as before
     assert a["covered_by_category"]["denial_in_window"] == {"lines": 3, "listed": 1, "reason": 1, "gap": 1}
     assert a["covered_by_category"]["short_vs_payer_rate"] == {"lines": 1, "listed": 0, "reason": 0, "gap": 1}

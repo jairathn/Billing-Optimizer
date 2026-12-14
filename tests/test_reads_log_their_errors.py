@@ -18,7 +18,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # the functions whose except blocks must each log through runlog.caught (or re-raise)
 FUNCTIONS = {
     "remitwatch/ema_checks.py": ("ema_denials",),
-    "remitwatch/states.py": ("_context",),
+    # the release review's hosts_and_whole-1: the 837 feed's span on the dashboard's copy, and an 837 line's units
+    "remitwatch/states.py": ("_context", "span_837", "_units"),
     "remitwatch/api.py": ("_preparing",),
     "remitwatch/diagnose.py": ("_decision_counts",),
     # the release check of 4 Dec 2026 (F6): Undo's moment check, a record's JSON read, and the held run's fax records
@@ -113,3 +114,23 @@ def test_undo_moments_records_and_a_held_runs_fax_records_keep_their_fallbacks_a
     assert {"actions:soon_after", "actions:json_dict", "selfcheck:unmove_heirs"} <= set(steps), steps
     assert not [e for e in rl.manifest["errors"] if "not a moment" in str(e) or "not a record" in str(e)], rl.manifest["errors"]
     store.close()
+
+
+def test_an_837_span_read_with_no_meta_and_a_units_value_that_is_no_number_are_logged_and_carry_on(tmp_path):
+    """The release review's hosts_and_whole-1: span_837 reads whether the store is the dashboard's copy (meta cache:built);
+    a store whose meta cannot be read is read as the server's, and the run's log says so. An 837 line's units that are no
+    number are compared as the text stored, and logged. Both carry on as before."""
+    import sqlite3
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE claims_837 (bht_created TEXT)")
+    conn.executemany("INSERT INTO claims_837 VALUES (?)", [("2026-03-02",), ("2026-04-10",)])
+    rl = runlog.start_run("cycle", logs_dir=str(tmp_path / "logs"), host="server")
+    try:
+        assert states.span_837(conn) == ("2026-03-02", "2026-04-10")
+        assert states._units("2 UN") == "2 UN" and states._units("2") == "2" and states._units(None) == "1"
+    finally:
+        rl.finish()
+    steps = [e.get("step") for e in rl.manifest["errors"]]
+    assert "states:span_837" in steps and "states:units" in steps, steps
+    assert "2 UN" not in str(rl.manifest["errors"]), rl.manifest["errors"]
+    conn.close()

@@ -1,28 +1,316 @@
 # Handoff: where the work stands and what comes next
 
 Keep this file current. Whoever works on RemitWatch next (any Claude session, on either account) reads the owner's rules
-in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and "Start here" first. Everything below the
-"Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original plan, briefs and research.
+in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 and the newest block ("Now") first.
+Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
+plan, briefs and research.
 
-Last updated: 2026-12-09, 02:00 UTC (the "Now" block is the handoff; the four 8 Dec blocks below it say what each release measured).
+Last updated: 2026-12-11, 16:30 UTC (the "Now" block: paused on the owner's word at a stopping point, two releases planned,
+nothing released; the 9 Dec 02:00 block below is the handoff of what is live and what waits on the owner).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
+Since 9 Dec one session at a time works on `claude/serene-rubin-kr4sui` (the Now block): fetch it, and push to it with
+`git push origin <your branch>:claude/serene-rubin-kr4sui` once the checks of the progress file's step 2a pass
+(`plans/progress/money-gaps.md`). It runs on the personal cloud environment `Billing-Optimizer`, which the owner picks
+when starting the session (its step 1 says why a running session cannot move there). The two branch names below are
+history.
+
 The owner alternates two Claude sessions as their usage limits run out. Either can stop at any moment, so:
 
-- **One integration commit, two names.** `claude/ecstatic-fermi-orfcgo` and `claude/epic-davinci-imb6tj` always point at
-  the same integration commit. (On 29 Nov `claude/epic-davinci-imb6tj` is behind, at 7b2aeb0: the session that owns it
-  fast-forwards it when it resumes.) On resume: `git fetch origin`, then fast-forward your branch to whichever of the two is
-  newer (they never diverge; if they ever do, merge, never force-push). After every merge, push the result to both names.
-- **Every unit works on its own `wip/<unit>` branch** (its own worktree), commits and pushes a WIP commit at each
-  milestone, at least every 45 minutes, and keeps its exact state in `plans/progress/<unit>.md` on that branch: what is
-  done, what is half done (file and function), the next command to run, and the numbers measured so far. A unit that
+- **One integration commit, two names** (history, until 9 Dec). `claude/ecstatic-fermi-orfcgo` and
+  `claude/epic-davinci-imb6tj` always point at the same integration commit. (On 29 Nov `claude/epic-davinci-imb6tj` is
+  behind, at 7b2aeb0: the session that owns it fast-forwards it when it resumes.) On resume: `git fetch origin`, then
+  fast-forward your branch to whichever of the two is newer (they never diverge; if they ever do, merge, never
+  force-push). After every merge, push the result to both names.
+- **Every unit works on its own `wip/<unit>` branch** (its own worktree), commits at each milestone, saves its work at
+  least every hour and pushes it once the checks of the progress file's step 2a pass (on money-gaps: `wip/save.sh`,
+  those checks, then the push), and keeps its exact state in `plans/progress/<unit>.md` on that branch: what is done,
+  what is half done (file and function), the next command to run, and the numbers measured so far. A unit that
   stopped mid-way is resumed by checking out its branch and reading that file.
 - **"Start here" below is the truth about who is doing what.** Update it when a unit starts, stops or merges.
-- **Private data is never in git.** Rebuild it with `plans/tools/world/README.md` (the store image is
-  `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too). It takes about 30 minutes.
+- **Private data is never in git.** Rebuild it with `plans/tools/world/README.md`, "Downloading" (the store image is
+  `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
+  for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (9 Dec 2026, 02:00 UTC, session on `claude/epic-davinci-imb6tj`): handoff. Three releases are live; how to take over
+### Now (14 Dec 2026, 22:05 UTC, session on `claude/serene-rubin-kr4sui`): release 1 is checked and goes to main; release 2 is next
+
+**Start here.** Release 1 (the billers' list) passed every check of the owner's rule ("Release when all checks pass")
+and goes to main as one commit (below); whether both sites run it is in the progress file's newest notes. Release 2 is what is
+left. The next session reads, in order: this block, then `plans/progress/money-gaps.md` ("Resume here, 14 Dec", for
+release 2; the notes of 13 and 14 Dec above "Resume here, 11 Dec" hold every step with its numbers). It runs on the
+personal environment `Billing-Optimizer`. The seven-day usage window was at 81% at 22:00 UTC and resets on 20 Dec at
+11:00 UTC; on 14 Dec heavy agent work used about 2.4 points of it an hour.
+
+**The owner's words of 13 and 14 Dec:** "Can you pick up where the last Claude left off?", "I really need this
+application finished", "Do whatever will get this done ASAP", "Yeah continue with Extra and ultracode" (ultracode:
+workflows are approved for every substantive step), "You can run a few agents to move things faster", "When you get
+close to the next usage limit prep your handoff". The owner uploaded the private download of 11 Dec again on 13 Dec.
+
+**What release 1 holds:** the merge branch's groups (holdings, the takeback state, the Work rows fix, write-offs, short
+payments), the five list fixes (unposted, states, story, patient, amounts) and the row fix, step 5's fixes, all merged
+with a review of every resolution (merge/money-gaps), then a release review of the whole of it in six areas plus a
+critic (`plans/progress/money-gaps/wip/results/release1_review.json` and `release1_review_amounts.json`) and its fix
+round (`release1_fix_round.json`, `release1_states_n3.json`): every finding the release adds, high or medium, is fixed
+and its fix reviewed. One fix was left out (amounts-3, below).
+
+**What it measured** (the private world of 11 Dec, plans/tools/world3/measure.sh; main, then release 1):
+- Work now 2,513 items, then 2,489; their shortfall $276,688, then $247,065.
+- The weekly self-audit: lines with money still recoverable that have an item or a person's decision, 50.7%, then
+  64.7%; the money it sees missed, $103,713, then $71,125; Work now with no sign of being settled (precision), 97.62%,
+  then 97.66%; possible waste $19,291, then $5,537; charges of gaps with no size, $110,537, then $50,475.
+- The judge's 162 verdicts of 11 Dec: every item the judge read as right is still listed (107); of 16 the judge read as
+  wrong, 11 are gone and 5 still listed ($76.76 in all); of 11 with the wrong amount, 10 are right now; of 26 with the
+  wrong step, 23 are kept and 3 left the list on purpose (two wait for a window, one for EMA to post the first
+  payment, as the judge's own step says).
+- The whole suite on the release tree: 14,384 passed, 40 skipped, 1 xfailed, 0 failed with Python 3.13 (SQLite 3.53),
+  the same with the pinned libraries and with Python 3.12 (SQLite 3.45); with Python 3.11 (SQLite 3.40) 13,110 passed
+  and all 432 failures and errors are the tests that serialize a store image (that local build has no
+  Connection.serialize; Vercel's has). The node checks: 79 of 79 and 143 of 143. The scans of the release diff: no
+  private word, no name of the store's, of its ids only the plain words unknown and champva; none of the 12 real
+  figures main held beyond what main has.
+
+**How it goes to main:** one new commit on main (git commit-tree, parent main), never the branch's history. Its tree is
+the branch head's without `plans/progress/list-quality/` and `plans/progress/money-gaps/`: those two folders hold the
+saved patches, and the patches still carry some of the judge read's real figures from early test commits (their later
+commits told them in invented figures). Main never held those folders and no code or test reads them; they stay on
+this branch only. Then both sites' /api/health must show the new commit.
+
+**Left for release 2** (the progress file's "Resume here, 14 Dec" has each with its file):
+- From release 1's review, on main too: story_export-1 and -2; amounts-1 (it needs the owner's choice: a Medicaid
+  missing referral whose own lines disagree, shown as "size not known" or at the year's middle, instead of the full
+  charge); amounts-3 with its review's N1 and N2 (the unfinished answer is in
+  `plans/progress/money-gaps/wip/scratch/amounts3_wip/`).
+- Lows: G1 (a To do and a Sent in the same second), the bonus check's room, story_export-3 and -4, patient-2 and -3,
+  audit-2, critic-4 and -5, amounts-4 to -6.
+- The older list: takebacks, detection, denials, round 2 (never answered, never posted) and round 3 (the second payer),
+  the critic's five, and the second session's branch `claude/serene-rubin-r2`.
+- The owner's questions (the progress file's "The owner's questions", plus amounts-1's choice), not asked yet.
+
+**Private files** (never in git): the private download of 11 Dec (the judge's verdicts, the word lists, main's measure)
+is needed again in a new container; the measures of 14 Dec (`m_*` beside it) can be made again with measure.sh. The
+scratch folder's results are copied, with no private value, into `plans/progress/money-gaps/wip/results/release1_*`.
+
+### Earlier on 11 Dec (16:30 UTC, session on `claude/serene-rubin-kr4sui`): paused at a stopping point on the owner's word; two releases planned, nothing released
+
+**Start here.** No session and no agent is running: on the owner's word at 14:20 ("Pause your work and prep handoff",
+"get to a good stopping point first, finish whatever you're doing") every agent in flight finished its step, the
+workflows were stopped there, and every worktree was saved. The next session reads, in order: this block,
+`plans/progress/list-quality.md` ("Two releases" and "Where each list fix stands"), and `plans/progress/money-gaps.md`
+("Resume here, 11 Dec": what is done and the next steps; the older "Resume here" below it keeps the details of the
+private files, the measure, the four environments, the scans and the release). It runs on the personal environment
+`Billing-Optimizer` (the older block's step 1 says why).
+
+**The owner's words of 11 Dec** (each in the session's own messages):
+- "You can do all of it, don't need [a clinician's] projection. AWS is [the server's host]": finish the whole checklist,
+  the release included, once every check passes (the decision of 10 Dec stands: if a check cannot run, stop before main
+  and say which). The server's host is in the private word list only; never write it in the repository.
+- "I need you to finish EVERYTHING that's left."
+- On the practice manager's findings: "every time I bring this back to [the practice manager], it seems like there is something grossly
+  wrong... Even losing 5% on a claim is an underpayment, but you have to make sure that wasn't paid by the patient...
+  building software that has the necessary checks in place to ensure that it doesn't need you anymore." Then: "Why
+  can't you work through the claims you have all the data. The problem isn't recency." The judge read of 162 Work now
+  items followed (plans/progress/list-quality.md), and its fixes.
+- The idea of checking claims in the owner's EMA through a browser was dropped by the owner ("Scratch that").
+- At 12:30 the owner asked how much was left ("This is getting egregious"; "I mean done with everything. The whole
+  checklist"): about 15 hours of machine time at the session's estimate, in two releases (below). The owner did not
+  object to two releases.
+- Not answered yet: the owner's questions of the money-gaps work
+  (15 ids in `plans/progress/money-gaps.md`, "The owner's questions", put to the owner as 13 questions in plain words),
+  and 45 to 135 minutes a week of the practice's people for spot checks (not built).
+
+**What the live server showed** (read on 11 Dec with the owner's sign-in, read only, GET only): patients' names are
+shown; EMA's A/R and Production reports last arrived on 20 Nov, so the server could not see anything done in EMA since;
+the note reader had never read a note (no A/R report since it shipped); nobody records work in the app (0 items Started
+or Sent). The owner's answer: "The problem isn't recency": the judge read then found that every wrong item it read was
+a rule reading the rows wrongly, not stale data. Fresh EMA exports still matter: see `plans/progress/list-quality.md`. The server's critical self-check failed in its
+run of 11 Dec 02:57: 42 open items ($9,085) left the list with no reason recorded. The cause read on 11 Dec: the
+rules that conclude something from what EMA lacks pause once the Production report is more than 14 days old (it was
+from 20 Nov), and the self-check kept those items with a note, so nothing was lost; fresh EMA exports settle them. It
+does not gate release 1; if it fails again after fresh exports, read the diagnostic bundle (docs/TROUBLESHOOTING.md).
+
+**The two releases** (`plans/progress/list-quality.md`, "Two releases"):
+- Release 1, the billers' list first: the merge branch's groups (holdings, the takeback state, the Work rows fix,
+  write-offs, short payments), the five list fixes and the row fix's answer once each passes its gate (a commit still
+  flagged after two review rounds stays out), the earlier review's four confirmed findings fixed (step 5), then the
+  measure with the judge's verdicts, the four environments, the scans, the push to main, both sites' /api/health.
+- Release 2, the rest: takebacks, detection, denials, round 2 (never answered, never posted: audit and detection) and
+  round 3 (the second payer), each once accepted, the critic's five findings, then the same checks and the push.
+- A group or commit with an open high or medium finding is left out of a release, never shipped with it.
+
+**Privacy: what was where, and what was done** (on the owner's word of 11 Dec: "I'll take your recommendation for the
+history"):
+1. A real payer plan's name (flagged by a review as a possible alias of the practice's) and 2. a few of the judge
+   read's real amounts, code combinations and day offsets (copied by builders from their private task files into early
+   test commits of the list fixes, which the hourly saves pushed as patch files) were in the work branch's commits from
+   the checkpoint of 04:30 on. No name, date of service, claim, member or check number was among them, and none of it
+   reached main. At about 19:00 UTC the work branch's history was rewritten from that checkpoint (git filter-branch,
+   each new commit signed): the plan name is replaced by "[a payer plan's name]" in every version of the two files that
+   held it, and the saved list patches were taken out of the old checkpoints (the current, clean ones are in the newest
+   commit). A scan of every file version and message of the branch since main finds neither. Every commit from that
+   checkpoint on has a new hash: plans/progress/money-gaps/wip/rewrite_map.txt maps each old hash to its new one, and
+   the documents' references were updated (the results in wip/results/ keep the old ones). GitHub can keep the old
+   commits reachable by their hashes for a while; GitHub's support removes cached commits on request. The plan name is
+   in the private alias list the checks before every push read, and the list branches were folded
+   (plans/progress/list-quality/fold_map.md), so neither comes back.
+3. On main already: a guard test (tests/test_guard_b_ema_side.py, from the review of 9 Dec) told one real item's
+   amount and code; the branch's 6fa8d2d (folded into list/unposted) tells it in invented figures, and main's history
+   keeps it. And one real item's priced amount and its plan's group rate (the amounts review's F8) are in main's
+   remitwatch/detect.py comments, tests/test_expected_amounts.py and plans/progress/guard-DE.md since an earlier
+   review: still to be told in invented figures (the progress file's R2, step 0). main's history is left as it is
+   (rewriting it would disturb both sites' deploys).
+Release 1 goes to main as one new commit whose tree is the release head's, never as the branch's history (the progress
+file's R2, step 5).
+
+**Where everything is.**
+- `plans/progress/money-gaps/wip/`: every build worktree saved as patches (`save.sh`; `apply.sh` makes them again),
+  `README.md` (the checkpoints, the counts, what each folder holds), `results/` (each workflow run's full result: the
+  builders' reports and every review's verdicts; the judge read's amounts replaced by [amount] in the list-fix runs),
+  `scratch/` (the reviewers' failing tests, probes, sketches and drafted fixes, invented data only, that the next steps
+  start from, every round's to the pause, with two worktrees' work in hand as `worktree_*`; `scratch/workflows/`: every
+  workflow script of 10 and 11 Dec).
+- `plans/progress/list-quality/`: the list fixes saved as patches (`save_list.sh`; it also saves the two step-5
+  worktrees s5-sp and s5-dw), and `fold_map.md` (the fold of 11 Dec: each branch's old commits and their new ones).
+- The merge branch merge/money-gaps is local; its head a23f74d is 6e86766's second parent (the progress file's R0).
+- `plans/tools/privwords/check_push.sh`: the checks before every push, in one script (README there).
+- Private, not in git, in this container only: `$RW_PRIV` (/root/rw-priv: the private world and its measure of main,
+  the judge read's packs and verdicts `judge/gold.json`, the private word lists, the list-fix runs' unredacted results in
+  `results/`) and the session's scratchpad (the judge read's task files). A new container rebuilds the world and the
+  word lists (step 2a, about 30 minutes, the 837s an hour more; words_payers.py for the payer names). The judge's
+  verdicts, packs and task files cannot be rebuilt without a new judge read (the owner's yes): at the pause the owner
+  took them, with the word lists, the unredacted results and main's measure outputs, as a download
+  (remitwatch_private_2026-12-11.tar.gz, about 2.4 MB, its README says how to restore it into $RW_PRIV). A new session
+  asks the owner to upload it. Without it, release 1's measure against the judge's verdicts cannot run, and the owner
+  decides before main (the progress file's R2, 5).
+
+**Where each stream stood when it stopped** (details in `plans/progress/money-gaps.md`, "Resume here, 11 Dec", and each
+review's findings in full in `plans/progress/money-gaps/wip/results/`):
+- In the work branch's history now: holdings, the takeback state, the Work rows fix (f6f2d07), and write-offs with
+  short payments (the merge branch, merged at 6e86766 after two reviews; one medium open, the progress file's R2 step 0).
+- Release 1's list fixes: unposted and states through their answer to the second review (not reviewed yet: the gate);
+  story and patient through their second review (two mediums open each), amounts through its answer to the first review
+  (its report cut off at the stop; its commits kept); the row fix's answer reviewed, one medium open.
+  Step 5 (the earlier review's four confirmed findings and the low one): all fixed and reviewed, three accepted, two
+  asked for one more change. Everything is in the saved patches of the final checkpoint (wip/README.md).
+- Release 2: takebacks (its sixth fix, not reviewed), detection and denials (one open finding each after their fourth
+  reviews), round 2's audit groups (four open findings after their re-reviews), round 3 (part A answered its review,
+  detection reviewed with two open findings, part B not started), round 2's detection groups (not started), the
+  critic's five findings (not verified).
+
+**Next work, in order:** `plans/progress/money-gaps.md`, "Resume here, 11 Dec": R0 set up, R2 release 1 (the list fixes'
+last rounds and gate, folding each list branch into clean commits, step 5's review, the merge, the measure, the four
+environments, the scans, the push), R3 release 2. Ask the owner the questions above with release 1.
+
+### Earlier on 10 Dec (16:00 UTC, session on `claude/serene-rubin-kr4sui`): money on the table, paused; the build agents' work kept as patches
+
+**Start here.** No session and no agent is running. The next session follows the progress file's "Resume here"
+(`plans/progress/money-gaps.md`) and restarts the build agents only on the owner's word (its step 0). It must run on the
+personal environment `Billing-Optimizer`, which the owner picks when starting it: a running session cannot move there
+(step 1 says why, and what to ask the owner).
+
+**Where it stands.** main is unchanged: 92ec068, which both sites run (the 9 Dec block). Nothing of this work is
+released. The branch `claude/serene-rubin-kr4sui` holds the 18 code commits of the block below (606fce7e to 6088df3a;
+the code head is 0a348cbd, with notes-only commits after it) and, as patches, the build agents' work since: 52 commits
+and five unfinished items in thirteen worktrees, none reviewed or merged yet.
+
+**The owner's decisions of 10 Dec.**
+- Finish the checklist, and release only when every check passes: the measure on the real data, the private-word scan,
+  the four environments and the independent review. If one cannot run, stop before main and say which.
+- At 12:40 UTC the owner asked not to restart the build agents yet. They were not restarted. A new session restarts
+  them only when the owner's own message in it says to; if it does not name them, ask first (the progress file's step 0
+  has the question).
+- Dropbox is read through the Dropbox connector, never with a token. The environment allows
+  `*.dl.dropboxusercontent.com` (the connector's download links) and the server's host (its /api/health): never write
+  that host in the repository.
+
+**What happened on 10 Dec.** Thirteen builders worked in worktrees made at 0a348cbd (round 1: the review's findings
+and the audit's rules and detection; round 2: never answered and never posted; round 3: the second payer), up to ten
+agents at a time, which repeated the mistake of 2 Dec below ("Do not repeat them", item 1). The account's five-hour
+usage limit stopped them all twice (about 06:00 and 08:05 UTC), each time in the middle of a task: run one workflow
+script (two agents) at a time and save the worktrees every hour. The review read its last two areas (short payments;
+denials and write-offs): two high and two medium findings, not verified yet. The real data was fetched (the store
+image, EMA's reports and every one of the store's 837 files) and main and the code head 0a348cbd were measured: the
+audit's coverage rose from 50.73% to 64.23% of the lines with money still recoverable, the money on no list fell from
+$103,712.54 to $71,886.27, and the list's precision stayed at 97.62%; detection gives the same items but one takeback
+($41.77). Part of that drop may be the money the unverified findings say is hidden: the merged head's measure tells.
+
+**Where everything is.**
+- `plans/progress/money-gaps.md`: the state, the measure, the catalog of every way a line lands on no list (each item's
+  status), the owner's questions, and "Resume here", steps 0 to 9 (with 2a), from the owner's word to the release.
+- `plans/progress/money-gaps/wip/`: the build agents' work, one folder per worktree with work (ten; its README says
+  what each holds, where the groups collide and the order to merge); `apply.sh` makes the thirteen worktrees again from
+  it, `save.sh` saves them into it, `conflicts.sh` lists the branches that change the same lines.
+- `plans/progress/money-gaps/workflows/`: `round1a.js`, `round1b.js`, `round2.js`, `round3.js` restart the builds,
+  each group followed by a skeptic's review; `verify_unread.js` verifies the last two areas' findings. Edit the
+  settings at their top first (each names them).
+- `plans/progress/money-gaps/review/`: the independent review's findings in all four areas.
+- `plans/tools/world/README.md` ("Downloading": the store image and the reports, about 30 minutes, needed before the
+  first push, for the private-word scan) and `plans/tools/world3/README.md` (every 837 and `measure.sh`, about an hour
+  more); `plans/tools/privwords/`: the private-word scan. The private files of 10 Dec were in the session's own scratch
+  folder and are not kept: build them again.
+
+**Next work, in order:**
+1. The progress file's "Resume here": make the worktrees again and the private files (no agent); then, on the owner's
+   word, finish the builds one script at a time, verify the last findings, merge in the README's order, fix, review the
+   merged branch as a whole, measure on the real data, the four environments, the private-word scan, and the release,
+   which pushing to main makes live on both sites.
+2. Then the 9 Dec block's items 2 to 4. Its "Waiting on the owner" list stands; ask the progress file's questions with
+   the release.
+
+### Earlier on 10 Dec (02:00 UTC, session on `claude/serene-rubin-kr4sui`): money on the table, paused; a review found problems to fix first
+
+**Where it stands.** main is unchanged: 92ec068, which both sites run (the block below). The work on that block's
+"Next work" item 1 is on the branch `claude/serene-rubin-kr4sui`: 18 code commits on 92ec068 (with notes-only commits
+between them), none released. The owner paused it again on 10 Dec at about 02:00 UTC. Its exact state is in
+`plans/progress/money-gaps.md`: each commit, how it was checked, the catalog of every way a line lands on no list in
+eight kinds (each with its status), the owner's questions it found, and the steps to resume. The readers' results,
+their test scenarios, draft probes, the workflow scripts, the build agents' unmerged work (`wip/`) and the review's
+findings (`review/`) are in `plans/progress/money-gaps/`.
+
+**What the commits do** (the weekly self-audit's money on the table; tests on invented data on the file store, the
+compact store and its image, each part broken on purpose and seen to fail):
+- The audit now finds the items that already hold a line: a whole claim's denial (a takeback before it, EMA's
+  write-off of it), an EMA-only item (every line it lists), a person's decision on an item the rules no longer raise,
+  the owner's rate questions and repricing requests, the owner's never-pursued codes (77600) and the owner's G2211
+  question; and a claim id ending in C and digits outside EMA's shape keeps its own bill.
+- It stops counting money detection rightly leaves: a takeback paid again off the 835s or moved to the patient's
+  share, paid again at the paying payer's own rate, or taken twice (one payment at most); a G2211 beside a visit with
+  modifier 25, and the post-op visit 99024; a copy (CO-18, OA-18, B13) of a service the payer already allowed; a
+  denial a later answer settled between payment and the patient's share; a short payment read from an allowed amount
+  that only repeats the payment, short only up to a charge below the rate, split into pieces, made up since, or paid at
+  its own plan's rate or in its own line of business (a Medicare Advantage plan filed as commercial); and EMA's
+  automatic write-off with only routine reasons, allowed onto the patient's share, or of a charge EMA reversed.
+- One state rule: a takeback is closed as paid again only on what came back after it (states.py).
+- AUDIT_VERSION is 4: the allowed amount read beside the patient's share can raise a payer's rate, so the first audit
+  names that rule.
+
+**What the independent review found** (fresh readers given the diff and the rules; two of four areas read so far;
+`plans/progress/money-gaps/review/README.md`). Five commits hide money in some cases: a whole-claim denial item holds
+every line of its bill (606fce7e); a person's decision on a stale item holds later lines of other kinds (f30b6717,
+fc0b29cf); a repaid takeback is sized by the payer group's one-unit usual amount, a takeback of a payment not on file
+drops out, and a supplement's crossover answer reads as the primary paying again (a95a0068, 6518764e). One state rule
+keeps a repaid takeback in Work now when EMA posts the 835's recoupment late (ce156973). And a missing filing indicator
+can stop the whole weekly audit (a95a0068). None is fixed yet: the branch must not be released before they are.
+
+**Not on the branch yet:** the build agents' 13 commits (denials DN9 with TB12, DN10, DN4; write-offs AW6a with DN8,
+AW6c, AW9b, AW8; short payments SP3; takebacks TB9, TB14) and two unfinished items (DN5, SP8), kept as patches in
+`plans/progress/money-gaps/wip/`, none reviewed. Its README says how to apply them (denials last: five neighbouring
+edits in selfcheck.py where both sides are kept).
+
+**Not done yet:** the review's fixes and its two unread areas; the four test environments on the final head (the audit
+test files pass on 3.11 with SQLite 3.40 at d785ca3b, with no failure main does not have); the private measure (no
+commit is measured on the world copies yet; the downloads work since 10 Dec: now plans/tools/world/README.md,
+"Downloading", says how); the
+release.
+
+**Next work, in order:**
+1. Resume money-gaps from the progress file's "Resume here": the review's fixes first, then the build agents' work in
+   `wip/`, the rest marked "next" (detection's DN2 with AW7b, then never answered and never posted), the private
+   measure, the four environments, the release.
+2. Then the block below's items 2 to 4. Its "Waiting on the owner" list stands; the progress file adds questions (TB11,
+   DN10, DN12, SP9, SP10, SP12, AW3, AW4, AW8's $5 floor, NA4, NA8, NP4's floors, NP9, SB4, SB8) to ask with them.
+
+### Earlier on 9 Dec (02:00 UTC, session on `claude/epic-davinci-imb6tj`): handoff. Three releases are live; how to take over
 
 **Where it stands.** main is the commit this block is in, and both sites run it (the server's /api/health; the serverless
 deployment by GitHub's commit status). `claude/epic-davinci-imb6tj` is main. The releases of 8 Dec, each measured in its
@@ -66,10 +354,14 @@ stands at 51% of lines against 95%; the insurer map's pages wait on the answers 
 
 **The environment** (the personal cloud environment `Billing-Optimizer`):
 - Network: limited, with package registries (PyPI, npm; uv's Python downloads work) and MCP servers allowed. Allowed
-  hosts: Dropbox's download host, cdnjs, and the server's own host, so its /api/health answers (the address is in the
-  private package's sites.txt: never write it in the repository). The serverless site's host is not allowed: its
-  deployment is read from GitHub's commit status. Network secrets: two Dropbox access tokens (listing and downloads),
-  which plans/tools/world/ uses to rebuild the private copy.
+  hosts (10 Dec): cdnjs.cloudflare.com, api.dropboxapi.com, content.dropboxapi.com, `*.dl.dropboxusercontent.com`
+  (Dropbox's download links, each on a host of its own) and the server's own host, so its /api/health answers. The
+  owner added the last two on 10 Dec. The server's address is in the private package's sites.txt and in the
+  environment's settings: never write it in the repository. On 10 Dec the server answered ok, mode server, commit
+  92ec068 (main's head), and GitHub's commit status showed Vercel's deployment of 92ec068 complete. No network
+  secrets: the files come through the Dropbox connector's single-use links (plans/tools/world/README.md,
+  "Downloading"). The
+  serverless site's host is not allowed: its deployment is read from GitHub's commit status.
 - Setup: `plans/tools/rw_setup.sh` installs python3's libraries and builds three venvs under /root/rw-envs: `pinned`
   (newest Python with requirements-dev.txt), `py312` (the system's Python 3.12.3, SQLite 3.45.1), `py311` (uv's Python
   3.11.1, SQLite 3.40.0), in about two minutes. It is the environment's setup script since 9 Dec (the owner approved
@@ -85,11 +377,17 @@ stands at 51% of lines against 95%; the insurer map's pages wait on the answers 
 - Private data (never in git): the owner's private package `remitwatch-private-2026-12-05` (gold.json, private_words.txt,
   sites.txt, PRIVATE-NOTES.md, the billers' review of 5 Dec): ask the owner for it. The world copies: build them with
   plans/tools/world/README.md (about 30 minutes from the store image and EMA's reports in Dropbox), then
-  plans/tools/world3/README.md (world3.sqlite, its EMA ledger and the original world gold_check.py compares with).
-- Measuring a tree: `RW_PRIVATE=<package> KEEP_COPY=1 bash plans/tools/world3/measure.sh <tree> <world3.sqlite>
-  <world3 EMA ledger> <out> <original world>`, then the probes (plans/tools/probes/README.md). Delete each copy after.
+  plans/tools/world3/README.md (world3.sqlite: the world read again with main's 837 reader; the EMA ledger is the
+  world's own, `$RW_PRIV/world/audit/world_ema_ledger.sqlite`).
+- Measuring a tree (since 10 Dec): `RW_PRIV=$RW_PRIV [RW_PRIVATE=<package>] [KEEP_COPY=1] bash
+  plans/tools/world3/measure.sh <tree> $RW_PRIV/world/world3.sqlite $RW_PRIV/world/audit/world_ema_ledger.sqlite <an OUT
+  of its own in $RW_PRIV> <ORIGINAL>`: main first, with `-` as ORIGINAL and KEEP_COPY=1; then a branch with main's kept
+  `<main's OUT>/world.sqlite` as ORIGINAL. It runs the self-audit's probes itself (plans/tools/world3/README.md). Delete
+  each copy after.
 - Releasing: the four environments and the node checks on the exact commit; the private-word docs test
-  (`REMITWATCH_PRIVATE_WORDS=<package>/private_words.txt python3 -m pytest -q tests/test_docs.py`); a scan of the
+  (`REMITWATCH_PRIVATE_WORDS=<package>/private_words.txt python3 -m pytest -q tests/test_docs.py`; without the
+  owner's package, the list plans/tools/privwords/README.md builds, `$RW_PRIV/words/core_small_ok.txt`, and its word
+  scan); a scan of the
   diff's added lines for em dashes, site addresses and id-shaped numbers (invented test ids only); the push to main;
   then `timeout 1900 python3 plans/tools/poll_health.py <package>/sites.txt <full sha>`. An automated reviewer checks
   pushes in this environment: push only after the privacy scans (a push tried before them was refused on 9 Dec).
@@ -1731,8 +2029,10 @@ branches). Each unit's progress note says what is done, what is half done and th
 8. A builder encoded a $5 "owner's default" the owner never gave, against an earlier decision. Never invent an owner
    decision: use the owner's last word and ask.
 9. A private name nearly reached the repository twice (once in this file, once in a progress note's folder name).
-   `tests/test_docs.py` did not catch the second. Before every push, also scan the added lines:
-   `git diff origin/main..HEAD | grep '^+' | grep -i -w -c -F -f <private word list>` must print 0.
+   `tests/test_docs.py` did not catch the second. Before every push, after `git add` (the index is what the commit will
+   hold), also scan the added lines against the core list words_scan.py keeps (plans/tools/privwords/README.md); this
+   must print 0:
+   `git diff --cached origin/main | grep '^+' | grep -i -w -c -F -f $RW_PRIV/words/core_scan.txt`
 10. `pytest -n 0` is not valid here (no pytest-xdist); the error was hidden by `tail`. Read the start of the output too.
 11. Times were promised ("minutes away") and missed. Give the true state, not a time.
 12. Stopping a workflow loses its agents' context; only committed files survive. Agents commit at each milestone.
@@ -1749,8 +2049,9 @@ branches). Each unit's progress note says what is done, what is half done and th
 - Four environments: `RW_RUNS=<folder> plans/tools/shard.sh <tree> <python> <label> 2` for each of python3 (newest
   Python), a virtual environment with the newest libraries, Python 3.12 with SQLite 3.45 and Python 3.11.1 with SQLite
   3.40 (only tests that serialize a store image may fail there); then the two node checks.
-- Before any push: `REMITWATCH_PRIVATE_WORDS=<private word list> python3 -m pytest -q tests/test_docs.py`, and the diff
-  scan in mistake 9.
+- Before any push: the checks of `plans/progress/money-gaps.md`, step 2a: the word scan of every tracked file and path
+  against main ("new hits: 0"), the diff scan in mistake 9, the added lines' shapes (no em dash, site address or real
+  id), and `REMITWATCH_PRIVATE_WORDS=<private word list> python3 -m pytest -q tests/test_docs.py`.
 - Each unit on its own `wip/<unit>` branch and worktree, its state in `plans/progress/<unit>.md`, failing tests first on
   both store kinds, a break check, an independent check, a mend for every blocking finding, then merge.
 

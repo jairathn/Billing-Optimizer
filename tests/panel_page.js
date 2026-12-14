@@ -63,7 +63,10 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
   out.letgo_empty = { said: await page.$eval('#drawer #stFormErr', e => e.innerText), posts: posts.length - n0 };
   out.letgo_chip = await page.$eval('#drawer [data-chip="0"]', b => b.innerText);
   await page.click('#drawer [data-chip="0"]'); await page.click('#drawer #stSave');
-  await page.waitForSelector('.toast .t-undo', { timeout: 10000 }); await sleep(400);
+  // the walk to the next item waits for its answers, which a busy machine can take seconds to give: wait for the panel to
+  // move (up to 10 s) instead of a fixed pause, so the check reads where the walk ended, not how fast the site answered
+  await page.waitForSelector('.toast .t-undo', { timeout: 10000 });
+  await page.waitForFunction(i => document.querySelector('#drawer').dataset.fid !== i, ids[1], { timeout: 10000 }).catch(() => null); await sleep(400);
   out.letgo = { sent: posts.slice(n0).map(p => p.body), status: await status(ids[1]), panel: await page.$eval('#drawer', d => d.dataset.fid),
     change: (answers[answers.length - 1] || {}).change || null };
   const n1 = posts.length;
@@ -75,7 +78,8 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
   const n2 = posts.length;
   await page.keyboard.press('s'); await sleep(300);
   out.sent_form = await page.evaluate(() => document.activeElement && document.activeElement.tagName);
-  await page.keyboard.type('Portal (invented)'); await page.keyboard.press('Enter'); await sleep(1500);
+  await page.keyboard.type('Portal (invented)'); await page.keyboard.press('Enter');
+  await page.waitForFunction(i => document.querySelector('#drawer').dataset.fid !== i, cur, { timeout: 10000 }).catch(() => null); await sleep(1500);
   out.sent = { from: cur, sent: posts.slice(n2).map(p => ({ url: p.url, status: p.body.status, seen: p.body.seen_status })), panel: await page.$eval('#drawer', d => d.dataset.fid),
     walked: (await page.$eval('#drawer', d => d.dataset.fid)) !== cur };
   // Enter on the panel presses its one filled button

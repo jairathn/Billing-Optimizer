@@ -51,10 +51,10 @@ NOTE_CENTS = ("unchecked_cents", "paid_twice_cents", "nolines_cents", "filed_lat
 # ------------------------------------------------------------------------------------------------------------ the world
 def background(c) -> None:
     """What sizes the lines, sent as informational remittances (never checked against EMA's postings): the payer's usual $90
-    for 99213 (four paid lines) and its own rate of $120 for 99214 (ten paid lines), all of February."""
+    for 99213 (four paid lines) and its own rate of $120 for 99214 (twenty paid lines), all of February."""
     for i in range(4):
         remit(c, "2026-02-05", f"ZZ00T{400 + i:04d}C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-02-01")], method="NON")
-    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 10, method="NON")
+    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 20, method="NON")
 
 
 def span(c) -> None:
@@ -312,7 +312,7 @@ def test_a_service_is_paid_twice_only_by_the_same_amount_from_one_payer_and_ever
 
 # =============================================================== 4. the first payer's money and the next payer's on one service
 def short_payment_and_money_for_the_second_payer(c) -> dict:
-    """Bill 809's 99214 (Sep 15). The primary's own rate for 99214 is $120 (ten paid lines); it allowed $95 here, paid $65
+    """Bill 809's 99214 (Sep 15). The primary's own rate for 99214 is $120 (twenty paid lines); it allowed $95 here, paid $65
     and put $30 on OA-209 (the patient cannot be billed for it; it goes to the next payer). EMA posted the $65, wrote the
     rest off (balance $0) and names Aetna as the second payer, never billed. Two payers owe two sums: the primary $25 more
     (below its own rate) and Aetna the $30."""

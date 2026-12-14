@@ -18,7 +18,7 @@ from tests.test_runlog import (FIRST, LAST, MEMBER, MRN, REPORT_NOTE, REPORTER, 
                                _plant_report, _report_files, denial_files)
 
 TAX_ID = "998877665"
-PLANTED = [LAST, FIRST, "Vexmoorstad", "Thaddeusine", MEMBER, MRN, "1960", "02/29", "PAQX7781", "AUQX5531", "GRPQX44",
+PLANTED = [LAST, FIRST, "Vexmoorstad", "Thaddeusine", MEMBER, MRN, "1960", "02/29", "PAQX7781", "RFQX6623", "AUQX5531", "GRPQX44",
            "QXACCT7731", "QXACCT7742", "QXRCV5521", "QXRCVR77", "r001.RMT", "AR 2026", "Production(Sheet1)", TAX_ID]
 # the tax id is planted in the payee loop, REF*TJ and PLB01 (plb.provider_id, which no query reads since the review)
 
@@ -45,8 +45,10 @@ def _world(tmp_path, monkeypatch) -> str:
     x12_837.ensure_schema(c)
     actions.ensure_hide_rules(c)
     pcn = c.execute("SELECT patient_control_number FROM findings WHERE patient_control_number IS NOT NULL LIMIT 1").fetchone()[0]
+    # an 837's authorization number (REF*G1) and its referral number (REF*9F, kept since the reader's version 7)
     c.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, patient_last, patient_first, subscriber_id, prior_auth, "
-              "source_name, service_date, payer_name) VALUES ('k837', ?, ?, ?, ?, 'PAQX7781', ?, '2026-04-01', 'ANTHEM')",
+              "referral, source_name, service_date, payer_name) "
+              "VALUES ('k837', ?, ?, ?, ?, 'PAQX7781', 'RFQX6623', ?, '2026-04-01', 'ANTHEM')",
               (pcn, LAST, FIRST, MEMBER, f"837 {LAST}.txt"))
     cols = {r[1] for r in c.execute("PRAGMA table_info(ema_rows)")}
     if cols:

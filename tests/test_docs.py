@@ -768,3 +768,34 @@ def test_the_docs_say_the_chosen_name_is_a_label_not_a_sign_in():
         assert "X-RemitWatch-Person" in text and "not a sign-in" in text, doc
     shell = open(os.path.join(ROOT, "remitwatch", "static", "shell.js"), encoding="utf-8").read()
     assert "This is not a sign-in" in shell
+
+
+def _clauses(words: str) -> list[str]:
+    """The rules a NEW_RULES_WORDS entry names: its parts between commas and semicolons outside brackets, each without
+    its bracketed examples and a leading "and"."""
+    parts, depth, cur = [], 0, ""
+    for ch in words:
+        depth += (ch == "(") - (ch == ")")
+        if ch in ";," and depth == 0:
+            parts.append(cur)
+            cur = ""
+            continue
+        cur += ch
+    parts.append(cur)
+    out = []
+    for p in parts:
+        p = re.sub(r"^and ", "", " ".join(re.sub(r"\([^)]*\)", "", p).split()))
+        if p:
+            out.append(p)
+    return out
+
+
+def test_the_audit_gaps_entry_names_every_rule_the_current_audits_alert_names():
+    """The release review's audit-3: the first audit of a new version's alert names its new rules
+    (selfcheck.NEW_RULES_WORDS), and docs/TROUBLESHOOTING.md's AUDIT_GAPS entry is where the reader matches each to a
+    cause. It left out three of version 4's. Every rule the current version's alert names is in the entry."""
+    from remitwatch import selfcheck
+    text = flat("docs/TROUBLESHOOTING.md")
+    entry = text.split("**A large AUDIT_GAPS alert after a release.**", 1)[1].split("**", 1)[0]
+    missing = [c for c in _clauses(selfcheck.NEW_RULES_WORDS[selfcheck.AUDIT_VERSION]) if c not in entry]
+    assert not missing, missing

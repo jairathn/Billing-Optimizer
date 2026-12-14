@@ -53,12 +53,13 @@ def world(kind, tmp_path, monkeypatch):
 
 
 def open_denial(store, ledger, tmp_path, extra=(), *, svc=SVC, denied_on="2026-03-28", posted=D(2026, 3, 31), as_of=D(2026, 5, 1),
-                aging=D(2026, 4, 25)):
+                aging=D(2026, 4, 25), reason="16"):
     """Claim 1 (EMA claim 1): a 99213 charged $150, denied by Blue Cross on Mar 28 (835 trace 1, paid $0, CO-16). EMA
     posted the $0 answer on Mar 31 and left the $150 open. A later charge on EMA claim 99 carries Production's as_of to
-    May 1. The A/R pairs claim 1 with EMA claim 1. (The keywords move the service, the denial and the reports' dates.)"""
+    May 1. The A/R pairs claim 1 with EMA claim 1. (The keywords move the service, the denial and the reports' dates, and
+    the denial's reason: CO-50, medical necessity, is an appeal with the visit note.)"""
     remit(store, trace=F.check_no(1), paid_on=denied_on,
-          claims=[{"pcn": F.claim_id(1), "lines": [(svc.isoformat(), "99213", 150, 0, [("CO", "16", 150)])]}])
+          claims=[{"pcn": F.claim_id(1), "lines": [(svc.isoformat(), "99213", 150, 0, [("CO", reason, 150)])]}])
     rows = [charge(F.link_no(1), svc=svc), pay(F.link_no(1), F.check_no(1), 0, svc=svc, posted=posted),
             charge(F.link_no(99), cpt="99212", patient=3, svc=D(2026, 3, 20), posted=as_of, status="Payment Pending")]
     ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), status="Denied", denial=150, current=0, aging=aging, svc=svc)]
@@ -181,6 +182,118 @@ def test_worked_then_denied_again_in_ema_is_work_now_with_that_answer_and_the_ne
     assert it["state_basis"] == ("Worked since the payer's answer of Mar 28, 2026 (a contractual adjustment of $20.00 (CO-45) posted in "
                                  "EMA on Apr 10, 2026), and Anthem / BCBS answered again on Apr 20, 2026 (CO-16): appeal at the next "
                                  "level, or send a corrected claim if the denial names something to fix.")
+
+
+@pytest.mark.parametrize("how", ["back", "answered"])
+def test_an_item_the_trace_put_back_is_checked_first_and_never_appealed_in_bulk(world, tmp_path, how):
+    """The review of 11 Dec 2026: a medical necessity denial (its own route an appeal with the visit note) that the trace put
+    back on Work now, after the wait (touched_unsettled) or on the payer's answer since the activity (touched_answered),
+    kept its appeal route: no appeal_block, on "Appeal everything appealable" and its bulk send, its next step "Appeal to
+    ...", while every list called it a check first. Its words say "Check it before working it": the route is a decision
+    (states.route_of), so the run blocks a bulk appeal (states.ROUTE_BLOCKS), and its next step says what happened."""
+    store, lg = world
+    if how == "back":
+        open_denial(store, lg, tmp_path, [worked()], reason="50")
+        run(store, today="2026-05-03")
+        today = "2026-06-03"
+    else:
+        open_denial(store, lg, tmp_path, [worked()] + ema_answer(D(2026, 4, 20), reason="50"), reason="50")
+        today = "2026-05-03"
+    run(store, today=today)
+    it = the_item(store)
+    assert (it["signal"], it["work_state"], it["state_rule"]) == (
+        "DENIED_MEDICAL_NECESSITY", "work_now", hindsight.RULE_BACK if how == "back" else hindsight.RULE_ANSWERED)
+    assert it["appeal_block"] == "check_first"
+    assert store.conn.execute(f"SELECT 1 FROM findings WHERE finding_id=? AND {api.BULK_RULE}", (it["finding_id"], today)).fetchone() is None
+    nxt = story.next_step(store.conn, it["finding_id"], today=today)
+    assert nxt["route"] == "decide" and nxt["appeal_ok"] is False, nxt
+    assert not {"build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
+    # the step is what the trace found, never the appeal of the first denial: "Check it before working it" while no payer
+    # answered since, "Worked since ..." and the payer's new answer's next step once one did. Either way the steps open with
+    # reading in EMA what was done on the claim since it was listed
+    assert nxt["action"] == it["state_basis"], (nxt["action"], it["state_basis"])
+    quote = {"back": "Check it before working it", "answered": "Worked since"}[how]
+    assert quote in nxt["action"] and ("Check it before working it" in nxt["action"]) == (how == "back"), nxt["action"]
+    assert nxt["steps"][0].startswith("Open the claim in EMA (and the payer's portal): read what was done on it since it was "
+                                      "listed"), nxt["steps"]
+    # the operations guide quotes the words this item shows (the review of 13 Dec 2026: it quoted "Check it before working
+    # it" for both rules, while an item a payer answered since never says it)
+    from pathlib import Path
+    guide = " ".join((Path(__file__).resolve().parents[1] / "docs" / "OPERATIONS.md").read_text(encoding="utf-8").split())
+    trace = guide[guide.index("So is an item the trace put back on Work now"):]
+    trace = trace[:trace.index("Every list, count")]
+    assert f'"{quote}' in trace, (quote, trace)
+    from remitwatch import insights
+    assert insights.work_type(it["signal"], it["actionable"], it["carc"], it["state_rule"]) == "check"
+
+
+def put_back(store, lg, tmp_path, case):
+    """An item the trace put back on Work now after its wait (touched_unsettled), and the day it is: a second payer never
+    billed whose line EMA adjusted after it was listed ("second"), or Blue Cross's denial of claim 1 that EMA adjusted
+    since, for want of an authorization ("auth", CO-197), as a service the plan does not cover ("noncovered", CO-96) or for
+    medical necessity ("appeal", CO-50: its own work an appeal with the visit note)."""
+    if case == "second":
+        fid = snb_world(store, lg, tmp_path)["finding_id"]
+        kw = dict(patient=2, secondary=F.PAYERS["commercial"])
+        load(store, lg, tmp_path, [adj(F.link_no(8), "CO-45", 10, posted=D(2026, 5, 10), contractual=True, **kw),
+                                   charge(F.link_no(98), cpt="99212", svc=D(2026, 5, 1), posted=D(2026, 5, 11))])
+        run(store, today="2026-05-12")
+        today = "2026-06-12"
+    else:
+        open_denial(store, lg, tmp_path, [worked()], reason={"auth": "197", "noncovered": "96", "appeal": "50"}[case])
+        run(store, today="2026-05-03")
+        fid = the_item(store)["finding_id"]
+        today = "2026-06-03"
+    run(store, today=today)
+    row = items(store, "finding_id = ?", fid)[0]
+    assert (row["work_state"], row["state_rule"], row["appeal_block"]) == ("work_now", hindsight.RULE_BACK, "check_first"), (
+        row["state_rule"], row["state_basis"])
+    return fid, today
+
+
+@pytest.mark.parametrize("case", ["second", "auth", "noncovered"])
+def test_after_the_check_an_item_the_trace_put_back_says_what_its_own_work_is(world, tmp_path, case):
+    """The review of 13 Dec 2026: an item the trace put back on Work now says to read in EMA what happened since it was
+    listed, then do its own work. The words for that work knew five kinds (an appeal, a corrected claim, a reprocessing, a
+    call, the plan that pays first), and every other read "if not, work it": a second payer never billed whose line EMA
+    adjusted since, a denial for want of an authorization, a service the plan does not cover. Each says its own work now:
+    the bill to the second payer by name, or, where the work is a decision, the decision's own words as the step after."""
+    store, lg = world
+    fid, today = put_back(store, lg, tmp_path, case)
+    nxt = story.next_step(store.conn, fid, today=today)
+    check = "If that settled it, close it with what settled it (Log what happened); if not, "
+    if case == "second":
+        assert nxt["steps"][1:] == [check + "bill Testcare Health for the share the first payer left."], nxt["steps"]
+    else:
+        assert nxt["steps"][1] == check + "work it as below.", nxt["steps"]
+        own = nxt["steps"][2:]
+        if case == "auth":
+            assert len(own) == 1 and own[0].startswith("Anthem / BCBS denied it because no authorization (CO-197") and own[0].endswith(
+                ": find the authorization or referral for Mar 2, 2026, or get one after the fact."), own
+        else:
+            assert own == ["Check benefits: send it to the right payer, bill the patient only where allowed, or let it go with the "
+                           "reason."], own
+    # still a check first: no appeal, bill or send is one click away beside "Check it before working it"
+    assert nxt["route"] == "decide" and not {"build_packet", "fax_payer", "mark_sent", "mark_billed"} & set(nxt["buttons"]), nxt
+
+
+@pytest.mark.parametrize("case", ["appeal", "second"])
+def test_a_person_who_finds_nothing_settled_presses_started_and_the_items_own_step_follows_with_its_buttons(world, tmp_path, case):
+    """The review of 13 Dec 2026 asked for the work's own buttons (a packet, a fax, Mark sent) beside a put-back item's
+    check. They stay off it on purpose: the review of 11 Dec 2026 found such an item offered "Appeal to ..." and a bulk
+    appeal while every list called it a check first. The way from the check to the work is one click: a person who finds
+    nothing settled it presses Started, and the item's own next step follows at once, before any analysis, with its
+    buttons (the appeal's packet and Mark sent, the second payer's Mark billed)."""
+    store, lg = world
+    fid, today = put_back(store, lg, tmp_path, case)
+    status(store, fid, "in_progress", f"{today}T15:00:00Z")
+    nxt = story.next_step(store.conn, fid, today=today)
+    if case == "appeal":
+        assert (nxt["route"], nxt["appeal_ok"]) == ("appeal", True) and {"build_packet", "mark_sent"} <= set(nxt["buttons"]), nxt
+        assert nxt["action"].startswith("Appeal to Anthem / BCBS"), nxt["action"]
+    else:
+        assert nxt["route"] == "bill_secondary" and "mark_billed" in nxt["buttons"], nxt
+        assert nxt["action"].startswith("Bill Testcare Health for $"), nxt["action"]
 
 
 REST_CHECK = "555002016"         # the check of Blue Cross's answer of Apr 20 (denied_again's trace for CO-16)
@@ -401,6 +514,42 @@ def sent_837(store, payer, payer_id, on, claim=8):
                           payer_name, payer_id, service_date) VALUES (?,?,?,?,'1',?,?,?)""",
                        (f"K837-{claim}-{payer_id}-{on}", F.claim_id(claim), on, 15000, payer, payer_id, S))
     store.conn.commit()
+
+
+def test_a_second_payers_bill_a_person_started_says_to_bill_the_second_payer_never_to_appeal_the_first(world, tmp_path):
+    """Found while answering the review of 13 Dec 2026: a second payer never billed that a person marked Started said
+    "Appeal to Anthem / BCBS", the first payer, which had paid, with the appeal's packet, before the next analysis and
+    after it. The route of a person's Started item fell through to an appeal. Its work is still the bill to the second
+    payer, with Mark billed."""
+    store, lg = world
+    fid = snb_world(store, lg, tmp_path)["finding_id"]
+    status(store, fid, "in_progress", "2026-05-03T15:00:00Z")
+    for today in ("2026-05-03", "2026-05-04"):
+        if today == "2026-05-04":
+            run(store, today=today)
+            assert items(store, "finding_id = ?", fid)[0]["state_rule"] == "person_started"
+        nxt = story.next_step(store.conn, fid, today=today)
+        assert (nxt["route"], nxt["appeal_ok"]) == ("bill_secondary", False), (today, nxt["route"], nxt["action"])
+        assert nxt["action"].startswith("Bill Testcare Health for $30.00"), nxt["action"]
+        assert "mark_billed" in nxt["buttons"] and not {"build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
+
+
+def test_a_second_payers_bill_a_person_reopened_says_to_bill_the_second_payer_never_to_appeal_the_first(world, tmp_path):
+    """The release review's states-2. RemitWatch closed a second payer never billed on a payment, and a person reopened it:
+    that payment does not pay this line (person_reopened). Its work is still the bill to the second payer, never an appeal
+    of the first payer's answer, which paid."""
+    store, lg = world
+    f = dict(snb_world(store, lg, tmp_path))
+    fid = f["finding_id"]
+    store.conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, actor, note) VALUES (?,?,?,?,?,?,?)",
+                       (fid, "2026-05-04T09:00:00", "manual", "resolved", "open", "Biller One", "not this line"))
+    store.conn.commit()
+    oc = {fid: {"outcome": "open", "person_reopened": True, "paid_after_same": 0, "paid_after_other": 0,
+                "rejected_payment": {"date": "2026-04-20", "payer": "Testcare Health", "cents": 3000, "check_tail": "0007"}}}
+    st = states.states_of(store.conn, [f], outcomes=oc, today="2026-05-04")[fid]
+    assert (st["work_state"], st["rule"]) == ("work_now", "person_reopened"), (st["rule"], st["state_basis"])
+    assert st["state_basis"].startswith("Reopened by Biller One on May 4, 2026"), st["state_basis"]
+    assert st["route"] == "bill_secondary", (st["route"], st["state_basis"])
 
 
 def test_the_claim_sent_back_to_the_first_payer_never_holds_an_item_whose_work_is_the_next_payers_bill(world, tmp_path):

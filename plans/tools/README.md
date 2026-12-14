@@ -7,7 +7,13 @@
   the cycle uses (`dropbox_sync.ingest_new_files`), analyse again (state A); keeps B and A in <workdir> for tracing and
   prints aggregates: what was read, the feed date, open items before and after, and how each item moved.
 - `dlx.py`: lets an agent download Dropbox files through the connector's single-use links without re-typing listings or
-  links (it reads the agent's own transcript; set RW_TRANSCRIPTS). Steps are in its docstring.
+  links (it reads the agent's own transcript; set RW_TRANSCRIPTS). Steps are in its docstring. `world3/f837.sh` and the
+  fetch scripts beside it use it for every 837 (`world3/README.md`, "Every 837").
+- `privwords/`: the release's private-word scan, with lists read from the private copy that never enter git (its README).
+- `world/` and `world3/`: the private world (the store image and EMA's reports, fetched as `world/README.md`'s
+  "Downloading" says, then every 837 read again with `world3/build_world3.py`) and `world3/measure.sh` (two cycles of
+  a code tree on a copy, the list comparison, the weekly self-audit and its gap lines). Their READMEs say how.
+- `dbx_hash.py <file> ...`: Dropbox's content hash of each file, to check a download against the connector's.
 Run anything that opens real data with `python3 -I`, in a private folder, and print aggregates only.
 - `dashboard/figures.py <tree> <world.sqlite> [day]`: the dashboard's own Work now and owner's line on a private copy, read
   read-only with the app's own code as of a chosen day, each split into skin substitutes, radiation and the rest, and
@@ -29,3 +35,17 @@ Run anything that opens real data with `python3 -I`, in a private folder, and pr
   /root/rw-envs); run from the folder above the checkout. The cloud environment's setup script when saved there.
 - `poll_health.py <sites.txt> <sha>`: waits until both live sites run a commit after a push to main.
 - `probes/`: aggregate questions asked of a measured private copy (probes/README.md).
+- `claim_audit_a17.py` (rules A17: A16's rules plus plan-level rate keys, the surgical site's own schedule, same-day
+  ranking across a patient's claims and the researched payer windows) and `a17/`: `p2_analyze17w.py` scores a detection
+  run with it; `payer_windows.json` and `.md` are the researched filing and appeal windows, each with its source.
+- `compare_after.py <A1.sqlite> <A2.sqlite> [ids_out.tsv]`: two after-states of the same catch-up (catchup.py run with
+  two code trees on one base): every item whose outcome differs, by how it moved, with dollars.
+- `owner_measure.py <tree> <store copy> <out json> <label>`: the owner's work and every money figure a change touches,
+  before and after (run once with each tree). `owner_hosts_measure.py`: the owner's line and lost to deadlines as each
+  host's pages read them (the store beside the serverless dashboard's copy).
+- `decisions/`: the tools of the owner's decisions 2, 3 and 4 (its README). `year_loss/`: the closed-money analysis of 5
+  Dec (its README). Both open a private copy: patient data.
+- `routes/build_payer_routes.py`: builds remitwatch/payer_routes.json from the payer-routes research (public payer facts
+  only; the research file stays outside the repository).
+- `ui/checks.js`: the UI checks of docs/DESIGN.md on a running site with invented data (never a live site).
+  `ui/icons.py --write` or `--check`: the icon set in remitwatch/static/rw.css and icons.svg.

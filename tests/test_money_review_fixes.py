@@ -49,10 +49,10 @@ def _zeros(texts) -> list[str]:
 def background(c) -> None:
     """What sizes the lines, sent as informational remittances (so no payment of them is one EMA's postings could be
     checked against: they stay out of the notes): the payer's usual $90 for 99213 (four paid lines) and its own rate of $120
-    for 99214 (ten paid lines), all of February."""
+    for 99214 (twenty paid lines), all of February."""
     for i in range(4):
         remit(c, "2026-02-05", f"ZZ00T{400 + i:04d}C001", [("99213", 150, 90, [("CO", "45", 60)], "2026-02-01")], method="NON")
-    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 10, method="NON")
+    remit(c, "2026-02-05", "ZZ00T0500C001", [("99214", 200, 120, [("CO", "45", 80)], "2026-02-01")] * 20, method="NON")
 
 
 def span(c) -> None:

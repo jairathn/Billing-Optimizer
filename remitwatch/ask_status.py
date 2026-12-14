@@ -614,18 +614,25 @@ def _audit(panel: dict, brief: bool = False) -> dict:
 
 def _money(panel: dict) -> dict:
     """The money lines of "Running on its own": what the money checks could not tie to the cent, written off with no
-    decision (2025 on) and the part still appealable, and second payers' shares past their filing limit."""
+    decision (2025 on) and the part still appealable, second payers' shares past their filing limit, and claims to a
+    Medicaid plan after another payer on which its own rate finds nothing owed, kept on the list for a person's check."""
     m = panel.get("money") or {}
     gaps = m.get("gaps") if isinstance(m.get("gaps"), dict) else {}
     gu = panel.get("given_up") or {}
     past = panel.get("second_payer_past_limit") or {}
+    mcd = panel.get("medicaid_nothing_owed") or {}
     return {"money_the_checks_could_not_tie_dollars": _dollars(gaps.get("total_cents")) if gaps else None,
             "money_checked_days_ago": _ago(m.get("at")),
             "written_off_with_no_decision": ({"dollars": _dollars(gu.get("cents")), "still_appealable_dollars": _dollars(gu.get("recoverable_cents")),
                                               "items": _num(gu.get("items")), "words": "Written off with no person's decision and no owner policy, "
                                                                                        "service from 2025 on"}
                                              if gu.get("cents") is not None else None),
-            "second_payers_past_their_limit": {"shares": int(past.get("n") or 0), "dollars": _dollars(past.get("cents"))} if past else None}
+            "second_payers_past_their_limit": {"shares": int(past.get("n") or 0), "dollars": _dollars(past.get("cents"))} if past else None,
+            "claims_to_medicaid_kept_for_a_check": ({"claims": int(mcd.get("n") or 0), "shares_dollars": _dollars(mcd.get("cents")),
+                                                     "words": "Claims to a Medicaid plan after another payer whose own rate less "
+                                                              "what was paid before it is $0 on every service, kept on the Work "
+                                                              "now list for a person to check the plan's answer before anyone is "
+                                                              "billed"} if mcd else None)}
 
 
 def tool_health(args: dict, ctx: dict) -> dict:

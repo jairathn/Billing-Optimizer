@@ -249,6 +249,86 @@ def test_a_person_who_appealed_keeps_the_appeal_when_the_reversal_resizes_the_it
     w.store.close()
 
 
+TAKEN = "CB0000901C017"
+
+
+def _taken_then_priced(w: World, *, cut: bool) -> None:
+    """The release review's amounts-2: Medicare KY paid a 14040 $560.00 (allowed $700.00), took the payment back by its
+    reversal and answered the claim again, nothing paid: the charge $750.00 less CO-45 $450.00, the rest ($300.00) denied
+    CO-16 (its own price on this answer: $300.00). cut: the new answer pays a 17311 as the first procedure and ranks the
+    14040-51 second: CO-45 $50.00, CO-59 $350.00, CO-16 $350.00 (its price $350.00)."""
+    w.remit(usual("14040", "750.00", "700.00", 100) + usual("17311", "650.00", "600.00", 200), "20260320", **KY)
+    first = sv("14040", "750.00", "560.00", 1, "CAS*CO*45*50.00~CAS*PR*2*140.00~", DOS, allowed="700.00")
+    w.remit([clm(TAKEN, "1", "750.00", "560.00", first, who=who(901), payer_ctl="MC901A", dos=DOS)], "20260415", **KY)
+    back = sv("14040", "-750.00", "-560.00", -1, "CAS*CO*45*-50.00~CAS*PR*2*-140.00~", DOS, allowed="-700.00")
+    if cut:
+        redo = (sv("17311", "650.00", "480.00", 1, "CAS*CO*45*50.00~CAS*PR*2*120.00~", DOS, allowed="600.00")
+                + sv("14040", "750.00", "0.00", 1, "CAS*CO*45*50.00~CAS*CO*59*350.00~CAS*CO*16*350.00~", DOS, mods="51"))
+        total, paid = "1400.00", "480.00"
+    else:
+        redo = sv("14040", "750.00", "0.00", 1, "CAS*CO*45*450.00~CAS*CO*16*300.00~", DOS)
+        total, paid = "750.00", "0.00"
+    w.remit([clm(TAKEN, "22", "-750.00", "-560.00", back, who=who(901), payer_ctl="MC901A", dos=DOS),
+             clm(TAKEN, "1", total, paid, redo, who=who(901), payer_ctl="MC901B", dos=DOS)], "20260801", **KY)
+
+
+def _taken_item(w: World) -> dict:
+    got = w.rows("patient_control_number=? AND procedure_code='14040' AND status='open' AND category IN ('denial','bundling')", TAKEN)
+    assert len(got) == 1, [(r["signal"], r["shortfall_cents"]) for r in got]
+    return got[0]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("cut", [False, True], ids=["priced", "ranked_second"])
+def test_a_payment_taken_back_never_sizes_a_denial_above_the_price_on_the_new_answer(tmp_path, kind, cut):
+    """Reversing the denial pays the price the payer put on the line on its new answer ($300.00, or $350.00 once ranked
+    second), never the $560.00 it took back: the list sized the item at $560.00 while the drawer capped it at the price, so
+    a person checking it saw two figures. The list now holds the payment taken back to the price too, and names both."""
+    from remitwatch import story
+    w = World(tmp_path, kind)
+    _taken_then_priced(w, cut=cut)
+    w.run()
+    r = _taken_item(w)
+    price = 35000 if cut else 30000
+    basis = ev(r).get("basis") or ""
+    assert (r["shortfall_cents"], r["expected_cents"]) == (price, price), (r["shortfall_cents"], r["expected_cents"], basis)
+    assert basis.startswith(f"the payer's own price on this answer, ${price / 100:,.2f}") and "took back" in basis, basis
+    nx = story.explain(w.store.conn, r["finding_id"], today="2026-09-01")["next_step"]
+    assert nx["expected_cents"] == r["shortfall_cents"], (nx["expected_cents"], nx.get("expected_basis"))
+    w.store.close()
+
+
+def one_amount(w: World, host: str, tmp_path, monkeypatch, fid: str, today: str = "2026-09-01") -> dict:
+    """One item's amount as each reader shows it: the list row (findings.shortfall_cents), the drawer's next step
+    (story._expected), the Worklist export's Amount ($) and Ask's dollars, on the server's store or the serverless host's
+    dashboard copy (closes the World's store)."""
+    import csv
+    import io
+
+    from remitwatch import api_chat, ask_items, story
+    from tests.test_dispute_after_corrected_limit import _send_site
+    row = w.rows("finding_id=?", fid)[0]
+    out = {"list": row["shortfall_cents"],
+           "drawer": story.explain(w.store.conn, fid, today=today)["next_step"]["expected_cents"]}
+    c = _send_site(w, host, tmp_path, monkeypatch, today)
+    monkeypatch.setattr(api_chat, "_MASKER", {"at": 0.0, "db": None, "names": frozenset(), "keep": frozenset()})
+    rows = [x for x in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text))
+            if x["Claim ID"] == row["patient_control_number"] and x["Code"] == row["procedure_code"]]
+    assert len(rows) == 1, rows
+    out["export"] = round(float(rows[0]["Amount ($)"]) * 100)
+    out["ask"] = round(ask_items.item_answer(fid, "all")["dollars"] * 100)
+    return out
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_the_list_the_drawer_the_export_and_ask_show_the_new_answers_price(host, tmp_path, monkeypatch):
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _taken_then_priced(w, cut=False)
+    w.run()
+    got = one_amount(w, host, tmp_path, monkeypatch, _taken_item(w)["finding_id"])
+    assert got == {"list": 30000, "drawer": 30000, "export": 30000, "ask": 30000}, got
+
+
 # ======================================================================== 2. a denied procedure ranked with its day (K14, K12)
 HUMANA_MA = {"payer": "HUMANA", "payer_id": "61101"}
 
@@ -912,23 +992,65 @@ def test_a_medicare_advantage_plans_own_few_amounts_come_before_medicares_fee(tm
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("cas, expected", [
-    ("CAS*CO*45*67.06~CAS*OA*4*110.50~", 12073),     # its own answer priced it $110.50: not the day's later procedure
-    ("CAS*OA*4*177.56~", 6036),                       # the whole charge denied: the day's ranking, half of $120.73
-    ("CAS*CO*45*67.06~CAS*CO*59*55.25~CAS*OA*4*55.25~", 6036),   # priced, and cut as the later procedure (CO-59): half
+    ("CAS*CO*45*70.00~CAS*OA*4*112.00~", 11200),     # its own answer priced it $112.00: not the day's later procedure
+    ("CAS*OA*4*182.00~", 6230),                       # the whole charge denied: the day's ranking, half of $124.60
+    ("CAS*CO*45*70.00~CAS*CO*59*56.00~CAS*OA*4*56.00~", 5600),   # priced, and cut as the later procedure (CO-59): its price
 ])
 def test_a_denied_procedure_its_own_answer_priced_as_a_first_is_not_cut_by_the_days_ranking(tmp_path, kind, cas, expected):
-    """A 17110 denied for its modifier (OA-4) beside the claim's 11312, which is worth more: the day's ranking makes it the
-    second procedure, sized at half its $120.73 rate. Where its own answer shows the payer priced it ($177.56 less its $67.06
-    write-down, $110.50: more than half the rate), the payer did not take it as a later procedure: sized at the rate, as
-    before (the review's 3f6980bf; the day's ranking had cut it to $60.36, below what the payer itself priced)."""
+    """A 17111 denied for its modifier (OA-4) beside the claim's 11313, which is worth more: the day's ranking makes it the
+    second procedure, sized at half its $124.60 rate. Where its own answer shows the payer priced it ($182.00 less its $70.00
+    write-down, $112.00: more than half the rate), the payer did not take it as a later procedure, and the price it put on
+    the line is what reversing the denial pays: $112.00, never the payer group's usual rate above it (the day's ranking had
+    cut such a line below what the payer itself priced). Priced and cut as the later procedure on the answer (CO-59), it is
+    worth that cut price."""
     w = World(tmp_path, kind)
-    w.remit(usual("17110", "177.56", "120.73", 100) + usual("11312", "242.80", "150.38", 150), "20260320")
-    lines = sv("11312", "242.80", "150.38", 1, "CAS*CO*45*92.42~", DOS, allowed="150.38") + sv("17110", "177.56", "0.00", 1, cas, DOS, mods="59")
-    w.remit([clm("CB0000760C017", "1", "420.36", "150.38", lines, who=who(760), payer_ctl="DN760", dos=DOS)], "20260420")
+    w.remit(usual("17111", "182.00", "124.60", 100) + usual("11313", "250.00", "156.20", 150), "20260320")
+    lines = sv("11313", "250.00", "156.20", 1, "CAS*CO*45*93.80~", DOS, allowed="156.20") + sv("17111", "182.00", "0.00", 1, cas, DOS, mods="59")
+    w.remit([clm("CB0000760C017", "1", "432.00", "156.20", lines, who=who(760), payer_ctl="DN760", dos=DOS)], "20260420")
     w.run()
-    got = w.rows("patient_control_number='CB0000760C017' AND procedure_code='17110'")
+    got = w.rows("patient_control_number='CB0000760C017' AND procedure_code='17111'")
     print([(r["signal"], r["shortfall_cents"], ev(r).get("basis")) for r in got])
     assert [r["shortfall_cents"] for r in got] == [expected]
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("cas, words, absent", [
+    ("CAS*CO*45*70.00~CAS*OA*4*112.00~", ["the payer's own price on this answer, $112.00", "the charge of $182.00",
+                                          "contractual reduction (CO-45) of $70.00"], ["CO-59"]),
+    ("CAS*CO*45*70.00~CAS*CO*59*56.00~CAS*OA*4*56.00~", ["the payer's own price on this answer, $56.00", "the charge of $182.00",
+                                                         "contractual reduction (CO-45) of $70.00",
+                                                         "multiple-procedure cut (CO-59) of $56.00"], []),
+])
+def test_a_priced_denials_proof_names_every_cut_of_its_price_to_the_cent(tmp_path, kind, cas, words, absent):
+    """Merge batch C's review (L1, 14 Dec 2026): a 17111 charged $182.00 that its answer priced at $56.00 ($70.00 contractual
+    reduction, CO-45, and a $56.00 multiple-procedure cut, CO-59, the rest denied) is sized at $56.00, rightly, but its proof
+    said only "the charge less its contractual reduction (CO-45)": $182.00 less $70.00 is $112.00, so a person could not
+    check the item to the cent. The item's basis and the drawer's both name the charge and each cut with its amount. The
+    basis it is held below keeps the payer's name as written ("Anthem", never "anthem")."""
+    from remitwatch import story
+    w = World(tmp_path, kind)
+    w.remit(usual("17111", "182.00", "124.60", 100) + usual("11313", "250.00", "156.20", 150), "20260320")
+    lines = sv("11313", "250.00", "156.20", 1, "CAS*CO*45*93.80~", DOS, allowed="156.20") + sv("17111", "182.00", "0.00", 1, cas, DOS, mods="59")
+    w.remit([clm("CB0000760C017", "1", "432.00", "156.20", lines, who=who(760), payer_ctl="DN760", dos=DOS)], "20260420")
+    w.run()
+    got = w.rows("patient_control_number='CB0000760C017' AND procedure_code='17111'")
+    assert len(got) == 1
+    basis = ev(got[0])["basis"]
+    print(basis)
+    for x in words:
+        assert x in basis, (x, basis)
+    for x in absent:
+        assert x not in basis, (x, basis)
+    assert "anthem" not in basis, basis
+    nxt = story.explain(w.store.conn, got[0]["finding_id"], today="2026-09-01")["next_step"]
+    drawer = nxt.get("expected_basis") or ""
+    print(drawer)
+    assert nxt["expected_cents"] == got[0]["shortfall_cents"]
+    for x in words[1:]:
+        assert x in drawer, (x, drawer)
+    for x in absent:
+        assert x not in drawer, (x, drawer)
     w.store.close()
 
 
@@ -940,7 +1062,8 @@ AETNA = {"payer": "AETNA", "payer_id": "AETTEST"}
     (("20240229",) * 3, 34782, "Aetna's own 2024 amount for 13121"),             # its own lines of a leap day, two years back
     (("20250310",) * 2 + ("20240310",) * 3, 34782, "Aetna's own 2025 amount"),  # the nearest year first
     (("20271231",) * 3, 34782, "Aetna's own 2027 amount"),                      # a later year's, where no earlier one agrees
-    (("20240310", "20240310", "20240310"), 34782, "none of its own for 2026"),
+    # the year's own two lines disagree: said so, never "none of its own for 2026" (the review of 14 Dec 2026, M2's residual)
+    (("20240310", "20240310", "20240310"), 34782, "3 of its 3 lines; its 2 lines of 2026 agree on no amount"),
     ((), 44400, "typical 2026 allowed for 13121 among commercial plans"),        # control: nothing of its own, other plans'
     (("20240310",), 44400, "typical 2026 allowed"),                              # one line of its own is no amount of its own
 ])
