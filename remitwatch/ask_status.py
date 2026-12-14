@@ -615,7 +615,7 @@ def _audit(panel: dict, brief: bool = False) -> dict:
 def _money(panel: dict) -> dict:
     """The money lines of "Running on its own": what the money checks could not tie to the cent, written off with no
     decision (2025 on) and the part still appealable, second payers' shares past their filing limit, and claims to a
-    Medicaid plan after another payer that are not chased (the plan owes nothing on them)."""
+    Medicaid plan after another payer on which its own rate finds nothing owed, kept on the list for a person's check."""
     m = panel.get("money") or {}
     gaps = m.get("gaps") if isinstance(m.get("gaps"), dict) else {}
     gu = panel.get("given_up") or {}
@@ -628,9 +628,11 @@ def _money(panel: dict) -> dict:
                                                                                        "service from 2025 on"}
                                              if gu.get("cents") is not None else None),
             "second_payers_past_their_limit": {"shares": int(past.get("n") or 0), "dollars": _dollars(past.get("cents"))} if past else None,
-            "claims_to_medicaid_not_chased": ({"claims": int(mcd.get("n") or 0), "shares_dollars": _dollars(mcd.get("cents")),
-                                               "words": "Claims to a Medicaid plan after another payer whose own rate less what "
-                                                        "was paid before it is $0 on every service"} if mcd else None)}
+            "claims_to_medicaid_kept_for_a_check": ({"claims": int(mcd.get("n") or 0), "shares_dollars": _dollars(mcd.get("cents")),
+                                                     "words": "Claims to a Medicaid plan after another payer whose own rate less "
+                                                              "what was paid before it is $0 on every service, kept on the Work "
+                                                              "now list for a person to check the plan's answer before anyone is "
+                                                              "billed"} if mcd else None)}
 
 
 def tool_health(args: dict, ctx: dict) -> dict:

@@ -2841,6 +2841,21 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                             f"{usd(un['paid'])}; {', '.join(f'{g}-{c} {usd(a)}' for g, c, a in un['adj']) or 'no reasons'}): EMA has not posted "
                             "it, so EMA's A/R still shows the claim as pending.")
             buttons.append("mark_posted")
+        mc = S._ev(f).get("medicaid_check_first") if sig == "NO_ANSWER" else None
+        if isinstance(mc, dict):
+            # a claim to a Medicaid plan as a later payer whose own rate less what was paid before it is $0 on every service:
+            # release 1 keeps it listed for a person's check of the plan's answer (the lead's decision of 14 Dec 2026), and
+            # the step says so first
+            plan = mc.get("plan") or grp
+            per = "; ".join(f"{r[0]} {usd(r[2])} less {usd(r[3])} paid" for r in (mc.get("lines") or [])[:6] if len(r) >= 5)
+            action = f"Check first: by its own rate, {plan} owes $0 on this claim; read its answer before anyone is billed. " + action
+            steps.insert(0, f"Look up {_poss(plan)} answer on its portal or call it before anyone is billed. By its own rate on its own "
+                            f"remittances it owes $0 here" + (f" ({per})" if per else "") + ". It paid $0 as its rate less the "
+                            "payment: let the share go with that reason; a Medicaid member is not billed for it. It paid more, or has "
+                            "no record of the claim: go on with the steps below.")
+            if mc.get("share_cents") is not None and expected == int(mc["share_cents"]):
+                expected_basis = (f"the share the payer before it left the patient; by its own rate {plan} owes $0 on this claim, so "
+                                  "its answer decides")
         if o.get("outcome") in WRITE_OFFS and route in ("appeal", "corrected", "call", "decide") and f.get("category") in ("denial", "bundling") \
                 and (o.get("written_off") or o.get("contractual_routine")):
             # a decision may end in a request to the payer (an authorization found, a reprocess): the same reversal, said as a condition

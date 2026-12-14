@@ -1433,6 +1433,15 @@ def _unsized_lines(lines: list) -> list:
     return [[x[0], x[1], x[2]] for x in lines if len(x) > 3 and x[3] is None and not _no_charge(x[2])]
 
 
+def _medicaid_lines_words(mr: dict) -> str:
+    """The Medicaid rule's figures for a claim's hint (_medicaid_after_paid's lines, [code, date, rate, paid, owed]): each
+    service's rate less what was paid before it, at most six, and where the paid amounts came from."""
+    rows = mr.get("lines") or []
+    return ("; ".join(f"{c} ${r / 100:,.2f} less ${p / 100:,.2f} paid: ${o / 100:,.2f}" for c, _d, r, p, o in rows[:6])
+            + ("; ..." if len(rows) > 6 else "")
+            + f"; paid amounts from {'the remittances' if mr.get('source') == '835' else 'EMA'}")
+
+
 _OWN = "own"        # an answer on the claim's own EMA claim: whatever part each of its lines bills, it is that line's
 
 
@@ -11132,18 +11141,28 @@ class Detector:
                 # more than its rate less the payment: N1): the size stays the share, as before, counted for the maintainers
                 self.ema_counts["open_claim_medicaid_rule_unproven"] += 1
                 mr = None
+            if mr is not None and mr["owed_cents"] <= 0:
+                # the rule finds nothing of the share Medicaid's to pay. Release 1 never takes a claim off the list for it (the
+                # lead's decision of 14 Dec 2026, after the sixth review's N5 and N6: which remittances and answers are the
+                # plan's own cannot always be told, two plans under one payer id, an answer that names no state, a year whose
+                # lines show two rates, and a claim retired wrongly is owed money no list shows). It stays listed as before
+                # the rule, at the share (never the claim at the group's rate: the fourth review, L2), and its hint and next
+                # step say what the plan's own rate shows and that a person checks the plan's answer before anyone is
+                # billed (story). Counted with the share's dollars (meta ema:wiring) for the Data tab, as claims kept for
+                # that check
+                mr["later_answers"] = how
+                mr["plan"] = plan_name
+                ev["medicaid_check_first"] = mr
+                self.ema_counts["open_claim_medicaid_nothing_owed"] += 1
+                self.ema_counts["open_claim_medicaid_nothing_owed_cents"] += max(0, int(expected if share is None else share))
+                if share is not None:
+                    expected = min(share, billed) if billed else share
+                    mr["share_cents"] = expected        # (the size it is kept at: the drawer names it as the share)
+                mr = None
             if mr is not None:
                 mr["later_answers"] = how
                 mr["plan"] = plan_name              # the plan whose own rates priced it, apart from the group's other plans
                 ev["medicaid_rate_less_paid"] = mr
-                if mr["owed_cents"] <= 0:
-                    # nothing of the share is Medicaid's to pay, and the member cannot be billed for it: no money to chase,
-                    # counted with the share's dollars (meta ema:wiring), as a second payer never billed that is Medicaid is
-                    # (the share where the 837 or EMA says it, never the claim at the group's rate: the fourth review, L2)
-                    self.ema_counts["open_claim_medicaid_nothing_owed"] += 1
-                    self.ema_counts["open_claim_medicaid_nothing_owed_cents"] += max(0, int(expected if share is None else share))
-                    self._retire(_fid(cd.get("id_signal") or "EMA_OPEN_CLAIM", pcn), "open_claim_medicaid_nothing_owed")
-                    return False
                 # the item is sized and shown at the plan's own figures, never the group's (the fourth review, L2: the claim
                 # at the group's rate still capped it, and its lines and their basis kept the group's figures while the hint
                 # gave the plan's): its lines and their basis are the plan's own, its size the rule's figure, never more than
@@ -11336,12 +11355,21 @@ class Detector:
         if mr:
             seen = (mr.get("later_answers") or {}).get("less")
             hints.append(f"As a Medicaid plan, {mr.get('plan') or grp} pays up to its own rate less what the payers before it paid, "
-                         "service by service ("
-                         + "; ".join(f"{c} ${r / 100:,.2f} less ${p / 100:,.2f} paid: ${o / 100:,.2f}" for c, _d, r, p, o in mr["lines"][:6])
-                         + ("; ..." if len(mr["lines"]) > 6 else "")
-                         + f"; paid amounts from {'the remittances' if mr['source'] == '835' else 'EMA'}): ${mr['owed_cents'] / 100:,.2f} in all"
+                         f"service by service ({_medicaid_lines_words(mr)}): ${mr['owed_cents'] / 100:,.2f} in all"
                          + (f"; its rate read on its own remittances, never another plan's of {grp}" if mr.get("plan") else "")
                          + (f"; {seen} of its own answers as a later payer on file paid so, and none paid more" if seen else ""))
+        mc = ev.get("medicaid_check_first")
+        if mc:
+            # the rule finds nothing owed, and release 1 keeps the claim listed for a person's check (the lead's decision of 14
+            # Dec 2026): what the plan's own rate shows, and what to do with the plan's answer
+            seen = (mc.get("later_answers") or {}).get("less")
+            hints.append(f"By its own rate on its own remittances, {mc.get('plan') or grp} owes $0.00 on this claim: as a Medicaid plan "
+                         f"it pays up to its own rate less what the payers before it paid, service by service ({_medicaid_lines_words(mc)})"
+                         + (f", and {seen} of its own answers as a later payer on file paid so" if seen else "")
+                         + ". It stays on the list for a person to check the plan's answer before anyone is billed, because a plan's "
+                         "remittances cannot always be told apart from another plan's under the same payer id. If the plan paid $0 "
+                         "as its rate less the payment, let the share go with that reason (a Medicaid member is not billed for it); "
+                         "if it paid more, or has no record of the claim, work the claim as listed")
         if k["amb_paid"]:
             hints.append(f"EMA shows ${k['amb_paid']/100:,.2f} paid on this claim by a payment row that names {ema_payer} but is "
                          "not marked insurance or patient: if it is the insurer's, the claim was answered")

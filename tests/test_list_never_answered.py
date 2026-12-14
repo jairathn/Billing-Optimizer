@@ -4,9 +4,12 @@ Work now items read against every raw row, 56 wrong; these are the never-answere
 
   M1  A claim sent to a Medicaid plan after the first payer answered (a crossover after a Medicare Advantage payment) was
       chased for the whole coinsurance the first payer left. A Medicaid plan as a later payer pays up to its own rate less
-      what the payers before it paid, service by service: where its rate is below what the first payer paid on every
-      service, nothing is owed and the claim is not chased (counted with the share's dollars); where part is owed, the
-      item is that part, never the whole share.
+      what the payers before it paid, service by service: where part is owed, the item is that part, never the whole
+      share. Where its rate is below what the first payer paid on every service, the rule finds nothing owed; in release
+      1 the claim is never taken off the list for it (the lead's decision of 14 Dec 2026, after the sixth review's N5
+      and N6: which remittances are the plan's own cannot always be told): it stays listed as before the rule, its drawer
+      says what the plan's own rate shows and that a person checks the plan's answer before anyone is billed, and it is
+      counted with the share's dollars (_kept_for_a_check).
 
 Every patient, claim, payer, code and amount is invented (tests/ema_fixtures.py, the 837 builders of tests/test_837_sends.py
 and tests/test_gap_unseen.py); each test runs detection on the server's file store and on the compact in-memory image the
@@ -107,19 +110,51 @@ def m1_later(s, tmp_path, plan: tuple, *, full: bool, start: int = 600, rows: tu
                                          paid=paid, left=share) for i, (code, charge, paid, share) in enumerate(rows)], "20260425")
 
 
+def _kept_for_a_check(s, det, listed, cid: str, *, size: int, share: int, plan: str) -> dict:
+    """The Medicaid rule finds nothing owed on the claim (the plan's own rate less what the payers before it paid is $0 on
+    every service). Release 1 never takes the claim off the list for it (the lead's decision of 14 Dec 2026): it stays
+    listed as before the rule, at `size` (the share, or the claim at its payer group's rate where that is lower, as on
+    f6f2d07), never retired and never sized at $0, on the list and in the drawer alike. Its hint says what the plan's own
+    rate shows and that a person checks the plan's answer before anyone is billed; the drawer's next step says it first.
+    The run counts it with the `share`'s dollars (meta ema:wiring) for the Data tab. Returns the item's evidence."""
+    item = listed.get(cid)
+    fid = _fid("837_OPEN_CLAIM", cid)
+    assert item is not None, (dict(det.ema_counts), det.retired.get(fid))
+    assert det.retired.get(fid) is None, det.retired.get(fid)
+    assert item["shortfall_cents"] == size, (item["shortfall_cents"], item["hint"])
+    ev = json.loads(item["evidence"])
+    assert "medicaid_rate_less_paid" not in ev, ev["medicaid_rate_less_paid"]
+    mc = ev.get("medicaid_check_first")
+    assert mc and mc["owed_cents"] == 0 and str(mc["plan"]).upper() == plan.upper() and all(r[4] == 0 for r in mc["lines"]), mc
+    plan = mc["plan"]           # (the name the claim was sent to, as the 837 or EMA spells it)
+    assert f"By its own rate on its own remittances, {plan} owes $0.00 on this claim" in item["hint"], item["hint"]
+    assert "It stays on the list for a person to check the plan's answer before anyone is billed" in item["hint"], item["hint"]
+    assert det.ema_counts["open_claim_medicaid_nothing_owed"] == 1, dict(det.ema_counts)
+    assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == share, dict(det.ema_counts)
+    from remitwatch import story
+    s.conn.row_factory = None
+    fid_ = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number=? AND signal='NO_ANSWER'", (cid,)).fetchone()[0]
+    nxt = story.explain(s.conn, fid_, today=TODAY)["next_step"]
+    assert nxt["expected_cents"] == size, (nxt["expected_cents"], nxt["expected_basis"])
+    assert mc["share_cents"] == size and nxt["expected_basis"].startswith("the share the payer before it left the patient"), \
+        (mc.get("share_cents"), nxt["expected_basis"])
+    assert nxt["action"].startswith(f"Check first: by its own rate, {plan} owes $0 on this claim"), nxt["action"]
+    assert "before anyone is billed" in nxt["steps"][0] and "a Medicaid member is not billed for it" in nxt["steps"][0], nxt["steps"]
+    return ev
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_m1_a_medicaid_second_payer_whose_rate_is_below_the_first_payment_owes_nothing(tmp_path, kind, monkeypatch):
     """The judges' case: Medicare paid $79.00 of the 17000 and $58.00 of the 99212 and left $43.00 of coinsurance; the claim
     went to the Medicaid plan as second payer and it never answered. Its own rates ($29.00 and $41.00) are below what
     Medicare paid on each service, and its own answers as a later payer show it pays its rate less the payment before it:
-    it owes nothing, and the member cannot be billed. Not chased; counted with the $43.00 (meta ema:wiring), and its id
-    named as retired on purpose for the self-check. Before: chased for the $43.00."""
+    by the rule it owes nothing, and the member cannot be billed. The branch took it off the list, counted with the $43.00.
+    Release 1 keeps it listed at the $43.00 for a person to check the plan's answer, and still counts it with the $43.00
+    (meta ema:wiring)."""
     s, lg = m1_world(tmp_path, kind, monkeypatch)
     det, listed, unseen = _run(s, lg, today=TODAY)
-    assert F.claim_id(77) not in listed, (listed[F.claim_id(77)]["shortfall_cents"], listed[F.claim_id(77)]["hint"])
-    assert det.ema_counts["open_claim_medicaid_nothing_owed"] == 1, dict(det.ema_counts)
-    assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 4300, dict(det.ema_counts)
-    assert det.retired.get(_fid("837_OPEN_CLAIM", F.claim_id(77))) == "open_claim_medicaid_nothing_owed", det.retired
+    # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
+    _kept_for_a_check(s, det, listed, F.claim_id(77), size=4300, share=4300, plan=MCD_EMA)
     assert (unseen.get("n") or 0) == 0, unseen
     s.close()
 
@@ -200,7 +235,9 @@ def test_m1_only_the_plans_own_later_answers_count_never_another_plan_of_its_gro
     Its own answers do not show the rule, so it is chased at the $43.00 share, the rule counted as not proven.
     (another_plans_full) the claim went to Teststate Medicaid, whose own four answers show the rule, and Otherstate's one
     answer as a second payer paid Medicare's whole share: that one answer put Teststate's claim back on the list at the
-    $43.00. It is another plan's answer: the claim stays retired at $0, counted with its $43.00."""
+    $43.00. It is another plan's answer: Teststate's own answers show the rule, so the rule finds nothing owed and the
+    claim is counted with its $43.00. In release 1 it stays listed at the $43.00 for a person to check the plan's answer
+    (_kept_for_a_check), where the branch retired it at $0."""
     if case == "another_plans_less":
         s, lg = m1_world(tmp_path, kind, monkeypatch, n=84, second=OTHER, second_ema=OTHER_EMA, later=None)
         m1_own(s, tmp_path, MCD, start=700)
@@ -219,9 +256,8 @@ def test_m1_only_the_plans_own_later_answers_count_never_another_plan_of_its_gro
         assert "medicaid_rate_less_paid" not in json.loads(item["evidence"]), item["evidence"]
         assert det.ema_counts.get("open_claim_medicaid_rule_unproven") == 1, dict(det.ema_counts)
     else:
-        assert F.claim_id(n) not in listed, (listed[F.claim_id(n)]["shortfall_cents"], listed[F.claim_id(n)]["hint"])
-        assert det.retired.get(fid) == "open_claim_medicaid_nothing_owed", det.retired.get(fid)
-        assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 4300, dict(det.ema_counts)
+        # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
+        _kept_for_a_check(s, det, listed, F.claim_id(n), size=4300, share=4300, plan=MCD_EMA)
     s.close()
 
 
@@ -232,8 +268,10 @@ def test_m1_the_plans_own_answers_are_known_by_its_payer_id_its_name_or_the_837_
     rate less Medicare's payment) come on 835s under another spelling of the plan, 'MEDICAID OF TESTSTATE' (the same payer
     group), and count where the remittance gives the payer id the claim was sent under (payer_id), where it gives the exact
     name the claim was sent to (name, under another payer id), or where the practice's 837 sent each answered bill to the
-    plan as its second payer (837). Then the claim is retired at $0 as in the judges' case. Under another name and payer id,
-    with no 837 sending them to the plan (none), nothing says they are the plan's: the claim keeps the $43.00 share."""
+    plan as its second payer (837). Then the rule finds nothing owed, as in the judges' case (the branch retired the claim
+    at $0; release 1 keeps it listed at the $43.00 for a person to check the plan's answer). Under another name and payer
+    id, with no 837 sending them to the plan (none), nothing says they are the plan's: the claim keeps the $43.00 share
+    and the rule says nothing on it."""
     s, lg = m1_world(tmp_path, kind, monkeypatch, n=86, later=None)
     under, sent = {"payer_id": (("MEDICAID OF TESTSTATE", MCD[1]), None), "name": ((MCD[0], "TSM99"), None),
                    "837": (("MEDICAID OF TESTSTATE", "MOT01"), MCD), "none": (("MEDICAID OF TESTSTATE", "MOT01"), None)}[how]
@@ -243,9 +281,10 @@ def test_m1_the_plans_own_answers_are_known_by_its_payer_id_its_name_or_the_837_
     if how == "none":
         assert cid in listed and listed[cid]["shortfall_cents"] == 4300, (dict(det.ema_counts), det.retired.get(fid))
         assert det.ema_counts.get("open_claim_medicaid_rule_unproven") == 1, dict(det.ema_counts)
+        assert "medicaid_check_first" not in json.loads(listed[cid]["evidence"]), listed[cid]["evidence"]
     else:
-        assert cid not in listed, (listed[cid]["shortfall_cents"], listed[cid]["hint"], dict(det.ema_counts))
-        assert det.retired.get(fid) == "open_claim_medicaid_nothing_owed", det.retired.get(fid)
+        # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
+        _kept_for_a_check(s, det, listed, cid, size=4300, share=4300, plan=MCD_EMA)
     s.close()
 
 
@@ -342,16 +381,16 @@ def test_m1_an_own_answer_that_paid_more_than_its_rate_less_the_payment_keeps_th
     are below what Medicare paid on each service) may hide money: the claim is chased at the $43.00 share, never retired,
     and the run counts the rule as not proven.
     (paid_less) The control: it paid $0.00, less than the rule says. The rule's figure is then no less than what the plan
-    pays: the claim is retired at $0 as before, counted with its $43.00."""
+    pays, so the rule finds nothing owed, counted with its $43.00 (the branch retired the claim at $0; release 1 keeps it
+    listed at the $43.00 for a person to check the plan's answer)."""
     s, lg = m1_world(tmp_path, kind, monkeypatch, n=90, later=None)
     m1_later(s, tmp_path, MCD, full=False, paid_as=("0.00", "0.00", "14.00" if case == "paid_more" else "0.00", "0.00"))
     det, listed, unseen = _run(s, lg, today=TODAY)
     cid = F.claim_id(90)
     item = listed.get(cid)
     if case == "paid_less":
-        assert item is None, (item["shortfall_cents"], item["hint"])
-        assert det.retired.get(_fid("837_OPEN_CLAIM", cid)) == "open_claim_medicaid_nothing_owed", dict(det.ema_counts)
-        assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 4300, dict(det.ema_counts)
+        # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
+        _kept_for_a_check(s, det, listed, cid, size=4300, share=4300, plan=MCD_EMA)
         s.close()
         return
     assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", cid)))
@@ -566,18 +605,17 @@ def test_m1_a_claim_priced_at_the_plans_own_rate_is_sized_and_shown_at_that_rate
     was $49.00, partly at the group's $20.00 for the 99212, while its evidence lines and their basis kept the group's
     figures. Now the item is $68.00 on the list and in the drawer, its lines are the plan's own figures and each line's
     basis says so. (alone) The control: Teststate alone in the group, $68.00 before and after. (retired_with_low)
-    Lowrate in the group, and Medicare paid $79.00 and $58.00, above Teststate's rates, and left $60.00: nothing is owed
-    and the claim is not chased. It is counted with the $60.00 share, as the guide says, never with the lower figure the
-    group's rates price the claim at."""
+    Lowrate in the group, and Medicare paid $79.00 and $58.00, above Teststate's rates, and left $60.00: the rule finds
+    nothing owed. It is counted with the $60.00 share, as the guide says, never with the lower figure the group's rates
+    price the claim at ($49.00). The branch retired it at $0; release 1 keeps it listed for a person to check the plan's
+    answer, at the $60.00 share, never at the group's $49.00 (_kept_for_a_check)."""
     if case == "retired_with_low":
         s, lg = m1_world(tmp_path, kind, monkeypatch, n=93, contractual=(6.00, 27.00), left="60.00", later=None)
         m1_later(s, tmp_path, MCD, full=False, rows=M1_ALL_ZERO)
         low_own(s, tmp_path)
         det, listed, unseen = _run(s, lg, today=TODAY)
-        cid = F.claim_id(93)
-        assert cid not in listed, (listed[cid]["shortfall_cents"], listed[cid]["hint"])
-        assert det.retired.get(_fid("837_OPEN_CLAIM", cid)) == "open_claim_medicaid_nothing_owed", dict(det.ema_counts)
-        assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 6000, dict(det.ema_counts)
+        # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
+        _kept_for_a_check(s, det, listed, F.claim_id(93), size=6000, share=6000, plan=MCD_EMA)
         s.close()
         return
     s, lg = m1_world(tmp_path, kind, monkeypatch, n=91, first_paid=(1.00, 1.00), contractual=(34.00, 44.00), left="150.00",
@@ -604,21 +642,30 @@ def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path
     """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
     page. The Data tab's "Running on its own" panel counts the claims and the shares they carried, from the run's own count
     (meta ema:wiring, so the dashboard's copy shows it too), and Ask reads the same figure. The panel names no claim, and
-    the biller's guide says so instead of promising names it does not give (the second review of 11 Dec 2026, R2-3)."""
+    the biller's guide says so instead of promising names it does not give (the second review of 11 Dec 2026, R2-3).
+    Release 1 (the lead's decision of 14 Dec 2026): the rule takes no claim off the list, so the count stays a count, now
+    of the claims kept on the list for a person to check the plan's answer, and the panel, Ask and the guide say so."""
     from remitwatch import ask_status, selfcheck
     s, lg = m1_world(tmp_path, kind, monkeypatch)
     det, listed, unseen = _run(s, lg, today=TODAY)
-    assert F.claim_id(77) not in listed and det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 4300
+    # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
+    assert F.claim_id(77) in listed and det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 4300, dict(det.ema_counts)
     panel = selfcheck.panel(s.conn)
     assert panel.get("medicaid_nothing_owed") == {"n": 1, "cents": 4300}, panel.get("medicaid_nothing_owed")
     line = [t for t in panel["lines"] if "Medicaid" in t]
     assert line and "1 claim" in line[0] and "$43" in line[0] and "adjust the share off in EMA" in line[0], panel["lines"]
-    assert ask_status._money(panel)["claims_to_medicaid_not_chased"]["claims"] == 1, ask_status._money(panel)
+    assert ("They stay on the Work now list" in line[0] and "a person checks the plan's answer before anyone is billed" in line[0]
+            and "not chased" not in line[0]), line[0]
+    money = ask_status._money(panel)
+    assert "claims_to_medicaid_not_chased" not in money, money
+    assert money["claims_to_medicaid_kept_for_a_check"]["claims"] == 1, money
+    assert "kept on the Work now list" in money["claims_to_medicaid_kept_for_a_check"]["words"], money
     assert not any(F.claim_id(77) in t for t in panel["lines"]), panel["lines"]
     ops = " ".join(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "OPERATIONS.md"),
                         encoding="utf-8").read().split())
-    assert ('"Running on its own" panel counts those claims with their dollars. It does not list them one by one' in ops
-            and "panel names those claims" not in ops), "docs/OPERATIONS.md must say what the panel shows of these claims"
+    assert ('"Running on its own" panel counts these claims with their shares\' dollars, as claims kept on the list for a check'
+            in ops and "the claim is not chased" not in ops and "panel names those claims" not in ops), \
+        "docs/OPERATIONS.md must say that these claims stay listed and what the panel shows of them"
     s.close()
 
 
@@ -654,6 +701,153 @@ def test_m1_what_the_first_payer_paid_is_read_from_its_remittance_where_one_is_o
     assert det._medicaid_after_paid(F.claim_id(81), "Medicaid (other)", F.link_no(80), lines + [["11104", s5, 9000, 2000]]) is None
     assert det._medicaid_after_paid(pcn, "Medicaid (other)", F.link_no(80), [["17000", s5, 11000, None]]) is None
     lg.close()
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["named_full", "unnamed_full", "unnamed_more", "unnamed_full_beside_indiana", "no_extra"])
+def test_m1_an_answer_of_the_plan_that_names_no_state_never_lets_the_rule_take_an_owed_claim_off_the_list(tmp_path, kind,
+                                                                                                         monkeypatch, case):
+    """The sixth review (N5): the plan's answers as a later payer that name no state were dropped from the guard that keeps
+    the share (the review of 11 Dec 2026, F5) whenever the claim's names give a state and a line under its id names one.
+    The claim went to Anthem Kentucky Medicaid under the shared payer id after Medicare paid the 17000 $79.00 and the 99212
+    $58.00 and left $43.00. Kentucky's 25 own claims (KENTUCKY MEDICAID) pay $29.00 and $41.00, below what Medicare paid,
+    and its four answers as a later payer (KENTUCKY MEDICAID) paid its rate less Medicare's payment. One more answer under
+    the same name and id names no state (PPO): (unnamed_full) it paid Medicare's whole $16.50 share; (unnamed_more) it paid
+    $10.00, more than its rate less the payment; (unnamed_full_beside_indiana) it paid the whole share, and Indiana's 60
+    claims under the id (INDIANA MEDICAID) pay $20.00 and $15.00, so the claim at its payer group's rate is $35.00. The
+    branch retired each at $0. (no_extra) Kentucky's answers alone: the rule finds nothing owed. In release 1 the rule
+    takes no claim off the list: each stays listed at the $43.00 share for a person to check the plan's answer
+    (_kept_for_a_check), never at the group's $35.00. (named_full) The control: the answer that paid the whole share
+    names KENTUCKY MEDICAID, so the rule is not proven and the claim keeps the $43.00 share with no check of the rule."""
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=97, later=None, second=ANM, second_ema=AKY_EMA, cc="KENTUCKY MEDICAID",
+                     sent_to=ANM_KY)
+    m1_later(s, tmp_path, ANM, full=False, cc="KENTUCKY MEDICAID")
+    if case == "named_full":
+        m1_later(s, tmp_path, ANM, full=True, start=640, rows=M1_LATER[:1], cc="KENTUCKY MEDICAID")
+    elif case == "unnamed_full":
+        m1_later(s, tmp_path, ANM, full=True, start=640, rows=M1_LATER[:1], cc="PPO")
+    elif case == "unnamed_more":
+        m1_later(s, tmp_path, ANM, full=False, start=640, rows=M1_LATER[:1], cc="PPO", paid_as=("10.00",))
+    elif case == "unnamed_full_beside_indiana":
+        low_own(s, tmp_path, plan=ANM, cc="INDIANA MEDICAID")
+        m1_later(s, tmp_path, ANM, full=True, start=640, rows=M1_LATER[:1], cc="PPO")
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    cid = F.claim_id(97)
+    if case == "named_full":
+        item = listed.get(cid)
+        assert item is not None and item["shortfall_cents"] == 4300, (item and item["shortfall_cents"], dict(det.ema_counts))
+        assert det.ema_counts.get("open_claim_medicaid_rule_unproven") == 1, dict(det.ema_counts)
+        assert "medicaid_check_first" not in json.loads(item["evidence"]), item["evidence"]
+        assert _drawer_expected(s, cid) == 4300
+        s.close()
+        return
+    # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
+    _kept_for_a_check(s, det, listed, cid, size=4300, share=4300, plan=AKY_EMA)
+    s.close()
+
+
+def _later_in(s, tmp_path, plan: tuple, *, year: str, start: int, rows: tuple, allowed: bool = False, cc: str = "PPO") -> None:
+    """Medicare's answers to `rows` (claims from `start`, services of April 14 of `year`) and `plan`'s answer to each as the
+    second payer, paying the whole share Medicare left; with `allowed`, its answers give an allowed amount of $41.00."""
+    dos = f"{year}0414"
+    first = [claim(start + i, svc(code, charge, paid, f"{float(paid) + float(share):.2f}",
+                                  f"CAS*CO*45*{float(charge) - float(paid) - float(share):.2f}~CAS*PR*2*{share}~", dos=dos),
+                   cfi="MB", dos=dos) for i, (code, charge, paid, share) in enumerate(rows)]
+    _remits(s, tmp_path, first, f"{year}0424", payer="MEDICARE TEST", payer_id="00888")
+    second = [claim(start + i, svc(code, charge, share, "41.00" if allowed else None,
+                                   f"CAS*OA*23*{float(charge) - float(share):.2f}~", dos=dos),
+                    status="2", cfi="MC", dos=dos, plan=cc) for i, (code, charge, paid, share) in enumerate(rows)]
+    _remits(s, tmp_path, second, f"{year}0508", payer=plan[0], payer_id=plan[1])
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["full_in_split_year", "full_in_split_year_with_allowed", "full_in_clean_year", "no_full"])
+def test_m1_an_answer_of_a_year_whose_lines_show_two_rates_never_lets_the_rule_take_an_owed_claim_off_the_list(tmp_path, kind,
+                                                                                                              monkeypatch, case):
+    """The sixth review (N6): the plan's answers as a later payer are judged by its own rate, and a year whose own lines show
+    a code at two rates gives no rate (the fifth review, N4), so an answer of that year with no allowed amount of its own was
+    not read. One plan, Teststate Medicaid. The claim: Medicare paid $79.00 and $58.00 and left $43.00; the plan's 2026
+    claims pay $41.00 and $29.00, and its four 2026 answers as a later payer paid its rate less Medicare's payment. In 2025
+    it moved its 99212 from $39.00 to $41.00 (10 claims at each). (full_in_split_year) Its one 2025 answer as the second
+    payer paid Medicare's whole $16.50 share, with no allowed amount: the answer was not read and the branch retired the
+    claim at $0. In release 1 the rule takes no claim off the list: it stays listed at the $43.00 share for a person to
+    check the plan's answer (_kept_for_a_check). (no_full) The 2026 answers alone: the rule finds nothing owed, kept the
+    same way. (full_in_split_year_with_allowed) and (full_in_clean_year) The controls: the answer gives its allowed amount
+    ($41.00), or is of 2026: it is read, the rule is not proven, and the claim keeps the $43.00 share with no check of
+    the rule."""
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=88, later=None)
+    m1_later(s, tmp_path, MCD, full=False)
+    low_own(s, tmp_path, plan=MCD, n=10, start=1500, year="2025", rates=("39.00", "29.00"))
+    low_own(s, tmp_path, plan=MCD, n=10, start=1520, year="2025", rates=("41.00", "29.00"))
+    if case != "no_full":
+        _later_in(s, tmp_path, MCD, year="2026" if case == "full_in_clean_year" else "2025", start=1600, rows=M1_LATER[:1],
+                  allowed=case == "full_in_split_year_with_allowed")
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    cid = F.claim_id(88)
+    if case in ("full_in_split_year_with_allowed", "full_in_clean_year"):
+        item = listed.get(cid)
+        assert item is not None and item["shortfall_cents"] == 4300, (item and item["shortfall_cents"], dict(det.ema_counts))
+        assert det.ema_counts.get("open_claim_medicaid_rule_unproven") == 1, dict(det.ema_counts)
+        assert "medicaid_check_first" not in json.loads(item["evidence"]), item["evidence"]
+        assert _drawer_expected(s, cid) == 4300
+        s.close()
+        return
+    # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
+    _kept_for_a_check(s, det, listed, cid, size=4300, share=4300, plan=MCD_EMA)
+    s.close()
+
+
+UNTIED = ("ANTHEM MEDICAID UNRELATED", "XXM01")     # a payer id and name nothing ties to the claim's plan (invented)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["few_own", "disjoint_codes", "control_mid_year_change"])
+def test_m1_two_plans_under_one_id_the_remittances_cannot_tell_apart_never_take_an_owed_claim_off_the_list(tmp_path, kind,
+                                                                                                          monkeypatch, case):
+    """The sixth review (N4's residual): two plans under one payer name and id, no remittance of either names a state, and
+    the amounts cannot show two plans. The claim went to Anthem Kentucky Medicaid under the shared id after Medicare paid
+    the 17000 $30.00 and the 99212 $35.00 and left $16.25; Kentucky's rates ($29.00 and $41.00) leave $6.00 owed. Its four
+    answers as a later payer each paid $0.00. (few_own) Kentucky's 4 claims under the id pay $41.00 and $29.00, too few to
+    show a second rate, and Indiana's 60 pay $20.00 and $15.00. (disjoint_codes) Kentucky's 25 claims bill only the 17000
+    and Indiana's 60 only the 99212, so no code shows two amounts. Indiana's rates priced the claim and the branch retired
+    it at $0. In release 1 the rule takes no claim off the list: each stays listed at the $16.25 share for a person to
+    check the plan's answer (_kept_for_a_check). (control_mid_year_change) One plan under the id moves its 99212 from $41.00
+    to $38.00 within the year (25 and 10 claims): the year shows two rates, no rate is read (the fifth review, N4) and the
+    claim keeps the $16.25 share with no check of the rule (the sixth review's N7: not measured yet)."""
+    paid = dict(first_paid=(30.00, 35.00), contractual=(72.50, 76.25), left="16.25", later=None, second_ema=AKY_EMA, cc="PPO",
+                sent_to=ANM_KY)
+    if case == "control_mid_year_change":
+        s, lg = m1_world(tmp_path, kind, monkeypatch, n=98, second=ANM, **paid)
+        m1_later(s, tmp_path, ANM, full=False, rows=M1_ALL_ZERO, cc="PPO")
+        low_own(s, tmp_path, plan=ANM, n=10, rates=("38.00", "29.00"))
+    else:
+        # (the claim's plan's 25 claims of m1_own go under an id nothing ties to the claim)
+        s, lg = m1_world(tmp_path, kind, monkeypatch, n=98, second=UNTIED, **paid)
+        m1_later(s, tmp_path, ANM, full=False, rows=M1_ALL_ZERO, cc="PPO")
+        if case == "few_own":
+            low_own(s, tmp_path, plan=ANM, n=4, start=1200, rates=("41.00", "29.00"))
+            low_own(s, tmp_path, plan=ANM, n=60)
+        else:
+            ky = [claim(1300 + i, svc("17000", "110.00", "29.00", "29.00", "CAS*CO*45*81.00~", dos="20260510"), cfi="MC",
+                        dos="20260510", plan="PPO") for i in range(25)]
+            _remits(s, tmp_path, ky, "20260526", payer=ANM[0], payer_id=ANM[1])
+            ind = [claim(1400 + i, svc("99212", "120.00", "20.00", "20.00", "CAS*CO*45*100.00~", dos="20260510"), cfi="MC",
+                         dos="20260510", plan="PPO") for i in range(60)]
+            _remits(s, tmp_path, ind, "20260526", payer=ANM[0], payer_id=ANM[1])
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    cid = F.claim_id(98)
+    if case == "control_mid_year_change":
+        item = listed.get(cid)
+        assert item is not None and item["shortfall_cents"] == 1625, (item and item["shortfall_cents"], dict(det.ema_counts))
+        ev = json.loads(item["evidence"])
+        assert "medicaid_check_first" not in ev and "medicaid_rate_less_paid" not in ev, ev
+        assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
+        assert _drawer_expected(s, cid) == 1625
+        s.close()
+        return
+    # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
+    _kept_for_a_check(s, det, listed, cid, size=1625, share=1625, plan=AKY_EMA)
     s.close()
 
 
