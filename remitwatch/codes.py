@@ -92,6 +92,8 @@ RARC: dict[str, str] = {
     "N142": "The original claim was denied; resubmit a new claim, not a replacement", "N174": "This is not a covered service/procedure/equipment/bed; patient is liable",
     "N179": "Additional information has been requested from the member", "N185": "Alert: do not resubmit this claim; a replacement claim is being processed",
     "N198": "Rendering provider must be affiliated with the pay-to provider", "N255": "Missing/incomplete/invalid billing provider taxonomy",
+    "N264": "Missing/incomplete/invalid ordering provider name", "N265": "Missing/incomplete/invalid ordering provider primary identifier",
+    "N285": "Missing/incomplete/invalid referring provider name", "N286": "Missing/incomplete/invalid referring provider primary identifier",
     "N381": "Alert: consult contractual agreement for restrictions/billing/payment information", "N390": "This service/report cannot be billed separately",
     "N408": "This payer does not cover deductibles assessed by a previous payer", "N418": "Misrouted claim; see the payer's claim submission instructions",
     "N431": "Not covered with this procedure", "N463": "Missing support data for claim", "N519": "Invalid combination of HCPCS modifiers",
@@ -103,7 +105,8 @@ RARC: dict[str, str] = {
     "N781": "Alert: patient is a Medicaid/QMB beneficiary; do not bill", "N782": "Alert: patient is a Medicaid/QMB beneficiary; review patient liability",
     "N793": "Alert: service must be billed with the appropriate modifier", "N807": "Payment adjustment based on the Merit-based Incentive Payment System (MIPS)",
     "N822": "Missing procedure modifier(s)", "N823": "Incomplete/invalid procedure modifier(s)",
-    "MA63": "Missing/incomplete/invalid principal diagnosis", "MA67": "Correction to a prior claim",
+    "MA63": "Missing/incomplete/invalid principal diagnosis", "MA65": "Missing/incomplete/invalid admitting diagnosis",
+    "MA67": "Correction to a prior claim",
     "N104": "This claim/service is not payable under our claim jurisdiction area",
     "N89": "Alert: payment information for this claim has been forwarded to more than one other payer",
 }
@@ -118,6 +121,67 @@ EM_LEVEL = {c: int(c[-1]) for c in EM_CODES}
 from .pfs import PFS_INDICATORS  # noqa: E402
 
 ADD_ON_CODES = {c for c, (glob, _m) in PFS_INDICATORS.items() if glob == "ZZZ"} | {"96367", "96368", "96375", "96376", "G2211"}
+
+
+def _spans(*spans: str) -> frozenset[str]:
+    """'11102', '17311-17314' as the codes they name (a span: every number from the first to the last)."""
+    out: set[str] = set()
+    for s in spans:
+        a, _, b = s.partition("-")
+        if a.isdigit() and (not b or b.isdigit()):
+            out.update(str(n) for n in range(int(a), int(b or a) + 1))
+        else:
+            out.add(s)
+    return frozenset(out)
+
+
+# The main procedures each add-on is reported with (CPT's "use in conjunction with" notes, the primary codes CMS's add-on
+# code edits list), for the add-ons a dermatology practice bills. An add-on the payer denied because its main procedure
+# was not paid (CO-B15, CO-107: DENIED_MISSING_PRIMARY) is worked with that procedure, never with another paid line of
+# the visit (the judge read of 11 Dec 2026: other procedures of the visit, and a pathology line on another bill, were taken
+# for an add-on's main procedure). Code numbers only. An add-on not listed here has no main procedure on record: its step
+# says to check which one it went with, never a guess.
+ADD_ON_PRIMARIES: dict[str, frozenset[str]] = {
+    # fine-needle aspiration, each further lesion; a soft-tissue marker, each further one
+    "10004": _spans("10021"), "10006": _spans("10005"), "10008": _spans("10007"), "10010": _spans("10009"),
+    "10012": _spans("10011"), "10036": _spans("10035"),
+    # debridement, each further part
+    "11001": _spans("11000"), "11045": _spans("11042"), "11046": _spans("11043"), "11047": _spans("11044"),
+    "97598": _spans("97597"),
+    # biopsies: each further lesion goes with the first lesion's biopsy of the same or a more complex kind (tangential,
+    # punch, incisional)
+    "11103": _spans("11102", "11104", "11106"), "11105": _spans("11104", "11106"), "11107": _spans("11106"),
+    "56606": _spans("56605"),
+    # skin tags, each further 10; nail avulsion, each further nail; tattooing, each further 20 sq cm
+    "11201": _spans("11200"), "11732": _spans("11730"), "11922": _spans("11921"),
+    # complex repairs, each further 5 cm; adjacent tissue transfer, each further 30 sq cm
+    "13102": _spans("13101"), "13122": _spans("13121"), "13133": _spans("13132"), "13153": _spans("13152"),
+    "14302": _spans("14301"),
+    # wound bed preparation and grafts, each further area
+    "15003": _spans("15002"), "15005": _spans("15004"), "15101": _spans("15100"), "15111": _spans("15110"),
+    "15116": _spans("15115"), "15121": _spans("15120"), "15131": _spans("15130"), "15136": _spans("15135"),
+    "15201": _spans("15200"), "15221": _spans("15220"), "15241": _spans("15240"), "15261": _spans("15260"),
+    "15272": _spans("15271"), "15274": _spans("15273"), "15276": _spans("15275"), "15278": _spans("15277"),
+    "15772": _spans("15771"), "15774": _spans("15773"), "15787": _spans("15786"), "16036": _spans("16035"),
+    # destruction of premalignant lesions, the 2nd to 14th; Mohs, each further stage or block
+    "17003": _spans("17000"), "17312": _spans("17311"), "17314": _spans("17313"), "17315": _spans("17311-17314"),
+    # breast procedures, each further lesion
+    "19001": _spans("19000"), "19082": _spans("19081"), "19084": _spans("19083"), "19086": _spans("19085"),
+    "19126": _spans("19125"), "19282": _spans("19281"), "19284": _spans("19283"), "19286": _spans("19285"),
+    "19288": _spans("19287"),
+    # vein ablation, each further vein; nerve block, each further level
+    "36474": _spans("36473"), "36476": _spans("36475"), "36479": _spans("36478"), "64421": _spans("64420"),
+    # radiation: respiratory motion management with its simulation
+    "77293": _spans("77295", "77301"),
+    # pathology: stains and frozen sections, each further one
+    "88314": _spans("17311-17315", "88302-88309", "88331", "88332"), "88332": _spans("88331"), "88334": _spans("88331", "88333"),
+    "88341": _spans("88342"), "88350": _spans("88346"), "88364": _spans("88365"), "88369": _spans("88368"),
+    "88373": _spans("88367"),
+    # reflectance confocal microscopy, each further lesion
+    "96934": _spans("96931"), "96935": _spans("96932"), "96936": _spans("96933"),
+    # the visit complexity add-on goes with an office visit
+    "G2211": _spans("99202-99205", "99211-99215"),
+}
 
 # Global surgical period days (Medicare): 0, 10 or 90 for codes with a global period; codes without one are absent.
 GLOBAL_DAYS: dict[str, int] = {c: int(glob) for c, (glob, _m) in PFS_INDICATORS.items() if glob in ("000", "010", "090")}

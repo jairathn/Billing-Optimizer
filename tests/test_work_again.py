@@ -504,12 +504,21 @@ def test_every_rows_kind_on_the_page_is_the_servers(client, tmp_path):
     if not node:
         pytest.skip("node is not installed")
     carcs = sorted({c for v in insights.CLAIM_KIND_CARCS.values() for c in v} | {"16", "999"})
-    cases = [[sig, act, carc, rule, insights.work_type(sig, act, carc, rule)]
+    # with each later window's kind (findings.late_kind) for an item open only under it (open_late), and none for the rest:
+    # the merge of list/states and list/story put the later window's work (insights.LATE_FIX_FROM, LATE_DISPUTE_FROM) under
+    # the state's work again in both readings, so the page and the server must still name one kind for every row
+    lates = {"open_late": [None, "corrected", "appeal", "something_else"]}
+    cases = [[sig, act, carc, rule, insights.work_type(sig, act, carc, rule, late), late]
              for sig in sorted(insights.SIGNAL_LABELS) + ["NOT_A_KNOWN_SIGNAL", None]
              for act in (None, "appeal", "correct_and_resubmit", "review", "bill")
              for carc in ([None, ""] + carcs if sig in insights.CLAIM_DENIALS else [None, "50"])
-             for rule in RULES]
+             for rule in RULES + ["open_late"]
+             for late in lates.get(rule, [None])]
     assert {"EMA_DENIED", "CLAIM_DENIED_UNPAID"} <= set(insights.CLAIM_DENIALS)
+    # both later windows change some kinds here, so the check reads them
+    assert any(c[4] == "fix" != insights.work_type(*c[:3]) for c in cases if c[3] == "open_late" and c[5] == "corrected")
+    assert any(c[4] == insights.LATE_DISPUTE_TO and insights.work_type(*c[:3]) == "fix"
+               for c in cases if c[3] == "open_late" and c[5] == "appeal")
     brief, cases_path = tmp_path / "kind_brief.json", tmp_path / "kind_cases.json"
     brief.write_text(json.dumps(client.get("/api/brief").json()))
     cases_path.write_text(json.dumps(cases))

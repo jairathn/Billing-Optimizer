@@ -878,6 +878,19 @@ def test_the_bulk_lists_left_out_line_names_an_open_letter_the_lists_call_a_foll
     assert left.get(fid) == reason, (rule, a["left_out"]["line"])
 
 
+@pytest.mark.parametrize("block,rule", [("settled_in_ema", "settled_in_ema"), ("likely_paid", "check_first")])
+def test_a_check_first_item_goes_once_a_person_checked_whatever_its_state_rule(site, monkeypatch, block, rule):  # noqa: F811
+    """The kind of work a fax is checked against reads an item's later window (open_late), never the rule that puts it back
+    in Work now for a check (states.WORK_AGAIN, kind "check"): that rule's hold is the send's own check_first, which the
+    person's "Checked: still unpaid, fax it" lifts. Read as "check", the item could never be faxed after the check (the
+    review of 11 Dec 2026 asked for the state rule to be read; only its later window is)."""
+    fid = _ready_to_fax(site, monkeypatch, status="open", work_state="work_now", appeal_block=block, state_rule=rule)
+    r = site.c.post("/api/appeals/send", json={"finding_id": fid}, headers=XHR).json()
+    assert r["status"] == "held" and r["code"] == "check_first" and site.line.sent == {}, r
+    r = site.c.post("/api/appeals/send", json={"finding_id": fid, "checked": True}, headers=XHR).json()
+    assert r["status"] == "sent" and r["kind"] == "rate" and len(site.line.sent) == 1, r
+
+
 def test_one_item_inside_the_payers_own_limit_is_sent_from_its_panel(site, monkeypatch):  # noqa: F811
     """Review C1 (high), orchestrator decision 2: an item past its safe date but inside the payer's own limit is appealed
     one at a time from its panel; the send held it as expired on the safe date alone. Past both dates it is held, and the

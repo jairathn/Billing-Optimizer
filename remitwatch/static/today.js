@@ -64,21 +64,36 @@ async function goWorkFirst(filt, label){
   openDetail(ids[0], {walk: true});
 }
 // the kind of work an item takes, as insights.work_type decides it: an item back in Work now after its work goes by what is
-// due now (b.work_again, from states.WORK_AGAIN: follow up with the payer, or check first); else by its signal (signalKindFor).
-// A claim no payer ever answered stays "chase" while its follow-up has had no answer either (b.still_unanswered, from
-// states.STILL_UNANSWERED), as Today's "Chase claims the payer never answered" counts it
+// due now (b.work_again, from states.WORK_AGAIN: follow up with the payer, or check first); else by its signal and its later
+// window (signalKindFor). A claim no payer ever answered stays "chase" while its follow-up has had no answer either
+// (b.still_unanswered, from states.STILL_UNANSWERED), as Today's "Chase claims the payer never answered" counts it
 function kindFor(b, r){
   const own = signalKindFor(b, r), again = ((b && b.work_again) || {})[r.state_rule];
   if(!again || (own === 'chase' && ((b && b.still_unanswered) || []).includes(r.state_rule))) return own;
   return again;
 }
-// the kind its signal names, whatever its state says is due now (insights.work_type with no state rule): a whole claim
-// denied, and a denial only EMA saw, by its action and reason (b.claim_denials, insights.CLAIM_DENIALS; the review of 11
-// Dec 2026: an EMA denial's row named another kind than its list and count). A person's own appeal by fax goes by it, as
-// the server's send does (api.appeals_send): the item's panel offers its fax, its packet and its letter's preview by it,
-// so an appeal sent again after every fax failed, or a letter a person sends after checking the item, is never refused by
-// the page while the server takes it (the review of 11 Dec 2026). The lists, the counts and a bulk send go by kindFor.
+// the kind its signal names (ownKindFor), whatever its state says is due now, as the server's send reads it
+// (api._letter_kind): an item open only under a later window goes by that window's work. One open only under a later
+// corrected-claim window (open_late, late_kind 'corrected': insights.LATE_FIX_FROM) takes a corrected claim, whatever its
+// signal's own appeal or check, except a denial only EMA saw (its EOB first); a corrected claim's denial open only under a
+// later dispute window (late_kind 'appeal': insights.LATE_DISPUTE_FROM) takes a dispute with the note, except a denial only
+// EMA saw and a claim that never reached a payer. A person's own appeal by fax goes by it, as the server's send does
+// (api.appeals_send): the item's panel offers its fax, its packet and its letter's preview by it, so an appeal sent again
+// after every fax failed, or a letter a person sends after checking the item, is never refused by the page while the server
+// takes it (the review of 11 Dec 2026). The lists, the counts and a bulk send go by kindFor. No rule of b.work_again is
+// open_late, so the two readings never meet on one item.
 function signalKindFor(b, r){
+  const k = ownKindFor(b, r);
+  if(r.state_rule === 'open_late' && r.late_kind === 'corrected' && r.signal !== 'EMA_DENIED' && ['note', 'rule', 'check'].includes(k)) return 'fix';
+  if(r.state_rule === 'open_late' && r.late_kind === 'appeal' && !['EMA_DENIED', 'REJECTED_PRE_PAYER', 'NOT_SENT'].includes(r.signal) && k === 'fix') return 'note';
+  return k;
+}
+// the kind its signal's problem takes (insights._signal_kind): a modifier denial detection gives a dispute (its payer paid
+// others like it as billed: insights.AS_BILLED_SIGNALS) is the dispute with the note; a whole claim denied, and a denial only
+// EMA saw, by its action and reason (b.claim_denials, insights.CLAIM_DENIALS; the review of 11 Dec 2026: an EMA denial's row
+// named another kind than its list and count)
+function ownKindFor(b, r){
+  if(r.signal === 'DENIED_MISSING_MODIFIER' && r.actionable === 'appeal') return 'note';
   if(((b && b.claim_denials) || ['CLAIM_DENIED_UNPAID']).includes(r.signal)){
     if(r.actionable === 'correct_and_resubmit') return 'fix';
     const ck = (b && b.claim_kinds) || {};

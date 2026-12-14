@@ -2121,17 +2121,31 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
 def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) -> StreamingResponse:
     """The worklist as the page shows it: the date it must be done by, the kind of work, what happened and what to do in
     plain words, the amount (a routine-rate pattern's claims in the date range), the status in the page's words."""
-    from .appeals import next_step
+    from .appeals import STEP_EVIDENCE_SIGNALS, next_step
     from .insights import SIGNAL_LABELS, STATUS_LABELS, WORK_TYPES, due_now, work_type
     kinds = {t["key"]: t["label"] for t in WORK_TYPES}
     _delta, each = _pattern_cents(w, params, deadline)
     if SHOW_PHI:
         _with_patient(data)
+    # the list's rows carry no evidence: what to do for the items whose step rests on it (a payer's record of paying the
+    # denial as billed, the 79 a paid twin line carries) is read from it, as the drawer reads it (review of 11 Dec 2026)
+    need = [r["finding_id"] for r in data if r.get("signal") in STEP_EVIDENCE_SIGNALS]
+    evidence: dict[str, Any] = {}
+    for i in range(0, len(need), 500):
+        part = need[i:i + 500]
+        evidence.update((x["finding_id"], x["evidence"]) for x in rows(
+            f"SELECT finding_id, evidence FROM findings WHERE finding_id IN ({','.join('?' * len(part))})", tuple(part)))
+
+    def file_by(r: dict) -> str | None:
+        # the day the row's Due column shows (desk.js dueOf): a routine-rate pattern's claims in range by theirs; an item past
+        # its own date and open only under a later window by that window's last day (states.last_day: closes_on), never the
+        # target date that passed (review of 11 Dec 2026); else the target date
+        if r.get("state_rule") == "open_late" and (r.get("late_until") or r.get("closes_on")):
+            return r.get("closes_on") or r.get("late_until")
+        return each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline")
     # the owner's work after every item a biller works, as the page lists it (detect.OWNER_WORK_SIGNALS), its kind of work
     # said as "For the owner"
-    data.sort(key=lambda r: (r.get("signal") in OWNER_WORK_SIGNALS,
-                             (each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline")) is None,
-                             each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline") or "", -(r.get("shortfall_cents") or 0)))
+    data.sort(key=lambda r: (r.get("signal") in OWNER_WORK_SIGNALS, file_by(r) is None, file_by(r) or "", -(r.get("shortfall_cents") or 0)))
     cols = ["File by", "Kind of work", "What happened", "What to do", "Payer", "Code", SKIN_CSV_COLUMN, SERVICE_CSV_COLUMN, FLAGS_CSV_COLUMN,
             "Date of service", "Claim ID"] \
         + (["Patient", "Member ID"] if SHOW_PHI else []) + ["Amount ($)", "Status", "Payer's reason", "Filing window"]
@@ -2142,13 +2156,14 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
         out.writerow(cols)
         for i, r in enumerate(data):
             label, nxt = SIGNAL_LABELS.get(r.get("signal") or "", (r.get("title") or "", ""))
-            cents, due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
+            cents, _due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
-            kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule")), "")
-            # what is due now under a follow-up or a check first (insights.due_now), never its first problem's step
+            kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("late_kind")), "")
+            # what is due now under a follow-up or a check first (insights.due_now), never its first problem's step; else the
+            # step its evidence decides (a step that rests on it reads it, as the drawer does)
             again = due_now(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("state_basis"))
-            row = [due or r.get("appeal_deadline") or "", kind, label,
-                   again or next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
+            row = [file_by(r) or "", kind, label,
+                   again or next_step(dict(r, evidence=evidence[r["finding_id"]]) if r["finding_id"] in evidence else r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),
@@ -4165,9 +4180,10 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
     # the kind as the list filtered by it holds it (insights.kind_sql): an item back in Work now after its work goes by its
     # state rule (states.WORK_AGAIN)
     rule = "state_rule" if "state_rule" in _columns() else "NULL"
-    for r in rows(f"SELECT signal, actionable, carc, {rule} AS rule, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents FROM findings{w} "
-                  "GROUP BY 1,2,3,4", tuple(params)):
-        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"])
+    late = "late_kind" if "late_kind" in _columns() else "NULL"     # an item open only under a later window: its kind
+    for r in rows(f"SELECT signal, actionable, carc, {rule} AS rule, {late} AS late, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents "
+                  f"FROM findings{w} GROUP BY 1,2,3,4,5", tuple(params)):
+        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])
         k = out.setdefault(wt, {"key": wt, "n": 0, "cents": 0})
         k["n"] += r["n"]
         k["cents"] += r["cents"]
@@ -4177,11 +4193,11 @@ def worklist_counts(category: Optional[str] = None, payer: Optional[str] = None,
     delta, each = _pattern_cents(w, params, deadline)
     if each and deadline in DEADLINE_RANGES:
         # a routine-rate review and a repricing request count the cents of their claims in range, each in its own reason
-        for r in rows(f"SELECT finding_id, signal, actionable, carc, {rule} AS rule, COALESCE(shortfall_cents,0) c FROM findings"
-                      f"{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params)):
+        for r in rows(f"SELECT finding_id, signal, actionable, carc, {rule} AS rule, {late} AS late, COALESCE(shortfall_cents,0) c "
+                      f"FROM findings{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params)):
             if r["finding_id"] in each:
                 d = each[r["finding_id"]][0] - r["c"]
-                out[work_type(r["signal"], r["actionable"], r["carc"], r["rule"])]["cents"] += d
+                out[work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])]["cents"] += d
                 if r["signal"] in by_signal:
                     by_signal[r["signal"]]["cents"] += d
     kinds = list(out.values())
@@ -4266,9 +4282,11 @@ def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, p
                          ema=ema, state=state, owner=owner, pattern=pattern, family=family, flag=flag)
     kinds = {t["key"]: {"key": t["key"], "n": 0, "cents": 0, "payers": {}} for t in WORK_TYPES}
     rule = "state_rule" if "state_rule" in _columns() else "NULL"      # the kind as its list holds it (work_type, kind_sql)
-    for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, {rule} AS rule, COUNT(*) n, COALESCE(SUM(shortfall_cents),0) cents
-                      FROM findings{w} GROUP BY 1,2,3,4,5""", tuple(params)):
-        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"])
+    late = "late_kind" if "late_kind" in _columns() else "NULL"
+    for r in rows(f"""SELECT signal, actionable, carc, payer_group pg, {rule} AS rule, {late} AS late, COUNT(*) n,
+                             COALESCE(SUM(shortfall_cents),0) cents
+                      FROM findings{w} GROUP BY 1,2,3,4,5,6""", tuple(params)):
+        wt = work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])
         k = kinds.setdefault(wt, {"key": wt, "n": 0, "cents": 0, "payers": {}})
         k["n"] += r["n"]
         k["cents"] += r["cents"]
@@ -4278,9 +4296,9 @@ def _desk_kinds(category, payer, status, deadline, min_dollars=0, signal=None, p
     delta, each = _pattern_cents(w, params, deadline)
     if each and deadline in DEADLINE_RANGES:
         # a routine-rate pattern counts the cents of its claims in range, in its kind and in its payer's pile
-        full = {r["finding_id"]: (r["pg"], r["c"], work_type(r["signal"], r["actionable"], r["carc"], r["rule"])) for r in rows(
-            f"SELECT finding_id, payer_group pg, signal, actionable, carc, {rule} AS rule, COALESCE(shortfall_cents,0) c FROM findings"
-            f"{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params))}
+        full = {r["finding_id"]: (r["pg"], r["c"], work_type(r["signal"], r["actionable"], r["carc"], r["rule"], r["late"])) for r in rows(
+            f"SELECT finding_id, payer_group pg, signal, actionable, carc, {rule} AS rule, {late} AS late, COALESCE(shortfall_cents,0) c "
+            f"FROM findings{w}{' AND' if w else ' WHERE'} signal IN {PATTERN_SQL}", tuple(params))}
         for fid, (cents, _d, _n) in each.items():
             if fid in full:
                 g, c, wt = full[fid]
@@ -5734,7 +5752,9 @@ def _appealable_cond() -> tuple[str, list]:
     """The items an appeal letter settles (remitwatch.fax.APPEALABLE), as a condition on the findings table: by the kind
     their signal names, as a person's own fax goes (appeals_send), whatever their state says is due now. An item the lists
     call a follow-up or a check first (states.WORK_AGAIN) is one of them still: the bulk rule leaves it out and the Left
-    out line names it (api._bulk_rule, _left_out_reason), never silently (the review of 11 Dec 2026)."""
+    out line names it (api._bulk_rule, _left_out_reason), never silently (the review of 11 Dec 2026). This is the send's
+    own kind (_letter_kind) for every item the list holds: the bulk list and its Left out line take only items inside their
+    own window, so a later window's kind (open_late) never applies to them."""
     from . import fax
     from .insights import kind_sql
     parts, params = [], []
@@ -6476,6 +6496,18 @@ def _vouch(f: dict) -> dict | None:
         conn.close()
 
 
+def _letter_kind(f: dict) -> str:
+    """The kind of work (insights.work_type) a fax from the item's panel or the bulk list is checked against: its signal's,
+    or, for an item open only under a later window (states' open_late), that window's, as every list reads it: a corrected
+    claim's denial past its corrected-claim limit is a dispute a letter carries, and an appeal's denial past its window to
+    appeal is a corrected claim sent from EMA, never an appeal (review of 11 Dec 2026). A rule that puts an item back in Work
+    now for a check or a follow-up (states.WORK_AGAIN) is not read here: the send's own holds stop such an item (its
+    appeal_block), and a person's "Checked: still unpaid" lifts them."""
+    from .insights import work_type
+    rule = f.get("state_rule")
+    return work_type(f.get("signal"), f.get("actionable"), f.get("carc"), rule if rule == "open_late" else None, f.get("late_kind"))
+
+
 @app.post("/api/appeals/send", dependencies=[Depends(require_xhr)])
 def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth), request: Request = None):
     """One item all the way to the payer: the visit note from EMA where the appeal rests on it (Claude reviews it and
@@ -6492,8 +6524,7 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
         raise HTTPException(400, "finding_id is required")
     detail = finding_detail(fid, "ok")
     f = detail["finding"]
-    from .insights import work_type
-    kind = work_type(f.get("signal"), f.get("actionable"), f.get("carc"))
+    kind = _letter_kind(f)
     out = {"finding_id": fid, "payer_group": f.get("payer_group"), "cents": f.get("shortfall_cents"), "kind": kind}
 
     def held(code: str, reason: str, **kw) -> dict:
@@ -6764,7 +6795,6 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
     number yet, the fax line, the practice's details, EMA). `family`: the Worklist's Service filter, so the list is the
     services the page shows (an unknown one is a 400); `flag`: its Flags filter (remitwatch.flags), the same way."""
     from . import fax, modmed
-    from .insights import work_type
     fam = _family_sql(family, _columns())       # refused before anything else, paused or not
     fl = _flag_sql(flag)
     if not bulk_appeals_on():
@@ -6778,7 +6808,9 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
     today = _day(0)
     if _bulk_ready(cols):
         bulk, rule = _bulk_rule(cols), ("state_rule" if "state_rule" in cols else "NULL")
-        items = rows(f"""SELECT finding_id, payer_group, signal, actionable, carc, shortfall_cents, appeal_deadline FROM findings
+        # each item's kind as the send checks it (_letter_kind): a later window the store keeps names it
+        late = ", ".join(c if c in cols else f"NULL AS {c}" for c in ("state_rule", "late_kind"))
+        items = rows(f"""SELECT finding_id, payer_group, signal, actionable, carc, shortfall_cents, appeal_deadline, {late} FROM findings
                          WHERE {cond} AND {bulk} AND claim_key IS NOT NULL{by_choice}
                          ORDER BY appeal_deadline, COALESCE(shortfall_cents, 0) DESC, finding_id LIMIT ?""",
                       (*params, today, *chosen, limit))
@@ -6807,7 +6839,7 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
     for i in items:
         if i["finding_id"] in sent:
             continue
-        k = work_type(i["signal"], i["actionable"], i["carc"])
+        k = _letter_kind(i)
         pg = i["payer_group"] or ""
         # a group of many insurers keeps no number: its appeals are faxed by hand (fax.shared_group); a payer that files no
         # faxed first-level appeal (fax.no_fax) gets them on its portal or by mail

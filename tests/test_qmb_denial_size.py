@@ -21,7 +21,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from tests.test_dispute_after_corrected_limit import BOOK, DOS, INSIDE, PAY, VISIT  # noqa: E402
+# list/states' Humana visit: the merge with list/story named its date and line HUMANA_DOS and HUMANA_VISIT
+from tests.test_dispute_after_corrected_limit import BOOK, HUMANA_DOS as DOS, HUMANA_VISIT as VISIT, INSIDE, PAY  # noqa: E402
 from tests.test_features import claim, svc  # noqa: E402
 from tests.test_payer_windows import _run  # noqa: E402
 

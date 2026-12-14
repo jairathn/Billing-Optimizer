@@ -3007,8 +3007,21 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
     if deadline:
         out.append({"what": "the item's deadline", "date": str(deadline)[:10], "basis": dbasis, "process": process, "own": True})
     legal = str(f.get("legal_deadline") or "")[:10]
-    disp = dispute_after_correction(f, deadline)
-    if disp:
+    # the payer's last day is another request's limit (detect._dated's legal_route, or for an item analysed before detection
+    # kept it, the dispute window dispute_after_correction works out as detection does): a later window of its own route
+    later = legal_route(f)
+    disp = None if later else dispute_after_correction(f, deadline)
+    if legal and (not deadline or legal > str(deadline)[:10]) and later:
+        # the payer's last day is its corrected-claim limit past the appeal window, or its window to dispute the answer past
+        # the corrected-claim limit (detect._dated): a later window of its own route, never more time for the item's own
+        # request; that request's own last day, where later than the date shown, is the item's
+        own = str(later.get("own_limit") or "")[:10]
+        if own and (not deadline or own > str(deadline)[:10]):
+            out.append({"what": "the payer's own limit", "date": own, "basis": "the payer's own limit for the same request",
+                        "process": process, "own": True})
+        what = "the payer's dispute window" if later.get("process") == "appeal" else "the corrected-claim limit"
+        out.append({"what": what, "date": legal, "basis": later.get("basis") or dbasis, "process": later["process"], "own": False})
+    elif disp:
         # the day detection kept beside a corrected claim's limit is the payer's dispute window's, a later route, never the
         # corrected claim's own last day (the judge's reads of 11 Dec 2026: Humana's 18 months behind its corrected-claim year)
         r = codes.appeal_rule(grp, kind, **codes.rule_facts(f))
@@ -3074,13 +3087,20 @@ def dispute_after_correction(f: dict, deadline: str | None = None) -> str | None
     a dispute is left (the judge's reads of 11 Dec 2026). Only as detection dates it: a correct-and-resubmit item from a
     remittance, a payer other than traditional Medicare (an unprocessable claim has no appeal rights, and its other windows
     are its own) that takes disputes of an ordinary denial (never Kentucky Medicaid, 907 KAR 1:671), a corrected-claim
-    rule of the payer's own that closes before it, and the stored day exactly the dispute's from the remittance."""
+    rule of the payer's own that closes before it, and the stored day exactly the dispute's from the remittance. Where
+    detection kept the route of that day (legal_route), its record answers: the dispute window's day for a corrected
+    claim's item, None for an appeal's item that keeps a corrected-claim limit; the reading below is for an item analysed
+    before detection kept it."""
     from . import codes
+    if deadline is None:
+        deadline = f.get("appeal_deadline")
+    later = legal_route(f)
+    if later:
+        return str(later["date"])[:10] if later.get("process") == "appeal" and (
+            not deadline or str(later["date"])[:10] > str(deadline)[:10]) else None
     legal = str(f.get("legal_deadline") or "")[:10]
     pay = str(f.get("payment_date") or "")[:10]
     sig, kind, grp = f.get("signal") or "", f.get("payer_kind"), f.get("payer_group")
-    if deadline is None:
-        deadline = f.get("appeal_deadline")
     if (not legal or not pay or f.get("actionable") != "correct_and_resubmit" or kind == "medicare" or sig in CLAIM_SIGNALS
             or sig in OWN_RULES or sig == "TAKEBACK" or (f.get("category") or "") not in MONEY):
         return None
@@ -3093,6 +3113,24 @@ def dispute_after_correction(f: dict, deadline: str | None = None) -> str | None
     cr = codes.corrected_rule(grp, kind, f.get("rarc"), sig, str(f.get("carc") or ""), **facts)
     corrected = _later(*codes.corrected_window(cr, f.get("service_date"), pay)) if cr else None
     return legal if corrected and corrected < legal else None
+
+
+def legal_route(f: dict) -> dict | None:
+    """Where an item keeps another request's limit as its last day (detect._dated's 'legal_route'), that limit's facts:
+    {'process', 'date', 'own_limit': the item's own request's last day or None, 'basis'}; None for any other item. An appeal's
+    item may keep its payer's corrected-claim limit (process 'corrected': a year from the date of service beside a few months
+    to appeal), and a corrected claim's item its payer's window to dispute the answer (process 'appeal': 18 months from the
+    remittance beside a year from the date of service). Past the appeal window only a corrected claim can go, and past the
+    corrected-claim limit only a dispute (the judge read of 11 Dec 2026: "the payer's own limit ... send it now" with an
+    appeal, and with a corrected claim)."""
+    later = _ev(f).get("legal_route")
+    if not isinstance(later, dict):
+        return None
+    fix = f.get("actionable") == "correct_and_resubmit"
+    if not ((later.get("process") == "corrected" and not fix) or (later.get("process") == "appeal" and fix and not no_appeal(f))):
+        return None
+    # only while the item's last day is that limit (an item dated again since keeps its own reading)
+    return later if f.get("legal_deadline") and str(f["legal_deadline"])[:10] == str(later.get("date") or "")[:10] else None
 
 
 def post_payment_review(fx: dict | None) -> bool:
@@ -6296,6 +6334,14 @@ def early_late_filing(fx: dict) -> dict | None:
     return {"limit": limit, "basis": r["label"]}
 
 
+def paid_as_billed(f: dict) -> dict | None:
+    """A modifier denial detection gives a dispute because its payer paid its other lines denied the same way as billed
+    (detect.Detector.paid_as_billed, evidence 'paid_as_billed'): that record, else None. Its route is the appeal asking for
+    the line as billed, never the corrected claim its signal names (the judge read of 11 Dec 2026)."""
+    pab = _ev(f).get("paid_as_billed")
+    return pab if f.get("actionable") == "appeal" and isinstance(pab, dict) and pab.get("n") else None
+
+
 def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
     """The kind of work the item takes, from its state and facts: appeal, corrected, call, post, bill_patient,
     bill_secondary, refund, contract, policy, fees, eob_first, cob, rate, repricing, decide, wait, nothing. The one place it is
@@ -6375,7 +6421,7 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
     if sig in ("DENIED_NONCOVERED", "DENIED_OTHER", "CODE_CHANGED", "CLAIM_DENIED_UNPAID", "DENIED_MISSING_PRIMARY", "DENIED_PROVIDER",
                "DENIED_ENROLLMENT"):
         return "decide"
-    if f.get("actionable") == "correct_and_resubmit" or sig == "DENIED_MISSING_MODIFIER":
+    if f.get("actionable") == "correct_and_resubmit" or (sig == "DENIED_MISSING_MODIFIER" and not paid_as_billed(f)):
         return "corrected"
     if sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS", "SECOND_RATE") or (cat in SHORT and not sig.startswith("DOWNCODE")):
         return "rate"
@@ -6668,10 +6714,16 @@ def _decide(fx: dict, today: str) -> dict:
     lastw = lastw_["date"] if lastw_ else None
     res["last_window"] = lastw_
     legal = str(f.get("legal_deadline") or "")[:10]
+    later_route = legal_route(f)
+    if later_route:
+        # its last day is another request's limit, a later window (windows): the corrected-claim limit past an appeal's
+        # window, or the dispute window past a corrected claim's limit. The item's own request's last day is the item's own
+        legal = str(later_route.get("own_limit") or "")[:10]
     res["legal_deadline"] = legal if legal and (not deadline or legal > str(deadline)[:10]) else None
-    if res["legal_deadline"] and dispute_after_correction(f, deadline):
-        # the later day is the payer's dispute window (windows: a later window, not the item's own): past the corrected
-        # claim's limit the item is open only under it, and its work is the dispute (route_of, story)
+    if res["legal_deadline"] and not later_route and dispute_after_correction(f, deadline):
+        # an item analysed before detection kept that route: the later day is the payer's dispute window all the same
+        # (windows: a later window, not the item's own); past the corrected claim's limit the item is open only under it,
+        # and its work is the dispute (route_of, story)
         res["legal_deadline"] = None
     own_last = _later(deadline, res["legal_deadline"])
     if own_last and today > own_last and lastw and lastw >= today and not lastw_["own"]:
