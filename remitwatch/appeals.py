@@ -508,11 +508,13 @@ def _cost_share_words(ev: dict) -> str:
 
 def late_fix(f: dict) -> bool:
     """An appeal's (or a check's) denial open only under its payer's later corrected-claim window (states' open_late with the
-    late window 'corrected', as the analysis stored it: past its window to appeal): worked by a corrected claim, never an
-    appeal, as its kind of work says in every list (insights.work_type, LATE_FIX_FROM; the review of 11 Dec 2026: the export
-    said "Fix and resubmit" beside the signal's appeal)."""
+    late window 'corrected', as the analysis stored it: past its window to appeal), or under any rule route_of reads that
+    window under (states.LATE_KIND_RULES: a person's Started keeps it): worked by a corrected claim, never an appeal, as its
+    kind of work says in every list (insights.work_type, LATE_FIX_FROM; the review of 11 Dec 2026: the export said "Fix and
+    resubmit" beside the signal's appeal)."""
     from .insights import LATE_FIX_FROM, LATE_FIX_NOT, work_type
-    return (f.get("state_rule") == "open_late" and f.get("late_kind") == "corrected" and f.get("signal") not in LATE_FIX_NOT
+    from .states import LATE_KIND_RULES
+    return (f.get("state_rule") in LATE_KIND_RULES and f.get("late_kind") == "corrected" and f.get("signal") not in LATE_FIX_NOT
             and work_type(f.get("signal"), f.get("actionable"), f.get("carc")) in LATE_FIX_FROM)
 
 
@@ -584,9 +586,11 @@ def limit_unconfirmed(f: dict) -> bool:
 
 def late_dispute(f: dict) -> bool:
     """A corrected claim's denial open only under its payer's later window to dispute the answer (states' open_late with the
-    late window 'appeal', as the analysis stored it: past the payer's corrected-claim limit). Its packet is a dispute of the
-    answer, never a corrected claim the payer no longer takes (the judge read of 11 Dec 2026)."""
-    return (f.get("actionable") == "correct_and_resubmit" and f.get("state_rule") == "open_late" and f.get("late_kind") == "appeal"
+    late window 'appeal', as the analysis stored it: past the payer's corrected-claim limit), or under any rule route_of reads
+    that window under (states.LATE_KIND_RULES: a person's Started keeps the dispute, the review of 14 Dec 2026, M1). Its
+    packet is a dispute of the answer, never a corrected claim the payer no longer takes (the judge read of 11 Dec 2026)."""
+    from .states import LATE_KIND_RULES
+    return (f.get("actionable") == "correct_and_resubmit" and f.get("state_rule") in LATE_KIND_RULES and f.get("late_kind") == "appeal"
             and f.get("signal") not in ("EMA_DENIED", "REJECTED_PRE_PAYER", "NOT_SENT"))
 
 
@@ -741,7 +745,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
             attachments += ["Complete progress note for the date of service, signed", "Procedure note for the same-day procedure"]
     elif late_dispute(f) or as_billed(f):
         # a corrected claim's denial past the payer's corrected-claim limit, open only under its window to dispute the answer
-        # (states' open_late, late window 'appeal'), or a modifier denial the payer paid as billed on its other lines
+        # (states' open_late or a person's Started, late window 'appeal': late_dispute), or a modifier denial the payer paid as billed on its other lines
         # (states.paid_as_billed): a dispute of the answer as billed, never the corrected claim
         pab = as_billed(f)
         mods = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())

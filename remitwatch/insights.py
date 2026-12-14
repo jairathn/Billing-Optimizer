@@ -198,7 +198,8 @@ SHORT_LABELS: dict[str, str] = {
 # 'corrected', route_of's corrected route: an appeal's denial past its window to appeal, inside its payer's corrected-claim
 # limit) takes a corrected claim, whatever its signal's own appeal or check (the judge read of 11 Dec 2026: "Appeal with the
 # visit note" over a step that says not to appeal). A denial only EMA saw gets its EOB first (route eob_first): its own kind.
-# today.js signalKindFor reads the same rule.
+# today.js signalKindFor reads the same rule. The same holds under every rule route_of reads the later window under
+# (states.LATE_KIND_RULES): a person's Started keeps the later window's work (the review of 14 Dec 2026, M1).
 LATE_FIX_FROM = ("note", "rule", "check")
 LATE_FIX_NOT = ("EMA_DENIED",)
 # The other way round: a corrected claim's denial open only under its payer's later window to dispute the answer (open_late
@@ -225,14 +226,15 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
     later dispute window (LATE_DISPUTE_FROM), else what its signal's problem takes. A claim no payer ever answered stays
     "chase" while its follow-up has had no answer either (states.STILL_UNANSWERED). `rule` is the item's state rule as the
     run stored it (findings.state_rule) and `late` its later window's kind (findings.late_kind); kind_sql reads them the
-    same way. No rule of WORK_AGAIN is open_late, so the two readings never meet on one item."""
-    from .states import STILL_UNANSWERED, WORK_AGAIN
+    same way. The later window is read under the rules route_of works a denial by it under (states.LATE_KIND_RULES:
+    open_late, a person's Started, ...), none of them a rule of WORK_AGAIN, so the two readings never meet on one item."""
+    from .states import LATE_KIND_RULES, STILL_UNANSWERED, WORK_AGAIN
     own = _signal_kind(signal, actionable, carc)
     if rule and rule in WORK_AGAIN and not (own == "chase" and rule in STILL_UNANSWERED):
         return WORK_AGAIN[rule]
-    if rule == "open_late" and late == "corrected" and own in LATE_FIX_FROM and signal not in LATE_FIX_NOT:
+    if rule in LATE_KIND_RULES and late == "corrected" and own in LATE_FIX_FROM and signal not in LATE_FIX_NOT:
         return "fix"
-    if rule == "open_late" and late == "appeal" and own in LATE_DISPUTE_FROM and signal not in LATE_DISPUTE_NOT:
+    if rule in LATE_KIND_RULES and late == "appeal" and own in LATE_DISPUTE_FROM and signal not in LATE_DISPUTE_NOT:
         return LATE_DISPUTE_TO
     return own
 
@@ -275,25 +277,30 @@ def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
     if not cols or "state_rule" not in cols:
         return base, params
     if "late_kind" in cols and (kind == "fix" or kind in LATE_FIX_FROM):
-        # open only under a later corrected-claim window (work_type): a corrected claim, whatever the signal's own kind
-        late = (f"(COALESCE(state_rule,'') = 'open_late' AND COALESCE(late_kind,'') = 'corrected' "
+        from .states import LATE_KIND_RULES
+        rules = f"COALESCE(state_rule,'') IN ({','.join('?' * len(LATE_KIND_RULES))})"
+        # open only under a later corrected-claim window, under a rule route_of reads it under (work_type): a corrected
+        # claim, whatever the signal's own kind
+        late = (f"({rules} AND COALESCE(late_kind,'') = 'corrected' "
                 f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_FIX_NOT))}))")
+        late_p = list(LATE_KIND_RULES) + list(LATE_FIX_NOT)
         # a corrected claim's denial open only under a later dispute window: a dispute with the note (work_type)
-        dispute = (f"(COALESCE(state_rule,'') = 'open_late' AND COALESCE(late_kind,'') = 'appeal' "
+        dispute = (f"({rules} AND COALESCE(late_kind,'') = 'appeal' "
                    f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_DISPUTE_NOT))}))")
+        dispute_p = list(LATE_KIND_RULES) + list(LATE_DISPUTE_NOT)
         if kind == "fix":
             parts = [_signal_kind_sql(k) for k in LATE_FIX_FROM]
             base = f"(({base} AND NOT {dispute}) OR ({late} AND ({' OR '.join(p[0] for p in parts)})))"
-            params = params + list(LATE_DISPUTE_NOT) + list(LATE_FIX_NOT) + [x for p in parts for x in p[1]]
+            params = params + dispute_p + late_p + [x for p in parts for x in p[1]]
         else:
             base = f"({base} AND NOT {late})"
-            params = params + list(LATE_FIX_NOT)
+            params = params + late_p
             if kind == LATE_DISPUTE_TO:
                 parts = [_signal_kind_sql(k) for k in LATE_DISPUTE_FROM]
                 base = f"({base} OR ({dispute} AND ({' OR '.join(p[0] for p in parts)})))"
-                params = params + list(LATE_DISPUTE_NOT) + [x for p in parts for x in p[1]]
-    # then the rules of WORK_AGAIN, none of them open_late: an item under one is of the kind it names, unless it is a claim
-    # nobody answered whose rule still means no answer
+                params = params + dispute_p + [x for p in parts for x in p[1]]
+    # then the rules of WORK_AGAIN, none of them a rule of states.LATE_KIND_RULES: an item under one is of the kind it
+    # names, unless it is a claim nobody answered whose rule still means no answer
     from .states import STILL_UNANSWERED, WORK_AGAIN
     again = sorted(WORK_AGAIN)
     mine = sorted(r for r, k in WORK_AGAIN.items() if k == kind)
@@ -311,6 +318,11 @@ def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
 def _work_again() -> dict[str, str]:
     from .states import WORK_AGAIN
     return dict(WORK_AGAIN)
+
+
+def _late_kind_rules() -> list[str]:
+    from .states import LATE_KIND_RULES
+    return list(LATE_KIND_RULES)
 
 
 def _still_unanswered() -> list[str]:
@@ -1532,4 +1544,7 @@ def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
             # an item back in Work now after its work: the kind its state rule names (states.WORK_AGAIN, work_type), for
             # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf); and the rules under which a
             # claim no payer ever answered stays "chase" (states.STILL_UNANSWERED)
-            "work_again": _work_again(), "still_unanswered": _still_unanswered()}
+            "work_again": _work_again(), "still_unanswered": _still_unanswered(),
+            # the rules under which an item's later window decides its kind of work (states.LATE_KIND_RULES, work_type),
+            # for the rows' kind (today.js signalKindFor)
+            "late_kind_rules": _late_kind_rules()}

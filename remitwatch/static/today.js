@@ -73,19 +73,20 @@ function kindFor(b, r){
   return again;
 }
 // the kind its signal names (ownKindFor), whatever its state says is due now, as the server's send reads it
-// (api._letter_kind): an item open only under a later window goes by that window's work. One open only under a later
-// corrected-claim window (open_late, late_kind 'corrected': insights.LATE_FIX_FROM) takes a corrected claim, whatever its
-// signal's own appeal or check, except a denial only EMA saw (its EOB first); a corrected claim's denial open only under a
-// later dispute window (late_kind 'appeal': insights.LATE_DISPUTE_FROM) takes a dispute with the note, except a denial only
-// EMA saw and a claim that never reached a payer. A person's own appeal by fax goes by it, as the server's send does
+// (api._letter_kind): an item open only under a later window goes by that window's work, under the rules route_of reads it
+// under (b.late_kind_rules, states.LATE_KIND_RULES: open_late, a person's Started...; the review of 14 Dec 2026, M1). One
+// open only under a later corrected-claim window (late_kind 'corrected': insights.LATE_FIX_FROM) takes a corrected claim,
+// whatever its signal's own appeal or check, except a denial only EMA saw (its EOB first); a corrected claim's denial open
+// only under a later dispute window (late_kind 'appeal': insights.LATE_DISPUTE_FROM) takes a dispute with the note, except a
+// denial only EMA saw and a claim that never reached a payer. A person's own appeal by fax goes by it, as the server's send does
 // (api.appeals_send): the item's panel offers its fax, its packet and its letter's preview by it, so an appeal sent again
 // after every fax failed, or a letter a person sends after checking the item, is never refused by the page while the server
 // takes it (the review of 11 Dec 2026). The lists, the counts and a bulk send go by kindFor. No rule of b.work_again is
-// open_late, so the two readings never meet on one item.
+// one of b.late_kind_rules, so the two readings never meet on one item.
 function signalKindFor(b, r){
-  const k = ownKindFor(b, r);
-  if(r.state_rule === 'open_late' && r.late_kind === 'corrected' && r.signal !== 'EMA_DENIED' && ['note', 'rule', 'check'].includes(k)) return 'fix';
-  if(r.state_rule === 'open_late' && r.late_kind === 'appeal' && !['EMA_DENIED', 'REJECTED_PRE_PAYER', 'NOT_SENT'].includes(r.signal) && k === 'fix') return 'note';
+  const k = ownKindFor(b, r), late = ((b && b.late_kind_rules) || ['open_late']).includes(r.state_rule);
+  if(late && r.late_kind === 'corrected' && r.signal !== 'EMA_DENIED' && ['note', 'rule', 'check'].includes(k)) return 'fix';
+  if(late && r.late_kind === 'appeal' && !['EMA_DENIED', 'REJECTED_PRE_PAYER', 'NOT_SENT'].includes(r.signal) && k === 'fix') return 'note';
   return k;
 }
 // the kind its signal's problem takes (insights._signal_kind): a modifier denial detection gives a dispute (its payer paid

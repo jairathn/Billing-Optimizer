@@ -5754,7 +5754,7 @@ def _appealable_cond() -> tuple[str, list]:
     call a follow-up or a check first (states.WORK_AGAIN) is one of them still: the bulk rule leaves it out and the Left
     out line names it (api._bulk_rule, _left_out_reason), never silently (the review of 11 Dec 2026). This is the send's
     own kind (_letter_kind) for every item the list holds: the bulk list and its Left out line take only items inside their
-    own window, so a later window's kind (open_late) never applies to them."""
+    own window, so a later window's kind (states.LATE_KIND_RULES) never applies to them."""
     from . import fax
     from .insights import kind_sql
     parts, params = [], []
@@ -6498,14 +6498,16 @@ def _vouch(f: dict) -> dict | None:
 
 def _letter_kind(f: dict) -> str:
     """The kind of work (insights.work_type) a fax from the item's panel or the bulk list is checked against: its signal's,
-    or, for an item open only under a later window (states' open_late), that window's, as every list reads it: a corrected
-    claim's denial past its corrected-claim limit is a dispute a letter carries, and an appeal's denial past its window to
-    appeal is a corrected claim sent from EMA, never an appeal (review of 11 Dec 2026). A rule that puts an item back in Work
+    or, for an item open only under a later window (states' open_late, or another rule route_of reads that window under:
+    states.LATE_KIND_RULES, a person's Started among them), that window's, as every list reads it: a corrected claim's
+    denial past its corrected-claim limit is a dispute a letter carries, and an appeal's denial past its window to appeal is
+    a corrected claim sent from EMA, never an appeal (reviews of 11 and 14 Dec 2026). A rule that puts an item back in Work
     now for a check or a follow-up (states.WORK_AGAIN) is not read here: the send's own holds stop such an item (its
     appeal_block), and a person's "Checked: still unpaid" lifts them."""
     from .insights import work_type
+    from .states import LATE_KIND_RULES
     rule = f.get("state_rule")
-    return work_type(f.get("signal"), f.get("actionable"), f.get("carc"), rule if rule == "open_late" else None, f.get("late_kind"))
+    return work_type(f.get("signal"), f.get("actionable"), f.get("carc"), rule if rule in LATE_KIND_RULES else None, f.get("late_kind"))
 
 
 @app.post("/api/appeals/send", dependencies=[Depends(require_xhr)])

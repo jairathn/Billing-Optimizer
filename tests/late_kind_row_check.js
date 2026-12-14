@@ -5,6 +5,8 @@
 // The other way round, a modifier denial past its plan's corrected-claim limit and open only under its window to dispute
 // (late_kind 'appeal') is worked by a dispute: Appeal with the visit note, Dispute by that window; inside the limit it is Fix.
 // A modifier denial the payer paid as billed on its other lines (actionable 'appeal') is the same dispute, whatever its window.
+// A person's Started keeps either later window's kind (the brief's late_kind_rules, states.LATE_KIND_RULES: the review of
+// 14 Dec 2026, M1), as the server's lists read it.
 // Usage: node late_kind_row_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
@@ -36,6 +38,12 @@ const cases = {
   // a modifier denial the payer paid as billed on its other lines: detection gives it a dispute (actionable 'appeal')
   asbilled: row({ finding_id: 'l6', signal: 'DENIED_MISSING_MODIFIER', actionable: 'appeal', carc: '16', appeal_deadline: '2027-01-15',
                   state_rule: 'open' }),
+  // a person's Started on each of the two, analysed again: the rule is the person's, the later window the run stored stays
+  started_dispute: row({ finding_id: 'l7', signal: 'DENIED_MISSING_MODIFIER', actionable: 'correct_and_resubmit', carc: '16',
+                         appeal_deadline: '2026-05-31', state_rule: 'person_started', status: 'in_progress', late_kind: 'appeal',
+                         late_until: '2027-04-06', closes_on: '2027-04-06', legal_deadline: '2027-04-06' }),
+  started_fix: row({ finding_id: 'l8', state_rule: 'person_started', status: 'in_progress', late_kind: 'corrected',
+                     late_until: '2027-04-01', closes_on: '2027-04-01', legal_deadline: '2027-04-01' }),
 };
 const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
@@ -49,6 +57,12 @@ const checks = {
   dispute: out.dispute.kind === label('note') && /^Dispute by Apr 6/.test(out.dispute.due.l1) && ctx.kindFor(BRIEF, cases.dispute) === 'note',
   fixing: out.fixing.kind === label('fix') && ctx.kindFor(BRIEF, cases.fixing) === 'fix',
   asbilled: out.asbilled.kind === label('note') && ctx.kindFor(BRIEF, cases.asbilled) === 'note',
+  ...(BRIEF.late_kind_rules ? {
+    started_dispute: out.started_dispute.kind === label('note') && ctx.kindFor(BRIEF, cases.started_dispute) === 'note'
+      && ctx.signalKindFor(BRIEF, cases.started_dispute) === 'note',
+    started_fix: out.started_fix.kind === label('fix') && ctx.kindFor(BRIEF, cases.started_fix) === 'fix'
+      && ctx.signalKindFor(BRIEF, cases.started_fix) === 'fix',
+  } : {}),
 };
 console.log(JSON.stringify({ out, checks }));
 process.exit(Object.values(checks).every(Boolean) ? 0 : 1);

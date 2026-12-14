@@ -1,0 +1,258 @@
+"""
+A person's Started keeps the later window's work: its packet, its kind, its export and its fax (the review of the merge of
+list/states and list/story, 14 Dec 2026, M1).
+
+Past a corrected claim's limit, inside the payer's window to dispute the answer, a denial a corrected claim fixes is
+disputed (states' open_late, late window 'appeal'). A biller presses Started on it and the next analysis runs: the rule the
+run stores is then the person's (person_started), and the later window it stores beside it is still the dispute's
+(late_kind 'appeal'). The item's step still said "Do not send a corrected claim ... Dispute it with ..." and "Build the
+appeal packet", but the packet was a corrected claim's, its kind in every list and count was "Fix and resubmit", the
+Worklist's export said "resubmit as a corrected claim", and the fax from its panel was held as a corrected claim: each of
+them read the later window under open_late only. The other way round, an appeal's denial past its window to appeal is
+worked by a corrected claim whatever rule a person's action gave it.
+
+Now the state rules under which route_of reads the later window (states.LATE_KIND_RULES: open_late, a person's Started or
+reopen, a follow-up date with nothing sent, a claim sent again unchanged, Medicare's own denial another payer answered) are
+read the same way by insights.work_type and kind_sql, appeals.late_dispute and late_fix, api._letter_kind and today.js
+signalKindFor (the brief's late_kind_rules).
+
+Every claim, patient, payer and amount here is invented (tests/review3/r3helpers, tests/test_expected_amounts). Each test
+runs detection on the server's store file and on the compact in-memory store the serverless cycle builds, and the pages'
+tests serve both hosts (the server's store file, the serverless site's dashboard copy).
+"""
+from __future__ import annotations
+
+import csv
+import io
+import itertools
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+
+import pytest
+
+from remitwatch import appeals, insights, states, story
+from tests.test_dispute_after_corrected_limit import LATE, _item, _send, _send_site, _surgery_day
+from tests.test_expected_amounts import World
+
+KINDS = ["file", "compact"]
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _started(w: World, f: dict, today: str) -> dict:
+    """A biller presses Started on the item, and the next analysis runs on the same day."""
+    from remitwatch import actions
+    assert actions.apply_status(w.store.conn, f["finding_id"], "in_progress", actor="Biller One", at=today + "T15:00:00+00:00")
+    w.store.conn.commit()
+    w.run(run_id="r2", today=today)
+    return dict(w.store.conn.execute("SELECT * FROM findings WHERE finding_id=?", (f["finding_id"],)).fetchone())
+
+
+def _with_ev(f: dict) -> dict:
+    return dict(f, evidence=json.loads(f["evidence"]) if isinstance(f.get("evidence"), str) else f.get("evidence"))
+
+
+def _kind(f: dict) -> str:
+    return insights.work_type(f["signal"], f["actionable"], f["carc"], f["state_rule"], f["late_kind"])
+
+
+def _listed_kind(w: World, f: dict) -> str:
+    """The kind the lists filter the item under (insights.kind_sql), on the analysed store itself."""
+    cols = {r[1] for r in w.store.conn.execute("PRAGMA table_info(findings)")}
+    got = [t["key"] for t in insights.WORK_TYPES
+           if w.store.conn.execute(f"SELECT 1 FROM findings WHERE finding_id=? AND {insights.kind_sql(t['key'], cols)[0]}",
+                                   [f["finding_id"]] + insights.kind_sql(t["key"], cols)[1]).fetchone()]
+    assert len(got) == 1, got
+    return got[0]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_dispute_a_person_started_keeps_its_packet_kind_and_export_after_the_next_analysis(tmp_path, kind):
+    """The review's case: a modifier denial past the plan's corrected-claim limit, Started by a biller, then analysed again.
+    The step, the packet, the kind, the list it is filtered under and the export's What to do are the dispute's."""
+    from remitwatch import api
+    w = World(tmp_path, kind)
+    _surgery_day(w)
+    w.run(today=LATE)
+    before = _item(w)
+    assert (before["state_rule"], before["late_kind"]) == ("open_late", "appeal"), before["state_basis"]
+    f = _started(w, before, LATE)
+    try:
+        assert (f["work_state"], f["state_rule"], f["late_kind"]) == ("work_now", "person_started", "appeal"), f["state_basis"]
+        nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
+        assert nxt["route"] == "appeal" and "Dispute it with" in nxt["action"] and "build_packet" in nxt["buttons"], nxt
+        assert "frequency 7" not in nxt["action"], nxt["action"]
+        # the packet the step builds is the dispute, never a corrected claim the payer no longer takes
+        p = appeals.build_packet({"finding": _with_ev(f), "remit": {}, "claim": {}, "lines": []})
+        assert p["corrected_claim_instructions"] is None, p["corrected_claim_instructions"]
+        assert "Claim payment dispute: 99215-57 denied (16" in p["letter"], p["letter"][:400]
+        assert appeals.late_dispute(f) and not appeals.late_fix(f)
+        # its kind in every list, count and send, the list that holds it, and the export's What to do
+        assert _kind(f) == "note" and api._letter_kind(f) == "note" and _listed_kind(w, f) == "note"
+        said = appeals.next_step(_with_ev(f))
+        assert said and said.startswith("Do not send a corrected claim"), said
+        assert said == appeals.next_step(_with_ev(before)), (said, appeals.next_step(_with_ev(before)))
+    finally:
+        w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_appeal_a_person_started_past_its_window_stays_a_corrected_claim_after_the_next_analysis(tmp_path, kind):
+    """The other way round: a visit billed 24 denied as post-op care, past the plan's window to appeal and inside its year
+    for a corrected claim, Started by a biller, then analysed again: still a corrected claim, in its kind and its export."""
+    from remitwatch import api
+    from tests.test_corrected_claim_limit_late import LATE as LATE_FIX
+    from tests.test_corrected_claim_limit_late import _item as _visit_item
+    from tests.test_corrected_claim_limit_late import _postop_visit
+    w = World(tmp_path, kind)
+    _postop_visit(w)
+    w.run(today=LATE_FIX)
+    before = _visit_item(w)
+    assert (before["state_rule"], before["late_kind"]) == ("open_late", "corrected"), before["state_basis"]
+    f = _started(w, before, LATE_FIX)
+    try:
+        assert (f["state_rule"], f["late_kind"]) == ("person_started", "corrected"), f["state_basis"]
+        nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE_FIX)
+        assert nxt["route"] == "corrected" and "build_packet" not in nxt["buttons"], nxt
+        assert _kind(f) == "fix" and api._letter_kind(f) == "fix" and _listed_kind(w, f) == "fix"
+        assert appeals.late_fix(f) and not appeals.late_dispute(f)
+        assert appeals.next_step(_with_ev(f)) == appeals.LATE_FIX_NEXT
+    finally:
+        w.store.close()
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+def test_each_hosts_export_and_fax_keep_the_dispute_a_person_started(host, tmp_path, monkeypatch):
+    """On each host: the Worklist's export says the dispute and names its kind, the list filtered by kind holds it, and the
+    fax from its panel works it as the dispute (here it stops only at the payer's fax number, which nobody has saved)."""
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    _surgery_day(w)
+    w.run(today=LATE)
+    f = _started(w, _item(w), LATE)
+    assert f["state_rule"] == "person_started"
+    c = _send_site(w, host, tmp_path, monkeypatch, LATE)
+    table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist&status=open,in_progress").text)) if r["Code"] == "99215"]
+    labels = {t["key"]: t["label"] for t in insights.WORK_TYPES}
+    assert len(table) == 1 and table[0]["Kind of work"] == labels["note"], table
+    assert table[0]["What to do"].startswith("Do not send a corrected claim"), table[0]["What to do"]
+    assert f["finding_id"] in [r["finding_id"] for r in c.get("/api/findings?kind=note&status=open,in_progress&limit=50").json()["items"]]
+    assert f["finding_id"] not in [r["finding_id"] for r in c.get("/api/findings?kind=fix&status=open,in_progress&limit=50").json()["items"]]
+    r = _send(c, f["finding_id"])
+    assert (r["status"], r["kind"], r["code"]) == ("held", "note", "no_number"), r
+
+
+# the Work now rules whose route route_of decides by the item's own signal or by what the rule is for, never by a later
+# window, though route_of reaches its later-window reading for them with a denial: "open" is given only with no later window
+# (states._decide gives open_late then), "stored" is story's own name for a state with no rule stored, and the rest are the
+# rules of signals that are not denials (a takeback's fees, a fee schedule's repricing, the owner's contract questions, a
+# second payer's bill), whose routes go by those signals first
+NOT_LATE = {"open", "stored", "fees", "repricing", "owner_decision", "second_needs_new_answer"}
+
+
+def _work_now_rules() -> set[str]:
+    from remitwatch import mistakes
+    src = open(os.path.join(os.path.dirname(HERE), "remitwatch", "states.py")).read()
+    out = {"stored", "stored_person"}
+    for x in re.findall(r'put\("work_now", ([A-Za-z_."]+)', src):
+        out.add(x.strip('"') if x.startswith('"') else getattr(mistakes, x[2:]) if x.startswith("m.") else getattr(states, x))
+    return out
+
+
+def test_the_rules_that_keep_a_later_windows_work_are_the_ones_route_of_reads_it_under():
+    """states.LATE_KIND_RULES is exactly the Work now rules under which route_of works a denial by its later window (a
+    dispute past a corrected claim's limit, a corrected claim past the window to appeal), less NOT_LATE; none of them is a
+    rule of WORK_AGAIN, whose own kind comes first."""
+    fix = {"signal": "DENIED_MISSING_MODIFIER", "category": "denial", "actionable": "correct_and_resubmit", "carc": "16",
+           "payer_group": "Plan A", "payer_kind": "commercial"}
+    appeal = {"signal": "EM_BUNDLED_MOD24", "category": "bundling", "actionable": "appeal", "carc": "97", "payer_group": "Plan A",
+              "payer_kind": "commercial"}
+    rules = _work_now_rules()
+    assert "person_started" in rules and states.NOTHING_SENT_RULE in rules and len(rules) > 30, sorted(rules)
+    late = set()
+    for rule in rules:
+        got = [states.route_of({"item": f, "outcome": {}}, {"work_state": "work_now", "rule": rule,
+                                                           "late_window": {"process": p, "date": "2027-01-01"}})
+               for f, p in ((fix, "appeal"), (appeal, "corrected"))]
+        if got == ["appeal", "corrected"]:
+            late.add(rule)
+    assert late - NOT_LATE == set(states.LATE_KIND_RULES), sorted(late - NOT_LATE)
+    assert not set(states.LATE_KIND_RULES) & set(states.WORK_AGAIN)
+
+
+def test_work_type_reads_the_later_window_under_every_such_rule_and_nothing_else_moves():
+    for rule in states.LATE_KIND_RULES:
+        assert insights.work_type("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16", rule, "appeal") == "note", rule
+        assert insights.work_type("EM_BUNDLED_MOD24", "appeal", "97", rule, "corrected") == "fix", rule
+        f = {"signal": "DENIED_MISSING_MODIFIER", "actionable": "correct_and_resubmit", "carc": "16", "state_rule": rule}
+        assert appeals.late_dispute(dict(f, late_kind="appeal")) and not appeals.late_dispute(dict(f, late_kind="corrected"))
+        g = {"signal": "EM_BUNDLED_MOD24", "actionable": "appeal", "carc": "97", "state_rule": rule}
+        assert appeals.late_fix(dict(g, late_kind="corrected")) and not appeals.late_fix(dict(g, late_kind="appeal"))
+    # a rule outside them keeps its signal's kind, or its own (WORK_AGAIN); a denial only EMA saw keeps its own
+    assert insights.work_type("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16", "bill_patient", "appeal") == "fix"
+    assert insights.work_type("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16", "follow_up_due", "appeal") == "follow"
+    assert insights.work_type("EMA_DENIED", "correct_and_resubmit", "16", "person_started", "appeal") == "fix"
+    assert not appeals.late_dispute({"signal": "DENIED_MISSING_MODIFIER", "actionable": "correct_and_resubmit", "carc": "16",
+                                     "state_rule": "bill_patient", "late_kind": "appeal"})
+
+
+def test_each_kind_lists_exactly_the_items_it_counts_under_every_such_rule():
+    """For every kind of work, the rows insights.kind_sql selects are the rows insights.work_type names that kind, under
+    every Work now rule and later window, so a count and the list it opens agree; every row is of exactly one kind."""
+    from tests.test_dispute_after_corrected_limit import SIGNALS
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE findings (id INTEGER PRIMARY KEY, signal TEXT, actionable TEXT, carc TEXT, state_rule TEXT, late_kind TEXT)")
+    rows = []
+    more = [("EM_BUNDLED_MOD24", "appeal", "97"), ("EMA_DENIED", "appeal", "97"), ("DENIED_AUTH", "appeal", "197")]
+    for i, ((sig, act, carc), rule, late) in enumerate(itertools.product(
+            list(SIGNALS) + more, [None] + sorted(_work_now_rules()), [None, "corrected", "appeal", "reopening"])):
+        c.execute("INSERT INTO findings VALUES (?,?,?,?,?,?)", (i, sig, act, carc, rule, late))
+        rows.append((i, insights.work_type(sig, act, carc, rule, late)))
+    cols = {r[1] for r in c.execute("PRAGMA table_info(findings)")}
+    seen: dict[int, list[str]] = {}
+    for t in insights.WORK_TYPES:
+        cond, params = insights.kind_sql(t["key"], cols)
+        got = {r[0] for r in c.execute(f"SELECT id FROM findings WHERE {cond}", params)}
+        assert got == {i for i, k in rows if k == t["key"]}, t["key"]
+        for i in got:
+            seen.setdefault(i, []).append(t["key"])
+    assert all(len(v) == 1 for v in seen.values()) and len(seen) == len(rows)
+
+
+def test_the_brief_carries_the_rules_for_the_rows():
+    """today.js signalKindFor reads the rules from the brief (late_kind_rules), as the server reads them."""
+    from tests.test_selfcheck import Kind
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        k = Kind("file", __import__("pathlib").Path(d))
+        try:
+            b = insights.brief(k.conn, "2026-12-14")
+        finally:
+            k.store.close()
+    assert b["late_kind_rules"] == list(states.LATE_KIND_RULES), b.get("late_kind_rules")
+
+
+def test_the_row_keeps_the_dispute_and_the_corrected_claim_a_person_started():
+    """today.js kindFor (tests/late_kind_row_check.js): a dispute and a corrected claim a person started keep their later
+    window's kind on the row, as the server's lists do."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    brief = {"today": "2026-12-31", "work_types": insights.WORK_TYPES, "claim_kinds": {}, "work_again": states.WORK_AGAIN,
+             "late_kind_rules": list(states.LATE_KIND_RULES),
+             "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
+                        for k, v in insights.SIGNAL_LABELS.items()}}
+    path = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"late_started_brief_{os.getpid()}.json")
+    with open(path, "w") as fh:
+        json.dump(brief, fh)
+    try:
+        r = subprocess.run([node, os.path.join(HERE, "late_kind_row_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"), path],
+                           capture_output=True, text=True, timeout=60)
+    finally:
+        os.remove(path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    checks = json.loads(r.stdout)["checks"]
+    assert checks.get("started_dispute") and checks.get("started_fix"), checks
+

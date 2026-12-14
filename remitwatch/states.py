@@ -6342,6 +6342,18 @@ def paid_as_billed(f: dict) -> dict | None:
     return pab if f.get("actionable") == "appeal" and isinstance(pab, dict) and pab.get("n") else None
 
 
+# The state rules under which route_of works a denial by the later window it is open under (no earlier rule of route_of
+# takes them): open_late, and the rules a person's action or a date gives an item whose work is still the denial's own (a
+# person's Started or reopen, a follow-up date with nothing sent since the answer, a claim sent again unchanged, Medicare's
+# own denial another payer answered). Past a corrected claim's limit its work is the dispute, past the window to appeal a
+# corrected claim. The run stores that window's kind beside the rule (findings.late_kind), and every reader of the item's
+# kind of work, packet, What to do and fax reads it under these rules, as the step does (insights.work_type and kind_sql,
+# appeals.late_fix and late_dispute, api._letter_kind, today.js signalKindFor through the brief's late_kind_rules). The
+# review of 14 Dec 2026 (M1): a person's Started past a corrected claim's limit kept the dispute in its step, while its
+# packet, kind, export and fax went back to the corrected claim the payer no longer takes. None is a rule of WORK_AGAIN.
+LATE_KIND_RULES = ("open_late", "person_started", "person_reopened", NOTHING_SENT_RULE, RESEND_UNCHANGED_RULE, "medicare_open")
+
+
 def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
     """The kind of work the item takes, from its state and facts: appeal, corrected, call, post, bill_patient,
     bill_secondary, refund, contract, policy, fees, eob_first, cob, rate, repricing, decide, wait, nothing. The one place it is
