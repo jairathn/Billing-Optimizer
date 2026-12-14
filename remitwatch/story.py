@@ -4690,11 +4690,11 @@ def _expected(f: dict, fx: dict, story: dict | None = None) -> tuple[int, str | 
     if f.get("category") in ("denial", "bundling") and f.get("line_key"):
         # the price the payer put on the item's own line on its answer, as detection sizes the line's denial (detect.answer_price):
         # the list and the drawer read one rule. Only a line's item: a whole claim's lines are each a price of their own
-        from .detect import answer_price
+        from .detect import answer_price, answer_price_words
         for x in S.own_rows(fx):
             price = answer_price(x.get("charge"), x.get("adj"))
             if price and price <= exp:
-                exp, basis = price, "the 835's allowed amount (charge less CO-45)"
+                exp, basis = price, f"the 835's allowed amount ({answer_price_words(x.get('charge'), x.get('adj'))})"
     if f.get("signal") == "EMA_DENIED" and fx["ema"]["lines"]:
         pay_day = f.get("payment_date")
         took = sum((z["contr"] or 0) + (z["nonc"] or 0) for z in fx["ema"]["reasons"]

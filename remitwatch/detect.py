@@ -901,6 +901,27 @@ def answer_price(charge: int | None, adj) -> int | None:
     return price
 
 
+def answer_price_words(charge: int | None, adj) -> str:
+    """answer_price's figure as a person checks it to the cent: the charge and each cut the answer took off it, with its
+    amount (merge batch C's review, 14 Dec 2026: a price of $56.00 said only "the charge less its contractual reduction",
+    while $182.00 less the $70.00 CO-45 is $112.00; the $56.00 CO-59 cut was never named)."""
+    rows = [(str(g or "").upper(), str(rc or "").upper(), int(a or 0)) for g, rc, a in (adj or ())]
+    contractual = sum(a for g, rc, a in rows if g == "CO" and rc == "45")
+    cut = sum(a for g, rc, a in rows if g == "CO" and rc == "59")
+    words = f"the charge of ${int(charge or 0) / 100:,.2f} less its contractual reduction (CO-45) of ${contractual / 100:,.2f}"
+    return words + (f" and its multiple-procedure cut (CO-59) of ${cut / 100:,.2f}" if cut else "")
+
+
+ORDINARY_OPENERS = frozenset(("The", "A", "An", "Its", "What", "Half", "Typical", "Other", "Every", "No", "This", "Least"))
+
+
+def mid_sentence(text: str) -> str:
+    """A basis continued inside a sentence: its first letter in lower case only where its first word is an ordinary word
+    ("The least ...", "Typical ..."), never a payer's or a plan's name ("Anthem / BCBS usual 2026 rate", not "anthem")."""
+    t = str(text or "")
+    return t[:1].lower() + t[1:] if t.split(" ", 1)[0] in ORDINARY_OPENERS else t
+
+
 SECOND_RATE_MIN_LINES = 5        # a lower amount the payer allowed this often for a code is a rule of the payer's, not a one-off
 PRODUCT_MIN_LINES = 3            # a product's own amount for a code (_own_product_amount) needs this many of its lines
 DAY_RATE_MIN_LINES = 3           # a split day's top procedure is sized by its year's rate when this many of that year's lines show it
@@ -5081,7 +5102,7 @@ class Detector:
                 return charge, f"{basis}; the charge billed, the most it can bring"
             if floor and (got or 0) < floor * max(units, 1):
                 got, why = int(round(floor * max(units, 1))), (f"the least {self._base(l) or 'the payer'} has paid for {code} in "
-                                                               f"this setting (${floor / 100:,.2f}), above {why[0].lower() + why[1:]}")
+                                                               f"this setting (${floor / 100:,.2f}), above {mid_sentence(why)}")
                 if 0 < charge < got:
                     got, why = charge, f"{why}, capped at the line's charge"
             return got, (f"{basis}; {why}" if is_unlisted(code) else why)
@@ -5101,9 +5122,9 @@ class Detector:
         price = answer_price(l.get("charge_cents"), self.adj.get(l["line_key"], []))
         if not price or (exp is not None and price >= exp):
             return exp, basis
-        why = (f"the payer's own price on this answer, ${price / 100:,.2f}: the charge less its contractual reduction (CO-45), the "
-               "rest denied")
-        return price, (f"{why}; below {basis[:1].lower() + basis[1:]}" if exp is not None and basis else why)
+        why = (f"the payer's own price on this answer, ${price / 100:,.2f}: "
+               f"{answer_price_words(l.get('charge_cents'), self.adj.get(l['line_key'], []))}, the rest denied")
+        return price, (f"{why}; below {mid_sentence(basis)}" if exp is not None and basis else why)
 
     SIBLING_DAYS = 60       # the same patient's same service this near in date is on the plan's fee schedule of the time
 
