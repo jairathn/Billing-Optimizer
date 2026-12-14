@@ -1468,8 +1468,12 @@ def _medicaid_answers_words(how: dict | None) -> str:
     if how.get("full") or how.get("more"):
         return out
     if unread:
-        return (out + f"; {unread} more {'was' if unread == 1 else 'were'} not read against its rate (no rate of its own for "
-                "the year and no allowed amount)")
+        before, service = int(how.get("no_payer_before") or 0), int(how.get("no_service") or 0)
+        why = [(n, w) for n, w in ((before, "no answer of the payer before it on file for the service"),
+                                   (unread - before - service, "no rate of its own for the year and no allowed amount"),
+                                   (service, "no service code or date")) if n > 0]
+        why_ = why[0][1] if len(why) == 1 else ", ".join(f"{n} with {w}" for n, w in why)
+        return out + f"; {unread} more {'was' if unread == 1 else 'were'} not read against its rate ({why_})"
     return out + ", and none paid more"
 
 
@@ -10677,10 +10681,11 @@ class Detector:
         only where it paid the whole share ('full': the seventh review, N6), and is not read otherwise. An answer under the
         plan's id or name (or sent there by an 837) that names no state, beside lines under them that name one, may be the
         plan's or another state's plan's: it counts only as 'full' or 'more', which stop the rule (the seventh review, N5).
-        'unread' counts the plan's answers it could not read against its rate (no service code or date, or no rate and no
-        allowed amount, short of the whole share): the hint says none paid more only where there are none (the seventh
-        review). Built once a run per plan: {'less', 'full', 'more', 'other', 'unread'}; none read where the claim names no
-        payer id or name."""
+        'unread' counts the plan's answers it could not read against its rate (no service code or date, 'no_service'; no
+        answer of the payer before it on file for the service, 'no_payer_before'; or no rate and no allowed amount, short of
+        the whole share): the hint says none paid more only where there are none (the seventh review, and the lead's
+        decision of 14 Dec 2026). Built once a run per plan: {'less', 'full', 'more', 'other', 'unread'}, with 'no_service'
+        and 'no_payer_before' where there are such; none read where the claim names no payer id or name."""
         pid_, name_ = self._plan_key_id, self._plan_key_name
         ids = frozenset(i for i in map(pid_, ids) if i)
         names = frozenset(n for n in map(name_, names) if n)
@@ -10717,14 +10722,22 @@ class Detector:
             code, dos = x.get("procedure_code"), x.get("service_date")
             if not code or not dos:
                 got["unread"] += 1
+                got["no_service"] = got.get("no_service", 0) + 1
                 continue
             before = [y for y in by_bill.get(bill_of(x["patient_control_number"]), ())
                       if y.get("procedure_code") == code and y.get("service_date") == dos
                       and y.get("claim_status_code") in ("1", "19", "22") and y.get("payer_group")
                       and not ec._same_payer(y["payer_group"], grp)]
-            share = sum(a or 0 for y in before for g, rc, a in self.adj.get(y["line_key"], []) if g == "PR" and rc in ("1", "2", "3"))
-            if not before or share <= 100:
+            if not before:
+                # no answer of the payer before it on file for the service (what it paid is in EMA only, say): the answer
+                # cannot be read against the plan's rate, and it may have paid more, so the hint never says none did (the
+                # lead's decision of 14 Dec 2026: every clause of the proof true against the raw rows)
+                got["unread"] += 1
+                got["no_payer_before"] = got.get("no_payer_before", 0) + 1
                 continue
+            share = sum(a or 0 for y in before for g, rc, a in self.adj.get(y["line_key"], []) if g == "PR" and rc in ("1", "2", "3"))
+            if share <= 100:
+                continue                # the payer before it left the patient a dollar or less: nothing for the rule to read
             paid_before = sum(int(self.standing.get(y["line_key"], 0) or 0) for y in before if y.get("claim_status_code") != "22")
             # (the plan's own rate on its own remittances, never its group's: N1, N2)
             own_rate, _basis = self._medicaid_own_rate(grp, ids, names, x, code)

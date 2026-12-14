@@ -927,6 +927,57 @@ def test_m1_the_medicaid_counts_are_only_of_claims_that_stay_listed(tmp_path, ki
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["no_payer_before", "payer_before_on_file"])
+def test_m1_an_answer_of_the_plans_with_no_answer_of_the_payer_before_it_on_file_is_not_read_as_paying_no_more(tmp_path, kind,
+                                                                                                             monkeypatch, case):
+    """The lead's decision of 14 Dec 2026: every clause of the hint's proof is true against the raw rows, and none says
+    that none of the plan's answers paid more unless the guard read every one. (no_payer_before) The judges' claim, which
+    the plan's own rate finds $0 owed on, and the plan's own answer, as the second payer, to an earlier submission of this
+    very bill, paying $20.00: the payer before it has no answer of those services on file (what it paid comes from EMA),
+    so the guard cannot read that answer against the plan's rate and passed it over in silence. The hint, which names
+    that $20.00 payment itself, said that 4 of the plan's answers paid its rate less the payment "and none paid more".
+    Now it says that 2 more (the answer's two services, as the guard counts answers) were not read, and why, and the
+    claim is listed as before (the $23.00 left once the $20.00 is
+    taken off). (payer_before_on_file) The control: the plan's 4 answers with the payer before it on file, and none
+    other: "and none paid more", as before."""
+    s, lg = m1_world(tmp_path, kind, monkeypatch)
+    if case == "no_payer_before":
+        _paid_on_an_earlier_submission(s, MCD, 77, 20.00)
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    cid = F.claim_id(77)
+    item = listed.get(cid)
+    assert item is not None, dict(det.ema_counts)
+    la, hint = json.loads(item["evidence"])["medicaid_check_first"]["later_answers"], item["hint"]
+    if case == "payer_before_on_file":
+        assert item["shortfall_cents"] == 4300 and la["less"] == 4 and la["unread"] == 0, (item["shortfall_cents"], la)
+        assert "4 of its own answers as a later payer on file paid so, and none paid more" in hint, hint
+        s.close()
+        return
+    assert item["shortfall_cents"] == 2300 and la["less"] == 4 and la["unread"] == 2, (item["shortfall_cents"], la)
+    assert "none paid more" not in hint, hint
+    assert ("4 of its own answers as a later payer on file paid so; 2 more were not read against its rate (no answer of the "
+            "payer before it on file for the service)") in hint, hint
+    s.close()
+
+
+def test_m1_the_hint_names_why_each_of_the_plans_answers_was_not_read():
+    """The words of the Medicaid hint for the plan's answers the guard could not read: one reason alone, or each with its
+    count; "none paid more" only where every one was read, and nothing said of more where one paid the whole share."""
+    from remitwatch.detect import _medicaid_answers_words as words
+    base = {"less": 4, "full": 0, "more": 0, "other": 0}
+    assert words(dict(base, unread=0)) == "4 of its own answers as a later payer on file paid so, and none paid more"
+    assert words(dict(base, unread=1)) == ("4 of its own answers as a later payer on file paid so; 1 more was not read "
+                                           "against its rate (no rate of its own for the year and no allowed amount)")
+    assert words(dict(base, unread=4, no_payer_before=2, no_service=1)) == (
+        "4 of its own answers as a later payer on file paid so; 4 more were not read against its rate (2 with no answer of "
+        "the payer before it on file for the service, 1 with no rate of its own for the year and no allowed amount, 1 with "
+        "no service code or date)")
+    assert words(dict(base, unread=1, no_service=1)).endswith("; 1 more was not read against its rate (no service code or date)")
+    assert words(dict(base, unread=2, full=1)) == "4 of its own answers as a later payer on file paid so"
+    assert words(dict(base, less=0, unread=2)) == "" and words(None) == ""
+
+
+@pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("case", ["named_full", "unnamed_full", "unnamed_more", "unnamed_less", "no_extra"])
 def test_m1_an_answer_under_the_plans_name_and_id_that_names_no_state_is_read_by_the_guard(tmp_path, kind, monkeypatch, case):
     """The seventh review (N5, its cause): an answer as a later payer under the plan's own name and payer id that names no

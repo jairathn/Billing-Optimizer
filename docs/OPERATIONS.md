@@ -231,14 +231,15 @@ the part), let the rest of the share go with that reason, or adjust it off in EM
 paid more, or has no record of the claim, work the claim as listed. A claim rejected before it reached the plan, or
 never sent, has no answer of the plan's to check: it gets no such words and is fixed and sent first. The hint says that
 none of the plan's answers paid more only where every answer of the plan's on file was read against its rate; otherwise
-it says how many were not read. Where the figure is $0, the Data tab's "Running on its own" panel counts these claims
-with their shares' dollars, as claims kept on the list for a check (meta ema:wiring, open_claim_medicaid_nothing_owed),
-and Ask reads the same count. A claim that a payment already on file covers (another payer's, or the plan's own on an
-earlier submission of the bill) is not listed, and none of the rule's counts takes it in. Where the figure covers the
-whole share, the item is the share, the same on the list and in the drawer, never the claim at the group's rates: its
-lines and their basis are the plan's own figures, and its hint shows each service's figures. A plan whose answers do not
-show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for, or a payment before it
-that no source shows, keeps the claim at its amount from before this rule.
+it says how many were not read, and why. An answer whose service has no answer of the payer before it on file (what that
+payer paid is in EMA only, say) cannot be read against the rate. Where the figure is $0, the Data tab's "Running on its
+own" panel counts these claims with their shares' dollars, as claims kept on the list for a check (meta ema:wiring,
+open_claim_medicaid_nothing_owed), and Ask reads the same count. A claim that a payment already on file covers (another
+payer's, or the plan's own on an earlier submission of the bill) is not listed, and none of the rule's counts takes it
+in. Where the figure covers the whole share, the item is the share, the same on the list and in the drawer, never the
+claim at the group's rates: its lines and their basis are the plan's own figures, and its hint shows each service's
+figures. A plan whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate
+of its own for, or a payment before it that no source shows, keeps the claim at its amount from before this rule.
 
 A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
 the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks
