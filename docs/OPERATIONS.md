@@ -198,7 +198,10 @@ that bill to the plan as a later payer. Another plan's answers never count, even
 payer group (another state's program, or another plan in "Medicaid (other)"). Then such a claim nobody answered is
 worth, for each service, the plan's own rate (from its remittances, or its allowed amounts in EMA's postings) less what was
 paid before it (from the bill's remittances, else EMA's insurance payments on the visit), never below $0 and never more
-than the share left. When that is $0 for every service, the claim is not chased: it is counted with the share's dollars
+than the share left. In a payer group that holds many plans ("Medicaid (other)"), the group's rate mixes the plans' rates,
+so the plan's rate is read only on the plan's own remittances (known by its payer id or name, as its answers are), its
+answers are judged by that rate too, and the hint names the plan. When the plan's rate less what was paid before it is
+$0 for every service, the claim is not chased: it is counted with the share's dollars
 (meta ema:wiring, open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel counts those claims
 with their dollars. It does not list them one by one, and no page or Ask figure names them yet. The member cannot be
 billed: when the plan's $0 answer comes (the answer names its claim), adjust the share off in EMA. When part is owed,
