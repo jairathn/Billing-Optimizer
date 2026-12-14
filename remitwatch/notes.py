@@ -34,7 +34,7 @@ from html.parser import HTMLParser
 from email.message import EmailMessage
 from typing import Any
 
-from .appeals import DOWNCODE_LETTER_SIGNALS, PRACTICE, build_packet, money
+from .appeals import DOWNCODE_LETTER_SIGNALS, HELD_WORDS, PRACTICE, build_packet, global_modifier, global_period_remarks, money
 from .codes import EM_CODES
 
 MODEL = os.environ.get("REMITWATCH_NOTE_MODEL", "claude-opus-5-5")
@@ -291,6 +291,24 @@ def dispute_context(detail: dict) -> dict:
         issue = (f"The payer reduced the visit billed as {billed}" + (f" to {code}" if code and code != billed else "")
                  + (f", paying it at the {ev['paid_like']} rate with the code unchanged" if ev.get("paid_like") else "") + ".")
         mode = "em_level"
+    elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED") and global_period_remarks(f):
+        # inside an earlier surgery's global period (appeals.global_period_remarks): the question the item's step and its
+        # letter argue, modifier 79, never a separate lesion, site or session (review of 11 Dec 2026)
+        g = ev.get("global_of") if isinstance(ev.get("global_of"), dict) else {}
+        surgery = (f"an earlier surgery ({g['code']}, with a {g['global_days']}-day global period)" if g.get("code") and g.get("global_days")
+                   else "an earlier surgery")
+        held = global_modifier(f)
+        if held in ("58", "78"):
+            # billed with 58 or 78: the appeal argues the line as billed, as its letter does (review 3 of 13 Dec 2026)
+            paid = "" if held == "58" else ", which the payer pays only for such a return"
+            issue = (f"The payer denied {code}-{held} as inside the global period of {surgery}. The appeal must show {code} was "
+                     f"{HELD_WORDS[held]} (modifier {held}, as billed){paid}. If the note shows instead that {code} was unrelated to "
+                     f"that surgery, say so: modifier 79 takes the place of {held} then. If it was that surgery's own care, recommend "
+                     "against the appeal.")
+        else:
+            issue = (f"The payer denied {code} as inside the global period of {surgery}. The appeal must show {code} was unrelated to that "
+                     "surgery (modifier 79): a different problem or site than the surgery treated, not part of its own care.")
+        mode = "procedure"
     elif sig in ("PROCEDURE_BUNDLED", "ADDON_BUNDLED"):
         issue = (f"The payer denied {code} as included in the same-day service(s) "
                  f"{', '.join(ev.get('same_day_codes') or []) or 'on the claim'}. The appeal must show it was distinct: a separate "

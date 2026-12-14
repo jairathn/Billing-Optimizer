@@ -108,7 +108,8 @@ def _as_version_4(conn) -> None:
 
 # =============================================================================================== what the reader keeps
 def test_the_reader_is_version_6_and_its_new_columns_are_on_every_store():
-    assert x12_837.READ_VERSION == 6
+    # version 7 (the referral number, tests/test_837_referral.py) keeps every column version 6 added
+    assert x12_837.READ_VERSION >= 6
     for col in V5_COLS:
         assert x12_837.EXTRA_CLAIM_COLS.get(col) == "TEXT", col
     conn = Store(":memory:").conn
@@ -123,7 +124,7 @@ def test_a_claim_with_a_service_facility_fills_the_facility_columns():
     c = got[0]
     assert (c["facility_npi"], c["facility_name"], c["facility_state"], c["facility_zip5"]) == (FACILITY_NPI, "TEST OFFICE NORTH", "IN", "46204")
     assert (c["billing_state"], c["billing_zip5"]) == ("KY", "40202")
-    assert c["read_version"] == 6
+    assert c["read_version"] == x12_837.READ_VERSION
 
 
 def test_a_claim_with_no_service_facility_leaves_it_empty_and_keeps_the_billing_state():
@@ -218,7 +219,7 @@ def test_a_store_read_at_version_4_is_filled_by_reading_its_837_again(tmp_path, 
     r = x12_837.reread_837_bytes(s.conn, p.read_bytes())
     assert r["updated"] == 1
     c = _claims(s.conn)["CB0000T06C017"]
-    assert c["read_version"] == 6 and (c["facility_state"], c["billing_state"], c["sbr_group_number"], c["rendering_taxonomy"]) == \
+    assert c["read_version"] == x12_837.READ_VERSION and (c["facility_state"], c["billing_state"], c["sbr_group_number"], c["rendering_taxonomy"]) == \
         ("IN", "KY", "G0000001", PA_TAXONOMY), c
     assert not x12_837.files_to_reread(s.conn)
     s.close()
@@ -292,7 +293,7 @@ def test_the_server_stops_looking_in_its_zips_at_the_deadline_and_goes_on_later(
     assert out == {"listed": 1, "read": 0, "claims": 0, "missing": 0, "remaining": 1}, out
     monkeypatch.setattr(os, "walk", real)
     out = pipeline.reread_837(s, data_dir=str(data_dir), deadline=time.time() + 60, log=lambda *a: None)
-    assert out["read"] == 1 and _claims(s.conn)["CB0000T06C017"]["read_version"] == 6, out
+    assert out["read"] == 1 and _claims(s.conn)["CB0000T06C017"]["read_version"] == x12_837.READ_VERSION, out
     s.close()
 
 
@@ -317,7 +318,7 @@ def _both(conn) -> dict:
     return dict(zip(cols, conn.execute(f"SELECT {', '.join(cols)} FROM claims_837").fetchone()))
 
 
-WANT_BOTH = {"read_version": 6, "patient_last": "TESTKID", "patient_first": "CHILD", "facility_state": "IN",
+WANT_BOTH = {"read_version": x12_837.READ_VERSION, "patient_last": "TESTKID", "patient_first": "CHILD", "facility_state": "IN",
              "sbr_group_number": "G0000001", "rendering_taxonomy": PA_TAXONOMY}
 
 
@@ -366,7 +367,7 @@ def _vercel_from_archive(box, as_left=None):
     out = cycle(state, client)
     assert out["ingest"].get("from_archive") == 1, out["ingest"]
     store, existed = cloud.load_raw(state)
-    assert existed and _claims(store.conn)["CB0000T06C017"]["read_version"] == 6
+    assert existed and _claims(store.conn)["CB0000T06C017"]["read_version"] == x12_837.READ_VERSION
     (as_left or _as_version_4)(store.conn)
     cloud.save_raw(state, store, lambda *a: None)
     store.close()
@@ -379,7 +380,8 @@ def test_vercel_reads_again_an_837_that_came_in_the_first_loads_archive(box):
     assert out.get("reread_837", {}).get("read") == 1 and out["reread_837"]["missing"] == 0, out.get("reread_837")
     store, _ = cloud.load_raw(state)
     c = _claims(store.conn)["CB0000T06C017"]
-    assert c["read_version"] == 6 and (c["facility_state"], c["facility_zip5"], c["sbr_group_number"]) == ("IN", "46204", "G0000001"), c
+    assert c["read_version"] == x12_837.READ_VERSION and (c["facility_state"], c["facility_zip5"], c["sbr_group_number"]) == \
+        ("IN", "46204", "G0000001"), c
     assert not x12_837.files_to_reread(store.conn)
     store.close()
     again = cycle(state, client)

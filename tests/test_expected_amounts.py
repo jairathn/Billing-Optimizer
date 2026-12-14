@@ -912,23 +912,65 @@ def test_a_medicare_advantage_plans_own_few_amounts_come_before_medicares_fee(tm
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("cas, expected", [
-    ("CAS*CO*45*67.06~CAS*OA*4*110.50~", 12073),     # its own answer priced it $110.50: not the day's later procedure
-    ("CAS*OA*4*177.56~", 6036),                       # the whole charge denied: the day's ranking, half of $120.73
-    ("CAS*CO*45*67.06~CAS*CO*59*55.25~CAS*OA*4*55.25~", 6036),   # priced, and cut as the later procedure (CO-59): half
+    ("CAS*CO*45*70.00~CAS*OA*4*112.00~", 11200),     # its own answer priced it $112.00: not the day's later procedure
+    ("CAS*OA*4*182.00~", 6230),                       # the whole charge denied: the day's ranking, half of $124.60
+    ("CAS*CO*45*70.00~CAS*CO*59*56.00~CAS*OA*4*56.00~", 5600),   # priced, and cut as the later procedure (CO-59): its price
 ])
 def test_a_denied_procedure_its_own_answer_priced_as_a_first_is_not_cut_by_the_days_ranking(tmp_path, kind, cas, expected):
-    """A 17110 denied for its modifier (OA-4) beside the claim's 11312, which is worth more: the day's ranking makes it the
-    second procedure, sized at half its $120.73 rate. Where its own answer shows the payer priced it ($177.56 less its $67.06
-    write-down, $110.50: more than half the rate), the payer did not take it as a later procedure: sized at the rate, as
-    before (the review's 3f6980bf; the day's ranking had cut it to $60.36, below what the payer itself priced)."""
+    """A 17111 denied for its modifier (OA-4) beside the claim's 11313, which is worth more: the day's ranking makes it the
+    second procedure, sized at half its $124.60 rate. Where its own answer shows the payer priced it ($182.00 less its $70.00
+    write-down, $112.00: more than half the rate), the payer did not take it as a later procedure, and the price it put on
+    the line is what reversing the denial pays: $112.00, never the payer group's usual rate above it (the day's ranking had
+    cut such a line below what the payer itself priced). Priced and cut as the later procedure on the answer (CO-59), it is
+    worth that cut price."""
     w = World(tmp_path, kind)
-    w.remit(usual("17110", "177.56", "120.73", 100) + usual("11312", "242.80", "150.38", 150), "20260320")
-    lines = sv("11312", "242.80", "150.38", 1, "CAS*CO*45*92.42~", DOS, allowed="150.38") + sv("17110", "177.56", "0.00", 1, cas, DOS, mods="59")
-    w.remit([clm("CB0000760C017", "1", "420.36", "150.38", lines, who=who(760), payer_ctl="DN760", dos=DOS)], "20260420")
+    w.remit(usual("17111", "182.00", "124.60", 100) + usual("11313", "250.00", "156.20", 150), "20260320")
+    lines = sv("11313", "250.00", "156.20", 1, "CAS*CO*45*93.80~", DOS, allowed="156.20") + sv("17111", "182.00", "0.00", 1, cas, DOS, mods="59")
+    w.remit([clm("CB0000760C017", "1", "432.00", "156.20", lines, who=who(760), payer_ctl="DN760", dos=DOS)], "20260420")
     w.run()
-    got = w.rows("patient_control_number='CB0000760C017' AND procedure_code='17110'")
+    got = w.rows("patient_control_number='CB0000760C017' AND procedure_code='17111'")
     print([(r["signal"], r["shortfall_cents"], ev(r).get("basis")) for r in got])
     assert [r["shortfall_cents"] for r in got] == [expected]
+    w.store.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("cas, words, absent", [
+    ("CAS*CO*45*70.00~CAS*OA*4*112.00~", ["the payer's own price on this answer, $112.00", "the charge of $182.00",
+                                          "contractual reduction (CO-45) of $70.00"], ["CO-59"]),
+    ("CAS*CO*45*70.00~CAS*CO*59*56.00~CAS*OA*4*56.00~", ["the payer's own price on this answer, $56.00", "the charge of $182.00",
+                                                         "contractual reduction (CO-45) of $70.00",
+                                                         "multiple-procedure cut (CO-59) of $56.00"], []),
+])
+def test_a_priced_denials_proof_names_every_cut_of_its_price_to_the_cent(tmp_path, kind, cas, words, absent):
+    """Merge batch C's review (L1, 14 Dec 2026): a 17111 charged $182.00 that its answer priced at $56.00 ($70.00 contractual
+    reduction, CO-45, and a $56.00 multiple-procedure cut, CO-59, the rest denied) is sized at $56.00, rightly, but its proof
+    said only "the charge less its contractual reduction (CO-45)": $182.00 less $70.00 is $112.00, so a person could not
+    check the item to the cent. The item's basis and the drawer's both name the charge and each cut with its amount. The
+    basis it is held below keeps the payer's name as written ("Anthem", never "anthem")."""
+    from remitwatch import story
+    w = World(tmp_path, kind)
+    w.remit(usual("17111", "182.00", "124.60", 100) + usual("11313", "250.00", "156.20", 150), "20260320")
+    lines = sv("11313", "250.00", "156.20", 1, "CAS*CO*45*93.80~", DOS, allowed="156.20") + sv("17111", "182.00", "0.00", 1, cas, DOS, mods="59")
+    w.remit([clm("CB0000760C017", "1", "432.00", "156.20", lines, who=who(760), payer_ctl="DN760", dos=DOS)], "20260420")
+    w.run()
+    got = w.rows("patient_control_number='CB0000760C017' AND procedure_code='17111'")
+    assert len(got) == 1
+    basis = ev(got[0])["basis"]
+    print(basis)
+    for x in words:
+        assert x in basis, (x, basis)
+    for x in absent:
+        assert x not in basis, (x, basis)
+    assert "anthem" not in basis, basis
+    nxt = story.explain(w.store.conn, got[0]["finding_id"], today="2026-09-01")["next_step"]
+    drawer = nxt.get("expected_basis") or ""
+    print(drawer)
+    assert nxt["expected_cents"] == got[0]["shortfall_cents"]
+    for x in words[1:]:
+        assert x in drawer, (x, drawer)
+    for x in absent:
+        assert x not in drawer, (x, drawer)
     w.store.close()
 
 
@@ -940,7 +982,8 @@ AETNA = {"payer": "AETNA", "payer_id": "AETTEST"}
     (("20240229",) * 3, 34782, "Aetna's own 2024 amount for 13121"),             # its own lines of a leap day, two years back
     (("20250310",) * 2 + ("20240310",) * 3, 34782, "Aetna's own 2025 amount"),  # the nearest year first
     (("20271231",) * 3, 34782, "Aetna's own 2027 amount"),                      # a later year's, where no earlier one agrees
-    (("20240310", "20240310", "20240310"), 34782, "none of its own for 2026"),
+    # the year's own two lines disagree: said so, never "none of its own for 2026" (the review of 14 Dec 2026, M2's residual)
+    (("20240310", "20240310", "20240310"), 34782, "3 of its 3 lines; its 2 lines of 2026 agree on no amount"),
     ((), 44400, "typical 2026 allowed for 13121 among commercial plans"),        # control: nothing of its own, other plans'
     (("20240310",), 44400, "typical 2026 allowed"),                              # one line of its own is no amount of its own
 ])

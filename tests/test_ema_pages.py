@@ -1176,7 +1176,8 @@ vm.runInContext(read('faxes.js'), ctx);
   const fax = (block) => ctx.faxDrawerHtml({ finding_id: 'z', signal: 'X', status: 'appealed', claim_key: 'k', appeal_block: block },
                                             { faxes: [{ direction: 'out', status: 'failed', number: '8005550142', created_at: '2026-05-01T10:00:00' }] });
   ctx.state.brief = { labels: { X: { work: 'rate' } }, work_types: [] };
-  vm.runInContext("kindFor = (b, r) => 'rate'", ctx);
+  // the kind a person's own fax goes by (today.js signalKindFor, not loaded here): the signal's, a rate letter
+  vm.runInContext("signalKindFor = (b, r) => 'rate'", ctx);
   out.again_waiting = fax('waiting'); out.again_paid = fax('paid');
   // no bulk button while bulk appeals are paused
   ctx.state.meta.bulk_appeal = false; out.bulk_off = vm.runInContext('bulkOn()', ctx);

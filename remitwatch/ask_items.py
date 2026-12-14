@@ -355,7 +355,7 @@ def _work_kind(f: dict) -> dict:
     from .insights import WORK_TYPES, work_type
     if f.get("signal") in _owner_signals():
         return {"key": "owner", "label": "For the owner"}
-    key = work_type(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"))
+    key = work_type(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("late_kind"))
     w = next((x for x in WORK_TYPES if x["key"] == key), None) or {}
     return {"key": key, "label": w.get("label"), "needs": w.get("needs"), "how": w.get("how")}
 
@@ -363,13 +363,21 @@ def _work_kind(f: dict) -> dict:
 def _base(f: dict, secrets: tuple) -> dict:
     """The fields every answer about an item carries."""
     from .api import SERVICE_ROW_WORDS
-    from .insights import SIGNAL_LABELS, STATUS_LABELS
+    from .insights import SIGNAL_LABELS, STATUS_LABELS, due_now
     from .states import LABELS
     sig = f.get("signal")
     said = SIGNAL_LABELS.get(sig or "")
     ws = f.get("work_state")
+    # under a follow-up or a check first, what is due now (the state's own words, as the export says it), never the first
+    # step of the item's first problem beside a kind_of_work that names the follow-up; else the step its facts decide, as
+    # the export and the item's What to do box say it (appeals.next_step: a dispute past a corrected claim's limit, a
+    # corrected claim past the window to appeal, a Medicare route; the review of 14 Dec 2026, L2), else its signal's step
+    from .appeals import next_step
+    again = due_now(sig, f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"))
+    step = None if again else next_step(f)
     return {
-        "id": f.get("finding_id"), "type": sig, "what_happened": said[0] if said else None, "what_to_do": said[1] if said else None,
+        "id": f.get("finding_id"), "type": sig, "what_happened": said[0] if said else None,
+        "what_to_do": _said(again or step, secrets) if (again or step) else (said[1] if said else None),
         "kind_of_work": _work_kind(f), "category": f.get("category"), "payer": f.get("payer_group"), "payer_kind": f.get("payer_kind"),
         "code": f.get("procedure_code"), "billed_code": f.get("billed_code"), "payer_changed_it_from": f.get("original_procedure_code"),
         "modifiers": f.get("modifiers"), "service": SERVICE_ROW_WORDS.get(f.get("service_family") or "unlabeled"),

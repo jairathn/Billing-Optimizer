@@ -1464,6 +1464,10 @@ CREATE TABLE IF NOT EXISTS ema_lines (link INTEGER, svc TEXT, cpt TEXT, bill TEX
 CREATE INDEX IF NOT EXISTS ix_el_bill ON ema_lines(bill, svc);
 CREATE INDEX IF NOT EXISTS ix_el_claim ON ema_lines(claim_id);
 CREATE INDEX IF NOT EXISTS ix_el_person ON ema_lines(person);
+CREATE TABLE IF NOT EXISTS ema_patient_side (person INTEGER, svc TEXT, cpt TEXT, name_key INTEGER, claim_lines INTEGER,
+  charges INTEGER, pat_paid INTEGER, pat_adj INTEGER, rows INTEGER, first_posted TEXT, last_posted TEXT,
+  first_charge_posted TEXT, last_paid TEXT, as_of TEXT, PRIMARY KEY (person, svc, cpt)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_eps_name ON ema_patient_side(name_key, svc, cpt);
 CREATE TABLE IF NOT EXISTS ema_line_payments (link INTEGER, svc TEXT, cpt TEXT, check_no TEXT, posted TEXT, payer TEXT,
   payer_group TEXT, role TEXT, ins_paid INTEGER, rows INTEGER, allowed INTEGER, name_key INTEGER, in_835 INTEGER,
   trace_key TEXT, PRIMARY KEY (link, svc, cpt, check_no, posted, payer)) WITHOUT ROWID;
@@ -1488,7 +1492,13 @@ CREATE TABLE IF NOT EXISTS ema_note_readings (note_hash INTEGER PRIMARY KEY, mod
 # numbers: every lookup goes through a line's key)
 DROPPED_INDEXES = ("ix_elp_check",)
 EMA_TABLES = ("ema_report_files", "ema_ar", "ema_ar_items", "ema_claim_links", "ema_lines", "ema_line_payments",
-              "ema_line_reasons", "ema_checks", "ema_months", "ema_link_map", "ema_link_events", "ema_note_readings")
+              "ema_line_reasons", "ema_checks", "ema_months", "ema_link_map", "ema_link_events", "ema_note_readings",
+              "ema_patient_side")
+# ema_patient_side (the list fix of 11 Dec 2026): the patient's own postings of a day and code (Production rows with no
+# claim link, payer Patient; products left out) that no single claim line takes, so never in a line's pat_paid_joined:
+# none of the patient's claim lines has that day and code (claim_lines 0, kept only with a charge there: a service EMA holds
+# on the patient's side alone), or several do (claim_lines 2 or more: two claims of one visit). Made by ema_ledger's Part
+# A; keyed by the patient's keys alone, so it is never in the dashboard's copy (serving_tables)
 # columns that hold keys or keyed hashes: never in the dashboard's copy, never shown
 KEY_COLUMNS = ("person", "name_key", "mrn_key", "note_hash", "last_note_hash")
 _EXPECTED: dict[str, list[tuple[str, str]]] = {}

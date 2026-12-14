@@ -120,6 +120,10 @@ is used only after ModMed has confirmed it is safe (`docs/TRIZETTO_REQUEST.md`, 
 
 An item EMA shows paid is closed by the analysis: insurance payments in EMA's newest charge export, or on its ERA lines after the denial, on every code and date the item lists, each of at least half of what that code is expected to bring, where the claim has the code once on that date. A whole-claim item closes only when each of its codes is paid so: one code paid says nothing of the others, so fewer is a hint that names the codes EMA shows paid and the ones it does not. That covers a claim corrected and paid under a new number, a paper check, or a payment that never came as an 835. Its note says where the payment was seen; reopen it if that money is for something else. If a newer export no longer shows the payment, the item opens again. `REMITWATCH_EMA_CLOSES=0` turns it back into a hint.
 
+The payer's note that a corrected claim was processed (Dec 11, 2026). A corrected claim is sometimes answered only with reason 129 and remark N770: the payer processed the adjustment request on the original claim. That note answers no service. When EMA posted the processing itself after the note, under a check or EOB number no 835 carries (a $0 answer, the payer's reduction taken off as contractual), that posting is the payer's answer on paper: the item is done, and what the payer allowed and did not pay is the patient's share (rule paper_answer). Its proof is the note, EMA's posting and the line reconciled to the cent. A reason 129 with no N770, a posting EMA made before the note, or a reduction posted before the note keeps the item as before. So does a posting that allowed nothing, or one with any reason besides the payer's routine reduction (CO-45, CO-253): EMA posts some denials as contractual, and such a posting is a denial to work, never the answer that settles the item. When the processing came on an 835 too, that 835 is read, never EMA's posting.
+
+The patient's money two claims of one visit share (Dec 11, 2026). EMA ties a patient's own payments, which carry no claim link, to a claim line only when one claim line has the patient's date and code. When two claims of the visit carry the code (the reading on one, the technical part on the other), the money is on neither line, and both look open. When the patient's payments for that date and code come to exactly what those claims leave open together, to the cent, with no charge or adjustment beside them, each line counts what it left open as the patient's payment, and the drawer shows the tie. One cent over or under, and nothing is tied.
+
 ### Written off in EMA, still workable
 
 Each item carries what the biller gave up in EMA of the money it disputes (from the ERA & Payment Line Adjustments
@@ -133,6 +137,45 @@ claim carries the same code twice on one date (EMA's rows are by claim, code and
 still open is money given up that the payer can still be asked for: Today's plan lists them ("Work what EMA wrote off"),
 the Worklist opens them with a filter chip ("Written off in EMA, still workable"), each row says "written off in EMA", and
 the item says how much and since when. Work it as any other item, and reverse the write-off in EMA when the payer pays.
+A denied line EMA closed with contractual adjustments alone: an adjustment posted the day EMA posted a payer's answer
+is that answer's (its own CO-45, or EMA's posting rule taking the rest off then), and one posted on a day EMA posted no
+answer is a person's. When the rest of the line was taken off as contractual by itself, the item says it was taken off
+on that day (never the day the remittance posted), even where the claim was answered again afterwards and the item
+rests on that later answer, and its step names that amount to reverse when the payer is asked again. A later answer's
+own CO-45, posted with it, is never read as a person's; one posted beside a payment that no 835 on file carries is.
+
+A write-off EMA posted as late filing (CO-29) after the payer's denial reads as lost to late filing, and its step is to
+send it again only with proof of timely filing. That holds when a payer's remittance said the claim was late. When no
+remittance of the service says CO-29 and the payer's own filing limit for the service has not passed, nothing was filed
+late: the write-off was the practice's own and early (the judge's reads of 11 Dec 2026: Medicare returned a visit as
+unprocessable, and EMA wrote it off as late filing months before Medicare's year from the service ran out). The item is
+then worked by its own denial (for Medicare's MA130, a new claim), and its step says to reverse the write-off when the
+claim goes. A payer's limit its own rule does not confirm counts only to the shortest common limit. A remark N382 (the
+patient's identifier was not valid) adds a step: put the patient's current Medicare or member ID on the claim.
+
+A write-off a person posted in EMA after the payer's last answer, on a day no remittance was posted, that closed the
+line, is that person's decision: the item leaves Work now as accepted and goes on the owner's report of staff
+write-offs, still counted with what can be recovered. EMA often keeps the payer's reason on the posting of the remittance
+with no money for it, and the money comes off later. The write-off is dated by the day its money was posted, not by that
+first posting (the judge's reads of 11 Dec 2026: Medicare's bundling denial kept so, then written off by a person months
+later, was left on Work now as a follow-up). Money posted with a later remittance is that remittance's posting, never a
+person's decision, and the item stays listed. The check for EMA's bulk postings reads the same day: when one reason's money
+was posted on ten or more patients' lines that day, it is EMA's posting, nobody's decision, and the items stay listed; when
+most of those lines had their whole unpaid charge written off, it is a person's clean-up, read line by line as that
+person's decision with the day's count as proof (the review of 11 Dec 2026: a bulk posting on the money day had been read
+as each line's own write-off).
+
+### A denial of a Qualified Medicare Beneficiary's service
+
+A Medicare or Medicare Advantage denial whose claim's paid lines carry the remark N781 or N782 (the patient is a Medicaid
+or Qualified Medicare Beneficiary: the patient's share is not billed) is worth only the payer's share (the judge's reads
+of 11 Dec 2026). Overturned, the payer pays its allowed amount less the patient's coinsurance, and that share cannot
+be billed to the patient. So the item is sized at the payer's rate for the service times the part of its allowed amount
+the payer paid on those lines (its sequestration comes out too), in the list and in the item alike, and its basis says
+why. A deductible or a copay those lines carried is left out of that part: the deductible was met there and the copay is
+the visit's, each taken once, so neither comes off the denied line again. Its expected amount stays the payer's rate.
+When another payer paid on those lines (a second payer may cover the patient's share), or the payer paid all it allowed
+there less the deductible and the copay, the item keeps its whole rate.
 
 ### Claims the payer never answered
 
@@ -170,6 +213,80 @@ with how many claims and how many dollars), when nothing answers it:
   posted that day). A $0 row with no reason, no allowed amount and no adjustment is no answer: a batch check can list a
   claim it does not pay. Such a claim stays listed, and its item says EMA shows that row.
 
+A claim the patient paid on EMA's patient side (Dec 11, 2026). Sometimes EMA holds no claim for the visit at all: the
+charge sits on the patient's side, with no claim link, and the patient pays it there. When every service of a claim no
+payer answered is held that way, nothing is open there, and the patient paid at least what the payer would pay for it,
+the claim is done, settled by the patient (rule patient_paid_no_claim): a payment from the payer now would go back to the
+patient. Its proof is EMA's patient postings for each service, reconciled to the cent, and the drawer balances that money.
+The patient is the one the claim's 837 names, by name and birth date; by name alone only when that name is one patient that
+day and code. A patient who paid less than the payer would pay, money still open there, or a service EMA holds nowhere
+keeps the claim listed. So does a Medicaid plan's member, and the owner's switch patient_paid_settles turns the rule off.
+When the patient's payments and what was taken off their balance there come to more than the charge (a credit on the
+patient's side), no payer owes the claim, but the patient may be owed the credit: the item is on Work now as a check of the
+patient's account, at $0 from the payer (rule patient_side_credit). Its step says to refund the credit or apply it to
+another balance, then mark it Done; never to ask the payer. The dashboard's copy keeps no patient keys, so it shows the
+state the analysis saved.
+
+A claim sent to a Medicaid plan after another payer answered (Dec 11, 2026). A Medicaid plan as the second or later
+payer usually pays up to its own rate less what the payers before it paid, service by service, and its member cannot be
+billed for the rest. A state's plan may instead pay the whole Medicare coinsurance of its dual-eligible members, so the
+rule is used only where the plan's own answers as a later payer on file show it: at least three of them paid its rate
+less the payment before it (often $0), and none paid more than that (by more than a dollar), or the whole share. An
+answer is the plan's own when its remittance gives the payer id the claim was sent under or the exact name it was sent
+to, or when the practice's 837 sent that bill to the plan as a later payer, and it names no other state's plan (below).
+An answer under the plan's id or name that names no state, where others under them name a state, may be the plan's or
+another state's plan's: it stops the rule when it paid more than that or the whole share, and is not counted otherwise.
+Another plan's answers never count, even when RemitWatch files both plans in one payer group (another state's program,
+or another plan in "Medicaid (other)"). Then the rule's figure for such a claim nobody answered is, for each service,
+the plan's own rate less what was paid before it (from the bill's remittances, else EMA's insurance payments on the
+visit), never below $0 and never more than the share left. The plan's rate is read only on the plan's own remittances,
+never on its payer group's. A group can hold several plans and their rates differ: "Medicaid (other)" holds other
+states' programs and companies' plans, and a company's Medicaid group holds its Kentucky and its Indiana plans. The
+plan's remittances are known by the payer id the claim was sent under or the exact name it was sent to, as its answers
+are. Where the name the claim was sent to gives the plan's state (Anthem Kentucky Medicaid), a remittance that names
+another state's plan, in its plan or its payer's name, is never this plan's, even under the same payer id. A remittance
+that names no state is the plan's only where none under its id or name names any state: one state's plan may name its
+state while the other state's plan, under the same id, names none. Where the name gives no state, and the plan's
+remittances name two states, or name one while others name none, nothing tells which are its own: no rate is read and
+the claim keeps its amount from before this rule. A plan pays one rate for a code. Where the plan's remittances of a
+year pay a code a second amount, more than a dollar from the most common one, on five lines or more, they may be two
+plans' (one payer id can carry two states' plans whose remittances name neither state): no rate is read on that year's
+remittances for any code, nor on another year's in their place, and the claim keeps its amount from before this rule.
+Each claim kept so for this is counted with its share's dollars (meta ema:wiring, open_claim_medicaid_two_rates), so how
+often it happens can be measured: a fee change during the year, or a lower rate for some clinicians, can stop the rule
+for a whole year. A second amount on fewer lines does not stop the rate. Its answers are judged by that rate too, else
+by the answer's own allowed amount. An answer with neither (one of a year whose lines show two rates, say) stops the
+rule when it paid the whole share, and is not read otherwise. The hint names the plan.
+
+In this release the rule's figure is shown and never lowers the amount (the decision of 14 Dec 2026). The plan's own
+remittances and answers cannot always be told apart from another plan's under the same payer id, and a claim listed
+below what is owed, or taken off the list, hides money that no page shows. So where the figure is below the share, $0 or
+a part of it, the claim stays listed at its amount from before this rule: the share, or the claim at its payer group's
+rates where that is lower, never more than its charge. The list and the drawer show the same amount. Its hint and its
+next step say what the plan's own rate shows for each service, on how many of the plan's own remittance lines each rate
+was read, and how many of its answers as a later payer paid so. They say that a person checks the plan's answer before
+anyone is billed: look the answer up on the plan's portal or call. If the plan paid its rate less the payment ($0, or
+the part), let the rest of the share go with that reason, or adjust it off in EMA: the member cannot be billed. If it
+paid more, or has no record of the claim, work the claim as listed. A claim rejected before it reached the plan, or
+never sent, has no answer of the plan's to check: it gets no such words and is fixed and sent first. The hint says that
+none of the plan's answers paid more only where every answer of the plan's on file was read against its rate; otherwise
+it says how many were not read, and why. An answer whose service has no answer of the payer before it on file (what that
+payer paid is in EMA only, say) cannot be read against the rate. Where the figure is $0, the Data tab's "Running on its
+own" panel counts these claims with their shares' dollars, as claims kept on the list for a check (meta ema:wiring,
+open_claim_medicaid_nothing_owed), and Ask reads the same count. A claim that a payment already on file covers (another
+payer's, or the plan's own on an earlier submission of the bill) is not listed, and none of the rule's counts takes it
+in. Where the figure covers the whole share, the item is the share, the same on the list and in the drawer, never the
+claim at the group's rates: its lines and their basis are the plan's own figures, and its hint shows each service's
+figures. A plan whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate
+of its own for, or a payment before it that no source shows, keeps the claim at its amount from before this rule.
+
+A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
+the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks
+for the posting. Its amount is not confirmed: it is the claim at the payer's rate until EMA's posting shows what the payer
+paid or denied, and the item says so. Work it only if the posting shows a denial or a short payment. When the payer's
+claims never get an ERA (its 835s do not reach RemitWatch), the item says that too and asks for the payer's ERA enrollment
+with TriZetto. EMA's posting of the payer's answer takes the item off the lists by itself.
+
 These are "Chase the payer" items (Today's plan: "Chase claims the payer never answered"): look the claim up on the
 payer's portal or call; not on file, send it again within the first-filing limit (see the filing window on the item);
 rejected, correct and resend; denied or paid, get the remittance or EOB and work it here. A claim EMA calls rejected is
@@ -182,7 +299,12 @@ from the Claim & Claim Status report is listed too. With names shown, each shows
 EMA's rows (the claim's policy number; the name from a remittance for another claim of the same EMA patient, when there
 is one); with names off, initials, as for every other item. Each is
 sized by the payer's usual rate for its codes and units (a second and later surgical procedure at the payer's usual
-share), and one charge listed by two export layouts counts once. The newest export decides a claim's status: a
+share), and one charge listed by two export layouts counts once. A payer with no remittance of its own on file is sized
+as the kind of payer its name says, where Medicare's fee prices that kind: VA community care (no remittance of the VA's
+has ever arrived) and TRICARE at Medicare's rate, which they pay by regulation, and Medicare, its Advantage plans and a
+supplement the same way. A denial only EMA shows is sized by the same rule (the judge's reads of 11 Dec 2026: a VA
+referral denial was sized at the typical amount of commercial plans, about two thirds of what the VA pays). Where
+Medicare's own remittances price no such code, the other plans' typical amount is used, as before. The newest export decides a claim's status: a
 spreadsheet's own creation time, or for a CSV the newest date among its rows.
 
 Claims are read as far back as an item can still be open (the longest first-filing limit and appeal window); one sent
@@ -196,7 +318,15 @@ common limit (1 year), so a guess never makes its item expire, and the item name
 where possible. A claim sent on time keeps its item after that date: the payer still owes a claim it has, and most take
 proof of timely filing (EMA's submission date, or the clearinghouse's acceptance report) for one they have no record of,
 so its date runs the payer's appeal window past that limit (marked not confirmed), and its note says to send it again by
-the limit. A claim EMA gives no date for (no submission date, no bill date) is dated by the limit itself: the date of
+the limit. Its next step says the same: if the payer has no record of the claim, send it again by the first-filing limit,
+never by the later date, which is only for disputing a timely-filing denial; once the limit has passed, send it only with
+proof it was first sent on time. When the same patient's earlier claim to the same plan went under this claim's payer ID
+with no answer, then went again under another of the plan's payer IDs and the plan paid it, the next step says to send this
+claim under that payer ID, names the earlier claim, and says to change the payer on the patient's insurance in EMA (one
+patient as the one-visit rule tells one: the 837's patient name and member ID). The payer ID named is the one of the send
+the plan paid (the send whose claim ID its payment answers, else the newest send before the payment), never simply the
+first send after the unanswered one, which may have gone unanswered too. A claim the plan answered under the first
+payer ID, one it paid once sent again under that ID, or one another plan paid, names no payer ID. A claim EMA gives no date for (no submission date, no bill date) is dated by the limit itself: the date of
 service proves nothing about when it went out. Medicare's year from the date of service is firm, and a rejected claim never reached the payer. When a payer's remittances stop before
 a claim's answer was due, or none from it is on file at all, the item says so: check its portal (and its ERA enrollment)
 before sending the claim again. The notes recorded on one go to exactly two places: each item its claim's first remittance
@@ -311,6 +441,13 @@ A sweep of every listed item found items already worked or settled that the rule
   answer, a new send of the claim or a person's To do since the action first showed brings it back. Appeals, records and
   reprocessing requests are never decided this way: one filed in time waits for its answer.
 - A decision not to appeal in EMA's billing note is the person's decision (see the note reader, below).
+- A denial whose answer says another payer pays first (CO-109, the coordination-of-benefits 22, the coverage dates),
+  followed by a new claim of the visit to another payer as the primary payer that EMA's A/R shows Payment Pending, waits
+  on that payer for its usual answer time, then comes back as a follow-up with it. The answer that says so may be the same
+  payer's later one (the judge's reads of 11 Dec 2026): one Medicare contractor returned the claim as unprocessable, the
+  practice sent it as a new claim to the contractor whose jurisdiction it was, and that one answered that another payer
+  pays first (PR-22, processed as secondary). Traditional Medicare counts as one payer across its contractors, and the
+  words name the answer that said another payer pays first.
 - EMA's A/R shows the share on the second payer's own claim (the Secondary coverage, Payment Pending, a balance): the
   second payer was billed. The item waits for that payer's usual answer time from the first A/R that showed the claim, then
   comes back as "ask the second payer about its claim", never "bill it". A newer A/R that shows the claim rejected or
@@ -322,14 +459,159 @@ A sweep of every listed item found items already worked or settled that the rule
   date it carries), or whose claim names the first payer's answer in its coordination of benefits, is the second payer's
   bill. If the first payer answered again after it and the patient's share changed by more than $1, the item says to send
   the second payer the new answer.
+- A second payer with nothing on file is not "never billed" before the practice's usual time to bill it has passed (Dec
+  11, 2026). EMA sends the second claim when it posts the first payer's payment, most often within days. For 30 days after
+  the first payer's payment the item waits. The wait counts from the first payer's first answer that left the share: a
+  later reprocessing of the claim does not start it again. It ends two weeks before the second payer's filing limit at the
+  latest, so a share left late in that window is on Work now at once, never held past it. Its step says to post that
+  payment in EMA if it is not posted yet, and to check on the day the wait ends that the second payer was billed. After
+  that day, with nothing on file, it is "bill the second payer" on Work now, as before. A claim the first payer sent on
+  itself (a crossover) keeps its own wait of 45 days. Work on file, EMA's claim to the second payer and a person's decision
+  come first.
+- A second payer that paid $0 on every earlier bill of the patient (Dec 11, 2026). Its answers can come under another
+  payer's name: the bill's 837 to it as the second payer ties them to it. When at least three of the patient's earlier
+  bills, the first and the last a year or more apart, were answered by it with $0 and the share put on the patient, the
+  share is the patient's. A bill counts only where the first payer left the same kind of share as this visit's
+  (coinsurance or copay, else the deductible): a Medigap plan pays $0 on a deductible and does pay coinsurance, and any
+  second payer pays $0 where nothing was left. Its answer must put that whole share on the patient (to a dollar): a $0
+  answer that wrote the share off as contractual (the patient may not be billed for it) or asked for the first payer's
+  payment (the claim is to be sent again) keeps the follow-up with the payer, as before. Its last answer to each service
+  of the bill is what counts: an answer it later reversed or answered again counts for nothing, a reversal with no answer
+  after it leaves none, and a bill it answered in two claims counts both. While its claim for this visit waits, the step
+  says to expect a $0 answer, and when it posts, or at the follow-up if nothing comes, to move the share to the patient
+  and send one statement, never to call it. At the follow-up the item is a bill to the patient (EMA's
+  reports are read first: a balance EMA already holds on the patient's account is done). A payment on any bill it
+  answered, fewer than three such bills, or less than a year between the first and the last (one deductible year's $0
+  answers say nothing of the next) keep the follow-up with the payer, as before. So does a Medigap carrier, which pays the
+  coinsurance Medicare leaves, and a payer group of many insurers (the Medigap carriers, the self-funded plans'
+  administrators), whose answers on the earlier bills may be another insurer's.
 - A whole-claim denial whose code the practice replaced on a corrected claim that the payer paid is done, recoded, when
   every unpaid service on it was replaced that way.
 - An item back in Work now after its work is listed under the work due now, never under its first problem's kind (the
-  owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, or a
-  payer's answer to the work, is "Follow up on work done"; a billing note RemitWatch cannot read, EMA showing the line
-  settled or the patient paying what the payer put on the practice is "Check first". Every list, count, Today's plan and
-  the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was done on
-  hover and the last day to file beside it. "Chase the payer" stays the claims no payer ever answered.
+  owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, a payer's
+  answer to the work, or a payer that said it paid or forwarded the claim and sent nothing, is "Follow up with the payer";
+  a billing note RemitWatch cannot read, EMA showing the line settled or the patient paying what the payer put on the
+  practice is "Check first". So is an item the trace put back on Work now (something happened on its claim since it was
+  listed, and its wait passed or a payer answered since). Its next step says what happened, never the appeal of its first
+  denial: "Check it before working it" while no payer has answered since; once one has, "Worked since ...", the payer's
+  new answer and what that answer asks for next. Its steps start with reading in EMA what was done on the claim. A
+  person who finds nothing settled it presses Started, and the item's own step follows at once, before the next analysis,
+  with its buttons: the appeal packet and Mark sent, or, for a second payer's bill, the bill and Mark billed (never an
+  appeal of the first payer, which paid). Every
+  list, count, Today's plan, the export and Ask use that kind. The export's "What to
+  do" column and Ask give what happened and what is due now, in the state's own words, as the item's panel does, never
+  the first step of its first problem ("Send the claim to the second payer" for one billed weeks ago). The item's row says
+  "Follow up now" or "Check first" where its date goes, with what happened on hover and the day to file by beside it: the
+  same day every other row and count goes by (the target date while it is open, then the payer's own limit).
+  Neither says someone worked the item: under some of these rules nobody at the practice did anything (a payer forwarded
+  the claim, EMA shows the line settled). None of these is ever appealed in bulk. "Chase the payer" stays every
+  claim no payer ever answered, worked once or not: one sent again and still unanswered, or forwarded to a carrier that
+  never paid, is counted in Today's "Chase claims the payer never answered", and its row says "Follow up now".
+  The analysis gives an item that kind. Between two analyses, an item waiting on the payer whose follow-up day has come
+  is on Work now's list, and its row says "Follow up" with that day, but it keeps its first problem's kind on the lists
+  and counts until the next analysis moves it back to Work now. The same holds for a person's "Already worked, waiting
+  on the payer" on its follow-up day. On the server the analysis runs when new files come in or a person changes an
+  item; on the serverless site, when someone presses "Run the analysis now" (the Data tab).
+- EMA often posts a remittance days or weeks after its 835. Work done in between (a claim sent again, a call, an appeal)
+  is not answered by that posting: a check that matches a remittance of the bill dated on or before the work (by its
+  number, exactly or loosely), and a reason EMA posted with it that day, are that earlier answer, posted late (the review
+  of 11 Dec 2026: a claim sent again read "the payer answered: work its answer" on the day EMA posted the denial it
+  followed). A claim sent again in the few days between a remittance's arrival and the payment date it carries followed
+  that remittance too. The work waits for its own answer, then comes back as a follow-up. A check no remittance on file
+  carries, and a remittance that answers the work, still answer it. This holds only for work with a day of its own (a
+  claim file, the day the payer received a claim, a person's mark, a date the note states). A claim action, a follow-up
+  date or a billing note with no date is dated by the EMA report that first showed it, and may be older than a remittance
+  dated before that report, which may be the payer's answer to it: EMA's posting of that remittance after the report
+  still answers such work (the review of 13 Dec 2026: a corrected claim the payer had denied waited, then read "no answer
+  from the payer").
+- A follow-up date set in EMA that has passed is a follow-up, except on a Medicare claim returned as unprocessable (MA130),
+  which only a new claim through the clearinghouse fixes (the judge's reads of 11 Dec 2026). When the 837 files on file
+  run from before Medicare's answer past the follow-up date, carry the claim Medicare answered, and show no claim of the
+  bill sent after it, nothing is at the payer to follow up: the item stays "Fix and resubmit", and its step is the new
+  claim with what the remark asks for (the referring provider's NPI, say), by Medicare's year from the service. Another
+  payer's corrected claim can go through its portal, which leaves no 837, so its follow-up date stands. The serverless
+  site's drawer shows the state the analysis stored: its copy keeps only the items' own bills of the 837s.
+- A claim sent again after an authorization or referral denial, unanswered by its follow-up day, is no follow-up when the
+  837s show it went as an original again with the same lines as the claim the payer answered and no authorization number
+  (the judge's reads of 11 Dec 2026: a Medicaid plan's missing referral, the claim sent again unchanged, then a call due
+  months on). A call cannot fix a referral the claim never carried. The item is the denial's own work: find the
+  authorization or referral, or get one after the fact, then send a corrected claim with its number. Its step says not to
+  call, and to check the payer's portal first for a referral put on file before the claim went again. A corrected claim, a
+  changed line, or an authorization or referral number on the claim sent again keeps the follow-up. For a referral denial
+  the claim sent again must have been read since the 837 reader keeps the referral number (REF*9F, its version 7): read
+  before that, its referral number is not known until its file is read again, and the follow-up stands meanwhile (the
+  review of 11 Dec 2026). The serverless site's drawer shows the state the analysis stored: its copy keeps neither number.
+  An 837 line stored with units that are no number (a file read wrong) never stops the states: its units are compared
+  as the text stored, so a claim whose lines differ that way is never read as sent again unchanged.
+- A denial only EMA shows (no remittance on file) whose reason names a missing authorization or referral (197, 198, 15,
+  39, 62, 243, 288) is worked by finding the authorization or referral, or getting one after the fact. Its step never
+  starts with getting the EOB: EMA's posting already gives the reason, and an appeal of the record does not fix a missing
+  referral (the judge's reads of 11 Dec 2026). It is listed as "Get the authorization", and no bulk appeal takes it. For
+  VA community care the step names the VA's referral portal (HealthShare Referral Manager) and the VA medical center's
+  community care office, lists every line the VA denied, and says not to bill the veteran. A denial only EMA shows for
+  any other reason still starts with the payer's EOB.
+- An EMA claim action that asks the payer to reprocess or adjust the claim ("Adjustment Request"), with no date of its
+  own, is no follow-up once every window has closed when the payer's reprocessing is the item's own answer (its remittance
+  says the payer received the claim again after an earlier answer of the service) and the action's own follow-up date in
+  EMA passed while a window was still open, with nothing since (the judge's reads of 11 Dec 2026: a request answered by
+  Medicare's reprocessing, followed up a year later). The request was answered and nothing was appealed in time: the item
+  is lost to the deadline. Where another payer paid its share of the service as second payer and the first payer took its
+  own payment back, the step says that payment may be owed back, for the owner's refund decision. A follow-up date after
+  every window closed, an answer that was no reprocessing, an appeal, records or a corrected claim keep the follow-up.
+- A denial whose own answer is the payer's answer to the practice's corrected claim (or the claim sent again), repeating
+  its first denial with the same reason and paying nothing, is work done with the denial upheld (the judge's reads of 11
+  Dec 2026: a visit with modifier 24 inside a procedure's global period, denied again after a corrected claim, read "nobody
+  has worked it" and offered to fix and resubmit). It is a person's decision, "Check first": its step says not to send it
+  again, and for a global-period reason to read the visit note, then dispute the denial where the visit treated a separate
+  problem, or let it go. A new answer with another reason, no claim sent in between, and a claim sent after the answer
+  keep their rules. The claim sent in between counts as the work only when it changed the item's own line (its code,
+  modifiers or units) from the claim the payer first answered, or when it is a corrected claim (frequency 7) that changed
+  no line the 837s show, so that its fix is in what they do not compare, such as the diagnoses. A corrected claim that
+  changed only another line of the claim, a claim sent again unchanged, and a claim whose first send is not on file to
+  compare leave the denial's own work due (the review of 11 Dec 2026).
+- A visit denied as bundled that falls in the global period of the patient's procedure a payer paid (10 or 90 days, no
+  procedure that day), whose claim the practice sent again with modifier 24 as its only change and the payer denied again
+  the same way (its remittance, or EMA's posting of its answer), is post-op care, part of the surgery's payment: done,
+  included in the global period, with the procedure, the claim sent again and the answer as its proof (the judge's reads
+  of 11 Dec 2026: a visit eight days after a flap repair, listed as "work its answer"). Its step says nothing is owed: keep
+  the write-off as contractual and do not bill the patient; if the visit note shows a problem unrelated to the surgery,
+  dispute the denial with the note. Another change on the claim sent again, a procedure outside its global period, and a
+  procedure the same day keep the answer to work. Only an answer to the claim sent again counts: a remittance of a claim
+  the payer received on or after the day it went, or EMA's posting of a check no remittance on file carries. EMA's posting
+  of the first denial, made after the claim went again, repeats that first remittance and answers nothing (the review of
+  11 Dec 2026). That holds whatever number EMA keyed the check under. The check match pairs the remittance with a number
+  keyed with dashes, in another case, with leading zeros, or as only the last 10 characters of a long trace, and a number
+  a spreadsheet turned into scientific notation is most likely a remittance's too. The serverless site's drawer shows the
+  state the analysis stored: its copy keeps no member id to find the patient's surgery.
+- EMA's posting of a payer's answer that is on file is that answer, never work on the item: the payment and, posted the
+  same day, the answer's own contractual reduction and sequestration (CO-45, CO-253, the same amounts the 835 carries).
+  EMA holds a code billed on two lines (two lesions) as one line of two units, so its posting of the paid lesion's
+  remittance lands on the denied lesion's line too: the denied lesion stays on Work now, never held as worked or brought
+  back as a follow-up. EMA keeps one total of each reason for a line, so when two answers each carried a CO-45 (the
+  denial priced by the payer, and the paid lesion), EMA's CO-45 runs from the day it posted the first to the day it posted
+  the second: that total is still the answers' own, and no work. A contractual adjustment on another day, or of more than
+  the answers carry, is still work on file.
+
+### Payments EMA posted short (the judge read of Dec 11, 2026)
+
+A payment EMA posted short (its check holds less than the 835 paid) names the claims EMA lacks, largest first, each with
+its own step, so nobody reconciles a whole check to find one claim. When the claims named come to more than the item,
+the step says where EMA holds the rest: more than the 835 paid on another claim of the same check (move it to the
+claims named), or under another check of the payer near this one. Only what is left is to post: each claim's own step
+then says what it lacks, never to post all of it (a claim a person reversed too: its step points to the one that says
+what to move and what is left). Two cases are a check first ("Check first"), never "Post the payment":
+
+- A person reversed it. EMA posted the payment in full under its own check, and a person later took part of it back under
+  that same check, while no 835 of the payer took that money back and the claim is still open. It may have been a refund
+  to the payer, or a mistake, and only EMA's history says which. The item names the claim, the day EMA posted it and the
+  day it was reversed. If no refund went to the payer, post it again; if the payer was refunded, ask it to reprocess the
+  claim (a second payer, with the first payer's newest answer). With nothing left open on the claim it is money paid too
+  much instead, and it waits for the payer to take it back, as before.
+- EMA voided the charge. The claim's id is in no EMA report, so no EMA claim is on file for it, and EMA's only charges for
+  that patient's services of the day are voided: there is nothing in EMA to post to. Decide whether the service was the
+  practice's to bill. If it was, reinstate the charge and post every payment of it (the item names what the other payers
+  paid on the claim too); if it was not, refund them and ask the payer to void its claim. A charge still standing keeps
+  it "Post the payment", naming the claim.
 
 ### Skin substitutes (the label, and the owner's policy)
 
@@ -401,7 +683,7 @@ or decision. An item saved before the label shows as "Not labeled yet", a part o
 Vercel, press "Run the analysis now" on the Data tab; a server analyses again at its next cycle, since the rules changed).
 
 A row past its own deadline and the payer's own limit but still open under a later window (a Medicare reopening, a corrected
-claim) shows that window's last day in the Due column ("Reopen by Dec 18", marked late). Every count dates it by the last
+claim, a dispute) shows that window's last day in the Due column ("Reopen by Dec 18", marked late). Every count dates it by the last
 day any of its windows stays open: "Closes in 7 days", "Due soonest", at risk in the next 14 days, and never among the
 closed windows before that day passes. With two later windows, the row shows the last day the counts use and names the
 nearer window beside it ("Act by Mar 20, late, in 60 days; correct by Dec 18 first").
@@ -498,12 +780,23 @@ item leaves Work now as accepted. The Write-off policy page counts it every week
 reason, with what is still inside a window; it is never also counted as given up without a decision, and the Results tab
 closes it as a person's decision in EMA, not the owner's policy. The keywords decide this, never the AI. Words that only
 state a fact about the payer ("no appeal rights", "not appealable"), work not done yet ("not yet appealed", "for now"), or
-work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read.
+work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read;
+its row then says "Decide by" its last day, never "Appeal by".
 Where the AI reads the notes, it can keep such a note on Work now (when it reads more in it), never take one off on its
 own reading. A note read before Dec 3, 2026 is read by a person first, until the next A/R reads it again. Reopen in its
 panel puts it back as To do; a payer's answer, a send of the claim or a newer note brings it back by itself. An item's
 story, in its panel, says what the note was read as: "Note of Nov 10, 2026 read as: Called the payer; the appeal is
 under review. (read by the AI)", or "(read by keywords only)".
+
+A note that records only a resubmission and was already on the first A/R that showed it (its own date unknown) holds
+nothing when the 837s show it is the claim the payer already answered: the 837s on file run from before the payer's
+answer to that A/R, carry the claim the payer answered, and hold no claim of the bill sent after it (the judge's reads of
+11 Dec 2026: such a note waited a month on a Medicaid plan's missing referral that nobody had fixed). The denial's own
+work is then due, and its step first asks to check the claim's history in EMA: a claim sent through the payer's portal
+after the answer leaves no 837. A claim the 837s show after the answer, a feed that ends before that A/R, and a note that
+records a call or an appeal too keep holding the item as before. The serverless site's drawer asks the same first: each
+analysis keeps how far the 837 feed runs (meta `states:span_837`), and the dashboard's copy, which holds only the items'
+own bills of the 837s, reads it from there (the review of 11 Dec 2026).
 
 Where and when: each site reads its own notes when it reads an A/R report, and only where `ANTHROPIC_API_KEY` is set (the
 practice's business associate agreement with Anthropic covers it). The patient's name, record number and claim numbers,
@@ -580,9 +873,9 @@ when the question has less time left, and one value it builds is held to 5 MB. A
 all as a PDF, 5,000 as a Word document and 20,000 as a workbook or CSV.
 
 What it reads is what the person asking may see on the pages: patients' names and ids only where the site shows names
-(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, an item's evidence included, which can copy a Medicare takeback's
-reference, and a typed name or id is masked before the model sees it: a patient's name the store holds however it is
-typed (in any case, with or without its accents, with its own letters such as Đ, Ł or Ø, with a phone's apostrophe, part
+(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, a sent claim's authorization and referral numbers and an item's
+evidence included, which can copy a Medicare takeback's reference, and a typed name or id is masked before the model sees it:
+a patient's name the store holds however it is typed (in any case, with or without its accents, with its own letters such as Đ, Ł or Ø, with a phone's apostrophe, part
 of a double surname, a name made only of everyday words, held as its pairs of words, or a word of everyday English
 beside a name the store holds, which goes with the name), anything shaped like a claim or member id (typed in groups
 too), a long number (a comma beside it too), a birth date said any common way and any full date ten years old or more,
@@ -752,23 +1045,37 @@ dropped.
   it is counted in the lines with its charge, never in the dollars ("U lines have no usual payment on file to size them
   ($C charged)"), and a denial of such a code that was part paid is counted apart, never judged.
 - **Denials.** The payer's newest answer pays nothing with a denial reason, on the line or written at the claim's
-  level for a line with none of its own (a claim denied as a whole, status 4, too). Each unit the answer denied counts
-  at the usual payment (two lesions of one code on one date are two units), and money the same answer paid on another
-  line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is no unit of its own).
+  level for a line with none of its own (a claim denied as a whole, status 4, too). CO-42 (charges above the payer's
+  fee schedule) and B6 (a cut for the type of clinician) cut a price beside what the payer allowed: paid, or put on
+  the patient or a next payer. Alone on a first payer's line that paid nothing and put nothing on either, they refused
+  the whole line, and it counts as a denial, as detection lists it. Each unit the answer denied counts at the usual
+  payment (two lesions of one code on one date are two units), and money the same answer paid on another line of the
+  code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is no unit of its own).
   Nor is a copy of a service that an answer of the same payer still allows on any claim of the bill (paid, or put on
   the patient's deductible, coinsurance or copay), unless the claim file (837) billed more lines of the code that day
   than those answers allow (a second lesion denied as the first's duplicate). What came back and what a later answer
   put on the patient (a claim sent again and allowed: part paid, the rest on the deductible) settle it together at 80%
   of the usual amount; short of that, it is worth what both leave of the usual amount, as the patient's share is never
   the payer's money. EMA's automatic write-off is read the same way: its reasons as a denial's (a line with only
-  routine reasons, CO-42 or B6, is no denial), what the payer put on the patient's share (the 835's, or what EMA's
-  allowed amount leaves beyond the insurance money) settles it with what came in, and a line whose charge EMA reversed
-  (a claim voided) is no money. An automatic write-off is dated and sized by the payer that denied it (the payer EMA
-  posted the denial's reasons under on the day of the first denial; of two, the one whose reasons hold more money),
-  never by EMA's primary payer when that is another payer group: its window, its usual payment and its own rules. Its
-  window runs from the payer's 835 when the check EMA posted on the day of the first denial, under the payer that
-  denied, is matched exactly to an 835 that answered the service (the newer of two), as detection dates its item;
-  another payer's 835 posted that day never dates it, and EMA's posting dates the line otherwise. When Medicaid, the
+  routine reasons is no denial, and CO-42 or B6 alone refused the whole line only where nothing was paid and nothing put
+  on the patient or a next payer, by the 835s or by EMA's own postings), what the payer put on the patient's share (the
+  835's, or what EMA's allowed amount leaves beyond the insurance money, as far as EMA left that money on the patient's
+  side: paid by the patient, adjusted there or still owed) settles it with what came in, and a line whose charge EMA
+  reversed (a claim voided) is no money. A visit the payer priced and denied (bundled into a procedure paid the same
+  day, say) with nothing put on the patient left the patient nothing once EMA wrote it off: its allowed amount is the
+  money denied, and the line counts, as detection lists it. A line whose charge EMA posted before its Production
+  report begins has no charge row, so what the charge left on the patient's side cannot be read. There, EMA's allowed
+  amount beyond the insurance money is the patient's only where EMA posted a patient's share (the deductible, say)
+  under the payer that denied the line; otherwise none of it is. A share the first payer put on the patient never
+  settles a second payer's denial of it. Detection's check of EMA's automatic write-offs (C5) leaves out such a line,
+  as its charge reads $0, so with no 835 on file a denial the audit counts there is a gap with no item. An automatic
+  write-off is dated and sized by the payer
+  that denied it (the payer EMA posted the denial's reasons under on the day of the first denial; of two, the one
+  whose reasons hold more money), never by EMA's primary payer when that is another payer group: its window, its usual
+  payment and its own rules. Its window runs from the payer's 835 when the check EMA posted on the day of the first
+  denial, under the payer that denied, is matched exactly to an 835 that answered the service (the newer of two), as
+  detection dates its item; another payer's 835 posted that day never dates it, and EMA's posting dates the line
+  otherwise. When Medicaid, the
   claim's second payer on file, denied the share the first payer left, the line counts only up to Medicaid's own rate,
   since Medicaid owes nothing beyond it: at Medicaid's usual payment less what came in, and not at all when the first
   payer paid that much. That share is never read as the patient's there, since a Medicaid member is never billed for it.
@@ -785,7 +1092,10 @@ dropped.
   that 835's own denial under its bill are one service's money, counted once. The two are read apart: the write-off
   with both bills' items and the denial EMA wrote off, the 835's line with its own bill's items and its newest denial.
   So the one line is a gap when either reading finds nothing that holds it, never held by one reading the other
-  contradicts. Week to week it is the same line under either bill, never a new gap for changing bills. When EMA posted
+  contradicts. Week to week it is the same line under either bill, never a new gap for changing bills. One case is a
+  known fault of this version: when a person's decision holds EMA's write-off of a denial and the line's own bill was
+  denied again later with nobody deciding it, the audit keeps the write-off on that service, so the newer denial is not
+  counted as a gap. A fix is under review for the next release. When EMA posted
   one 835 claim on two of its own lines, each of EMA's lines stays its own line, and so does the 835's. A second
   payer's denial of the share the first payer left it (CO-16, information
   missing, for one) is a denial too, worth that share less what any later payer paid, dated by the second payer's
@@ -801,7 +1111,10 @@ dropped.
   fee, and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters
   MM13473): neither is counted, as a denial or as EMA's automatic write-off. A G2211 its payer denies under its G2211
   policy, or EMA wrote off, is held by the owner's G2211 question for that payer and year, on the owner's line while
-  it is open.
+  it is open. In a group of many payers (the self-funded plans' administrators, the Medicare supplement carriers) each
+  payer has its own question, named as its 835s name it, so a G2211 EMA wrote off is held by the question of the payer
+  the service's newest 835 of that group names (EMA's payer list can spell an administrator another way). With no 835
+  of the service on file, EMA's name is all there is, and a name no question carries leaves the line a gap.
 - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate
   for the code that year (one amount on at least 60% of at least 8 lines) by more than $2 and 3%, at an amount the
   payer does not pay regularly (a tenth of its lines: another schedule) and that is not a known cut (a PA or NP's 85%,
@@ -891,17 +1204,79 @@ dropped.
   line is on the service EMA left short and the item on that service holds it; a remainder no service explains (a
   takeback EMA posted on a code no remittance names, for one) is spread over the services the checks paid, largest first.
   Every cent is placed. A bill EMA has no lines for: a check EMA never posted is to post, one EMA posted is counted apart,
-  not checked line by line.
+  not checked line by line. A payer's bonus paid on a remittance as a claim of its own (every line of it procedure code
+  BONUS, paid as charged) is not money to post: EMA does not post a bonus to a claim, so its absence in EMA says nothing.
+  Detection never lists a check of such claims alone ("Post the payment"), and judges a check that also pays real claims
+  on those claims alone: what they paid, the bonus left out, against what EMA holds under the check. Unless EMA holds the
+  bonus too, on the check's own claims: one claim of the check (or its claims together) holds more than it paid by the
+  bonus; or the lines the check paid on its claims (their code and date) hold more than it paid there by the bonus (EMA
+  posts a bonus on a claim's line); or EMA holds more under the check than the claims paid and its claims together hold
+  more than they paid by the bonus and at most what the check's other claims lack (a claim's money posted on the wrong
+  claim, which that claim then lacks). Then the check is judged whole, the bonus in its sum, and the item names the
+  claim that holds the bonus: that money is no claim's, so the step says to move it only if it is in fact a claim's.
+  Money EMA holds under the check on another claim is never the bonus, nor is money on its own claims beyond that: it is
+  another payment's money filed under this number (that payment is offset by it, as by any check of the payer) or a
+  claim's money posted on the wrong claim. So a bonus never makes a check whose claims EMA posted in full read short,
+  and a bonus the payer takes back on the same remittance never hides a claim's money. A bonus EMA posted on a line the
+  check paid more than $0 stays in the check's sum, so it does not hide what another claim lacks. A line the check lists
+  at $0 is not its own: the payer may list a line another payment paid (denied as a duplicate), and that payment's money
+  EMA filed there under this check is that payment's. A payment whose money EMA filed on a claim of the bonus's check is
+  offset by that check, as by any check of the payer. The check alone cannot always tell the bonus from other money on
+  its claims: when EMA put the bonus on a line the check did not pay, when another payment paid a line of the same code
+  and date on that claim, or when the check's own claims lack money too, what is listed can be off by up to the bonus,
+  and an item can name the other payment's claim instead of the claim that lacks the money. A check whose claims EMA
+  holds once the bonus is left out leaves Work now on purpose. The audit judges each check whole the same way, and
+  counts the bonus on a check EMA never posted apart, on the payments row with its dollars ("confirm the check was
+  deposited"), never as a line.
 - **Each check judged whole.** Then each check is judged whole, as detection's own check of unposted payments (C4) judges
   a payment: what the 835's claims under the check's number paid against EMA's insurance postings under that number. A
   line's money is money to post only as far as the checks that paid it are short, after what their claims explain (C4's
   own claim-by-claim reading, where the bill has an EMA claim on file: taken back since, the payer's newer word, a
-  recoupment of another claim, money posted under another number, a payment made twice, the payment's own fee). A check
+  recoupment of another claim, money posted under another number, a payment made twice, the payment's own fee, or a
+  takeback EMA posted twice that the payer's own credit gave back). That last one: the payer reversed a claim and paid
+  it again for less, and on that same remittance a PLB credit naming that claim alone gave the difference back, so no
+  money moved (the refund the practice had already sent, applied; or the takeback deferred and recovered on a later
+  remittance). EMA posted the claim's takeback and not the credit, beside the refund or the recovery, so the claim shows
+  less paid than the payer's word with no cash missing: a posting to tidy in EMA, never money to post. It counts only
+  when EMA took back more than the payer's own takebacks on the claim and the credit's other side is on file (EMA's
+  refund of that amount, posted after the payer's first answer on the claim and before the credit; or the payer's later
+  recovery naming the claim). A payer's reversal is never taken from a payment it did not undo: when no answer of the
+  payer on file paid what the reversal takes back, and EMA holds a posting of that amount on the reversal's own lines,
+  from the payer's place on the claim, under a number no 835 carries (a second unit paid on paper, then reversed), the
+  reversal and that posting (and EMA's posting of the reversal, where it holds one) are another payment's story, set
+  aside on both sides; the item says so in its evidence, and its step says so apart ("Separately"). The same holds when
+  the payment it undid is another 835 of the payer on file that EMA posted under such a number: that 835's answer is set
+  aside with its reversal, and the step names that 835 (a reversal of the item's own payment is the payer's word on it,
+  as before). Where EMA never
+  posted the reversal, the step says EMA still holds the money the 835 took back and to post the reversal, so that
+  posting the item's own money again never leaves EMA holding both. EMA's posting of the reversal may sit under the
+  reversal's own number, under no 835's number, or under another check of the payer (the payment's own, filed there by
+  mistake) from the day the reversal came to 30 days after it; a person's back-out later than that is never read as
+  it. A check
   EMA posted in full (within C4's rounding) to other lines or claims holds no money to post: its lines are counted on
   their own row, "Posted by EMA to other lines of the same check", with their lines and dollars: a posting to move in
   EMA, not money to recover, said beside the money on the table and never in it. A check posted short overall is money
   to post up to its shortfall, the rest on that row; one EMA holds nothing under stays money to post. What the claims
-  explain is counted apart on the payments row, with its dollars.
+  explain is counted apart on the payments row, with its dollars. Detection reads a payment whose own number EMA carries
+  only as $0 rows (it posted none of the money there) like one EMA never posted under its number: when the payer EMA
+  names on that $0 row posted the payment's claims under another number, for their amounts, from a week before to 120
+  days after the payment, the payment is posted, never "posted short". Another payer's money there never counts. When
+  only some of its claims are posted elsewhere, the claim-by-claim reading counts that payer's postings under another
+  number on each claim, wherever EMA files the payer on the claim (a supplement's 835 can say it paid first while EMA
+  files it second), and the item names only the claims EMA lacks. Any payment's own payer, as EMA names it under the
+  payment's number, is read the same way.
+  Detection's list also sets a payer's check EMA over-posted against a payment of the same payer within 60 days that EMA
+  never posted or posted short, but only when the two touch: a bill both pay, or the money EMA holds under the over-posted
+  check beyond what that check paid sits on the other payment's claims or on its patient (the payment posted under the
+  wrong number, or on the patient's other visit). An over-posting on another patient's claim never makes a payment's
+  item smaller: that payment is listed for all EMA lacks, and the over-posting is counted on its own. Nor does a
+  reversal of another payment that EMA did not post under the reversal's own number (it reads as EMA holding more than
+  that remittance paid): when it undid a payment no 835 carries (set aside above), what EMA did not post of it there is
+  never set against an earlier payment of the payer it did not undo. Only that: what else EMA holds under that
+  remittance's number (the earlier payment's own money, filed there by mistake, whether or not EMA posted the reversal
+  there) can still be set against that payment. A payment the payer made again after it, which EMA never posted, can
+  still be set against it: EMA's posting of the payment it reversed stands for the new one. The audit sets no check
+  against another.
 - **The four denial codes it left out.** 246 (a code reported for information) stays out. 209 (the patient cannot be
   billed; it may go to a next payer) is counted as a second payer never billed when a second payer that is not Medicaid
   is on file and nobody else answered, even when EMA wrote the balance off. 24 (capitation) is a denial like any other,
@@ -1153,7 +1528,7 @@ server's: on the Vercel site the page says so, and the exports keep going to the
 
 With a fax line connected, an appeal goes to the payer in one click and is chased until the claim is paid or decided.
 
-**One click.** On any list (the Worklist, a claim page), tick the items, or the box at the top of the list for all of them, and press **Appeal by fax**. Or press **Appeal everything appealable** at the top of the Worklist (or the Faxes page): every open item an appeal letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. For each item the site:
+**One click.** On any list (the Worklist, a claim page), tick the items, or the box at the top of the list for all of them, and press **Appeal by fax**. Or press **Appeal everything appealable** at the top of the Worklist (or the Faxes page): every open item an appeal letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. A Left out line names every such item it does not send, with why (paid, waiting, settled in EMA, likely paid, a follow-up due, check first and the rest), each opening its panel. For each item the site:
 
 1. reads the visit note from EMA where the appeal rests on it (a medical necessity or level denial, a bundled visit, a bundled procedure);
 2. has Claude review the note and write the paragraphs that justify the claim, quoting the note;
@@ -1174,7 +1549,11 @@ An item that cannot go is held, with why:
 - the remittances are more than two weeks behind (No appeal on old data, above): "Still unpaid in EMA: fax it anyway";
 - the letter still has blanks, the practice's details are missing, or this site is not the one that sends faxes.
 
-Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed.
+Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed. Nor is an item the lists
+call "Follow up" or "Check first" ever faxed in bulk, even from a list drawn before the newest analysis: its panel says
+what to do first. A person's own fax from an item's panel goes by the appeal the item is about, whatever the lists call it
+now: an appeal whose every fax failed is offered "Send the appeal again" once its follow-up came due too. An item whose
+panel says to check it first offers no fax there, even on a site whose newest analysis ran before that rule. Once a person presses "Checked: still unpaid, fax it", the fax goes: the send reads the item's state only for a later window's kind (an item open only under a later corrected-claim limit or window to dispute), never for its check first.
 
 **Setting up the line (once).** The service is SRFax (srfax.com): HIPAA plans, a business associate agreement for healthcare accounts, sending and receiving by an API. Sign up for a plan with a fax number, sign its business associate agreement, then set in the host's settings and redeploy:
 
@@ -1231,11 +1610,15 @@ Every day (whoever works the claims):
 1. Open the site. It opens on Today. If a yellow "Before you start" line is at the top, the numbers are behind (usually no new remittance files): tell the billing lead, then carry on.
 2. Start with Most likely to win at the top of Today: press Start and work the items in order (the likeliest wins first; a red "Closes in N days" marks one whose window closes within a week). A row with a red box (SKIN SUB, 77600 RADIATION, RADIATION, BILL THE PATIENT) is seldom worth the time: press its Let go or Billed the patient once it is dealt with, or Hide flagged to keep them out of the way. Then work the plan from the top. Step 1 is always what closes within seven days. Press its button: the Worklist opens with exactly those items, soonest first, flagged items last.
 3. Open an item. The box at the top says what happened, what to do, what you need and the date. Do it in EMA or the payer's portal, then press "Mark sent and open the next". Use "Started" for something you began and will finish later, "Let go" for something not worth pursuing, and "Lost" when the payer upholds its decision. A claim the payer never answered, or one rejected before it reached the payer, is let go or marked lost one at a time, with a note saying why. Paid is set by itself when a later remittance pays.
-   A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too.
+   A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too. A Medicaid plan's member is never billed for a missing referral: the item asks for the retroactive referral and the corrected claim (its hint, "Who should pay ... What to fix", says so too and never offers a bill), and is worth what the plan pays for the service once the referral is on the claim (its own rate, where one is on file), not the charge it put on the member (the judge's reads of 11 Dec 2026). A Medicaid plan's own rate is read from its own lines only: five clean lines make a rate, and fewer that agree (at least two at one amount, more than half of them) count as its own too, and where the year's own lines do not agree, or there are none, the nearest other year's that agree. The year's own lines that do not agree size nothing, however many there are: another year's agreeing amounts size the item, and with none it keeps the charge (the review of 14 Dec 2026). This holds only for what a Medicaid plan put on the patient (these items). Every other item, a Medicaid plan's other denials among them, is sized by the middle of the year's own lines before another year's amounts. One of them is the plan's answer that the clinician's contracted rate is not on file (CO-147). It is read from the plan's own lines only, and keeps that order. When three or more of the year's own lines do not agree, its size is not known: their middle comes first, and lines that do not agree size nothing for a Medicaid plan. When the year has only one or two such lines, or none, the nearest other year's agreeing amounts size it. The plan often paid such a line, at a rate without the contract, so the item is the gap between that figure and what the plan allowed: another year's amounts can call a paid line short there (the review of 14 Dec 2026). Another plan's amounts and Medicare's fee schedule never size these items or that line.
    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+   An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first. A main procedure the payer answered on the claim with nothing paid and no denial reason (only the contract's write-down of its charge) is on the claim: the step says to ask the payer why it paid nothing for it, and to let the add-on go too if that stands, never to send a corrected claim adding it.
+   A procedure denied as inside another surgery's global period (CO-97 with M144, pre- and post-operative care in the surgery's payment, or N525), billed without modifier 79 while another line of the same claim and day was billed with 79 and paid, lacks only the 79: the paid line shows the visit's procedures were unrelated to the earlier surgery. A line billed with 58 or 78 is never read so: it says itself how it relates to that surgery, and it stays an appeal argued as billed, by the appeal's own date (for Medicare, the redetermination's), as below. The line lacking only the 79 is listed as a modifier to fix ("Fix and resubmit"), never as a bundled procedure to appeal. For Medicare Part B the step asks for a reopening (a clerical error, within a year of the remittance) to add 79, naming the paid line, and if the reopening is refused, a redetermination with the operative note by its own date. Its steps also say where the 20 percent coinsurance goes once Medicare pays: to the supplement Medicare crossed the claim over to (check that it arrives), to the secondary payer EMA names, or else to the patient's secondary payer if there is one, or the patient. A patient Medicare's remittance marks as a Qualified Medicare Beneficiary (remark N781, N782 or N783 on the claim's lines) is never billed it: the step says to bill it to the patient's Medicaid. For other payers it is a corrected claim adding 79, let go if the note shows the line was part of the earlier surgery's own care; past the plan's corrected-claim limit, inside its window to dispute, the dispute asks for the line with 79 added, never as billed. No bulk appeal takes it. A global-period denial with no such paid line stays an appeal. Where the remark is N525, or M144 with an earlier surgery on file whose global period covers the date, its argument is modifier 79, never that the codes are separately reportable. Its packet's letter argues the same, with the operative note: the line was unrelated to the earlier surgery (named where it is on file), so it takes 79, in place of a 59 or X modifier the claim carried, or as billed where the line already carries 79. A line already billed with 79 is never told to add it: its step asks for the operative note showing it was unrelated, and says a corrected claim (a reopening for Medicare) can only point the unrelated problem's own diagnosis to it, or put 58 in place of 79. A procedure inside the earlier surgery's global period that was not unrelated to it can still be paid outside that surgery's payment: one staged or planned at that surgery, or more extensive than it (a wider re-excision for margins), takes 58, and a return to the operating or procedure room for a complication of that surgery takes 78, where the payer pays that. Every step and "What to do" of a global-period denial names them beside 79; only that surgery's own care is let go. For Medicare Part B a line already billed with 79 is worked by a redetermination: its item box and the export say "File a redetermination with the operative note", and, where the note shows the line was staged or planned at that surgery, a reopening to put 58 in place of 79; a plan's line keeps its appeal. A procedure inside another surgery's global period, or bundled into a same-day procedure, is listed as "Appeal on the coding rules", which says what it needs: the operative or procedure note for the date of service, from EMA, which its letter attaches (the letter cites the coding rule). It never says "Nothing extra". A line already billed with 58 or 78 says itself how it relates to that surgery, so it is argued as billed, with the operative note: its letter, its step, the note review and "What to do" ask the payer to reprocess it as billed, and never say it was unrelated or that 79 was left off the claim. 79 takes its place only where the note shows the line was unrelated. A 78 the payer does not pay, or a complication treated without a return to the operating or procedure room, is let go. Past the window to appeal, its corrected claim can change only that modifier or the diagnosis pointed to it: as billed, a corrected claim changes nothing. For a line billed with none of 79, 58 and 78, the letter asks for 79: where the note shows 58 or 78, change the letter or send a corrected claim. The letter never says no NCCI edit bundles the codes, nor a separate lesion, site or session. The note review is asked the same question, and the item's and the export's "What to do" say it too. M144 with no such surgery on file is read as a procedure bundled into a surgery of the same day (payers use M144 for that too): its argument is a separate lesion or site, and the step says 79 is right instead if an earlier surgery not on file covers the date. The payer's earlier payment of the same code on a day whose surgery's global period covers this date (that surgery's own payment) is never cited as the payer paying the code.
+   A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
-4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. An item's row names the same kind of work as its list and count: a denial only EMA shows (no remittance on file) is sorted as a whole claim's denial is, by what it needs (a corrected claim, or the kind of work its reason names). About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+   A denial's amount is what the payer would pay if it changed its answer, the same in the list and in the item. Where the payer's own answer put a price on the line (the charge less its contractual reduction, CO-45, and any multiple-procedure cut, CO-59, and the rest denied), that price is the most it is worth, whatever the payer usually pays for the code: a biopsy the payer priced at $95.40 and denied for authorization is worth $95.40. The item's proof names the charge and each cut with its amount, so a person can check the price to the cent. Any other denial is worth the payer's usual rate for the code and the units billed. Where the payer has no usual rate for the code in the year of the service, its own amounts of that year come first: a few that agree, else the middle of three or more of its lines that year, before another year's amounts or Medicare's fee. Those are the lines of the same plan: an employer plan or product the payer pays on a schedule of its own never sizes another plan's denial. Where the payer's usual rate rests on too few lines (fewer than 20), what it allowed the same patient for the same service (the same code and modifiers, the same plan and clinician, the same setting) on another visit within 60 days that year is the plan's price for that member then, and sizes the denial: a visit denied as bundled, allowed $58.35 on the patient's visit a week later, is worth $58.35. A visit in another setting is never that price (an office visit is not sized by a visit billed from a hospital department, which is paid less), and where the payer pays PAs and NPs by the office's state, neither is a visit at an office in the other state. A procedure denied beside one worth more that the payer paid the same day is the day's second procedure: worth the payer's share for a later procedure (Medicare's is half). That holds when Medicare split the claim in two (remark MA15) and paid the other procedure on the other part, as with a lesion billed twice, one line denied as the other's duplicate: reopened, the denied lesion is paid at half.
 5. Follow-ups appear on Today as their own step once something sent more than 30 days ago is still unpaid, counted from the day it was sent to today. While the remittances are behind they still appear, with a line saying so: check EMA or the payer's portal before asking the payer again.
 6. To look up one claim, type its claim ID (as EMA shows it; the start of it is enough) or the payer's claim number in "Find a claim" at the top. It opens every remittance the payers sent for that bill, oldest first, line by line with every adjustment and remark in words, whatever its status, plus the EMA rows; "Export every line" saves it as a spreadsheet. From an item, "See the whole claim" does the same.
 7. The category tabs (Denials, Bundling & modifiers, Downcoding, Contracts & underpayment) show the same work by category. The red number on a tab is what closes there within 7 days. On each page the boxes at the top filter the list (closes in 7 days, window open, to decide, sent, window closed); a line under "What to do" lists one kind of work, and clicking it lists those items and the reasons behind them. "Start with what closes first" opens the first item. A click on the red number opens just those items. Fees & takebacks opens on the takebacks of the last 90 days, to check against the payer's letter; "Payment fees" lists each payer that took fees, and opening one gives its letter asking for direct deposit with no fee. Send it, then press "Mark asked".
@@ -1246,13 +1629,18 @@ The steps below describe the same work in more detail. The earlier Appeals queue
 
 1. Alerts (under More, and the Alerts button at the top): read what changed. Acknowledge what you have seen.
 2. Worklist: everything appealable or correctable, most likely to win first (the Order menu has the others, soonest deadline first among them), 20 at a time with "Show 20 more". Each row says who it is about. With `REMITWATCH_SHOW_PHI=1` that is the patient's name and member number, the search box finds a patient by name or member number, and clicking a name lists everything in the queue for that patient (the same name and member number; a patient with two insurers appears once for each, and the name search finds both). With it off (the default) the row shows initials, and the claim ID beside them is the Claim ID to search for in EMA. Every row shows its patient (the owner's decision of 7 Dec 2026: "we should be showing ALL of them"). A row with no remittance of its own takes the name from the first source that has one: a remittance of the same claim ID, then the 837 the practice sent for it (with the member ID it was billed under), then a remittance of another claim of the same EMA patient, then EMA's A/R report (by claim ID or EMA's claim link), and last, on the server, the 837 of the patient EMA's Production report keys the same way (name and birth date), for a line EMA's postings know only by its claim link. Payers spell one patient several ways: the newest spelling is shown when every spelling has the same surname (read with or without its apostrophe or space: O'TESTER and OTESTER) and the same first given name; a middle name only one record gives, an initial for the name it starts (E and ECHO), or a suffix only one record gives, changes nothing. Anything else may be two people and shows no name rather than guess: a parent and a child under one surname, a first name written two ways (ERIC and ERICA, BILL and WILLIAM), two different second given names (two sisters ALPHA BRAVO and ALPHA CHARLIE, middle initials E and F), a second surname added, two suffixes (JR and SR). A name found through EMA's Production report comes from another claim's 837, so the row shows the member ID EMA holds for its own claim, never that 837's. A row about no one claim says what it is about instead of a name: "Many claims" for a payer's pattern (the owner's contract questions, a routine rate), "Payment of <day>" for one payment (a vendor's fee, a remittance EMA has not posted, a takeback). "Name not on file" (names on) is a claim nothing RemitWatch has read names yet (no remittance, no 837, no A/R report): look the claim up in EMA by its number or date of service. Each site reads again, once, every 837 it still has a copy of (the server: its Dropbox mirror and the uploads; Vercel: Dropbox), to fill in the names of the 837s read before 7 Dec 2026. An 837 a site has no copy of (one pulled from TriZetto's folder, or on Vercel a first load's zip) keeps no name: on the server its claim takes the name of another 837 of the same patient (matched by name and birth date in coded form), else the other sources'. The A/R report's names come with its next export. Export CSV gives the same list for a spreadsheet, with the patient columns only when names are on.
-3. Correctable errors (modifier 25 missing, 57 used on a 0 or 10 day global, missing modifier remarks): submit corrected claims from EMA, then mark the finding "appealed" so the later payment is credited to the fix.
+3. Correctable errors (modifier 25 missing, 57 used on a 0 or 10 day global, missing modifier remarks): submit corrected claims from EMA, then mark the finding "appealed" so the later payment is credited to the fix. A visit billed with no modifier inside the same clinician's earlier surgery's global period, with no procedure that day, is a post-op visit: its step, its packet and its "What to do" say 24, only where the note shows a problem unrelated to that surgery, never 25 (Medicare Part B by a reopening); a post-op visit of that surgery is in its payment and is let go.
+   A visit billed with 57 beside a 90-day surgery and denied as bundled says "Check the note first", at $0, when the same clinician biopsied the patient on an earlier day in the 60 days before, or did Mohs surgery or another 90-day surgery after such a biopsy (the same series) (Dec 11, 2026). The decision for surgery was made then, so the visit is the surgery's pre-op care inside its global package, and the payer owes nothing for it. Read the note: if it shows only the planned surgery, Let go with the reason "pre-op visit inside the global period"; if it shows a separate new problem, 25 fits, not 57: send a corrected claim with 25 (or appeal with the note when that problem led to the decision for another major surgery that day). Another clinician's earlier biopsy (a referral) leaves the surgeon's visit the decision, and the item is the appeal it was. So does another clinician's biopsy on or after the same clinician's latest biopsy or surgery (a new lesion, referred), and a Mohs session or surgery with no biopsy by the same clinician before it in the 60 days (it may be another lesion's). Work already on file and a person's status decide first.
 4. Appeals: open the finding, build the packet from the visit note, send it through the payer portal or fax, mark "appealed".
 5. When a payer upholds its decision, mark "lost" with a short note. When a payment arrives the finding is closed as Paid automatically: on the same claim, on a corrected claim under a new bill number, or from another payer, for the same patient, date, code and units. The Status menu at the top shows what was resolved, and the finding says how. When the match is close but not certain (a different member number, a code that is often paid twice in a day such as a Mohs stage, fewer units, a payment made before the denial, the service processed to the patient's deductible, or a payment EMA shows but no remittance does), the finding stays open with a yellow note under its title, for example "Possibly paid on claim ...". Check that claim; if it paid this service, mark the finding Paid. When EMA posted that claim's check to the denied service itself, and the remittance on that check pays the same patient, date of service and code after the denial, exactly the amount EMA posted, the finding shows as Done on its own, with that remittance line and EMA's posting as its proof. If the payer allowed less there than its usual rate, the finding stays on Work now for what is left, with that payment as its evidence: ask the payer to pay that claim at its rate. A corrected claim sent under the patient's own member number is closed as Paid on the other claim instead (above), with what it paid recorded as recovered, whatever the payer's rate: when it paid less than that rate, set the finding back to To do and ask the payer for the rest. If the site closed something it should not have, set it back: once you change a finding the site closed, it stays as you set it. A payment the site finds on a finding you marked lost or dismissed shows as a yellow note and does not change your status. A payment the payer took back no longer counts. A payment only counts once its remittance is in the Dropbox folder (or the EMA exports are): when the newest remittance there is more than ten days old, every findings table says so, because anything paid since then still shows as open. For what is still unpaid today, the A/R report in EMA is the record; this site's value is the money A/R does not show (underpayments, downcodes, bundling, and denials that were written off).
 6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
    share paid back by payer, and the downcoding rate per payer over time.
 
 Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. A claim already past its due date when it is found is not added, as no one-off finding of it would be made. The finding's note says how many lines it leaves out this way. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers.
+
+A line paid short once on a claim whose other line is in such a finding is not appealed on its own when something shows the payer priced it on that lower schedule too: it is paid the same share of its own rate as the finding's code, its code is paid the same amount on the finding's other claims, or the claim, like the finding's claims, is missing the sequestration (CO-253) the payer takes on its standard claims. The finding says which. A line whose code the payer paid in full on the finding's other claims, at an amount and share of its own, stays an appeal of its own. Such a line becomes a finding of its own code for the owner, beside the claim's finding, with its own dollars and window. Its title and its step name the claim's finding, and the claim's finding names it, so the owner asks the payer once about every line of those claims. A finding at 85 percent of the rate (a PA's or NP's rate) or at half (a second procedure that day) is about its own lines, not the claim's schedule, so a line beside it stays an appeal of its own. A line a biller already worked keeps its item.
+
+A PA or NP is held to what the payer pays the clinician now, read across every code. When the clinician's paid lines with a plan, from a date to the newest, are all at one share of the plan's rate (five lines or more), a line at that share is not appealed on its own. On a Medicare Advantage plan, 85 percent is what Medicare pays a PA or NP: once those lines were paid on two remittances or more, for two days or more, it is the plan's pricing of the clinician now, even where the plan paid the clinician in full before, so nothing is listed. A commercial plan's rate for a PA or NP is its contract's, so its 85 percent is still short, as before. Any other share below the rate is a level of the clinician's own: the line goes on the clinician's review for that payer (a contract or credentialing question for the owner, with its dollars), not on a biller's list. Where the payer pays other PAs or NPs the same share, the review says so: it is probably a second PA or NP rate of the payer's, and the owner checks once which rate the contract gives the clinician. A line paid 85 percent here and there among full payments is still short, and so are the visits of one remittance paid 85 percent after full payments, until a later remittance shows the plan kept paying so. So is a line of a payer that pays PAs and NPs by the office's state, where that state's rate decides.
 
 Contract findings (Anthem commercial visits at 59 to 72 percent of Medicare, Medicare Advantage below Medicare) and payment fees go to the practice administrator, not the billers.
 
@@ -1262,11 +1650,21 @@ Each finding shows its filing date and where the window comes from. Read in the 
 
 A claim fixed and sent again runs on a different clock from an appeal. Where the payer publishes it, the finding's date is that clock: Medicare Part B takes no corrected claims, so a clerical error (a wrong or missing modifier or code) is fixed by a reopening within one year of the remittance, information or records the claim lacked go in a redetermination within 120 days (a reopening takes no documents), and a claim returned as unprocessable (remark MA130, on the line or the claim) needs a new claim within one calendar year of the date of service; the instructions on the item say which; Humana Medicare Advantage takes a corrected claim within one year (its tip sheet counts from the original determination, its manual's filing limit from the date of service, so the earlier date is shown); Anthem Medicare Advantage within 365 days of the date of service; Humana's Kentucky Medicaid plan within 365 days of the date of service (marked not confirmed, because the remittance does not say whether the member is in the Kentucky or the Indiana plan, and Indiana's limits are shorter). For other payers the participation agreement sets the corrected-claim limit, usually counted from the date of service and often 90 days, so the finding keeps the appeal date, says so, and counts on the Data tab as resting on a window not yet confirmed. UHC Integrated Services (Wausau) is treated like UMR: UnitedHealthcare's 12 months, not confirmed for the plan itself. A participation agreement can set different periods for anything here, so treat the dates as estimates. To change a window, edit `APPEAL_RULES` or `CORRECTED_RULES` in `remitwatch/codes.py`.
 
+A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day (the export's "File by" is the same day, and its "What to do" the corrected claim), and its next step says not to appeal and what the corrected claim changes. "Fax it to the payer" holds it: no appeal is faxed for it. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. For a procedure the payer put inside another surgery's global period (CO-97 with N525, or with M144 after an earlier surgery on file), it is modifier 79, never 59 or XS, as the appeal argued; for a procedure bundled into a service of the same day, it is XS (or 59) where the note shows a separate lesion or site. The item's last day is the same as before.
+
+The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance; Humana Medicare Advantage takes a corrected claim within one year of the date of service and a claim dispute within 18 months of its answer). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. A person's Started keeps the dispute, dated by the dispute window, after the next analysis too: its step, its packet, its kind of work in every list and count, the export's What to do, its File by and the fax from its panel stay the dispute's (the review of 14 Dec 2026). The same holds the other way round, for an appeal's denial a person started past its window to appeal (a corrected claim), and under the other rules that keep a denial's own work (a person's reopen, a follow-up date with nothing sent since the answer, a claim sent again unchanged, and traditional Medicare's own denial that another payer answered: its kind of work, packet, What to do and fax follow its later window too). For an item a biller files, the export's File by is the day the row's Due column shows: our target while it is open, then the payer's own limit, then a later window still open, whatever rule keeps the item on Work now (for an item let go under the owner's skin substitute policy, the last day still open); once every window has closed, the last of them. Two rows differ, by design: an item waiting on the payer with a follow-up date shows that date in its Due column, while its File by stays the day to file by; and a routine-rate review (the owner's work) is dated in the export by the first of its claims still open, which its row shows only when the Worklist is filtered by a deadline (without one, the row shows the review's own date). Where that corrected-claim limit is an estimate, not confirmed for the payer (for example a guide's example of an agreement's limit, marked "not confirmed" in the filing window), the step and the export say so: if the participation agreement allows a corrected claim later, send one instead. Where the limit on file only stands in for the participation agreement's own, which is not on file (UnitedHealthcare's and the Federal Employee Program's, marked `agreement` in `CORRECTED_RULES`: the date shown is a common 90 days), the step says that too, and asks first to check the agreement: if its limit has not passed, send the corrected claim with the fix; if it has, the dispute (the review of 11 Dec 2026). Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. A visit with modifier 57 beside a 90-day procedure is disputed as billed where the note records the decision to operate at that visit, or with modifier 25 in place of 57 where it shows a separate problem instead. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79; modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period; modifier 25 added to a visit billed with no modifier beside a same-day procedure, or 24 for a post-op visit with no procedure that day, only where the note shows a problem unrelated to the surgery; or what a missing-information remark says the claim lacked: the diagnosis of the condition treated, listed first (remark M76 or MA65, among others; the step, the letter and the export read one table of these remarks), the billing provider's taxonomy, or the referring or ordering provider's name and NPI. Its packet and the export say the same, and the packet never says the claim was billed correctly. A remark that asks only for records is disputed as billed, with the records. The item's last day is the same as before. Traditional Medicare (a claim returned as unprocessable, MA130, has no appeal rights) keeps its own routes, and a payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before. An item analysed before detection kept which route its last day belongs to is read the same way from the payer's rules.
+
+A modifier denial the payer itself pays as billed. Some plans deny a line for a missing or wrong modifier (CO-16 with N822, for example a visit billed with modifier 57 on a surgery day) and later pay most such lines as billed: on the original claim, the modifier unchanged, with no corrected claim. Detection reads each payer's own record for the denial: its other lines of the same code (every level of an office visit counts) with the same modifiers, denied with the same reason and remark, then paid as billed by a later answer, against those it paid only once corrected (a replacement claim, or other modifiers). Where it paid at least three as billed, and more than it paid once corrected, the new denial is not a billing error to correct. Its step asks the payer to reprocess the line as billed, with the visit note, names how many it paid that way and the newest one, says one request can list every denial like it still open, and says not to send a corrected claim changing the modifier. Its kind of work is "Appeal with the visit note", its date is the payer's window to dispute, and its packet is a dispute that names the payer's record. If that window closes while a later corrected-claim limit is still open, a corrected claim goes only where the note shows the modifier was wrong; otherwise the item is let go. A payer that paid the earlier ones only once corrected, fewer than three, another payer's record, Medicare Part B (its clerical fixes have their own routes) and a payer that takes no appeal of a claim denial keep the corrected claim, as before. A visit billed with 57 on a day whose procedures all have a 0- or 10-day global period never takes the payer's record of its major surgery days: 57 (the decision for a major surgery) does not apply to that day, so its step is the corrected claim changing 57 to 25, naming the day's procedures. Its packet's correction instructions and the export's "What to do" say the same: 25 in place of 57, never a modifier added beside it. Medicare Part B makes that change by a reopening, and its step says so. The Worklist export's "What to do" reads the same evidence as the step for a modifier denial and a visit billed with no modifier, so it says what the item box says: the line as billed, the 79 a paid line of the same claim carries, 25 in place of 57, or 24 for a post-op visit.
+
 How a date is counted. A window the payer states in months or years is counted in calendar months to the same day of the month (Humana's 18 months from May 24, 2025 end on November 24, 2026; two years from March 5, 2026 end on March 5, 2028), or on the month's last day when it has no such day (18 months from August 31 end on the last day of February). A window stated in days is counted in days. Medicare Part B's 120 days for a redetermination run from receipt of the remittance, which the regulation presumes is 5 days after its date (42 CFR 405.942(a)(1)), so the date shown is 125 days after the remittance. A window is open through the whole of its last day where the practice is: the site's "today" is the date in `REMITWATCH_TZ` (Eastern unless set), so an item due today stays listed, and Appeal by fax works, until midnight there.
 
-A line Medicare denied that another payer answered afterwards (the owner's decision of 29 Nov 2026). When traditional Medicare (a Medicare contractor or Railroad Medicare) denied a line for a reason that names no other payer, and another payer answered the claim after it (Medicare's own crossover to Medicaid or a supplement, or a claim sent to that payer), the item stays in Work now while Medicare's own last window is open, even after the other payer's window to dispute its answer has closed. Its next step is the one Medicare's answer takes for its reason: an appeal (a redetermination), a decision first (a benefits check, for example), or a reopening of a clerical error, and the reopening once only it is left; while the other payer's window to dispute its answer is open too, the other payer's answer is named beside it. A short payment Medicare made is kept open the same way, and the words say Medicare's payment still stands, never a denial. Once Medicare's window has closed, the other payer's answer is worked while its own window is open, and the item closes on the later of the two dates. A Medicare denial whose reason names another payer (CO-22, 24, 26, 27, 31, 32, 33, 109, 177, 200, B9, B11, or the remark N418, a misrouted claim) and every first payer that is not Medicare itself, Medicare Advantage included, close when the other payer's window closes. An answer that came on Medicare's crossover says that Medicare itself sent the claim on: nobody rebilled it, and the crossover is never counted as a day someone worked the item. Three things keep the old rule for such a line, so it is never reopened for Medicare's appeal: a decision not to appeal on file (EMA's billing note), Medicare's own reversal of the line, and the archive's likely payment (checked first). Where the other payer takes no appeal of a claim denial (Kentucky Medicaid), its window is named as the time to send it a corrected claim, never a dispute. While the other payer's window keeps the item open after Medicare's has closed, that later day is the item's last day in every figure (at risk, lost, the weekly self-audit).
+A window that runs from the payer's original determination (Humana, UnitedHealthcare and the plans it runs, Aetna, Cigna, CHAMPVA) is counted from the first time the payer answered the service with nothing paid. That is its first denial with the same reason, or its first answer of the same claim whatever the reason: the same payer claim number, or the same claim received on the same day. A reprocessing of a claim the payer already answered does not start the window again, even when it gives a new reason (the judge's reads of 11 Dec 2026). A claim the payer received again, such as a corrected claim it answered as a claim of its own, has its own window.
+
+A line Medicare denied that another payer answered afterwards (the owner's decision of 29 Nov 2026). When traditional Medicare (a Medicare contractor or Railroad Medicare) denied a line for a reason that names no other payer, and another payer answered the claim after it (Medicare's own crossover to Medicaid or a supplement, or a claim sent to that payer), the item stays in Work now while Medicare's own last window is open, even after the other payer's window to dispute its answer has closed. Its next step is the one Medicare's answer takes for its reason: an appeal (a redetermination), a decision first (a benefits check, for example), or a reopening of a clerical error, and the reopening once only it is left; while the other payer's window to dispute its answer is open too, the other payer's answer is named beside it. A short payment Medicare made is kept open the same way, and the words say Medicare's payment still stands, never a denial. Once Medicare's window has closed, the other payer's answer is worked while its own window is open, and the item closes on the later of the two dates. A Medicare denial whose reason names another payer (CO-22, 24, 26, 27, 31, 32, 33, 109, 177, 200, B9, B11, or the remark N418, a misrouted claim) and every first payer that is not Medicare itself, Medicare Advantage included, close when the other payer's window closes. An answer that came on Medicare's crossover says that Medicare itself sent the claim on: nobody rebilled it, and the crossover is never counted as a day someone worked the item. Three things keep the old rule for such a line, so it is never reopened for Medicare's appeal: a decision not to appeal on file (EMA's billing note), Medicare's own reversal of the line, and the archive's likely payment (checked first). A billing note on the line that no reader could classify, written from Medicare's answer on, may record the reopening or the appeal already sent: the item says to read that note first, names Medicare's window as the work after it, and is never sent in a bulk appeal (the judge's reads of 11 Dec 2026). A note written after the answer, with a date of its own, holds the item a month first, as such a note does on any item, but never past two weeks before Medicare's last window closes: a note written later than that is read now, on Work now (the review of 11 Dec 2026). Where the other payer takes no appeal of a claim denial (Kentucky Medicaid), its window is named as the time to send it a corrected claim, never a dispute. While the other payer's window keeps the item open after Medicare's has closed, that later day is the item's last day in every figure (at risk, lost, the weekly self-audit).
 
 A credit the patient settled (the owner's decision of 4 Dec 2026). When every payer's answer to a service paid nothing and said the claim is not that payer's (another payer covers it, not its member, outside its coverage dates: CO-109, 22 and the like) or the service is not covered (96, 204, 49), and EMA shows the patient paid for that service with no insurance money and nothing left, the credit balance on that line is done: the patient settled it, as a denial the patient paid in full is, and no refund is due. Its proof is the payers' answers and EMA's postings (rule credit_settled_by_patient). A denial of the same service waits under the credit at $0 and is counted there once, but only when every reason it gives is one of those. A denial with any other reason on any of its lines is listed on its own, for example a 16 to correct and send again, whether the 835 or only EMA shows it. So is a denial with a line that has no reason on file. A credit stays listed when any answer gives another reason (45, 16, 252, A1 and the rest put the money on the practice, so the patient may be owed a refund), when a payer paid something, for a Medicaid plan's member, and when the owner's switch patient_paid_settles is off. An answer that names another payer to bill (by its name, its payer id or both) does not keep the credit listed while that payer has not answered the claim: a refund takes money from the practice (the owner's decision of 4 Dec 2026). A hold for that case is built and switched off (`NAMED_PAYER_HOLDS` in `remitwatch/states.py`). Switched on, it lists the service as it was before this rule until the named payer answers. The named payer has answered when an answer to any submission of the claim came from it (its name or its payer id), or from the same kind of plan of its own company. A company's other plan is another payer: its commercial plan's answer is no answer of its Medicare Advantage or Medicaid plan. A payer that only shares its first word has not answered either. An answer that names a Medicaid plan to bill keeps the credit listed, switch or not: the patient is that plan's member. A Medicaid plan is known by the word Medicaid or by a Medicaid brand that names no other kind of plan (Aetna Better Health, UnitedHealthcare Community Plan, Humana Healthy Horizons, a state's own program name: `MEDICAID_BRANDS` in `remitwatch/codes.py`); a company's name alone, or a name that says Medicare or Advantage, is not one.
+
+A credit only a second charge makes (Dec 11, 2026). EMA sometimes posts a service's charge a second time on the patient's side, without the claim's link, and then takes it off the patient's balance, or the patient pays it and the payment is taken back. A claim line's balance takes that patient money off but never adds the second charge, so EMA shows a credit that does not exist. When the claim's own line is settled by itself (its charge equals what insurance paid plus the payer's reductions, to the cent, or it holds no charge at all) and the patient's postings without the link bring the second charge to $0, the credit is done: there is no credit (rule credit_settled_off_claim). Its proof is the claim's line and the patient's postings, reconciled to the cent. A patient who paid cash on the second charge, when the payer put nothing on them, may be owed a refund: that credit stays listed. So does a credit where the claim's own line is still open, or where the patient's postings leave part of the second charge open.
 
 A payment below the payer's own rate found too late. A payment short of the rate the payer pays on its other claims, a routine-rate review, a clinician's rate gap and a repricing request are listed only while our target date for them is ahead. One found later (often because the payer's rate became clear only from its later payments) is not listed: the Data tab counts it, by kind and payer group, with its dollars, and says how much of it is still inside the payer's own last day to ask. Whether such an item is listed while the payer's own window is open is the owner's question; until it is answered they are counted there and not listed. When none of it can still be raised, the line says so and asks nothing of anyone.
 
@@ -1275,7 +1673,8 @@ A payment below the payer's own rate found too late. A payment short of the rate
 The AWS server updates itself: a merge to main is deployed within about 5 minutes (`docs/SERVER_RUNBOOK.md`, "Automatic deploys"). On another host: `git pull`, then `REMITWATCH_COMMIT=$(git rev-parse HEAD) docker compose build` (with the commit, `/api/health` says what runs; a plain `docker compose build` shows `"commit": null`), then `docker compose up -d`, each with `sudo` where Docker is root's. The store is migrated on start. Detection keeps every status, note and appeal date across runs, including when a new rule changes how a line is classified.
 
 A release that reads more of each 837 claim file (the patient, the payer's place on the claim, the other payer and what it
-answered; since the insurer map, the plan's group, the office and the rendering clinician's taxonomy) reads every 837 file
+answered; since the insurer map, the plan's group, the office and the rendering clinician's taxonomy; since version 7, the
+referral number) reads every 837 file
 read before it again, once, on each host: the server from the copy it read, or from a file of the same name and the same
 bytes under its Dropbox mirror (`REMITWATCH_DATA_DIR`) or its kept uploads, or from a zip it holds there (a member of the
 file's name and bytes); Vercel from the Dropbox folder, by the name each file was read under, and a file that came only in

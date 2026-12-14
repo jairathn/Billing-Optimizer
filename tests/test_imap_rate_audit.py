@@ -134,9 +134,9 @@ def _shares(w: World) -> None:
 @pytest.mark.parametrize("cas, size, words", [
     ("CAS*CO*236*200.00~", 7500, "rank 2 -> 50% (this payer's usual practice)"),
     # priced by the payer at $120.00 before it denied it (CO-45 $80.00): above the plan's half ($75.00), so it was not
-    # taken as a later procedure and keeps its full rate; read against the commercial plans' share (in full), it would be
-    # sized at the plan's half
-    ("CAS*CO*45*80.00*CO*236*120.00~", 15000, None),
+    # taken as a later procedure (never cut to the plan's half), and the price the payer put on it is what reversing the
+    # denial pays: $120.00, below the full rate of $150.00 (detect.answer_price, the check of 11 Dec 2026)
+    ("CAS*CO*45*80.00*CO*236*120.00~", 12000, "the payer's own price on this answer"),
 ])
 def test_a_denied_second_procedure_is_sized_by_its_rate_bases_multiple_procedure_share(tmp_path, kind, cas, size, words):
     """A Medicare Advantage PPO filed as a commercial PPO (12) denies the biopsy beside a Mohs it paid. The biopsy is the

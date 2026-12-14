@@ -227,9 +227,11 @@ def test_member_record_and_free_reference_numbers_follow_the_names_switch_and_ba
     free-form references of a remittance reached the model under other column names. Now a member, record or
     authorization number, and a takeback's reference, read only where the site shows names; a remittance's free-form
     references, and the bank accounts, the tax id and the receiver numbers on a payment (the interchange's receiver can be
-    the practice's tax id) never, whatever the site shows."""
+    the practice's tax id) never, whatever the site shows. The review of 11 Dec 2026 (N1): the referral number the 837
+    reader keeps since its version 7 (claims_837.referral) follows the names switch as the authorization number beside it."""
     gated = ("SELECT policy_number FROM ema_rows", "SELECT auth_number FROM ema_rows", "SELECT medical_record_number FROM claims",
              "SELECT authorization_number FROM claims", "SELECT reference FROM plb", "SELECT prior_auth FROM claims_837",
+             "SELECT referral FROM claims_837",
              "SELECT note FROM spot_checks", "SELECT note FROM hide_rules", "SELECT batch_name FROM ema_rows",
              "SELECT group_number FROM claims", "SELECT group_number FROM ema_rows")
     never = ("SELECT other_refs FROM claims", "SELECT other_refs FROM lines", "SELECT payee_account FROM transactions",
