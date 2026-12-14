@@ -3919,9 +3919,10 @@ class Detector:
         group's in the nearest other year (_few_own_other_year), as _yardstick reads them for a payer that does not follow
         Medicare's fee schedule. They are the payer's own money, never another payer's: a Medicaid plan may be sized by them
         (archive_rules._det_rate), never by Medicare's fee schedule or the typical amount of its class. _yardstick reads the
-        middle of the year's own lines that agree on no amount (_own_median) between the two: that middle alone does not
-        count here (amounts that do not agree size nothing for a Medicaid plan), though usual_rate gives it before another
-        year's agreeing amounts where both are on file."""
+        middle of the year's own lines that agree on no amount (_own_median) between the two, and that middle does not count
+        here (amounts that do not agree size nothing for a Medicaid plan). The answer follows _yardstick's order: where that
+        middle is what usual_rate gives, it is no, whatever another year's lines show (the review of 14 Dec 2026, M2: the
+        year before's agreeing amounts said yes while the year's middle sized the item)."""
         if is_unlisted(code) or self._rate_kind(l) in MEDICARE_PRICED:
             return False
         pos = l.get("pos_class") or "office"
@@ -3930,7 +3931,11 @@ class Detector:
         comp = component_of(l.get("modifiers_list"))
         grp, year = self._base(l), str(l.get("year") or "")
         rg = self._rate_group(l)
-        return bool(self._few_own(rg, grp, year, code, pos, comp) or self._few_own_other_year(grp, year, code, pos, comp))
+        if self._few_own(rg, grp, year, code, pos, comp):
+            return True
+        if not comp and pos in ("office", "facility") and self._own_median(rg, grp, year, code, pos, comp):
+            return False            # the year's middle comes before another year's amounts (_yardstick): they do not agree
+        return bool(self._few_own_other_year(grp, year, code, pos, comp))
 
     def usual_rate(self, l: dict, code: str) -> tuple[int | None, str, dict | None]:
         """The payer's usual allowed amount per unit for this code, the part of it the line bills (26, TC or the whole), the

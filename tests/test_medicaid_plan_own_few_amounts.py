@@ -22,16 +22,19 @@ from tests.test_features import claim, clean_visits, svc
 from tests.test_payer_windows import _run
 
 DOS = "20260302"
+OLD = "20250303"            # the year before
 PAY = "20260410"
 TODAY = "2026-05-01"
 
 
-def _item(tmp_path, compact: bool, amounts: list[str]) -> tuple:
-    """The plan (filed MC): 25 clean visits of another code, the new-patient visits it allowed at `amounts`,
-    and the denied one (PR-288, the $210.00 charge put on the member)."""
+def _item(tmp_path, compact: bool, amounts: list[str], old: list[str] = ()) -> tuple:
+    """The plan (filed MC): 25 clean visits of another code, the new-patient visits it allowed at `amounts` (and in the year
+    before at `old`), and the denied one (PR-288, the $210.00 charge put on the member)."""
     book = clean_visits(1, 25, "99214", "223.65", "117.60", cfi="MC", plan="", dos=DOS)
     paid = [claim(100 + i, svc("99203", "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=DOS), cfi="MC", plan="", dos=DOS)
             for i, a in enumerate(amounts)]
+    paid += [claim(200 + i, svc("99203", "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=OLD), cfi="MC", plan="", dos=OLD)
+             for i, a in enumerate(old)]
     denied = claim(300, svc("99203", "210.00", "0.00", None, "CAS*PR*288*210.00~", dos=DOS, mods="25"), cfi="MC", plan="", dos=DOS)
     got = _run(tmp_path, compact, book + paid + [denied], PAY, "BIGCO HEALTH", "BIG01", today=TODAY)
     return got.pop("_store"), got["DENIED_REFERRAL"]
@@ -57,6 +60,33 @@ def test_amounts_of_its_own_that_do_not_agree_size_nothing(tmp_path, compact):
     try:
         assert "payer_rate_cents" not in json.loads(f["evidence"])
         assert f["shortfall_cents"] == 21000, f["shortfall_cents"]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+def test_amounts_of_the_year_that_do_not_agree_size_nothing_beside_another_years_that_agree(tmp_path, compact):
+    """The review of 14 Dec 2026 (M2): the year's own amounts do not agree and the year before's do. The Detector sizes such a
+    denial by the year's own middle before another year's amounts (_yardstick, _own_median), and for a Medicaid plan that
+    middle sizes nothing: the gate (Detector.own_amounts) follows the same order, so the item keeps the charge, as it does
+    with no lines of the year before. It had said yes on the year before's lines while the middle of the year sized it."""
+    store, f = _item(tmp_path, compact, ["61.40", "61.40", "58.10", "58.10"], old=["59.00", "59.00"])
+    try:
+        assert "payer_rate_cents" not in json.loads(f["evidence"]), json.loads(f["evidence"]).get("payer_rate_basis")
+        assert f["shortfall_cents"] == 21000, f["shortfall_cents"]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+def test_with_no_amounts_of_its_own_that_year_the_year_befores_agreeing_amounts_size_it(tmp_path, compact):
+    """No line of the code that year; the year before's agree: they are the plan's own money, and size its denial."""
+    store, f = _item(tmp_path, compact, [], old=["59.00", "59.00"])
+    try:
+        ev = json.loads(f["evidence"])
+        assert ev.get("payer_rate_cents") == 5900, ev.get("payer_rate_basis")
+        assert "own 2025 amount" in ev["payer_rate_basis"], ev["payer_rate_basis"]
+        assert f["shortfall_cents"] == 5900, f["shortfall_cents"]
     finally:
         store.close()
 
