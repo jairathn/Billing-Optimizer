@@ -117,6 +117,27 @@ def test_a_bonus_check_an_earlier_release_listed_leaves_work_now_on_purpose(worl
     assert summary(store)["bonus_n"] == 1
 
 
+def test_a_bonus_beside_a_claim_paid_nothing_an_earlier_release_listed_leaves_work_now_on_purpose(world, tmp_path, monkeypatch):
+    """The fund's remittance pays its $41.10 bonus beside a claim it paid $0 (a 99213 denied), and EMA holds nothing under
+    it. The rules before the bonus rule listed it 'not posted in EMA' for $41.10. With the bonus left out, the claims'
+    money is $0, within C4's rounding of what EMA holds: the item leaves Work now with the rule that took it off (the
+    decision log's 'Why did this change?'), never kept by the self-check as vanished. A bonus taken back on a check EMA
+    posted in full reaches the same rule."""
+    store, lg = world
+    tk = remit(store, trace="BONUSCHK03", paid_on="2026-03-20", method="CHK", payer=FUND,
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 0, [("CO", "97", 150)])]}, bonus("QUALITYBONUS", 41.10)])
+    load(store, lg, tmp_path, [charge(F.link_no(1)), later()], pairs(1))
+    with monkeypatch.context() as m:
+        m.setattr(ec, "bonus_claim_sql", lambda c="c": "0")       # the rules before: no claim is a payer's bonus
+        run(store)
+    assert [(f["work_state"], f["shortfall_cents"]) for f in listed(store, tk)] == [("work_now", 4110)], said(store, tk)
+    det = run(store, today="2026-05-04")
+    assert listed(store, tk) == [], said(store, tk)
+    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_bonus", det.retired
+    s = summary(store)
+    assert (s["n"], s["bonus_n"], s["bonus_cents"]) == (0, 1, 4110), s
+
+
 def test_a_payment_with_a_bonus_and_claim_money_ema_never_posted_is_listed_for_the_claims(world, tmp_path):
     """Control: the same remittance pays the fund's bonus ($50) and a real claim ($120); EMA posted neither. The claim's
     $120 is still a payment to post; the bonus is not part of it."""
