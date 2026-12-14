@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 01:14:34 +0000
+Subject: [PATCH 20/22] Money on the table: the owner's write-off pattern holds
+ a second payer's denial too
+
+The sixth review found a second payer's denial (_second_denials) held only by the owner's payer-policy decision, never
+by a write-off pattern the owner accepted, as the first payer's denial and EMA's write-off are (docs/OPERATIONS.md
+already says a pattern the owner's write-off policy accepts holds any denial). With the owner's patterns for Blue
+Cross's CO-97 and Testcare's CO-16, the audit showed $60 held beside a $10 gap; it now holds both. Testcare's denial
+alone, with nothing EMA wrote off, is held the same way, and the previous commit's second Blue Cross plan under two
+bills with the owner's CO-16 pattern is now one line held, where the 835's line under the other bill was the gap.
+
+Tests on the file, compact and image stores: 6 new, failing before the fix, and the 6 two-bill decided cases moved
+from a $10 gap to held; taking the pattern out of _second_denials again fails all 12.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 16 ++++++------
+ tests/test_audit_more_writeoffs.py | 39 ++++++++++++++++++++++--------
+ 2 files changed, 38 insertions(+), 17 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index b0de224094b2c57ee503458648c564d0b61b3ecb..7401511b69e84bca446cd35f633e77ac7df3354c 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6886,11 +6886,12 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
+     CO-16, information missing, for one): money to collect from that payer, worth the patient's share the first payer's
+     newest answer moved (PR 1-3) less what any later payer paid (in an 835, or EMA's insurance money beyond the first
+     payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
+-    (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. The owner's acceptance
+-    of the second payer's policy for the code holds it when its evidence named every reason of the lines that answer
+-    denied (`said`: {(service, answer day, claim): reasons}; _Facts.policy_holds). The second payer's money, never the
+-    first payer's ('turn': a line of its own beside EMA's write-off of the first payer's denial or a short payment on the
+-    same service: _one_per_kind)."""
++    (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. A write-off pattern
++    the owner accepted for the second payer holds it, as it holds the first payer's denial (_Facts.accepted), and so
++    does the owner's acceptance of the second payer's policy for the code when its evidence named every reason of the
++    lines that answer denied (`said`: {(service, answer day, claim): reasons}; _Facts.policy_holds). The second payer's
++    money, never the first payer's ('turn': a line of its own beside EMA's write-off of the first payer's denial or a
++    short payment on the same service: _one_per_kind)."""
+     out = []
+     for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in later.items():
+         if key in first_denied:
+@@ -6920,8 +6921,9 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
+         ln = _line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
+                               "month": key[1][:7], "cents": cents, "deadline": deadline,
+                               "denied_on": str(paid_on or "")[:10], "turn": "second"})
+-        if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (said or {}).get((key, str(paid_on), ck)) or (carc,)):
+-            ln["held"] = "reason"               # the owner accepted the second payer's policy for the code: the owner decided
++        if ln["held"] is None and (facts.accepted(grp, key[2], _first_mod(mods), carc) or facts.policy_holds(
++                grp, key[2], key[1], (said or {}).get((key, str(paid_on), ck)) or (carc,))):
++            ln["held"] = "reason"               # a pattern the owner's write-off or payer policy accepts: the owner decided
+         ln = facts.dated(ln)
+         if ln:
+             out.append(ln)
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index b1b483f2ab3ea310aba09c345fc9e99f9b8e6e86..b98f77a3296c545d45137e806d25d93a98188675 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -1228,6 +1228,29 @@ def test_two_payers_gaps_on_one_service_are_the_same_lines_the_next_week(kind, m
+     assert w["new_gaps_n"] == 0 and not w["new_big_gaps"] and [x["new"] for x in gaps(kind.conn)] == [0, 0]
+ 
+ 
++@pytest.mark.parametrize("write_off", [True, False], ids=["beside_emas_write_off", "alone"])
++def test_the_owners_write_off_pattern_holds_a_second_payers_denial(kind, write_off, monkeypatch):
++    """The world above (Blue Cross paid $20 and bundled $60, which EMA wrote off; Testcare, the second payer, denied the
++    $10 coinsurance with CO-16), or Testcare's denial alone with nothing EMA wrote off. The owner accepted Blue Cross's
++    CO-97 and Testcare's CO-16 write-off patterns: the owner decided both, so both lines are held, never a $10 gap beside
++    $60 held (the sixth review's fourth finding: the second payer's denial was held by a payer-policy decision only)."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    if write_off:
++        second_denied(c, 681)
++    else:
++        usual(c, code="11102", paid=100, charge=200, **BC)
++        remit(c, "2026-03-20", "ZZ00T0681C001", [("11102", 200, 20, [("CO", "45", 170), ("PR", "2", 10)], "2026-03-02")], **BC)
++        remit(c, "2026-04-15", "ZZ00T0681C001", [("11102", 200, 0, [("CO", "16", 10)], "2026-03-02")], status="2", **TESTCARE)
++    decide(c, "Anthem / BCBS|11102||CO-97")
++    decide(c, "Testcare Health|11102||CO-16")
++    a, got = every_list(kind)
++    want = [(K681, CAT, 6000, None), (K681D, "denial_in_window", 1000, None)] if write_off else [
++        (K681, "denial_in_window", 1000, None)]
++    assert got == {"gap": [], "listed": [], "held": want}, got
++    assert (a["gaps_n"], a["gaps_cents"], a["coverage"]["held_by_reason"]) == (0, 0, len(want)), a
++
++
+ def test_three_lines_of_one_service_are_stored_under_three_keys():
+     """A payment EMA never posted, EMA's write-off of the first payer's denial and the second payer's denial on one
+     service are three lines, two of them in the denials row: the lists store each under a key of its own (the service's,
+@@ -1324,10 +1347,9 @@ PAST = "2028-06-01"                 # past every window of these worlds (the lat
+ STATES = ["no_decision", "decided", "past"]
+ 
+ 
+-def one_line(kind, state: str, cents: int, pattern: str, decided_gap: tuple | None = None) -> None:
++def one_line(kind, state: str, cents: int, pattern: str) -> None:
+     """The world's one denial EMA wrote off is one line of `cents` on line 681: a gap with no decision, held by the
+-    owner's write-off pattern `pattern` (or, `decided_gap`, the one gap the decision leaves), and one line past its window
+-    once every window has closed."""
++    owner's write-off pattern `pattern`, and one line past its window once every window has closed."""
+     if state == "decided":
+         decide(kind.conn, pattern)
+     a, got = every_list(kind, PAST if state == "past" else TODAY)
+@@ -1336,9 +1358,7 @@ def one_line(kind, state: str, cents: int, pattern: str, decided_gap: tuple | No
+         assert got == {"gap": [], "listed": [], "held": []} and (p["n"], p["cents"]) == (1, cents), (got, p)
+         return
+     line = [(K681, CAT, cents, None)]
+-    want = {"gap": line, "listed": [], "held": []}
+-    if state == "decided":
+-        want = {"gap": [decided_gap], "listed": [], "held": []} if decided_gap else {"gap": [], "listed": [], "held": line}
++    want = {"gap": [], "listed": [], "held": line} if state == "decided" else {"gap": line, "listed": [], "held": []}
+     assert got == want, got
+     assert (a["coverage"]["lines"], a["gaps_n"], a["gaps_cents"], p["n"]) == (1, len(want["gap"]), cents * len(want["gap"]),
+                                                                                0), a
+@@ -1380,9 +1400,8 @@ def test_a_second_plan_of_the_first_payers_group_that_denied_as_the_second_payer
+     check on line 681 on Mar 28 (matched exactly, or under a check no 835 carries), under Blue Cross, and wrote the $10
+     off; plan B is the second payer on file or not. EMA's payer group names the first payer, the 835's claim status the
+     second: the write-off and the 835's second-payer line are one denial read twice, one $10 line, never two (the sixth
+-    review's a1 and b2). Under two bills the owner's pattern holds the write-off's reading, never the 835's second-payer
+-    line under bill 691 (the denial rule reads a second payer's denial by the payer-policy decision alone), so the one
+-    line is that reading's $10 gap, as before the fifth review's fix."""
++    review's a1 and b2). The owner's pattern holds it, under two bills too (both readings: the 835's second-payer line
++    under bill 691 is held by the owner's write-off pattern as the write-off is)."""
+     monkeypatch.delenv("REMITWATCH_TZ", raising=False)
+     c = kind.conn
+     usual(c, code="11102", paid=100, charge=200, **BC)
+@@ -1394,7 +1413,7 @@ def test_a_second_plan_of_the_first_payers_group_that_denied_as_the_second_payer
+     written_off(c, 681, code="11102", payer=BC_EMA, charges=20000, written=1000, ins_paid=2000,
+                 reasons=(("CO", "16", "info", BC_EMA, 1000),), **({"secondary_payer": BC_EMA} if on_file else {}))
+     posted(c, 681, c.execute("SELECT transaction_key FROM lines WHERE line_key = ?", (lk,)).fetchone()[0] if match else None)
+-    one_line(kind, state, 1000, "Anthem / BCBS|11102||CO-16", (K691, "denial_in_window", 1000, None) if bill == 691 else None)
++    one_line(kind, state, 1000, "Anthem / BCBS|11102||CO-16")
+ 
+ 
+ @pytest.mark.parametrize("state", ["no_decision", "past"])
+-- 
+2.43.0
+

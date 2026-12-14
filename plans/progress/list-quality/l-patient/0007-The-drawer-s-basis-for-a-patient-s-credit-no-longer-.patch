@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 17:48:52 +0000
-Subject: [PATCH 7/8] The drawer's basis for a patient's credit no longer says
- the patient paid more than the charge
+Subject: [PATCH 07/13] The drawer's basis for a patient's credit no longer
+ says the patient paid more than the charge
 
 The second review of 11 Dec 2026 (R2-4): a claim no payer answered whose
 service EMA holds only on the patient's side, where the patient's

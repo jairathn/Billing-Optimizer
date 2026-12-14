@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 23:55:15 +0000
-Subject: [PATCH 17/18] Money on the table: the docs say which 835 dates the
+Subject: [PATCH 16/22] Money on the table: the docs say which 835 dates the
  denial EMA wrote off when no check names it
 
 The rule the docs gave for the unmatched case read as if any 835 of the line's own claim that gave the reasons and money

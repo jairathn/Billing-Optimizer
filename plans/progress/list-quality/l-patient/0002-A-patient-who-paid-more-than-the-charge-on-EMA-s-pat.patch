@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 15:10:01 +0000
-Subject: [PATCH 2/8] A patient who paid more than the charge on EMA's patient
- side is a credit to check
+Subject: [PATCH 02/13] A patient who paid more than the charge on EMA's
+ patient side is a credit to check
 
 The review of 11 Dec 2026 (F6) found that paid_on_patient_side (34a5b02)
 accepted a patient side that held a credit (the patient's payments and

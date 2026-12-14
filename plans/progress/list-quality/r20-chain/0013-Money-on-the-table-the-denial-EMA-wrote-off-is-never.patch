@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 23:27:53 +0000
-Subject: [PATCH 14/18] Money on the table: the denial EMA wrote off is never
+Subject: [PATCH 13/22] Money on the table: the denial EMA wrote off is never
  dated by a newer denial of its own bill before EMA's posting
 
 The fifth review (r3-newer-own-denial-before-posting-hidden): the day of the denial EMA wrote off was the newest answer

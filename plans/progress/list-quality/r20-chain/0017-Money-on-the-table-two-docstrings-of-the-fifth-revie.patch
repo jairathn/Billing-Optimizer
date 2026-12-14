@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 23:55:24 +0000
-Subject: [PATCH 18/18] Money on the table: two docstrings of the fifth
+Subject: [PATCH 17/22] Money on the table: two docstrings of the fifth
  review's fixes rewrapped (whitespace only)
 
 _one_per_kind's docstring had a line cut short after "of one denial (the", and the test module's docstring one after

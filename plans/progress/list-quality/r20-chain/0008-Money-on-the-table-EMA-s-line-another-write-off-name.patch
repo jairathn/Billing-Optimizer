@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 21:22:29 +0000
-Subject: [PATCH 09/18] Money on the table: EMA's line another write-off names
+Subject: [PATCH 08/22] Money on the table: EMA's line another write-off names
  is counted past its window when its own window closes
 
 _one_per_kind put every alt key of an automatic write-off inside its window into _Inside.near, EMA's own

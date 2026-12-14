@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 23:38:59 +0000
-Subject: [PATCH 16/18] Money on the table: the docs say the day of the denial
+Subject: [PATCH 15/22] Money on the table: the docs say the day of the denial
  EMA wrote off once, and the decision rule in full
 
 The fifth review (r3-docs-denial-day-twice). docs/OPERATIONS.md: One service, several kinds of money says once how

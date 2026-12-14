@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 02:05:43 +0000
+Subject: [PATCH 13/13] The Medicaid rule reads its group's rate lines once a
+ run, not once per plan
+
+The plan's own rate in a group of many plans (the answer to the third review's
+N1, two commits back) read every line of the run again for each plan a claim
+names, with the payer family check on each line. On a store of a million lines
+and a few dozen Medicaid plans that is a few dozen full passes, on a serverless
+run with five minutes to spend. Now the group's clean full-rate lines are read
+once a run (the family check once per payer group name), and each plan's own
+rate is read on its own lines among them. Nothing the rule decides changes.
+
+Tests: tests/test_list_never_answered.py and tests/test_list_second_payer.py,
+file store and compact image, on Python 3.13 and 3.11: unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/detect.py | 36 +++++++++++++++++++++++++++---------
+ 1 file changed, 27 insertions(+), 9 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 148bd368e730cb522610e018baa51b845105f81e..ef98ba69b40195dffc3a41f1841cbad9ab941dab 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -10467,17 +10467,12 @@ class Detector:
+         key = (grp, ids, names)
+         idx = memo.get(key)
+         if idx is None:
+-            from . import ema_checks as ec
+             idx = memo[key] = defaultdict(Counter)
+             if grp and (ids or names):
+-                for x in self.lines:
+-                    if not (x.get("payer_group") and ec._same_payer(x["payer_group"], grp)) \
+-                            or not (self._plan_key_id(x.get("payer_id")) in ids or self._plan_key_name(x.get("payer_name")) in names):
+-                        continue
+-                    got = self._rate_line(x)
+-                    if got:
+-                        idx[(x.get("procedure_code"), str(x.get("year") or ""), x.get("pos_class") or "office", got[1],
+-                             x.get("provider_tier") == "nonphysician")][got[0]] += 1
++                for x, per, comp_ in self._medicaid_family_rate_lines(grp):
++                    if self._plan_key_id(x.get("payer_id")) in ids or self._plan_key_name(x.get("payer_name")) in names:
++                        idx[(x.get("procedure_code"), str(x.get("year") or ""), x.get("pos_class") or "office", comp_,
++                             x.get("provider_tier") == "nonphysician")][per] += 1
+         year = str(line.get("year") or "")
+         comp = component_of(line.get("modifiers_list"))
+         pos = line.get("pos_class") or "office"
+@@ -10493,6 +10488,29 @@ class Detector:
+                                    + (", its PAs' and NPs'" if np_ else "") + f"), never another plan's of {grp}")
+         return None, f"no rate of the plan's own for {part} on its own remittances: {grp} holds other plans too"
+ 
++    def _medicaid_family_rate_lines(self, grp: str) -> list[tuple]:
++        """The clean full-rate lines (_rate_line) of a payer group's family, as (line, amount per unit, component), read once
++        a run per group: each plan's own rate is then read on its own of them (_medicaid_own_rate), never by passing every
++        line of the run again for each plan a claim names."""
++        fam = self.__dict__.setdefault("_medicaid_own_family", {})
++        got = fam.get(grp)
++        if got is None:
++            from . import ema_checks as ec
++            same: dict = {}
++            got = fam[grp] = []
++            for x in self.lines:
++                pg = x.get("payer_group")
++                if not pg:
++                    continue
++                ok = same.get(pg)
++                if ok is None:
++                    ok = same[pg] = ec._same_payer(pg, grp)
++                if ok:
++                    rl = self._rate_line(x)
++                    if rl:
++                        got.append((x, rl[0], rl[1]))
++        return got
++
+     def _medicaid_later_answers(self, grp: str | None, ids=(), names=()) -> dict:
+         """How the Medicaid plan the claim went to pays as a later payer, read from its own answers on file (the review of
+         11 Dec 2026, F5: a state's plan may pay the whole Medicare coinsurance of its dual-eligible members, so a rule of how
+-- 
+2.43.0
+

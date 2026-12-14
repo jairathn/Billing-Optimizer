@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 01:11:09 +0000
+Subject: [PATCH 19/22] Money on the table: a test pins the second payer's turn
+ EMA's write-off keeps past its window under two bills
+
+The sixth review found nothing tested the turn _write_offs reads from a write-off past its window (the past entry's
+eleventh field): reading it from the category instead left every test passing. Testcare's denial of the coinsurance
+under bill 691, which EMA posted on line 681 and wrote off, is one $10 line inside its window and one line past it,
+never two; reading the turn from the category makes it two past the windows ($20), on the file, compact and image
+stores (6 failures here, and 6 in the previous commit's two-bill past cases).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ tests/test_audit_more_writeoffs.py | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index e5d888fdcff07fda8b161633f49850328a62d9aa..b1b483f2ab3ea310aba09c345fc9e99f9b8e6e86 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -1271,6 +1271,34 @@ def test_a_second_payers_denial_ema_wrote_off_is_one_denial_read_twice(kind, on_
+     assert (a["coverage"]["lines"], p["n"], p["cents"]) == ((1, 0, 0) if today == TODAY else (0, 1, 1000)), (a["coverage"], p)
+ 
+ 
++@pytest.mark.parametrize("today", [TODAY, "2026-10-01"])
++@pytest.mark.parametrize("on_file", [True, False], ids=["second_on_file", "no_second_on_file"])
++def test_a_second_payers_denial_ema_wrote_off_under_two_bills_is_one_line_past_its_window_too(kind, on_file, today,
++                                                                                            monkeypatch):
++    """The world above under two bills: Blue Cross paid $20 of bill 691's 11102 on Mar 20 and put $10 on the
++    coinsurance, Testcare (the second payer on file, or with none on file) denied that $10 on Mar 25 as the second payer
++    (CO-16), and EMA posted Testcare's check on line 681 on Mar 28 (matched exactly) and wrote the $10 off. One $10 line
++    inside its window; past it (Sep 21 2026), one line past its window, never two: EMA's write-off past its window keeps
++    the second payer's turn, so the 835's line under bill 691, past its own window, is the same service's money
++    (_write_offs reads the turn each line past its window carries)."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    usual(c, code="11102", paid=100, charge=200, start=420, **TESTCARE)
++    remit(c, "2026-03-20", "ZZ00T0691C001", [("11102", 200, 20, [("CO", "45", 170), ("PR", "2", 10)], "2026-03-02")], **BC)
++    lk = remit(c, "2026-03-25", "ZZ00T0691C001", [("11102", 200, 0, [("CO", "16", 10)], "2026-03-02")], status="2",
++               **TESTCARE)[0]
++    c.execute("UPDATE claims SET patient_last = 'TESTPATIENT', patient_first = 'ALPHA'")
++    c.commit()
++    written_off(c, 681, code="11102", payer=BC_EMA, charges=20000, written=1000, ins_paid=2000,
++                reasons=(("CO", "16", "info", TC_EMA, 1000),), **({"secondary_payer": TC_EMA} if on_file else {}))
++    posted(c, 681, c.execute("SELECT transaction_key FROM lines WHERE line_key = ?", (lk,)).fetchone()[0], payer=TC_EMA)
++    a, got = every_list(kind, today)
++    line = [(K681, CAT, 1000, None)] if today == TODAY else []
++    assert got == {"gap": line, "listed": [], "held": []}, got
++    p = a["totals"]["past_window"]
++    assert (a["coverage"]["lines"], p["n"], p["cents"]) == ((1, 0, 0) if today == TODAY else (0, 1, 1000)), (a["coverage"], p)
++
+ def test_a_payer_that_answered_as_the_first_payer_too_is_never_read_as_a_later_payer_only(kind, monkeypatch):
+     """Testcare, not the primary payer EMA names (Blue Cross) and no second payer on file, answered bill 681's 11102 on
+     Mar 20 as the first payer and denied it (CO-97, $200), and answered it again on Apr 10 as a second payer (CO-16).
+-- 
+2.43.0
+

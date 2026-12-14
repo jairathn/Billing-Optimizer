@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 23:37:51 +0000
-Subject: [PATCH 15/18] Money on the table: EMA's write-off of a crossover
+Subject: [PATCH 14/22] Money on the table: EMA's write-off of a crossover
  payer's denial is the second payer's money too
 
 01a58ce8 read EMA's write-off as the second payer's money only when the payer that denied is the second payer on

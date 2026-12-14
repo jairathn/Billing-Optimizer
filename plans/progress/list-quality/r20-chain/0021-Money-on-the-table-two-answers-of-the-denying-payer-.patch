@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 01:23:12 +0000
+Subject: [PATCH 21/22] Money on the table: two answers of the denying payer on
+ the denial's day, with no check match, are one line
+
+Found while pinning the sixth review's fix: with no check match, the write-off's turn comes from the answers of the
+payer that denied dated the day of its denial. Where that payer group answered that day both as the first payer (plan
+A paid $20) and as the second payer (plan B denied the $10 coinsurance), the first-payer status made the write-off the
+first payer's money beside the 835's second-payer line: two $10 lines for one denial (as at 7648ca86; one line at
+c73a3a8c). Nothing on file says which answer EMA wrote off, so, as the review asks where the sources disagree, the two
+are read as one payer's money: any second or third payer's status that day makes the write-off the second payer's,
+unless a first payer's 835 denied the service (then it is that denial's line, as before). The 835s' only line it can
+be is then the second payer's, so it is one line with it.
+
+Tests on the file, compact and image stores: the same-day world is one $10 line inside its window and past it (6,
+failing before this change); another payer's answer of that day never names the turn (the fifth review's two payers'
+money stays two lines with both answers on one day: 3, a guard that fails when the payer filter is taken out).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                 | 16 +++++++-----
+ remitwatch/selfcheck.py            | 30 +++++++++++----------
+ tests/test_audit_more_writeoffs.py | 42 ++++++++++++++++++++++++++++++
+ 3 files changed, 67 insertions(+), 21 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 327bda96ff60d0b4a1bca8f387f5ea6aa14adc76..d33ec339c7b652251e54b801b03f21c25de466fe 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -762,13 +762,15 @@ dropped.
+   the denial's day), never from the payers EMA names first and second. A payer EMA names second that answered as the
+   first payer is the first payer's money, and a second plan of the first payer's group that answered as the second payer
+   is the second payer's. A second payer's denial of a service the first payer denied belongs to the first payer's line,
+-  and so does EMA's write-off of it. With no such 835 on file, the write-off is the first payer's money. Week to week
+-  the lists do not keep which payer's money a line is, so a gap of one of the two payers that is new beside the other's
+-  gap of an earlier week is not flagged new (a known fault: it is listed and counted all the same). A rule that reads
+-  what is owed from EMA's postings also reads the payments EMA never posted (or that are too recent to check), so those
+-  dollars are never said twice: EMA's automatic write-off of a service the payer then paid is no money to collect, never
+-  past its window and never lost to timely filing; with no usual payment on file it is counted apart once, as part paid.
+-  Every other line is listed, decided or a gap by the items on its own service.
++  and so does EMA's write-off of it. When that payer answered on the denial's day both as the first and as the second
++  payer, and no check says which answer EMA wrote off, the write-off is the second payer's money, one line with the
++  835's. With no such 835 on file, it is the first payer's. Week to week the lists do not keep which payer's money a
++  line is, so a gap of one of the two payers that is new beside the other's gap of an earlier week is not flagged new (a
++  known fault: it is listed and counted all the same). A rule that reads what is owed from EMA's postings also reads the
++  payments EMA never posted (or that are too recent to check), so those dollars are never said twice: EMA's automatic
++  write-off of a service the payer then paid is no money to collect, never past its window and never lost to timely
++  filing; with no usual payment on file it is counted apart once, as part paid. Every other line is listed, decided or a
++  gap by the items on its own service.
+ - **The dollars of a line** are the audit's own: a denial's, an automatic write-off's or a claim never answered's usual
+   payment for the code less what came in (up to EMA's own amount, said beside it: the owner's choice 2, so these figures
+   dropped when 3c shipped), a short payment below the payer's rate, a second payer's share as the first payer's 835 names
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 7401511b69e84bca446cd35f633e77ac7df3354c..a9ce8ea01b2a3a63ab3d7518b5859a05878846ec 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6952,14 +6952,14 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     service (the line's own, or the same patient's under another bill: _Facts.posted_835; the newest of two), else that
+     day; a line past it is counted past its window. The payer is the one that denied, whose name EMA posted the first
+     denial's reasons under (_Facts.denier), never EMA's primary payer when that is another payer group: its window, its
+-    usual payment and its rules size and date the line. Whose turn its money is (_turn) is read as the 835's own line
+-    of that denial reads it, never from EMA's payer order or group: when the 835 of the denial EMA wrote off (its check
+-    matched exactly, else that payer's answers of the day the line's denial is dated) answered as a second or third
+-    payer (its claim status), on a service no first payer's 835 denied (_Facts.first_denied), the line is the second
+-    payer's money: a line of its own beside the first payer's on the service, and the same denial as that payer's 835
+-    line (_second_denials), counted once; else the first payer's, the same denial as the first payer's 835 line, counted
+-    once whatever payer EMA names second. When that payer is Medicaid as the second payer on file, it owes nothing
+-    beyond its own rate (the answer key's R3): the line counts, at Medicaid's usual payment less
++    usual payment and its rules size and date the line. Whose turn its money is (_turn) is read as the 835's own line of
++    that denial reads it, never from EMA's payer order or group: when the 835 of the denial EMA wrote off (its check
++    matched exactly, else any of that payer's answers of the day the line's denial is dated) answered as a second or
++    third payer (its claim status), on a service no first payer's 835 denied (_Facts.first_denied), the line is the
++    second payer's money: a line of its own beside the first payer's on the service, and the same denial as that payer's
++    835 line (_second_denials), counted once; else the first payer's, the same denial as the first payer's 835 line,
++    counted once whatever payer EMA names second. When that payer is Medicaid as the second payer on file, it owes
++    nothing beyond its own rate (the answer key's R3): the line counts, at Medicaid's usual payment less
+     what came in, only where that usual payment is above what came in, and the share the first payer left is never read
+     as the patient's there (a Medicaid member is never billed for it); with no Medicaid rate on file for the code what
+     it owes is not known, so the line is counted apart with its charge (medicaid_second: inside its window, when no item
+@@ -7077,17 +7077,19 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+                                  default=posted_on)
+         # whose turn the denial EMA wrote off is, read as the 835's own line of it is read (_second_denials), never from
+         # EMA's payer order or group, so the two readings of one denial are one line: a second or third payer's claim
+-        # status, and never the first payer's, on the 835 of that denial (the one whose check EMA posted, matched exactly,
+-        # else the answers of the payer that denied dated the day of the denial EMA wrote off, denied_on: the line's own
+-        # bill's, and the other bill's whose 835 EMA posted on it), on a service no first payer's 835 denied (that denial
+-        # is the line), is the second payer's money (_turn); any other, or no such answer on file, the first payer's
++        # status on the 835 of that denial (the one whose check EMA posted, matched exactly, else the answers of the
++        # payer that denied dated the day of the denial EMA wrote off, denied_on: the line's own bill's, and the other
++        # bill's whose 835 EMA posted on it), on a service no first payer's 835 denied (that denial is the line), is the
++        # second payer's money (_turn); the first payer's, or no such answer on file, the first payer's. When that payer
++        # answered that day with both, and no check says which answer EMA wrote off, it is read as the second payer's:
++        # the 835s' only line it can then be is the second payer's (a first payer's denial of the service makes it the
++        # first payer's money, as above), so it is one line with it, never two
+         bills = [key[0]] + [a.split("|")[0] for a in alt]
+         sts = ({st for p, st in mine if p == matched} if matched else
+                {st for b in bills
+                 for d, _p, st, py, cf, _pr, _lk in (ans if b == key[0] else facts.answers((b, key[1], key[2])))
+                 if str(d or "")[:10] == denied_on and _same_payer(_group_kind(py, cf)[0], grp)})
+-        second = (bool(sts & set(LATER_ANSWER)) and not sts & set(FIRST_ANSWER)
+-                  and not any((b, key[1], key[2]) in facts.first_denied for b in bills))
++        second = bool(sts & set(LATER_ANSWER)) and not any((b, key[1], key[2]) in facts.first_denied for b in bills)
+         hold = {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who, "denied_on": denied_on}
+         if alt:
+             hold["alt"] = alt
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index b98f77a3296c545d45137e806d25d93a98188675..9377bdf38576d08e34cf3192c344caa18b24872d 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -1446,6 +1446,48 @@ def test_the_turn_of_the_denial_ema_wrote_off_is_its_own_835s_never_another_answ
+     one_line(kind, state, 1000, "")
+ 
+ 
++@pytest.mark.parametrize("state", ["no_decision", "past"])
++def test_two_answers_of_the_payer_that_denied_on_the_denials_day_with_no_check_match_are_read_as_one_line(
++        kind, state, monkeypatch):
++    """Blue Cross's plan A paid $20 of bill 681's 11102 on Mar 25 and put $10 on the coinsurance, and plan B, of the same
++    payer group, denied that $10 the same day as the second payer (claim status 2, CO-16). EMA posted under Blue Cross on
++    Mar 28, under a check no 835 carries, and wrote $10 off. Nothing on file says which of the two answers of that day EMA
++    wrote off, so the write-off and the 835's second-payer line are read as one payer's money: one $10 line, never two."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    remit(c, "2026-03-25", "ZZ00T0681C001", [("11102", 200, 20, [("CO", "45", 170), ("PR", "2", 10)], "2026-03-02")], **BC)
++    remit(c, "2026-03-25", "ZZ00T0681C001", [("11102", 200, 0, [("CO", "16", 10)], "2026-03-02")], status="2", **BC2)
++    c.execute("UPDATE claims SET patient_last = 'TESTPATIENT', patient_first = 'ALPHA'")
++    c.commit()
++    written_off(c, 681, code="11102", payer=BC_EMA, charges=20000, written=1000, ins_paid=2000,
++                reasons=(("CO", "16", "info", BC_EMA, 1000),))
++    posted(c, 681, None)
++    one_line(kind, state, 1000, "")
++
++
++def test_another_payers_answer_on_the_denials_day_never_names_the_write_offs_turn(kind, monkeypatch):
++    """Blue Cross paid $20 of bill 681's 11102 on Mar 25 and bundled $60 of it (CO-97), and Testcare, the second payer,
++    denied the $10 coinsurance the same day (claim status 2, CO-16). EMA posted Blue Cross's check on Mar 28, under a check
++    no 835 carries, and wrote the $60 off. Only Blue Cross's answers of that day name the turn of the denial Blue Cross
++    sent: the $60 is the first payer's money and the $10 the second payer's, two lines (the fifth review's two payers'
++    money), never one."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    remit(c, "2026-03-25", "ZZ00T0681C001",
++          [("11102", 200, 20, [("CO", "45", 110), ("CO", "97", 60), ("PR", "2", 10)], "2026-03-02")], **BC)
++    remit(c, "2026-03-25", "ZZ00T0681C001", [("11102", 200, 0, [("CO", "16", 10)], "2026-03-02")], status="2", **TESTCARE)
++    c.execute("UPDATE claims SET patient_last = 'TESTPATIENT', patient_first = 'ALPHA'")
++    c.commit()
++    written_off(c, 681, code="11102", payer=BC_EMA, reasons=(("CO", "97", "bundling", BC_EMA, 6000),), charges=20000,
++                written=6000, ins_paid=2000)
++    posted(c, 681, None)
++    a, got = every_list(kind)
++    assert got == {"gap": [(K681, CAT, 6000, None), (K681D, "denial_in_window", 1000, None)], "listed": [], "held": []}, got
++    assert (a["gaps_n"], a["gaps_cents"], a["coverage"]["lines"]) == (2, 7000, 2), a
++
++
+ @pytest.mark.parametrize("state", ["no_decision", "past"])
+ @pytest.mark.parametrize("second", ["testcare", "blue_cross"])
+ @pytest.mark.parametrize("bill,match", [(681, True), (681, False), (691, True)],
+-- 
+2.43.0
+

@@ -14,6 +14,9 @@
 # merge/money-gaps .claude/worktrees/m-merge a23f74da, then git am of m-merge/0*.patch (13 Dec on).
 # The panel test's wait, .claude/worktrees/l-panelwait (branch list/panelwait, made at main 92ec0681, 14 Dec), in
 # l-panelwait/: make it again with git worktree add -b list/panelwait .claude/worktrees/l-panelwait 92ec0681, then git am.
+# The merge round's chain of fixes left out of release 1 (14 Dec), .claude/worktrees/r20-chain (branch r20/chain, on the
+# merge branch's 6e7f3d5a), in r20-chain/: make it again with git worktree add -b r20/chain .claude/worktrees/r20-chain
+# 6e7f3d5a, then git am. m-merge/ then holds the merge branch without that chain.
 # The files 0001-0003 directly in plans/progress/list-quality/ are the Work rows fix's own patches, already merged at
 # f6f2d07: never apply them.
 # usage, from the checkout of claude/serene-rubin-kr4sui: bash plans/progress/list-quality/save_list.sh <folder of the worktrees>
@@ -21,11 +24,12 @@ set -eu
 WT=${1:?usage: save_list.sh <folder of the worktrees>}
 HERE=$(cd "$(dirname "$0")" && pwd)
 BASE=f6f2d07
-for name in unposted story states amounts patient prows s5-sp s5-dw m-merge panelwait; do
+for name in unposted story states amounts patient prows s5-sp s5-dw m-merge panelwait r20-chain; do
   case "$name" in
     s5-*) d="$WT/$name"; out="$HERE/$name"; base=dafa564 ;;
     m-merge) d="$WT/$name"; out="$HERE/$name"; base=a23f74da ;;
     panelwait) d="$WT/l-$name"; out="$HERE/l-$name"; base=92ec0681 ;;
+    r20-chain) d="$WT/$name"; out="$HERE/$name"; base=6e7f3d5a ;;
     *) d="$WT/l-$name"; out="$HERE/l-$name"; base=$BASE ;;
   esac
   [ -d "$d" ] || continue

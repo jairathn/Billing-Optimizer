@@ -153,6 +153,29 @@ notes-only commits. None of it is on main. The session works in a second checkou
   merge batch C.
 - Whole suite on python3: s5/short_payments 83ca9c4d (13,035 passed) and s5/denials_writeoffs 62d9017b (13,017
   passed), none failed. Their reviews are in the second list round, after states' second answer.
+- 14 Dec 01:13: the window reset (next reset 06:10 UTC; seven-day 29%). List run 1 resumed at answer2:patient as it
+  should. List run 2 did not replay in order: its slot gate lets cached answers come back in a different order, so the
+  cache served three agents and then started answer:s5_denials_writeoffs again under a new key (its answer was already
+  committed). It was stopped within a minute; the worktree was untouched. Its five finished agents are saved in
+  scratch r22/run2_*.json, and a new run (wf_3b88b888-ea8, args r22/l3_args.json) takes the four streams from where
+  each stands: unposted and the two step-5 branches start with a review of their answers, states with its answer to
+  G1. Lesson: a run whose streams share a slot gate is resumed safely only if it was stopped while its first agent ran;
+  otherwise start a new run from the saved results.
+- 14 Dec 01:42: fix4 (da9fa1f3..ed031c92) took both readings' turn from the 835's claim status and fixed two lows. 02:20:
+  review5 said fix again: two highs (the write-off's turn is 'first' when any bill of the service was first-denied, so a
+  claim sent again under a new id counts the second payer's $10 twice; with no check match the turn comes from every
+  answer of the denying group on the denial's day, so a second plan's same-day answer merges two payers' money) and a
+  medium (a first payer's denial later paid in part stays in first_denied). Five rounds each found something new, so
+  release 1 leaves the chain out as planned: merge/money-gaps was reset to 6e7f3d5a (the chain's 22 commits are on
+  branch r20/chain, worktree .claude/worktrees/r20-chain, saved in list-quality/r20-chain/), and 65a7a11e names the
+  known fault in docs/OPERATIONS.md (a newer own-bill denial nobody decided, beside a decision holding EMA's write-off
+  of the older one, is not counted as a gap by the weekly self-audit). Release 2 takes the chain on from review 5's
+  findings (journal of wf_69e1d899-d60, review5:r20).
+- 02:30: merge batch C started (wf_2363ae4b-8a4, args scratch r22/batch_c_args.json): list/amounts, list/prows and
+  list/panelwait into merge/money-gaps at 65a7a11e, then an independent review of every resolution.
+- 02:06: patient's second answer (5 commits, head 9e512d16; the two Medicaid mediums and three lows). 02:17: unposted's
+  third review said fix (bonus-held-reads-another-payments-money only partly fixed; two new lows); if it is still open
+  at the gate, a0a218b6 and 643c1b98 leave together (both revert cleanly).
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 

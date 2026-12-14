@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 17:36:57 +0000
-Subject: [PATCH 06/18] Money on the table: on one key only a denial newer than
+Subject: [PATCH 05/22] Money on the table: on one key only a denial newer than
  the one EMA wrote off takes the line from the write-off
 
 0af102a8 let the 835's denial line replace EMA's write-off on one key whenever their readings disagreed. The
