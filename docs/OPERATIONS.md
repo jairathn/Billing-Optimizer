@@ -785,7 +785,10 @@ dropped.
   that 835's own denial under its bill are one service's money, counted once. The two are read apart: the write-off
   with both bills' items and the denial EMA wrote off, the 835's line with its own bill's items and its newest denial.
   So the one line is a gap when either reading finds nothing that holds it, never held by one reading the other
-  contradicts. Week to week it is the same line under either bill, never a new gap for changing bills. When EMA posted
+  contradicts. Week to week it is the same line under either bill, never a new gap for changing bills. One case is a
+  known fault of this version: when a person's decision holds EMA's write-off of a denial and the line's own bill was
+  denied again later with nobody deciding it, the audit keeps the write-off on that service, so the newer denial is not
+  counted as a gap. A fix is under review for the next release. When EMA posted
   one 835 claim on two of its own lines, each of EMA's lines stays its own line, and so does the 835's. A second
   payer's denial of the share the first payer left it (CO-16, information
   missing, for one) is a denial too, worth that share less what any later payer paid, dated by the second payer's
