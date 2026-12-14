@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 16:40:38 +0000
-Subject: [PATCH 076/137] Medicare's reopening never tells the biller to bill a
+Subject: [PATCH 076/159] Medicare's reopening never tells the biller to bill a
  Qualified Medicare Beneficiary the 20 percent
 
 Once Medicare reopens a line and pays its 80 percent, the step says where the 20 percent coinsurance goes. With no crossover

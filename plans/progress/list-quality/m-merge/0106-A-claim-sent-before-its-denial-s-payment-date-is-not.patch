@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 02:46:13 +0000
-Subject: [PATCH 106/137] A claim sent before its denial's payment date is not
+Subject: [PATCH 106/159] A claim sent before its denial's payment date is not
  answered by EMA's late posting of that denial
 
 The review of 13 Dec 2026 (L1, still open in part) found one case the late-posting rule missed. An ERA reaches the

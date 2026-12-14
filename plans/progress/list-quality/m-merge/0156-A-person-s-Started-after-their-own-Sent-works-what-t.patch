@@ -1,0 +1,208 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 19:04:07 +0000
+Subject: [PATCH 156/159] A person's Started after their own Sent works what
+ they sent, never the check again
+
+A biller who read the note of a pre-op visit, found a separate new problem, appealed on the payer's portal and marked it
+Sent saw the next run wait on that appeal at the visit's $110.00. When she pressed Started weeks later to work the
+payer's answer, the next run threw her appeal away: the item went back to "Check the note first ... Let it go" at $0,
+as if nobody had sent anything. The patient's credit and the two posting checks did the same. The check a Started keeps
+(states._started_check) read the item as To do with every one of the person's status lines removed, the Sent with the
+Started, so a person's decision was overwritten by an automatic one.
+
+A person's Sent or Billed, or a fax sent through the app, on record now ends the check, as the docs say it does: a
+Started after it works the person's own line at the item's dollars (person_started: the appeal at $110.00 for the
+visit), in the list and the drawer alike. A Started with no Sent before it keeps the check as before.
+
+Tests on the file store and the compact store for the four checks (tests/test_list_bundled_visit,
+tests/test_list_paid_by_patient, tests/test_unposted_list_fixes). docs/OPERATIONS.md says so for each check.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                 | 10 ++++++----
+ remitwatch/states.py               |  7 ++++++-
+ tests/test_list_bundled_visit.py   | 32 ++++++++++++++++++++++++++++++
+ tests/test_list_paid_by_patient.py | 31 +++++++++++++++++++++++++++++
+ tests/test_unposted_list_fixes.py  | 32 ++++++++++++++++++++++++++++++
+ 5 files changed, 107 insertions(+), 5 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 30ebd531fcab231526c71347790096cb5627d766..442b3675e3e450d328031abc459d9d96e8b8087a 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -225,8 +225,9 @@ When the patient's payments and what was taken off their balance there come to m
+ patient's side), no payer owes the claim, but the patient may be owed the credit: the item is on Work now as a check of the
+ patient's account, at $0 from the payer (rule patient_side_credit). Its step says to refund the credit or apply it to
+ another balance, then mark it Done; never to ask the payer. A person's Started keeps that step and the $0, with the
+-Started named on top. The dashboard's copy keeps no patient keys, so it shows the
+-state the analysis saved.
++Started named on top. A person who marked it Sent first (the claim sent again) ends the check: a Started after that works
++what they sent, at the payer's dollars. The dashboard's copy keeps no patient keys, so it shows the state the analysis
++saved.
+ 
+ A claim sent to a Medicaid plan after another payer answered (Dec 11, 2026). A Medicaid plan as the second or later
+ payer usually pays up to its own rate less what the payers before it paid, service by service, and its member cannot be
+@@ -618,7 +619,8 @@ what to move and what is left). Two cases are a check first ("Check first"), nev
+   it "Post the payment", naming the claim.
+ 
+ A person's Started on either check keeps the check, its words and its amount, with the Started named on top: the check
+-is under way, and its answer may be a refund instead of a posting.
++is under way, and its answer may be a refund instead of a posting. A person's Sent ends the check: a Started after it
++works what the person sent.
+ 
+ ### Skin substitutes (the label, and the owner's policy)
+ 
+@@ -1639,7 +1641,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+ 1. Alerts (under More, and the Alerts button at the top): read what changed. Acknowledge what you have seen.
+ 2. Worklist: everything appealable or correctable, most likely to win first (the Order menu has the others, soonest deadline first among them), 20 at a time with "Show 20 more". Each row says who it is about. With `REMITWATCH_SHOW_PHI=1` that is the patient's name and member number, the search box finds a patient by name or member number, and clicking a name lists everything in the queue for that patient (the same name and member number; a patient with two insurers appears once for each, and the name search finds both). With it off (the default) the row shows initials, and the claim ID beside them is the Claim ID to search for in EMA. Every row shows its patient (the owner's decision of 7 Dec 2026: "we should be showing ALL of them"). A row with no remittance of its own takes the name from the first source that has one: a remittance of the same claim ID, then the 837 the practice sent for it (with the member ID it was billed under), then a remittance of another claim of the same EMA patient, then EMA's A/R report (by claim ID or EMA's claim link), and last, on the server, the 837 of the patient EMA's Production report keys the same way (name and birth date), for a line EMA's postings know only by its claim link. Payers spell one patient several ways: the newest spelling is shown when every spelling has the same surname (read with or without its apostrophe or space: O'TESTER and OTESTER) and the same first given name; a middle name only one record gives, an initial for the name it starts (E and ECHO), or a suffix only one record gives, changes nothing. Anything else may be two people and shows no name rather than guess: a parent and a child under one surname, a first name written two ways (ERIC and ERICA, BILL and WILLIAM), two different second given names (two sisters ALPHA BRAVO and ALPHA CHARLIE, middle initials E and F), a second surname added, two suffixes (JR and SR). A name found through EMA's Production report comes from another claim's 837, so the row shows the member ID EMA holds for its own claim, never that 837's. A row about no one claim says what it is about instead of a name: "Many claims" for a payer's pattern (the owner's contract questions, a routine rate), "Payment of <day>" for one payment (a vendor's fee, a remittance EMA has not posted, a takeback). "Name not on file" (names on) is a claim nothing RemitWatch has read names yet (no remittance, no 837, no A/R report): look the claim up in EMA by its number or date of service. Each site reads again, once, every 837 it still has a copy of (the server: its Dropbox mirror and the uploads; Vercel: Dropbox), to fill in the names of the 837s read before 7 Dec 2026. An 837 a site has no copy of (one pulled from TriZetto's folder, or on Vercel a first load's zip) keeps no name: on the server its claim takes the name of another 837 of the same patient (matched by name and birth date in coded form), else the other sources'. The A/R report's names come with its next export. Export CSV gives the same list for a spreadsheet, with the patient columns only when names are on.
+ 3. Correctable errors (modifier 25 missing, 57 used on a 0 or 10 day global, missing modifier remarks): submit corrected claims from EMA, then mark the finding "appealed" so the later payment is credited to the fix. A visit billed with no modifier inside the same clinician's earlier surgery's global period, with no procedure that day, is a post-op visit: its step, its packet and its "What to do" say 24, only where the note shows a problem unrelated to that surgery, never 25 (Medicare Part B by a reopening); a post-op visit of that surgery is in its payment and is let go.
+-   A visit billed with 57 beside a 90-day surgery and denied as bundled says "Check the note first", at $0, when the same clinician biopsied the patient on an earlier day in the 60 days before, or did Mohs surgery or another 90-day surgery after such a biopsy (the same series) (Dec 11, 2026). The decision for surgery was made then, so the visit is the surgery's pre-op care inside its global package, and the payer owes nothing for it. Read the note: if it shows only the planned surgery, Let go with the reason "pre-op visit inside the global period"; if it shows a separate new problem, 25 fits, not 57: send a corrected claim with 25 (or appeal with the note when that problem led to the decision for another major surgery that day). Another clinician's earlier biopsy (a referral) leaves the surgeon's visit the decision, and the item is the appeal it was. So does another clinician's biopsy on or after the same clinician's latest biopsy or surgery (a new lesion, referred), and a Mohs session or surgery with no biopsy by the same clinician before it in the 60 days (it may be another lesion's). Work already on file and a person's status decide first. A person's Started is the note being read: the item keeps the check, at $0, with the Started named on top, until the person lets it go or sends the corrected claim or the appeal and marks it Sent.
++   A visit billed with 57 beside a 90-day surgery and denied as bundled says "Check the note first", at $0, when the same clinician biopsied the patient on an earlier day in the 60 days before, or did Mohs surgery or another 90-day surgery after such a biopsy (the same series) (Dec 11, 2026). The decision for surgery was made then, so the visit is the surgery's pre-op care inside its global package, and the payer owes nothing for it. Read the note: if it shows only the planned surgery, Let go with the reason "pre-op visit inside the global period"; if it shows a separate new problem, 25 fits, not 57: send a corrected claim with 25 (or appeal with the note when that problem led to the decision for another major surgery that day). Another clinician's earlier biopsy (a referral) leaves the surgeon's visit the decision, and the item is the appeal it was. So does another clinician's biopsy on or after the same clinician's latest biopsy or surgery (a new lesion, referred), and a Mohs session or surgery with no biopsy by the same clinician before it in the 60 days (it may be another lesion's). Work already on file and a person's status decide first. A person's Started is the note being read: the item keeps the check, at $0, with the Started named on top, until the person lets it go or sends the corrected claim or the appeal and marks it Sent. A Started after that Sent works the appeal or the corrected claim sent, at the visit's rate, never the check again.
+ 4. Appeals: open the finding, build the packet from the visit note, send it through the payer portal or fax, mark "appealed".
+ 5. When a payer upholds its decision, mark "lost" with a short note. When a payment arrives the finding is closed as Paid automatically: on the same claim, on a corrected claim under a new bill number, or from another payer, for the same patient, date, code and units. The Status menu at the top shows what was resolved, and the finding says how. When the match is close but not certain (a different member number, a code that is often paid twice in a day such as a Mohs stage, fewer units, a payment made before the denial, the service processed to the patient's deductible, or a payment EMA shows but no remittance does), the finding stays open with a yellow note under its title, for example "Possibly paid on claim ...". Check that claim; if it paid this service, mark the finding Paid. When EMA posted that claim's check to the denied service itself, and the remittance on that check pays the same patient, date of service and code after the denial, exactly the amount EMA posted, the finding shows as Done on its own, with that remittance line and EMA's posting as its proof. If the payer allowed less there than its usual rate, the finding stays on Work now for what is left, with that payment as its evidence: ask the payer to pay that claim at its rate. A corrected claim sent under the patient's own member number is closed as Paid on the other claim instead (above), with what it paid recorded as recovered, whatever the payer's rate: when it paid less than that rate, set the finding back to To do and ask the payer for the rest. If the site closed something it should not have, set it back: once you change a finding the site closed, it stays as you set it. A payment the site finds on a finding you marked lost or dismissed shows as a yellow note and does not change your status. A payment the payer took back no longer counts. A payment only counts once its remittance is in the Dropbox folder (or the EMA exports are): when the newest remittance there is more than ten days old, every findings table says so, because anything paid since then still shows as open. For what is still unpaid today, the A/R report in EMA is the record; this site's value is the money A/R does not show (underpayments, downcodes, bundling, and denials that were written off).
+ 6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 7310d56b85af595d687a1d4ea7c76533882323ea..25c6bca344776bd2ab36f2ed82d085c01554f8e7 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -7008,7 +7008,12 @@ STARTED_KEEPS_CHECK = frozenset({"post_backed_out", "post_charge_voided", PREOP_
+ def _started_check(fx: dict, today: str) -> dict | None:
+     """The state the automatic rules give an item a person Started, read as To do with no person's status line, when it is a
+     check of STARTED_KEEPS_CHECK in Work now (its words, its size, its proof rows); else None, and the person's Started
+-    decides as before. Nothing of the person's is overwritten: the item stays Started, in Work now, and says so."""
++    decides as before. Nothing of the person's is overwritten: the item stays Started, in Work now, and says so. A person's
++    Sent or Billed, or a fax sent through the app, on record ends the check (the docs: it holds until the person sends the
++    corrected claim or the appeal and marks it Sent): the person's Started works that line, never the check again at $0
++    (the review of 14 Dec 2026, N1: reading the item as To do without every manual line dropped the Sent too)"""
++    if any(e["kind"] in ("sent", "fax", "billed") and e["source"] == "remitwatch" for e in _evidence(fx)):
++        return None
+     f = fx["item"]
+     rw = fx.get("rw") or {}
+     auto = _decide(dict(fx, item=dict(f, status="open"),
+diff --git a/tests/test_list_bundled_visit.py b/tests/test_list_bundled_visit.py
+index 26bdaac9efceed248a7e956cff64f61a51cf8f7c..22fe53bae7bde716e5c8d66245491a53ac454684 100644
+--- a/tests/test_list_bundled_visit.py
++++ b/tests/test_list_bundled_visit.py
+@@ -201,3 +201,35 @@ def test_p1_a_persons_started_keeps_the_check_of_the_note(world):
+     assert (nxt["action"], nxt["steps"], nxt["buttons"]) == (before["action"], before["steps"], before["buttons"]), nxt["action"]
+     assert "build_packet" not in nxt["buttons"] and not nxt["appeal_ok"], nxt["buttons"]
+ 
++
++def test_p1_a_persons_started_after_their_sent_works_the_appeal_they_sent(world):
++    """The review of 14 Dec 2026 (N1). Biller One read the note, found a separate new problem, appealed on the payer's portal
++    and marked it Sent: the next run waits on that appeal at the visit's $110.00. Weeks later she presses Started to work
++    the payer's answer or the next level. The next run threw her appeal away: the check of the note again at $0, "Let it go
++    with that reason unless the note shows a separate new problem", which her Sent had already answered. A person's Sent
++    ends the check: her Started works the appeal she sent, at the visit's rate, in the list and the drawer alike."""
++    store, _lg = world
++    pcn = p1_world(store, n=26)
++    run(store, TODAY)
++    r = visit_item(store, pcn)
++    assert r["state_rule"] == "preop_visit", brief([r])
++    assert actions.apply_status(store.conn, r["finding_id"], "appealed", "Appealed on the portal with the note", None, "Biller One",
++                                at=f"{TODAY}T15:00:00+00:00")
++    store.conn.commit()
++    run(store, TODAY)
++    r = visit_item(store, pcn)
++    assert (r["status"], r["work_state"], r["shortfall_cents"]) == ("appealed", "waiting", 11000), brief([r])
++    later = "2026-09-12"
++    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "working the answer", None, "Biller One",
++                                at=f"{later}T15:00:00+00:00")
++    store.conn.commit()
++    run(store, later)
++    r = visit_item(store, pcn)
++    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "person_started", 11000), \
++        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
++    assert r["state_basis"] == "Started by Biller One on Sep 12, 2026", r["state_basis"]
++    assert "Check the note first" not in r["state_basis"] and "Let it go" not in r["state_basis"], r["state_basis"]
++    store.conn.row_factory = None
++    nxt = story.explain(store.conn, r["finding_id"], today=later)["next_step"]
++    assert (nxt["route"], nxt["expected_cents"]) == ("appeal", r["shortfall_cents"]), (nxt["route"], nxt["action"])
++    assert not nxt["action"].startswith("Check the note first"), nxt["action"]
+diff --git a/tests/test_list_paid_by_patient.py b/tests/test_list_paid_by_patient.py
+index db7afdb9f146f4cefbef8fd33bb4e198ee4147cd..2928618d6e5eae45f997770fdd51268b1780e8a7 100644
+--- a/tests/test_list_paid_by_patient.py
++++ b/tests/test_list_paid_by_patient.py
+@@ -298,6 +298,37 @@ def test_n1_a_persons_started_on_the_credit_keeps_the_patients_credit_as_the_wor
+         ("work_now", "patient_side_credit", "decide", 0), (got["state"], got["next_step"]["action"])
+ 
+ 
++def test_n1_a_persons_started_after_their_sent_works_the_claim_they_sent(world, tmp_path):
++    """The review of 14 Dec 2026 (N1). A person sent the claim again and marked it Sent (the next run waits on it, at the
++    payer's $105.00), then pressed Started to work the payer's answer. The next run threw the Sent away: the patient's
++    credit again at $0 from the payer, as if nobody had sent anything. A person's Sent ends the check: the Started works
++    the claim they sent, at the payer's dollars, in the list and the drawer alike."""
++    from remitwatch import story
++    store, lg = world
++    cid = n1_world(store, lg, tmp_path, n=48, paid=(120.00, 110.00))
++    run(store, TODAY_N1)
++    r = n1_item(store, cid)
++    assert r["state_rule"] == "patient_side_credit", (r["state_rule"], r["state_basis"])
++    assert actions.apply_status(store.conn, r["finding_id"], "appealed", "sent the claim again", None, "Biller One",
++                                at=f"{TODAY_N1}T15:00:00+00:00")
++    store.conn.commit()
++    run(store, TODAY_N1)
++    r = n1_item(store, cid)
++    assert (r["status"], r["work_state"], r["shortfall_cents"]) == ("appealed", "waiting", 10500), (r["state_rule"], r["state_basis"])
++    nxt_day = (dt.date.fromisoformat(TODAY_N1) + dt.timedelta(days=1)).isoformat()
++    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "working the answer", None, "Biller One",
++                                at=f"{nxt_day}T15:00:00+00:00")
++    store.conn.commit()
++    run(store, nxt_day)
++    r = n1_item(store, cid)
++    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "person_started", 10500), \
++        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
++    assert r["state_basis"] == "Started by Biller One on Nov 4, 2025", r["state_basis"]
++    store.conn.row_factory = None
++    nxt = story.explain(store.conn, r["finding_id"], today=nxt_day)["next_step"]
++    assert nxt["route"] != "decide" and nxt["expected_cents"] == r["shortfall_cents"], (nxt["route"], nxt["expected_cents"], nxt["action"])
++
++
+ def test_n1_a_credit_made_by_what_was_taken_off_never_says_the_patient_paid_more_than_the_charge(world, tmp_path):
+     """The second review of 11 Dec 2026 (R2-4): the patient paid $120.00 and $90.00 against the $212.40 charge, and $10.00
+     was taken off their balance: a credit of $7.60 on the patient's side, though the patient paid $2.40 less than the
+diff --git a/tests/test_unposted_list_fixes.py b/tests/test_unposted_list_fixes.py
+index fb3bf29e1633adda5c836d253cd510d1db5bbc82..528b4cdd7342fbfd41919636bcc87f88726b627c 100644
+--- a/tests/test_unposted_list_fixes.py
++++ b/tests/test_unposted_list_fixes.py
+@@ -1646,3 +1646,35 @@ def test_a_persons_started_on_the_check_keeps_the_check_and_its_words(world, tmp
+     assert (d["route"], d["expected"], d["kind"]) == ("decide", cents, "check"), d
+     assert d["text"] == before["text"] and d["buttons"] == before["buttons"], (d["text"], before["text"])
+     assert d["sentence"].strip() == before["sentence"].strip(), (d["sentence"], before["sentence"])
++
++
++@pytest.mark.parametrize("case", ["backed_out", "voided"])
++def test_a_persons_started_after_their_sent_on_the_check_works_their_own_line(world, tmp_path, case):
++    """The review of 14 Dec 2026 (N1). A person marked the check Sent (the next run waits on it, at the payment's dollars),
++    then pressed Started the next day. The next run threw the Sent away: the check again, as if nobody had acted. A
++    person's Sent ends the check: the Started works the person's own line at the payment's dollars, as before the check
++    kept a Started, in the list and the drawer alike."""
++    from remitwatch import actions
++    store, lg = world
++    tk, rows, ar = _harbor(store) if case == "backed_out" else _voided(store)
++    rule, today, cents = (("post_backed_out", "2026-11-10", 4280) if case == "backed_out" else ("post_charge_voided", "2026-06-05", 28936))
++    load(store, lg, tmp_path, rows, ar)
++    run(store, today=today)
++    (f,) = listed(store, tk)
++    assert (f["state_rule"], f["shortfall_cents"]) == (rule, cents), said(store, tk)
++    fid = f["finding_id"]
++    assert actions.apply_status(store.conn, fid, "appealed", "asked the payer", None, "Biller One", at=f"{today}T15:00:00+00:00")
++    store.conn.commit()
++    run(store, today=today)
++    (f,) = [x for x in unposted(store, tk) if x["finding_id"] == fid]
++    assert (f["status"], f["work_state"], f["shortfall_cents"]) == ("appealed", "waiting", cents), said(store, tk)
++    nxt = (dt.date.fromisoformat(today) + dt.timedelta(days=1)).isoformat()
++    assert actions.apply_status(store.conn, fid, "in_progress", "working it", None, "Biller One", at=f"{nxt}T15:00:00+00:00")
++    store.conn.commit()
++    run(store, today=nxt)
++    (f,) = listed(store, tk)
++    assert (f["status"], f["work_state"], f["state_rule"], f["shortfall_cents"]) == ("in_progress", "work_now", "person_started", cents), \
++        said(store, tk)
++    assert f["state_basis"].startswith("Started by Biller One on ") and len(f["state_basis"]) < 40, f["state_basis"]
++    d = _drawer(store, f, nxt)
++    assert d["route"] != "decide" and d["expected"] == cents, d
+-- 
+2.43.0
+

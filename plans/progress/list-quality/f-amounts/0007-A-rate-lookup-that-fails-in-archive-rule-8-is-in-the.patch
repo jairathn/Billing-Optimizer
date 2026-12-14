@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 18:11:54 +0000
+Subject: [PATCH 7/8] A rate lookup that fails in archive rule 8 is in the
+ run's error log, never its message
+
+What happened: archive_rules._det_rate caught every exception of the rate lookup (the
+Detector's usual_rate, own_amounts and the Medicaid gate) and only added
+"<kind>: <message>" to the hook's summary. A bug there left every Medicaid referral item
+at "no size: the rate lookup failed" with no event line, no stack and nothing in the
+diagnostic bundle, and the message could hold a value read from a file (the release
+review's amounts-7, on main too).
+
+What the code now does: each failure goes to runlog.caught under the step
+archive_rules.det_rate, with its stack, and the summary names its kind only. The item's
+own words are unchanged. A test plants an invented name in the message and checks that
+the run's error log has both failures and that no event or summary holds the name.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/archive_rules.py | 12 +++++++++---
+ tests/test_archive_rules.py | 28 ++++++++++++++++++++++++++++
+ 2 files changed, 37 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
+index a3b7316cb753f02243185e6faa9aa7d87e40cfcf..1955fa64535a1dc7b2fb4d5258578ef040715503 100644
+--- a/remitwatch/archive_rules.py
++++ b/remitwatch/archive_rules.py
+@@ -72,6 +72,7 @@ from functools import lru_cache
+ from statistics import median
+ from typing import Any, Callable, Iterable, Mapping, Sequence
+ 
++from . import runlog
+ from .codes import DRUG_RE, SKIN_SUBSTITUTE_RE, carc_text, code_category, component_of, is_unlisted, payer_group_kind, rarc_text
+ 
+ CHUNK = 500
+@@ -3286,7 +3287,8 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
+     priced without the contract, and another year's amounts would call it short where the year's own lines show the plan
+     pays less (the merge review of 14 Dec 2026, L1). With one or two of the year's lines (no middle) own_amounts still
+     takes the nearest other year's agreeing amounts for it, an older path left as it is. A lookup that fails says so in
+-    the basis and is counted in rate.errors (the hook's summary shows them)."""
++    the basis, is logged with its stack in the run's error log and is counted in rate.errors by its kind only (the hook's
++    summary shows them)."""
+     errors: list[str] = []
+ 
+     def rate(group: str, code: str, year: str) -> tuple[int, str] | None:
+@@ -3294,7 +3296,10 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
+             cents, basis, _r = det.usual_rate({"payer_group": group, "year": year or "", "provider_tier": "unknown",
+                                                "pos_class": "office"}, code)
+         except Exception as e:                  # counted and shown, never silent
+-            errors.append(f"usual_rate {type(e).__name__}: {e}"[:200])
++            # in the run's error log with its stack; the summary names its kind only, never its message (which can hold a
++            # value read from a file: the release review's amounts-7)
++            runlog.caught(e, "archive_rules.det_rate")
++            errors.append(f"usual_rate {type(e).__name__}")
+             return None
+         return (cents, basis) if cents else None
+ 
+@@ -3323,7 +3328,8 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
+             exp, basis = det.expected_allowed(line, code)
+             return exp, basis, units
+         except Exception as e:                  # counted and shown, never silent
+-            errors.append(f"expected_allowed {type(e).__name__}: {e}"[:200])
++            runlog.caught(e, "archive_rules.det_rate")
++            errors.append(f"expected_allowed {type(e).__name__}")
+             return None, f"no size: the rate lookup failed ({type(e).__name__})", 1
+     rate.by_line = by_line
+     rate.errors = errors
+diff --git a/tests/test_archive_rules.py b/tests/test_archive_rules.py
+index 96bf58cd292f6781f336fe71def51544685036b8..ae6da95adcd60a4399c9feb139ad844e1708d82b 100644
+--- a/tests/test_archive_rules.py
++++ b/tests/test_archive_rules.py
+@@ -1160,6 +1160,34 @@ def test_rule8_a_medicaid_plan_is_sized_from_its_own_rates_only():
+     assert ar._det_rate(_RateDet(line, own=5032)).by_line("C1", "NOPE", "99214") is None
+ 
+ 
++class _BrokenRateDet(_RateDet):
++    """A Detector whose rate lookup fails, with a message that holds a value read from a file (an invented name)."""
++    def usual_rate(self, l, code):
++        raise ValueError("could not read the row of Testpatient, Alpha")
++
++
++def test_rule8_a_rate_lookup_that_fails_is_in_the_runs_error_log_never_its_message(tmp_path):
++    """The release review's amounts-7: _det_rate caught every exception of the rate lookup without runlog.caught, so a bug
++    in it left no event line, no stack and nothing in the diagnostic bundle, and the hook's summary kept the exception's
++    message, which can hold a value read from a file. Each failure is now in the run's error log under its step, and the
++    summary names only its kind."""
++    from remitwatch import runlog
++    line = {"claim_key": "C1", "line_key": "L1", "payer_group": "Bigco Health Medicaid", "payer_kind": "medicaid", "year": "2026",
++            "provider_tier": "physician", "pos_class": "office"}
++    rl = runlog.start_run("cycle", logs_dir=str(tmp_path / "logs"), host="server")
++    try:
++        rate = ar._det_rate(_BrokenRateDet(line))
++        got = rate.by_line("C1", "L1", "99214")
++        office = rate("Bigco Health Medicaid", "99214", "2026")
++    finally:
++        rl.finish(out={})
++    assert got == (None, "no size: the rate lookup failed (ValueError)", 1) and office is None, (got, office)
++    assert rate.errors == ["expected_allowed ValueError", "usual_rate ValueError"], rate.errors
++    errs = [e for e in rl.events if e.get("event") == "error"]
++    assert [e.get("step") for e in errs] == ["archive_rules.det_rate", "archive_rules.det_rate"], errs
++    assert "Testpatient" not in repr(rl.events) and "Testpatient" not in repr(rate.errors)
++
++
+ @pytest.mark.parametrize("kind", ["file", "compact"])
+ def test_wired_rule8_raises_one_listing_of_the_service(tmp_path, monkeypatch, kind):
+     """Through the real Detector: the CO-16 item folds into the raised referral item, which lists it."""
+-- 
+2.43.0
+

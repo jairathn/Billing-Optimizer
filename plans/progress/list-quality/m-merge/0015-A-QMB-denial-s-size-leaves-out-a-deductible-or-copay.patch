@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 12:59:27 +0000
-Subject: [PATCH 015/137] A QMB denial's size leaves out a deductible or copay
+Subject: [PATCH 015/159] A QMB denial's size leaves out a deductible or copay
  its paid line took once
 
 The billers saw a Medicare Advantage visit of a Qualified Medicare Beneficiary (N781 or N782 on the claim's paid lines),

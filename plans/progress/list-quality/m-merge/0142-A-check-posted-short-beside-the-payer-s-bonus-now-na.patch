@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 17:05:54 +0000
+Subject: [PATCH 142/159] A check posted short beside the payer's bonus now
+ names the bonus in what the 835 paid
+
+The biller saw "The 835 paid $205.00 ... EMA holds $140.00: $65.00 short" on a fund's
+check whose remittance shows $240.00: the rules leave the payer's bonus out of the
+claims' money (EMA does not post a bonus to a claim), and the drawer and the step gave
+the claims' sum alone, so nothing matched what the biller could open.
+
+The drawer sentence and the step now give the 835's total and its two parts: the
+claims' money and the payer's bonus (or the earlier bonus it took back), which EMA does
+not post to a claim. What is short is still the claims' money less what EMA holds; the
+amount does not change. Tests on both store kinds; the docs say so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                | 10 ++++++----
+ remitwatch/story.py               | 28 ++++++++++++++++++++++------
+ tests/test_unposted_list_fixes.py | 24 ++++++++++++++++++++++++
+ 3 files changed, 52 insertions(+), 10 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 52d0655288f835d1162d20e7bac47f592005be0e..19a3ffde813ec687b9c390ea97a6af2dc5427fdb 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -596,10 +596,12 @@ A sweep of every listed item found items already worked or settled that the rule
+ 
+ A payment EMA posted short (its check holds less than the 835 paid) names the claims EMA lacks, largest first, each with
+ its own step, so nobody reconciles a whole check to find one claim. When the claims named come to more than the item,
+-the step says where EMA holds the rest: more than the 835 paid on another claim of the same check (move it to the
+-claims named), or under another check of the payer near this one. Only what is left is to post: each claim's own step
+-then says what it lacks, never to post all of it (a claim a person reversed too: its step points to the one that says
+-what to move and what is left). Two cases are a check first ("Check first"), never "Post the payment":
++the step says where EMA holds the rest: more than the 835 paid on another claim of the same check (move it to the claims
++named), or under another check of the payer near this one. Only what is left is to post: each claim's own step then says
++what it lacks, never to post all of it (a claim a person reversed too: its step points to the one that says what to move
++and what is left). Where the payment carries the payer's bonus beside its claims, the item says what the 835 paid in all
++and its two parts: the claims' money and the bonus, which EMA does not post to a claim. What is short is the claims'
++money less what EMA holds. Two cases are a check first ("Check first"), never "Post the payment":
+ 
+ - A person reversed it. EMA posted the payment in full under its own check, and a person later took part of it back under
+   that same check, while no 835 of the payer took that money back and the claim is still open. It may have been a refund
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 6cb7136f6afbf970089d14441c8e77bc0228c4e0..160ce055407134424937e45f94b132cb48d58beb 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -3934,13 +3934,28 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
+     return steps
+ 
+ 
++def _short_paid(ev: dict) -> tuple[int, str]:
++    """What the 835 paid under a payment EMA posted short, as its remittance shows it: (cents, the parts in words). The
++    claims' money (ema_checks 'claim_paid_cents'); when the rules left the payer's bonus beside them out of it
++    ('bonus_cents': EMA does not post a bonus to a claim), the 835's total, with the claims' money and the bonus named
++    apart (the release review of 14 Dec 2026: the claims' sum alone matched nothing the biller could open). Empty words
++    with no bonus."""
++    paid = int(ev.get("claim_paid_cents") or 0)
++    bonus = int(ev.get("bonus_cents") or 0)
++    if not bonus:
++        return paid, ""
++    part = f" and the payer's {usd(bonus)} bonus" if bonus > 0 else f", less {usd(-bonus)} of an earlier bonus the payer took back"
++    return paid + bonus, f"{usd(paid)} on its claims{part}, which EMA does not post to a claim"
++
++
+ def _posted_short_step(f: dict, ev: dict):
+     """A payment EMA posted short: the claims it lacks, each named with its own step (the judge read of 11 Dec 2026)."""
+     payer = _payer_words(f)
+     trace = ev.get("trace_tail")
+-    action = (f"Post the rest of {_poss(payer)} payment in EMA: it paid {usd(ev.get('claim_paid_cents'))} on {day(f.get('payment_date'))}"
+-              + (f" (trace ending {trace})" if trace else "") + f", and EMA holds {usd(ev.get('ema_posted_cents'))} under it, "
+-              f"{usd(f.get('shortfall_cents'))} short.")
++    paid, parts = _short_paid(ev)
++    action = (f"Post the rest of {_poss(payer)} payment in EMA: it paid {usd(paid)} on {day(f.get('payment_date'))}"
++              + (f" (trace ending {trace})" if trace else "") + (f", {parts}. EMA holds " if parts else ", and EMA holds ")
++              + f"{usd(ev.get('ema_posted_cents'))} under it, {usd(f.get('shortfall_cents'))} short.")
+     return action, _named_claims_steps(f, ev, payer), "Payment poster", None, "Post it now: the money came, and EMA does not hold it"
+ 
+ 
+@@ -3977,9 +3992,10 @@ def _voided_choice(f: dict) -> tuple[str, list[str], str, list[str]]:
+ def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
+     """The drawer's sentence for a payment EMA posted short whose missing claims the rules name."""
+     trace = ev.get("trace_tail")
+-    head = (f"The 835 paid {usd(ev.get('claim_paid_cents'))}" + (f" under the trace ending {trace}" if trace else "")
+-            + (f" {_refs(ns)}" if ns else "") + f", and EMA holds {usd(ev.get('ema_posted_cents'))} under it: "
+-            f"{usd(f.get('shortfall_cents'))} short.")
++    paid, parts = _short_paid(ev)
++    head = (f"The 835 paid {usd(paid)}" + (f" under the trace ending {trace}" if trace else "")
++            + (f" {_refs(ns)}" if ns else "") + (f": {parts}. EMA holds " if parts else ", and EMA holds ")
++            + f"{usd(ev.get('ema_posted_cents'))} under it: {usd(f.get('shortfall_cents'))} short.")
+     ms = [m for m in ev.get("missing_claims") or [] if isinstance(m, dict)]
+     bits = []
+     for m in ms[:3]:
+diff --git a/tests/test_unposted_list_fixes.py b/tests/test_unposted_list_fixes.py
+index 24ad038682a6f59b7b35ae174786bc3d3dfe384a..fd3add99e1f75b235624acb34020e0e5fb27c35a 100644
+--- a/tests/test_unposted_list_fixes.py
++++ b/tests/test_unposted_list_fixes.py
+@@ -1700,3 +1700,27 @@ def test_a_claim_with_no_ema_claim_and_a_charge_still_standing_stays_a_payment_t
+     assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 28936)], said(store, tk)
+     d = _drawer(store, got[0], "2026-06-05")
+     assert d["route"] == "post" and F.claim_id(3) in d["text"] and "voided" not in d["text"], d["text"]
++
++
++# --------------------------------------- the release review of 14 Dec 2026: the figures of a payment EMA posted short
++@pytest.mark.parametrize("dollars, total", [(35, "$240.00"), (-35, "$170.00")], ids=["bonus", "bonus_taken_back"])
++def test_a_check_posted_short_beside_a_bonus_names_the_bonus_in_what_the_835_paid(world, tmp_path, dollars, total):
++    """The fund's check pays claim 1 $140 and claim 2 $65, and its $35 bonus beside them (or takes $35 of an earlier bonus
++    back). EMA posted claim 1's $140 under it. The item is claim 2's $65, rightly. But the drawer and the step said 'The
++    835 paid $205.00', the claims' money alone, and never named the bonus: the biller opening the remittance sees its
++    total and cannot reconcile the two. They now give the 835's total and its parts: the claims' $205 and the bonus, which
++    EMA does not post to a claim; $205 less EMA's $140 is the $65 short."""
++    store, lg = world
++    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer=FUND,
++               claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 220, 140, [("CO", "45", 80)])]},
++                       {"pcn": F.claim_id(2), "lines": [ln("99213", 150, 65, [("CO", "45", 85)])]}, bonus("QUALITYBONUS", dollars)])
++    rows = [charge(F.link_no(1), cpt="99214", amount=220), charge(F.link_no(2), status="Payment Pending"),
++            pay(F.link_no(1), F.check_no(1), 140, cpt="99214"), later()]
++    load(store, lg, tmp_path, rows, pairs(1, 2))
++    run(store)
++    got = listed(store, tk)
++    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 6500)], said(store, tk)
++    d = _drawer(store, got[0], "2026-05-03")
++    for said_ in (d["sentence"], d["text"]):
++        for words in (total, "$205.00 on its claims", "bonus", "$35.00", "does not post to a claim", "$140.00", "$65.00 short"):
++            assert words in said_, (words, said_)
+-- 
+2.43.0
+

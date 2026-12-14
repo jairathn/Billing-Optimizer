@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 19:09:35 +0000
+Subject: [PATCH 157/159] A check a person Started keeps its own words whole
+ under the Started
+
+A biller hovering over a pre-op visit she had Started read "... Let it go with that reason unless the note shows a
+separate", and the stored state ended the same way: "new problem" was gone. The Started went on top of the check's
+words, which already filled most of the 300 characters an item's state keeps, and the whole was cut at 300, inside a
+word.
+
+The Started is now named on top in as few words as leave the check's own words whole: "Started by <person> on <day>",
+else "Started by <person>", else "Started"; only past that is the end cut, and then between two words. The person and
+the day stay in the item's history in the drawer. The shorter checks (a payment a person reversed, a voided charge)
+keep the full words as before.
+
+Tests on the file store and the compact store, with a long invented name (tests/test_list_bundled_visit). The earlier
+Started test's prefix now expects the person without the day for this check, and its whole step at the end.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/states.py             |  6 +++++-
+ tests/test_list_bundled_visit.py | 28 +++++++++++++++++++++++++++-
+ 2 files changed, 32 insertions(+), 2 deletions(-)
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 25c6bca344776bd2ab36f2ed82d085c01554f8e7..a18654783d9e453c42b0a1954b023eb2c03949c6 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -7186,7 +7186,11 @@ def _decide(fx: dict, today: str) -> dict:
+             # under way, so the item keeps the check's words, route and size, the Started named on top (the release review's
+             # critic-3: the next run showed the signal's own step, an appeal or a payment to post, at full dollars)
+             chk.update(person=True, appeal_block=None)
+-            chk["state_basis"] = (f"{base}. {chk.get('state_basis') or ''}".rstrip(" .") + (f".{conflict}" if conflict else ""))[:300]
++            # the Started on top in as few words as leave the check's own words whole (state_basis keeps 300 characters): its
++            # person and day, else its person, else the word alone; past that the end is cut between two words, never inside
++            # one (the review of 14 Dec 2026, N2: the pre-op check lost "new problem" from the end of its step)
++            body, tail = (chk.get("state_basis") or "").rstrip(" ."), (f".{conflict}" if conflict else "")
++            chk["state_basis"] = _fit(*(f"{lead}. {body}".rstrip(" .") + tail for lead in (base, f"Started by {who}", "Started")))
+             chk["evidence"] = list(chk.get("evidence") or []) + started_rows
+             return chk
+         return put("work_now", "person_started", base + (f".{conflict}" if conflict else ""), started_rows)
+diff --git a/tests/test_list_bundled_visit.py b/tests/test_list_bundled_visit.py
+index 22fe53bae7bde716e5c8d66245491a53ac454684..898073005d2ecc3c72ac6d48f80e4938a36c43c3 100644
+--- a/tests/test_list_bundled_visit.py
++++ b/tests/test_list_bundled_visit.py
+@@ -193,7 +193,9 @@ def test_p1_a_persons_started_keeps_the_check_of_the_note(world):
+     run(store, nxt_day)
+     r = visit_item(store, pcn)
+     assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "preop_visit", 0), brief([r])
+-    assert r["state_basis"].startswith("Started by Biller One on Aug 3, 2026. Check the note first"), r["state_basis"]
++    # the person and the day do not fit on top of this check's words whole (N2 below): the person does
++    assert r["state_basis"].startswith("Started by Biller One. Check the note first"), r["state_basis"]
++    assert r["state_basis"].endswith("unless the note shows a separate new problem"), r["state_basis"]
+     assert insights.work_type(r["signal"], r["actionable"], r["carc"], r["state_rule"]) == "check"
+     store.conn.row_factory = None
+     nxt = story.explain(store.conn, r["finding_id"], today=nxt_day)["next_step"]
+@@ -233,3 +235,27 @@ def test_p1_a_persons_started_after_their_sent_works_the_appeal_they_sent(world)
+     nxt = story.explain(store.conn, r["finding_id"], today=later)["next_step"]
+     assert (nxt["route"], nxt["expected_cents"]) == ("appeal", r["shortfall_cents"]), (nxt["route"], nxt["action"])
+     assert not nxt["action"].startswith("Check the note first"), nxt["action"]
++
++
++@pytest.mark.parametrize("who,lead", [("Biller One", "Started by Biller One. "),
++                                      ("Biller Two of the Invented Front Desk Team", "Started. ")])
++def test_p1_a_persons_started_on_the_check_keeps_its_words_whole(world, who, lead):
++    """The review of 14 Dec 2026 (N2). The Started went on top of the check's words, which already filled most of the 300
++    characters an item's state keeps, and the whole was cut at 300: the list's hover and the stored state ended "Let it go
++    with that reason unless the note shows a separate", the words "new problem" gone. The Started is named on top in as
++    few words as leave the check's own words whole: the person and the day, else the person, else the word alone (a long
++    invented name). The drawer has the person and the day in the item's history either way."""
++    store, _lg = world
++    pcn = p1_world(store, n=27)
++    run(store, TODAY)
++    r = visit_item(store, pcn)
++    todo = r["state_basis"]
++    assert r["state_rule"] == "preop_visit" and todo.endswith("unless the note shows a separate new problem"), todo
++    later = "2026-09-12"
++    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "reading the note", None, who,
++                                at=f"{later}T15:00:00+00:00")
++    store.conn.commit()
++    run(store, later)
++    r = visit_item(store, pcn)
++    assert (r["status"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "preop_visit", 0), brief([r])
++    assert r["state_basis"] == lead + todo and len(r["state_basis"]) <= 300, (len(r["state_basis"]), r["state_basis"])
+-- 
+2.43.0
+

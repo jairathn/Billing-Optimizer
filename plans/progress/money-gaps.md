@@ -421,6 +421,35 @@ notes-only commits. None of it is on main. The session works in a second checkou
   Work now, b0735a1b person_reopened, 0272f26f span_837 logs, 9fc784c5 Started keeps the check, 8ff5ce7d second
   payer's bill turned to the patient on every surface) done; review1 of both and answer:r1_amounts running. The f-*
   worktrees are not in save_list.sh: merge the three fix branches into merge/money-gaps before the next save.
+- 20:45 UTC: the fix round (wf_1749dc47-99d; results by label in r22/run19_fix_round.json). r1_unposted: review1
+  accepted (one low: the bonus check's room). r1_states: review1 said fix (N1 medium, N2 low), answer2 (9e6f2251,
+  35a3634e), review2 said fix: N3, a medium on 9e6f2251 (Sent, then To do, then Started dropped the check: the Started
+  reading counted a Sent anywhere in the history). r1_amounts: review1 said fix, N1 and N2 mediums, both caused by
+  521ddced (amounts-3: a 5+ line record with no majority read as no rate also drops DOWNCODE_RATE and CODE_CHANGED
+  items, and lets a year borrow another year's rate, calling lines short the audit does not). Decision: the workflow
+  was stopped during the amounts answer (its unfinished diff kept in the scratch folder) and 521ddced reverted as
+  4ef5c25c ("Leave out of release 1"); amounts-3 is on main too and goes to release 2 with its N1 and N2. The revert's
+  tests: 530 passed on python3 and py311. merge/money-gaps: c30768a4 (merge fix/r1-unposted), d90c7917 (merge
+  fix/r1-amounts). A preview (d90c7917 + fix/r1-states at 35a3634e) resolved the two test files both sides append to
+  (tests/test_unposted_list_fixes.py, tests/test_list_bundled_visit.py) by keeping both sides (git merge-file --union of
+  the three stages; no duplicate names; 248 passed).
+- 21:00 UTC: measure of the preview: Work now 2489, shortfall $247,064.60 (both as batch A's 319488a3); sort value
+  $136,156.92 -> $134,404.63; 115 items changed amount or signal against main (A: 45); the judge's verdicts the same as
+  A's in every count (WRONG still listed 5: amounts-2 2, patient-2 1 now sized $0.00, states-2 2; STEP_WRONG left 3 on
+  purpose); the self-audit equal to A's in all 98 figures; gaps and owner signals the same; the rules' output the same
+  but for the order of two hidden-list rows. Node checks on the preview: 79 of 79 and 143 of 143.
+- 21:18 UTC: whole suite on the preview, python3: 14,376 passed, 40 skipped, 1 xfailed, 0 failed. 21:50: py311:
+  13,102 passed, 863 skipped, 1 xfailed, 286 failed and 146 errors, all 432 failure sections serialize/deserialize.
+- 21:55 UTC: N3's round (wf_9fecd1b9-ae3; r22/run20_states_n3.json): the answer 249edbfe ("A person's Started after a
+  Sent they set back to To do keeps the check the To do showed": the Started reading counts a Sent, Billed or app fax
+  only after the person's newest To do, and keeps the person's lines up to that To do; tests on file and compact fail
+  at 35a3634e; four break checks). Review1 ACCEPT, nothing left out, one new low G1 (a To do and a Sent in the same
+  second, the Sent recorded later, slip through both checks; compare by the event's position instead): release 2.
+  merge/money-gaps 5a4e0ae9 (merge fix/r1-states, the two test files resolved as in the preview; its tree equals the
+  preview with 249edbfe, eb4762ff, which is measured as m_pv_eb4762ff). wip 2cdef447 merges it; outside plans/ its tree
+  equals 5a4e0ae9's. Next: the four environments on the release tree (this branch without plans/progress/list-quality/
+  and plans/progress/money-gaps/, which hold the judge read's figures in saved patches; tests/test_docs.py scans every
+  file, so the suite runs on that tree), the node checks, the scans on that tree, then main.
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 

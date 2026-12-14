@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 09:48:53 +0000
-Subject: [PATCH 126/137] The Medicaid rule sizes nothing below the share in
+Subject: [PATCH 126/159] The Medicaid rule sizes nothing below the share in
  release 1: its figure is the hint's and the drawer's check
 
 What the biller saw: a claim to a Medicaid plan as a later payer was listed at the plan's own rate less what Medicare

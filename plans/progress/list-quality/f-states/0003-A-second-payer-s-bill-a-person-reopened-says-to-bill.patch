@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 17:08:05 +0000
-Subject: [PATCH 3/6] A second payer's bill a person reopened says to bill the
+Subject: [PATCH 3/9] A second payer's bill a person reopened says to bill the
  second payer, not to appeal the first
 
 The biller who reopened a second-payer item RemitWatch had closed on a payment (the payment does not pay this line) saw

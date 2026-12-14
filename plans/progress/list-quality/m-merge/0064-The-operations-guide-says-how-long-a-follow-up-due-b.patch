@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 12:43:53 +0000
-Subject: [PATCH 064/137] The operations guide says how long a follow-up due
+Subject: [PATCH 064/159] The operations guide says how long a follow-up due
  between two analyses keeps its first kind
 
 The review of 11 Dec 2026 (a gap it named). docs/OPERATIONS.md said every

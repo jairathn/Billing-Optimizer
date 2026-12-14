@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 17:54:14 +0000
+Subject: [PATCH 150/159] A check sized at $0 ranks at $0, never at the payer's
+ rate it keeps
+
+What the biller saw: a visit with 57 held as "Check the note first" and a patient's credit
+on a claim no payer answered are both Work now checks sized at $0, the payer's rate kept
+only as their expected amount. The ranking fell back to that rate (expected less paid)
+whenever an item's size was $0, so the Worklist put the $0 check above real money, the
+row read "Worth about $110.00 of $0.00", Ask's likely worth said $110 and the Results
+at-risk sum counted it (the release review's critic-1).
+
+What the rule now does: selfcheck.expected_value_cases gives an item in either check state
+(ZERO_CHECK_RULES: preop_visit, patient_side_credit) a worth of $0, with the words "A check
+at $0: nothing to recover until a person decides it, so it ranks below money to recover".
+The lists, Ask and the drawer all read that stored figure. Tested on the file store and
+the compact image; a person's Started or Sent still sizes the item as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 11 ++++++++++-
+ tests/test_list_bundled_visit.py   | 25 +++++++++++++++++++++++++
+ tests/test_list_paid_by_patient.py | 18 ++++++++++++++++++
+ 3 files changed, 53 insertions(+), 1 deletion(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 230b8bf5b29fabe1dd4b2f78e2588cbf95a2953a..7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -135,6 +135,10 @@ RATE_MIN_CASES = 10                 # a recovery-rate pattern needs this many ca
+ POSTING_ONLY_RULES = frozenset({"credit_unposted_takeback", "credit_posting_gap"})   # (remitwatch.once C03)
+ # the item states whose work is money paid too much (states.overpaid_state, C04): a refund to decide, worth 0 to recover
+ OWED_BACK_RULES = frozenset({"overpaid_wait", "overpaid_refund"})
++# the item states that are a check a person makes first, sized at $0 on purpose while the payer's rate stays the item's
++# expected amount (states.PREOP_RULE, states.PATIENT_SIDE_CREDIT_RULE: their sizes are in states.RATE_KEPT_SIZES): worth 0
++# to recover until a person decides them, never the rate they keep (the release review's critic-1)
++ZERO_CHECK_RULES = frozenset({"preop_visit", "patient_side_credit"})
+ RATE_MATURE_DAYS = 90               # a denial younger than this (from the newest answer its source shows) has not had time to be paid
+ RATE_BASIS_CHARS = 300              # the basis words kept on an item: a long payer name and a fallback still fit
+ LATER_PAID_SHARE = 0.95             # a later payment of at least this share of the shortfall covers it (precision guard)
+@@ -4607,11 +4611,16 @@ def expected_value_cases(item: dict, rates: dict) -> tuple[int, float | None, st
+     record for the code, then all denials, the words saying EMA shows no reason. A whole claim the payer denied has no
+     code of its own: each of its unpaid codes takes this order on its own, and the item is worth each code's share of its
+     dollars at its code's rate (_claim_value).
+-    Each level needs RATE_MIN_CASES cases. Money owed back and items with nothing at stake are worth 0 to recover; kinds
++    Each level needs RATE_MIN_CASES cases. Money owed back and items with nothing at stake (a check its state sized at $0
++    on purpose too, whatever rate it keeps as its expected amount: ZERO_CHECK_RULES) are worth 0 to recover; kinds
+     of item no denial history speaks for (short payments, unanswered claims, contract questions) keep their full
+     dollars, and say so. The cases: the level's own count (its denials, or the run's facts' answers), None where no rate
+     on record speaks (a rate a rule sets, money owed back or a posting, rests on no cases)."""
+     dollars = int(item.get("shortfall_cents") or 0)
++    if dollars <= 0 and item.get("state_rule") in ZERO_CHECK_RULES:
++        # a check its state sized at $0 on purpose (a pre-op visit's note, a patient's credit): the payer's rate it keeps as
++        # its expected amount is no money at stake, so it never ranks above money to recover (critic-1)
++        return 0, None, "A check at $0: nothing to recover until a person decides it, so it ranks below money to recover", None
+     if dollars <= 0 and item.get("expected_cents"):
+         dollars = max(0, int(item.get("expected_cents") or 0) - int(item.get("paid_cents") or 0))
+     cat, sig = item.get("category"), item.get("signal")
+diff --git a/tests/test_list_bundled_visit.py b/tests/test_list_bundled_visit.py
+index e279e50d2378948041f359377faf8efb6d7ac6d1..b922676f331d4f92895a27afc28ea0bbf4274007 100644
+--- a/tests/test_list_bundled_visit.py
++++ b/tests/test_list_bundled_visit.py
+@@ -167,3 +167,28 @@ def test_p1_a_persons_work_decides_before_the_check_of_the_note(world):
+     r = visit_item(store, pcn)
+     assert r["state_rule"] != "preop_visit" and r["work_state"] == "waiting", brief([r])
+     assert (r["shortfall_cents"] or 0) > 0, brief([r])
++
++
++def test_p1_the_check_of_the_note_is_worth_nothing_in_the_ranking_never_the_visits_rate(world, monkeypatch):
++    """The release review's critic-1: the check of the note is sized $0 and keeps the visit's rate ($110.00) as its expected
++    amount, yet the ranking fell back to that rate (expected less paid) for an item with nothing at stake, so a $0 check
++    sat above real money on the Worklist ('Worth about $110.00 of $0.00'), and Ask's likely worth said $110. The ranking
++    now gives it $0 and says why, so the lists, Ask and the drawer rank it as the check it is, below a denial with money."""
++    from remitwatch import ask_items, selfcheck
++    store, _lg = world
++    pcn = p1_world(store, n=21)
++    run(store, TODAY)
++    r = visit_item(store, pcn)
++    assert (r["state_rule"], r["shortfall_cents"], r["expected_cents"]) == ("preop_visit", 0, 11000), brief([r])
++    assert (r["expected_value_cents"], r["recovery_rate"]) == (0, None), (r["expected_value_cents"], r["recovery_basis"])
++    assert r["recovery_basis"].startswith("A check at $0"), r["recovery_basis"]
++    # Ask's likely worth reads the same figure (its words pass Ask's check for names, which needs a live store: not here)
++    monkeypatch.setattr(ask_items, "_said", lambda text, secrets=(), cap=0: text)
++    assert ask_items._ranked(r, {}, ())["likely_worth"] == 0, ask_items._ranked(r, {}, ())
++    assert selfcheck.ZERO_CHECK_RULES == {states.PREOP_RULE, states.PATIENT_SIDE_CREDIT_RULE}       # selfcheck's copy of the rules
++    # the Worklist's order (api._value_sql): the same denial with money ranks above the check at $0
++    money = dict(r, state_rule="open", shortfall_cents=11000)
++    assert selfcheck.expected_value_cases(money, {})[0] > 0
++    store.conn.row_factory = None
++    nxt = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
++    assert nxt["expected_cents"] == 0 and not nxt["ranked_cents"], (nxt["expected_cents"], nxt["ranked_cents"])
+diff --git a/tests/test_list_paid_by_patient.py b/tests/test_list_paid_by_patient.py
+index f435af3c7f39ed430a35942871e579fd2083d4a7..2f35b899320e953435a41c5865f8bc0b3bbd28cd 100644
+--- a/tests/test_list_paid_by_patient.py
++++ b/tests/test_list_paid_by_patient.py
+@@ -514,3 +514,21 @@ def test_a1_the_patients_money_is_tied_only_when_it_meets_what_the_claims_leave_
+                  for k, v in lines.items()}
+         states._tie_several(store.conn, list(again.values()))
+         assert {d["pat_join"] for d in again.values()} == {"several"}, (side, again)
++
++
++def test_n1_a_patients_credit_to_check_is_worth_nothing_in_the_ranking_never_the_payers_rate(world, tmp_path, monkeypatch):
++    """The release review's critic-1: the patient's credit is a check of the patient's account at $0 from the payer, its
++    expected amount the payer's $105.00, yet the ranking fell back to that rate for an item with nothing to recover from
++    the payer, so it ranked as $105 of money. The ranking now gives it $0 and says why, and Ask's likely worth agrees."""
++    from remitwatch import ask_items
++    store, lg = world
++    cid = n1_world(store, lg, tmp_path, n=46, paid=(120.00, 110.00))
++    run(store, TODAY_N1)
++    r = n1_item(store, cid)
++    assert (r["state_rule"], r["shortfall_cents"], r["expected_cents"]) == ("patient_side_credit", 0, 10500), \
++        (r["state_rule"], r["shortfall_cents"], r["expected_cents"])
++    assert (r["expected_value_cents"], r["recovery_rate"]) == (0, None), (r["expected_value_cents"], r["recovery_basis"])
++    assert r["recovery_basis"].startswith("A check at $0"), r["recovery_basis"]
++    # Ask's likely worth reads the same figure (its words pass Ask's check for names, which needs a live store: not here)
++    monkeypatch.setattr(ask_items, "_said", lambda text, secrets=(), cap=0: text)
++    assert ask_items._ranked(r, {}, ())["likely_worth"] == 0, ask_items._ranked(r, {}, ())
+-- 
+2.43.0
+

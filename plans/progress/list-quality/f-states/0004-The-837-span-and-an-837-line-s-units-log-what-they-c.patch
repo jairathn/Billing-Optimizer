@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 17:11:02 +0000
-Subject: [PATCH 4/6] The 837 span and an 837 line's units log what they catch
+Subject: [PATCH 4/9] The 837 span and an 837 line's units log what they catch
 
 Two reads new in the release caught an exception and carried on without a word in the run's log, which CLAUDE.md
 forbids: span_837, when the store's meta could not be read (it then reads the store as the server's, and on the

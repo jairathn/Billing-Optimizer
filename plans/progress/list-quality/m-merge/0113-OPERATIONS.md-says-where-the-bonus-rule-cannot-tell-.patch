@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 06:31:22 +0000
-Subject: [PATCH 113/137] OPERATIONS.md says where the bonus rule cannot tell
+Subject: [PATCH 113/159] OPERATIONS.md says where the bonus rule cannot tell
  the bonus apart
 
 The page still said a bonus EMA posted on one claim never hides what

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 14:38:45 +0000
-Subject: [PATCH 137/137] A Medicaid plan's CO-147 line keeps the year's middle
+Subject: [PATCH 137/159] A Medicaid plan's CO-147 line keeps the year's middle
  first, never another year's amounts
 
 The biller saw a Medicaid plan's "no contracted rate for this clinician"

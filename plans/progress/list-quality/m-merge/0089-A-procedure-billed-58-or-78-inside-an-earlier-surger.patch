@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 22:33:07 +0000
-Subject: [PATCH 089/137] A procedure billed 58 or 78 inside an earlier
+Subject: [PATCH 089/159] A procedure billed 58 or 78 inside an earlier
  surgery's global period is appealed as billed, never called unrelated
 
 A procedure billed with modifier 58 (staged or planned at an earlier surgery, or more extensive than it, such as a wider

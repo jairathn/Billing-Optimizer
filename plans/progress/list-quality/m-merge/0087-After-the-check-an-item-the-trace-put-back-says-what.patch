@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 19:10:26 +0000
-Subject: [PATCH 087/137] After the check, an item the trace put back says what
+Subject: [PATCH 087/159] After the check, an item the trace put back says what
  its own work is, not "work it"
 
 An item the trace put back on Work now says to read in EMA what happened on the claim since it was listed, and if that

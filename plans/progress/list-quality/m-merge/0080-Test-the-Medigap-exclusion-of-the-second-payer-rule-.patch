@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 17:45:34 +0000
-Subject: [PATCH 080/137] Test the Medigap exclusion of the second-payer rule
+Subject: [PATCH 080/159] Test the Medigap exclusion of the second-payer rule
  with a carrier that has a group of its own
 
 The second review of 11 Dec 2026 (R2-5) found that the rule's own check

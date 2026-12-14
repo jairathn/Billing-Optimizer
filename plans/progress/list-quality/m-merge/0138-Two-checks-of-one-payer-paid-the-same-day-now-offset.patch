@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 16:50:12 +0000
+Subject: [PATCH 138/159] Two checks of one payer paid the same day now offset
+ each other
+
+The biller saw a payment listed "not posted in EMA" for its full amount when EMA held
+its money on its own claim under the payer's other check of the same day, and that
+other check reported as over-posted. Two same-day remittances of one payer are the
+likeliest pair to have their numbers mixed up.
+
+The offset rule set a payer's over-posted check against a payment of the same payer
+within 60 days, but read a gap of 0 days as no date at all, so the same day never
+offset. A day's gap is now tested for being known (_within): the same day offsets as a
+day apart does, and a missing date still offsets nothing. Tests on both store kinds;
+the docs say the same day is included.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                | 24 +++++++++----------
+ remitwatch/ema_checks.py          |  9 +++++++-
+ tests/test_unposted_list_fixes.py | 38 +++++++++++++++++++++++++++++++
+ 3 files changed, 58 insertions(+), 13 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 7ec9ecf6c349726906966a222de4275e330dd094..573cd2551fe0e792db24449988fcb7bb1c69ae5f 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1265,18 +1265,18 @@ dropped.
+   number on each claim, wherever EMA files the payer on the claim (a supplement's 835 can say it paid first while EMA
+   files it second), and the item names only the claims EMA lacks. Any payment's own payer, as EMA names it under the
+   payment's number, is read the same way.
+-  Detection's list also sets a payer's check EMA over-posted against a payment of the same payer within 60 days that EMA
+-  never posted or posted short, but only when the two touch: a bill both pay, or the money EMA holds under the over-posted
+-  check beyond what that check paid sits on the other payment's claims or on its patient (the payment posted under the
+-  wrong number, or on the patient's other visit). An over-posting on another patient's claim never makes a payment's
+-  item smaller: that payment is listed for all EMA lacks, and the over-posting is counted on its own. Nor does a
+-  reversal of another payment that EMA did not post under the reversal's own number (it reads as EMA holding more than
+-  that remittance paid): when it undid a payment no 835 carries (set aside above), what EMA did not post of it there is
+-  never set against an earlier payment of the payer it did not undo. Only that: what else EMA holds under that
+-  remittance's number (the earlier payment's own money, filed there by mistake, whether or not EMA posted the reversal
+-  there) can still be set against that payment. A payment the payer made again after it, which EMA never posted, can
+-  still be set against it: EMA's posting of the payment it reversed stands for the new one. The audit sets no check
+-  against another.
++  Detection's list also sets a payer's check EMA over-posted against a payment of the same payer within 60 days (the
++  same day included) that EMA never posted or posted short, but only when the two touch: a bill both pay, or the money
++  EMA holds under the over-posted check beyond what that check paid sits on the other payment's claims or on its patient
++  (the payment posted under the wrong number, or on the patient's other visit). An over-posting on another patient's
++  claim never makes a payment's item smaller: that payment is listed for all EMA lacks, and the over-posting is counted
++  on its own. Nor does a reversal of another payment that EMA did not post under the reversal's own number (it reads as
++  EMA holding more than that remittance paid): when it undid a payment no 835 carries (set aside above), what EMA did
++  not post of it there is never set against an earlier payment of the payer it did not undo. Only that: what else EMA
++  holds under that remittance's number (the earlier payment's own money, filed there by mistake, whether or not EMA
++  posted the reversal there) can still be set against that payment. A payment the payer made again after it, which EMA
++  never posted, can still be set against it: EMA's posting of the payment it reversed stands for the new one. The audit
++  sets no check against another.
+ - **The four denial codes it left out.** 246 (a code reported for information) stays out. 209 (the patient cannot be
+   billed; it may go to a next payer) is counted as a second payer never billed when a second payer that is not Medicaid
+   is on file and nobody else answered, even when EMA wrote the balance off. 24 (capitation) is a denial like any other,
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index fa810e28457b56650ea7d2a6f4acb1a41f963b11..c0fcf3795b0634989e884d9b45c29daeb1b50505 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -209,6 +209,13 @@ def _days(a: Any, b: Any) -> int | None:
+     return (db - da).days if da and db else None
+ 
+ 
++def _within(a: Any, b: Any, days: int) -> bool:
++    """a and b at most `days` apart, the same day included; never when either date is missing (a gap of 0 days is a day's
++    gap, never a missing one: the release review of 14 Dec 2026, two checks of one payer paid the same day never offset)."""
++    n = _days(a, b)
++    return n is not None and abs(n) <= days
++
++
+ def _now() -> str:
+     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+ 
+@@ -1273,7 +1280,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             # only a payment whose story this one shares (_offset_touches): a stranger's shortfall is never what EMA
+             # over-posted here (the judge read of 11 Dec 2026)
+             near = sorted((s for s in shorts if s["left"] > 0 and s["tk"] in mine
+-                           and abs(_days(s["paid_on"], o["paid_on"]) or 999) <= OFFSET_DAYS),
++                           and _within(s["paid_on"], o["paid_on"], OFFSET_DAYS)),
+                           key=lambda s: (abs(_days(s["paid_on"], o["paid_on"]) or 0), s["paid_on"], s["tk"]))
+             for s in near:
+                 if room <= 0:
+diff --git a/tests/test_unposted_list_fixes.py b/tests/test_unposted_list_fixes.py
+index fd38eda4f8bf3d93122df1471a4cfcec1c963d0d..5b8836387113da0995af0a7efe3d435b288e66be 100644
+--- a/tests/test_unposted_list_fixes.py
++++ b/tests/test_unposted_list_fixes.py
+@@ -951,6 +951,44 @@ def test_an_over_posting_on_the_same_patients_other_visit_is_offset(world, tmp_p
+     assert summary(store)["offset_cents"] == 4126
+ 
+ 
++def _two_checks(store, b_on, under_b):
++    """The release review of 14 Dec 2026. The payer's check A pays claim 1 $100 on 2026-03-20; its check B pays claim 2
++    $80 on `b_on`. EMA posts claim 2's $80 and `under_b` dollars of claim 1's money on claim 1, both under B's number,
++    and nothing under A's. Returns A's key, EMA's rows and the A/R pairs."""
++    tk = remit(store, trace=F.check_no(2), paid_on="2026-03-20",
++               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}])
++    remit(store, trace=F.check_no(9), paid_on=b_on,
++          claims=[{"pcn": F.claim_id(2), "lines": [ln("99213", 150, 80, [("CO", "45", 70)])]}])
++    rows = [charge(F.link_no(1)), charge(F.link_no(2)), pay(F.link_no(1), F.check_no(9), under_b),
++            pay(F.link_no(2), F.check_no(9), 80), later()]
++    return tk, rows, pairs(1, 2)
++
++
++@pytest.mark.parametrize("b_on", ["2026-03-20", "2026-03-21", "2026-03-19"], ids=["same_day", "day_after", "day_before"])
++@pytest.mark.parametrize("under_b, want", [(100, []), (60, [("post_payment", 4000)])], ids=["all", "part"])
++def test_a_payment_posted_under_the_payers_other_check_of_the_same_day_is_offset(world, tmp_path, b_on, under_b, want):
++    """Two checks of one payer paid on the same day are the likeliest pair to have their numbers mixed up. A day's gap of
++    0 was read as no date at all, so the pair was never set against each other: A was listed 'not posted in EMA' for all
++    $100 while EMA held it on A's own claim under B's number, and B was reported over-posted. The same day offsets as a
++    day apart does: nothing is listed, or only the $40 EMA does not hold."""
++    store, lg = world
++    tk, rows, ar = _two_checks(store, b_on, under_b)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk)] == want, said(store, tk)
++    s = summary(store)
++    assert (s["offset_n"], s["offset_cents"], s["over_n"], s["over_cents"]) == (1, under_b * 100, 1, under_b * 100), s
++    assert s["cents"] == 10000 - under_b * 100, s
++
++
++def test_a_payment_with_no_date_is_never_offset():
++    """Control for the same-day fix: a day's gap is tested for being known, never for being more than 0 days. A missing
++    date still offsets nothing."""
++    assert ec._within("2026-03-20", "2026-03-20", ec.OFFSET_DAYS)
++    assert ec._within("2026-03-20", "2026-05-19", ec.OFFSET_DAYS) and not ec._within("2026-03-20", "2026-05-20", ec.OFFSET_DAYS)
++    assert not ec._within(None, "2026-03-20", ec.OFFSET_DAYS) and not ec._within("2026-03-20", "", ec.OFFSET_DAYS)
++
++
+ # ------------------------------------------- 5. a reversal of a payment no 835 carries is never taken from this payment
+ SUPP = "SUPPLEMENT TEST CO"
+ SUPP_WHO = {"primary": P["medicare"], "secondary": "Supplement Test Co"}
+-- 
+2.43.0
+

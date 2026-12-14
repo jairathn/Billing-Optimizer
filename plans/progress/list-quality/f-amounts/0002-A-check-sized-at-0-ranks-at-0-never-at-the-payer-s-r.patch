@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 17:54:14 +0000
-Subject: [PATCH 2/4] A check sized at $0 ranks at $0, never at the payer's
+Subject: [PATCH 2/8] A check sized at $0 ranks at $0, never at the payer's
  rate it keeps
 
 What the biller saw: a visit with 57 held as "Check the note first" and a patient's credit

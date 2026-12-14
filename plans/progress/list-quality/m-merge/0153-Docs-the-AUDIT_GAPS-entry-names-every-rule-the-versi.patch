@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 18:09:27 +0000
+Subject: [PATCH 153/159] Docs: the AUDIT_GAPS entry names every rule the
+ version 4 alert names
+
+What the owner saw: the first version 4 audit's alert names its new rules, and
+docs/TROUBLESHOOTING.md's AUDIT_GAPS entry is where a reader matches each to a cause. It
+left out three: a person's decision on an item the rules no longer raise holding only the
+work it was about, an automatic write-off's window run from that payer's remittance, and a
+write-off pattern read with the modifier the line was billed with (the release review's
+audit-3). A few others were worded apart from the alert.
+
+The entry now names each rule in the alert's own words, and tests/test_docs.py checks that
+every rule NEW_RULES_WORDS gives for the current AUDIT_VERSION is in the entry.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/TROUBLESHOOTING.md | 18 ++++++++++--------
+ tests/test_docs.py      | 31 +++++++++++++++++++++++++++++++
+ 2 files changed, 41 insertions(+), 8 deletions(-)
+
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index b337005841aeba00b60d7bbcbc49da892c6a7dd3..554f7f8aec3ec72575fffc76b596eb5c9b04d086 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -342,14 +342,16 @@ since this build: the first one fills it.
+ audit with its new rules" and names them) counts lines the old rules never looked at: takebacks, credits, payment
+ fees, checks EMA posted only in part, CO-209, CO-24 and CO-29 (version 2); claims denied as a whole, a second payer's
+ denial, each lesion of one code denied, money paid at the claim's level, checks paid before EMA's Production report
+-begins and checks a recoupment took to $0 (version 3); a payer's rate read from what it allowed beside the patient's
+-share, where its remittance repeats the payment as the amount allowed, and in the line of business a plan's contract
+-class names (a Medicare Advantage plan filed as commercial); a whole claim's denial holding only the services it lists;
+-an automatic write-off dated and sized by the payer that denied it; a Medicaid second payer's denial counted up to
+-Medicaid's rate; a denial the payer priced that EMA wrote off, its allowed amount the patient's only as far as EMA left
+-that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing on the patient or a
+-next payer, counted as the denial of the whole line; a short payment read in its setting, and a later procedure held to
+-the payer's own share of its rate (version 4). Most were there before. Read the Data tab's
++begins and checks a recoupment took to $0 (version 3); a payer's usual rate read from what it allowed beside the
++patient's share, where its remittance repeats the payment as the amount allowed, and in the line of business a plan's
++contract class names (a Medicare Advantage plan filed as commercial); a whole claim's denial holding only the services
++it lists, and a person's decision on an item the rules no longer raise holding only the work it was about; an
++automatic write-off dated and sized by the payer that denied it, its window run from that payer's remittance, a
++write-off pattern read with the modifier the line was billed with, a Medicaid second payer's denial counted up to
++Medicaid's rate, and a denial the payer priced that EMA wrote off counted, its allowed amount the patient's share only
++as far as EMA left that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing
++on the patient or a next payer counted as the denial of the whole line; a short payment read in its setting, and a
++later procedure held to the payer's own share of its rate (version 4). Most were there before. Read the Data tab's
+ gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
+ this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+ dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
+diff --git a/tests/test_docs.py b/tests/test_docs.py
+index f0a81b978605f8f0ae61b49c59bb321157d8b9f1..c6545de4507caeecd5a31990a0297f51c29a9358 100644
+--- a/tests/test_docs.py
++++ b/tests/test_docs.py
+@@ -768,3 +768,34 @@ def test_the_docs_say_the_chosen_name_is_a_label_not_a_sign_in():
+         assert "X-RemitWatch-Person" in text and "not a sign-in" in text, doc
+     shell = open(os.path.join(ROOT, "remitwatch", "static", "shell.js"), encoding="utf-8").read()
+     assert "This is not a sign-in" in shell
++
++
++def _clauses(words: str) -> list[str]:
++    """The rules a NEW_RULES_WORDS entry names: its parts between commas and semicolons outside brackets, each without
++    its bracketed examples and a leading "and"."""
++    parts, depth, cur = [], 0, ""
++    for ch in words:
++        depth += (ch == "(") - (ch == ")")
++        if ch in ";," and depth == 0:
++            parts.append(cur)
++            cur = ""
++            continue
++        cur += ch
++    parts.append(cur)
++    out = []
++    for p in parts:
++        p = re.sub(r"^and ", "", " ".join(re.sub(r"\([^)]*\)", "", p).split()))
++        if p:
++            out.append(p)
++    return out
++
++
++def test_the_audit_gaps_entry_names_every_rule_the_current_audits_alert_names():
++    """The release review's audit-3: the first audit of a new version's alert names its new rules
++    (selfcheck.NEW_RULES_WORDS), and docs/TROUBLESHOOTING.md's AUDIT_GAPS entry is where the reader matches each to a
++    cause. It left out three of version 4's. Every rule the current version's alert names is in the entry."""
++    from remitwatch import selfcheck
++    text = flat("docs/TROUBLESHOOTING.md")
++    entry = text.split("**A large AUDIT_GAPS alert after a release.**", 1)[1].split("**", 1)[0]
++    missing = [c for c in _clauses(selfcheck.NEW_RULES_WORDS[selfcheck.AUDIT_VERSION]) if c not in entry]
++    assert not missing, missing
+-- 
+2.43.0
+

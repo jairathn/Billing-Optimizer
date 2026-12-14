@@ -1,0 +1,198 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 17:47:47 +0000
+Subject: [PATCH 148/159] A payment EMA never posted for a voided charge no
+ longer hints "Post the payment"
+
+The biller saw a payment EMA never posted, whose only claim's charge EMA had voided,
+rightly under Check first ("Decide first"), but its row's tooltip and the drawer's
+"RemitWatch's hint" still said "Post the payment: find the deposit, then post it under
+this trace in EMA", and the drawer said only "The 835 paid $289.36 , but EMA never
+posted it." The voided and back-out hints had been added to the posted-short case only.
+
+The hint now comes from the claims the item names on both paths (_missing_hint): a
+voided charge says to decide first, a person's back-out says to check for a refund. The
+drawer sentence of such an item names the claim and the voided charge after "EMA never
+posted it", and the stray space before the comma is gone when there are no row
+references. The state and the amount do not change. Tests on both store kinds; the docs
+say so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                |  3 ++-
+ remitwatch/ema_checks.py          | 28 +++++++++++++++++--------
+ remitwatch/story.py               | 25 ++++++++++++++++++-----
+ tests/test_unposted_list_fixes.py | 34 +++++++++++++++++++++++++++++++
+ 4 files changed, 75 insertions(+), 15 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index ca8df5e5b67bae1389d5e19f6da38caab34c9717..19e799d306e51d13d4c3630774dff5adee7faba7 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -616,7 +616,8 @@ never "Post the payment":
+   that patient's services of the day are voided: there is nothing in EMA to post to. Decide whether the service was the
+   practice's to bill. If it was, reinstate the charge and post every payment of it (the item names what the other payers
+   paid on the claim too); if it was not, refund them and ask the payer to void its claim. A charge still standing keeps
+-  it "Post the payment", naming the claim.
++  it "Post the payment", naming the claim. The same holds for a payment EMA never posted at all: its drawer, its hint and
++  its step all say to decide first, never to post it.
+ 
+ ### Skin substitutes (the label, and the owner's policy)
+ 
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 824e93010b9e87eddb70b8c1836c18b613fba457..cb7a24eec1059aeae34e4a3dd06904d7569f4c2f 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1406,7 +1406,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             ev["steps"] = ["Find the deposit in the bank statement or the payer's portal.",
+                            "If EMA posted it under another number, fix the number in EMA.",
+                            "If it never arrived, ask the payer to reissue it."]
+-            hint = "Post the payment: find the deposit, then post it under this trace in EMA"
++            hint = _missing_hint(ev) or "Post the payment: find the deposit, then post it under this trace in EMA"
+             summary["n"] += 1
+             summary["cents"] += left
+             g = summary["by_group"].setdefault(d["grp"] or "Unknown", {"n": 0, "cents": 0})
+@@ -1421,14 +1421,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             title = (f"Paid {_usd(d['paid'])} by {payer} on {d['paid_on']} (trace ending {_tail(d['trace'])}): EMA posted "
+                      f"{_usd(d['posted'])}, {_usd(left)} short")
+             ev.update(short=True, short_cents=left)
+-            hows = {m.get("how") for m in ev.get("missing_claims") or []}
+-            every = ev.get("missing_claims_n") == len(ev.get("missing_claims") or [])
+-            hint = ("A person reversed part of this payment in EMA under its own check: check for a refund before posting it again"
+-                    if hows == {"backed_out"} and every else
+-                    "EMA voided the charge this payment paid: decide whether to reinstate it and post the payment, or refund it"
+-                    if hows == {"voided"} and every else
+-                    "EMA posted less than the remittance paid: post the claims it names" if ev.get("missing_claims") else
+-                    "EMA posted less than the remittance paid: find which claims are missing and post them")
++            hint = _missing_hint(ev) or (
++                "EMA posted less than the remittance paid: post the claims it names" if ev.get("missing_claims") else
++                "EMA posted less than the remittance paid: find which claims are missing and post them")
+             summary["short_n"] += 1
+             summary["short_cents"] += left
+         out.append(_proto("REMIT_NOT_POSTED", "fees", "high" if left >= UNPOSTED_HIGH else "medium", "review", title,
+@@ -1448,6 +1443,21 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+     return out
+ 
+ 
++def _missing_hint(ev: dict) -> str | None:
++    """The hint of a payment whose every claim the item names a person reversed in EMA under its own check, or whose
++    charge EMA voided (states' post_backed_out and post_charge_voided): what to check first, never "post it". The same
++    for a payment EMA never posted as for one it posted short (the release review of 14 Dec 2026: a payment EMA never
++    posted for a voided charge kept "Post the payment" in its tooltip and drawer). None for any other."""
++    ms = ev.get("missing_claims") or []
++    hows = {m.get("how") for m in ms}
++    every = ev.get("missing_claims_n") == len(ms)
++    if hows == {"backed_out"} and every:
++        return "A person reversed part of this payment in EMA under its own check: check for a refund before posting it again"
++    if hows == {"voided"} and every:
++        return "EMA voided the charge this payment paid: decide whether to reinstate it and post the payment, or refund it"
++    return None
++
++
+ def _offset_touches(conn: sqlite3.Connection, diffs: list[dict]) -> dict[str, set[str]]:
+     """For each payment EMA shows over (EMA posted more under it than its claims paid), the payments EMA shows short whose
+     story it shares: a bill both carry claims of (the one took back what the other paid, or paid again what the other took
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 79b5543fce8e4e8831bc3a85e0ff94e99e0a19c6..0b3ac6fa6d191de7ad14c671dba3ad545801f8d6 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -1839,11 +1839,15 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+     if sig == "REMIT_NOT_POSTED" or rule == "post_payment":
+         ns = _mark(rows, "own_remit")
+         ev_ = S._ev(f)
+-        if sig == "REMIT_NOT_POSTED" and ev_.get("short") and ev_.get("missing_claims"):
+-            # a payment EMA posted short, claim by claim (the judge read of 11 Dec 2026)
++        if sig == "REMIT_NOT_POSTED" and ev_.get("missing_claims") and (
++                ev_.get("short") or rule in ("post_charge_voided", "post_backed_out")):
++            # a payment EMA posted short, claim by claim (the judge read of 11 Dec 2026); or one EMA never posted whose claims
++            # are a check first, a voided charge or a person's back-out (the release review of 14 Dec 2026): what the step
++            # decides on, never "never posted" alone
+             return done(_posted_short_sentence(f, ev_, ns), ns, "proven" if ns else "one_source")
+         paid = f.get("paid_cents") or f.get("shortfall_cents")
+-        return done(f"The 835 paid {usd(paid)} {_refs(ns)}, but EMA never posted it.", ns, "proven" if ns else "one_source")
++        return done(f"The 835 paid {usd(paid)}" + (f" {_refs(ns)}" if ns else "") + ", but EMA never posted it.", ns,
++                    "proven" if ns else "one_source")
+     if sig == "SECONDARY_NOT_BILLED":
+         return done(*_secondary_sentence(fx, story, st, today)[:2])
+     if sig in ("REJECTED_PRE_PAYER", "NOT_SENT"):
+@@ -4025,13 +4029,24 @@ def _voided_choice(f: dict) -> tuple[str, list[str], str, list[str]]:
+ 
+ 
+ def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
+-    """The drawer's sentence for a payment EMA posted short whose missing claims the rules name."""
++    """The drawer's sentence for a payment EMA posted short whose missing claims the rules name; or for one EMA never posted
++    (no 'short') whose claims the item names, as its state's check first reads them."""
+     trace = ev.get("trace_tail")
++    if not ev.get("short"):
++        head = (f"The 835 paid {usd(f.get('paid_cents') or f.get('shortfall_cents'))}"
++                + (f" under the trace ending {trace}" if trace else "") + (f" {_refs(ns)}" if ns else "") + ", but EMA never posted it.")
++        return " ".join([head] + _missing_claims_bits(f, ev))
+     paid, parts = _short_paid(ev)
+     head = (f"The 835 paid {usd(paid)}" + (f" under the trace ending {trace}" if trace else "")
+             + (f" {_refs(ns)}" if ns else "") + (f": {parts}. EMA holds " if parts else ", and EMA holds ")
+             + f"{usd(ev.get('ema_posted_cents'))} under it"
+             + (_short_gap(f, ev, _payer_words(f)) or f": {usd(f.get('shortfall_cents'))} short."))
++    return " ".join([head] + _missing_claims_bits(f, ev))
++
++
++def _missing_claims_bits(f: dict, ev: dict) -> list[str]:
++    """The drawer's words for the claims a payment's item names (ema_checks 'missing_claims'), what EMA holds more than the
++    835 paid on its other claims, and the payer's bonus EMA holds under it."""
+     ms = [m for m in ev.get("missing_claims") or [] if isinstance(m, dict)]
+     bits = []
+     for m in ms[:3]:
+@@ -4057,7 +4072,7 @@ def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
+     held = _bonus_held_words(ev, _payer_words(f))
+     if held:
+         bits.append(held)
+-    return " ".join([head] + bits)
++    return bits
+ 
+ 
+ def _insurance_side_step(st: dict, owed: int) -> str | None:
+diff --git a/tests/test_unposted_list_fixes.py b/tests/test_unposted_list_fixes.py
+index 4e9c620cf948e3aa030defa100620d4482ec5f4b..81ab2fe2ef512b7527bf2226cc54462ef7f04153 100644
+--- a/tests/test_unposted_list_fixes.py
++++ b/tests/test_unposted_list_fixes.py
+@@ -1789,3 +1789,37 @@ def test_the_difference_names_each_part_only_when_the_parts_add_up():
+     assert "(taken back by the payer since; the payment's own fee)" in story._short_gap(f, dict(ev, fee_cents=1500), "Test Payer")
+     assert story._short_gap(f, dict(ev, offset_cents=0), "Test Payer") is None
+     assert story._short_gap(f, {"claim_paid_cents": 30000, "ema_posted_cents": 26000}, "Test Payer") is None
++
++
++def test_a_payment_ema_never_posted_for_a_voided_charge_never_says_post_it(world, tmp_path):
++    """The release review of 14 Dec 2026. Medicare's 835 pays one claim's 88307 $289.36; no EMA check carries its trace, and
++    EMA's only charge for that patient's 88307 of the day was voided. The item is rightly a decision (post_charge_voided,
++    Check first), but its hint, shown in the row's tooltip and in the drawer as "RemitWatch's hint", still said to post the
++    payment under this trace, and the drawer said only 'The 835 paid $289.36 , but EMA never posted it.' The hint and the
++    drawer now say what the step says: EMA voided the charge, so decide first."""
++    store, lg = world
++    l3, f3 = F.x12_name(2)
++    tk = remit(store, trace=F.check_no(1), paid_on="2026-04-27", payer="MEDICARE OF KENTUCKY",
++               claims=[{"pcn": F.claim_id(3), "status": "19", "last": l3, "first": f3,
++                        "lines": [ln("88307", 410, 289.36, [("PR", "2", 72.34), ("CO", "45", 48.30)])]}])
++    rows = [charge(F.link_no(1), **VOID_WHO),
++            charge(F.link_no(3), cpt="88307", amount=410, patient=2, posted=D(2026, 4, 8), status="Inactive/Voided", **VOID_WHO),
++            F.production_row(link=F.link_no(3), cpt="88307", charges=-410, patient=2, svc=D(2026, 3, 2), posted=D(2026, 4, 15),
++                             status="Inactive/Voided", **VOID_WHO),
++            later(posted=D(2026, 6, 1))]
++    load(store, lg, tmp_path, rows, pairs(1))
++    run(store, today="2026-06-05")
++    got = listed(store, tk)
++    assert [(f["state_rule"], f["work_state"], f["shortfall_cents"]) for f in got] == [("post_charge_voided", "work_now", 28936)], \
++        said(store, tk)
++    assert got[0]["hint"].startswith("EMA voided the charge this payment paid: decide"), got[0]["hint"]
++    d = _drawer(store, got[0], "2026-06-05")
++    assert (d["route"], d["kind"]) == ("decide", "check"), d
++    s_ = d["sentence"]
++    for words in ("$289.36", "never posted it", F.claim_id(3), "voided its charge"):
++        assert words in s_, (words, s_)
++    assert " ," not in s_, s_
++    from remitwatch import story
++    ex = story.explain(store.conn, got[0]["finding_id"], today="2026-06-05")
++    hint = [r["text"] for r in ex["story"]["rows"] if "hint" in (r.get("tags") or [])]
++    assert hint and "Post the payment" not in hint[0] and "voided" in hint[0], hint
+-- 
+2.43.0
+

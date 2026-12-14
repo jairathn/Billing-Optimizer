@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 09:06:47 +0000
-Subject: [PATCH 124/137] The page's kind of every row matches the server's
+Subject: [PATCH 124/159] The page's kind of every row matches the server's
  under every rule that keeps a later window
 
 tests/test_work_again's parity check of today.js kindFor against
