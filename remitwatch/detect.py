@@ -10448,6 +10448,10 @@ class Detector:
     # the clean full-rate lines of a code a Medicaid plan's own rate is read on, on its own remittances, as a payer group's
     # own rate is (_build_yardsticks: five, with a clear majority at one amount, FULL_SHARE)
     MEDICAID_OWN_MIN = 5
+    # the words of _medicaid_own_rate's refusal where a year's lines show a code at two rates (the fifth review, N4): the run
+    # counts the claims it keeps at the share for it (open_claim_medicaid_two_rates), so how often it happens can be measured
+    # on real data (the sixth review, N7)
+    MEDICAID_TWO_RATES = "at two rates, so they may be two plans' under one payer id"
 
     @staticmethod
     def _plan_key_id(v) -> str:
@@ -10577,8 +10581,8 @@ class Detector:
         for y in [year] + ([str(int(year) - 1), str(int(year) + 1)] if year.isdigit() else []):
             if y in split:
                 # no rate from that year's lines, nor another year's: they may be only one of the plans'
-                return None, (f"the plan's own {y} lines show {split[y]} at two rates, so they may be two plans' under one "
-                              "payer id, and nothing says which is this claim's")
+                return None, (f"the plan's own {y} lines show {split[y]} {self.MEDICAID_TWO_RATES}, and nothing says which is "
+                              "this claim's")
             cnt = idx.get((code, y, pos, comp, np_))
             if not cnt or sum(cnt.values()) < self.MEDICAID_OWN_MIN:
                 continue
@@ -11128,13 +11132,24 @@ class Detector:
             # company's Kentucky and Indiana plans in its own Medicaid group (the third review of 11 Dec 2026, N1, and the
             # fourth, N2: another plan's lower rates retired this plan's claim at $0). A group that is one plan gives the
             # same figure. A service its remittances show no rate for keeps the share
-            m_owns, m_bases = [], []
+            m_owns, m_bases, two_rates = [], [], []
+
+            def m_rate(line, cpt):
+                got_ = self._medicaid_own_rate(grp, plan_ids, plan_names, line, cpt)
+                if got_[0] is None and self.MEDICAID_TWO_RATES in got_[1]:
+                    two_rates.append(cpt)       # no rate: the plan's lines of the year show a code at two rates
+                return got_
             m_lines = self.price_unanswered_lines(
                 grp, kind, year, billed_lines, tier=tier, bases=m_bases, own=m_owns,
-                where={"rendering_provider_npi": npi, "patient_control_number": pcn},
-                rate_of=lambda line, cpt: self._medicaid_own_rate(grp, plan_ids, plan_names, line, cpt))
+                where={"rendering_provider_npi": npi, "patient_control_number": pcn}, rate_of=m_rate)
             plan_name = next((n for n in plan_names if n), None) or grp
             mr = self._medicaid_after_paid(pcn, grp, cd.get("ema_link"), m_lines, m_owns)
+            if mr is None and two_rates:
+                # the claim keeps the share because the plan's lines of a year show a code at two rates (the fifth review,
+                # N4): counted with the share's dollars (meta ema:wiring), so the check's reach can be measured on real data
+                # before the rule's figures are trusted to take claims off the list (the sixth review, N7)
+                self.ema_counts["open_claim_medicaid_two_rates"] += 1
+                self.ema_counts["open_claim_medicaid_two_rates_cents"] += max(0, int(expected if share is None else share))
             how = self._medicaid_later_answers(grp, ids=plan_ids, names=plan_names) if mr is not None else None
             if how is not None and (how["full"] or how["more"] or how["less"] < self.MEDICAID_LATER_MIN):
                 # the plan's own answers as a later payer do not show that it pays so (or show it pays the whole share, or

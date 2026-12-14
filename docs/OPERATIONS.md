@@ -210,7 +210,10 @@ or name one while others name none, nothing tells which are its own: no rate is 
 plan pays one rate for a code. Where the plan's remittances of a year pay a code a second amount, more than a dollar
 from the most common one, on five lines or more, they may be two plans' (one payer id can carry two states' plans whose
 remittances name neither state): no rate is read on that year's remittances for any code, nor on another year's in their
-place, and the claim keeps the share. A second amount on fewer lines does not stop the rate. Its answers are judged by
+place, and the claim keeps the share. Each claim kept at the share for this is counted with its dollars (meta
+ema:wiring, open_claim_medicaid_two_rates), so how often it happens can be measured: a fee change during the year, or a
+lower rate for some clinicians, can stop the rule for a whole year. A second amount on fewer lines does not stop the
+rate. Its answers are judged by
 that rate too, and the hint names the plan. When the plan's rate less what was paid before it is $0 for every service,
 the claim stays on the list in this release (the decision of 14 Dec 2026). The plan's own remittances and answers cannot
 always be told apart from another plan's under the same payer id, and a claim taken off the list wrongly is money owed

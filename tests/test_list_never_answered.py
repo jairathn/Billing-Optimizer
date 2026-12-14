@@ -585,9 +585,14 @@ def test_m1_a_plan_whose_own_lines_show_two_rates_for_a_code_is_not_priced_by_th
         assert item["shortfall_cents"] == 600, (item["shortfall_cents"], item["hint"])
         assert [r[2] for r in ev["medicaid_rate_less_paid"]["lines"]] == [2900, 4100], ev["medicaid_rate_less_paid"]
         assert _drawer_expected(s, cid) == 600
+        assert not det.ema_counts.get("open_claim_medicaid_two_rates"), dict(det.ema_counts)
         s.close()
         return
     share = 1250 if few else 1625
+    # the sixth review (N7): each claim the check keeps at the share is counted with the share's dollars, so the check's
+    # reach can be measured on real data
+    assert det.ema_counts.get("open_claim_medicaid_two_rates") == 1, dict(det.ema_counts)
+    assert det.ema_counts.get("open_claim_medicaid_two_rates_cents") == share, dict(det.ema_counts)
     assert item["shortfall_cents"] == share, (item["shortfall_cents"], item["hint"])
     assert "medicaid_rate_less_paid" not in ev, ev["medicaid_rate_less_paid"]
     assert _drawer_expected(s, cid) == share
@@ -814,7 +819,8 @@ def test_m1_two_plans_under_one_id_the_remittances_cannot_tell_apart_never_take_
     it at $0. In release 1 the rule takes no claim off the list: each stays listed at the $16.25 share for a person to
     check the plan's answer (_kept_for_a_check). (control_mid_year_change) One plan under the id moves its 99212 from $41.00
     to $38.00 within the year (25 and 10 claims): the year shows two rates, no rate is read (the fifth review, N4) and the
-    claim keeps the $16.25 share with no check of the rule (the sixth review's N7: not measured yet)."""
+    claim keeps the $16.25 share with no check of the rule, counted as a claim the two-rate check keeps at the share (the
+    sixth review's N7: so its reach can be measured on real data)."""
     paid = dict(first_paid=(30.00, 35.00), contractual=(72.50, 76.25), left="16.25", later=None, second_ema=AKY_EMA, cc="PPO",
                 sent_to=ANM_KY)
     if case == "control_mid_year_change":
@@ -844,10 +850,14 @@ def test_m1_two_plans_under_one_id_the_remittances_cannot_tell_apart_never_take_
         assert "medicaid_check_first" not in ev and "medicaid_rate_less_paid" not in ev, ev
         assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
         assert _drawer_expected(s, cid) == 1625
+        # (N7: counted as a claim the two-rate check keeps at the share, so its reach can be measured on real data)
+        assert det.ema_counts.get("open_claim_medicaid_two_rates") == 1, dict(det.ema_counts)
+        assert det.ema_counts.get("open_claim_medicaid_two_rates_cents") == 1625, dict(det.ema_counts)
         s.close()
         return
     # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
     _kept_for_a_check(s, det, listed, cid, size=1625, share=1625, plan=AKY_EMA)
+    assert not det.ema_counts.get("open_claim_medicaid_two_rates"), dict(det.ema_counts)
     s.close()
 
 
