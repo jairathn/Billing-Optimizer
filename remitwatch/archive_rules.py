@@ -3276,8 +3276,9 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
     denials: Detector.expected_allowed for the line (its payer group, provider tier, place of service, year, rank), per
     unit, with Detector.billed_units. A Medicaid plan is sized only from its own rates (usual_rate's record, or its own
     agreeing amounts too few for one: Detector.own_amounts), never from Medicare's fee schedule or the cross-payer typical
-    amount: then (None, why, units). A lookup that fails says so in the basis and is counted in rate.errors (the hook's
-    summary shows them)."""
+    amount: then (None, why, units). Its line is read as a copy marked `own_only`, the one line on which the plan's own
+    agreeing amounts of another year come before the middle of the year's own (Detector._medicaid_other_year_first). A
+    lookup that fails says so in the basis and is counted in rate.errors (the hook's summary shows them)."""
     errors: list[str] = []
 
     def rate(group: str, code: str, year: str) -> tuple[int, str] | None:
@@ -3293,6 +3294,11 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
         line = next((x for x in det.lines_by_claim.get(claim_key, []) if x.get("line_key") == line_key), None)
         if line is None:
             return None
+        if line.get("payer_kind") == "medicaid":
+            # the gated line, marked on a copy: the plan's amounts that do not agree size nothing here, so its own agreeing
+            # amounts of another year come before the year's middle (Detector._medicaid_other_year_first); every other
+            # denial of the plan, which no gate reads, keeps the year's middle first (the merge review of 14 Dec 2026, B)
+            line = dict(line, own_only=True)
         try:
             units = det.billed_units(line)
             cents, basis, own = det.usual_rate(line, code)

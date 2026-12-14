@@ -3839,7 +3839,7 @@ class Detector:
             # plan's own lower amounts sized a network plan's denial)
             med = self._own_median(rg, grp, year, code, pos, comp) if not comp and pos in ("office", "facility") else None
             if med and self._medicaid_other_year_first(l, grp, year, code, pos, comp):
-                med = None          # a Medicaid plan's amounts that do not agree size nothing: its own agreeing ones of another year do
+                med = None          # the gated item of a Medicaid plan: amounts that do not agree size nothing there, another year's agreeing ones do
             if med:
                 rate = int(round(med[0] * NP_TIER)) if tier == "nonphysician" and professional_service(code) and np_q == NP_TIER else med[0]
                 return rate, (f"{grp}'s own {year} median for {part} ({tier}{where}): the middle of its {med[1]} lines that year, "
@@ -3992,9 +3992,9 @@ class Detector:
         middle of the year's own lines that agree on no amount (_own_median) between the two, and that middle does not count
         here (amounts that do not agree size nothing for a Medicaid plan). The answer follows _yardstick's order: where that
         middle is what usual_rate gives, it is no, whatever another year's lines show (the review of 14 Dec 2026, M2: the
-        year before's agreeing amounts said yes while the year's middle sized the item). For a Medicaid plan another year's
-        agreeing amounts come before that middle in both (_medicaid_other_year_first), so they say yes however many of the
-        year's own lines there are."""
+        year before's agreeing amounts said yes while the year's middle sized the item). For the line of a Medicaid plan
+        archive_rules._det_rate gates (its `own_only` copy), another year's agreeing amounts come before that middle in both
+        (_medicaid_other_year_first), so they say yes however many of the year's own lines there are."""
         if is_unlisted(code) or self._rate_kind(l) in MEDICARE_PRICED:
             return False
         pos = l.get("pos_class") or "office"
@@ -4012,13 +4012,19 @@ class Detector:
 
     def _medicaid_other_year_first(self, l: dict, grp: str, year: str, code: str, pos: str, comp: str) -> bool:
         """Whether a Medicaid plan's own agreeing amounts of another year (_few_own_other_year) size its line before the middle
-        of the service year's own lines that agree on no amount (_own_median). A Medicaid plan's amounts that do not agree
-        size nothing (archive_rules._det_rate gates its sizing on own_amounts, read from the same payer kind), so its own
-        agreeing money of the nearest other year is the next figure of its own; without one the item keeps the charge. Every
-        other plan keeps the year's middle first (the check of 11 Dec 2026). The residual of the review of 14 Dec 2026 (M2):
-        with one or two of the year's lines (too few for a middle) the year before's agreeing amounts sized the denial, and
-        with three or more the middle came first, the gate refused it and the item kept the whole charge."""
-        return l.get("payer_kind") == "medicaid" and bool(self._few_own_other_year(grp, year, code, pos, comp))
+        of the service year's own lines that agree on no amount (_own_median): only on the line archive_rules._det_rate gates
+        (a copy of it marked `own_only`: archive rule 8's missing referral), where the plan's amounts that do not agree size
+        nothing (the gate, own_amounts, refuses them), so its own agreeing money of the nearest other year is the next figure
+        of its own; without one the item keeps the charge. The residual of the review of 14 Dec 2026 (M2): with one or two of
+        the year's lines (too few for a middle) the year before's agreeing amounts sized the denial, and with three or more
+        the middle came first, the gate refused it and the item kept the whole charge.
+        Every other line keeps the year's middle first (the check of 11 Dec 2026), a Medicaid plan's other denials too: no
+        gate refuses the middle there (the merge review of 14 Dec 2026, B: with the reorder in _yardstick for every Medicaid
+        line, a missing authorization was sized by 2025's amounts where they agreed and by the 2026 middle where there were
+        none). Never for a line priced as Medicare prices it (MEDICARE_PRICED: a plan filed MC whose contract class names
+        Medicare Advantage), whose next figure after the middle is Medicare's fee, not another year's (the same review, A)."""
+        return bool(l.get("own_only")) and l.get("payer_kind") == "medicaid" and self._rate_kind(l) not in MEDICARE_PRICED \
+            and bool(self._few_own_other_year(grp, year, code, pos, comp))
 
     def usual_rate(self, l: dict, code: str) -> tuple[int | None, str, dict | None]:
         """The payer's usual allowed amount per unit for this code, the part of it the line bills (26, TC or the whole), the
@@ -5135,7 +5141,8 @@ class Detector:
         # (fix7c-r1-4: a surgery center's claim sized by the payer's share of charges, or by another payer's amounts, below
         # every amount it pays there itself); a later procedure's own reduction (its claim's rank, or its day's for a denial:
         # _unpaid_rank) and a PA's or NP's rate stay below it
-        rank = l.get("surg_rank", 0) or (self.__dict__.get("_unpaid_ranks") or {}).get((l.get("line_key"), code), (0, ""))[0]
+        rank = l.get("surg_rank", 0) or (self.__dict__.get("_unpaid_ranks_own" if l.get("own_only") else "_unpaid_ranks")
+                                         or {}).get((l.get("line_key"), code), (0, ""))[0]
         floor = (self._own_floor(l, code) if code and rec is None and not is_unlisted(code) and rank < 2
                  and l.get("provider_tier") != "nonphysician" else None)
         if exp is None:
@@ -5349,7 +5356,9 @@ class Detector:
         or what was allowed where more (_procedure_worth), this one its own rate. One higher-valued procedure makes it the
         second (rank 2), two or more the third or later (3); at equal worth one the payer allowed comes first (it took the
         full share), then the claim's order. (rank, why) with rank 1 for the highest-valued; cached per line and code."""
-        cache = self.__dict__.setdefault("_unpaid_ranks", {})
+        # (the gated copy of a Medicaid line, `own_only`, can be sized by another figure than detection's own,
+        # _medicaid_other_year_first: its rank is kept apart, so neither reads the other's)
+        cache = self.__dict__.setdefault("_unpaid_ranks_own" if l.get("own_only") else "_unpaid_ranks", {})
         ck = (l.get("line_key"), code)
         if ck in cache:
             return cache[ck]

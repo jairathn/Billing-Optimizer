@@ -107,12 +107,141 @@ def test_amounts_of_the_year_that_do_not_agree_and_no_other_year_size_nothing(tm
 def test_a_plan_that_is_not_medicaid_keeps_the_years_own_middle_before_another_years_amounts(tmp_path, compact):
     """The check of 11 Dec 2026 stands for every other plan: the middle of the year's own lines (_own_median) sizes a line
     before another year's agreeing amounts (a Medicare Advantage plan's 2026 denial was sized by 2025 lines below what it
-    pays in 2026). Only a Medicaid plan, whose amounts that do not agree size nothing, leaves it to the other year's."""
+    pays in 2026). Only a Medicaid plan's missing referral, whose amounts that do not agree size nothing at archive rule 8's
+    gate, leaves it to the other year's (its other denials: test_a_medicaid_plans_other_denial_keeps_the_years_own_middle_first)."""
     store, f = _item(tmp_path, compact, ["61.40", "58.10", "60.00"], old=["59.00", "59.00"], cfi="CI")
     try:
         ev = json.loads(f["evidence"])
         assert ev.get("payer_rate_cents") == 6000, ev.get("payer_rate_basis")
         assert "own 2026 median" in ev["payer_rate_basis"], ev["payer_rate_basis"]
+    finally:
+        store.close()
+
+
+def _detect(tmp_path, compact: bool, sets: list[tuple]) -> tuple:
+    """Detection over each (payer, payer id, claims) of `sets` in one store: (store, the Detector after its run)."""
+    from remitwatch.detect import Detector, ensure_schema
+    from remitwatch.store import Store
+    from tests.test_remitwatch import remit
+    store = Store(":memory:", compact=True) if compact else Store(str(tmp_path / "two.sqlite"))
+    paths, n = [], 0
+    for payer, pid, claims in sets:
+        for i in range(0, len(claims), 20):
+            n += 1
+            p = tmp_path / f"{pid}{int(compact)}{n:03d}.RMT"
+            p.write_bytes(remit("".join(claims[i:i + 20]), "100.00", payer=payer, payer_id=pid, seg_count=99,
+                                isa_ctrl=f"{n:09d}", pay_date=PAY))
+            paths.append(str(p))
+    store.ingest_835_paths(paths)
+    ensure_schema(store.conn)
+    det = Detector(store, run_id="t", today=TODAY)
+    det.run()
+    return store, det
+
+
+def _two_denials(tmp_path, compact: bool, old: list[str], plan: str = "") -> tuple:
+    """One store: traditional Medicare's own new-patient visits (a fee of $75.00 on 12 lines), and the plan filed MC (its
+    contract class `plan`, none for a plain Medicaid plan) with 25 clean visits of another code, its 2026 new-patient visits
+    at 61.40, 58.10 and 60.00 (a middle of 60.00, no amount agreed), its 2025 ones at `old`, and two denials of the code: a
+    missing referral (PR-288, archive rule 8, the gated item) and a missing authorization (CO-197, which detection sizes)."""
+    book = clean_visits(1, 25, "99214", "223.65", "117.60", cfi="MC", plan=plan, dos=DOS)
+    paid = [claim(100 + i, svc("99203", "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=DOS), cfi="MC", plan=plan, dos=DOS)
+            for i, a in enumerate(["61.40", "58.10", "60.00"])]
+    paid += [claim(200 + i, svc("99203", "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=OLD), cfi="MC", plan=plan, dos=OLD)
+             for i, a in enumerate(old)]
+    denied = [claim(300, svc("99203", "210.00", "0.00", None, "CAS*PR*288*210.00~", dos=DOS, mods="25"), cfi="MC", plan=plan, dos=DOS),
+              claim(301, svc("99203", "210.00", "0.00", None, "CAS*CO*197*210.00~", dos=DOS), cfi="MC", plan=plan, dos=DOS)]
+    store, det = _detect(tmp_path, compact, [
+        ("BIGCO HEALTH", "BIG01", book + paid + denied),
+        ("KY MEDICARE", "15102", clean_visits(500, 12, "99203", "210.00", "75.00", cfi="MB", plan="", dos=DOS))])
+    got = {r["signal"]: dict(r) for r in store.query(
+        "SELECT * FROM findings WHERE procedure_code = '99203' AND payer_group LIKE 'Bigco%' AND COALESCE(stale, 0) = 0")}
+    got["_det"] = det
+    return store, got
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+@pytest.mark.parametrize("old", [["59.00", "59.00"], []], ids=["other_year", "no_other_year"])
+def test_a_medicaid_plans_other_denial_keeps_the_years_own_middle_first(tmp_path, compact, old):
+    """The merge review of 14 Dec 2026 (B): only the missing-referral item that archive rule 8 gates (amounts that do not
+    agree size nothing there) reads another year's agreeing amounts before the year's own middle. Every other denial of the
+    same Medicaid plan has no such gate, so the check of 11 Dec 2026 stands for it: the year's own middle sizes it, whether or
+    not another year's lines agree. The reorder had sat in _yardstick, so a missing authorization in the same store was sized
+    by 2025's amounts where they agreed and by the 2026 middle where there were none."""
+    store, got = _two_denials(tmp_path, compact, old)
+    try:
+        auth, ref = got["DENIED_AUTH"], got["DENIED_REFERRAL"]
+        assert auth["payer_kind"] == "medicaid"
+        assert auth["expected_cents"] == 6000, (auth["expected_cents"], json.loads(auth["evidence"]).get("basis"))
+        assert "own 2026 median" in json.loads(auth["evidence"]).get("basis", ""), json.loads(auth["evidence"]).get("basis")
+        # the gated item beside it in the same store: another year's agreeing amounts, else the charge
+        ev = json.loads(ref["evidence"])
+        if old:
+            assert ev.get("payer_rate_cents") == 5900 and "own 2025 amount" in ev["payer_rate_basis"], ev.get("payer_rate_basis")
+            assert "its 3 lines of 2026 agree on no amount" in ev["payer_rate_basis"], ev["payer_rate_basis"]
+            assert ref["shortfall_cents"] == 5900, ref["shortfall_cents"]
+        else:
+            assert "payer_rate_cents" not in ev, ev.get("payer_rate_basis")
+            assert ref["shortfall_cents"] == 21000, ref["shortfall_cents"]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+def test_a_medicare_advantage_priced_plan_filed_mc_keeps_its_own_middle_before_medicares_fee(tmp_path, compact):
+    """The merge review of 14 Dec 2026 (A): a plan filed MC whose contract class names Medicare Advantage (its rate kind
+    is Medicare Advantage, so Medicare's fee is its next figure after its own, and own_amounts is always no for it). Its own
+    2026 middle (60.00) sizes its missing authorization before Medicare's fee (75.00, above anything it paid that year), as
+    the check of 11 Dec 2026 ordered for a Medicare Advantage plan; the Medicaid order had dropped the middle for it."""
+    from remitwatch import archive_rules as ar
+    store, got = _two_denials(tmp_path, compact, ["40.00", "40.00"], plan="MEDICARE ADVANTAGE HMO")
+    try:
+        auth = got["DENIED_AUTH"]
+        assert auth["payer_kind"] == "medicaid"
+        assert auth["expected_cents"] == 6000, (auth["expected_cents"], json.loads(auth["evidence"]).get("basis"))
+        assert "own 2026 median" in json.loads(auth["evidence"]).get("basis", ""), json.loads(auth["evidence"]).get("basis")
+        # its missing referral, through the gate: never the other year's amounts before its middle either (its own amounts
+        # are never the gate's for a plan priced as Medicare prices, so the item keeps the charge, as before), and the
+        # gate's words name the figure detection sizes the plan's lines by, not Medicare's fee
+        ref = got["DENIED_REFERRAL"]
+        assert "payer_rate_cents" not in json.loads(ref["evidence"]) and ref["shortfall_cents"] == 21000, ref["shortfall_cents"]
+        det = got["_det"]
+        line = next(x for x in det.lines if x.get("procedure_code") == "99203" and "25" in (x.get("modifiers_list") or []))
+        cents, why, _units = ar._det_rate(det).by_line(line["claim_key"], line["line_key"], "99203")
+        assert cents is None and "own 2026 median" in why and "Medicare 2026 rate" not in why, why
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+def test_the_gated_lines_rank_is_read_against_the_figure_that_sizes_it(tmp_path, compact):
+    """A denied procedure is ranked among the day's by its own rate (Detector._unpaid_rank, kept per line and code). The gated
+    copy of a Medicaid line can be sized by another figure than the line itself (the other year's 40.00 before the year's
+    middle of 80.00), so its rank is kept apart: a biopsy worth 80.00 beside a 60.00 destruction is the day's first, the
+    same biopsy at 40.00 the second, at half. Detection, or any other caller, reading the line first must not leave the
+    gate the rank of the other figure."""
+    from remitwatch import archive_rules as ar
+    book = clean_visits(1, 25, "99214", "223.65", "117.60", cfi="MC", plan="", dos=DOS)
+    paid = [claim(100 + i, svc("11102", "200.00", a, a, f"CAS*CO*45*{200 - float(a):.2f}~", dos=DOS), cfi="MC", plan="", dos=DOS)
+            for i, a in enumerate(["90.00", "70.00", "80.00"])]
+    paid += [claim(200 + i, svc("11102", "200.00", "40.00", "40.00", "CAS*CO*45*160.00~", dos=OLD), cfi="MC", plan="", dos=OLD)
+             for i in range(2)]
+    paid += [claim(150 + i, svc("17000", "150.00", "60.00", "60.00", "CAS*CO*45*90.00~", dos=DOS), cfi="MC", plan="", dos=DOS)
+             for i in range(6)]
+    denied = claim(300, svc("11102", "200.00", "0.00", None, "CAS*PR*288*200.00~", dos=DOS)
+                   + svc("17000", "150.00", "60.00", "60.00", "CAS*CO*45*90.00~", dos=DOS), cfi="MC", plan="", dos=DOS)
+    store, det = _detect(tmp_path, compact, [("BIGCO HEALTH", "BIG01", book + paid + [denied])])
+    try:
+        line = next(x for x in det.lines if x.get("procedure_code") == "11102" and (x.get("charge_cents") or 0) == 20000
+                    and not (x.get("allowed_cents") or 0) and x.get("service_date", "").replace("-", "") == DOS)
+        # the line itself, as detection and every other caller reads it: the year's middle, the day's first
+        exp, basis = det.expected_allowed(line, "11102")
+        assert exp == 8000 and "own 2026 median" in basis and "rank" not in basis, (exp, basis)
+        # then the gate: the other year's amount, the day's second
+        cents, why, _units = ar._det_rate(det).by_line(line["claim_key"], line["line_key"], "11102")
+        assert cents == 2000 and "own 2025 amount" in why and "rank 2" in why, (cents, why)
+        # and the line itself again, unchanged by the gate's read
+        assert det.expected_allowed(line, "11102") == (exp, basis)
     finally:
         store.close()
 
