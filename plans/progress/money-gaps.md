@@ -355,6 +355,72 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (labels rel1_py3, rel1_newest, rel1_py312, rel1_py311 in full/runs; a background command stops at 2 hours, so
   four_envs.sh in one go cannot run). The amounts area of the release review runs at 026f91a8 (wf_a56f1352-4ab, out
   rr2/, no critic).
+- 15:45 UTC: pushed 6ccfb829 (check_push all 0). NOTE: check_push's "ids and names" line reads only staged lines (git
+  diff --cached), so after a commit it shows "added lines 0"; for the release run it over the whole diff: git diff
+  origin/main HEAD | RW_PRIV=<private folder> python3 -I -B plans/tools/privwords/ids_check.py <a tree of main>. On
+  6ccfb829: 191,214 added lines, 0 of the store's names; the 189 "ids" are three harmless tokens (the word "unknown"
+  among claim numbers, the program name CHAMPVA among check numbers, and a source line number in a reader's notes that
+  equals a record number; that number is also in main's mpfs.py); no member id, claim id, check number, EMA link or
+  record number. The release-figures grep (words/release_figures.txt: 12 real figures main holds, to be gone from
+  release 1's tree): outside the two working folders only coincidences remain (CPT codes in codes.py, CMS fee tables,
+  a computed 85% figure in test_plan_rates, an invented line in test_fx_recover, an old aggregate in guard-A.md that
+  main has too); but the patch folders (plans/progress/list-quality/<branch>/ and plans/progress/money-gaps/readers)
+  hold all 12 in their context and removed lines. DECISION (lead): the release commit's tree is wip's tree WITHOUT
+  plans/progress/list-quality/ and plans/progress/money-gaps/ (the notes money-gaps.md and list-quality.md stay; main
+  holds none of those 640 files today; no test or code reads them): GIT_INDEX_FILE=<tmp> git read-tree <head>; git rm
+  --cached -r -q those two folders; git write-tree; then git commit-tree <tree> -p origin/main. Run the figures grep
+  and ids check on that tree before the push.
+- 15:51 UTC: rel1_py3 (python3 3.13/SQLite 3.53, trees/rel_079f60d3): 14,278 passed, 40 skipped, 1 xfailed, 0 failed
+  (31, 38, 33 min shards). rel1_newest (the pinned venv) started.
+- 16:00 UTC: release review, amounts area (wf_a56f1352-4ab; r22/run17_rr2_amounts.json): 3 mediums confirmed, all ON
+  MAIN TOO (the release does not add them; it improves the first two): amounts-1 (a Medicaid missing referral sized at
+  the full charge when the plan's own lines of the year disagree and no other year agrees; the fix needs the owner's
+  choice: not known, or the year's middle), amounts-2 (answered_worth after _priced_size lifts a taken-back denial
+  above the new answer's price; the drawer caps it; fix: cap again after answered_worth), amounts-3 (a rate record of
+  5+ lines with no clear majority, FULL_SHARE, sizes at the highest tied amount; fix: _own_yard needs share >=
+  FULL_SHARE). Lows amounts-4 to -7 (CO-147/CO-242 answer_price cap; even-count median takes the upper middle;
+  _sibling_size's basis words; by_line's except does not call runlog.caught). Fix diffs in rr2/<id>/.
+- 16:24 UTC: rel1_newest (pinned venv, fastapi 0.165.2, starlette 1.10.0): 14,278 passed, 40 skipped, 1 xfailed, 0
+  failed. rel1_py312 started.
+- 16:30 UTC: usage: five-hour 2% (reset 16:10; next 21:10), seven-day 72% (64% at 13:02: about 2.4 points an hour at
+  this pace; resets 20 Dec 11:00). Release review so far (wf_f264d460-362): NEW in the release (must be fixed or left
+  out): states-1 medium (the TAKEBACK rule's repaid-after test dates only exactly matched EMA postings; loosely
+  matched ones get no trace_date), patient-1 medium (second_bill_wait holds SECONDARY_NOT_BILLED 'not due yet' even
+  when EMA posted the payment and wrote the share off, so no second claim will go), unposted-2 medium (a bonus-only
+  check under which EMA holds more is never offered to the payer's other payments). ON MAIN TOO: unposted-1 HIGH
+  (same-day checks never offset: abs(_days(..) or 999), 0 is falsy), story_export-1 and -2 medium (an appeal with a
+  later corrected-claim limit dated by that limit in row, export and Ask; Started past the appeal window). audit-1
+  verifying; critic next. Plan (lead): one fix round in three worktrees from 026f91a8 (unposted: unposted-1, -2;
+  states/patient: states-1, patient-1; amounts: amounts-2, -3 with the verifiers' diffs), then a review, then measure
+  and the four environments again. story_export-1/-2 and amounts-1 (needs the owner's choice) go to release 2 unless
+  the critic says otherwise.
+- 16:45 UTC: release review ended (wf_f264d460-362; r22/run18_rr1.json). Confirmed and added by the release: states-1,
+  patient-1, unposted-2, audit-1 (a Medicaid second payer's denied share dropped by the generic half-paid gates in
+  _cov_auto_writeoffs). Critic (unverified mediums, all release-added): critic-1 (RATE_KEPT_SIZES items sized $0
+  ranked at the full rate: expected_value_cases falls back to expected - paid), critic-2 (second_pays_nothing: drawer
+  says bill the patient, export/Ask/badge/Today say bill the second payer), critic-3 (Started on a new check-first
+  state drops the check next run). Lows: states-2, story_export-3/-4, patient-2/-3, unposted-3/-4/-5, audit-2/-3,
+  hosts_and_whole-1, critic-4 (patient_side_credit not in SKIN_OWE_RULES), critic-5 (RULE_FILES leaves out hindsight,
+  mistakes, selfcheck; on main). Fix round started (wf_1749dc47-99d, args r22/l19_args.json, slots 3): r1_unposted
+  (unposted-1, -2 and lows) in f-unposted on fix/r1-unposted; r1_states (states-1, patient-1, critic-2, critic-3,
+  states-2, hosts_and_whole-1) in f-states on fix/r1-states; r1_amounts (audit-1, critic-1, amounts-2, amounts-3,
+  audit-3, L3, amounts-7) in f-amounts on fix/r1-amounts; all made at 026f91a8; each answer then up to 2 reviews. Left
+  to release 2: story_export-1/-2 (on main), amounts-1 (owner's choice: a Medicaid missing referral with disagreeing
+  own lines, not known or the year's middle, instead of the charge), the other lows.
+- 16:57 UTC: rel1_py312 (3.12.3/SQLite 3.45.1): 14,278 passed, 40 skipped, 1 xfailed, 0 failed. rel1_py311 started
+  (baseline before the fix round).
+- 17:35 UTC: rel1_py311 (3.11.1/SQLite 3.40.0): 13,010 passed, 862 skipped, 281 failed, 146 errors; every one of the
+  427 failure sections names the missing Connection.serialize/deserialize (the allowed kind). So all four environments
+  pass on 079f60d3 (before the fix round); they run again on the fixed head.
+- 18:10 UTC: the owner: "When you get close to the next usage limit prep your handoff". Seven-day use 76% (warning
+  past 75%; resets 20 Dec 11:00 UTC), five-hour 21% (resets 21:10). Plan: finish release 1 (about 6 to 10 more
+  points), then write the handoff (a new Now block at the top of plans/HANDOFF.md section 00, and money-gaps.md's
+  Resume here for release 2) and save; earlier if the seven-day use passes about 90%. The fix round: answers of
+  r1_unposted (5 commits: 8b242d7d same-day offset, 24429de7 bonus-check over-posting offsets, fa1fe24a, 5776a46a,
+  bcf70bb6 lows) and r1_states (6 commits: 632409bf loose-keyed repayment, 677cc959 share written off at posting is
+  Work now, b0735a1b person_reopened, 0272f26f span_837 logs, 9fc784c5 Started keeps the check, 8ff5ce7d second
+  payer's bill turned to the patient on every surface) done; review1 of both and answer:r1_amounts running. The f-*
+  worktrees are not in save_list.sh: merge the three fix branches into merge/money-gaps before the next save.
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 

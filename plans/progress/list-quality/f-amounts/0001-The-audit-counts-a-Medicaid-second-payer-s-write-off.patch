@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 17:50:51 +0000
+Subject: [PATCH 1/4] The audit counts a Medicaid second payer's write-off
+ however much the first payer paid
+
+What the owner saw: the weekly self-audit dropped an automatic write-off where Kentucky
+Medicaid, the second payer on file, denied the share the first payer left, whenever the
+first payer had paid half or more of Medicaid's usual rate. A first payer paying $30 of
+Medicaid's $50 left $20 Medicaid still owes, yet the line was on no list and not counted
+apart, so "money on the table" was short by it (the release review's audit-1).
+
+What the rule now does: the money in on such a line is the first payer's, never a payment
+of Medicaid's, so the half-paid test of the denying payer's own payment no longer settles
+it. The line counts at Medicaid's usual rate less what came in, and drops only when the
+first payer paid all of that rate, as the rule's own words and docs/OPERATIONS.md say. With
+no Medicaid rate on file for the code it is counted apart with its charge, never dropped,
+whatever the first payer paid. Tested on the file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 13 +++++++++----
+ tests/test_audit_more_writeoffs.py | 23 +++++++++++++++++++++++
+ 2 files changed, 32 insertions(+), 4 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 667c1543c81f6bc4cc5319d10d6ea898e554b939..230b8bf5b29fabe1dd4b2f78e2588cbf95a2953a 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6854,8 +6854,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     denial's reasons under (_Facts.denier), never EMA's primary payer when that is another payer group: its window, its
+     usual payment and its rules size and date the line. When that payer is Medicaid as the second payer on file, it owes
+     nothing beyond its own rate (the answer key's R3): the line counts, at Medicaid's usual payment less what came in,
+-    only where that usual payment is above what came in, and the share the first payer left is never read as the
+-    patient's there (a Medicaid member is never billed for it); with no Medicaid rate on file for the code what it owes
++    only where that usual payment is above what came in, whatever share of it that was (the money in is the first
++    payer's, never Medicaid's own payment, so no half-paid test settles it), and the share the first payer left is never
++    read as the patient's there (a Medicaid member is never billed for it); with no Medicaid rate on file for the code what it owes
+     is not known, so the line is counted apart with its charge (medicaid_second: inside its window, when no item holds
+     it), never sized by a guess and never dropped. Detection's C5 leaves out every such denial, whatever Medicaid's rate
+     (second_payer_medicaid), so a line counted at Medicaid's rate is a gap with no item unless an 835's item holds it:
+@@ -6931,8 +6932,12 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         no_charge_row = int(e["charges"]) == 0 and not e["first_charge"]
+         moved = max(facts.patient_share(key, grp), 0 if second_medicaid else _allowed_to_patient(
+             e, share_posted=no_charge_row and facts.share_posted(key, e, grp)))
+-        if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
+-                or (e["last_paid"] and e["last_paid"] > e["den_first"])):
++        # what came in on a Medicaid second payer's line is the first payer's money, never a payment of Medicaid's: the
++        # half-paid test of the denying payer's own payment never settles it (the release review's audit-1: a first payer
++        # paying $30 of Medicaid's $50 dropped the $20 Medicaid owes). It owes its rate less what came in (sized below),
++        # settled only by the first payer's paying all of it (above); with no Medicaid rate on file it is counted apart
++        settled = not second_medicaid and (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp)
++        if settled or (e["last_paid"] and e["last_paid"] > e["den_first"]):
+             continue
+         top = sorted(codes)
+         # the payer's window runs from its remittance, as detection dates the 835's item, never from the day EMA posted it:
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 2b46132ad751b114e331ec8ee7f967052c898920..906353b09ba146a028b3f7ddded974ae53a02d0f 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -548,6 +548,29 @@ def test_a_medicaid_second_payers_denial_with_no_medicaid_rate_on_file_is_counte
+             "fee schedule. Not counted.") in words
+ 
+ 
++def test_a_medicaid_second_payer_owes_its_rate_less_the_first_payers_money_whatever_share_of_it_that_was(kind):
++    """The release review's audit-1: Blue Cross (first) allowed $90 of a 99213 and paid $25, $30, $45 or $50 of it (bills
++    684 to 687); Kentucky Medicaid, the second payer on file, denied the share left CO-16 and EMA wrote it off the day the
++    answer posted. Medicaid's usual amount is $50, so it still owes $25, $20 and $5 on the first three: each is counted at
++    Medicaid's rate less what came in (a gap: C5 lists none of these). The money in is the first payer's, never a payment
++    of Medicaid's, so the half-paid test of the denying payer's own payment never settles the line: only the first
++    payer's paying all of Medicaid's rate does (bill 687). With no Medicaid rate on file for the code (a 99212), what
++    Medicaid owes is not known, however much the first payer paid ($0 on bill 688, $50 of $90 on bill 689): each is
++    counted apart with its charge, never dropped."""
++    c = kind.conn
++    usual(c, code="99213", **BC, start=400)
++    usual(c, code="99213", paid=50, start=420, **KYM)
++    for n, code, paid in ((684, "99213", 2500), (685, "99213", 3000), (686, "99213", 4500), (687, "99213", 5000),
++                          (688, "99212", 0), (689, "99212", 5000)):
++        written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000 - paid, ins_paid=paid, allowed=9000,
++                    secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000 - paid, POSTED),))
++    got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
++    assert got == [("ZZ00T0684|2026-03-02|99213", 2500, "Medicaid KY"), ("ZZ00T0685|2026-03-02|99213", 2000, "Medicaid KY"),
++                   ("ZZ00T0686|2026-03-02|99213", 500, "Medicaid KY")]
++    d = audit(kind.conn, TODAY)["rows"]["denials"]
++    assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (2, 13000)
++
++
+ # ============================================================================== AW9a: the bill of the 835 EMA posted on the line
+ def posted(c, link: int, trace_key: str | None, *, svc: str = "2026-03-02", code: str = "11102", day: str = POSTED,
+            patient: str = "Testpatient, Alpha", check: str = "880000001", payer: str = BC_EMA) -> None:
+-- 
+2.43.0
+

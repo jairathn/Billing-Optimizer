@@ -17,6 +17,10 @@
 # The merge round's chain of fixes left out of release 1 (14 Dec), .claude/worktrees/r20-chain (branch r20/chain, on the
 # merge branch's 6e7f3d5a), in r20-chain/: make it again with git worktree add -b r20/chain .claude/worktrees/r20-chain
 # 6e7f3d5a, then git am. m-merge/ then holds the merge branch without that chain.
+# Release 1's last fix round (14 Dec), three worktrees made at 026f91a8 (merge/money-gaps after the CO-147 fix):
+# .claude/worktrees/f-unposted, f-states, f-amounts (branches fix/r1-unposted, fix/r1-states, fix/r1-amounts), in
+# f-unposted/, f-states/, f-amounts/: make each again with git worktree add -b fix/r1-<name> .claude/worktrees/f-<name>
+# 026f91a8, then git am.
 # The files 0001-0003 directly in plans/progress/list-quality/ are the Work rows fix's own patches, already merged at
 # f6f2d07: never apply them.
 # usage, from the checkout of claude/serene-rubin-kr4sui: bash plans/progress/list-quality/save_list.sh <folder of the worktrees>
@@ -24,12 +28,13 @@ set -eu
 WT=${1:?usage: save_list.sh <folder of the worktrees>}
 HERE=$(cd "$(dirname "$0")" && pwd)
 BASE=f6f2d07
-for name in unposted story states amounts patient prows s5-sp s5-dw m-merge panelwait r20-chain; do
+for name in unposted story states amounts patient prows s5-sp s5-dw m-merge panelwait r20-chain f-unposted f-states f-amounts; do
   case "$name" in
     s5-*) d="$WT/$name"; out="$HERE/$name"; base=dafa564 ;;
     m-merge) d="$WT/$name"; out="$HERE/$name"; base=a23f74da ;;
     panelwait) d="$WT/l-$name"; out="$HERE/l-$name"; base=92ec0681 ;;
     r20-chain) d="$WT/$name"; out="$HERE/$name"; base=6e7f3d5a ;;
+    f-*) d="$WT/$name"; out="$HERE/$name"; base=026f91a8 ;;
     *) d="$WT/l-$name"; out="$HERE/l-$name"; base=$BASE ;;
   esac
   [ -d "$d" ] || continue

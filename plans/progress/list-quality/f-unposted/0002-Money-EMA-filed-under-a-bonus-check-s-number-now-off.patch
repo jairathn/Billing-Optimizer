@@ -1,0 +1,186 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 16:57:08 +0000
+Subject: [PATCH 2/5] Money EMA filed under a bonus check's number now offsets
+ the payment it belongs to
+
+The biller saw a fund's payment listed "not posted in EMA" for its full amount when
+the poster had filed its money on its own claim under the number of the fund's bonus
+check (a check that pays only the payer's bonus, which EMA never posts to a claim).
+That money was in no figure of the summary either.
+
+A check of bonus claims alone left the run before its over-posting could be offered
+to the payer's other payments. When EMA holds more under its number than the bonus it
+paid, all of it is now another payment's money filed there, as the rule already reads
+it on a check that also pays claims: the payer's over-posting, offset against the
+payments it touches and counted in over_n and over_cents. Its bonus is counted apart
+in full, and it takes its bonus claims' service dates for Production's coverage. A
+bonus check holding nothing or just its bonus, and a bonus taken back, are read as
+before. Tests on both store kinds; the docs say so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                |  4 ++-
+ remitwatch/ema_checks.py          | 34 ++++++++++++++++------
+ tests/test_unposted_list_fixes.py | 48 ++++++++++++++++++++++++++++++-
+ 3 files changed, 75 insertions(+), 11 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 573cd2551fe0e792db24449988fcb7bb1c69ae5f..52d0655288f835d1162d20e7bac47f592005be0e 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1221,7 +1221,9 @@ dropped.
+   check paid more than $0 stays in the check's sum, so it does not hide what another claim lacks. A line the check lists
+   at $0 is not its own: the payer may list a line another payment paid (denied as a duplicate), and that payment's money
+   EMA filed there under this check is that payment's. A payment whose money EMA filed on a claim of the bonus's check is
+-  offset by that check, as by any check of the payer. The check alone cannot always tell the bonus from other money on
++  offset by that check, as by any check of the payer. So is a payment whose money EMA filed under the number of a check
++  of bonus claims alone: when EMA holds more there than the bonus, all of it is another payment's money (the check pays
++  no claim of its own), and the bonus is counted apart. The check alone cannot always tell the bonus from other money on
+   its claims: when EMA put the bonus on a line the check did not pay, when another payment paid a line of the same code
+   and date on that claim, or when the check's own claims lack money too, what is listed can be off by up to the bonus,
+   and an item can name the other payment's claim instead of the claim that lacks the money. A check whose claims EMA
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index c0fcf3795b0634989e884d9b45c29daeb1b50505..824e93010b9e87eddb70b8c1836c18b613fba457 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -884,15 +884,20 @@ def checks_csv(conn: sqlite3.Connection, *, cause: str | None = None, date_from:
+ # ----------------------------------------------------------------------------------------- C4: 835 payments not posted
+ def _claim_dates_of(conn: sqlite3.Connection, tks: Sequence[str]) -> dict[str, dict]:
+     """For these 835 payments: their claims' service dates and claim ids (never a payer's bonus paid as a claim of its own,
+-    bonus_claim_sql: no claim to post)."""
++    bonus_claim_sql: no claim to post). A payment of such claims alone (a bonus check EMA holds more under than its bonus,
++    the payer's over-posting) has its bonus claims' service dates, for Production's coverage, and no claim id."""
+     out: dict[str, dict] = {}
++    alone: dict[str, list] = {}
+     for part in _chunks(list(tks)):
+         _temp(conn, "ec_tk", ["tk TEXT PRIMARY KEY"], [(t,) for t in part])
+-        for tk, lo, hi, pcn in conn.execute(f"""SELECT c.transaction_key,
++        for tk, lo, hi, pcn, is_bonus in conn.execute(f"""SELECT c.transaction_key,
+                     COALESCE(c.statement_from, (SELECT MIN(l.service_date) FROM lines l WHERE l.claim_key = c.claim_key)),
+                     COALESCE(c.statement_to, c.statement_from, (SELECT MAX(l.service_date) FROM lines l WHERE l.claim_key = c.claim_key)),
+-                    c.patient_control_number
+-                FROM claims c WHERE c.transaction_key IN (SELECT tk FROM temp.ec_tk) AND NOT {bonus_claim_sql('c')}"""):
++                    c.patient_control_number, {bonus_claim_sql('c')}
++                FROM claims c WHERE c.transaction_key IN (SELECT tk FROM temp.ec_tk)"""):
++            if is_bonus:
++                alone.setdefault(tk, []).extend(x for x in (lo, hi) if x)
++                continue
+             d = out.setdefault(tk, {"svcs": [], "pcns": []})
+             for x in (lo, hi):
+                 if x:
+@@ -900,6 +905,8 @@ def _claim_dates_of(conn: sqlite3.Connection, tks: Sequence[str]) -> dict[str, d
+             if pcn:
+                 d["pcns"].append(pcn)
+     _drop(conn, "ec_tk")
++    for tk, svcs in alone.items():
++        out.setdefault(tk, {"svcs": svcs, "pcns": []})
+     return out
+ 
+ 
+@@ -1049,7 +1056,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+     a posting to tidy in EMA with no cash in it, counted apart (credited_n, credited_cents).
+     A payer's bonus paid as a claim of its own (bonus_claim_sql: every line procedure code BONUS, paid as charged) is
+     never money to post: a payment of such claims alone is a bonus check, counted apart (bonus_n, bonus_cents) and never
+-    offset against the payer's other payments; a payment that also pays real claims is judged on those claims alone (what
++    offset against the payer's other payments (what EMA holds under its number, when more than the bonus, is another
++    payment's money filed there: the payer's over-posting, offset as any other); a payment that also pays real claims is judged on those claims alone (what
+     they paid, the bonus left out, against what EMA holds under it), its bonus counted apart beside them. Unless EMA holds
+     the bonus too: a claim holds the bonus beyond what it paid (or the lines the payment paid on it do), or, where EMA
+     holds more under the check than the claims paid, the claims together hold the bonus beyond what they paid and at most
+@@ -1153,13 +1161,21 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             continue
+         if (bonus.get(tk) or {}).get("all"):
+             # a bonus check: every claim it pays is the payer's bonus paid as a claim of its own (bonus_claim_sql), money
+-            # outside any claim that EMA does not post to one. Never an item, never offset against the payer's other
+-            # payments: counted apart
++            # outside any claim that EMA does not post to one. Never an item, its bonus never offset against the payer's
++            # other payments: counted apart
++            bonus_tks.append(tk)
+             if diff > 0:
+                 summary["bonus_n"] += 1
+                 summary["bonus_cents"] += diff
+-            bonus_tks.append(tk)
+-            continue
++            if diff > 0 or paid <= 0:
++                continue
++            # EMA holds more under its number than the bonus it paid (the release review of 14 Dec 2026). The check pays no
++            # claim of its own and EMA does not post a bonus to one, so all EMA holds there is another payment's money filed
++            # under this number, as on a check that also pays claims: the payer's over-posting, offset against the payments
++            # it touches as any other, and counted (over_n, over_cents). The bonus is counted apart in full
++            summary["bonus_n"] += 1
++            summary["bonus_cents"] += paid
++            beside, paid, diff = paid, 0, -posted
+         diffs.append({"tk": tk, "paid_on": paid_on, "grp": grp, "kind": kind, "payer": payer, "paid": paid, "deposit": deposit,
+                       "trace": trace, "posted": posted, "diff": diff, "unmatched": bool(unmatched), "left": diff, "bonus": beside,
+                       "bonus_held": 0, "bonus_maybe": maybe, "zero_only": bool(zero_only) and not unmatched,
+diff --git a/tests/test_unposted_list_fixes.py b/tests/test_unposted_list_fixes.py
+index 5b8836387113da0995af0a7efe3d435b288e66be..24ad038682a6f59b7b35ae174786bc3d3dfe384a 100644
+--- a/tests/test_unposted_list_fixes.py
++++ b/tests/test_unposted_list_fixes.py
+@@ -179,7 +179,10 @@ def test_a_bonus_taken_back_never_offsets_the_payers_payment_ema_never_posted(wo
+     load(store, lg, tmp_path, [charge(F.link_no(1), status="Payment Pending"), later()], pairs(1))
+     run(store)
+     assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk)] == [("post_payment", 7500)], said(store, tk)
+-    assert summary(store)["offset_n"] == 0
++    s = summary(store)
++    # nor is a bonus taken back ever counted as a bonus, nor its check as an over-posting (the release review of 14 Dec
++    # 2026 reads EMA's money under a bonus check's number only beside a bonus paid)
++    assert (s["offset_n"], s["over_n"], s["bonus_n"], s["bonus_cents"]) == (0, 0, 0, 0), s
+ 
+ 
+ def test_a_bonus_taken_back_under_the_claims_own_id_never_offsets_its_payment(world, tmp_path):
+@@ -230,6 +233,49 @@ def test_a_bonus_ema_posted_beside_the_claims_is_no_over_posting(world, tmp_path
+     assert (s["short_n"], s["over_n"], s["bonus_n"]) == (0, 0, 0), s
+ 
+ 
++def _under_the_bonus_check(store, lg, tmp_path, under_b):
++    """The release review of 14 Dec 2026. The fund's payment A pays claim 1 $100 by ACH on 2026-03-20; its paper check B
++    of 2026-03-23 pays only its $41.10 bonus. No EMA check carries A's number; EMA holds `under_b` dollars on claim 1
++    under B's number. Returns A's and B's keys."""
++    tk_a = remit(store, trace=F.check_no(2), paid_on="2026-03-20", payer=FUND,
++                 claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}])
++    tk_b = remit(store, trace=F.check_no(9), paid_on="2026-03-23", method="CHK", payer=FUND, claims=[bonus("QUALITYBONUS", 41.10)])
++    rows = [charge(F.link_no(1), status="Payment Pending"), later()]
++    if under_b:
++        rows.append(pay(F.link_no(1), F.check_no(9), under_b))
++    load(store, lg, tmp_path, rows, pairs(1))
++    run(store)
++    return tk_a, tk_b
++
++
++@pytest.mark.parametrize("under_b, want", [(100, []), (60, [("post_payment", 4000)])], ids=["all", "part"])
++def test_another_payments_money_ema_filed_under_a_bonus_checks_number_offsets_it(world, tmp_path, under_b, want):
++    """The poster filed A's money on claim 1 under the number of the fund's bonus check. EMA does not post a bonus to a
++    claim, and the check pays no claim of its own, so all EMA holds under its number is another payment's money: it is
++    the payer's over-posting, set against A as any check of the payer is. The bonus check left the run before that, so A
++    was listed 'not posted in EMA' for all $100, and no figure of the summary held what EMA filed under B's number. A is
++    now listed only for what EMA does not hold of it, and the bonus is counted apart in full."""
++    store, lg = world
++    tk_a, tk_b = _under_the_bonus_check(store, lg, tmp_path, under_b)
++    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk_a)] == want, said(store, tk_a)
++    assert said(store, tk_b) == [], said(store, tk_b)
++    s = summary(store)
++    assert (s["bonus_n"], s["bonus_cents"]) == (1, 4110), s
++    assert (s["over_n"], s["over_cents"], s["offset_n"], s["offset_cents"]) == (1, under_b * 100, 1, under_b * 100), s
++
++
++@pytest.mark.parametrize("under_b", [0, 41.10], ids=["nothing", "the_bonus"])
++def test_a_bonus_check_holding_nothing_or_its_bonus_never_offsets_another_payment(world, tmp_path, under_b):
++    """Controls: EMA holds nothing under B's number, or just the bonus. Neither is another payment's money: A stays to
++    post in full, B is never listed and never an over-posting."""
++    store, lg = world
++    tk_a, tk_b = _under_the_bonus_check(store, lg, tmp_path, under_b)
++    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk_a)] == [("post_payment", 10000)], said(store, tk_a)
++    assert said(store, tk_b) == [], said(store, tk_b)
++    s = summary(store)
++    assert (s["over_n"], s["offset_n"]) == (0, 0), s
++
++
+ @pytest.mark.parametrize("posted", [(132, 58), (119, 71)], ids=["in_full", "split_wrong"])
+ def test_a_bonus_check_whose_claims_ema_posted_leaves_work_now_on_purpose(world, tmp_path, monkeypatch, posted):
+     """The review of 11 Dec 2026: the fund's check pays claim 1 $132, claim 2 $58 and its $27 bonus, and EMA posted the
+-- 
+2.43.0
+

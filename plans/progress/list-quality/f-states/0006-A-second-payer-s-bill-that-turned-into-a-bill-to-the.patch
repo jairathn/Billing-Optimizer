@@ -1,0 +1,146 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 17:42:22 +0000
+Subject: [PATCH 6/6] A second payer's bill that turned into a bill to the
+ patient says so on every surface
+
+At the follow-up of a second payer that paid $0 on every earlier bill of the
+patient, the item's panel said "Bill the patient ... Do not call" the second
+payer, while the Worklist's export, Ask, the row's kind and due words and
+Today's counts still said "Bill the second payer", the work done weeks
+before. The rule second_pays_nothing is now one of the rules the lists call
+a check first (states.WORK_AGAIN, through PATIENT_AGAIN_RULES), so the kind
+is "Check first" and what to do is the state's own words, as the panel
+says. Its route stays bill_patient, which no bulk appeal takes.
+
+The S1 test now expects the check first, never a follow-up call, and the
+route invariant allows the bill_patient route for these rules.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md              |  3 ++-
+ remitwatch/states.py            |  9 +++++--
+ tests/test_list_second_payer.py | 42 ++++++++++++++++++++++++++++++++-
+ tests/test_work_again.py        | 11 +++++++--
+ 4 files changed, 59 insertions(+), 6 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 148ac1f75eee7b09375d3112436a983f62de0761..30ebd531fcab231526c71347790096cb5627d766 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -483,7 +483,8 @@ A sweep of every listed item found items already worked or settled that the rule
+   after it leaves none, and a bill it answered in two claims counts both. While its claim for this visit waits, the step
+   says to expect a $0 answer, and when it posts, or at the follow-up if nothing comes, to move the share to the patient
+   and send one statement, never to call it. At the follow-up the item is a bill to the patient (EMA's
+-  reports are read first: a balance EMA already holds on the patient's account is done). A payment on any bill it
++  reports are read first: a balance EMA already holds on the patient's account is done). Every list, count, row, export
++  and Ask then call it a check first and say "Bill the patient", as its panel does, never "Bill the second payer". A payment on any bill it
+   answered, fewer than three such bills, or less than a year between the first and the last (one deductible year's $0
+   answers say nothing of the next) keep the follow-up with the payer, as before. So does a Medigap carrier, which pays the
+   coinsurance Medicare leaves, and a payer group of many insurers (the Medigap carriers, the self-funded plans'
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 46a7d6146b10df30e26fc5462a6a44b198601dd9..7310d56b85af595d687a1d4ea7c76533882323ea 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -258,8 +258,13 @@ PREOP_SIZE = "preop"
+ # claims the payer never answered" opens exactly those). A decision is "check". The owner, 11 Dec 2026: the practice
+ # manager kept meeting items "already worked" on the lists; a second payer billed six weeks ago with no answer since was
+ # shown as "Bill the second payer, bill by ...". Each rule here is given with Work now only (decided_no_appeal, given with
+-# Accepted too, is left out: a person's decision is its own kind).
+-WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}}
++# Accepted too, is left out: a person's decision is its own kind). A second payer billed whose answers for this patient
++# were all $0 (second_pays_nothing) is a bill to the patient at its follow-up: a check first too, its words the state's
++# own ("Bill the patient ... Do not call"), its route still bill_patient (ROUTE_BLOCKS), never "Bill the second payer",
++# the work done weeks before (the critic's review of 14 Dec 2026).
++PATIENT_AGAIN_RULES = ("second_pays_nothing",)
++WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"},
++                              **{r: "check" for r in PATIENT_AGAIN_RULES}}
+ # The call rules under which no answer has come yet: work went to the payer (the claim sent again, a call, a follow-up a
+ # person recorded) or a payer forwarded the claim to a carrier, and nothing came back in the payer's usual time. A claim no
+ # payer ever answered (its signal's own kind is "chase": sent and never answered, forwarded and never paid) stays "Chase
+diff --git a/tests/test_list_second_payer.py b/tests/test_list_second_payer.py
+index f7f8a367c4c768db00b3bec5490f0257569e0b08..ef603c24f7406be59126a459a1199040f97985f1 100644
+--- a/tests/test_list_second_payer.py
++++ b/tests/test_list_second_payer.py
+@@ -387,7 +387,47 @@ def test_s1_a_second_payer_that_paid_nothing_on_every_earlier_bill_is_a_patient_
+     assert nxt["route"] == "bill_patient" and nxt["action"].startswith("Bill the patient $20.00"), nxt["action"]
+     assert nxt["expected_cents"] == r["shortfall_cents"] == 2000, (nxt["expected_cents"], nxt["expected_basis"])
+     assert not nxt["action"].startswith("Ask"), nxt["action"]
+-    assert states.WORK_AGAIN.get(r["state_rule"]) is None, "a bill to the patient, never a follow-up call"
++    # the lists call it a check first (what to do: the bill to the patient), never a follow-up call
++    assert states.WORK_AGAIN.get(r["state_rule"]) == "check", "a bill to the patient, never a follow-up call"
++
++
++def test_s1_every_surface_says_to_bill_the_patient_never_the_second_payer(world, tmp_path, monkeypatch):
++    """The critic's review of 14 Dec 2026 (critic-2): at the follow-up, the item's panel said "Bill the patient ... Do not call
++    the second payer", while the Worklist's export, Ask's item, the row's kind and due words and Today's counts said "Bill
++    the second payer: send the claim to the second payer", the work the person had done weeks before. Every surface says
++    what is due now: the kind is a check first (insights.work_type, kind_sql, the brief's work_again the pages read), and
++    what to do is the state's own words (insights.due_now: the export, Ask, the What to do box), the panel's step."""
++    from remitwatch import ask_items, insights
++    monkeypatch.setattr(ask_items, "mask_question", lambda t: (t, 0))     # no site here: no names to mask in fixed words
++    store, lg = world
++    cid = s1_world(store, lg, tmp_path, current_837=True)
++    run(store, "2026-04-29")
++    r = s1_item(store, cid)
++    due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
++    run(store, due)
++    r = s1_item(store, cid)
++    assert (r["work_state"], r["state_rule"]) == ("work_now", "second_pays_nothing"), brief([r])
++    nxt = drawer(store, r, due)["next_step"]
++    assert nxt["route"] == "bill_patient" and nxt["action"].startswith("Bill the patient $20.00"), nxt["action"]
++    # the kind: the row, the export's Kind of work, Today's counts and the list each count opens
++    k = insights.work_type(r["signal"], r["actionable"], r["carc"], r["state_rule"], r.get("late_kind"))
++    labels = {t["key"]: t["label"] for t in insights.WORK_TYPES}
++    assert k == "check" and labels[k] != "Bill the second payer", (k, labels.get(k))
++    cols = {x[1] for x in store.conn.execute("PRAGMA table_info(findings)")}
++    for key in ("bill", "check"):
++        cond, params = insights.kind_sql(key, cols)
++        got = {x[0] for x in store.conn.execute(f"SELECT finding_id FROM findings WHERE {cond}", params)}
++        assert (r["finding_id"] in got) == (key == "check"), (key, sorted(got))
++    # the pages' rows (desk.js dueOf, today.js kindFor) read the brief's work_again: "Check first", never "Bill by"
++    store.conn.row_factory = None
++    assert insights.brief(store.conn, due)["work_again"].get(r["state_rule"]) == "check"
++    # what to do: the export's and the What to do box's words, and Ask's, the panel's step, never the second payer's bill
++    what = insights.due_now(r["signal"], r["actionable"], r["carc"], r["state_rule"], r["state_basis"])
++    ask = ask_items._base(r, ())
++    for said in (what, ask["what_to_do"]):
++        assert said and said.startswith("Bill the patient $20.00") and "Do not call Testshare Health Plan" in said, said
++        assert "Send the claim to the second payer" not in said, said
++    assert ask["kind_of_work"]["key"] == "check", ask["kind_of_work"]
+ 
+ 
+ @pytest.mark.parametrize("case", ["paid_once", "two_only", "one_year", "other_payer"])
+diff --git a/tests/test_work_again.py b/tests/test_work_again.py
+index 1cb0861c8c7a6dffbe8946eaf11af40b5a41fa0f..7c979d6f0ecfa8780cf5077ebe12cd50544a8a89 100644
+--- a/tests/test_work_again.py
++++ b/tests/test_work_again.py
+@@ -44,6 +44,12 @@ def test_the_table_names_what_route_of_names_for_each_rule():
+     for rule in states.DECIDE_RULES:
+         assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "decide", rule
+         assert states.WORK_AGAIN.get(rule) == (None if rule == "decided_no_appeal" else "check"), rule
++    # a bill to the patient given at a follow-up (second_pays_nothing) is a check first, under its own route
++    for rule in states.PATIENT_AGAIN_RULES:
++        assert rule in states.BILL_PATIENT_RULES and rule not in states.CALL_RULES + states.DECIDE_RULES, rule
++        assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "bill_patient", rule
++        assert states.WORK_AGAIN[rule] == "check", rule
++    assert set(states.WORK_AGAIN) == set(states.CALL_RULES + states.DECIDE_RULES + states.PATIENT_AGAIN_RULES) - {"decided_no_appeal"}
+     from remitwatch import hindsight
+     # the trace's two Work now rules say "Check it before working it": a decision first, never their signal's appeal
+     assert {hindsight.RULE_BACK, hindsight.RULE_ANSWERED} <= set(states.DECIDE_RULES)
+@@ -67,8 +73,9 @@ def test_every_rule_the_lists_call_a_follow_up_or_a_check_takes_a_route_no_bulk_
+     """The review of 11 Dec 2026: hindsight's two Work now rules kept their signal's route (an appeal, a rate letter), so the
+     run gave them no appeal_block and "Appeal everything appealable" could fax an item every list calls a follow-up or a
+     check first. Every rule of the table takes the route its kind names ('call' for a follow-up, 'decide' for a check), and
+-    that route is one a run blocks a bulk appeal by (states.ROUTE_BLOCKS), whatever the item's signal."""
+-    want = {"follow": "call", "check": "decide"}[states.WORK_AGAIN[rule]]
++    that route is one a run blocks a bulk appeal by (states.ROUTE_BLOCKS), whatever the item's signal. A bill to the patient
++    the lists call a check first (states.PATIENT_AGAIN_RULES) keeps its own route, bill_patient, one such route too."""
++    want = "bill_patient" if rule in states.PATIENT_AGAIN_RULES else {"follow": "call", "check": "decide"}[states.WORK_AGAIN[rule]]
+     for f in OWN_ROUTES:
+         assert states.route_of({"item": f}, {"work_state": "work_now", "rule": rule}) == want, (rule, f["signal"])
+     assert want in states.ROUTE_BLOCKS
+-- 
+2.43.0
+

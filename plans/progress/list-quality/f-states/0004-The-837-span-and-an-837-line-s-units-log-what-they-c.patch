@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 17:11:02 +0000
+Subject: [PATCH 4/6] The 837 span and an 837 line's units log what they catch
+
+Two reads new in the release caught an exception and carried on without a word in the run's log, which CLAUDE.md
+forbids: span_837, when the store's meta could not be read (it then reads the store as the server's, and on the
+dashboard's copy the 837 feed's span covers only the items' own bills), and _units, when an 837 line's units are no
+number. Each now logs through runlog.caught (as a warning, the value scrubbed) and carries on as before.
+
+tests/test_reads_log_their_errors.py checks both except blocks and both fallbacks.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/states.py                 | 10 ++++++++--
+ tests/test_reads_log_their_errors.py | 23 ++++++++++++++++++++++-
+ 2 files changed, 30 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index dcf4dfda8df0e34701c887b5e3ca48fd55fba72c..beebedd5c489b02183833e0fe3b12ec2119b708d 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -697,7 +697,11 @@ def span_837(conn: sqlite3.Connection) -> tuple:
+     (SPAN_837_KEY) when it stored one."""
+     try:
+         copy = conn.execute("SELECT 1 FROM meta WHERE key = 'cache:built'").fetchone() is not None
+-    except sqlite3.Error:
++    except sqlite3.Error as exc:
++        # read as the server's store: the run's log says so, since on the dashboard's copy the span then covers only the
++        # items' own bills (the release review's hosts_and_whole-1)
++        from . import runlog
++        runlog.caught(exc, "states:span_837", level="warning")
+         copy = False
+     stored = _meta(conn, SPAN_837_KEY, None) if copy else None
+     if isinstance(stored, list) and len(stored) == 2:
+@@ -2078,7 +2082,9 @@ def _units(v: Any) -> str:
+         return "1"
+     try:
+         return f"{float(v):g}"
+-    except (TypeError, ValueError):
++    except (TypeError, ValueError) as exc:
++        from . import runlog
++        runlog.caught(exc, "states:units", level="warning")       # the scrubber keeps the value out of the log
+         return str(v)
+ 
+ 
+diff --git a/tests/test_reads_log_their_errors.py b/tests/test_reads_log_their_errors.py
+index 8bbf546a0260a2ee903b55860b7bf67a245cc58f..d964880d479d9490f8f7462bf5718173c7c74799 100644
+--- a/tests/test_reads_log_their_errors.py
++++ b/tests/test_reads_log_their_errors.py
+@@ -18,7 +18,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ # the functions whose except blocks must each log through runlog.caught (or re-raise)
+ FUNCTIONS = {
+     "remitwatch/ema_checks.py": ("ema_denials",),
+-    "remitwatch/states.py": ("_context",),
++    # the release review's hosts_and_whole-1: the 837 feed's span on the dashboard's copy, and an 837 line's units
++    "remitwatch/states.py": ("_context", "span_837", "_units"),
+     "remitwatch/api.py": ("_preparing",),
+     "remitwatch/diagnose.py": ("_decision_counts",),
+     # the release check of 4 Dec 2026 (F6): Undo's moment check, a record's JSON read, and the held run's fax records
+@@ -113,3 +114,23 @@ def test_undo_moments_records_and_a_held_runs_fax_records_keep_their_fallbacks_a
+     assert {"actions:soon_after", "actions:json_dict", "selfcheck:unmove_heirs"} <= set(steps), steps
+     assert not [e for e in rl.manifest["errors"] if "not a moment" in str(e) or "not a record" in str(e)], rl.manifest["errors"]
+     store.close()
++
++
++def test_an_837_span_read_with_no_meta_and_a_units_value_that_is_no_number_are_logged_and_carry_on(tmp_path):
++    """The release review's hosts_and_whole-1: span_837 reads whether the store is the dashboard's copy (meta cache:built);
++    a store whose meta cannot be read is read as the server's, and the run's log says so. An 837 line's units that are no
++    number are compared as the text stored, and logged. Both carry on as before."""
++    import sqlite3
++    conn = sqlite3.connect(":memory:")
++    conn.execute("CREATE TABLE claims_837 (bht_created TEXT)")
++    conn.executemany("INSERT INTO claims_837 VALUES (?)", [("2026-03-02",), ("2026-04-10",)])
++    rl = runlog.start_run("cycle", logs_dir=str(tmp_path / "logs"), host="server")
++    try:
++        assert states.span_837(conn) == ("2026-03-02", "2026-04-10")
++        assert states._units("2 UN") == "2 UN" and states._units("2") == "2" and states._units(None) == "1"
++    finally:
++        rl.finish()
++    steps = [e.get("step") for e in rl.manifest["errors"]]
++    assert "states:span_837" in steps and "states:units" in steps, steps
++    assert "2 UN" not in str(rl.manifest["errors"]), rl.manifest["errors"]
++    conn.close()
+-- 
+2.43.0
+

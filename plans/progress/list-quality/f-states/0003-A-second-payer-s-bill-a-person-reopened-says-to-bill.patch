@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 17:08:05 +0000
+Subject: [PATCH 3/6] A second payer's bill a person reopened says to bill the
+ second payer, not to appeal the first
+
+The biller who reopened a second-payer item RemitWatch had closed on a payment (the payment does not pay this line) saw
+its step turn into an appeal of the first payer's answer, which had paid. route_of sent a SECONDARY_NOT_BILLED item to
+"bill the second payer" under a person's Started but not under a person's Reopen (person_reopened), so it fell through to
+an appeal. The bill to the second payer is now its work under a Reopen too, as its kind of work (insights.work_type) and
+every list already said.
+
+Test on the file store and the compact store (tests/test_trace_net.py).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/states.py    |  8 +++++---
+ tests/test_trace_net.py | 18 ++++++++++++++++++
+ 2 files changed, 23 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index da1a8044c21ac2e72a783cb0c0d7d5f6d084f94c..dcf4dfda8df0e34701c887b5e3ca48fd55fba72c 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -6659,9 +6659,11 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
+         return "corrected"
+     if rule == "rebill_covering_payer":
+         return "cob"
+-    if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer", "person_started"):
+-        # a stored state on the dashboard's copy keeps the signal's own work, and so does a person's Started: the bill is
+-        # still the work (found with the review of 13 Dec 2026: it fell through to an appeal of the first payer, which paid)
++    if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer", "person_started",
++                                                   "person_reopened"):
++        # a stored state on the dashboard's copy keeps the signal's own work, and so does a person's Started or Reopen: the
++        # bill is still the work (found with the review of 13 Dec 2026: it fell through to an appeal of the first payer,
++        # which paid; the release review's states-2 for the Reopen)
+         return "bill_secondary"
+     if rule in CALL_RULES:
+         return "call"
+diff --git a/tests/test_trace_net.py b/tests/test_trace_net.py
+index 645a6fde1e900a0c3c990a25915b272eafe96048..85917c65b4b8e28b878991ac07190d770308c7cc 100644
+--- a/tests/test_trace_net.py
++++ b/tests/test_trace_net.py
+@@ -534,6 +534,24 @@ def test_a_second_payers_bill_a_person_started_says_to_bill_the_second_payer_nev
+         assert "mark_billed" in nxt["buttons"] and not {"build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
+ 
+ 
++def test_a_second_payers_bill_a_person_reopened_says_to_bill_the_second_payer_never_to_appeal_the_first(world, tmp_path):
++    """The release review's states-2. RemitWatch closed a second payer never billed on a payment, and a person reopened it:
++    that payment does not pay this line (person_reopened). Its work is still the bill to the second payer, never an appeal
++    of the first payer's answer, which paid."""
++    store, lg = world
++    f = dict(snb_world(store, lg, tmp_path))
++    fid = f["finding_id"]
++    store.conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, actor, note) VALUES (?,?,?,?,?,?,?)",
++                       (fid, "2026-05-04T09:00:00", "manual", "resolved", "open", "Biller One", "not this line"))
++    store.conn.commit()
++    oc = {fid: {"outcome": "open", "person_reopened": True, "paid_after_same": 0, "paid_after_other": 0,
++                "rejected_payment": {"date": "2026-04-20", "payer": "Testcare Health", "cents": 3000, "check_tail": "0007"}}}
++    st = states.states_of(store.conn, [f], outcomes=oc, today="2026-05-04")[fid]
++    assert (st["work_state"], st["rule"]) == ("work_now", "person_reopened"), (st["rule"], st["state_basis"])
++    assert st["state_basis"].startswith("Reopened by Biller One on May 4, 2026"), st["state_basis"]
++    assert st["route"] == "bill_secondary", (st["route"], st["state_basis"])
++
++
+ def test_the_claim_sent_back_to_the_first_payer_never_holds_an_item_whose_work_is_the_next_payers_bill(world, tmp_path):
+     store, lg = world
+     fid = snb_world(store, lg, tmp_path)["finding_id"]
+-- 
+2.43.0
+

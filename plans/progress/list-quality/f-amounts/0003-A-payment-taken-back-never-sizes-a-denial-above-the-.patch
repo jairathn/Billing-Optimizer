@@ -1,0 +1,154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 17:58:44 +0000
+Subject: [PATCH 3/4] A payment taken back never sizes a denial above the price
+ on the payer's new answer
+
+What the biller saw: Medicare paid a 14040 $560.00, took the payment back by its reversal,
+then answered again and denied it with its own price on the line ($300.00: the charge less
+CO-45, the rest denied CO-16). The list row, the export's Amount and Ask's dollars showed
+$560.00, the payment taken back; the drawer showed $300.00. Reversing the denial pays the
+price on this answer, so $560.00 was money that cannot come back through this item, and it
+lifted the item's place in the ranking (the release review's amounts-2, on main too).
+
+What the rule now does: detection holds the size to the price on the answer again after
+the payment-taken-back rule (answered_worth), so the list, the export, Ask and the drawer
+all show $300.00 ($350.00 when the new answer ranks the code second, CO-59), and the
+proof names the price and the payment taken back below it. The Medicare 80 percent sizing
+already sat below the price and does not move. docs/OPERATIONS.md says it. Tested on the
+file store and the compact image, and through the export and Ask on both hosts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md             |  2 +-
+ remitwatch/detect.py           |  8 ++--
+ tests/test_expected_amounts.py | 80 ++++++++++++++++++++++++++++++++++
+ 3 files changed, 86 insertions(+), 4 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 7ec9ecf6c349726906966a222de4275e330dd094..38aabde222061d1793d97ef849df5d91dd94b759 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1618,7 +1618,7 @@ Every day (whoever works the claims):
+    A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+ 4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. An item's row names the same kind of work as its list and count: a denial only EMA shows (no remittance on file) is sorted as a whole claim's denial is, by what it needs (a corrected claim, or the kind of work its reason names). About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+-   A denial's amount is what the payer would pay if it changed its answer, the same in the list and in the item. Where the payer's own answer put a price on the line (the charge less its contractual reduction, CO-45, and any multiple-procedure cut, CO-59, and the rest denied), that price is the most it is worth, whatever the payer usually pays for the code: a biopsy the payer priced at $95.40 and denied for authorization is worth $95.40. The item's proof names the charge and each cut with its amount, so a person can check the price to the cent. Any other denial is worth the payer's usual rate for the code and the units billed. Where the payer has no usual rate for the code in the year of the service, its own amounts of that year come first: a few that agree, else the middle of three or more of its lines that year, before another year's amounts or Medicare's fee. Those are the lines of the same plan: an employer plan or product the payer pays on a schedule of its own never sizes another plan's denial. Where the payer's usual rate rests on too few lines (fewer than 20), what it allowed the same patient for the same service (the same code and modifiers, the same plan and clinician, the same setting) on another visit within 60 days that year is the plan's price for that member then, and sizes the denial: a visit denied as bundled, allowed $58.35 on the patient's visit a week later, is worth $58.35. A visit in another setting is never that price (an office visit is not sized by a visit billed from a hospital department, which is paid less), and where the payer pays PAs and NPs by the office's state, neither is a visit at an office in the other state. A procedure denied beside one worth more that the payer paid the same day is the day's second procedure: worth the payer's share for a later procedure (Medicare's is half). That holds when Medicare split the claim in two (remark MA15) and paid the other procedure on the other part, as with a lesion billed twice, one line denied as the other's duplicate: reopened, the denied lesion is paid at half.
++   A denial's amount is what the payer would pay if it changed its answer, the same in the list and in the item. Where the payer's own answer put a price on the line (the charge less its contractual reduction, CO-45, and any multiple-procedure cut, CO-59, and the rest denied), that price is the most it is worth, whatever the payer usually pays for the code: a biopsy the payer priced at $95.40 and denied for authorization is worth $95.40. That holds for a payment the payer took back too: a service paid $560.00, taken back, then priced at $300.00 and denied is worth $300.00. The item's proof names the charge and each cut with its amount, so a person can check the price to the cent. Any other denial is worth the payer's usual rate for the code and the units billed. Where the payer has no usual rate for the code in the year of the service, its own amounts of that year come first: a few that agree, else the middle of three or more of its lines that year, before another year's amounts or Medicare's fee. Those are the lines of the same plan: an employer plan or product the payer pays on a schedule of its own never sizes another plan's denial. Where the payer's usual rate rests on too few lines (fewer than 20), what it allowed the same patient for the same service (the same code and modifiers, the same plan and clinician, the same setting) on another visit within 60 days that year is the plan's price for that member then, and sizes the denial: a visit denied as bundled, allowed $58.35 on the patient's visit a week later, is worth $58.35. A visit in another setting is never that price (an office visit is not sized by a visit billed from a hospital department, which is paid less), and where the payer pays PAs and NPs by the office's state, neither is a visit at an office in the other state. A procedure denied beside one worth more that the payer paid the same day is the day's second procedure: worth the payer's share for a later procedure (Medicare's is half). That holds when Medicare split the claim in two (remark MA15) and paid the other procedure on the other part, as with a lesion billed twice, one line denied as the other's duplicate: reopened, the denied lesion is paid at half.
+ 5. Follow-ups appear on Today as their own step once something sent more than 30 days ago is still unpaid, counted from the day it was sent to today. While the remittances are behind they still appear, with a line saying so: check EMA or the payer's portal before asking the payer again.
+ 6. To look up one claim, type its claim ID (as EMA shows it; the start of it is enough) or the payer's claim number in "Find a claim" at the top. It opens every remittance the payers sent for that bill, oldest first, line by line with every adjustment and remark in words, whatever its status, plus the EMA rows; "Export every line" saves it as a spreadsheet. From an item, "See the whole claim" does the same.
+ 7. The category tabs (Denials, Bundling & modifiers, Downcoding, Contracts & underpayment) show the same work by category. The red number on a tab is what closes there within 7 days. On each page the boxes at the top filter the list (closes in 7 days, window open, to decide, sent, window closed); a line under "What to do" lists one kind of work, and clicking it lists those items and the reasons behind them. "Start with what closes first" opens the first item. A click on the red number opens just those items. Fees & takebacks opens on the takebacks of the last 90 days, to check against the payer's letter; "Payment fees" lists each payer that took fees, and opening one gives its letter asking for direct deposit with no fee. Send it, then press "Mark asked".
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index f2d9720d59fb2d3f244061713fa5b9f843976e68..ceb1409e9150ca1bf5aebb0a9601b07d5bad4445 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -7850,9 +7850,11 @@ class Detector:
+                 # to this payer (answered_worth, K14). A G2211 at a payer with no G2211 rate yet: what it allows (_g2211_size).
+                 # Never more than the price the payer put on the line on this answer (_priced_size: the check of 11 Dec 2026)
+                 # A thin usual rate gives way to what the payer allowed the same patient's same service under the same plan
+-                # (_sibling_size, the same check)
+-                exp, basis = self.answered_worth(l, code, *self._priced_size(
+-                    l, *self._sibling_size(l, code, *(self._g2211_size(l) if code == "G2211" else self.line_expected(l, code)))))
++                # (_sibling_size, the same check). A payment taken back is held to that price too: reversing the denial pays
++                # the price on this answer, and the drawer reads the item the same way (story._expected; the release
++                # review's amounts-2: a $560.00 payment taken back listed a denial priced at $300.00 at $560.00)
++                exp, basis = self._priced_size(l, *self.answered_worth(l, code, *self._priced_size(
++                    l, *self._sibling_size(l, code, *(self._g2211_size(l) if code == "G2211" else self.line_expected(l, code))))))
+                 later = self.later_payment(l, expected=exp)
+                 emit = self._emit
+                 self._emit = lambda *a, **k: emit(*a, **dict(k, resolved_by=later))  # noqa: E731
+diff --git a/tests/test_expected_amounts.py b/tests/test_expected_amounts.py
+index a0667d81bfed9525f5c290d8be873121ce6bb661..017bd3eda245c023572b25634553fc088ff16dbb 100644
+--- a/tests/test_expected_amounts.py
++++ b/tests/test_expected_amounts.py
+@@ -249,6 +249,86 @@ def test_a_person_who_appealed_keeps_the_appeal_when_the_reversal_resizes_the_it
+     w.store.close()
+ 
+ 
++TAKEN = "CB0000901C017"
++
++
++def _taken_then_priced(w: World, *, cut: bool) -> None:
++    """The release review's amounts-2: Medicare KY paid a 14040 $560.00 (allowed $700.00), took the payment back by its
++    reversal and answered the claim again, nothing paid: the charge $750.00 less CO-45 $450.00, the rest ($300.00) denied
++    CO-16 (its own price on this answer: $300.00). cut: the new answer pays a 17311 as the first procedure and ranks the
++    14040-51 second: CO-45 $50.00, CO-59 $350.00, CO-16 $350.00 (its price $350.00)."""
++    w.remit(usual("14040", "750.00", "700.00", 100) + usual("17311", "650.00", "600.00", 200), "20260320", **KY)
++    first = sv("14040", "750.00", "560.00", 1, "CAS*CO*45*50.00~CAS*PR*2*140.00~", DOS, allowed="700.00")
++    w.remit([clm(TAKEN, "1", "750.00", "560.00", first, who=who(901), payer_ctl="MC901A", dos=DOS)], "20260415", **KY)
++    back = sv("14040", "-750.00", "-560.00", -1, "CAS*CO*45*-50.00~CAS*PR*2*-140.00~", DOS, allowed="-700.00")
++    if cut:
++        redo = (sv("17311", "650.00", "480.00", 1, "CAS*CO*45*50.00~CAS*PR*2*120.00~", DOS, allowed="600.00")
++                + sv("14040", "750.00", "0.00", 1, "CAS*CO*45*50.00~CAS*CO*59*350.00~CAS*CO*16*350.00~", DOS, mods="51"))
++        total, paid = "1400.00", "480.00"
++    else:
++        redo = sv("14040", "750.00", "0.00", 1, "CAS*CO*45*450.00~CAS*CO*16*300.00~", DOS)
++        total, paid = "750.00", "0.00"
++    w.remit([clm(TAKEN, "22", "-750.00", "-560.00", back, who=who(901), payer_ctl="MC901A", dos=DOS),
++             clm(TAKEN, "1", total, paid, redo, who=who(901), payer_ctl="MC901B", dos=DOS)], "20260801", **KY)
++
++
++def _taken_item(w: World) -> dict:
++    got = w.rows("patient_control_number=? AND procedure_code='14040' AND status='open' AND category IN ('denial','bundling')", TAKEN)
++    assert len(got) == 1, [(r["signal"], r["shortfall_cents"]) for r in got]
++    return got[0]
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("cut", [False, True], ids=["priced", "ranked_second"])
++def test_a_payment_taken_back_never_sizes_a_denial_above_the_price_on_the_new_answer(tmp_path, kind, cut):
++    """Reversing the denial pays the price the payer put on the line on its new answer ($300.00, or $350.00 once ranked
++    second), never the $560.00 it took back: the list sized the item at $560.00 while the drawer capped it at the price, so
++    a person checking it saw two figures. The list now holds the payment taken back to the price too, and names both."""
++    from remitwatch import story
++    w = World(tmp_path, kind)
++    _taken_then_priced(w, cut=cut)
++    w.run()
++    r = _taken_item(w)
++    price = 35000 if cut else 30000
++    basis = ev(r).get("basis") or ""
++    assert (r["shortfall_cents"], r["expected_cents"]) == (price, price), (r["shortfall_cents"], r["expected_cents"], basis)
++    assert basis.startswith(f"the payer's own price on this answer, ${price / 100:,.2f}") and "took back" in basis, basis
++    nx = story.explain(w.store.conn, r["finding_id"], today="2026-09-01")["next_step"]
++    assert nx["expected_cents"] == r["shortfall_cents"], (nx["expected_cents"], nx.get("expected_basis"))
++    w.store.close()
++
++
++def one_amount(w: World, host: str, tmp_path, monkeypatch, fid: str, today: str = "2026-09-01") -> dict:
++    """One item's amount as each reader shows it: the list row (findings.shortfall_cents), the drawer's next step
++    (story._expected), the Worklist export's Amount ($) and Ask's dollars, on the server's store or the serverless host's
++    dashboard copy (closes the World's store)."""
++    import csv
++    import io
++
++    from remitwatch import api_chat, ask_items, story
++    from tests.test_dispute_after_corrected_limit import _send_site
++    row = w.rows("finding_id=?", fid)[0]
++    out = {"list": row["shortfall_cents"],
++           "drawer": story.explain(w.store.conn, fid, today=today)["next_step"]["expected_cents"]}
++    c = _send_site(w, host, tmp_path, monkeypatch, today)
++    monkeypatch.setattr(api_chat, "_MASKER", {"at": 0.0, "db": None, "names": frozenset(), "keep": frozenset()})
++    rows = [x for x in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text))
++            if x["Claim ID"] == row["patient_control_number"] and x["Code"] == row["procedure_code"]]
++    assert len(rows) == 1, rows
++    out["export"] = round(float(rows[0]["Amount ($)"]) * 100)
++    out["ask"] = round(ask_items.item_answer(fid, "all")["dollars"] * 100)
++    return out
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_the_list_the_drawer_the_export_and_ask_show_the_new_answers_price(host, tmp_path, monkeypatch):
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _taken_then_priced(w, cut=False)
++    w.run()
++    got = one_amount(w, host, tmp_path, monkeypatch, _taken_item(w)["finding_id"])
++    assert got == {"list": 30000, "drawer": 30000, "export": 30000, "ask": 30000}, got
++
++
+ # ======================================================================== 2. a denied procedure ranked with its day (K14, K12)
+ HUMANA_MA = {"payer": "HUMANA", "payer_id": "61101"}
+ 
+-- 
+2.43.0
+
