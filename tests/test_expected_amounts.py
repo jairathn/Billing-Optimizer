@@ -942,7 +942,8 @@ AETNA = {"payer": "AETNA", "payer_id": "AETTEST"}
     (("20240229",) * 3, 34782, "Aetna's own 2024 amount for 13121"),             # its own lines of a leap day, two years back
     (("20250310",) * 2 + ("20240310",) * 3, 34782, "Aetna's own 2025 amount"),  # the nearest year first
     (("20271231",) * 3, 34782, "Aetna's own 2027 amount"),                      # a later year's, where no earlier one agrees
-    (("20240310", "20240310", "20240310"), 34782, "none of its own for 2026"),
+    # the year's own two lines disagree: said so, never "none of its own for 2026" (the review of 14 Dec 2026, M2's residual)
+    (("20240310", "20240310", "20240310"), 34782, "3 of its 3 lines; its 2 lines of 2026 agree on no amount"),
     ((), 44400, "typical 2026 allowed for 13121 among commercial plans"),        # control: nothing of its own, other plans'
     (("20240310",), 44400, "typical 2026 allowed"),                              # one line of its own is no amount of its own
 ])
