@@ -16082,8 +16082,8 @@ class Detector:
         pay coinsurance, and a second payer pays $0 where nothing was left (the review of 11 Dec 2026, F4). Kept in the
         item's evidence (second_history: n bills, what they paid in all, the first and last dates, the years, the payer
         names the answers came under, the kind of share, how many of the n bills it answered by putting the whole share the
-        payers before it left on the patient (left_n: PR, to a dollar, on each of its answers to the bill; a $0 answer that
-        wrote the share off or asked for the first payer's payment did not: the second review of 11 Dec 2026, R2-2), and the
+        payers before it left on the patient (left_n: PR, to a dollar, on its last answers to the bill's services; a $0 answer
+        that wrote the share off or asked for the first payer's payment did not: the second review of 11 Dec 2026, R2-2), and the
         bills it answered that left another kind or none, with what it paid on them), for states.second_pays_nothing.
         Nothing is decided here."""
         if not listed:
@@ -16142,18 +16142,28 @@ class Detector:
                                   and not (x.get("claim_status_code") == "22" and x.get("payer_name") in own_names)
                                   for a in self.adj.get(x["line_key"], [])])
                 if left[kind] > 0:
-                    # whether each of its answers on the bill put that whole share on the patient (PR, its lines' and its
-                    # claim's, to a dollar): a $0 answer that wrote the share off as contractual (CO-45: the patient may not
-                    # be billed) or asked for the first payer's payment (CO-16, MA04: send it again) left the patient
-                    # nothing (the second review of 11 Dec 2026, R2-2)
-                    on_patient: dict[str, int] = defaultdict(int)
-                    for x in mine:
-                        on_patient[x.get("claim_key") or ""] += sum(a or 0 for g, _rc, a in self.adj.get(x["line_key"], []) if g == "PR")
-                    for ck in [k for k in on_patient if k]:
-                        on_patient[ck] += sum(a or 0 for g, _rc, a in self.claim_adj.get(ck, ()) if g == "PR")
+                    # whether its answers on the bill put that whole share on the patient (PR, its lines' and its claims', to
+                    # a dollar): a $0 answer that wrote the share off as contractual (CO-45: the patient may not be billed) or
+                    # asked for the first payer's payment (CO-16, MA04: send it again) left the patient nothing (the second
+                    # review of 11 Dec 2026, R2-2). Its last word on each service is read, summed over the bill's services:
+                    # the answers of the latest day it answered or reversed that service on, none where that day holds only
+                    # its reversal. An earlier answer it answered again counts for nothing, whether or not it was reversed,
+                    # and a bill it answered in two claims counts both (the third review of 11 Dec 2026, L1)
+                    when = lambda x: x.get("payment_date") or x.get("txn_payment_date") or ""      # noqa: E731
+                    revs = [x for x in rows if x.get("claim_status_code") == "22"
+                            and ((x.get("payer_group") and ec._same_payer(x["payer_group"], sgrp)) or x.get("payer_name") in own_names)]
+                    per_svc: dict[tuple, list] = defaultdict(list)
+                    for x in mine + revs:
+                        per_svc[(x.get("procedure_code"), x.get("service_date") or "")].append(x)
+                    last = []
+                    for xs in per_svc.values():
+                        day_ = max(when(x) for x in xs)
+                        last += [x for x in xs if when(x) == day_ and x.get("claim_status_code") != "22"]
+                    on_patient = sum(a or 0 for x in last for g, _rc, a in self.adj.get(x["line_key"], []) if g == "PR")
+                    on_patient += sum(a or 0 for ck in {x.get("claim_key") for x in last if x.get("claim_key")}
+                                      for g, _rc, a in self.claim_adj.get(ck, ()) if g == "PR")
                     whole = left["coinsurance"] + left["deductible"]
-                    got.append((dos, paid, {x.get("payer_name") or "" for x in mine},
-                                all(v >= whole - 100 for v in on_patient.values())))
+                    got.append((dos, paid, {x.get("payer_name") or "" for x in mine}, on_patient >= whole - 100))
                 else:
                     other.append(paid)          # another kind of share, or none: its $0 says nothing of this one
             if got:

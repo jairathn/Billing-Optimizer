@@ -384,9 +384,11 @@ A sweep of every listed item found items already worked or settled that the rule
   (coinsurance or copay, else the deductible): a Medigap plan pays $0 on a deductible and does pay coinsurance, and any
   second payer pays $0 where nothing was left. Its answer must put that whole share on the patient (to a dollar): a $0
   answer that wrote the share off as contractual (the patient may not be billed for it) or asked for the first payer's
-  payment (the claim is to be sent again) keeps the follow-up with the payer, as before. While its claim for this visit
-  waits, the step says to expect a $0 answer, and when it posts, or at the follow-up if nothing comes, to move the share
-  to the patient and send one statement, never to call it. At the follow-up the item is a bill to the patient (EMA's
+  payment (the claim is to be sent again) keeps the follow-up with the payer, as before. Its last answer to each service
+  of the bill is what counts: an answer it later reversed or answered again counts for nothing, a reversal with no answer
+  after it leaves none, and a bill it answered in two claims counts both. While its claim for this visit waits, the step
+  says to expect a $0 answer, and when it posts, or at the follow-up if nothing comes, to move the share to the patient
+  and send one statement, never to call it. At the follow-up the item is a bill to the patient (EMA's
   reports are read first: a balance EMA already holds on the patient's account is done). A payment on any bill it
   answered, fewer than three such bills, or less than a year between the first and the last (one deductible year's $0
   answers say nothing of the next) keep the follow-up with the payer, as before. So does a Medigap carrier, which pays the
