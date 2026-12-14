@@ -258,8 +258,13 @@ PREOP_SIZE = "preop"
 # claims the payer never answered" opens exactly those). A decision is "check". The owner, 11 Dec 2026: the practice
 # manager kept meeting items "already worked" on the lists; a second payer billed six weeks ago with no answer since was
 # shown as "Bill the second payer, bill by ...". Each rule here is given with Work now only (decided_no_appeal, given with
-# Accepted too, is left out: a person's decision is its own kind).
-WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}}
+# Accepted too, is left out: a person's decision is its own kind). A second payer billed whose answers for this patient
+# were all $0 (second_pays_nothing) is a bill to the patient at its follow-up: a check first too, its words the state's
+# own ("Bill the patient ... Do not call"), its route still bill_patient (ROUTE_BLOCKS), never "Bill the second payer",
+# the work done weeks before (the critic's review of 14 Dec 2026).
+PATIENT_AGAIN_RULES = ("second_pays_nothing",)
+WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"},
+                              **{r: "check" for r in PATIENT_AGAIN_RULES}}
 # The call rules under which no answer has come yet: work went to the payer (the claim sent again, a call, a follow-up a
 # person recorded) or a payer forwarded the claim to a carrier, and nothing came back in the payer's usual time. A claim no
 # payer ever answered (its signal's own kind is "chase": sent and never answered, forwarded and never paid) stays "Chase
@@ -697,7 +702,11 @@ def span_837(conn: sqlite3.Connection) -> tuple:
     (SPAN_837_KEY) when it stored one."""
     try:
         copy = conn.execute("SELECT 1 FROM meta WHERE key = 'cache:built'").fetchone() is not None
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        # read as the server's store: the run's log says so, since on the dashboard's copy the span then covers only the
+        # items' own bills (the release review's hosts_and_whole-1)
+        from . import runlog
+        runlog.caught(exc, "states:span_837", level="warning")
         copy = False
     stored = _meta(conn, SPAN_837_KEY, None) if copy else None
     if isinstance(stored, list) and len(stored) == 2:
@@ -1196,23 +1205,27 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
         if pcols:
             in835 = "y.in_835" if "in_835" in pcols else "0"
             tkey = "y.trace_key" if "trace_key" in pcols else "NULL"
-            # 'trace_date': the date of the 835 that carries the posting's check (by its primary key, kept in a compact
-            # store too), so a takeback EMA posted late is told from one of money paid after it (the TAKEBACK rule)
-            tdate, tjoin = (("t.payment_date", "LEFT JOIN transactions t ON t.transaction_key = y.trace_key")
-                            if "trace_key" in pcols and _table(conn, "transactions") else ("NULL", ""))
             # 'match' and 'cause': what the check match (ema_checks) made of the posting's check, beyond in_835 (an exact
             # match only): an 835's loosely, or with no 835 of its number the likely cause (posting_of_835 reads them);
             # 'trace_835': the 835 it paired the check with (by its number, exactly or loosely, or a misnumbered check's pair)
             kcols = _cols(conn, "ema_checks")
+            kok = {"check_no", "payer", "match", "cause", "damaged", "trace_key", "pair_trace"} <= kcols
             kmatch, kjoin = (("ck.match, ck.cause, ck.damaged, COALESCE(ck.trace_key, ck.pair_trace)",
                               "LEFT JOIN ema_checks ck ON ck.check_no = y.check_no AND ck.payer = y.payer")
-                             if {"check_no", "payer", "match", "cause", "damaged", "trace_key", "pair_trace"} <= kcols
-                             else ("NULL, NULL, NULL, NULL", ""))
+                             if kok else ("NULL, NULL, NULL, NULL", ""))
+            # 'trace_date': the date of the 835 whose number the posting's check carries, exactly (in_835) or loosely (dashes,
+            # letters' case, leading zeros, a long trace's last 10 characters: ema_checks keeps that 835 as its trace_key),
+            # never a misnumbered check's pair, which is a guess. By the 835's primary key, kept in a compact store too. So a
+            # takeback EMA posted late is told from one of money paid after it (the TAKEBACK rule; the release review's
+            # states-1: a recoupment keyed with dashes had counted as a new taking)
+            tdate, tjoin = (("t.payment_date", "LEFT JOIN transactions t ON t.transaction_key = "
+                             + ("COALESCE(y.trace_key, ck.trace_key)" if kok else "y.trace_key"))
+                            if "trace_key" in pcols and _table(conn, "transactions") else ("NULL", ""))
             for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td, km, kc, kd, kt in conn.execute(
                     f"""SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, {in835},
                                {'y.role' if 'role' in pcols else 'NULL'}, {tkey}, {tdate}, {kmatch}
                         FROM temp.st_ek k JOIN ema_line_payments y ON y.link = k.link AND y.svc = k.svc AND y.cpt = k.cpt
-                        {tjoin} {kjoin}"""):
+                        {kjoin} {tjoin}"""):
                 pays.setdefault((lk, svc, cpt), []).append({"check": chk or "", "check_tail": tail(chk), "posted": posted, "payer": payer or "",
                                                            "group": grp, "cents": cents or 0, "in_835": bool(i8), "role": role,
                                                            "trace_key": tk, "trace_date": td, "match": km,
@@ -2074,7 +2087,9 @@ def _units(v: Any) -> str:
         return "1"
     try:
         return f"{float(v):g}"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:
+        from . import runlog
+        runlog.caught(exc, "states:units", level="warning")       # the scrubber keeps the value out of the log
         return str(v)
 
 
@@ -6655,9 +6670,11 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "corrected"
     if rule == "rebill_covering_payer":
         return "cob"
-    if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer", "person_started"):
-        # a stored state on the dashboard's copy keeps the signal's own work, and so does a person's Started: the bill is
-        # still the work (found with the review of 13 Dec 2026: it fell through to an appeal of the first payer, which paid)
+    if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer", "person_started",
+                                                   "person_reopened"):
+        # a stored state on the dashboard's copy keeps the signal's own work, and so does a person's Started or Reopen: the
+        # bill is still the work (found with the review of 13 Dec 2026: it fell through to an appeal of the first payer,
+        # which paid; the release review's states-2 for the Reopen)
         return "bill_secondary"
     if rule in CALL_RULES:
         return "call"
@@ -6979,6 +6996,45 @@ def _skin_policy(fx: dict, res: dict) -> None:
     res["skin_scope"] = scope
 
 
+# The check-first states whose check leads somewhere other than the item's own first step: a pre-op visit (let go, or a
+# corrected claim with 25), a patient's credit (a refund to the patient, never the payer), a payment a person reversed in
+# EMA (post it again only if no refund went to the payer) and a payment whose EMA charge was voided (reinstate and post, or
+# refund). A person's Started on one is the check under way: the item keeps the check (_started_check), never the signal's
+# own step at full dollars (the release review's critic-3). A check whose finding leads to the item's own work keeps the
+# Started as the way to it (hindsight's put-back item: "a person who finds nothing settled it presses Started")
+STARTED_KEEPS_CHECK = frozenset({"post_backed_out", "post_charge_voided", PREOP_RULE, PATIENT_SIDE_CREDIT_RULE})
+
+
+def _started_check(fx: dict, today: str) -> dict | None:
+    """The state the automatic rules give an item a person Started, read as To do as the person's newest To do left it (their
+    status lines up to that To do, none after it; with no To do, none at all), when it is a check of STARTED_KEEPS_CHECK in
+    Work now (its words, its size, its proof rows); else None, and the person's Started decides as before. Nothing of the
+    person's is overwritten: the item stays Started, in Work now, and says so. A person's Sent or Billed, or a fax sent
+    through the app, after their newest To do (any, with no To do) ends the check (the docs: it holds until the person
+    sends the corrected claim or the appeal and marks it Sent): the person's Started works that line, never the check
+    again at $0 (the review of 14 Dec 2026, N1). One on or before that To do is work the person set aside, as the To do
+    reading sets it aside (_work_seen), so the Started keeps the check the To do showed (the second review of 14 Dec 2026,
+    N3: a Sent anywhere in the history ended the check, and Sent, To do, Started went from the check at $0 to the payer's
+    work at full dollars with nothing new)"""
+    f = fx["item"]
+    rw = fx.get("rw") or {}
+    events = rw.get("events") or []         # ordered by their moments (_rw)
+    cut = max((i for i, e in enumerate(events) if e.get("kind") == "manual" and e.get("to") == "open"), default=-1)
+    todo = str(events[cut].get("at") or "") if cut >= 0 else ""
+
+    def after_todo(e: dict) -> bool:
+        # a row a person's status line made carries its moment; a fax only its day, after the To do's day as _work_seen reads it
+        return not todo or (str(e["at"]) > todo if e.get("at") else str(e.get("date") or "") > _pday(todo))
+    if any(e["kind"] in ("sent", "fax", "billed") and e["source"] == "remitwatch" and after_todo(e) for e in _evidence(fx)):
+        return None
+    auto = _decide(dict(fx, item=dict(f, status="open"),
+                        rw=dict(rw, events=[e for i, e in enumerate(events) if e.get("kind") != "manual" or i <= cut], report=None)),
+                   today)
+    if auto.get("work_state") == "work_now" and auto.get("rule") in STARTED_KEEPS_CHECK:
+        return auto
+    return None
+
+
 def _decide(fx: dict, today: str) -> dict:
     f = fx["item"]
     ctx = fx["ctx"]
@@ -7135,8 +7191,21 @@ def _decide(fx: dict, today: str) -> dict:
     if st == "in_progress" and person_started(events):
         res["person"] = True
         base = f"Started by {who} on {day(when)}"
-        return put("work_now", "person_started", base + (f".{conflict}" if conflict else ""),
-                   [e for e in ev if e["kind"] == "started"][-1:])
+        started_rows = [e for e in ev if e["kind"] == "started"][-1:]
+        chk = _started_check(fx, today)
+        if chk is not None:
+            # a check whose outcome is not the item's own first step (STARTED_KEEPS_CHECK): the person's Started is the check
+            # under way, so the item keeps the check's words, route and size, the Started named on top (the release review's
+            # critic-3: the next run showed the signal's own step, an appeal or a payment to post, at full dollars)
+            chk.update(person=True, appeal_block=None)
+            # the Started on top in as few words as leave the check's own words whole (state_basis keeps 300 characters): its
+            # person and day, else its person, else the word alone; past that the end is cut between two words, never inside
+            # one (the review of 14 Dec 2026, N2: the pre-op check lost "new problem" from the end of its step)
+            body, tail = (chk.get("state_basis") or "").rstrip(" ."), (f".{conflict}" if conflict else "")
+            chk["state_basis"] = _fit(*(f"{lead}. {body}".rstrip(" .") + tail for lead in (base, f"Started by {who}", "Started")))
+            chk["evidence"] = list(chk.get("evidence") or []) + started_rows
+            return chk
+        return put("work_now", "person_started", base + (f".{conflict}" if conflict else ""), started_rows)
     if st == "in_progress":
         # Started by the run, not a person (detect.save's via_bill: the payer's answer to a claim a person was chasing starts
         # Started, a new matter). Nobody decided anything on this item: the automatic states decide it as if it were To do
@@ -7245,13 +7314,16 @@ def _decide(fx: dict, today: str) -> dict:
             # is the takeback this item measures (or an earlier one) and never counts; after it, a new taking that always
             # does. Any other negative (off the 835s, or its 835's date unknown) counts once posted after the first payment
             # back, or after the takeback once the takeback's own 835 postings cover what it took (it cannot be the takeback
-            # posted by hand then; before that it may be, so it is left out)
+            # posted by hand then; before that it may be, so it is left out). A check is an 835's as the check match reads it,
+            # not only by its exact number (the release review's states-1): a payment of an 835 keyed with dashes is that
+            # 835's, never paid again (posting_of_835: nor a misnumbered or damaged one, which never closes an item), and a
+            # negative keyed so goes by that 835's date (trace_date, by its number exactly or loosely)
             pays = fx["ema"]["pays"]
-            again = [p for p in pays if (p["cents"] or 0) > 0 and (p["posted"] or "") > str(tb["date"]) and not p.get("in_835")]
+            again = [p for p in pays if (p["cents"] or 0) > 0 and (p["posted"] or "") > str(tb["date"]) and not posting_of_835(p)]
             first = (again[0]["posted"] or "") if again else ""
             tb_day = str(tb["date"])[:10]
-            dated = [p for p in pays if (p["cents"] or 0) < 0 and p.get("in_835") and p.get("trace_date")]
-            undated = [p for p in pays if (p["cents"] or 0) < 0 and not (p.get("in_835") and p.get("trace_date"))]
+            dated = [p for p in pays if (p["cents"] or 0) < 0 and p.get("trace_date")]
+            undated = [p for p in pays if (p["cents"] or 0) < 0 and not p.get("trace_date")]
             own = -sum(p["cents"] for p in dated if str(p["trace_date"])[:10] <= tb_day)
             back = (sum(p["cents"] or 0 for p in again)
                     + sum(p["cents"] for p in dated if str(p["trace_date"])[:10] > tb_day)
@@ -8896,10 +8968,14 @@ def second_bill_wait(res: dict, fx: dict, today: str, deadline: str | None, put)
     a share the first payer left late in the second payer's window is work at once, never held past it (the review of 11
     Dec 2026, F1). A crossover is listed only after its carrier's usual time (detect), and any work on file, EMA's claim to
     the second payer and a person's status decide before this. The basis says whether EMA has posted the first payer's
-    payment yet (posting it is what sends the second claim). None when the wait has passed."""
+    payment yet (posting it is what sends the second claim). None when the wait has passed, and when EMA's posting wrote
+    the share off (detection's ema_wrote_off_share: its balance closed with nothing from the patient or a second payer):
+    the posting that sends the second claim has happened and closed the share instead, so nothing will bill the second
+    payer, and the write-off has no owner. Work now at once (reverse the write-off, bill it), as before this wait (the
+    release review's patient-1)."""
     f = fx["item"]
     ev = _ev(f)
-    if f.get("signal") != "SECONDARY_NOT_BILLED" or ev.get("crossover"):
+    if f.get("signal") != "SECONDARY_NOT_BILLED" or ev.get("crossover") or ev.get("ema_wrote_off_share"):
         return None
     paid_on = _first_share_day(fx)
     follow = margin_cap(_add(paid_on, SECOND_BILL_DAYS), paid_on, deadline) if paid_on else None

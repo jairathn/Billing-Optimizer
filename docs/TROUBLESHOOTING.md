@@ -342,14 +342,16 @@ since this build: the first one fills it.
 audit with its new rules" and names them) counts lines the old rules never looked at: takebacks, credits, payment
 fees, checks EMA posted only in part, CO-209, CO-24 and CO-29 (version 2); claims denied as a whole, a second payer's
 denial, each lesion of one code denied, money paid at the claim's level, checks paid before EMA's Production report
-begins and checks a recoupment took to $0 (version 3); a payer's rate read from what it allowed beside the patient's
-share, where its remittance repeats the payment as the amount allowed, and in the line of business a plan's contract
-class names (a Medicare Advantage plan filed as commercial); a whole claim's denial holding only the services it lists;
-an automatic write-off dated and sized by the payer that denied it; a Medicaid second payer's denial counted up to
-Medicaid's rate; a denial the payer priced that EMA wrote off, its allowed amount the patient's only as far as EMA left
-that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing on the patient or a
-next payer, counted as the denial of the whole line; a short payment read in its setting, and a later procedure held to
-the payer's own share of its rate (version 4). Most were there before. Read the Data tab's
+begins and checks a recoupment took to $0 (version 3); a payer's usual rate read from what it allowed beside the
+patient's share, where its remittance repeats the payment as the amount allowed, and in the line of business a plan's
+contract class names (a Medicare Advantage plan filed as commercial); a whole claim's denial holding only the services
+it lists, and a person's decision on an item the rules no longer raise holding only the work it was about; an
+automatic write-off dated and sized by the payer that denied it, its window run from that payer's remittance, a
+write-off pattern read with the modifier the line was billed with, a Medicaid second payer's denial counted up to
+Medicaid's rate, and a denial the payer priced that EMA wrote off counted, its allowed amount the patient's share only
+as far as EMA left that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing
+on the patient or a next payer counted as the denial of the whole line; a short payment read in its setting, and a
+later procedure held to the payer's own share of its rate (version 4). Most were there before. Read the Data tab's
 gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
 this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
 dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.

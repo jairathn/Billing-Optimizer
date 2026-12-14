@@ -179,7 +179,10 @@ def test_a_bonus_taken_back_never_offsets_the_payers_payment_ema_never_posted(wo
     load(store, lg, tmp_path, [charge(F.link_no(1), status="Payment Pending"), later()], pairs(1))
     run(store)
     assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk)] == [("post_payment", 7500)], said(store, tk)
-    assert summary(store)["offset_n"] == 0
+    s = summary(store)
+    # nor is a bonus taken back ever counted as a bonus, nor its check as an over-posting (the release review of 14 Dec
+    # 2026 reads EMA's money under a bonus check's number only beside a bonus paid)
+    assert (s["offset_n"], s["over_n"], s["bonus_n"], s["bonus_cents"]) == (0, 0, 0, 0), s
 
 
 def test_a_bonus_taken_back_under_the_claims_own_id_never_offsets_its_payment(world, tmp_path):
@@ -228,6 +231,49 @@ def test_a_bonus_ema_posted_beside_the_claims_is_no_over_posting(world, tmp_path
     assert said(store, tk) == [], said(store, tk)
     s = summary(store)
     assert (s["short_n"], s["over_n"], s["bonus_n"]) == (0, 0, 0), s
+
+
+def _under_the_bonus_check(store, lg, tmp_path, under_b):
+    """The release review of 14 Dec 2026. The fund's payment A pays claim 1 $100 by ACH on 2026-03-20; its paper check B
+    of 2026-03-23 pays only its $41.10 bonus. No EMA check carries A's number; EMA holds `under_b` dollars on claim 1
+    under B's number. Returns A's and B's keys."""
+    tk_a = remit(store, trace=F.check_no(2), paid_on="2026-03-20", payer=FUND,
+                 claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}])
+    tk_b = remit(store, trace=F.check_no(9), paid_on="2026-03-23", method="CHK", payer=FUND, claims=[bonus("QUALITYBONUS", 41.10)])
+    rows = [charge(F.link_no(1), status="Payment Pending"), later()]
+    if under_b:
+        rows.append(pay(F.link_no(1), F.check_no(9), under_b))
+    load(store, lg, tmp_path, rows, pairs(1))
+    run(store)
+    return tk_a, tk_b
+
+
+@pytest.mark.parametrize("under_b, want", [(100, []), (60, [("post_payment", 4000)])], ids=["all", "part"])
+def test_another_payments_money_ema_filed_under_a_bonus_checks_number_offsets_it(world, tmp_path, under_b, want):
+    """The poster filed A's money on claim 1 under the number of the fund's bonus check. EMA does not post a bonus to a
+    claim, and the check pays no claim of its own, so all EMA holds under its number is another payment's money: it is
+    the payer's over-posting, set against A as any check of the payer is. The bonus check left the run before that, so A
+    was listed 'not posted in EMA' for all $100, and no figure of the summary held what EMA filed under B's number. A is
+    now listed only for what EMA does not hold of it, and the bonus is counted apart in full."""
+    store, lg = world
+    tk_a, tk_b = _under_the_bonus_check(store, lg, tmp_path, under_b)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk_a)] == want, said(store, tk_a)
+    assert said(store, tk_b) == [], said(store, tk_b)
+    s = summary(store)
+    assert (s["bonus_n"], s["bonus_cents"]) == (1, 4110), s
+    assert (s["over_n"], s["over_cents"], s["offset_n"], s["offset_cents"]) == (1, under_b * 100, 1, under_b * 100), s
+
+
+@pytest.mark.parametrize("under_b", [0, 41.10], ids=["nothing", "the_bonus"])
+def test_a_bonus_check_holding_nothing_or_its_bonus_never_offsets_another_payment(world, tmp_path, under_b):
+    """Controls: EMA holds nothing under B's number, or just the bonus. Neither is another payment's money: A stays to
+    post in full, B is never listed and never an over-posting."""
+    store, lg = world
+    tk_a, tk_b = _under_the_bonus_check(store, lg, tmp_path, under_b)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk_a)] == [("post_payment", 10000)], said(store, tk_a)
+    assert said(store, tk_b) == [], said(store, tk_b)
+    s = summary(store)
+    assert (s["over_n"], s["offset_n"]) == (0, 0), s
 
 
 @pytest.mark.parametrize("posted", [(132, 58), (119, 71)], ids=["in_full", "split_wrong"])
@@ -712,7 +758,10 @@ def test_a_zero_row_payment_of_two_claims_names_only_the_claim_ema_lacks(world, 
     got = listed(store, tk)
     assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 5740)], said(store, tk)
     d = _drawer(store, got[0], "2026-05-04")
-    assert F.claim_id(2) in d["text"] and F.claim_id(1) not in d["text"] and "$48.27" not in d["text"], d["text"]
+    assert F.claim_id(2) in d["text"] and F.claim_id(1) not in d["text"], d["text"]
+    # claim 1's $48.27 is never to post again: the step names it only as money EMA holds under another number, which with
+    # claim 2's $57.40 makes the check's $105.67 (the release review of 14 Dec 2026: the figures add up to the cent)
+    assert "post $48.27" not in d["text"] and "$48.27 is not money to post (posted in EMA under another number)" in d["text"], d["text"]
     assert d["expected"] == 5740
     assert ec.payment_shortfalls(store.conn, [{"tk": tk, "paid_on": "2026-03-27"}]) == {tk: 5740}
 
@@ -949,6 +998,44 @@ def test_an_over_posting_on_the_same_patients_other_visit_is_offset(world, tmp_p
     run(store)
     assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk)] == [("post_payment", 1091)], said(store, tk)
     assert summary(store)["offset_cents"] == 4126
+
+
+def _two_checks(store, b_on, under_b):
+    """The release review of 14 Dec 2026. The payer's check A pays claim 1 $100 on 2026-03-20; its check B pays claim 2
+    $80 on `b_on`. EMA posts claim 2's $80 and `under_b` dollars of claim 1's money on claim 1, both under B's number,
+    and nothing under A's. Returns A's key, EMA's rows and the A/R pairs."""
+    tk = remit(store, trace=F.check_no(2), paid_on="2026-03-20",
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}])
+    remit(store, trace=F.check_no(9), paid_on=b_on,
+          claims=[{"pcn": F.claim_id(2), "lines": [ln("99213", 150, 80, [("CO", "45", 70)])]}])
+    rows = [charge(F.link_no(1)), charge(F.link_no(2)), pay(F.link_no(1), F.check_no(9), under_b),
+            pay(F.link_no(2), F.check_no(9), 80), later()]
+    return tk, rows, pairs(1, 2)
+
+
+@pytest.mark.parametrize("b_on", ["2026-03-20", "2026-03-21", "2026-03-19"], ids=["same_day", "day_after", "day_before"])
+@pytest.mark.parametrize("under_b, want", [(100, []), (60, [("post_payment", 4000)])], ids=["all", "part"])
+def test_a_payment_posted_under_the_payers_other_check_of_the_same_day_is_offset(world, tmp_path, b_on, under_b, want):
+    """Two checks of one payer paid on the same day are the likeliest pair to have their numbers mixed up. A day's gap of
+    0 was read as no date at all, so the pair was never set against each other: A was listed 'not posted in EMA' for all
+    $100 while EMA held it on A's own claim under B's number, and B was reported over-posted. The same day offsets as a
+    day apart does: nothing is listed, or only the $40 EMA does not hold."""
+    store, lg = world
+    tk, rows, ar = _two_checks(store, b_on, under_b)
+    load(store, lg, tmp_path, rows, ar)
+    run(store)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk)] == want, said(store, tk)
+    s = summary(store)
+    assert (s["offset_n"], s["offset_cents"], s["over_n"], s["over_cents"]) == (1, under_b * 100, 1, under_b * 100), s
+    assert s["cents"] == 10000 - under_b * 100, s
+
+
+def test_a_payment_with_no_date_is_never_offset():
+    """Control for the same-day fix: a day's gap is tested for being known, never for being more than 0 days. A missing
+    date still offsets nothing."""
+    assert ec._within("2026-03-20", "2026-03-20", ec.OFFSET_DAYS)
+    assert ec._within("2026-03-20", "2026-05-19", ec.OFFSET_DAYS) and not ec._within("2026-03-20", "2026-05-20", ec.OFFSET_DAYS)
+    assert not ec._within(None, "2026-03-20", ec.OFFSET_DAYS) and not ec._within("2026-03-20", "", ec.OFFSET_DAYS)
 
 
 # ------------------------------------------- 5. a reversal of a payment no 835 carries is never taken from this payment
@@ -1616,3 +1703,183 @@ def test_a_claim_with_no_ema_claim_and_a_charge_still_standing_stays_a_payment_t
     assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 28936)], said(store, tk)
     d = _drawer(store, got[0], "2026-06-05")
     assert d["route"] == "post" and F.claim_id(3) in d["text"] and "voided" not in d["text"], d["text"]
+
+
+# --------------------------------------- the release review of 14 Dec 2026: the figures of a payment EMA posted short
+@pytest.mark.parametrize("dollars, total", [(35, "$240.00"), (-35, "$170.00")], ids=["bonus", "bonus_taken_back"])
+def test_a_check_posted_short_beside_a_bonus_names_the_bonus_in_what_the_835_paid(world, tmp_path, dollars, total):
+    """The fund's check pays claim 1 $140 and claim 2 $65, and its $35 bonus beside them (or takes $35 of an earlier bonus
+    back). EMA posted claim 1's $140 under it. The item is claim 2's $65, rightly. But the drawer and the step said 'The
+    835 paid $205.00', the claims' money alone, and never named the bonus: the biller opening the remittance sees its
+    total and cannot reconcile the two. They now give the 835's total and its parts: the claims' $205 and the bonus, which
+    EMA does not post to a claim; $205 less EMA's $140 is the $65 short."""
+    store, lg = world
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer=FUND,
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 220, 140, [("CO", "45", 80)])]},
+                       {"pcn": F.claim_id(2), "lines": [ln("99213", 150, 65, [("CO", "45", 85)])]}, bonus("QUALITYBONUS", dollars)])
+    rows = [charge(F.link_no(1), cpt="99214", amount=220), charge(F.link_no(2), status="Payment Pending"),
+            pay(F.link_no(1), F.check_no(1), 140, cpt="99214"), later()]
+    load(store, lg, tmp_path, rows, pairs(1, 2))
+    run(store)
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 6500)], said(store, tk)
+    d = _drawer(store, got[0], "2026-05-03")
+    for said_ in (d["sentence"], d["text"]):
+        for words in (total, "$205.00 on its claims", "bonus", "$35.00", "does not post to a claim", "$140.00", "$65.00 short"):
+            assert words in said_, (words, said_)
+
+
+def _taken_back_since(store):
+    """The payer paid claim 1 $300 and claim 2 $200 under check 1; its 835 of three weeks later reversed claim 2's $200.
+    EMA posted $150 of claim 1 under check 1. Returns check 1's key and EMA's rows."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 400, 300, [("CO", "45", 100)])]},
+                       {"pcn": F.claim_id(2), "lines": [ln("99213", 300, 200, [("CO", "45", 100)])]}])
+    remit(store, trace=F.check_no(5), paid_on="2026-04-10",
+          claims=[{"pcn": F.claim_id(2), "status": "22", "lines": [ln("99213", -300, -200, [("CO", "45", -100)])]}])
+    return tk, [charge(F.link_no(1), cpt="99214", amount=400), charge(F.link_no(2), amount=300, status="Payment Pending"),
+                pay(F.link_no(1), F.check_no(1), 150, cpt="99214"), later()]
+
+
+def _offset_by_another_check(store):
+    """Check 1 pays claim 1 $220 and EMA posted $120 of it under check 1; check 2 pays claim 2 $100 and EMA posted $130
+    under it, $30 of that on claim 1 (the offset). Returns check 1's key and EMA's rows."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 300, 220, [("CO", "45", 80)])]}])
+    remit(store, trace=F.check_no(2), paid_on="2026-04-02",
+          claims=[{"pcn": F.claim_id(2), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}])
+    return tk, [charge(F.link_no(1), cpt="99214", amount=300, status="Payment Pending"), charge(F.link_no(2)),
+                pay(F.link_no(1), F.check_no(1), 120, cpt="99214", posted=D(2026, 3, 23)),
+                pay(F.link_no(2), F.check_no(2), 100, posted=D(2026, 4, 4)),
+                pay(F.link_no(1), F.check_no(2), 30, cpt="99214", posted=D(2026, 4, 4)), later()]
+
+
+@pytest.mark.parametrize("build, short, words", [
+    (_taken_back_since, 15000, ("$500.00", "$150.00 under it", "$350.00 less", "$200.00", "taken back", "$150.00 short")),
+    (_offset_by_another_check, 7000, ("$220.00", "$120.00 under it", "$100.00 less", "$30.00", "under another check",
+                                      "$70.00 short"))], ids=["taken_back", "offset"])
+def test_a_check_posted_short_says_what_explains_the_rest_of_the_difference(world, tmp_path, build, short, words):
+    """The payer paid $500 under check 1 and took $200 of it back since; EMA holds $150 under the check. The item is $150,
+    rightly, but the drawer and the step said 'paid $500.00, EMA holds $150.00: $150.00 short': a biller checking by hand
+    gets $350 and cannot see where $200 went. They now say what explains the rest of the difference, from the item's own
+    evidence (what the claims explain, and what EMA holds under another check of the payer), so the figures reconcile to
+    the cent."""
+    store, lg = world
+    tk, rows = build(store)
+    load(store, lg, tmp_path, rows, pairs(1, 2))
+    run(store)
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", short)], said(store, tk)
+    d = _drawer(store, got[0], "2026-05-03")
+    for said_ in (d["sentence"], d["text"]):
+        for w in words:
+            assert w in said_, (w, said_)
+
+
+def test_the_difference_names_each_part_only_when_the_parts_add_up():
+    """What the claims explain is named part by part with its dollars when the parts come to the whole; else by name only.
+    Evidence whose figures do not add up (an older item) keeps the words it had: never a sum that does not reconcile."""
+    from remitwatch import story
+    f = {"shortfall_cents": 4000}
+    ev = {"claim_paid_cents": 30000, "ema_posted_cents": 20000, "claims_explained_cents": 5000, "taken_back_cents": 3000,
+          "fee_cents": 2000, "offset_cents": 1000}
+    assert story._short_gap(f, ev, "Test Payer") == (
+        ", $100.00 less. Of that, $50.00 is not money to post ($30.00 taken back by the payer since; $20.00 the payment's own "
+        "fee), and EMA holds $10.00 under another check of Test Payer near this one: $40.00 short.")
+    assert "(taken back by the payer since; the payment's own fee)" in story._short_gap(f, dict(ev, fee_cents=1500), "Test Payer")
+    assert story._short_gap(f, dict(ev, offset_cents=0), "Test Payer") is None
+    assert story._short_gap(f, {"claim_paid_cents": 30000, "ema_posted_cents": 26000}, "Test Payer") is None
+
+
+def test_a_payment_ema_never_posted_for_a_voided_charge_never_says_post_it(world, tmp_path):
+    """The release review of 14 Dec 2026. Medicare's 835 pays one claim's 88307 $289.36; no EMA check carries its trace, and
+    EMA's only charge for that patient's 88307 of the day was voided. The item is rightly a decision (post_charge_voided,
+    Check first), but its hint, shown in the row's tooltip and in the drawer as "RemitWatch's hint", still said to post the
+    payment under this trace, and the drawer said only 'The 835 paid $289.36 , but EMA never posted it.' The hint and the
+    drawer now say what the step says: EMA voided the charge, so decide first."""
+    store, lg = world
+    l3, f3 = F.x12_name(2)
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-04-27", payer="MEDICARE OF KENTUCKY",
+               claims=[{"pcn": F.claim_id(3), "status": "19", "last": l3, "first": f3,
+                        "lines": [ln("88307", 410, 289.36, [("PR", "2", 72.34), ("CO", "45", 48.30)])]}])
+    rows = [charge(F.link_no(1), **VOID_WHO),
+            charge(F.link_no(3), cpt="88307", amount=410, patient=2, posted=D(2026, 4, 8), status="Inactive/Voided", **VOID_WHO),
+            F.production_row(link=F.link_no(3), cpt="88307", charges=-410, patient=2, svc=D(2026, 3, 2), posted=D(2026, 4, 15),
+                             status="Inactive/Voided", **VOID_WHO),
+            later(posted=D(2026, 6, 1))]
+    load(store, lg, tmp_path, rows, pairs(1))
+    run(store, today="2026-06-05")
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["work_state"], f["shortfall_cents"]) for f in got] == [("post_charge_voided", "work_now", 28936)], \
+        said(store, tk)
+    assert got[0]["hint"].startswith("EMA voided the charge this payment paid: decide"), got[0]["hint"]
+    d = _drawer(store, got[0], "2026-06-05")
+    assert (d["route"], d["kind"]) == ("decide", "check"), d
+    s_ = d["sentence"]
+    for words in ("$289.36", "never posted it", F.claim_id(3), "voided its charge"):
+        assert words in s_, (words, s_)
+    assert " ," not in s_, s_
+    from remitwatch import story
+    ex = story.explain(store.conn, got[0]["finding_id"], today="2026-06-05")
+    hint = [r["text"] for r in ex["story"]["rows"] if "hint" in (r.get("tags") or [])]
+    assert hint and "Post the payment" not in hint[0] and "voided" in hint[0], hint
+@pytest.mark.parametrize("case", ["backed_out", "voided"])
+def test_a_persons_started_on_the_check_keeps_the_check_and_its_words(world, tmp_path, case):
+    """The release review's critic-3. A person presses Started on a payment a person reversed in EMA (check for a refund
+    first) or on one whose EMA charge was voided (decide: reinstate and post, or refund). The next run kept the Started
+    but dropped the check: "Post the rest of the payment", or "post it", as if the check were done. The check's outcome is
+    not the signal's own step (a refund to the payer, or a voided charge, leaves nothing to post), so a person's Started
+    keeps the check: Check first, its words and amount, the Started named on top. A put-back item's check (hindsight),
+    whose way to its own work is a Started, is tests/test_trace_net.py's."""
+    from remitwatch import actions
+    store, lg = world
+    tk, rows, ar = _harbor(store) if case == "backed_out" else _voided(store)
+    rule, today, cents = (("post_backed_out", "2026-11-10", 4280) if case == "backed_out" else ("post_charge_voided", "2026-06-05", 28936))
+    load(store, lg, tmp_path, rows, ar)
+    run(store, today=today)
+    (f,) = listed(store, tk)
+    assert (f["state_rule"], f["shortfall_cents"]) == (rule, cents), said(store, tk)
+    before = _drawer(store, f, today)
+    assert actions.apply_status(store.conn, f["finding_id"], "in_progress", "checking it", None, "Biller One", at=f"{today}T15:00:00+00:00")
+    store.conn.commit()
+    nxt = (dt.date.fromisoformat(today) + dt.timedelta(days=1)).isoformat()
+    run(store, today=nxt)
+    (f,) = listed(store, tk)
+    assert (f["status"], f["work_state"], f["state_rule"], f["shortfall_cents"]) == ("in_progress", "work_now", rule, cents), said(store, tk)
+    assert f["state_basis"].startswith("Started by Biller One on "), f["state_basis"]
+    d = _drawer(store, f, nxt)
+    assert (d["route"], d["expected"], d["kind"]) == ("decide", cents, "check"), d
+    assert d["text"] == before["text"] and d["buttons"] == before["buttons"], (d["text"], before["text"])
+    assert d["sentence"].strip() == before["sentence"].strip(), (d["sentence"], before["sentence"])
+
+
+@pytest.mark.parametrize("case", ["backed_out", "voided"])
+def test_a_persons_started_after_their_sent_on_the_check_works_their_own_line(world, tmp_path, case):
+    """The review of 14 Dec 2026 (N1). A person marked the check Sent (the next run waits on it, at the payment's dollars),
+    then pressed Started the next day. The next run threw the Sent away: the check again, as if nobody had acted. A
+    person's Sent ends the check: the Started works the person's own line at the payment's dollars, as before the check
+    kept a Started, in the list and the drawer alike."""
+    from remitwatch import actions
+    store, lg = world
+    tk, rows, ar = _harbor(store) if case == "backed_out" else _voided(store)
+    rule, today, cents = (("post_backed_out", "2026-11-10", 4280) if case == "backed_out" else ("post_charge_voided", "2026-06-05", 28936))
+    load(store, lg, tmp_path, rows, ar)
+    run(store, today=today)
+    (f,) = listed(store, tk)
+    assert (f["state_rule"], f["shortfall_cents"]) == (rule, cents), said(store, tk)
+    fid = f["finding_id"]
+    assert actions.apply_status(store.conn, fid, "appealed", "asked the payer", None, "Biller One", at=f"{today}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, today=today)
+    (f,) = [x for x in unposted(store, tk) if x["finding_id"] == fid]
+    assert (f["status"], f["work_state"], f["shortfall_cents"]) == ("appealed", "waiting", cents), said(store, tk)
+    nxt = (dt.date.fromisoformat(today) + dt.timedelta(days=1)).isoformat()
+    assert actions.apply_status(store.conn, fid, "in_progress", "working it", None, "Biller One", at=f"{nxt}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, today=nxt)
+    (f,) = listed(store, tk)
+    assert (f["status"], f["work_state"], f["state_rule"], f["shortfall_cents"]) == ("in_progress", "work_now", "person_started", cents), \
+        said(store, tk)
+    assert f["state_basis"].startswith("Started by Biller One on ") and len(f["state_basis"]) < 40, f["state_basis"]
+    d = _drawer(store, f, nxt)
+    assert d["route"] != "decide" and d["expected"] == cents, d

@@ -213,3 +213,55 @@ def test_the_835_dates_are_compared_across_the_year_end(kind, kstore, ledger, tm
     load(kstore, ledger, tmp_path, rows)
     st = _state(kind, kstore, "2026-01-10")
     assert (st["work_state"], st["rule"]) == want, (st["rule"], st["state_basis"])
+
+
+def _loose(check: str) -> str:
+    """The same check number keyed with dashes ('880-000-002'): the check match pairs it with its 835 only loosely."""
+    return "-".join([check[:3], check[3:6], check[6:]])
+
+
+@pytest.mark.parametrize("keyed", ["exact", "loose"])
+def test_the_takeback_posted_late_under_a_loose_check_number_does_not_cancel_the_repayment(kind, kstore, ledger, tmp_path, keyed):
+    """The release review's states-1. The same as the first test, but the biller keys the April 20 835's recoupment as
+    '880-000-002'. ema_ledger marks a posting of an 835 (in_835) only for an exact number; the check match (ema_checks)
+    pairs this one with the April 20 835 loosely. It is that 835's recoupment all the same, dated April 20: it is the
+    takeback the item measures and never cancels the paper repayment. On the money (+34 -34 +34) $34.00 stayed: done."""
+    _paid_then_taken(kstore)
+    tk_835, = kstore.conn.execute("SELECT transaction_key FROM transactions WHERE trace_number = ?", (F.check_no(2),)).fetchone()
+    recoup = F.check_no(2) if keyed == "exact" else _loose(F.check_no(2))
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
+                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
+                                    pay(F.link_no(1), recoup, -34.00, posted=D(2026, 5, 15)), later(posted=D(2026, 5, 17))])
+    assert tuple(kstore.conn.execute("SELECT match, trace_key FROM ema_checks WHERE check_no = ?", (recoup,)).fetchone()) == (keyed, tk_835)
+    assert kstore.conn.execute("SELECT SUM(ins_paid) FROM ema_line_payments").fetchone()[0] == 3400
+    st = _state(kind, kstore, "2026-05-18")
+    assert (st["work_state"], st["rule"]) == ("done", "repaid_after_takeback"), (st["rule"], st["state_basis"])
+    assert "$34.00" in st["state_basis"], st["state_basis"]
+
+
+@pytest.mark.parametrize("keyed", ["exact", "loose"])
+def test_a_refund_of_the_repayment_still_counts_beside_a_loosely_keyed_takeback(kind, kstore, ledger, tmp_path, keyed):
+    """The guard the other way: the same, and the $34.00 repayment refunded off any 835 (May 20): nothing stayed. Work now,
+    however the takeback's own recoupment was keyed."""
+    _paid_then_taken(kstore)
+    recoup = F.check_no(2) if keyed == "exact" else _loose(F.check_no(2))
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 34.00),
+                                    pay(F.link_no(1), "PAPER-778", 34.00, posted=D(2026, 5, 10)),
+                                    pay(F.link_no(1), recoup, -34.00, posted=D(2026, 5, 15)),
+                                    pay(F.link_no(1), "PAPER-779", -34.00, posted=D(2026, 5, 20)), later(posted=D(2026, 5, 22))])
+    st = _state(kind, kstore, "2026-05-23")
+    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])
+
+
+def test_the_first_payment_keyed_loosely_and_posted_late_is_no_repayment(kind, kstore, ledger, tmp_path):
+    """The same cause the other way (an item closed with money still owed). Blue Cross's $34.00 of March 28 (check 1) is
+    posted late, April 25, keyed '880-000-001'; the April 20 takeback (check 2) is posted on time, April 22. On the money
+    (+34 -34) nothing came back, and no paper check was posted. The check match pairs '880-000-001' with the March 28 835
+    loosely: it is that 835's payment, never money paid again on a check no 835 carries. Work now."""
+    _paid_then_taken(kstore)
+    load(kstore, ledger, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), _loose(F.check_no(1)), 34.00, posted=D(2026, 4, 25)),
+                                    pay(F.link_no(1), F.check_no(2), -34.00, posted=D(2026, 4, 22)), later(posted=D(2026, 5, 17))])
+    assert tuple(kstore.conn.execute("SELECT match FROM ema_checks WHERE check_no = ?", (_loose(F.check_no(1)),)).fetchone()) == ("loose",)
+    assert kstore.conn.execute("SELECT SUM(ins_paid) FROM ema_line_payments").fetchone()[0] == 0
+    st = _state(kind, kstore, "2026-05-18")
+    assert (st["work_state"], st["rule"]) == ("work_now", "fees"), (st["rule"], st["state_basis"])

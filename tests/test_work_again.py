@@ -44,6 +44,12 @@ def test_the_table_names_what_route_of_names_for_each_rule():
     for rule in states.DECIDE_RULES:
         assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "decide", rule
         assert states.WORK_AGAIN.get(rule) == (None if rule == "decided_no_appeal" else "check"), rule
+    # a bill to the patient given at a follow-up (second_pays_nothing) is a check first, under its own route
+    for rule in states.PATIENT_AGAIN_RULES:
+        assert rule in states.BILL_PATIENT_RULES and rule not in states.CALL_RULES + states.DECIDE_RULES, rule
+        assert states.route_of(item, {"work_state": "work_now", "rule": rule}) == "bill_patient", rule
+        assert states.WORK_AGAIN[rule] == "check", rule
+    assert set(states.WORK_AGAIN) == set(states.CALL_RULES + states.DECIDE_RULES + states.PATIENT_AGAIN_RULES) - {"decided_no_appeal"}
     from remitwatch import hindsight
     # the trace's two Work now rules say "Check it before working it": a decision first, never their signal's appeal
     assert {hindsight.RULE_BACK, hindsight.RULE_ANSWERED} <= set(states.DECIDE_RULES)
@@ -67,8 +73,9 @@ def test_every_rule_the_lists_call_a_follow_up_or_a_check_takes_a_route_no_bulk_
     """The review of 11 Dec 2026: hindsight's two Work now rules kept their signal's route (an appeal, a rate letter), so the
     run gave them no appeal_block and "Appeal everything appealable" could fax an item every list calls a follow-up or a
     check first. Every rule of the table takes the route its kind names ('call' for a follow-up, 'decide' for a check), and
-    that route is one a run blocks a bulk appeal by (states.ROUTE_BLOCKS), whatever the item's signal."""
-    want = {"follow": "call", "check": "decide"}[states.WORK_AGAIN[rule]]
+    that route is one a run blocks a bulk appeal by (states.ROUTE_BLOCKS), whatever the item's signal. A bill to the patient
+    the lists call a check first (states.PATIENT_AGAIN_RULES) keeps its own route, bill_patient, one such route too."""
+    want = "bill_patient" if rule in states.PATIENT_AGAIN_RULES else {"follow": "call", "check": "decide"}[states.WORK_AGAIN[rule]]
     for f in OWN_ROUTES:
         assert states.route_of({"item": f}, {"work_state": "work_now", "rule": rule}) == want, (rule, f["signal"])
     assert want in states.ROUTE_BLOCKS
