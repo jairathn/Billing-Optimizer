@@ -483,7 +483,8 @@ A sweep of every listed item found items already worked or settled that the rule
   after it leaves none, and a bill it answered in two claims counts both. While its claim for this visit waits, the step
   says to expect a $0 answer, and when it posts, or at the follow-up if nothing comes, to move the share to the patient
   and send one statement, never to call it. At the follow-up the item is a bill to the patient (EMA's
-  reports are read first: a balance EMA already holds on the patient's account is done). A payment on any bill it
+  reports are read first: a balance EMA already holds on the patient's account is done). Every list, count, row, export
+  and Ask then call it a check first and say "Bill the patient", as its panel does, never "Bill the second payer". A payment on any bill it
   answered, fewer than three such bills, or less than a year between the first and the last (one deductible year's $0
   answers say nothing of the next) keep the follow-up with the payer, as before. So does a Medigap carrier, which pays the
   coinsurance Medicare leaves, and a payer group of many insurers (the Medigap carriers, the self-funded plans'

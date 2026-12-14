@@ -387,7 +387,47 @@ def test_s1_a_second_payer_that_paid_nothing_on_every_earlier_bill_is_a_patient_
     assert nxt["route"] == "bill_patient" and nxt["action"].startswith("Bill the patient $20.00"), nxt["action"]
     assert nxt["expected_cents"] == r["shortfall_cents"] == 2000, (nxt["expected_cents"], nxt["expected_basis"])
     assert not nxt["action"].startswith("Ask"), nxt["action"]
-    assert states.WORK_AGAIN.get(r["state_rule"]) is None, "a bill to the patient, never a follow-up call"
+    # the lists call it a check first (what to do: the bill to the patient), never a follow-up call
+    assert states.WORK_AGAIN.get(r["state_rule"]) == "check", "a bill to the patient, never a follow-up call"
+
+
+def test_s1_every_surface_says_to_bill_the_patient_never_the_second_payer(world, tmp_path, monkeypatch):
+    """The critic's review of 14 Dec 2026 (critic-2): at the follow-up, the item's panel said "Bill the patient ... Do not call
+    the second payer", while the Worklist's export, Ask's item, the row's kind and due words and Today's counts said "Bill
+    the second payer: send the claim to the second payer", the work the person had done weeks before. Every surface says
+    what is due now: the kind is a check first (insights.work_type, kind_sql, the brief's work_again the pages read), and
+    what to do is the state's own words (insights.due_now: the export, Ask, the What to do box), the panel's step."""
+    from remitwatch import ask_items, insights
+    monkeypatch.setattr(ask_items, "mask_question", lambda t: (t, 0))     # no site here: no names to mask in fixed words
+    store, lg = world
+    cid = s1_world(store, lg, tmp_path, current_837=True)
+    run(store, "2026-04-29")
+    r = s1_item(store, cid)
+    due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
+    run(store, due)
+    r = s1_item(store, cid)
+    assert (r["work_state"], r["state_rule"]) == ("work_now", "second_pays_nothing"), brief([r])
+    nxt = drawer(store, r, due)["next_step"]
+    assert nxt["route"] == "bill_patient" and nxt["action"].startswith("Bill the patient $20.00"), nxt["action"]
+    # the kind: the row, the export's Kind of work, Today's counts and the list each count opens
+    k = insights.work_type(r["signal"], r["actionable"], r["carc"], r["state_rule"], r.get("late_kind"))
+    labels = {t["key"]: t["label"] for t in insights.WORK_TYPES}
+    assert k == "check" and labels[k] != "Bill the second payer", (k, labels.get(k))
+    cols = {x[1] for x in store.conn.execute("PRAGMA table_info(findings)")}
+    for key in ("bill", "check"):
+        cond, params = insights.kind_sql(key, cols)
+        got = {x[0] for x in store.conn.execute(f"SELECT finding_id FROM findings WHERE {cond}", params)}
+        assert (r["finding_id"] in got) == (key == "check"), (key, sorted(got))
+    # the pages' rows (desk.js dueOf, today.js kindFor) read the brief's work_again: "Check first", never "Bill by"
+    store.conn.row_factory = None
+    assert insights.brief(store.conn, due)["work_again"].get(r["state_rule"]) == "check"
+    # what to do: the export's and the What to do box's words, and Ask's, the panel's step, never the second payer's bill
+    what = insights.due_now(r["signal"], r["actionable"], r["carc"], r["state_rule"], r["state_basis"])
+    ask = ask_items._base(r, ())
+    for said in (what, ask["what_to_do"]):
+        assert said and said.startswith("Bill the patient $20.00") and "Do not call Testshare Health Plan" in said, said
+        assert "Send the claim to the second payer" not in said, said
+    assert ask["kind_of_work"]["key"] == "check", ask["kind_of_work"]
 
 
 @pytest.mark.parametrize("case", ["paid_once", "two_only", "one_year", "other_payer"])

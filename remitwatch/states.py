@@ -258,8 +258,13 @@ PREOP_SIZE = "preop"
 # claims the payer never answered" opens exactly those). A decision is "check". The owner, 11 Dec 2026: the practice
 # manager kept meeting items "already worked" on the lists; a second payer billed six weeks ago with no answer since was
 # shown as "Bill the second payer, bill by ...". Each rule here is given with Work now only (decided_no_appeal, given with
-# Accepted too, is left out: a person's decision is its own kind).
-WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}}
+# Accepted too, is left out: a person's decision is its own kind). A second payer billed whose answers for this patient
+# were all $0 (second_pays_nothing) is a bill to the patient at its follow-up: a check first too, its words the state's
+# own ("Bill the patient ... Do not call"), its route still bill_patient (ROUTE_BLOCKS), never "Bill the second payer",
+# the work done weeks before (the critic's review of 14 Dec 2026).
+PATIENT_AGAIN_RULES = ("second_pays_nothing",)
+WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"},
+                              **{r: "check" for r in PATIENT_AGAIN_RULES}}
 # The call rules under which no answer has come yet: work went to the payer (the claim sent again, a call, a follow-up a
 # person recorded) or a payer forwarded the claim to a carrier, and nothing came back in the payer's usual time. A claim no
 # payer ever answered (its signal's own kind is "chase": sent and never answered, forwarded and never paid) stays "Chase
