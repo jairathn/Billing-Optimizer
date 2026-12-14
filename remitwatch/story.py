@@ -3775,6 +3775,31 @@ def _no_appeal_words(text: str) -> str:
     return text
 
 
+# The item's own work once a person's check found nothing settled it (a billing note RemitWatch cannot read, the trace's
+# put-back item): its route as if nobody had worked it, in words that end the step's sentence. Every route states.route_of
+# gives a work-now item has its words (the review of 13 Dec 2026: the table knew five, and the rest read "work it"); a second
+# payer's bill names the payer and a decision is said in its own words (_own_work)
+OWN_WORK = {"appeal": "appeal it", "corrected": "send the corrected claim", "rate": "ask the payer to reprocess it",
+            "call": "ask the payer where it stands", "cob": "find the plan that pays first",
+            "post": "post the payer's payment in EMA", "eob_first": "get the EOB from the payer's portal and work the denial",
+            "repricing": "ask the payer to reprocess it at its new rates", "contract": "bring it to the owner's contract review",
+            "policy": "bring the pattern to the owner", "fees": "take the fee or the takeback up with the payer",
+            "refund": "settle the credit (the owner signs any refund)", "bill_patient": "bill the patient for the share on them"}
+
+
+def _own_work(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str | None) -> tuple[str, list[str]]:
+    """(words that end a check's step with the item's own work, steps of that work's own). The route is the item's as if
+    nobody had worked it (states.route_of on the open item). A second payer's bill names that payer; a decision says to work
+    it as below, and its own words (the decision _decide_step gives the open item) are the step after."""
+    base = dict(st, rule="open", route=None)
+    route = S.route_of(fx, base, conn)
+    if route == "bill_secondary":
+        return f"bill {_second_name(fx)} for the share the first payer left", []
+    if route == "decide":
+        return "work it as below", [_decide_step(conn, f, fx, base, today)[0]]
+    return OWN_WORK.get(route, "work it"), []
+
+
 def _decide_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str | None = None) -> tuple[str, list[str], str, list[str]]:
     """A decision before any work: what to check, and the choices it leads to. Returns (action, steps, who, buttons). A
     payer that takes no appeal of an ordinary claim denial is never offered one: its choices are a corrected or new claim or
@@ -3827,13 +3852,23 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
         return (f"{S.NOTE_PAID_WORDS}. If the payer's payment is there, post it and the item closes on it; if it is not, ask the "
                 "payer when and how it paid (check or EFT number, date, amount), or work the denial.", [], "Biller", check)
     if rule == "note_unread":
-        base = dict(st, rule="open", route=None)
-        nxt = S.route_of(fx, base, conn)
-        what = {"appeal": "appeal it", "corrected": "send the corrected claim", "rate": "ask the payer to reprocess it",
-                "call": "ask the payer where it stands", "cob": "find the plan that pays first"}.get(nxt, "work it")
+        what, own = _own_work(conn, f, fx, st, today)
         return (f"Read EMA's billing note on this claim first ({_lower(st.get('state_basis') or '')}): if it records an appeal, a call or a "
                 "resubmission, Log what happened > The payer is working on it, with what the note says; if it records a decision not to appeal, "
-                f"Let go with that reason; otherwise {what}.", [], "Biller", ["open_in_ema", "log_outcome", "let_go", "copy_instructions"])
+                f"Let go with that reason; otherwise {what}.", own, "Biller", ["open_in_ema", "log_outcome", "let_go", "copy_instructions"])
+    if rule in ("touched_unsettled", "touched_answered"):
+        # remitwatch.hindsight's two Work now rules: something happened on the claim since it was listed, and its words say
+        # what and what came of it ("Check it before working it"). A person checks that first (states.route_of: decide,
+        # never a bulk appeal); the work after it is the item's own, as if nobody had worked it, or the payer's new answer
+        own: list[str] = []
+        if rule == "touched_answered":
+            then = "work the payer's new answer as the step says"
+        else:
+            then, own = _own_work(conn, f, fx, st, today)
+        return ((st.get("state_basis") or "Something happened on this claim since it was listed. Check it before working it.").strip(),
+                ["Open the claim in EMA (and the payer's portal): read what was done on it since it was listed, and any answer since.",
+                 f"If that settled it, close it with what settled it (Log what happened); if not, {then}."] + own,
+                "Biller", ["open_in_ema", "copy_instructions", "log_outcome", "let_go"])
     late = st.get("late_window") if rule in LATE_RULES else None
     if late and late.get("process") == "reopening":
         other = _open_answer(st, today)

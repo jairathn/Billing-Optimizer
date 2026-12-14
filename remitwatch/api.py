@@ -2122,7 +2122,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
     """The worklist as the page shows it: the date it must be done by, the kind of work, what happened and what to do in
     plain words, the amount (a routine-rate pattern's claims in the date range), the status in the page's words."""
     from .appeals import next_step
-    from .insights import SIGNAL_LABELS, STATUS_LABELS, WORK_TYPES, work_type
+    from .insights import SIGNAL_LABELS, STATUS_LABELS, WORK_TYPES, due_now, work_type
     kinds = {t["key"]: t["label"] for t in WORK_TYPES}
     _delta, each = _pattern_cents(w, params, deadline)
     if SHOW_PHI:
@@ -2145,8 +2145,10 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
             cents, due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
             code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
             kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule")), "")
+            # what is due now under a follow-up or a check first (insights.due_now), never its first problem's step
+            again = due_now(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("state_basis"))
             row = [due or r.get("appeal_deadline") or "", kind, label,
-                   next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
+                   again or next_step(r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
                 + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                 + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),
@@ -2341,6 +2343,10 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
     if anchor and "work_state" in f and str(f.get("status_changed_at") or "") > anchor:
         now = _report_state(rep, f)
         f.update(work_state=now[0], follow_up_on=now[1], state_basis=now[2], state_by_status=True)
+    # the What to do box, drawn when the next step cannot be worked out (today.js whatToDoHtml), says next_step before its
+    # signal's step: under a follow-up or a check first, what is due now, as the export and Ask say it (insights.due_now)
+    from .insights import due_now
+    f["next_step"] = due_now(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis")) or f.get("next_step")
     _with_flags([f])                    # its red boxes at the top of the panel, its one press, its chance (remitwatch.flags)
     # "Already worked or paid?" (remitwatch.mistakes): the report in force with its words and "Put it back on the list"; on an
     # item still on a list, whether it can be reported and the hint of a similar item a person reported
@@ -5725,13 +5731,15 @@ def _record_action(action: dict) -> None:
 
 
 def _appealable_cond() -> tuple[str, list]:
-    """The items an appeal letter settles (remitwatch.fax.APPEALABLE), as a condition on the findings table."""
+    """The items an appeal letter settles (remitwatch.fax.APPEALABLE), as a condition on the findings table: by the kind
+    their signal names, as a person's own fax goes (appeals_send), whatever their state says is due now. An item the lists
+    call a follow-up or a check first (states.WORK_AGAIN) is one of them still: the bulk rule leaves it out and the Left
+    out line names it (api._bulk_rule, _left_out_reason), never silently (the review of 11 Dec 2026)."""
     from . import fax
     from .insights import kind_sql
     parts, params = [], []
-    cols = _columns()
     for k in fax.APPEALABLE:
-        c, p = kind_sql(k, cols)
+        c, p = kind_sql(k)
         parts.append(c)
         params += p
     return "(" + " OR ".join(parts) + ")", params
@@ -6371,12 +6379,16 @@ CHECK_FIRST = ("settled_in_ema", "likely_paid", "note_paid")
 EMA_SHOWS_PAID = ("paid_after", "no_balance")
 CLOSED_STATES = {"done": "it was found paid or settled", "accepted": "it is accepted (let go, lost, or the owner's write-off policy)",
                  "expired": "every window to appeal it has closed"}
+# an item back in Work now after its work (states.WORK_AGAIN), by the kind of work due now: why a bulk appeal leaves it out
+AGAIN_WORDS = {"follow": "a follow-up with the payer is due on it first (its panel says what to ask)",
+               "check": "a person checks it first (its panel says what to check)"}
 # why an open item a letter settles is not on the bulk list, in the "Left out" line's words and order
 LEFT_OUT = (("paid", "paid"), ("waiting", "waiting"), ("credit", "credit"), ("reprocessed", "reprocessed"), ("settled", "settled in EMA"),
-            ("likely_paid", "likely paid"), ("never_payable", "never payable under the payer's rule"), ("no_date", "no filing date"),
-            ("no_state", "state not worked out yet"), ("other", "other"))
+            ("likely_paid", "likely paid"), ("never_payable", "never payable under the payer's rule"), ("follow_up", "follow-up due"),
+            ("check_first", "check first"), ("no_date", "no filing date"), ("no_state", "state not worked out yet"), ("other", "other"))
 LEFT_OUT_WORDS = dict(BLOCK_WORDS, settled="EMA shows it settled: find which payer paid", no_date="no filing date on file: its panel says what to check",
-                      no_state="the run has not worked out its state yet", other="not an item to appeal now")
+                      no_state="the run has not worked out its state yet", other="not an item to appeal now",
+                      follow_up=AGAIN_WORDS["follow"], check_first=AGAIN_WORDS["check"])
 
 
 def _bulk_ready(cols: set[str]) -> bool:
@@ -6384,10 +6396,25 @@ def _bulk_ready(cols: set[str]) -> bool:
     return {"work_state", "appeal_block"} <= cols
 
 
+def _bulk_rule(cols: set[str]) -> str:
+    """BULK_RULE on the copy at hand, and never an item back in Work now after its work (states.WORK_AGAIN: the lists call
+    it a follow-up or a check first, whatever its signal), where the copy keeps the state rule; a copy without it lists
+    every item by its signal, as every list there does. The rules are code's own names, written into the SQL; one '?'
+    (today), as BULK_RULE. The review of 11 Dec 2026: a page drawn before a run could fax such an item in bulk."""
+    if "state_rule" not in cols:
+        return BULK_RULE
+    from .states import WORK_AGAIN
+    names = ",".join("'" + r + "'" for r in sorted(WORK_AGAIN))
+    return f"{BULK_RULE} AND COALESCE(state_rule,'') NOT IN ({names})"
+
+
 def _left_out_reason(r: dict) -> str:
     """Why an open item an appeal letter would settle is not on the bulk list (LEFT_OUT): paid, waiting, credit,
     reprocessed, settled (EMA shows the line settled, or the patient paid it), likely paid (the archive), never payable
-    under the payer's published rule (the owner's decision 4), no filing date, no state worked out yet, or other."""
+    under the payer's published rule (the owner's decision 4), a follow-up or a check first due on it (back in Work now
+    after its work, states.WORK_AGAIN: the lists call it that whatever its signal), no filing date, no state worked out
+    yet, or other."""
+    from .states import WORK_AGAIN
     block = r.get("appeal_block")
     if block in ("paid", "credit", "reprocessed", "waiting", "likely_paid", "never_payable"):
         return block
@@ -6400,6 +6427,9 @@ def _left_out_reason(r: dict) -> str:
         return "waiting"
     if r.get("category") == "refund" or r.get("signal") == "CREDIT_BALANCE":
         return "credit"
+    again = WORK_AGAIN.get(str(r.get("state_rule") or ""))
+    if again:
+        return "follow_up" if again == "follow" else "check_first"
     if r.get("work_state") is None:
         return "no_state"
     if not r.get("appeal_deadline"):
@@ -6477,11 +6507,14 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
         return held("no_remittance", NO_REMITTANCE_MESSAGE)
     if body.get("bulk"):
         # the bulk list's rule, read again on the item as it is now, and the item's own next step (unit B's rule and unit
-        # D's appeal_ok): a paid, settled, credited, reprocessed or waiting line is never appealed in bulk
+        # D's appeal_ok): a paid, settled, credited, reprocessed or waiting line is never appealed in bulk, nor one the lists
+        # call a follow-up or a check first (states.WORK_AGAIN), whatever its signal
         cols = _columns()
-        ok = _bulk_ready(cols) and one(f"SELECT 1 FROM findings WHERE finding_id=? AND {BULK_RULE}", (fid, _day(0))) is not None
+        ok = _bulk_ready(cols) and one(f"SELECT 1 FROM findings WHERE finding_id=? AND {_bulk_rule(cols)}", (fid, _day(0))) is not None
         if not ok:
-            why = BLOCK_WORDS.get(f.get("appeal_block") or "") or (
+            from .states import WORK_AGAIN
+            again_kind = WORK_AGAIN.get(str(f.get("state_rule") or "")) if "state_rule" in cols else None
+            why = BLOCK_WORDS.get(f.get("appeal_block") or "") or AGAIN_WORDS.get(again_kind or "") or (
                 "it is not an open item to work now inside its window" if _bulk_ready(cols) else "this site has not worked out the items' states yet")
             return held("left_out", f"Not sent in bulk: {why}.")
         fine, why = _appeal_ok_now(fid)
@@ -6724,12 +6757,12 @@ def _yes_ai(v: Any) -> bool:
 def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit: int = Query(2000, ge=1, le=5000), family: Optional[str] = None,
                        flag: Optional[str] = None, _: str = Depends(require_auth)):
     """What "Appeal everything appealable" sends: unit B's rule exactly (BULK_RULE: open, work now, nothing blocking an
-    appeal, an appeal by its action, inside its window, no refund and no claim to chase, fix, post, bill or decide) for the
-    items an appeal letter settles, soonest window first; each is checked again against its own next step when it is sent.
-    With it, what is left out and why ("Left out: N items (paid M, waiting K, credit C, reprocessed R)", each item listed)
-    and what stands in the way (payers with no fax number yet, the fax line, the practice's details, EMA). `family`: the
-    Worklist's Service filter, so the list is the services the page shows (an unknown one is a 400); `flag`: its Flags
-    filter (remitwatch.flags), the same way."""
+    appeal, an appeal by its action, inside its window, no refund and no claim to chase, fix, post, bill or decide, and
+    nothing the lists call a follow-up or a check first: _bulk_rule) for the items an appeal letter settles, soonest window
+    first; each is checked again against its own next step when it is sent. With it, what is left out and why ("Left out:
+    N items (paid M, waiting K, credit C, reprocessed R)", each item listed) and what stands in the way (payers with no fax
+    number yet, the fax line, the practice's details, EMA). `family`: the Worklist's Service filter, so the list is the
+    services the page shows (an unknown one is a 400); `flag`: its Flags filter (remitwatch.flags), the same way."""
     from . import fax, modmed
     from .insights import work_type
     fam = _family_sql(family, _columns())       # refused before anything else, paused or not
@@ -6744,15 +6777,18 @@ def appeals_appealable(payer: Optional[str] = Query(None, max_length=200), limit
     chosen = ([payer] if payer else []) + (list(fam[1]) if fam else [])
     today = _day(0)
     if _bulk_ready(cols):
+        bulk, rule = _bulk_rule(cols), ("state_rule" if "state_rule" in cols else "NULL")
         items = rows(f"""SELECT finding_id, payer_group, signal, actionable, carc, shortfall_cents, appeal_deadline FROM findings
-                         WHERE {cond} AND {BULK_RULE} AND claim_key IS NOT NULL{by_choice}
+                         WHERE {cond} AND {bulk} AND claim_key IS NOT NULL{by_choice}
                          ORDER BY appeal_deadline, COALESCE(shortfall_cents, 0) DESC, finding_id LIMIT ?""",
                       (*params, today, *chosen, limit))
-        # the open items in their windows a letter would settle that the rule leaves out, each with why
-        out_rows = rows(f"""SELECT finding_id, payer_group, signal, category, shortfall_cents, appeal_deadline, work_state, appeal_block FROM findings
+        # the open items in their windows a letter would settle that the rule leaves out, each with why (an item the lists
+        # call a follow-up or a check first among them, by its state rule)
+        out_rows = rows(f"""SELECT finding_id, payer_group, signal, category, shortfall_cents, appeal_deadline, work_state, appeal_block,
+                                   {rule} AS state_rule FROM findings
                             WHERE {cond} AND status IN ('open','in_progress') AND COALESCE(stale,0)=0
                             AND (appeal_deadline IS NULL OR appeal_deadline >= ?){by_choice}
-                            AND NOT COALESCE(({BULK_RULE} AND claim_key IS NOT NULL), 0)
+                            AND NOT COALESCE(({bulk} AND claim_key IS NOT NULL), 0)
                             ORDER BY COALESCE(shortfall_cents, 0) DESC, finding_id""",
                         (*params, today, *chosen, today))
     else:

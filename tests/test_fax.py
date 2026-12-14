@@ -1576,3 +1576,51 @@ def test_a_follow_up_never_sends_again_a_note_taken_back(site):
     assert r[note_id]["status"] == "held" and "taken back" in r[note_id]["reason"]
     assert r[rate]["status"] == "sent"                  # the rate letter rests on no note: its request goes
     assert not any("UPLOADED" in pdf_text(s["pdf"]) for s in line.to(PAYER_FAX)[2:])
+
+
+# --------------------------------------------------------------------------- the item's panel: a person's own fax
+def _panel_brief(tmp_path) -> str:
+    """The parts of the brief the item's panel reads (insights.brief), from the server's own tables, written for node."""
+    from remitwatch import insights, states
+    b = {"today": "2026-11-24", "work_types": insights.WORK_TYPES, "work_again": states.WORK_AGAIN,
+         "claim_kinds": {k: sorted(v) for k, v in insights.CLAIM_KIND_CARCS.items()},
+         "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
+                    for k, v in insights.SIGNAL_LABELS.items()}}
+    p = tmp_path / "brief.json"
+    p.write_text(json.dumps(b))
+    return str(p)
+
+
+def test_the_panel_offers_a_persons_own_fax_by_the_kind_its_signal_names(tmp_path):
+    """The review of 11 Dec 2026: the panel's fax box, the preview of a rate letter, the packet's button and the note's fold
+    went by the kind the lists show, while the server's send goes by the signal's (api.appeals_send). An appeal whose
+    every fax failed lost "Send the appeal again" once its follow-up came due, and a rate letter under such a rule was told
+    to build a packet it never has. An item the trace put back is a check first, so its box offers no fax, also on a store
+    analysed before its block was given (its panel says check first then too: the review of 11 Dec 2026).
+    tests/fax_kind_check.js, invented rows; the server's half: tests/test_api_review.py (the appeal sent again once its
+    follow-up came due)."""
+    import os
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    here = os.path.dirname(os.path.abspath(__file__))
+    static = os.path.join(os.path.dirname(here), "remitwatch", "static")
+    r = subprocess.run([node, os.path.join(here, "fax_kind_check.js"), static, _panel_brief(tmp_path)], capture_output=True, text=True,
+                       timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    # the packet's button (it opens the note's fold for an appeal with the note) and the note's fold opened where no next
+    # step is shown live in the panel's page: they read the signal's kind too, never the lists'
+    import re
+    src = {n: open(os.path.join(static, n), encoding="utf-8").read() for n in ("features.js", "index.html", "faxes.js")}
+    assert "build_packet: () => { if(d.querySelector('#noteGo') && ['note'].includes(signalKindFor(state.brief || {}, f)))" in src["features.js"]
+    preview = src["features.js"][src["features.js"].index("async function xpFaxPreview"):][:400]
+    assert "kind = state.brief ? signalKindFor(state.brief, f) : ''" in preview
+    assert "const kind = state.brief ? signalKindFor(state.brief, f) : '', b = d.querySelector('#builderFold');" in src["index.html"]
+    assert not re.search(r"(?<![A-Za-z])kindFor\(", src["faxes.js"])
+    # an item under a follow-up or a check first with no block yet is read with the block the analysis gives its route
+    # (states.ROUTE_BLOCKS: a follow-up's route is 'call', a check's 'decide'): the box's copy of those two is the server's
+    from remitwatch import states
+    m = re.search(r"\(\{follow: '(\w+)', check: '(\w+)'\}\)\[due\]", src["faxes.js"])
+    assert m and (m.group(1), m.group(2)) == (states.ROUTE_BLOCKS["call"], states.ROUTE_BLOCKS["decide"])

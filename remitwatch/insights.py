@@ -44,12 +44,16 @@ WORK_TYPES: list[dict] = [
      "how": "EMA shows the claim sent and unpaid, and no answer from the payer has come back. Look it up on the payer's portal "
             "(or call). Not on file: send it again within the first-filing limit (see the filing window on the item). Rejected: "
             "correct it in EMA and send it again. Denied or paid: get the remittance or the EOB and work it here."},
-    {"key": "follow", "label": "Follow up on work done", "needs": "The item's history, and the payer's portal or phone line",
-     "short": "Done once and nothing came, or the payer answered: follow up.",
-     # states.WORK_AGAIN: an item back in Work now after its work (route_of's 'call' route), whatever its signal's own kind
-     "how": "Someone already worked this item (the claim sent again, an appeal, the second payer billed, a call) and the payer "
-            "has not answered in its usual time, or answered and its answer needs working. Read what was done in the item's "
-            "history, look the claim up on the payer's portal or call, then work the answer or record what you found."},
+    {"key": "follow", "label": "Follow up with the payer", "needs": "The item's history, and the payer's portal or phone line",
+     "short": "Ask the payer where it stands, or work its answer.",
+     # states.WORK_AGAIN: an item in Work now under a follow-up rule (route_of's 'call' route), whatever its signal's own
+     # kind. Not every one follows a person's work (a payer forwarded the claim or said it paid; the archive's reversal), so
+     # the words never say someone worked it (the review of 11 Dec 2026)
+     "how": "The payer owes an answer, or gave one that needs working. Work sent to it may have had no answer in its usual "
+            "time (a claim sent again, an appeal, the second payer billed, a call). It may have answered, paid short or taken "
+            "its answer back. Or it said it paid or forwarded the claim and nothing came. The item's next step says what "
+            "happened and what to ask: look the claim up on the payer's portal or call, then work the answer or record what "
+            "you found."},
     {"key": "bill", "label": "Bill the second payer", "needs": "The first payer's remittance and the second payer's details in EMA",
      "short": "Send the claim to the second payer.",
      "how": "The first payer paid and left a share a second payer on file should pay, and nothing has come from it. Send the "
@@ -190,12 +194,33 @@ SHORT_LABELS: dict[str, str] = {
 
 
 def work_type(signal: str | None, actionable: str | None, carc: str | None = None, rule: str | None = None) -> str:
-    """The kind of work an item takes (WORK_TYPES): what is due now when its state says the work was done and it is back
-    in Work now (states.WORK_AGAIN: a follow-up, or a check first), else what its signal's problem takes. `rule` is the
-    item's state rule as the run stored it (findings.state_rule); kind_sql reads it the same way."""
-    from .states import WORK_AGAIN
-    if rule and rule in WORK_AGAIN:
+    """The kind of work an item takes (WORK_TYPES): what is due now when its state says it is back in Work now after its
+    work (states.WORK_AGAIN: a follow-up, or a check first), else what its signal's problem takes. A claim no payer ever
+    answered stays "chase" while its follow-up has had no answer either (states.STILL_UNANSWERED). `rule` is the item's
+    state rule as the run stored it (findings.state_rule); kind_sql reads it the same way."""
+    from .states import STILL_UNANSWERED, WORK_AGAIN
+    own = _signal_kind(signal, actionable, carc)
+    if rule and rule in WORK_AGAIN and not (own == "chase" and rule in STILL_UNANSWERED):
         return WORK_AGAIN[rule]
+    return own
+
+
+def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: str | None, basis: str | None) -> str | None:
+    """What to do on an item the lists call a follow-up or a check first (states.WORK_AGAIN, under the kind work_type names
+    for it): its state's own words, which say what happened and what is due now (its row shows them on hover, and its
+    panel's next step starts from them), else that kind's short words. None for any other item: its signal's step says
+    what to do (SIGNAL_LABELS), and a claim no payer ever answered keeps "Chase the payer" and its step. The Worklist's
+    export, Ask's item and the item's What to do box say these words, never the first step of the item's first problem
+    (the review of 11 Dec 2026: a second payer a person billed six weeks ago read "Send the claim to the second payer")."""
+    from .states import WORK_AGAIN
+    kind = WORK_AGAIN.get(rule or "")
+    if not kind or work_type(signal, actionable, carc, rule) != kind:
+        return None
+    return str(basis or "").strip() or next(t["short"] for t in WORK_TYPES if t["key"] == kind)
+
+
+def _signal_kind(signal: str | None, actionable: str | None, carc: str | None = None) -> str:
+    """The kind of work its signal names (work_type with no state rule)."""
     if signal in CLAIM_DENIALS:
         if actionable == "correct_and_resubmit":
             return "fix"
@@ -208,24 +233,34 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
 def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
     """work_type as a condition on the findings table, so a list filtered by kind holds what the counts counted. `cols`, the
     findings table's columns: where it keeps state_rule, an item back in Work now after its work (states.WORK_AGAIN) is of
-    the kind its rule names, never of its signal's, as work_type reads it; a store without the column goes by the signal."""
+    the kind its rule names, never of its signal's, as work_type reads it, but a claim no payer ever answered keeps
+    "chase" under a rule that still means no answer (states.STILL_UNANSWERED); a store without the column goes by the
+    signal."""
     base, params = _signal_kind_sql(kind)
     if not cols or "state_rule" not in cols:
         return base, params
-    from .states import WORK_AGAIN
+    from .states import STILL_UNANSWERED, WORK_AGAIN
     again = sorted(WORK_AGAIN)
     mine = sorted(r for r, k in WORK_AGAIN.items() if k == kind)
-    out = f"({base} AND COALESCE(state_rule,'') NOT IN ({','.join('?' * len(again))}))"
-    params = params + again
+    still, chase = sorted(STILL_UNANSWERED), sorted(sg for sg, k in SIGNAL_WORK.items() if k == "chase")
+    # kept by its signal: no such rule, or a claim nobody answered whose rule still means no answer (never NULL: COALESCE)
+    keep = (f"(COALESCE(state_rule,'') IN ({','.join('?' * len(still))}) AND COALESCE(signal,'') IN ({','.join('?' * len(chase))}))")
+    out = f"({base} AND (COALESCE(state_rule,'') NOT IN ({','.join('?' * len(again))}) OR {keep}))"
+    params = params + again + still + chase
     if mine:
-        out = f"({out} OR COALESCE(state_rule,'') IN ({','.join('?' * len(mine))}))"
-        params += mine
+        out = f"({out} OR (COALESCE(state_rule,'') IN ({','.join('?' * len(mine))}) AND NOT {keep}))"
+        params += mine + still + chase
     return out, params
 
 
 def _work_again() -> dict[str, str]:
     from .states import WORK_AGAIN
     return dict(WORK_AGAIN)
+
+
+def _still_unanswered() -> list[str]:
+    from .states import STILL_UNANSWERED
+    return sorted(STILL_UNANSWERED)
 
 
 def _rule_col(conn: sqlite3.Connection) -> str:
@@ -1418,6 +1453,10 @@ def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
             "labels": {k: {"label": v[0], "next": v[1], "work": SIGNAL_WORK.get(k), "short": SHORT_LABELS.get(k, v[0])} for k, v in SIGNAL_LABELS.items()},
             "statuses": STATUS_LABELS,
             "claim_kinds": {k: sorted(v) for k, v in CLAIM_KIND_CARCS.items()},
+            # the signals worked like a whole claim denied, by their action and reason (CLAIM_DENIALS), for the rows' kind
+            # of work (today.js signalKindFor): a denial only EMA saw among them
+            "claim_denials": list(CLAIM_DENIALS),
             # an item back in Work now after its work: the kind its state rule names (states.WORK_AGAIN, work_type), for
-            # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf)
-            "work_again": _work_again()}
+            # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf); and the rules under which a
+            # claim no payer ever answered stays "chase" (states.STILL_UNANSWERED)
+            "work_again": _work_again(), "still_unanswered": _still_unanswered()}

@@ -331,11 +331,27 @@ A sweep of every listed item found items already worked or settled that the rule
 - A whole-claim denial whose code the practice replaced on a corrected claim that the payer paid is done, recoded, when
   every unpaid service on it was replaced that way.
 - An item back in Work now after its work is listed under the work due now, never under its first problem's kind (the
-  owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, or a
-  payer's answer to the work, is "Follow up on work done"; a billing note RemitWatch cannot read, EMA showing the line
-  settled or the patient paying what the payer put on the practice is "Check first". Every list, count, Today's plan and
-  the export say so, and the item's row says "Follow up now" or "Check first" where its date goes, with what was done on
-  hover and the last day to file beside it. "Chase the payer" stays the claims no payer ever answered.
+  owner, Dec 11, 2026: the practice manager kept meeting items already worked). A follow-up whose wait passed, a payer's
+  answer to the work, or a payer that said it paid or forwarded the claim and sent nothing, is "Follow up with the payer";
+  a billing note RemitWatch cannot read, EMA showing the line settled or the patient paying what the payer put on the
+  practice is "Check first". So is an item the trace put back on Work now (something happened on its claim since it was
+  listed, and its wait passed or a payer answered since). Its next step says what happened, never the appeal of its first
+  denial: "Check it before working it" while no payer has answered since; once one has, "Worked since ...", the payer's
+  new answer and what that answer asks for next. Its steps start with reading in EMA what was done on the claim. Every
+  list, count, Today's plan, the export and Ask use that kind. The export's "What to
+  do" column and Ask give what happened and what is due now, in the state's own words, as the item's panel does, never
+  the first step of its first problem ("Send the claim to the second payer" for one billed weeks ago). The item's row says
+  "Follow up now" or "Check first" where its date goes, with what happened on hover and the day to file by beside it: the
+  same day every other row and count goes by (the target date while it is open, then the payer's own limit).
+  Neither says someone worked the item: under some of these rules nobody at the practice did anything (a payer forwarded
+  the claim, EMA shows the line settled). None of these is ever appealed in bulk. "Chase the payer" stays every
+  claim no payer ever answered, worked once or not: one sent again and still unanswered, or forwarded to a carrier that
+  never paid, is counted in Today's "Chase claims the payer never answered", and its row says "Follow up now".
+  The analysis gives an item that kind. Between two analyses, an item waiting on the payer whose follow-up day has come
+  is on Work now's list, and its row says "Follow up" with that day, but it keeps its first problem's kind on the lists
+  and counts until the next analysis moves it back to Work now. The same holds for a person's "Already worked, waiting
+  on the payer" on its follow-up day. On the server the analysis runs when new files come in or a person changes an
+  item; on the serverless site, when someone presses "Run the analysis now" (the Data tab).
 - EMA's posting of a payer's answer that is on file is that answer, never work on the item: the payment and, posted the
   same day, the answer's own contractual reduction and sequestration (CO-45, CO-253, the same amounts the 835 carries).
   EMA holds a code billed on two lines (two lesions) as one line of two units, so its posting of the paid lesion's
@@ -512,7 +528,8 @@ item leaves Work now as accepted. The Write-off policy page counts it every week
 reason, with what is still inside a window; it is never also counted as given up without a decision, and the Results tab
 closes it as a person's decision in EMA, not the owner's policy. The keywords decide this, never the AI. Words that only
 state a fact about the payer ("no appeal rights", "not appealable"), work not done yet ("not yet appealed", "for now"), or
-work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read.
+work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read;
+its row then says "Decide by" its last day, never "Appeal by".
 Where the AI reads the notes, it can keep such a note on Work now (when it reads more in it), never take one off on its
 own reading. A note read before Dec 3, 2026 is read by a person first, until the next A/R reads it again. Reopen in its
 panel puts it back as To do; a payer's answer, a send of the claim or a newer note brings it back by itself. An item's
@@ -1170,7 +1187,7 @@ server's: on the Vercel site the page says so, and the exports keep going to the
 
 With a fax line connected, an appeal goes to the payer in one click and is chased until the claim is paid or decided.
 
-**One click.** On any list (the Worklist, a claim page), tick the items, or the box at the top of the list for all of them, and press **Appeal by fax**. Or press **Appeal everything appealable** at the top of the Worklist (or the Faxes page): every open item an appeal letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. For each item the site:
+**One click.** On any list (the Worklist, a claim page), tick the items, or the box at the top of the list for all of them, and press **Appeal by fax**. Or press **Appeal everything appealable** at the top of the Worklist (or the Faxes page): every open item an appeal letter settles (the visit note, the coding rules, or the payer's own rate), inside its filing window and not faxed yet. A Left out line names every such item it does not send, with why (paid, waiting, settled in EMA, likely paid, a follow-up due, check first and the rest), each opening its panel. For each item the site:
 
 1. reads the visit note from EMA where the appeal rests on it (a medical necessity or level denial, a bundled visit, a bundled procedure);
 2. has Claude review the note and write the paragraphs that justify the claim, quoting the note;
@@ -1191,7 +1208,11 @@ An item that cannot go is held, with why:
 - the remittances are more than two weeks behind (No appeal on old data, above): "Still unpaid in EMA: fax it anyway";
 - the letter still has blanks, the practice's details are missing, or this site is not the one that sends faxes.
 
-Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed.
+Items fixed in EMA and sent again as a claim, and items a person has to decide, are never faxed. Nor is an item the lists
+call "Follow up" or "Check first" ever faxed in bulk, even from a list drawn before the newest analysis: its panel says
+what to do first. A person's own fax from an item's panel goes by the appeal the item is about, whatever the lists call it
+now: an appeal whose every fax failed is offered "Send the appeal again" once its follow-up came due too. An item whose
+panel says to check it first offers no fax there, even on a site whose newest analysis ran before that rule.
 
 **Setting up the line (once).** The service is SRFax (srfax.com): HIPAA plans, a business associate agreement for healthcare accounts, sending and receiving by an API. Sign up for a plan with a fax number, sign its business associate agreement, then set in the host's settings and redeploy:
 

@@ -645,7 +645,7 @@ function xpFill(f, r, x, d, id, seq){
     panelBindNav(f, d);
     // Let go asks why in the panel (a reason as a chip or in words), never in a browser box; saved, the next item opens
     const lg = slot.querySelector('#letGoNext'); if(lg) lg.onclick = () => { if(!lg.disabled && !walkGuarded()) stOpen(f, d, seq, 'dismissed'); };
-    const kind = state.brief ? kindFor(state.brief, f) : '', b = d.querySelector('#builderFold');
+    const kind = state.brief ? signalKindFor(state.brief, f) : '', b = d.querySelector('#builderFold');      // its appeal's own kind (today.js)
     if(b && kind === 'note' && ['open','in_progress'].includes(f.status)) b.open = true;      // no next step to open it: open as before
   } else {
     state.detailX = x;

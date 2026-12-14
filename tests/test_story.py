@@ -1199,6 +1199,25 @@ def test_an_ar_note_the_reader_could_not_classify_is_read_first_never_appealed_b
     assert "nobody has worked it" not in out["verdict"]["sentence"]
 
 
+def test_an_unread_billing_note_on_a_denial_whose_work_is_a_decision_says_that_decision(store, ledger, tmp_path):
+    """The review of 13 Dec 2026: an item whose billing note RemitWatch cannot read says to read the note first, then do the
+    item's own work. The words for that work knew five kinds, and a denial whose work is a decision (here, no authorization)
+    read "otherwise work it". It says to work it as below now, and the decision's own words are its step."""
+    tk = denied(store, reason=("CO", "197"))
+    item(store, signal="DENIED_AUTH", carc="197", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=SVC, cpt="99213", current=150, denial=150, status="Denied",
+                   note="see attached", aging=D(2026, 4, 28))]
+    load(store, ledger, tmp_path, [charge(F.link_no(1), status="Denied"), pay(F.link_no(1), F.check_no(1), 0, status="Denied"), later()], ar_rows=ar)
+    store.conn.execute("UPDATE ema_ar SET note_kind=NULL")
+    store.conn.commit()
+    out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
+    n = out["next_step"]
+    assert (out["state"]["rule"], n["route"], n["appeal_ok"]) == ("note_unread", "decide", False), (out["state"]["rule"], n["route"])
+    assert n["action"].startswith("Read EMA's billing note on this claim first") and n["action"].endswith("otherwise work it as below."), n["action"]
+    assert len(n["steps"]) == 1 and " denied it because no authorization (" in n["steps"][0] and n["steps"][0].endswith(
+        ": find the authorization or referral for Mar 2, 2026, or get one after the fact."), n["steps"]
+
+
 def test_an_ar_note_that_records_a_decision_not_to_appeal_is_not_appealed(store, ledger, tmp_path):
     """Practice-manager M8: the note says the practice decided not to appeal; the item is never appealed, singly or in
     bulk, and the step asks to Let go with that reason or appeal if the decision does not stand."""

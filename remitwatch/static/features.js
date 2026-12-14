@@ -961,7 +961,7 @@ function xpBind(f, x, r, d, done){
   const fold = id => { const el = d.querySelector(id); if(el){ el.open = true; el.scrollIntoView({block:'start'}); } };
   const eraText = (nx.steps || []).find(s => /ERA of the check/.test(s)) || '';
   const act = {
-    build_packet: () => { if(d.querySelector('#noteGo') && ['note'].includes(kindFor(state.brief || {}, f))) fold('#builderFold'); else { const b = d.querySelector('#btnAppeal'); if(b) b.click(); else fold('#builderFold'); } },
+    build_packet: () => { if(d.querySelector('#noteGo') && ['note'].includes(signalKindFor(state.brief || {}, f))) fold('#builderFold'); else { const b = d.querySelector('#btnAppeal'); if(b) b.click(); else fold('#builderFold'); } },
     attach_note: () => { fold('#builderFold'); const i = d.querySelector('#noteFile'); if(i) i.focus(); },
     find_note: () => { fold('#builderFold'); if(d.querySelector('#noteEma')) noteFromEma(f.finding_id, d); },
     // the note goes in here, in the item's own appeal step (review d-6): its fold opens and its file field takes the focus;
@@ -1103,7 +1103,8 @@ async function xpAccept(f, nx, err, say, d){
 // is to the payer's confirmed number. A hold comes back in words, with the one answer a person may give where there is one
 // (still unpaid in EMA; the code went out as billed).
 async function xpFaxPreview(f, packets, d){
-  const pk = (packets || [])[0], kind = state.brief ? kindFor(state.brief, f) : '';
+  // a rate request goes as its letter alone, by the kind its signal names (today.js signalKindFor), as the server sends it
+  const pk = (packets || [])[0], kind = state.brief ? signalKindFor(state.brief, f) : '';
   if(!pk && kind !== 'rate'){
     const b = d && d.querySelector('#builderFold'); if(b){ b.open = true; b.scrollIntoView({block:'start'}); }
     const m = d && d.querySelector('#fxOneMsg'); const text = 'Build the packet first (below), so you can read it before it goes.';

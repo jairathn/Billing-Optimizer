@@ -189,23 +189,33 @@ RATE_KEPT_SIZES = frozenset({CORRECTED_REST})
 # state rules the dashboard's copy cannot decide again: it keeps no keyed name to tie another claim's answer to the
 # patient (ema_reports.KEY_COLUMNS, no key salt), so its panel shows the state the run stored (story._state_of)
 COPY_BLIND_RULES = frozenset({CORRECTED_RULE, CORRECTED_SHORT_RULE})
-# The Work now rules whose work is a call (route_of's 'call' route: the work was done and nothing came, or a payer answered
-# it) and those a person decides first ('decide': EMA shows it settled, a note RemitWatch cannot read, the patient paid what
-# the payer put on the practice)
+# The Work now rules whose work is a call (route_of's 'call' route: work went to the payer and nothing came, or a payer
+# answered it, or the payer said it paid or forwarded the claim and nothing came) and those a person decides first
+# ('decide': EMA shows it settled, a note RemitWatch cannot read, the patient paid what the payer put on the practice, and
+# remitwatch.hindsight's two Work now rules, whose words are "Check it before working it": something happened on the claim
+# since it was listed and the wait for its answer passed (touched_unsettled), or a payer answered after it
+# (touched_answered)). Every route here is in ROUTE_BLOCKS, so a run gives each such item an appeal_block and no bulk
+# appeal takes it (the review of 11 Dec 2026: hindsight's two kept their signal's appeal route and went out in bulk)
 CALL_RULES = ("work_answered", "work_stale", "follow_up_due", "forwarded_late", "person_billed_paid", "stored_person",
               "payment_never_arrived", "second_role_short", "person_reported_follow_up", "second_rejected_in_ema",
               "new_claim_denied_in_ema", CORRECTED_SHORT_RULE)
-DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid")
+DECIDE_RULES = ("check_first", "settled_in_ema", "patient_paid_co", "decided_no_appeal", "note_unread", "note_says_paid",
+                "touched_unsettled", "touched_answered")
 # The kind of work (insights.WORK_TYPES) an item takes while it is in Work now under one of these rules, in place of the
 # kind its signal names (insights.work_type): every list, count, export and row says what is due now, never the item's
 # first problem. A call is "follow", a kind of its own: "chase" stays the claims no payer ever answered (Today's "Chase
-# claims the payer never answered" opens exactly those). The owner, 11 Dec 2026: the practice manager kept meeting items "already worked" on the lists; a second
-# payer billed six weeks ago with no answer since was shown as "Bill the second payer, bill by ...". Each rule here is given
-# with Work now only (decided_no_appeal, given with Accepted too, is left out: a person's decision is its own kind), and
-# remitwatch.hindsight's two Work now rules join them: the wait after a person's activity passed (touched_unsettled), and a
-# payer answered after it (touched_answered).
-WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, "touched_unsettled": "follow",
-                              **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}, "touched_answered": "check"}
+# claims the payer never answered" opens exactly those). A decision is "check". The owner, 11 Dec 2026: the practice
+# manager kept meeting items "already worked" on the lists; a second payer billed six weeks ago with no answer since was
+# shown as "Bill the second payer, bill by ...". Each rule here is given with Work now only (decided_no_appeal, given with
+# Accepted too, is left out: a person's decision is its own kind).
+WORK_AGAIN: dict[str, str] = {**{r: "follow" for r in CALL_RULES}, **{r: "check" for r in DECIDE_RULES if r != "decided_no_appeal"}}
+# The call rules under which no answer has come yet: work went to the payer (the claim sent again, a call, a follow-up a
+# person recorded) or a payer forwarded the claim to a carrier, and nothing came back in the payer's usual time. A claim no
+# payer ever answered (its signal's own kind is "chase": sent and never answered, forwarded and never paid) stays "Chase
+# the payer" under them (insights.work_type, kind_sql, the brief's still_unanswered for the rows), so Today's "Chase claims
+# the payer never answered" counts every such claim, worked once or not; its row still says "Follow up now". The review of
+# 11 Dec 2026: a claim sent again per EMA and still unanswered had left that step for a kind no step of Today's plan lists
+STILL_UNANSWERED = frozenset({"work_stale", "follow_up_due", "forwarded_late", "person_reported_follow_up"})
 BILLED_PATIENT = "Billed the patient"
 DONE_NOTE = "Done"
 PATIENT_WAIT_DAYS = 60
@@ -5924,8 +5934,10 @@ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
         return "corrected"
     if rule == "rebill_covering_payer":
         return "cob"
-    if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer"):
-        return "bill_secondary"         # a stored state on the dashboard's copy keeps the signal's own work
+    if sig == "SECONDARY_NOT_BILLED" and rule in ("open", "open_late", "stored", "second_needs_new_answer", "person_started"):
+        # a stored state on the dashboard's copy keeps the signal's own work, and so does a person's Started: the bill is
+        # still the work (found with the review of 13 Dec 2026: it fell through to an appeal of the first payer, which paid)
+        return "bill_secondary"
     if rule in CALL_RULES:
         return "call"
     if rule in DECIDE_RULES:
