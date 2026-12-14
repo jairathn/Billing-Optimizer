@@ -37,7 +37,7 @@ TODAY = "2026-06-01"
 
 def m1_world(tmp_path, kind, monkeypatch, *, n: int = 77, first_paid=(79.00, 58.00), contractual=(12.00, 38.00),
              left: str = "43.00", second: tuple = MCD, second_ema: str = MCD_EMA, codes=("17000", "99212"),
-             charges=(110.00, 120.00), later: str | None = "less"):
+             charges=(110.00, 120.00), later: str | None = "less", cc: str = "PPO", sent_to: tuple | None = None):
     """A visit of March 5 (two services, `codes` at `charges`). Medicare Test Region is its first payer and paid
     `first_paid` on them (posted in EMA on March 8, with `contractual` taken off; no 835 of it), leaving `left` to the
     patient. EMA names `second_ema` as the visit's second payer. The 837s show the claim sent on March 9 to `second` as
@@ -45,7 +45,8 @@ def m1_world(tmp_path, kind, monkeypatch, *, n: int = 77, first_paid=(79.00, 58.
     remittances (25 claims of its own members, as their first payer) pay 99212 at $41.00 and 17000 at $29.00, and reach May
     25. `later`: its answers as the second payer of four other members' visits after Medicare, on file (m1_later): "less"
     (its rate less Medicare's payment), "full" (the whole share Medicare left), or None (none on file). Returns (store,
-    ledger)."""
+    ledger). `cc`: the plan (REF*CE) on the second payer's own remittances and answers. `sent_to`: the payer (name, payer
+    id) the 837 names, where it is not `second`'s."""
     med = F.PAYERS["medicare"]
     both = {"primary": med, "secondary": second_ema}
     v = {"patient": 1, "svc": VISIT}
@@ -56,19 +57,20 @@ def m1_world(tmp_path, kind, monkeypatch, *, n: int = 77, first_paid=(79.00, 58.
         if co:
             rows.append(adj(F.link_no(n), "CO-45", co, cpt=code, posted=D(2026, 3, 8), contractual=True, payer=med, **v, **both))
     s, lg = _world(tmp_path, kind, monkeypatch, rows)
-    m1_own(s, tmp_path, second)
+    m1_own(s, tmp_path, second, cc=cc)
     if later:
-        m1_later(s, tmp_path, second, full=later == "full")
-    send(s, tmp_path, [clm837_second(F.claim_id(n), [(c, f"{a:.2f}", "20260305") for c, a in zip(codes, charges)], second,
+        m1_later(s, tmp_path, second, full=later == "full", cc=cc)
+    send(s, tmp_path, [clm837_second(F.claim_id(n), [(c, f"{a:.2f}", "20260305") for c, a in zip(codes, charges)], sent_to or second,
                                      f"MEMBER0000{n}", paid=f"{sum(first_paid):.2f}", left=left, who=F.x12_name(1))], "20260309")
     return s, lg
 
 
-def m1_own(s, tmp_path, plan: tuple, start: int = 500) -> None:
+def m1_own(s, tmp_path, plan: tuple, start: int = 500, cc: str = "PPO") -> None:
     """`plan`'s own remittances (name, payer id): 25 claims of its own members (from `start`), as their first payer, paying
-    99212 at $41.00 and 17000 at $29.00, reaching May 25."""
+    99212 at $41.00 and 17000 at $29.00, reaching May 25, under the plan (REF*CE) `cc`."""
     own = [claim(start + i, svc("99212", "120.00", "41.00", "41.00", "CAS*CO*45*79.00~", dos="20260510")
-                 + svc("17000", "110.00", "29.00", "29.00", "CAS*CO*45*81.00~", dos="20260510"), cfi="MC", dos="20260510")
+                 + svc("17000", "110.00", "29.00", "29.00", "CAS*CO*45*81.00~", dos="20260510"), cfi="MC", dos="20260510",
+                 plan=cc)
            for i in range(25)]
     _remits(s, tmp_path, own, "20260525", payer=plan[0], payer_id=plan[1])
 
@@ -82,11 +84,11 @@ M1_LATER = (("99212", "130.00", "66.00", "16.50"), ("17000", "105.00", "43.00", 
 
 
 def m1_later(s, tmp_path, plan: tuple, *, full: bool, start: int = 600, rows: tuple = M1_LATER, sent: tuple | None = None,
-             paid_as: tuple | None = None) -> None:
+             paid_as: tuple | None = None, cc: str = "PPO") -> None:
     """Medicare's answers to `rows` (claims from `start`) and the second payer's answer to each, on its 835s under `plan`
     (name, payer id); with `sent`, the practice sent each bill to `sent` (name, payer id) as the second payer on an 837,
     under the bill's next claim id, and the answer is to that claim id. `paid_as`: what the second payer paid on each row,
-    in place of its rate less Medicare's payment (or the whole share, `full`)."""
+    in place of its rate less Medicare's payment (or the whole share, `full`). `cc`: the plan (REF*CE) on its answers."""
     first = [claim(start + i, svc(code, charge, paid, f"{float(paid) + float(share):.2f}",
                                   f"CAS*CO*45*{float(charge) - float(paid) - float(share):.2f}~CAS*PR*2*{share}~", dos="20260414"),
                    cfi="MB", dos="20260414") for i, (code, charge, paid, share) in enumerate(rows)]
@@ -97,7 +99,7 @@ def m1_later(s, tmp_path, plan: tuple, *, full: bool, start: int = 600, rows: tu
         owed = (float(paid_as[i]) if paid_as is not None else
                 float(share) if full else max(0.0, min(float(share), rate[code] - float(paid))))
         clp = claim(start + i, svc(code, charge, f"{owed:.2f}", None, f"CAS*OA*23*{float(charge) - owed:.2f}~", dos="20260414"),
-                    status="2", cfi="MC", dos="20260414")
+                    status="2", cfi="MC", dos="20260414", plan=cc)
         second.append(clp.replace(f"CLP*CB{start + i:07d}C017*", f"CLP*CB{start + i:07d}C018*", 1) if sent else clp)
     _remits(s, tmp_path, second, "20260508", payer=plan[0], payer_id=plan[1])
     if sent:
@@ -254,16 +256,20 @@ M1_ALL_ZERO = (("99212", "130.00", "66.00", "16.50"), ("17000", "105.00", "43.00
                ("99212", "130.00", "70.00", "17.50"))
 
 
-def low_own(s, tmp_path, *, n: int = 60, start: int = 800, extra: tuple | None = None) -> None:
+def low_own(s, tmp_path, *, n: int = 60, start: int = 800, extra: tuple | None = None, plan: tuple | None = None,
+            cc: str = "PPO") -> None:
     """LOW's own remittances: `n` claims of its own members (from `start`), as their first payer, paying 99212 at $20.00 and
     17000 at $15.00, below Teststate Medicaid's $41.00 and $29.00, and reaching May 26. They are more lines than Teststate's
-    25, so the payer group's rate for each code is LOW's. `extra`: (code, charge, rate) of a third service on each claim."""
+    25, so the payer group's rate for each code is LOW's. `extra`: (code, charge, rate) of a third service on each claim.
+    `plan`: another plan's (name, payer id) in LOW's place; `cc`: the plan (REF*CE) on the remittances."""
     more = (lambda: svc(extra[0], extra[1], extra[2], extra[2], f"CAS*CO*45*{float(extra[1]) - float(extra[2]):.2f}~",
                         dos="20260510")) if extra else (lambda: "")
     own = [claim(start + i, svc("99212", "120.00", "20.00", "20.00", "CAS*CO*45*100.00~", dos="20260510")
-                 + svc("17000", "110.00", "15.00", "15.00", "CAS*CO*45*95.00~", dos="20260510") + more(), cfi="MC", dos="20260510")
+                 + svc("17000", "110.00", "15.00", "15.00", "CAS*CO*45*95.00~", dos="20260510") + more(), cfi="MC", dos="20260510",
+                 plan=cc)
            for i in range(n)]
-    _remits(s, tmp_path, own, "20260526", payer=LOW[0], payer_id=LOW[1])
+    who = plan or LOW
+    _remits(s, tmp_path, own, "20260526", payer=who[0], payer_id=who[1])
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -348,6 +354,76 @@ def test_m1_an_own_answer_that_paid_more_than_its_rate_less_the_payment_keeps_th
     assert "medicaid_rate_less_paid" not in json.loads(item["evidence"]), item["evidence"]
     assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
     assert det.ema_counts.get("open_claim_medicaid_rule_unproven") == 1, dict(det.ema_counts)
+    s.close()
+
+
+AKY = ("ANTHEM KENTUCKY MEDICAID", "AKM01")    # a company's Kentucky Medicaid plan: payer group 'Anthem / BCBS Medicaid' (invented ids)
+AKY_EMA = "Anthem Kentucky Medicaid"
+AIN = ("ANTHEM INDIANA MEDICAID", "AIM01")     # the same company's Indiana Medicaid plan, the same payer group (invented ids)
+# one payer name and id on both states' plans' remittances, told apart only by the plan each claim names (REF*CE); the
+# 837s name the state's plan under that payer id, as EMA and the 837s name Anthem's Medicaid plans (codes.py)
+ANM = ("ANTHEM MEDICAID TESTPLAN", "ANM01")
+ANM_KY = ("ANTHEM KENTUCKY MEDICAID", "ANM01")
+
+
+def _drawer_expected(s, cid: str) -> int:
+    """What the drawer's next step says the claim is worth."""
+    from remitwatch import story
+    s.conn.row_factory = None
+    fid = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number=? AND signal='NO_ANSWER'", (cid,)).fetchone()[0]
+    return story.explain(s.conn, fid, today=TODAY)["next_step"]["expected_cents"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["other_state", "alone", "shared_id", "shared_id_other_states_answer", "state_not_said"])
+def test_m1_a_companys_medicaid_plans_of_two_states_in_one_group_are_each_priced_at_their_own_rate(tmp_path, kind, monkeypatch,
+                                                                                                    case):
+    """The fourth review (N2): the plan's own rate was read only in the payer groups a fax list names as holding many
+    insurers ('Medicaid (other)'). 'Anthem / BCBS Medicaid' holds one company's Kentucky and Indiana Medicaid plans, and
+    so do other companies' Medicaid groups, so the claim was priced at the group's rate, which mixes both states'. The
+    claim went to Anthem's Kentucky plan after Medicare paid the 17000 $30.00 and the 99212 $35.00 and left $16.25. Its
+    own remittances pay $29.00 and $41.00, so it owes $0.00 and $6.00; its four answers as a later payer each paid $0.00
+    (Medicare paid more than its rate on each).
+    (other_state) Anthem's Indiana plan, under its own name and payer id, pays the 99212 $20.00 on more claims: the claim
+    was retired at $0, off every list with its $16.25 counted, on Indiana's rate. (alone) The control: Kentucky's plan
+    alone in the group, $6.00 before and after. (shared_id) Both states' remittances come under one payer name and id,
+    told apart only by the plan they name (KENTUCKY MEDICAID, INDIANA MEDICAID), and the 837 sent the claim to Anthem
+    Kentucky Medicaid under that payer id: a line that names Indiana's plan is never the Kentucky plan's own.
+    (shared_id_other_states_answer) The same, and the Indiana plan's one answer as a second payer paid Medicare's whole
+    share: Indiana's answer never stops Kentucky's rule. In each the claim is $6.00 on the list and in the drawer, and the
+    hint names Anthem Kentucky Medicaid. (state_not_said) Under the shared name and id, the 837 names no state: nothing
+    tells which state's lines are the plan's, so no rate is read and the claim keeps the $16.25 share."""
+    shared = case.startswith("shared_id") or case == "state_not_said"
+    plan, cc = (ANM, "KENTUCKY MEDICAID") if shared else (AKY, "PPO")
+    ema = "Anthem Medicaid Testplan" if case == "state_not_said" else AKY_EMA
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=92, first_paid=(30.00, 35.00), contractual=(72.50, 76.25), left="16.25",
+                     later=None, second=plan, second_ema=ema, cc=cc, sent_to=ANM_KY if case.startswith("shared_id") else None)
+    m1_later(s, tmp_path, plan, full=False, rows=M1_ALL_ZERO, cc=cc)
+    if case == "other_state":
+        low_own(s, tmp_path, plan=AIN)
+    elif shared:
+        low_own(s, tmp_path, plan=ANM, cc="INDIANA MEDICAID")
+    if case == "shared_id_other_states_answer":
+        m1_later(s, tmp_path, ANM, full=True, start=610, rows=M1_LATER[:1], cc="INDIANA MEDICAID")
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    cid = F.claim_id(92)
+    item = listed.get(cid)
+    assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", cid)))
+    assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
+    ev = json.loads(item["evidence"])
+    if case == "state_not_said":
+        assert item["shortfall_cents"] == 1625, (item["shortfall_cents"], item["hint"])
+        assert "medicaid_rate_less_paid" not in ev, ev["medicaid_rate_less_paid"]
+        assert _drawer_expected(s, cid) == 1625
+        s.close()
+        return
+    assert item["shortfall_cents"] == 600, (item["shortfall_cents"], item["hint"])
+    mr = ev["medicaid_rate_less_paid"]
+    assert [r[2] for r in mr["lines"]] == [2900, 4100] and [r[4] for r in mr["lines"]] == [0, 600], mr["lines"]
+    assert mr["later_answers"] == {"less": 4, "full": 0, "more": 0, "other": 0}, mr["later_answers"]
+    assert "as a medicaid plan, anthem kentucky medicaid pays up to its own rate" in item["hint"].lower(), item["hint"]
+    assert "99212 $41.00 less $35.00 paid: $6.00" in item["hint"] and "$6.00 in all" in item["hint"], item["hint"]
+    assert _drawer_expected(s, cid) == 600
     s.close()
 
 
