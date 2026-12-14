@@ -193,7 +193,9 @@ def test_p1_a_persons_started_keeps_the_check_of_the_note(world):
     run(store, nxt_day)
     r = visit_item(store, pcn)
     assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "preop_visit", 0), brief([r])
-    assert r["state_basis"].startswith("Started by Biller One on Aug 3, 2026. Check the note first"), r["state_basis"]
+    # the person and the day do not fit on top of this check's words whole (N2 below): the person does
+    assert r["state_basis"].startswith("Started by Biller One. Check the note first"), r["state_basis"]
+    assert r["state_basis"].endswith("unless the note shows a separate new problem"), r["state_basis"]
     assert insights.work_type(r["signal"], r["actionable"], r["carc"], r["state_rule"]) == "check"
     store.conn.row_factory = None
     nxt = story.explain(store.conn, r["finding_id"], today=nxt_day)["next_step"]
@@ -233,3 +235,27 @@ def test_p1_a_persons_started_after_their_sent_works_the_appeal_they_sent(world)
     nxt = story.explain(store.conn, r["finding_id"], today=later)["next_step"]
     assert (nxt["route"], nxt["expected_cents"]) == ("appeal", r["shortfall_cents"]), (nxt["route"], nxt["action"])
     assert not nxt["action"].startswith("Check the note first"), nxt["action"]
+
+
+@pytest.mark.parametrize("who,lead", [("Biller One", "Started by Biller One. "),
+                                      ("Biller Two of the Invented Front Desk Team", "Started. ")])
+def test_p1_a_persons_started_on_the_check_keeps_its_words_whole(world, who, lead):
+    """The review of 14 Dec 2026 (N2). The Started went on top of the check's words, which already filled most of the 300
+    characters an item's state keeps, and the whole was cut at 300: the list's hover and the stored state ended "Let it go
+    with that reason unless the note shows a separate", the words "new problem" gone. The Started is named on top in as
+    few words as leave the check's own words whole: the person and the day, else the person, else the word alone (a long
+    invented name). The drawer has the person and the day in the item's history either way."""
+    store, _lg = world
+    pcn = p1_world(store, n=27)
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    todo = r["state_basis"]
+    assert r["state_rule"] == "preop_visit" and todo.endswith("unless the note shows a separate new problem"), todo
+    later = "2026-09-12"
+    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "reading the note", None, who,
+                                at=f"{later}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, later)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "preop_visit", 0), brief([r])
+    assert r["state_basis"] == lead + todo and len(r["state_basis"]) <= 300, (len(r["state_basis"]), r["state_basis"])

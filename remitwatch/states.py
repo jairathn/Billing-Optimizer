@@ -7186,7 +7186,11 @@ def _decide(fx: dict, today: str) -> dict:
             # under way, so the item keeps the check's words, route and size, the Started named on top (the release review's
             # critic-3: the next run showed the signal's own step, an appeal or a payment to post, at full dollars)
             chk.update(person=True, appeal_block=None)
-            chk["state_basis"] = (f"{base}. {chk.get('state_basis') or ''}".rstrip(" .") + (f".{conflict}" if conflict else ""))[:300]
+            # the Started on top in as few words as leave the check's own words whole (state_basis keeps 300 characters): its
+            # person and day, else its person, else the word alone; past that the end is cut between two words, never inside
+            # one (the review of 14 Dec 2026, N2: the pre-op check lost "new problem" from the end of its step)
+            body, tail = (chk.get("state_basis") or "").rstrip(" ."), (f".{conflict}" if conflict else "")
+            chk["state_basis"] = _fit(*(f"{lead}. {body}".rstrip(" .") + tail for lead in (base, f"Started by {who}", "Started")))
             chk["evidence"] = list(chk.get("evidence") or []) + started_rows
             return chk
         return put("work_now", "person_started", base + (f".{conflict}" if conflict else ""), started_rows)
