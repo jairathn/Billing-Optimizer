@@ -9246,8 +9246,9 @@ def medicaid_nothing_owed(conn: sqlite3.Connection) -> dict | None:
     """The claims to a Medicaid plan as a later payer the newest analysis did not chase: the plan's own rate less what the
     payers before it paid is $0 on every service, and its own answers as a later payer show it pays so (detection's
     _emit_open_claim: meta ema:wiring counts open_claim_medicaid_nothing_owed and its _cents, the shares those claims
-    carried). Money no list shows, retired by its rule: the Data tab's panel names it with its dollars (the review of 11
-    Dec 2026, F5). {'n', 'cents'}, or None when there is none. Read from meta, so the dashboard's copy shows it too."""
+    carried). Money no list shows, retired by its rule: the Data tab's panel counts those claims with their dollars and
+    names none of them (the review of 11 Dec 2026, F5, and the second review's R2-3). {'n', 'cents'}, or None when there is
+    none. Read from meta, so the dashboard's copy shows it too."""
     return _wiring_count(conn, "open_claim_medicaid_nothing_owed")
 
 
