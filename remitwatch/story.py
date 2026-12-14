@@ -1839,11 +1839,15 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
     if sig == "REMIT_NOT_POSTED" or rule == "post_payment":
         ns = _mark(rows, "own_remit")
         ev_ = S._ev(f)
-        if sig == "REMIT_NOT_POSTED" and ev_.get("short") and ev_.get("missing_claims"):
-            # a payment EMA posted short, claim by claim (the judge read of 11 Dec 2026)
+        if sig == "REMIT_NOT_POSTED" and ev_.get("missing_claims") and (
+                ev_.get("short") or rule in ("post_charge_voided", "post_backed_out")):
+            # a payment EMA posted short, claim by claim (the judge read of 11 Dec 2026); or one EMA never posted whose claims
+            # are a check first, a voided charge or a person's back-out (the release review of 14 Dec 2026): what the step
+            # decides on, never "never posted" alone
             return done(_posted_short_sentence(f, ev_, ns), ns, "proven" if ns else "one_source")
         paid = f.get("paid_cents") or f.get("shortfall_cents")
-        return done(f"The 835 paid {usd(paid)} {_refs(ns)}, but EMA never posted it.", ns, "proven" if ns else "one_source")
+        return done(f"The 835 paid {usd(paid)}" + (f" {_refs(ns)}" if ns else "") + ", but EMA never posted it.", ns,
+                    "proven" if ns else "one_source")
     if sig == "SECONDARY_NOT_BILLED":
         return done(*_secondary_sentence(fx, story, st, today)[:2])
     if sig in ("REJECTED_PRE_PAYER", "NOT_SENT"):
@@ -3934,13 +3938,63 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
     return steps
 
 
+def _short_paid(ev: dict) -> tuple[int, str]:
+    """What the 835 paid under a payment EMA posted short, as its remittance shows it: (cents, the parts in words). The
+    claims' money (ema_checks 'claim_paid_cents'); when the rules left the payer's bonus beside them out of it
+    ('bonus_cents': EMA does not post a bonus to a claim), the 835's total, with the claims' money and the bonus named
+    apart (the release review of 14 Dec 2026: the claims' sum alone matched nothing the biller could open). Empty words
+    with no bonus."""
+    paid = int(ev.get("claim_paid_cents") or 0)
+    bonus = int(ev.get("bonus_cents") or 0)
+    if not bonus:
+        return paid, ""
+    part = f" and the payer's {usd(bonus)} bonus" if bonus > 0 else f", less {usd(-bonus)} of an earlier bonus the payer took back"
+    return paid + bonus, f"{usd(paid)} on its claims{part}, which EMA does not post to a claim"
+
+
+# what a payment's own claims explain of what EMA does not hold under its check (ema_checks: 'claims_explained_cents', each
+# part under its own key): never money to post
+_EXPLAINED = (("taken_back", "taken back by the payer since"), ("elsewhere", "posted in EMA under another number"),
+              ("twice", "paid twice, with EMA holding the other payment"), ("fee", "the payment's own fee"),
+              ("copy", "the same payment on another remittance, which EMA holds"),
+              ("offset_self", "added and taken back on the same remittance"),
+              ("credited", "a takeback EMA posted twice that the payer's credit gave back"))
+
+
+def _short_gap(f: dict, ev: dict, payer: str) -> str | None:
+    """Why a payment EMA posted short is short by less than what its claims paid less what EMA holds under it: what its
+    claims explain ('claims_explained_cents') and what EMA holds under another check of the payer ('offset_cents'), so the
+    figures reconcile to the cent (the release review of 14 Dec 2026: 'paid $500.00, EMA holds $150.00: $150.00 short'
+    left $200 unexplained). The words after 'EMA holds $X under it', or None when nothing explains part of it (or the
+    evidence does not add up, an older item: its words stay as they were)."""
+    diff = int(ev.get("claim_paid_cents") or 0) - int(ev.get("ema_posted_cents") or 0)
+    short = int(f.get("shortfall_cents") or 0)
+    explained = max(0, int(ev.get("claims_explained_cents") or 0))
+    off = max(0, int(ev.get("offset_cents") or 0))
+    if not (explained or off) or diff != explained + off + short:
+        return None
+    bits = []
+    if explained:
+        parts = [(int(ev.get(k + "_cents") or 0), words) for k, words in _EXPLAINED if int(ev.get(k + "_cents") or 0) > 0]
+        if len(parts) > 1 and sum(c for c, _w in parts) == explained:
+            why = "; ".join(f"{usd(c)} {w}" for c, w in parts)
+        else:
+            why = "; ".join(w for _c, w in parts) or "what its claims show"
+        bits.append(f"{usd(explained)} is not money to post ({why})")
+    if off:
+        bits.append(f"EMA holds {usd(off)} under another check of {payer} near this one")
+    return f", {usd(diff)} less. Of that, " + ", and ".join(bits) + f": {usd(short)} short."
+
+
 def _posted_short_step(f: dict, ev: dict):
     """A payment EMA posted short: the claims it lacks, each named with its own step (the judge read of 11 Dec 2026)."""
     payer = _payer_words(f)
     trace = ev.get("trace_tail")
-    action = (f"Post the rest of {_poss(payer)} payment in EMA: it paid {usd(ev.get('claim_paid_cents'))} on {day(f.get('payment_date'))}"
-              + (f" (trace ending {trace})" if trace else "") + f", and EMA holds {usd(ev.get('ema_posted_cents'))} under it, "
-              f"{usd(f.get('shortfall_cents'))} short.")
+    paid, parts = _short_paid(ev)
+    action = (f"Post the rest of {_poss(payer)} payment in EMA: it paid {usd(paid)} on {day(f.get('payment_date'))}"
+              + (f" (trace ending {trace})" if trace else "") + (f", {parts}. EMA holds " if parts else ", and EMA holds ")
+              + f"{usd(ev.get('ema_posted_cents'))} under it"
+              + (_short_gap(f, ev, payer) or f", {usd(f.get('shortfall_cents'))} short."))
     return action, _named_claims_steps(f, ev, payer), "Payment poster", None, "Post it now: the money came, and EMA does not hold it"
 
 
@@ -3975,11 +4029,24 @@ def _voided_choice(f: dict) -> tuple[str, list[str], str, list[str]]:
 
 
 def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
-    """The drawer's sentence for a payment EMA posted short whose missing claims the rules name."""
+    """The drawer's sentence for a payment EMA posted short whose missing claims the rules name; or for one EMA never posted
+    (no 'short') whose claims the item names, as its state's check first reads them."""
     trace = ev.get("trace_tail")
-    head = (f"The 835 paid {usd(ev.get('claim_paid_cents'))}" + (f" under the trace ending {trace}" if trace else "")
-            + (f" {_refs(ns)}" if ns else "") + f", and EMA holds {usd(ev.get('ema_posted_cents'))} under it: "
-            f"{usd(f.get('shortfall_cents'))} short.")
+    if not ev.get("short"):
+        head = (f"The 835 paid {usd(f.get('paid_cents') or f.get('shortfall_cents'))}"
+                + (f" under the trace ending {trace}" if trace else "") + (f" {_refs(ns)}" if ns else "") + ", but EMA never posted it.")
+        return " ".join([head] + _missing_claims_bits(f, ev))
+    paid, parts = _short_paid(ev)
+    head = (f"The 835 paid {usd(paid)}" + (f" under the trace ending {trace}" if trace else "")
+            + (f" {_refs(ns)}" if ns else "") + (f": {parts}. EMA holds " if parts else ", and EMA holds ")
+            + f"{usd(ev.get('ema_posted_cents'))} under it"
+            + (_short_gap(f, ev, _payer_words(f)) or f": {usd(f.get('shortfall_cents'))} short."))
+    return " ".join([head] + _missing_claims_bits(f, ev))
+
+
+def _missing_claims_bits(f: dict, ev: dict) -> list[str]:
+    """The drawer's words for the claims a payment's item names (ema_checks 'missing_claims'), what EMA holds more than the
+    835 paid on its other claims, and the payer's bonus EMA holds under it."""
     ms = [m for m in ev.get("missing_claims") or [] if isinstance(m, dict)]
     bits = []
     for m in ms[:3]:
@@ -4005,7 +4072,7 @@ def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
     held = _bonus_held_words(ev, _payer_words(f))
     if held:
         bits.append(held)
-    return " ".join([head] + bits)
+    return bits
 
 
 def _insurance_side_step(st: dict, owed: int) -> str | None:

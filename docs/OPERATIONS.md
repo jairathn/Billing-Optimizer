@@ -596,10 +596,15 @@ A sweep of every listed item found items already worked or settled that the rule
 
 A payment EMA posted short (its check holds less than the 835 paid) names the claims EMA lacks, largest first, each with
 its own step, so nobody reconciles a whole check to find one claim. When the claims named come to more than the item,
-the step says where EMA holds the rest: more than the 835 paid on another claim of the same check (move it to the
-claims named), or under another check of the payer near this one. Only what is left is to post: each claim's own step
-then says what it lacks, never to post all of it (a claim a person reversed too: its step points to the one that says
-what to move and what is left). Two cases are a check first ("Check first"), never "Post the payment":
+the step says where EMA holds the rest: more than the 835 paid on another claim of the same check (move it to the claims
+named), or under another check of the payer near this one. Only what is left is to post: each claim's own step then says
+what it lacks, never to post all of it (a claim a person reversed too: its step points to the one that says what to move
+and what is left). Where the payment carries the payer's bonus beside its claims, the item says what the 835 paid in all
+and its two parts: the claims' money and the bonus, which EMA does not post to a claim. What is short is the claims'
+money less what EMA holds, less what explains the rest, which the item says with its dollars so the figures add up to
+the cent: what the claims explain (taken back by the payer since, posted under another number, paid twice, the payment's
+own fee, and the like) and what EMA holds under another check of the payer. Two cases are a check first ("Check first"),
+never "Post the payment":
 
 - A person reversed it. EMA posted the payment in full under its own check, and a person later took part of it back under
   that same check, while no 835 of the payer took that money back and the claim is still open. It may have been a refund
@@ -611,7 +616,8 @@ what to move and what is left). Two cases are a check first ("Check first"), nev
   that patient's services of the day are voided: there is nothing in EMA to post to. Decide whether the service was the
   practice's to bill. If it was, reinstate the charge and post every payment of it (the item names what the other payers
   paid on the claim too); if it was not, refund them and ask the payer to void its claim. A charge still standing keeps
-  it "Post the payment", naming the claim.
+  it "Post the payment", naming the claim. The same holds for a payment EMA never posted at all: its drawer, its hint and
+  its step all say to decide first, never to post it.
 
 ### Skin substitutes (the label, and the owner's policy)
 
@@ -1221,7 +1227,9 @@ dropped.
   check paid more than $0 stays in the check's sum, so it does not hide what another claim lacks. A line the check lists
   at $0 is not its own: the payer may list a line another payment paid (denied as a duplicate), and that payment's money
   EMA filed there under this check is that payment's. A payment whose money EMA filed on a claim of the bonus's check is
-  offset by that check, as by any check of the payer. The check alone cannot always tell the bonus from other money on
+  offset by that check, as by any check of the payer. So is a payment whose money EMA filed under the number of a check
+  of bonus claims alone: when EMA holds more there than the bonus, all of it is another payment's money (the check pays
+  no claim of its own), and the bonus is counted apart. The check alone cannot always tell the bonus from other money on
   its claims: when EMA put the bonus on a line the check did not pay, when another payment paid a line of the same code
   and date on that claim, or when the check's own claims lack money too, what is listed can be off by up to the bonus,
   and an item can name the other payment's claim instead of the claim that lacks the money. A check whose claims EMA
@@ -1265,18 +1273,18 @@ dropped.
   number on each claim, wherever EMA files the payer on the claim (a supplement's 835 can say it paid first while EMA
   files it second), and the item names only the claims EMA lacks. Any payment's own payer, as EMA names it under the
   payment's number, is read the same way.
-  Detection's list also sets a payer's check EMA over-posted against a payment of the same payer within 60 days that EMA
-  never posted or posted short, but only when the two touch: a bill both pay, or the money EMA holds under the over-posted
-  check beyond what that check paid sits on the other payment's claims or on its patient (the payment posted under the
-  wrong number, or on the patient's other visit). An over-posting on another patient's claim never makes a payment's
-  item smaller: that payment is listed for all EMA lacks, and the over-posting is counted on its own. Nor does a
-  reversal of another payment that EMA did not post under the reversal's own number (it reads as EMA holding more than
-  that remittance paid): when it undid a payment no 835 carries (set aside above), what EMA did not post of it there is
-  never set against an earlier payment of the payer it did not undo. Only that: what else EMA holds under that
-  remittance's number (the earlier payment's own money, filed there by mistake, whether or not EMA posted the reversal
-  there) can still be set against that payment. A payment the payer made again after it, which EMA never posted, can
-  still be set against it: EMA's posting of the payment it reversed stands for the new one. The audit sets no check
-  against another.
+  Detection's list also sets a payer's check EMA over-posted against a payment of the same payer within 60 days (the
+  same day included) that EMA never posted or posted short, but only when the two touch: a bill both pay, or the money
+  EMA holds under the over-posted check beyond what that check paid sits on the other payment's claims or on its patient
+  (the payment posted under the wrong number, or on the patient's other visit). An over-posting on another patient's
+  claim never makes a payment's item smaller: that payment is listed for all EMA lacks, and the over-posting is counted
+  on its own. Nor does a reversal of another payment that EMA did not post under the reversal's own number (it reads as
+  EMA holding more than that remittance paid): when it undid a payment no 835 carries (set aside above), what EMA did
+  not post of it there is never set against an earlier payment of the payer it did not undo. Only that: what else EMA
+  holds under that remittance's number (the earlier payment's own money, filed there by mistake, whether or not EMA
+  posted the reversal there) can still be set against that payment. A payment the payer made again after it, which EMA
+  never posted, can still be set against it: EMA's posting of the payment it reversed stands for the new one. The audit
+  sets no check against another.
 - **The four denial codes it left out.** 246 (a code reported for information) stays out. 209 (the patient cannot be
   billed; it may go to a next payer) is counted as a second payer never billed when a second payer that is not Medicaid
   is on file and nobody else answered, even when EMA wrote the balance off. 24 (capitation) is a denial like any other,

@@ -209,6 +209,13 @@ def _days(a: Any, b: Any) -> int | None:
     return (db - da).days if da and db else None
 
 
+def _within(a: Any, b: Any, days: int) -> bool:
+    """a and b at most `days` apart, the same day included; never when either date is missing (a gap of 0 days is a day's
+    gap, never a missing one: the release review of 14 Dec 2026, two checks of one payer paid the same day never offset)."""
+    n = _days(a, b)
+    return n is not None and abs(n) <= days
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -877,15 +884,20 @@ def checks_csv(conn: sqlite3.Connection, *, cause: str | None = None, date_from:
 # ----------------------------------------------------------------------------------------- C4: 835 payments not posted
 def _claim_dates_of(conn: sqlite3.Connection, tks: Sequence[str]) -> dict[str, dict]:
     """For these 835 payments: their claims' service dates and claim ids (never a payer's bonus paid as a claim of its own,
-    bonus_claim_sql: no claim to post)."""
+    bonus_claim_sql: no claim to post). A payment of such claims alone (a bonus check EMA holds more under than its bonus,
+    the payer's over-posting) has its bonus claims' service dates, for Production's coverage, and no claim id."""
     out: dict[str, dict] = {}
+    alone: dict[str, list] = {}
     for part in _chunks(list(tks)):
         _temp(conn, "ec_tk", ["tk TEXT PRIMARY KEY"], [(t,) for t in part])
-        for tk, lo, hi, pcn in conn.execute(f"""SELECT c.transaction_key,
+        for tk, lo, hi, pcn, is_bonus in conn.execute(f"""SELECT c.transaction_key,
                     COALESCE(c.statement_from, (SELECT MIN(l.service_date) FROM lines l WHERE l.claim_key = c.claim_key)),
                     COALESCE(c.statement_to, c.statement_from, (SELECT MAX(l.service_date) FROM lines l WHERE l.claim_key = c.claim_key)),
-                    c.patient_control_number
-                FROM claims c WHERE c.transaction_key IN (SELECT tk FROM temp.ec_tk) AND NOT {bonus_claim_sql('c')}"""):
+                    c.patient_control_number, {bonus_claim_sql('c')}
+                FROM claims c WHERE c.transaction_key IN (SELECT tk FROM temp.ec_tk)"""):
+            if is_bonus:
+                alone.setdefault(tk, []).extend(x for x in (lo, hi) if x)
+                continue
             d = out.setdefault(tk, {"svcs": [], "pcns": []})
             for x in (lo, hi):
                 if x:
@@ -893,6 +905,8 @@ def _claim_dates_of(conn: sqlite3.Connection, tks: Sequence[str]) -> dict[str, d
             if pcn:
                 d["pcns"].append(pcn)
     _drop(conn, "ec_tk")
+    for tk, svcs in alone.items():
+        out.setdefault(tk, {"svcs": svcs, "pcns": []})
     return out
 
 
@@ -1042,7 +1056,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
     a posting to tidy in EMA with no cash in it, counted apart (credited_n, credited_cents).
     A payer's bonus paid as a claim of its own (bonus_claim_sql: every line procedure code BONUS, paid as charged) is
     never money to post: a payment of such claims alone is a bonus check, counted apart (bonus_n, bonus_cents) and never
-    offset against the payer's other payments; a payment that also pays real claims is judged on those claims alone (what
+    offset against the payer's other payments (what EMA holds under its number, when more than the bonus, is another
+    payment's money filed there: the payer's over-posting, offset as any other); a payment that also pays real claims is judged on those claims alone (what
     they paid, the bonus left out, against what EMA holds under it), its bonus counted apart beside them. Unless EMA holds
     the bonus too: a claim holds the bonus beyond what it paid (or the lines the payment paid on it do), or, where EMA
     holds more under the check than the claims paid, the claims together hold the bonus beyond what they paid and at most
@@ -1146,13 +1161,21 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
             continue
         if (bonus.get(tk) or {}).get("all"):
             # a bonus check: every claim it pays is the payer's bonus paid as a claim of its own (bonus_claim_sql), money
-            # outside any claim that EMA does not post to one. Never an item, never offset against the payer's other
-            # payments: counted apart
+            # outside any claim that EMA does not post to one. Never an item, its bonus never offset against the payer's
+            # other payments: counted apart
+            bonus_tks.append(tk)
             if diff > 0:
                 summary["bonus_n"] += 1
                 summary["bonus_cents"] += diff
-            bonus_tks.append(tk)
-            continue
+            if diff > 0 or paid <= 0:
+                continue
+            # EMA holds more under its number than the bonus it paid (the release review of 14 Dec 2026). The check pays no
+            # claim of its own and EMA does not post a bonus to one, so all EMA holds there is another payment's money filed
+            # under this number, as on a check that also pays claims: the payer's over-posting, offset against the payments
+            # it touches as any other, and counted (over_n, over_cents). The bonus is counted apart in full
+            summary["bonus_n"] += 1
+            summary["bonus_cents"] += paid
+            beside, paid, diff = paid, 0, -posted
         diffs.append({"tk": tk, "paid_on": paid_on, "grp": grp, "kind": kind, "payer": payer, "paid": paid, "deposit": deposit,
                       "trace": trace, "posted": posted, "diff": diff, "unmatched": bool(unmatched), "left": diff, "bonus": beside,
                       "bonus_held": 0, "bonus_maybe": maybe, "zero_only": bool(zero_only) and not unmatched,
@@ -1273,7 +1296,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
             # only a payment whose story this one shares (_offset_touches): a stranger's shortfall is never what EMA
             # over-posted here (the judge read of 11 Dec 2026)
             near = sorted((s for s in shorts if s["left"] > 0 and s["tk"] in mine
-                           and abs(_days(s["paid_on"], o["paid_on"]) or 999) <= OFFSET_DAYS),
+                           and _within(s["paid_on"], o["paid_on"], OFFSET_DAYS)),
                           key=lambda s: (abs(_days(s["paid_on"], o["paid_on"]) or 0), s["paid_on"], s["tk"]))
             for s in near:
                 if room <= 0:
@@ -1383,7 +1406,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
             ev["steps"] = ["Find the deposit in the bank statement or the payer's portal.",
                            "If EMA posted it under another number, fix the number in EMA.",
                            "If it never arrived, ask the payer to reissue it."]
-            hint = "Post the payment: find the deposit, then post it under this trace in EMA"
+            hint = _missing_hint(ev) or "Post the payment: find the deposit, then post it under this trace in EMA"
             summary["n"] += 1
             summary["cents"] += left
             g = summary["by_group"].setdefault(d["grp"] or "Unknown", {"n": 0, "cents": 0})
@@ -1398,14 +1421,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
             title = (f"Paid {_usd(d['paid'])} by {payer} on {d['paid_on']} (trace ending {_tail(d['trace'])}): EMA posted "
                      f"{_usd(d['posted'])}, {_usd(left)} short")
             ev.update(short=True, short_cents=left)
-            hows = {m.get("how") for m in ev.get("missing_claims") or []}
-            every = ev.get("missing_claims_n") == len(ev.get("missing_claims") or [])
-            hint = ("A person reversed part of this payment in EMA under its own check: check for a refund before posting it again"
-                    if hows == {"backed_out"} and every else
-                    "EMA voided the charge this payment paid: decide whether to reinstate it and post the payment, or refund it"
-                    if hows == {"voided"} and every else
-                    "EMA posted less than the remittance paid: post the claims it names" if ev.get("missing_claims") else
-                    "EMA posted less than the remittance paid: find which claims are missing and post them")
+            hint = _missing_hint(ev) or (
+                "EMA posted less than the remittance paid: post the claims it names" if ev.get("missing_claims") else
+                "EMA posted less than the remittance paid: find which claims are missing and post them")
             summary["short_n"] += 1
             summary["short_cents"] += left
         out.append(_proto("REMIT_NOT_POSTED", "fees", "high" if left >= UNPOSTED_HIGH else "medium", "review", title,
@@ -1423,6 +1441,21 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
         gone.update((tk, "unposted_explained") for tk in judged_tks if tk not in made)
         gone.update((tk, "unposted_bonus") for tk in bonus_tks)
     return out
+
+
+def _missing_hint(ev: dict) -> str | None:
+    """The hint of a payment whose every claim the item names a person reversed in EMA under its own check, or whose
+    charge EMA voided (states' post_backed_out and post_charge_voided): what to check first, never "post it". The same
+    for a payment EMA never posted as for one it posted short (the release review of 14 Dec 2026: a payment EMA never
+    posted for a voided charge kept "Post the payment" in its tooltip and drawer). None for any other."""
+    ms = ev.get("missing_claims") or []
+    hows = {m.get("how") for m in ms}
+    every = ev.get("missing_claims_n") == len(ms)
+    if hows == {"backed_out"} and every:
+        return "A person reversed part of this payment in EMA under its own check: check for a refund before posting it again"
+    if hows == {"voided"} and every:
+        return "EMA voided the charge this payment paid: decide whether to reinstate it and post the payment, or refund it"
+    return None
 
 
 def _offset_touches(conn: sqlite3.Connection, diffs: list[dict]) -> dict[str, set[str]]:
