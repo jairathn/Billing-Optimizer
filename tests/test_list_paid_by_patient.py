@@ -514,3 +514,21 @@ def test_a1_the_patients_money_is_tied_only_when_it_meets_what_the_claims_leave_
                  for k, v in lines.items()}
         states._tie_several(store.conn, list(again.values()))
         assert {d["pat_join"] for d in again.values()} == {"several"}, (side, again)
+
+
+def test_n1_a_patients_credit_to_check_is_worth_nothing_in_the_ranking_never_the_payers_rate(world, tmp_path, monkeypatch):
+    """The release review's critic-1: the patient's credit is a check of the patient's account at $0 from the payer, its
+    expected amount the payer's $105.00, yet the ranking fell back to that rate for an item with nothing to recover from
+    the payer, so it ranked as $105 of money. The ranking now gives it $0 and says why, and Ask's likely worth agrees."""
+    from remitwatch import ask_items
+    store, lg = world
+    cid = n1_world(store, lg, tmp_path, n=46, paid=(120.00, 110.00))
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert (r["state_rule"], r["shortfall_cents"], r["expected_cents"]) == ("patient_side_credit", 0, 10500), \
+        (r["state_rule"], r["shortfall_cents"], r["expected_cents"])
+    assert (r["expected_value_cents"], r["recovery_rate"]) == (0, None), (r["expected_value_cents"], r["recovery_basis"])
+    assert r["recovery_basis"].startswith("A check at $0"), r["recovery_basis"]
+    # Ask's likely worth reads the same figure (its words pass Ask's check for names, which needs a live store: not here)
+    monkeypatch.setattr(ask_items, "_said", lambda text, secrets=(), cap=0: text)
+    assert ask_items._ranked(r, {}, ())["likely_worth"] == 0, ask_items._ranked(r, {}, ())

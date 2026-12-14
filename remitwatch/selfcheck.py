@@ -135,6 +135,10 @@ RATE_MIN_CASES = 10                 # a recovery-rate pattern needs this many ca
 POSTING_ONLY_RULES = frozenset({"credit_unposted_takeback", "credit_posting_gap"})   # (remitwatch.once C03)
 # the item states whose work is money paid too much (states.overpaid_state, C04): a refund to decide, worth 0 to recover
 OWED_BACK_RULES = frozenset({"overpaid_wait", "overpaid_refund"})
+# the item states that are a check a person makes first, sized at $0 on purpose while the payer's rate stays the item's
+# expected amount (states.PREOP_RULE, states.PATIENT_SIDE_CREDIT_RULE: their sizes are in states.RATE_KEPT_SIZES): worth 0
+# to recover until a person decides them, never the rate they keep (the release review's critic-1)
+ZERO_CHECK_RULES = frozenset({"preop_visit", "patient_side_credit"})
 RATE_MATURE_DAYS = 90               # a denial younger than this (from the newest answer its source shows) has not had time to be paid
 RATE_BASIS_CHARS = 300              # the basis words kept on an item: a long payer name and a fallback still fit
 LATER_PAID_SHARE = 0.95             # a later payment of at least this share of the shortfall covers it (precision guard)
@@ -4607,11 +4611,16 @@ def expected_value_cases(item: dict, rates: dict) -> tuple[int, float | None, st
     record for the code, then all denials, the words saying EMA shows no reason. A whole claim the payer denied has no
     code of its own: each of its unpaid codes takes this order on its own, and the item is worth each code's share of its
     dollars at its code's rate (_claim_value).
-    Each level needs RATE_MIN_CASES cases. Money owed back and items with nothing at stake are worth 0 to recover; kinds
+    Each level needs RATE_MIN_CASES cases. Money owed back and items with nothing at stake (a check its state sized at $0
+    on purpose too, whatever rate it keeps as its expected amount: ZERO_CHECK_RULES) are worth 0 to recover; kinds
     of item no denial history speaks for (short payments, unanswered claims, contract questions) keep their full
     dollars, and say so. The cases: the level's own count (its denials, or the run's facts' answers), None where no rate
     on record speaks (a rate a rule sets, money owed back or a posting, rests on no cases)."""
     dollars = int(item.get("shortfall_cents") or 0)
+    if dollars <= 0 and item.get("state_rule") in ZERO_CHECK_RULES:
+        # a check its state sized at $0 on purpose (a pre-op visit's note, a patient's credit): the payer's rate it keeps as
+        # its expected amount is no money at stake, so it never ranks above money to recover (critic-1)
+        return 0, None, "A check at $0: nothing to recover until a person decides it, so it ranks below money to recover", None
     if dollars <= 0 and item.get("expected_cents"):
         dollars = max(0, int(item.get("expected_cents") or 0) - int(item.get("paid_cents") or 0))
     cat, sig = item.get("category"), item.get("signal")
