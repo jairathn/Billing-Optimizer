@@ -697,7 +697,11 @@ def span_837(conn: sqlite3.Connection) -> tuple:
     (SPAN_837_KEY) when it stored one."""
     try:
         copy = conn.execute("SELECT 1 FROM meta WHERE key = 'cache:built'").fetchone() is not None
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        # read as the server's store: the run's log says so, since on the dashboard's copy the span then covers only the
+        # items' own bills (the release review's hosts_and_whole-1)
+        from . import runlog
+        runlog.caught(exc, "states:span_837", level="warning")
         copy = False
     stored = _meta(conn, SPAN_837_KEY, None) if copy else None
     if isinstance(stored, list) and len(stored) == 2:
@@ -2078,7 +2082,9 @@ def _units(v: Any) -> str:
         return "1"
     try:
         return f"{float(v):g}"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:
+        from . import runlog
+        runlog.caught(exc, "states:units", level="warning")       # the scrubber keeps the value out of the log
         return str(v)
 
 
