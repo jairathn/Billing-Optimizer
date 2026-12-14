@@ -206,9 +206,13 @@ claim was sent to gives the plan's state (Anthem Kentucky Medicaid), a remittanc
 its plan or its payer's name, is never this plan's, even under the same payer id. A remittance that names no state is
 the plan's only where none under its id or name names any state: one state's plan may name its state while the other
 state's plan, under the same id, names none. Where the name gives no state, and the plan's remittances name two states,
-or name one while others name none, nothing tells which are its own: no rate is read and the claim keeps the share. Its
-answers are judged by that rate too, and the hint names the plan. When the plan's rate less what was paid before it is $0 for
-every service, the claim is not chased: it is counted with the share's dollars (meta ema:wiring,
+or name one while others name none, nothing tells which are its own: no rate is read and the claim keeps the share. A
+plan pays one rate for a code. Where the plan's remittances of a year pay a code a second amount, more than a dollar
+from the most common one, on five lines or more, they may be two plans' (one payer id can carry two states' plans whose
+remittances name neither state): no rate is read on that year's remittances for any code, nor on another year's in their
+place, and the claim keeps the share. A second amount on fewer lines does not stop the rate. Its answers are judged by
+that rate too, and the hint names the plan. When the plan's rate less what was paid before it is $0 for every service,
+the claim is not chased: it is counted with the share's dollars (meta ema:wiring,
 open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel counts those claims with their dollars.
 It does not list them one by one, and no page or Ask figure names them yet. The member cannot be billed: when the plan's
 $0 answer comes (the answer names its claim), adjust the share off in EMA. When part is owed, the item is that part, the

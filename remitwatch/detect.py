@@ -10527,26 +10527,49 @@ class Detector:
         the first payer, one code unchanged, no cut) of the code, the line's setting and part (26, TC or the whole), the
         line's year, else the year before or after, as a payer's own rate is (_own_yard): those of the clinicians not known
         to be PAs or NPs, or for a PA's or NP's line theirs, at least MEDICAID_OWN_MIN of them with a clear majority at one
-        amount (full_rate, the multiple-procedure halves left out). (cents, basis), or (None, why) where it shows none."""
+        amount (full_rate, the multiple-procedure halves left out). A year whose lines show any code at two rates (a second
+        amount, more than a dollar from the most common one, on MEDICAID_OWN_MIN lines or more) gives no rate for any code,
+        and no other year is read (the fifth review, N4: two plans under one payer id whose remittances name no state).
+        (cents, basis), or (None, why) where it shows none."""
         ids = frozenset(i for i in map(self._plan_key_id, ids) if i)
         names = frozenset(n for n in map(self._plan_key_name, names) if n)
         memo = self.__dict__.setdefault("_medicaid_own", {})
         key = (grp, ids, names)
-        idx = memo.get(key)
-        if idx is None:
-            idx = memo[key] = defaultdict(Counter)
+        got = memo.get(key)
+        if got is None:
+            idx = defaultdict(Counter)
             if grp and (ids or names):
                 own = self._medicaid_plan(grp, ids, names)["own"]
                 for x, per, comp_ in self._medicaid_family_rate_lines(grp):
                     if own(x):
                         idx[(x.get("procedure_code"), str(x.get("year") or ""), x.get("pos_class") or "office", comp_,
                              x.get("provider_tier") == "nonphysician")][per] += 1
+            # a plan pays one rate for a code: a year whose lines show a code at a second amount, more than a dollar from the
+            # most common one, on as many lines as a rate is read on, says its lines may be two plans' (one payer name and id
+            # can carry a company's Kentucky and Indiana plans whose remittances name neither state, and the majority's rate
+            # retired the other's claim at $0: the fifth review, N4). Nothing says which lines are this claim's plan's, for
+            # that code or any other: a code of few lines, or one where one plan's amount reads as the other's
+            # multiple-procedure half, shows one rate though the lines are two plans' {year: the code that shows two}
+            split: dict = {}
+            for (c, y, _pos, cp, _np), cnt in sorted(idx.items(), key=lambda kv: tuple(str(v) for v in kv[0])):
+                if y in split:
+                    continue
+                r = full_rate(cnt, halves=is_surgical(c))
+                if r is not None and any(k >= self.MEDICAID_OWN_MIN and abs(a - r["mode"]) > 100
+                                         for a, k in cnt.items() if a not in r["half"]):
+                    split[y] = f"{c}-{cp}" if cp else c
+            got = memo[key] = (idx, split)
+        idx, split = got
         year = str(line.get("year") or "")
         comp = component_of(line.get("modifiers_list"))
         pos = line.get("pos_class") or "office"
         np_ = line.get("provider_tier") == "nonphysician"
         part = f"{code}-{comp}" if comp else code
         for y in [year] + ([str(int(year) - 1), str(int(year) + 1)] if year.isdigit() else []):
+            if y in split:
+                # no rate from that year's lines, nor another year's: they may be only one of the plans'
+                return None, (f"the plan's own {y} lines show {split[y]} at two rates, so they may be two plans' under one "
+                              "payer id, and nothing says which is this claim's")
             cnt = idx.get((code, y, pos, comp, np_))
             if not cnt or sum(cnt.values()) < self.MEDICAID_OWN_MIN:
                 continue

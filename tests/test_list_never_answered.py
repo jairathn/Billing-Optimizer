@@ -254,22 +254,27 @@ LOW = ("LOWRATE MEDICAID", "LRM01")      # another plan of 'Medicaid (other)', p
 # rate on every one (its rate less Medicare's payment is $0.00)
 M1_ALL_ZERO = (("99212", "130.00", "66.00", "16.50"), ("17000", "105.00", "43.00", "11.00"), ("17000", "105.00", "47.00", "9.00"),
                ("99212", "130.00", "70.00", "17.50"))
+M1_17000_ZERO = (("17000", "105.00", "43.00", "11.00"), ("17000", "105.00", "47.00", "9.00"), ("17000", "105.00", "45.00", "11.50"),
+                 ("17000", "105.00", "44.00", "11.00"))
 
 
 def low_own(s, tmp_path, *, n: int = 60, start: int = 800, extra: tuple | None = None, plan: tuple | None = None,
-            cc: str = "PPO") -> None:
+            cc: str = "PPO", year: str = "2026", rates: tuple = ("20.00", "15.00")) -> None:
     """LOW's own remittances: `n` claims of its own members (from `start`), as their first payer, paying 99212 at $20.00 and
     17000 at $15.00, below Teststate Medicaid's $41.00 and $29.00, and reaching May 26. They are more lines than Teststate's
     25, so the payer group's rate for each code is LOW's. `extra`: (code, charge, rate) of a third service on each claim.
-    `plan`: another plan's (name, payer id) in LOW's place; `cc`: the plan (REF*CE) on the remittances."""
+    `plan`: another plan's (name, payer id) in LOW's place; `cc`: the plan (REF*CE) on the remittances. `year`: the year of
+    the services (May 10) and of the remittance (May 26). `rates`: what they pay the 99212 and the 17000."""
+    dos = f"{year}0510"
     more = (lambda: svc(extra[0], extra[1], extra[2], extra[2], f"CAS*CO*45*{float(extra[1]) - float(extra[2]):.2f}~",
-                        dos="20260510")) if extra else (lambda: "")
-    own = [claim(start + i, svc("99212", "120.00", "20.00", "20.00", "CAS*CO*45*100.00~", dos="20260510")
-                 + svc("17000", "110.00", "15.00", "15.00", "CAS*CO*45*95.00~", dos="20260510") + more(), cfi="MC", dos="20260510",
+                        dos=dos)) if extra else (lambda: "")
+    r99, r17 = rates
+    own = [claim(start + i, svc("99212", "120.00", r99, r99, f"CAS*CO*45*{120 - float(r99):.2f}~", dos=dos)
+                 + svc("17000", "110.00", r17, r17, f"CAS*CO*45*{110 - float(r17):.2f}~", dos=dos) + more(), cfi="MC", dos=dos,
                  plan=cc)
            for i in range(n)]
     who = plan or LOW
-    _remits(s, tmp_path, own, "20260526", payer=who[0], payer_id=who[1])
+    _remits(s, tmp_path, own, f"{year}0526", payer=who[0], payer_id=who[1])
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -482,6 +487,71 @@ def test_m1_a_remittance_that_names_no_state_is_the_plans_own_only_where_none_un
     assert mr["later_answers"] == {"less": 4, "full": 0, "more": 0, "other": 0}, mr["later_answers"]
     assert "99212 $41.00 less $35.00 paid: $6.00" in item["hint"] and "$6.00 in all" in item["hint"], item["hint"]
     assert _drawer_expected(s, cid) == 600
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["claim_ky", "claim_unnamed", "other_much_larger", "other_alone_the_year_before",
+                                  "a_code_of_few_own_lines", "second_amount_within_a_dollar", "second_amount_on_four_lines"])
+def test_m1_a_plan_whose_own_lines_show_two_rates_for_a_code_is_not_priced_by_them(tmp_path, kind, monkeypatch, case):
+    """The fifth review (N4): a company's Kentucky and Indiana Medicaid plans share one payer name and id, and no
+    remittance of either names a state. Every line under the id is the plan's own, so both plans' lines were pooled
+    and the majority's rate priced the claim. The claim: Medicare paid the 17000 $30.00 and the 99212 $35.00 and
+    left $16.25. Kentucky's 25 own claims pay the 99212 $41.00, so it owes $6.00; Indiana's 60 pay it $20.00, and
+    Indiana's rate retired the claim at $0. A plan pays one rate for a code: where a year's lines show a code at a
+    second amount, more than a dollar apart, on as many lines as a rate is read on (five), they may be two plans'
+    and nothing says which is the claim's. No rate is read on them for any code, nor on another year's in their
+    place, and the claim keeps the $16.25 share. (claim_ky) The 837 sent it to Anthem Kentucky Medicaid.
+    (claim_unnamed) Its names give no state. (other_much_larger) Indiana has 240 claims: its rate holds over nine in
+    ten of the lines, and the claim still keeps the share. (other_alone_the_year_before) Indiana's 60 claims of the
+    year before are the only lines of that year: a year whose lines show two rates is not passed over for another
+    year's. (a_code_of_few_own_lines) The claim bills only a 99213: Medicare paid $50.00 and left $12.50. Kentucky's
+    three 99213s under the id pay $60.00, too few to read a rate on, so it owes $10.00; Indiana's 60 pay $35.00, a
+    clear majority, and Indiana's rate retired the claim at $0. The plan's four answers as a later payer are of
+    17000s (Indiana's $15.00 is about half of Kentucky's $29.00, so it is read as a second procedure's half and the
+    17000 shows one rate). The 99212s show the year's lines may be two plans', so no code is priced on them, the
+    99213 and the 17000 too: the claim keeps the $12.50 share. (second_amount_within_a_dollar) The control: six
+    other claims under the id pay the 99212 $40.50, less than a dollar from $41.00 (a rate that changed by cents,
+    say): the plan's rate is $41.00 and the claim is $6.00, as before. (second_amount_on_four_lines) The control on
+    the count: four other claims under the id pay the 99212 $20.00, fewer lines than a rate is read on, so they are
+    not a rate of their own and the plan's rate is its clear majority's, $41.00: the claim is $6.00, as before. The
+    control of one plan alone under its id with no state named is priced at its own rate too (Teststate Medicaid,
+    above)."""
+    named = case != "claim_unnamed"
+    few = case == "a_code_of_few_own_lines"
+    paid = dict(codes=("99213",), charges=(150.00,), first_paid=(50.00,), contractual=(87.50,), left="12.50") if few else \
+        dict(first_paid=(30.00, 35.00), contractual=(72.50, 76.25), left="16.25")
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=96, **paid, later=None, second=ANM, second_ema=AKY_EMA if named else ANM_EMA,
+                     cc="PPO", sent_to=ANM_KY if named else None)
+    # (with a 99213 alone, the plan's four answers as a later payer are of 17000s, each paying $0.00)
+    m1_later(s, tmp_path, ANM, full=False, rows=M1_17000_ZERO if few else M1_ALL_ZERO, cc="PPO")
+    if few:
+        low_own(s, tmp_path, plan=ANM, n=3, start=1200, rates=("41.00", "29.00"), extra=("99213", "150.00", "60.00"))
+        low_own(s, tmp_path, plan=ANM, extra=("99213", "150.00", "35.00"))
+    elif case == "second_amount_within_a_dollar":
+        low_own(s, tmp_path, plan=ANM, n=6, rates=("40.50", "29.00"))
+    elif case == "second_amount_on_four_lines":
+        low_own(s, tmp_path, plan=ANM, n=4)
+    else:
+        low_own(s, tmp_path, plan=ANM, n=240 if case == "other_much_larger" else 60)
+    if case == "other_alone_the_year_before":
+        low_own(s, tmp_path, plan=ANM, start=1100, year="2025")
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    cid = F.claim_id(96)
+    item = listed.get(cid)
+    assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", cid)))
+    assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
+    ev = json.loads(item["evidence"])
+    if case in ("second_amount_within_a_dollar", "second_amount_on_four_lines"):
+        assert item["shortfall_cents"] == 600, (item["shortfall_cents"], item["hint"])
+        assert [r[2] for r in ev["medicaid_rate_less_paid"]["lines"]] == [2900, 4100], ev["medicaid_rate_less_paid"]
+        assert _drawer_expected(s, cid) == 600
+        s.close()
+        return
+    share = 1250 if few else 1625
+    assert item["shortfall_cents"] == share, (item["shortfall_cents"], item["hint"])
+    assert "medicaid_rate_less_paid" not in ev, ev["medicaid_rate_less_paid"]
+    assert _drawer_expected(s, cid) == share
     s.close()
 
 
