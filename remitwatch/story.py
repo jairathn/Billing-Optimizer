@@ -1839,11 +1839,15 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
     if sig == "REMIT_NOT_POSTED" or rule == "post_payment":
         ns = _mark(rows, "own_remit")
         ev_ = S._ev(f)
-        if sig == "REMIT_NOT_POSTED" and ev_.get("short") and ev_.get("missing_claims"):
-            # a payment EMA posted short, claim by claim (the judge read of 11 Dec 2026)
+        if sig == "REMIT_NOT_POSTED" and ev_.get("missing_claims") and (
+                ev_.get("short") or rule in ("post_charge_voided", "post_backed_out")):
+            # a payment EMA posted short, claim by claim (the judge read of 11 Dec 2026); or one EMA never posted whose claims
+            # are a check first, a voided charge or a person's back-out (the release review of 14 Dec 2026): what the step
+            # decides on, never "never posted" alone
             return done(_posted_short_sentence(f, ev_, ns), ns, "proven" if ns else "one_source")
         paid = f.get("paid_cents") or f.get("shortfall_cents")
-        return done(f"The 835 paid {usd(paid)} {_refs(ns)}, but EMA never posted it.", ns, "proven" if ns else "one_source")
+        return done(f"The 835 paid {usd(paid)}" + (f" {_refs(ns)}" if ns else "") + ", but EMA never posted it.", ns,
+                    "proven" if ns else "one_source")
     if sig == "SECONDARY_NOT_BILLED":
         return done(*_secondary_sentence(fx, story, st, today)[:2])
     if sig in ("REJECTED_PRE_PAYER", "NOT_SENT"):
@@ -4025,13 +4029,24 @@ def _voided_choice(f: dict) -> tuple[str, list[str], str, list[str]]:
 
 
 def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
-    """The drawer's sentence for a payment EMA posted short whose missing claims the rules name."""
+    """The drawer's sentence for a payment EMA posted short whose missing claims the rules name; or for one EMA never posted
+    (no 'short') whose claims the item names, as its state's check first reads them."""
     trace = ev.get("trace_tail")
+    if not ev.get("short"):
+        head = (f"The 835 paid {usd(f.get('paid_cents') or f.get('shortfall_cents'))}"
+                + (f" under the trace ending {trace}" if trace else "") + (f" {_refs(ns)}" if ns else "") + ", but EMA never posted it.")
+        return " ".join([head] + _missing_claims_bits(f, ev))
     paid, parts = _short_paid(ev)
     head = (f"The 835 paid {usd(paid)}" + (f" under the trace ending {trace}" if trace else "")
             + (f" {_refs(ns)}" if ns else "") + (f": {parts}. EMA holds " if parts else ", and EMA holds ")
             + f"{usd(ev.get('ema_posted_cents'))} under it"
             + (_short_gap(f, ev, _payer_words(f)) or f": {usd(f.get('shortfall_cents'))} short."))
+    return " ".join([head] + _missing_claims_bits(f, ev))
+
+
+def _missing_claims_bits(f: dict, ev: dict) -> list[str]:
+    """The drawer's words for the claims a payment's item names (ema_checks 'missing_claims'), what EMA holds more than the
+    835 paid on its other claims, and the payer's bonus EMA holds under it."""
     ms = [m for m in ev.get("missing_claims") or [] if isinstance(m, dict)]
     bits = []
     for m in ms[:3]:
@@ -4057,7 +4072,7 @@ def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
     held = _bonus_held_words(ev, _payer_words(f))
     if held:
         bits.append(held)
-    return " ".join([head] + bits)
+    return bits
 
 
 def _insurance_side_step(st: dict, owed: int) -> str | None:

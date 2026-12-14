@@ -1789,3 +1789,37 @@ def test_the_difference_names_each_part_only_when_the_parts_add_up():
     assert "(taken back by the payer since; the payment's own fee)" in story._short_gap(f, dict(ev, fee_cents=1500), "Test Payer")
     assert story._short_gap(f, dict(ev, offset_cents=0), "Test Payer") is None
     assert story._short_gap(f, {"claim_paid_cents": 30000, "ema_posted_cents": 26000}, "Test Payer") is None
+
+
+def test_a_payment_ema_never_posted_for_a_voided_charge_never_says_post_it(world, tmp_path):
+    """The release review of 14 Dec 2026. Medicare's 835 pays one claim's 88307 $289.36; no EMA check carries its trace, and
+    EMA's only charge for that patient's 88307 of the day was voided. The item is rightly a decision (post_charge_voided,
+    Check first), but its hint, shown in the row's tooltip and in the drawer as "RemitWatch's hint", still said to post the
+    payment under this trace, and the drawer said only 'The 835 paid $289.36 , but EMA never posted it.' The hint and the
+    drawer now say what the step says: EMA voided the charge, so decide first."""
+    store, lg = world
+    l3, f3 = F.x12_name(2)
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-04-27", payer="MEDICARE OF KENTUCKY",
+               claims=[{"pcn": F.claim_id(3), "status": "19", "last": l3, "first": f3,
+                        "lines": [ln("88307", 410, 289.36, [("PR", "2", 72.34), ("CO", "45", 48.30)])]}])
+    rows = [charge(F.link_no(1), **VOID_WHO),
+            charge(F.link_no(3), cpt="88307", amount=410, patient=2, posted=D(2026, 4, 8), status="Inactive/Voided", **VOID_WHO),
+            F.production_row(link=F.link_no(3), cpt="88307", charges=-410, patient=2, svc=D(2026, 3, 2), posted=D(2026, 4, 15),
+                             status="Inactive/Voided", **VOID_WHO),
+            later(posted=D(2026, 6, 1))]
+    load(store, lg, tmp_path, rows, pairs(1))
+    run(store, today="2026-06-05")
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["work_state"], f["shortfall_cents"]) for f in got] == [("post_charge_voided", "work_now", 28936)], \
+        said(store, tk)
+    assert got[0]["hint"].startswith("EMA voided the charge this payment paid: decide"), got[0]["hint"]
+    d = _drawer(store, got[0], "2026-06-05")
+    assert (d["route"], d["kind"]) == ("decide", "check"), d
+    s_ = d["sentence"]
+    for words in ("$289.36", "never posted it", F.claim_id(3), "voided its charge"):
+        assert words in s_, (words, s_)
+    assert " ," not in s_, s_
+    from remitwatch import story
+    ex = story.explain(store.conn, got[0]["finding_id"], today="2026-06-05")
+    hint = [r["text"] for r in ex["story"]["rows"] if "hint" in (r.get("tags") or [])]
+    assert hint and "Post the payment" not in hint[0] and "voided" in hint[0], hint

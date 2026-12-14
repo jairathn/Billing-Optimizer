@@ -616,7 +616,8 @@ never "Post the payment":
   that patient's services of the day are voided: there is nothing in EMA to post to. Decide whether the service was the
   practice's to bill. If it was, reinstate the charge and post every payment of it (the item names what the other payers
   paid on the claim too); if it was not, refund them and ask the payer to void its claim. A charge still standing keeps
-  it "Post the payment", naming the claim.
+  it "Post the payment", naming the claim. The same holds for a payment EMA never posted at all: its drawer, its hint and
+  its step all say to decide first, never to post it.
 
 ### Skin substitutes (the label, and the owner's policy)
 

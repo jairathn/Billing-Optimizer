@@ -1406,7 +1406,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
             ev["steps"] = ["Find the deposit in the bank statement or the payer's portal.",
                            "If EMA posted it under another number, fix the number in EMA.",
                            "If it never arrived, ask the payer to reissue it."]
-            hint = "Post the payment: find the deposit, then post it under this trace in EMA"
+            hint = _missing_hint(ev) or "Post the payment: find the deposit, then post it under this trace in EMA"
             summary["n"] += 1
             summary["cents"] += left
             g = summary["by_group"].setdefault(d["grp"] or "Unknown", {"n": 0, "cents": 0})
@@ -1421,14 +1421,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
             title = (f"Paid {_usd(d['paid'])} by {payer} on {d['paid_on']} (trace ending {_tail(d['trace'])}): EMA posted "
                      f"{_usd(d['posted'])}, {_usd(left)} short")
             ev.update(short=True, short_cents=left)
-            hows = {m.get("how") for m in ev.get("missing_claims") or []}
-            every = ev.get("missing_claims_n") == len(ev.get("missing_claims") or [])
-            hint = ("A person reversed part of this payment in EMA under its own check: check for a refund before posting it again"
-                    if hows == {"backed_out"} and every else
-                    "EMA voided the charge this payment paid: decide whether to reinstate it and post the payment, or refund it"
-                    if hows == {"voided"} and every else
-                    "EMA posted less than the remittance paid: post the claims it names" if ev.get("missing_claims") else
-                    "EMA posted less than the remittance paid: find which claims are missing and post them")
+            hint = _missing_hint(ev) or (
+                "EMA posted less than the remittance paid: post the claims it names" if ev.get("missing_claims") else
+                "EMA posted less than the remittance paid: find which claims are missing and post them")
             summary["short_n"] += 1
             summary["short_cents"] += left
         out.append(_proto("REMIT_NOT_POSTED", "fees", "high" if left >= UNPOSTED_HIGH else "medium", "review", title,
@@ -1446,6 +1441,21 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
         gone.update((tk, "unposted_explained") for tk in judged_tks if tk not in made)
         gone.update((tk, "unposted_bonus") for tk in bonus_tks)
     return out
+
+
+def _missing_hint(ev: dict) -> str | None:
+    """The hint of a payment whose every claim the item names a person reversed in EMA under its own check, or whose
+    charge EMA voided (states' post_backed_out and post_charge_voided): what to check first, never "post it". The same
+    for a payment EMA never posted as for one it posted short (the release review of 14 Dec 2026: a payment EMA never
+    posted for a voided charge kept "Post the payment" in its tooltip and drawer). None for any other."""
+    ms = ev.get("missing_claims") or []
+    hows = {m.get("how") for m in ms}
+    every = ev.get("missing_claims_n") == len(ms)
+    if hows == {"backed_out"} and every:
+        return "A person reversed part of this payment in EMA under its own check: check for a refund before posting it again"
+    if hows == {"voided"} and every:
+        return "EMA voided the charge this payment paid: decide whether to reinstate it and post the payment, or refund it"
+    return None
 
 
 def _offset_touches(conn: sqlite3.Connection, diffs: list[dict]) -> dict[str, set[str]]:
