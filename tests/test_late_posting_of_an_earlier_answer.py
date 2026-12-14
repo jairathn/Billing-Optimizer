@@ -227,3 +227,54 @@ def test_a_note_a_later_ar_dates_keeps_the_payers_answer_on_an_835_before_that_a
     x = _state(store, "2026-05-12")
     assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (x["rule"], x["state_basis"])
     assert x["answered"]["date"] == "2026-05-08" and "read the note, then work its answer" in x["state_basis"], x["state_basis"]
+
+
+# ----------------------------------------------------------- a claim sent again between the ERA's arrival and its date
+# An ERA reaches the practice up to settled.SEND_LEAD_DAYS days before the payment date it carries, so a corrected claim
+# can go out the day before the denial it follows is dated (the review of 13 Dec 2026, L1's last case). That denial is the
+# item's own answer, which the claim sent again followed (states._follow, C-3): EMA's posting of it after the send is no
+# answer to the send either.
+
+def _lead_world(s, ledger, tmp_path, *, answer: str | None = None) -> None:
+    """The L1 world with the corrected claim sent on day 19, the day before the payment date (day 20) of the ERA that
+    denied 11200 CO-4; EMA posted that check on day 30. answer: 'ema', the payer's answer to the corrected claim reached
+    EMA only (day 52, a check no 835 carries); '835', it came on an 835 of its own (day 50, the claim received on day 21)."""
+    svc = VISIT.isoformat()
+    _send(s, day=dd(1), freq="1", mods=None)
+    _send(s, day=dd(19), freq="7", mods="59")
+    tk = remit(s, trace=F.check_no(1), paid_on=dd(20), claims=[
+        {"pcn": F.claim_id(1), "status": "1", "received": dd(1), "pccn": "PCN-L1",
+         "lines": [ln("11200", 95, 0, [("CO", "4", 95)], svc=svc, lcn="1")]}])
+    item(s, signal="DENIED_MISSING_MODIFIER", category="denial", carc="4", actionable="correct_and_resubmit", procedure_code="11200",
+         billed_code="11200", charge_cents=9500, expected_cents=6100, shortfall_cents=6100, payment_date=dd(20), service_date=svc,
+         appeal_deadline=dd(385), deadline_basis="Anthem: a year from the date of service for a corrected claim",
+         line_key=f"{tk}-0-0", claim_key=f"{tk}-0", transaction_key=tk)
+    if answer == "835":
+        remit(s, trace=F.check_no(7), paid_on=dd(50), claims=[
+            {"pcn": F.claim_id(1), "status": "4", "received": dd(21), "pccn": "PCN-L1", "freq": "7",
+             "lines": [ln("11200", 95, 0, [("CO", "4", 95)], svc=svc, lcn="1", mods="59")]}])
+    rows = [charge(F.link_no(1), cpt="11200", amount=95, svc=VISIT, status="Denied"),
+            pay(F.link_no(1), F.check_no(1), 0, cpt="11200", svc=VISIT, posted=VISIT + dt.timedelta(days=30), reason="CO-4"),
+            adj(F.link_no(1), "CO-4", 95, cpt="11200", svc=VISIT, posted=VISIT + dt.timedelta(days=30), check=F.check_no(1))]
+    if answer:
+        check = {"835": F.check_no(7), "ema": F.check_no(8)}[answer]
+        rows.append(pay(F.link_no(1), check, 0, cpt="11200", svc=VISIT, posted=VISIT + dt.timedelta(days=52), reason="CO-4"))
+    load(s, ledger, tmp_path, rows + [later(posted=D(2026, 1, 15))])
+
+
+def test_emas_late_posting_of_the_denial_a_claim_sent_before_its_date_followed_is_no_answer(store, ledger, tmp_path):
+    _lead_world(store, ledger, tmp_path)
+    x = _state(store, dd(40))
+    assert (x["work_state"], x["rule"]) == ("waiting", "work_waiting"), (x["rule"], x["state_basis"])
+    assert x["state_basis"].startswith("Sent again") and "the payer answered on" not in x["state_basis"], x["state_basis"]
+    assert x["follow_up_on"] > dd(40) and not x.get("answered"), (x["follow_up_on"], x.get("answered"))
+    later_ = _state(store, dd(200))
+    assert (later_["work_state"], later_["rule"]) == ("work_now", "follow_up_due"), (later_["rule"], later_["state_basis"])
+
+
+@pytest.mark.parametrize("answer", ["ema", "835"])
+def test_the_answer_to_a_claim_sent_before_the_denials_date_is_still_its_answer(store, ledger, tmp_path, answer):
+    _lead_world(store, ledger, tmp_path, answer=answer)
+    x = _state(store, dd(60))
+    assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (answer, x["rule"], x["state_basis"])
+    assert x["answered"]["date"] >= dd(50) and "work its answer" in x["state_basis"], (x["answered"], x["state_basis"])

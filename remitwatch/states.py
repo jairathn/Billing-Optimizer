@@ -2779,14 +2779,15 @@ def _report_dated(e: dict | None) -> bool:
 
 
 def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = (), only: bool = False, *,
-                         exact: bool = True) -> list[dict]:
+                         exact: bool = True, late_by: str | None = None) -> list[dict]:
     """The payer's answers on the item's services after a date: 835 adjudications (a reversal included) and EMA's
     insurance postings ($0 answers included) and the payer's reasons. Only the item's payer's, and the payers named in
     `payers` (a payer the claim was rebilled to): a second payer's processing is not an answer to the work. only: the
     payers named alone (a claim billed to the second payer waits on that payer, never on the first one). exact: `since`
     is the work's own day. False when only an EMA report dates the work (REPORT_DATED): the work may be older than an 835
     dated before that report, so EMA's later posting of that 835 may be the payer's answer to it (the review of 13 Dec
-    2026, G1)."""
+    2026, G1). late_by: a later day the work followed the payer's answer of (a claim sent between the ERA's arrival and
+    the payment date it carries, C-3): EMA's later posting of an 835 dated by then is that answer too (L1)."""
     if not since:
         return []
     f = fx["item"]
@@ -2815,6 +2816,7 @@ def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = ()
     # remittance a claim sent again followed read as the payer's answer to the claim sent again). Only when `since` is the
     # work's own day: work a report dates may be older than that 835, which may answer it (exact, G1)
     tk_day = {x["tk"]: str(x["date"] or "")[:10] for x in fx["r835"]["rows"] if x.get("tk")}
+    upto = max(str(since)[:10], str(late_by or "")[:10])
     late_days: set = set()
     other_days: set = set()
     for p in fx["ema"]["pays"]:
@@ -2822,7 +2824,7 @@ def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = ()
             remit_days.add(p["posted"])
         if (p["posted"] or "") > since and (p["cents"] or p["check"]):
             t835 = p.get("trace_835") or p.get("trace_key")
-            if exact and t835 in tk_day and tk_day[t835] <= str(since)[:10]:
+            if exact and t835 in tk_day and tk_day[t835] <= upto:
                 late_days.add(p["posted"])
                 continue
             other_days.add(p["posted"])
@@ -8011,6 +8013,9 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
     res["work"] = ev_row or {"date": anchor, "kind": work, "text": text}
     res["appeal_block"] = "waiting"
     from . import settled as G
+    # C-3 (below): a send dated before the item's own answer followed that answer, whose ERA came before its payment date
+    c3 = bool(anchor and ev_row and ev_row.get("before_answer") and ev_row.get("source") == "837" and not ev_row.get("other_payer"))
+    late_by = str(f.get("payment_date") or "")[:10] if c3 else None
     if anchor and ev_row and (ev_row.get("other_payer") or (ev_row.get("kind") == "secondary" and f.get("signal") == "SECONDARY_NOT_BILLED")) \
             and ev_row.get("payer_group"):
         # K7: a bill to another payer waits on that payer's answer alone, under any group of its company and any claim id
@@ -8019,11 +8024,11 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text: 
         # dated after it when the ERA came before the payment date, never answers it (P4 of the sweep)
         to = ev_row["payer_group"]
         grps = [to] + sorted({row_group(x)[0] for x in fx["r835"]["rows"] if G.same_company(row_group(x)[0], to)} - {to})
-        answers = _payer_answers_after(fx, anchor, grps, only=True, exact=not _report_dated(ev_row))
+        answers = _payer_answers_after(fx, anchor, grps, only=True, exact=not _report_dated(ev_row), late_by=late_by)
     else:
         answers = _payer_answers_after(fx, anchor, [ev_row["payer_group"]] if ev_row and ev_row.get("payer_group") else [],
-                                       exact=not _report_dated(ev_row)) if anchor else []
-    if anchor and ev_row and ev_row.get("before_answer") and ev_row.get("source") == "837" and not ev_row.get("other_payer"):
+                                       exact=not _report_dated(ev_row), late_by=late_by) if anchor else []
+    if c3:
         # C-3: a send to the payer dated before the item's own answer (the ERA came before its payment date). That answer,
         # and any answer of a claim the payer had received by the send, answers the earlier claim, never the send: an
         # answer of the send is one of a claim the payer received on or after it (its 835's received date), or, with no
