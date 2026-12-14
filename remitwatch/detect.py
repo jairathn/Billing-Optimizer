@@ -10467,17 +10467,12 @@ class Detector:
         key = (grp, ids, names)
         idx = memo.get(key)
         if idx is None:
-            from . import ema_checks as ec
             idx = memo[key] = defaultdict(Counter)
             if grp and (ids or names):
-                for x in self.lines:
-                    if not (x.get("payer_group") and ec._same_payer(x["payer_group"], grp)) \
-                            or not (self._plan_key_id(x.get("payer_id")) in ids or self._plan_key_name(x.get("payer_name")) in names):
-                        continue
-                    got = self._rate_line(x)
-                    if got:
-                        idx[(x.get("procedure_code"), str(x.get("year") or ""), x.get("pos_class") or "office", got[1],
-                             x.get("provider_tier") == "nonphysician")][got[0]] += 1
+                for x, per, comp_ in self._medicaid_family_rate_lines(grp):
+                    if self._plan_key_id(x.get("payer_id")) in ids or self._plan_key_name(x.get("payer_name")) in names:
+                        idx[(x.get("procedure_code"), str(x.get("year") or ""), x.get("pos_class") or "office", comp_,
+                             x.get("provider_tier") == "nonphysician")][per] += 1
         year = str(line.get("year") or "")
         comp = component_of(line.get("modifiers_list"))
         pos = line.get("pos_class") or "office"
@@ -10492,6 +10487,29 @@ class Detector:
                 return r["mode"], (f"the plan's own {y} rate for {part} on its own remittances ({r['n']} lines"
                                    + (", its PAs' and NPs'" if np_ else "") + f"), never another plan's of {grp}")
         return None, f"no rate of the plan's own for {part} on its own remittances: {grp} holds other plans too"
+
+    def _medicaid_family_rate_lines(self, grp: str) -> list[tuple]:
+        """The clean full-rate lines (_rate_line) of a payer group's family, as (line, amount per unit, component), read once
+        a run per group: each plan's own rate is then read on its own of them (_medicaid_own_rate), never by passing every
+        line of the run again for each plan a claim names."""
+        fam = self.__dict__.setdefault("_medicaid_own_family", {})
+        got = fam.get(grp)
+        if got is None:
+            from . import ema_checks as ec
+            same: dict = {}
+            got = fam[grp] = []
+            for x in self.lines:
+                pg = x.get("payer_group")
+                if not pg:
+                    continue
+                ok = same.get(pg)
+                if ok is None:
+                    ok = same[pg] = ec._same_payer(pg, grp)
+                if ok:
+                    rl = self._rate_line(x)
+                    if rl:
+                        got.append((x, rl[0], rl[1]))
+        return got
 
     def _medicaid_later_answers(self, grp: str | None, ids=(), names=()) -> dict:
         """How the Medicaid plan the claim went to pays as a later payer, read from its own answers on file (the review of
