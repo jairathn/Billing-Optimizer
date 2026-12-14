@@ -4013,11 +4013,12 @@ class Detector:
     def _medicaid_other_year_first(self, l: dict, grp: str, year: str, code: str, pos: str, comp: str) -> bool:
         """Whether a Medicaid plan's own agreeing amounts of another year (_few_own_other_year) size its line before the middle
         of the service year's own lines that agree on no amount (_own_median): only on the line archive_rules._det_rate gates
-        (a copy of it marked `own_only`: archive rule 8's missing referral), where the plan's amounts that do not agree size
-        nothing (the gate, own_amounts, refuses them), so its own agreeing money of the nearest other year is the next figure
-        of its own; without one the item keeps the charge. The residual of the review of 14 Dec 2026 (M2): with one or two of
-        the year's lines (too few for a middle) the year before's agreeing amounts sized the denial, and with three or more
-        the middle came first, the gate refused it and the item kept the whole charge.
+        (a copy of it marked `own_only`: what archive rule 8 raises, pr_group_denials, a missing referral among them), where
+        the plan's amounts that do not agree size nothing (the gate, own_amounts, refuses them), so its own agreeing money of
+        the nearest other year is the next figure of its own; without one the item keeps the charge. The residual of the
+        review of 14 Dec 2026 (M2): with one or two of the year's lines (too few for a middle) the year before's agreeing
+        amounts sized the denial, and with three or more the middle came first, the gate refused it and the item kept the
+        whole charge.
         Every other line keeps the year's middle first (the check of 11 Dec 2026), a Medicaid plan's other denials too: no
         gate refuses the middle there (the merge review of 14 Dec 2026, B: with the reorder in _yardstick for every Medicaid
         line, a missing authorization was sized by 2025's amounts where they agreed and by the 2026 middle where there were

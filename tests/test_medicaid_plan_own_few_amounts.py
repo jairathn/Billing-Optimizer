@@ -107,8 +107,9 @@ def test_amounts_of_the_year_that_do_not_agree_and_no_other_year_size_nothing(tm
 def test_a_plan_that_is_not_medicaid_keeps_the_years_own_middle_before_another_years_amounts(tmp_path, compact):
     """The check of 11 Dec 2026 stands for every other plan: the middle of the year's own lines (_own_median) sizes a line
     before another year's agreeing amounts (a Medicare Advantage plan's 2026 denial was sized by 2025 lines below what it
-    pays in 2026). Only a Medicaid plan's missing referral, whose amounts that do not agree size nothing at archive rule 8's
-    gate, leaves it to the other year's (its other denials: test_a_medicaid_plans_other_denial_keeps_the_years_own_middle_first)."""
+    pays in 2026). Only what archive rule 8 raises for a Medicaid plan (its missing referral), whose amounts that do not
+    agree size nothing at the rule's gate, leaves it to the other year's (its other denials:
+    test_a_medicaid_plans_other_denial_keeps_the_years_own_middle_first)."""
     store, f = _item(tmp_path, compact, ["61.40", "58.10", "60.00"], old=["59.00", "59.00"], cfi="CI")
     try:
         ev = json.loads(f["evidence"])
@@ -163,11 +164,11 @@ def _two_denials(tmp_path, compact: bool, old: list[str], plan: str = "") -> tup
 @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
 @pytest.mark.parametrize("old", [["59.00", "59.00"], []], ids=["other_year", "no_other_year"])
 def test_a_medicaid_plans_other_denial_keeps_the_years_own_middle_first(tmp_path, compact, old):
-    """The merge review of 14 Dec 2026 (B): only the missing-referral item that archive rule 8 gates (amounts that do not
-    agree size nothing there) reads another year's agreeing amounts before the year's own middle. Every other denial of the
-    same Medicaid plan has no such gate, so the check of 11 Dec 2026 stands for it: the year's own middle sizes it, whether or
-    not another year's lines agree. The reorder had sat in _yardstick, so a missing authorization in the same store was sized
-    by 2025's amounts where they agreed and by the 2026 middle where there were none."""
+    """The merge review of 14 Dec 2026 (B): only what archive rule 8 raises and gates (here the missing referral: amounts
+    that do not agree size nothing there) reads another year's agreeing amounts before the year's own middle. Every other
+    denial of the same Medicaid plan has no such gate, so the check of 11 Dec 2026 stands for it: the year's own middle
+    sizes it, whether or not another year's lines agree. The reorder had sat in _yardstick, so a missing authorization in
+    the same store was sized by 2025's amounts where they agreed and by the 2026 middle where there were none."""
     store, got = _two_denials(tmp_path, compact, old)
     try:
         auth, ref = got["DENIED_AUTH"], got["DENIED_REFERRAL"]
