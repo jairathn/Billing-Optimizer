@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 08:42:58 +0000
+Subject: [PATCH 19/24] The run counts the Medicaid claims the two-rate check
+ keeps at the share, so its reach can be measured
+
+What the biller saw: a claim to a Medicaid plan after Medicare stays at the whole share, with no Medicaid figures, when
+the plan's own lines of a year show a code at two rates (two plans under one payer id, but also a fee change during the
+year or a lower rate for some clinicians). That is not wrong money, but nobody could see how often it happens: the
+sixth review (N7) asked for it to be measured on real data before the rule's figures are trusted again.
+
+What the rule now does: nothing changes on any item. Each claim the check keeps at the share is counted with the share's
+dollars in meta ema:wiring (open_claim_medicaid_two_rates and its _cents), beside open_claim_medicaid_rule_unproven, so
+the measure on the private copy can read it. The refusal's words are one constant (MEDICAID_TWO_RATES), read where the
+claim is priced. docs/OPERATIONS.md names the count.
+
+Tests: the two-rate cases now assert the count and its dollars, and the controls assert none, on both store kinds.
+Without the count, 12 of them fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                |  5 ++++-
+ remitwatch/detect.py              | 25 ++++++++++++++++++++-----
+ tests/test_list_never_answered.py | 12 +++++++++++-
+ 3 files changed, 35 insertions(+), 7 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index a0165398b2d32b01054ddbbfa90e9f5aee8403c1..72617e6c6a2e5e79d754ac0ef4e701a733479c0a 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -210,7 +210,10 @@ or name one while others name none, nothing tells which are its own: no rate is
+ plan pays one rate for a code. Where the plan's remittances of a year pay a code a second amount, more than a dollar
+ from the most common one, on five lines or more, they may be two plans' (one payer id can carry two states' plans whose
+ remittances name neither state): no rate is read on that year's remittances for any code, nor on another year's in their
+-place, and the claim keeps the share. A second amount on fewer lines does not stop the rate. Its answers are judged by
++place, and the claim keeps the share. Each claim kept at the share for this is counted with its dollars (meta
++ema:wiring, open_claim_medicaid_two_rates), so how often it happens can be measured: a fee change during the year, or a
++lower rate for some clinicians, can stop the rule for a whole year. A second amount on fewer lines does not stop the
++rate. Its answers are judged by
+ that rate too, and the hint names the plan. When the plan's rate less what was paid before it is $0 for every service,
+ the claim stays on the list in this release (the decision of 14 Dec 2026). The plan's own remittances and answers cannot
+ always be told apart from another plan's under the same payer id, and a claim taken off the list wrongly is money owed
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index ffa3e15d38026262d2ddfa37d34d64394c63909c..a5874f4495ded05984a5eb9074466a7b08e4dcf1 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -10448,6 +10448,10 @@ class Detector:
+     # the clean full-rate lines of a code a Medicaid plan's own rate is read on, on its own remittances, as a payer group's
+     # own rate is (_build_yardsticks: five, with a clear majority at one amount, FULL_SHARE)
+     MEDICAID_OWN_MIN = 5
++    # the words of _medicaid_own_rate's refusal where a year's lines show a code at two rates (the fifth review, N4): the run
++    # counts the claims it keeps at the share for it (open_claim_medicaid_two_rates), so how often it happens can be measured
++    # on real data (the sixth review, N7)
++    MEDICAID_TWO_RATES = "at two rates, so they may be two plans' under one payer id"
+ 
+     @staticmethod
+     def _plan_key_id(v) -> str:
+@@ -10577,8 +10581,8 @@ class Detector:
+         for y in [year] + ([str(int(year) - 1), str(int(year) + 1)] if year.isdigit() else []):
+             if y in split:
+                 # no rate from that year's lines, nor another year's: they may be only one of the plans'
+-                return None, (f"the plan's own {y} lines show {split[y]} at two rates, so they may be two plans' under one "
+-                              "payer id, and nothing says which is this claim's")
++                return None, (f"the plan's own {y} lines show {split[y]} {self.MEDICAID_TWO_RATES}, and nothing says which is "
++                              "this claim's")
+             cnt = idx.get((code, y, pos, comp, np_))
+             if not cnt or sum(cnt.values()) < self.MEDICAID_OWN_MIN:
+                 continue
+@@ -11128,13 +11132,24 @@ class Detector:
+             # company's Kentucky and Indiana plans in its own Medicaid group (the third review of 11 Dec 2026, N1, and the
+             # fourth, N2: another plan's lower rates retired this plan's claim at $0). A group that is one plan gives the
+             # same figure. A service its remittances show no rate for keeps the share
+-            m_owns, m_bases = [], []
++            m_owns, m_bases, two_rates = [], [], []
++
++            def m_rate(line, cpt):
++                got_ = self._medicaid_own_rate(grp, plan_ids, plan_names, line, cpt)
++                if got_[0] is None and self.MEDICAID_TWO_RATES in got_[1]:
++                    two_rates.append(cpt)       # no rate: the plan's lines of the year show a code at two rates
++                return got_
+             m_lines = self.price_unanswered_lines(
+                 grp, kind, year, billed_lines, tier=tier, bases=m_bases, own=m_owns,
+-                where={"rendering_provider_npi": npi, "patient_control_number": pcn},
+-                rate_of=lambda line, cpt: self._medicaid_own_rate(grp, plan_ids, plan_names, line, cpt))
++                where={"rendering_provider_npi": npi, "patient_control_number": pcn}, rate_of=m_rate)
+             plan_name = next((n for n in plan_names if n), None) or grp
+             mr = self._medicaid_after_paid(pcn, grp, cd.get("ema_link"), m_lines, m_owns)
++            if mr is None and two_rates:
++                # the claim keeps the share because the plan's lines of a year show a code at two rates (the fifth review,
++                # N4): counted with the share's dollars (meta ema:wiring), so the check's reach can be measured on real data
++                # before the rule's figures are trusted to take claims off the list (the sixth review, N7)
++                self.ema_counts["open_claim_medicaid_two_rates"] += 1
++                self.ema_counts["open_claim_medicaid_two_rates_cents"] += max(0, int(expected if share is None else share))
+             how = self._medicaid_later_answers(grp, ids=plan_ids, names=plan_names) if mr is not None else None
+             if how is not None and (how["full"] or how["more"] or how["less"] < self.MEDICAID_LATER_MIN):
+                 # the plan's own answers as a later payer do not show that it pays so (or show it pays the whole share, or
+diff --git a/tests/test_list_never_answered.py b/tests/test_list_never_answered.py
+index 20e171d36f476004bd0f4cf206cf669a19b67d12..79d58fa61e59044a8a348017417a0c31c1123540 100644
+--- a/tests/test_list_never_answered.py
++++ b/tests/test_list_never_answered.py
+@@ -585,9 +585,14 @@ def test_m1_a_plan_whose_own_lines_show_two_rates_for_a_code_is_not_priced_by_th
+         assert item["shortfall_cents"] == 600, (item["shortfall_cents"], item["hint"])
+         assert [r[2] for r in ev["medicaid_rate_less_paid"]["lines"]] == [2900, 4100], ev["medicaid_rate_less_paid"]
+         assert _drawer_expected(s, cid) == 600
++        assert not det.ema_counts.get("open_claim_medicaid_two_rates"), dict(det.ema_counts)
+         s.close()
+         return
+     share = 1250 if few else 1625
++    # the sixth review (N7): each claim the check keeps at the share is counted with the share's dollars, so the check's
++    # reach can be measured on real data
++    assert det.ema_counts.get("open_claim_medicaid_two_rates") == 1, dict(det.ema_counts)
++    assert det.ema_counts.get("open_claim_medicaid_two_rates_cents") == share, dict(det.ema_counts)
+     assert item["shortfall_cents"] == share, (item["shortfall_cents"], item["hint"])
+     assert "medicaid_rate_less_paid" not in ev, ev["medicaid_rate_less_paid"]
+     assert _drawer_expected(s, cid) == share
+@@ -814,7 +819,8 @@ def test_m1_two_plans_under_one_id_the_remittances_cannot_tell_apart_never_take_
+     it at $0. In release 1 the rule takes no claim off the list: each stays listed at the $16.25 share for a person to
+     check the plan's answer (_kept_for_a_check). (control_mid_year_change) One plan under the id moves its 99212 from $41.00
+     to $38.00 within the year (25 and 10 claims): the year shows two rates, no rate is read (the fifth review, N4) and the
+-    claim keeps the $16.25 share with no check of the rule (the sixth review's N7: not measured yet)."""
++    claim keeps the $16.25 share with no check of the rule, counted as a claim the two-rate check keeps at the share (the
++    sixth review's N7: so its reach can be measured on real data)."""
+     paid = dict(first_paid=(30.00, 35.00), contractual=(72.50, 76.25), left="16.25", later=None, second_ema=AKY_EMA, cc="PPO",
+                 sent_to=ANM_KY)
+     if case == "control_mid_year_change":
+@@ -844,10 +850,14 @@ def test_m1_two_plans_under_one_id_the_remittances_cannot_tell_apart_never_take_
+         assert "medicaid_check_first" not in ev and "medicaid_rate_less_paid" not in ev, ev
+         assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
+         assert _drawer_expected(s, cid) == 1625
++        # (N7: counted as a claim the two-rate check keeps at the share, so its reach can be measured on real data)
++        assert det.ema_counts.get("open_claim_medicaid_two_rates") == 1, dict(det.ema_counts)
++        assert det.ema_counts.get("open_claim_medicaid_two_rates_cents") == 1625, dict(det.ema_counts)
+         s.close()
+         return
+     # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
+     _kept_for_a_check(s, det, listed, cid, size=1625, share=1625, plan=AKY_EMA)
++    assert not det.ema_counts.get("open_claim_medicaid_two_rates"), dict(det.ema_counts)
+     s.close()
+ 
+ 
+-- 
+2.43.0
+

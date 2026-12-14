@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 13:27:31 +0000
-Subject: [PATCH 15/47] A referral denial's resend is read with its referral
+Subject: [PATCH 15/89] A referral denial's resend is read with its referral
  number, which the 837 reader now keeps
 
 The rule for a claim sent again unchanged after an authorization or referral denial (states.resend_unchanged) read "no

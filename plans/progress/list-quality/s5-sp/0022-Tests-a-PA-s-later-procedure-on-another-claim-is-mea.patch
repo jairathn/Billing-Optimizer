@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 07:49:07 +0000
+Subject: [PATCH 22/22] Tests: a PA's later procedure on another claim is
+ measured against the PA's rate
+
+The review asked whether the audit's multiple-procedure band (50, 75 or 25 percent, two points either way) should be
+measured against the full rate rather than a PA's rate, since a PA's procedure alone that day at 76 percent of the
+PA's rate is passed while detection lists it. The band stands for the day's larger procedure on another claim, which
+the audit does not read, and detection holds such a second procedure to the payer's share of the rate it holds the
+line to: for a PA, the PA's rate. This test builds that day: a PA's 11402 allowed $85, half of the PA's $170, beside
+the PA's 11602 on another claim of the bill. Detection lists nothing; measured against the PA's rate the audit counts
+nothing; measured against the full $200 it counted an $85 gap no list will show. A lone procedure at 76 percent is
+passed by the same band for a physician too: that is the band's known limit, not the PA's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ .../test_audit_review_fixes_short_payments.py | 32 +++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/tests/test_audit_review_fixes_short_payments.py b/tests/test_audit_review_fixes_short_payments.py
+index efebf9f7c61c39c4d3113f1d3fa034aa87f61e73..7d652ebdf8cfba20f0d535bc47f126afe2f56e36 100644
+--- a/tests/test_audit_review_fixes_short_payments.py
++++ b/tests/test_audit_review_fixes_short_payments.py
+@@ -1409,3 +1409,35 @@ def test_a_few_physicians_short_visits_are_no_schedule_of_the_payers(kind, short
+     assert _work_now(kind.conn) == [("UNDERPAID_VS_OWN_RATE", f"ZZ00T{31 + k:04d}C001", 2500) for k in range(short)]
+     after = _row(kind)
+     assert (after["listed_n"], after["listed_cents"], after["gap_n"]) == (short, 2500 * short, 0), (short, after)
++
++
++def test_a_pas_later_procedure_on_another_claim_is_measured_against_the_pas_rate(kind):
++    """MPPR-PA. A reducible procedure first on its claim may be the day's second procedure, its larger one on another
++    claim, and the audit, which does not read the day, takes 50, 75 or 25 percent of its rate (two points either way)
++    for that cut. Detection ranks the day and holds the second procedure to the payer's share of the rate it holds the
++    line to: a PA's, its PA/NP rate. The payer allows a 11602 $250 and a 11402 $200 (sixty of the physician's lines
++    each), and pays its PA 85 percent (ten visits of each of 99213 and 99214). The PA's day: a 11602 allowed its $212.50
++    on one claim, and on another claim of the bill a 11402 allowed $85, half of the PA's $170. Detection settles it as
++    the day's second procedure and lists nothing. Measured against the PA's rate, the audit's band takes it for that
++    cut too; measured against the full $200 (42.5 percent) it would count an $85 gap no list will show. A PA's first
++    procedure alone that day at 76 percent of the PA's rate is passed by the same band, as a physician's at 76 percent
++    of the full rate always was: the band stands for a day the audit does not read."""
++    c = kind.conn
++    _type_pa(c, "medicare")
++    n = 1000
++    for code, full in (("99213", 120), ("99214", 170)):
++        for _ in range(60):
++            _seen(c, n, code, full, npi=MD, svc="2026-02-01", paid_on="2026-02-05"); n += 1
++        for _ in range(10):
++            _seen(c, n, code, round(full * 0.85, 2), npi=PA, svc="2026-02-01", paid_on="2026-02-05"); n += 1
++    for code, full in (("11602", 250), ("11402", 200)):
++        for _ in range(60):
++            _seen(c, n, code, full, npi=MD, svc="2026-02-01", paid_on="2026-02-05"); n += 1
++    remit(c, SP_PAID, "ZZ00T0031C001", [("11602", 400, 212.50, [("CO", "45", 187.50)], SP_SVC)], npi=PA)
++    remit(c, SP_PAID, "ZZ00T0031C002", [("11402", 300, 85, [("CO", "45", 215)], SP_SVC)], npi=PA)
++    before = _row(kind)
++    assert (before["gap_n"], before["gap_cents"]) == (0, 0), before
++    _detect(kind)
++    assert _all_items(kind.conn) == []
++    after = _row(kind)
++    assert (after["listed_n"], after["gap_n"]) == (0, 0), after
+-- 
+2.43.0
+

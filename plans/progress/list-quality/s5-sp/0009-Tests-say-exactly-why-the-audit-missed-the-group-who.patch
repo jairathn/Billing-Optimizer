@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 21:43:11 +0000
-Subject: [PATCH 09/14] Tests: say exactly why the audit missed the group whose
+Subject: [PATCH 09/22] Tests: say exactly why the audit missed the group whose
  visits are beside a procedure
 
 The test added in the commit before said two or three plain visits of a code were

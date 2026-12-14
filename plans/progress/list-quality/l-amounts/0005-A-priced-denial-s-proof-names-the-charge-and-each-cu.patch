@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 06:52:54 +0000
+Subject: [PATCH 5/5] A priced denial's proof names the charge and each cut, so
+ it checks to the cent
+
+Merge batch C's review (L1, 14 Dec 2026): a 17111 charged $182.00 that its answer priced at $56.00 ($70.00
+contractual reduction, CO-45, and a $56.00 multiple-procedure cut, CO-59, the rest denied) was sized at
+$56.00, rightly, but its proof said only "the charge less its contractual reduction (CO-45)". $182.00 less
+$70.00 is $112.00, so a person could not check the item to the cent. The drawer said the same.
+
+detect.answer_price_words says the price as a person checks it: the charge and each cut the answer took off
+it, with its amount. Detection's basis (_priced_size) and the drawer's (story._expected) both use it. The
+basis a price is held below keeps the payer's name as written: detect.mid_sentence puts a first letter in
+lower case only where the first word is an ordinary one ("The least ...", "Typical ..."), so "Anthem / BCBS
+usual 2026 rate" is no longer printed "anthem". The size is unchanged.
+
+Test: tests/test_expected_amounts.py::test_a_priced_denials_proof_names_every_cut_of_its_price_to_the_cent
+(both store kinds), which fails without either half of the fix.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md             |  2 +-
+ remitwatch/detect.py           | 29 ++++++++++++++++++++----
+ remitwatch/story.py            |  4 ++--
+ tests/test_expected_amounts.py | 40 ++++++++++++++++++++++++++++++++++
+ 4 files changed, 68 insertions(+), 7 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 40a9dca1db4ef235edd5e29da8bf49e72ff23f0a..934ad0455013b7d4715f463ea5bc8dbbd8ec2db4 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1201,7 +1201,7 @@ Every day (whoever works the claims):
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+ 4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+-   A denial's amount is what the payer would pay if it changed its answer, the same in the list and in the item. Where the payer's own answer put a price on the line (the charge less its contractual reduction, CO-45, and the rest denied), that price is the most it is worth, whatever the payer usually pays for the code: a biopsy the payer priced at $95.40 and denied for authorization is worth $95.40. Any other denial is worth the payer's usual rate for the code and the units billed. Where the payer has no usual rate for the code in the year of the service, its own amounts of that year come first: a few that agree, else the middle of three or more of its lines that year, before another year's amounts or Medicare's fee. Those are the lines of the same plan: an employer plan or product the payer pays on a schedule of its own never sizes another plan's denial. Where the payer's usual rate rests on too few lines (fewer than 20), what it allowed the same patient for the same service (the same code and modifiers, the same plan and clinician, the same setting) on another visit within 60 days that year is the plan's price for that member then, and sizes the denial: a visit denied as bundled, allowed $58.35 on the patient's visit a week later, is worth $58.35. A visit in another setting is never that price (an office visit is not sized by a visit billed from a hospital department, which is paid less), and where the payer pays PAs and NPs by the office's state, neither is a visit at an office in the other state. A procedure denied beside one worth more that the payer paid the same day is the day's second procedure: worth the payer's share for a later procedure (Medicare's is half). That holds when Medicare split the claim in two (remark MA15) and paid the other procedure on the other part, as with a lesion billed twice, one line denied as the other's duplicate: reopened, the denied lesion is paid at half.
++   A denial's amount is what the payer would pay if it changed its answer, the same in the list and in the item. Where the payer's own answer put a price on the line (the charge less its contractual reduction, CO-45, and any multiple-procedure cut, CO-59, and the rest denied), that price is the most it is worth, whatever the payer usually pays for the code: a biopsy the payer priced at $95.40 and denied for authorization is worth $95.40. The item's proof names the charge and each cut with its amount, so a person can check the price to the cent. Any other denial is worth the payer's usual rate for the code and the units billed. Where the payer has no usual rate for the code in the year of the service, its own amounts of that year come first: a few that agree, else the middle of three or more of its lines that year, before another year's amounts or Medicare's fee. Those are the lines of the same plan: an employer plan or product the payer pays on a schedule of its own never sizes another plan's denial. Where the payer's usual rate rests on too few lines (fewer than 20), what it allowed the same patient for the same service (the same code and modifiers, the same plan and clinician, the same setting) on another visit within 60 days that year is the plan's price for that member then, and sizes the denial: a visit denied as bundled, allowed $58.35 on the patient's visit a week later, is worth $58.35. A visit in another setting is never that price (an office visit is not sized by a visit billed from a hospital department, which is paid less), and where the payer pays PAs and NPs by the office's state, neither is a visit at an office in the other state. A procedure denied beside one worth more that the payer paid the same day is the day's second procedure: worth the payer's share for a later procedure (Medicare's is half). That holds when Medicare split the claim in two (remark MA15) and paid the other procedure on the other part, as with a lesion billed twice, one line denied as the other's duplicate: reopened, the denied lesion is paid at half.
+ 5. Follow-ups appear on Today as their own step once something sent more than 30 days ago is still unpaid, counted from the day it was sent to today. While the remittances are behind they still appear, with a line saying so: check EMA or the payer's portal before asking the payer again.
+ 6. To look up one claim, type its claim ID (as EMA shows it; the start of it is enough) or the payer's claim number in "Find a claim" at the top. It opens every remittance the payers sent for that bill, oldest first, line by line with every adjustment and remark in words, whatever its status, plus the EMA rows; "Export every line" saves it as a spreadsheet. From an item, "See the whole claim" does the same.
+ 7. The category tabs (Denials, Bundling & modifiers, Downcoding, Contracts & underpayment) show the same work by category. The red number on a tab is what closes there within 7 days. On each page the boxes at the top filter the list (closes in 7 days, window open, to decide, sent, window closed); a line under "What to do" lists one kind of work, and clicking it lists those items and the reasons behind them. "Start with what closes first" opens the first item. A click on the red number opens just those items. Fees & takebacks opens on the takebacks of the last 90 days, to check against the payer's letter; "Payment fees" lists each payer that took fees, and opening one gives its letter asking for direct deposit with no fee. Send it, then press "Mark asked".
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 33bc3bd831b39dabd8bd692c7d2b38cb28fae81b..0d3148b92d0dd95f1096b53fc7b20e56bb6d8bd2 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -878,6 +878,27 @@ def answer_price(charge: int | None, adj) -> int | None:
+     return price
+ 
+ 
++def answer_price_words(charge: int | None, adj) -> str:
++    """answer_price's figure as a person checks it to the cent: the charge and each cut the answer took off it, with its
++    amount (merge batch C's review, 14 Dec 2026: a price of $56.00 said only "the charge less its contractual reduction",
++    while $182.00 less the $70.00 CO-45 is $112.00; the $56.00 CO-59 cut was never named)."""
++    rows = [(str(g or "").upper(), str(rc or "").upper(), int(a or 0)) for g, rc, a in (adj or ())]
++    contractual = sum(a for g, rc, a in rows if g == "CO" and rc == "45")
++    cut = sum(a for g, rc, a in rows if g == "CO" and rc == "59")
++    words = f"the charge of ${int(charge or 0) / 100:,.2f} less its contractual reduction (CO-45) of ${contractual / 100:,.2f}"
++    return words + (f" and its multiple-procedure cut (CO-59) of ${cut / 100:,.2f}" if cut else "")
++
++
++ORDINARY_OPENERS = frozenset(("The", "A", "An", "Its", "What", "Half", "Typical", "Other", "Every", "No", "This", "Least"))
++
++
++def mid_sentence(text: str) -> str:
++    """A basis continued inside a sentence: its first letter in lower case only where its first word is an ordinary word
++    ("The least ...", "Typical ..."), never a payer's or a plan's name ("Anthem / BCBS usual 2026 rate", not "anthem")."""
++    t = str(text or "")
++    return t[:1].lower() + t[1:] if t.split(" ", 1)[0] in ORDINARY_OPENERS else t
++
++
+ SECOND_RATE_MIN_LINES = 5        # a lower amount the payer allowed this often for a code is a rule of the payer's, not a one-off
+ PRODUCT_MIN_LINES = 3            # a product's own amount for a code (_own_product_amount) needs this many of its lines
+ DAY_RATE_MIN_LINES = 3           # a split day's top procedure is sized by its year's rate when this many of that year's lines show it
+@@ -4827,7 +4848,7 @@ class Detector:
+                 return charge, f"{basis}; the charge billed, the most it can bring"
+             if floor and (got or 0) < floor * max(units, 1):
+                 got, why = int(round(floor * max(units, 1))), (f"the least {self._base(l) or 'the payer'} has paid for {code} in "
+-                                                               f"this setting (${floor / 100:,.2f}), above {why[0].lower() + why[1:]}")
++                                                               f"this setting (${floor / 100:,.2f}), above {mid_sentence(why)}")
+                 if 0 < charge < got:
+                     got, why = charge, f"{why}, capped at the line's charge"
+             return got, (f"{basis}; {why}" if is_unlisted(code) else why)
+@@ -4847,9 +4868,9 @@ class Detector:
+         price = answer_price(l.get("charge_cents"), self.adj.get(l["line_key"], []))
+         if not price or (exp is not None and price >= exp):
+             return exp, basis
+-        why = (f"the payer's own price on this answer, ${price / 100:,.2f}: the charge less its contractual reduction (CO-45), the "
+-               "rest denied")
+-        return price, (f"{why}; below {basis[:1].lower() + basis[1:]}" if exp is not None and basis else why)
++        why = (f"the payer's own price on this answer, ${price / 100:,.2f}: "
++               f"{answer_price_words(l.get('charge_cents'), self.adj.get(l['line_key'], []))}, the rest denied")
++        return price, (f"{why}; below {mid_sentence(basis)}" if exp is not None and basis else why)
+ 
+     SIBLING_DAYS = 60       # the same patient's same service this near in date is on the plan's fee schedule of the time
+ 
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index d5c657dd56455d982504d0b222d7b564f69cdb9c..b8858c202fe7401554e0fd802998d16e8ea598b4 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -3992,11 +3992,11 @@ def _expected(f: dict, fx: dict, story: dict | None = None) -> tuple[int, str |
+     if f.get("category") in ("denial", "bundling") and f.get("line_key"):
+         # the price the payer put on the item's own line on its answer, as detection sizes the line's denial (detect.answer_price):
+         # the list and the drawer read one rule. Only a line's item: a whole claim's lines are each a price of their own
+-        from .detect import answer_price
++        from .detect import answer_price, answer_price_words
+         for x in S.own_rows(fx):
+             price = answer_price(x.get("charge"), x.get("adj"))
+             if price and price <= exp:
+-                exp, basis = price, "the 835's allowed amount (charge less CO-45)"
++                exp, basis = price, f"the 835's allowed amount ({answer_price_words(x.get('charge'), x.get('adj'))})"
+     if f.get("signal") == "EMA_DENIED" and fx["ema"]["lines"]:
+         pay_day = f.get("payment_date")
+         took = sum((z["contr"] or 0) + (z["nonc"] or 0) for z in fx["ema"]["reasons"]
+diff --git a/tests/test_expected_amounts.py b/tests/test_expected_amounts.py
+index 1cdb800423f24bcb7e8096c2e5d9f571b75fcefb..16bc7ecec1ec2a0917b874e2ce621bb33f710f87 100644
+--- a/tests/test_expected_amounts.py
++++ b/tests/test_expected_amounts.py
+@@ -934,6 +934,46 @@ def test_a_denied_procedure_its_own_answer_priced_as_a_first_is_not_cut_by_the_d
+     w.store.close()
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("cas, words, absent", [
++    ("CAS*CO*45*70.00~CAS*OA*4*112.00~", ["the payer's own price on this answer, $112.00", "the charge of $182.00",
++                                          "contractual reduction (CO-45) of $70.00"], ["CO-59"]),
++    ("CAS*CO*45*70.00~CAS*CO*59*56.00~CAS*OA*4*56.00~", ["the payer's own price on this answer, $56.00", "the charge of $182.00",
++                                                         "contractual reduction (CO-45) of $70.00",
++                                                         "multiple-procedure cut (CO-59) of $56.00"], []),
++])
++def test_a_priced_denials_proof_names_every_cut_of_its_price_to_the_cent(tmp_path, kind, cas, words, absent):
++    """Merge batch C's review (L1, 14 Dec 2026): a 17111 charged $182.00 that its answer priced at $56.00 ($70.00 contractual
++    reduction, CO-45, and a $56.00 multiple-procedure cut, CO-59, the rest denied) is sized at $56.00, rightly, but its proof
++    said only "the charge less its contractual reduction (CO-45)": $182.00 less $70.00 is $112.00, so a person could not
++    check the item to the cent. The item's basis and the drawer's both name the charge and each cut with its amount. The
++    basis it is held below keeps the payer's name as written ("Anthem", never "anthem")."""
++    from remitwatch import story
++    w = World(tmp_path, kind)
++    w.remit(usual("17111", "182.00", "124.60", 100) + usual("11313", "250.00", "156.20", 150), "20260320")
++    lines = sv("11313", "250.00", "156.20", 1, "CAS*CO*45*93.80~", DOS, allowed="156.20") + sv("17111", "182.00", "0.00", 1, cas, DOS, mods="59")
++    w.remit([clm("CB0000760C017", "1", "432.00", "156.20", lines, who=who(760), payer_ctl="DN760", dos=DOS)], "20260420")
++    w.run()
++    got = w.rows("patient_control_number='CB0000760C017' AND procedure_code='17111'")
++    assert len(got) == 1
++    basis = ev(got[0])["basis"]
++    print(basis)
++    for x in words:
++        assert x in basis, (x, basis)
++    for x in absent:
++        assert x not in basis, (x, basis)
++    assert "anthem" not in basis, basis
++    nxt = story.explain(w.store.conn, got[0]["finding_id"], today="2026-09-01")["next_step"]
++    drawer = nxt.get("expected_basis") or ""
++    print(drawer)
++    assert nxt["expected_cents"] == got[0]["shortfall_cents"]
++    for x in words[1:]:
++        assert x in drawer, (x, drawer)
++    for x in absent:
++        assert x not in drawer, (x, drawer)
++    w.store.close()
++
++
+ AETNA = {"payer": "AETNA", "payer_id": "AETTEST"}
+ 
+ 
+-- 
+2.43.0
+

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 16:16:32 +0000
-Subject: [PATCH 4/4] The reversed-share rule's test: a later answer's own
+Subject: [PATCH 4/5] The reversed-share rule's test: a later answer's own
  contractual adjustment is no person taking the share off
 
 A guard for the outcome rule of three commits back, on the path the review named: an item about a share a payer's

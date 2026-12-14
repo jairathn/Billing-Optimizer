@@ -1,0 +1,587 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 08:52:42 +0000
+Subject: [PATCH 83/89] A person's Started keeps the later window's work in its
+ packet, kind, export and fax
+
+After a person's Started and the next analysis, a corrected claim's denial past
+its payer's corrected-claim limit is stored under person_started with its later
+window 'appeal'. route_of and the step kept the dispute ("Build the appeal
+packet"), but appeals.late_dispute, api._letter_kind, insights.work_type and
+kind_sql and today.js signalKindFor read the later window under open_late only:
+the packet was a corrected claim's, the kind "Fix and resubmit", the export
+"resubmit as a corrected claim" and the fax held as a corrected claim. The same
+held the other way round for an appeal's denial past its window to appeal.
+
+states.LATE_KIND_RULES names the rules route_of reads the later window under
+(open_late, a person's Started or reopen, a follow-up with nothing sent, a
+claim sent again unchanged, Medicare's own denial another payer answered);
+every reader of the kind, packet, What to do and fax reads it under them, and
+the brief carries it for the rows. A test checks the set against route_of.
+
+The merge review of 14 Dec 2026, M1.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                      |   2 +-
+ remitwatch/api.py                       |  12 +-
+ remitwatch/appeals.py                   |  20 +-
+ remitwatch/insights.py                  |  43 ++--
+ remitwatch/states.py                    |  12 ++
+ remitwatch/static/today.js              |  19 +-
+ tests/late_kind_row_check.js            |  14 ++
+ tests/test_late_window_after_started.py | 258 ++++++++++++++++++++++++
+ 8 files changed, 343 insertions(+), 37 deletions(-)
+ create mode 100644 tests/test_late_window_after_started.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 59d8ecc76423758b0680bb1342e6292f72982173..d2182a3741b476eebf635abee5b2a1aaf082225a 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1447,7 +1447,7 @@ A claim fixed and sent again runs on a different clock from an appeal. Where the
+ 
+ A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day (the export's "File by" is the same day, and its "What to do" the corrected claim), and its next step says not to appeal and what the corrected claim changes. "Fax it to the payer" holds it: no appeal is faxed for it. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. For a procedure the payer put inside another surgery's global period (CO-97 with N525, or with M144 after an earlier surgery on file), it is modifier 79, never 59 or XS, as the appeal argued; for a procedure bundled into a service of the same day, it is XS (or 59) where the note shows a separate lesion or site. The item's last day is the same as before.
+ 
+-The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance; Humana Medicare Advantage takes a corrected claim within one year of the date of service and a claim dispute within 18 months of its answer). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. A person's Started keeps the dispute, dated by the dispute window. Where that corrected-claim limit is an estimate, not confirmed for the payer (for example a guide's example of an agreement's limit, marked "not confirmed" in the filing window), the step and the export say so: if the participation agreement allows a corrected claim later, send one instead. Where the limit on file only stands in for the participation agreement's own, which is not on file (UnitedHealthcare's and the Federal Employee Program's, marked `agreement` in `CORRECTED_RULES`: the date shown is a common 90 days), the step says that too, and asks first to check the agreement: if its limit has not passed, send the corrected claim with the fix; if it has, the dispute (the review of 11 Dec 2026). Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. A visit with modifier 57 beside a 90-day procedure is disputed as billed where the note records the decision to operate at that visit, or with modifier 25 in place of 57 where it shows a separate problem instead. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79; modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period; modifier 25 added to a visit billed with no modifier beside a same-day procedure, or 24 for a post-op visit with no procedure that day, only where the note shows a problem unrelated to the surgery; or what a missing-information remark says the claim lacked: the diagnosis of the condition treated, listed first (remark M76 or MA65, among others; the step, the letter and the export read one table of these remarks), the billing provider's taxonomy, or the referring or ordering provider's name and NPI. Its packet and the export say the same, and the packet never says the claim was billed correctly. A remark that asks only for records is disputed as billed, with the records. The item's last day is the same as before. Traditional Medicare (a claim returned as unprocessable, MA130, has no appeal rights) keeps its own routes, and a payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before. An item analysed before detection kept which route its last day belongs to is read the same way from the payer's rules.
++The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance; Humana Medicare Advantage takes a corrected claim within one year of the date of service and a claim dispute within 18 months of its answer). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. A person's Started keeps the dispute, dated by the dispute window, after the next analysis too: its step, its packet, its kind of work in every list and count, the export's What to do and the fax from its panel stay the dispute's (the review of 14 Dec 2026). The same holds the other way round, for an appeal's denial a person started past its window to appeal (a corrected claim), and under the other rules that keep a denial's own work (a person's reopen, a follow-up date with nothing sent since the answer, a claim sent again unchanged). Where that corrected-claim limit is an estimate, not confirmed for the payer (for example a guide's example of an agreement's limit, marked "not confirmed" in the filing window), the step and the export say so: if the participation agreement allows a corrected claim later, send one instead. Where the limit on file only stands in for the participation agreement's own, which is not on file (UnitedHealthcare's and the Federal Employee Program's, marked `agreement` in `CORRECTED_RULES`: the date shown is a common 90 days), the step says that too, and asks first to check the agreement: if its limit has not passed, send the corrected claim with the fix; if it has, the dispute (the review of 11 Dec 2026). Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. A visit with modifier 57 beside a 90-day procedure is disputed as billed where the note records the decision to operate at that visit, or with modifier 25 in place of 57 where it shows a separate problem instead. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79; modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period; modifier 25 added to a visit billed with no modifier beside a same-day procedure, or 24 for a post-op visit with no procedure that day, only where the note shows a problem unrelated to the surgery; or what a missing-information remark says the claim lacked: the diagnosis of the condition treated, listed first (remark M76 or MA65, among others; the step, the letter and the export read one table of these remarks), the billing provider's taxonomy, or the referring or ordering provider's name and NPI. Its packet and the export say the same, and the packet never says the claim was billed correctly. A remark that asks only for records is disputed as billed, with the records. The item's last day is the same as before. Traditional Medicare (a claim returned as unprocessable, MA130, has no appeal rights) keeps its own routes, and a payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before. An item analysed before detection kept which route its last day belongs to is read the same way from the payer's rules.
+ 
+ A modifier denial the payer itself pays as billed. Some plans deny a line for a missing or wrong modifier (CO-16 with N822, for example a visit billed with modifier 57 on a surgery day) and later pay most such lines as billed: on the original claim, the modifier unchanged, with no corrected claim. Detection reads each payer's own record for the denial: its other lines of the same code (every level of an office visit counts) with the same modifiers, denied with the same reason and remark, then paid as billed by a later answer, against those it paid only once corrected (a replacement claim, or other modifiers). Where it paid at least three as billed, and more than it paid once corrected, the new denial is not a billing error to correct. Its step asks the payer to reprocess the line as billed, with the visit note, names how many it paid that way and the newest one, says one request can list every denial like it still open, and says not to send a corrected claim changing the modifier. Its kind of work is "Appeal with the visit note", its date is the payer's window to dispute, and its packet is a dispute that names the payer's record. If that window closes while a later corrected-claim limit is still open, a corrected claim goes only where the note shows the modifier was wrong; otherwise the item is let go. A payer that paid the earlier ones only once corrected, fewer than three, another payer's record, Medicare Part B (its clerical fixes have their own routes) and a payer that takes no appeal of a claim denial keep the corrected claim, as before. A visit billed with 57 on a day whose procedures all have a 0- or 10-day global period never takes the payer's record of its major surgery days: 57 (the decision for a major surgery) does not apply to that day, so its step is the corrected claim changing 57 to 25, naming the day's procedures. Its packet's correction instructions and the export's "What to do" say the same: 25 in place of 57, never a modifier added beside it. Medicare Part B makes that change by a reopening, and its step says so. The Worklist export's "What to do" reads the same evidence as the step for a modifier denial and a visit billed with no modifier, so it says what the item box says: the line as billed, the 79 a paid line of the same claim carries, 25 in place of 57, or 24 for a post-op visit.
+ 
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index c80b8b14eb4291a688f6b8f184c319e873e5504f..3dd4b26cc3c405c8da5058e0ff44fd50b3c996d0 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -5754,7 +5754,7 @@ def _appealable_cond() -> tuple[str, list]:
+     call a follow-up or a check first (states.WORK_AGAIN) is one of them still: the bulk rule leaves it out and the Left
+     out line names it (api._bulk_rule, _left_out_reason), never silently (the review of 11 Dec 2026). This is the send's
+     own kind (_letter_kind) for every item the list holds: the bulk list and its Left out line take only items inside their
+-    own window, so a later window's kind (open_late) never applies to them."""
++    own window, so a later window's kind (states.LATE_KIND_RULES) never applies to them."""
+     from . import fax
+     from .insights import kind_sql
+     parts, params = [], []
+@@ -6498,14 +6498,16 @@ def _vouch(f: dict) -> dict | None:
+ 
+ def _letter_kind(f: dict) -> str:
+     """The kind of work (insights.work_type) a fax from the item's panel or the bulk list is checked against: its signal's,
+-    or, for an item open only under a later window (states' open_late), that window's, as every list reads it: a corrected
+-    claim's denial past its corrected-claim limit is a dispute a letter carries, and an appeal's denial past its window to
+-    appeal is a corrected claim sent from EMA, never an appeal (review of 11 Dec 2026). A rule that puts an item back in Work
++    or, for an item open only under a later window (states' open_late, or another rule route_of reads that window under:
++    states.LATE_KIND_RULES, a person's Started among them), that window's, as every list reads it: a corrected claim's
++    denial past its corrected-claim limit is a dispute a letter carries, and an appeal's denial past its window to appeal is
++    a corrected claim sent from EMA, never an appeal (reviews of 11 and 14 Dec 2026). A rule that puts an item back in Work
+     now for a check or a follow-up (states.WORK_AGAIN) is not read here: the send's own holds stop such an item (its
+     appeal_block), and a person's "Checked: still unpaid" lifts them."""
+     from .insights import work_type
++    from .states import LATE_KIND_RULES
+     rule = f.get("state_rule")
+-    return work_type(f.get("signal"), f.get("actionable"), f.get("carc"), rule if rule == "open_late" else None, f.get("late_kind"))
++    return work_type(f.get("signal"), f.get("actionable"), f.get("carc"), rule if rule in LATE_KIND_RULES else None, f.get("late_kind"))
+ 
+ 
+ @app.post("/api/appeals/send", dependencies=[Depends(require_xhr)])
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index cc3f7dd08612441df8cc0116a4ab70836bfd700f..5031c60a3e869480e7cc53a2a79ffa6151bafebe 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -508,11 +508,13 @@ def _cost_share_words(ev: dict) -> str:
+ 
+ def late_fix(f: dict) -> bool:
+     """An appeal's (or a check's) denial open only under its payer's later corrected-claim window (states' open_late with the
+-    late window 'corrected', as the analysis stored it: past its window to appeal): worked by a corrected claim, never an
+-    appeal, as its kind of work says in every list (insights.work_type, LATE_FIX_FROM; the review of 11 Dec 2026: the export
+-    said "Fix and resubmit" beside the signal's appeal)."""
++    late window 'corrected', as the analysis stored it: past its window to appeal), or under any rule route_of reads that
++    window under (states.LATE_KIND_RULES: a person's Started keeps it): worked by a corrected claim, never an appeal, as its
++    kind of work says in every list (insights.work_type, LATE_FIX_FROM; the review of 11 Dec 2026: the export said "Fix and
++    resubmit" beside the signal's appeal)."""
+     from .insights import LATE_FIX_FROM, LATE_FIX_NOT, work_type
+-    return (f.get("state_rule") == "open_late" and f.get("late_kind") == "corrected" and f.get("signal") not in LATE_FIX_NOT
++    from .states import LATE_KIND_RULES
++    return (f.get("state_rule") in LATE_KIND_RULES and f.get("late_kind") == "corrected" and f.get("signal") not in LATE_FIX_NOT
+             and work_type(f.get("signal"), f.get("actionable"), f.get("carc")) in LATE_FIX_FROM)
+ 
+ 
+@@ -584,9 +586,11 @@ def limit_unconfirmed(f: dict) -> bool:
+ 
+ def late_dispute(f: dict) -> bool:
+     """A corrected claim's denial open only under its payer's later window to dispute the answer (states' open_late with the
+-    late window 'appeal', as the analysis stored it: past the payer's corrected-claim limit). Its packet is a dispute of the
+-    answer, never a corrected claim the payer no longer takes (the judge read of 11 Dec 2026)."""
+-    return (f.get("actionable") == "correct_and_resubmit" and f.get("state_rule") == "open_late" and f.get("late_kind") == "appeal"
++    late window 'appeal', as the analysis stored it: past the payer's corrected-claim limit), or under any rule route_of reads
++    that window under (states.LATE_KIND_RULES: a person's Started keeps the dispute, the review of 14 Dec 2026, M1). Its
++    packet is a dispute of the answer, never a corrected claim the payer no longer takes (the judge read of 11 Dec 2026)."""
++    from .states import LATE_KIND_RULES
++    return (f.get("actionable") == "correct_and_resubmit" and f.get("state_rule") in LATE_KIND_RULES and f.get("late_kind") == "appeal"
+             and f.get("signal") not in ("EMA_DENIED", "REJECTED_PRE_PAYER", "NOT_SENT"))
+ 
+ 
+@@ -741,7 +745,7 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
+             attachments += ["Complete progress note for the date of service, signed", "Procedure note for the same-day procedure"]
+     elif late_dispute(f) or as_billed(f):
+         # a corrected claim's denial past the payer's corrected-claim limit, open only under its window to dispute the answer
+-        # (states' open_late, late window 'appeal'), or a modifier denial the payer paid as billed on its other lines
++        # (states' open_late or a person's Started, late window 'appeal': late_dispute), or a modifier denial the payer paid as billed on its other lines
+         # (states.paid_as_billed): a dispute of the answer as billed, never the corrected claim
+         pab = as_billed(f)
+         mods = ",".join(m.strip() for m in str(f.get("modifiers") or "").split(",") if m.strip())
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index 4c9daf8764d1bdf05a30587ed02da8de14865b92..0935104eb793ea927488a461a26c5905c47880ff 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -198,7 +198,8 @@ SHORT_LABELS: dict[str, str] = {
+ # 'corrected', route_of's corrected route: an appeal's denial past its window to appeal, inside its payer's corrected-claim
+ # limit) takes a corrected claim, whatever its signal's own appeal or check (the judge read of 11 Dec 2026: "Appeal with the
+ # visit note" over a step that says not to appeal). A denial only EMA saw gets its EOB first (route eob_first): its own kind.
+-# today.js signalKindFor reads the same rule.
++# today.js signalKindFor reads the same rule. The same holds under every rule route_of reads the later window under
++# (states.LATE_KIND_RULES): a person's Started keeps the later window's work (the review of 14 Dec 2026, M1).
+ LATE_FIX_FROM = ("note", "rule", "check")
+ LATE_FIX_NOT = ("EMA_DENIED",)
+ # The other way round: a corrected claim's denial open only under its payer's later window to dispute the answer (open_late
+@@ -225,14 +226,15 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
+     later dispute window (LATE_DISPUTE_FROM), else what its signal's problem takes. A claim no payer ever answered stays
+     "chase" while its follow-up has had no answer either (states.STILL_UNANSWERED). `rule` is the item's state rule as the
+     run stored it (findings.state_rule) and `late` its later window's kind (findings.late_kind); kind_sql reads them the
+-    same way. No rule of WORK_AGAIN is open_late, so the two readings never meet on one item."""
+-    from .states import STILL_UNANSWERED, WORK_AGAIN
++    same way. The later window is read under the rules route_of works a denial by it under (states.LATE_KIND_RULES:
++    open_late, a person's Started, ...), none of them a rule of WORK_AGAIN, so the two readings never meet on one item."""
++    from .states import LATE_KIND_RULES, STILL_UNANSWERED, WORK_AGAIN
+     own = _signal_kind(signal, actionable, carc)
+     if rule and rule in WORK_AGAIN and not (own == "chase" and rule in STILL_UNANSWERED):
+         return WORK_AGAIN[rule]
+-    if rule == "open_late" and late == "corrected" and own in LATE_FIX_FROM and signal not in LATE_FIX_NOT:
++    if rule in LATE_KIND_RULES and late == "corrected" and own in LATE_FIX_FROM and signal not in LATE_FIX_NOT:
+         return "fix"
+-    if rule == "open_late" and late == "appeal" and own in LATE_DISPUTE_FROM and signal not in LATE_DISPUTE_NOT:
++    if rule in LATE_KIND_RULES and late == "appeal" and own in LATE_DISPUTE_FROM and signal not in LATE_DISPUTE_NOT:
+         return LATE_DISPUTE_TO
+     return own
+ 
+@@ -275,25 +277,30 @@ def kind_sql(kind: str, cols: Any = None) -> tuple[str, list]:
+     if not cols or "state_rule" not in cols:
+         return base, params
+     if "late_kind" in cols and (kind == "fix" or kind in LATE_FIX_FROM):
+-        # open only under a later corrected-claim window (work_type): a corrected claim, whatever the signal's own kind
+-        late = (f"(COALESCE(state_rule,'') = 'open_late' AND COALESCE(late_kind,'') = 'corrected' "
++        from .states import LATE_KIND_RULES
++        rules = f"COALESCE(state_rule,'') IN ({','.join('?' * len(LATE_KIND_RULES))})"
++        # open only under a later corrected-claim window, under a rule route_of reads it under (work_type): a corrected
++        # claim, whatever the signal's own kind
++        late = (f"({rules} AND COALESCE(late_kind,'') = 'corrected' "
+                 f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_FIX_NOT))}))")
++        late_p = list(LATE_KIND_RULES) + list(LATE_FIX_NOT)
+         # a corrected claim's denial open only under a later dispute window: a dispute with the note (work_type)
+-        dispute = (f"(COALESCE(state_rule,'') = 'open_late' AND COALESCE(late_kind,'') = 'appeal' "
++        dispute = (f"({rules} AND COALESCE(late_kind,'') = 'appeal' "
+                    f"AND COALESCE(signal,'') NOT IN ({','.join('?' * len(LATE_DISPUTE_NOT))}))")
++        dispute_p = list(LATE_KIND_RULES) + list(LATE_DISPUTE_NOT)
+         if kind == "fix":
+             parts = [_signal_kind_sql(k) for k in LATE_FIX_FROM]
+             base = f"(({base} AND NOT {dispute}) OR ({late} AND ({' OR '.join(p[0] for p in parts)})))"
+-            params = params + list(LATE_DISPUTE_NOT) + list(LATE_FIX_NOT) + [x for p in parts for x in p[1]]
++            params = params + dispute_p + late_p + [x for p in parts for x in p[1]]
+         else:
+             base = f"({base} AND NOT {late})"
+-            params = params + list(LATE_FIX_NOT)
++            params = params + late_p
+             if kind == LATE_DISPUTE_TO:
+                 parts = [_signal_kind_sql(k) for k in LATE_DISPUTE_FROM]
+                 base = f"({base} OR ({dispute} AND ({' OR '.join(p[0] for p in parts)})))"
+-                params = params + list(LATE_DISPUTE_NOT) + [x for p in parts for x in p[1]]
+-    # then the rules of WORK_AGAIN, none of them open_late: an item under one is of the kind it names, unless it is a claim
+-    # nobody answered whose rule still means no answer
++                params = params + dispute_p + [x for p in parts for x in p[1]]
++    # then the rules of WORK_AGAIN, none of them a rule of states.LATE_KIND_RULES: an item under one is of the kind it
++    # names, unless it is a claim nobody answered whose rule still means no answer
+     from .states import STILL_UNANSWERED, WORK_AGAIN
+     again = sorted(WORK_AGAIN)
+     mine = sorted(r for r, k in WORK_AGAIN.items() if k == kind)
+@@ -313,6 +320,11 @@ def _work_again() -> dict[str, str]:
+     return dict(WORK_AGAIN)
+ 
+ 
++def _late_kind_rules() -> list[str]:
++    from .states import LATE_KIND_RULES
++    return list(LATE_KIND_RULES)
++
++
+ def _still_unanswered() -> list[str]:
+     from .states import STILL_UNANSWERED
+     return sorted(STILL_UNANSWERED)
+@@ -1532,4 +1544,7 @@ def brief(conn: sqlite3.Connection, today: str | None = None) -> dict:
+             # an item back in Work now after its work: the kind its state rule names (states.WORK_AGAIN, work_type), for
+             # the rows' kind of work and their date's words (today.js kindFor, desk.js dueOf); and the rules under which a
+             # claim no payer ever answered stays "chase" (states.STILL_UNANSWERED)
+-            "work_again": _work_again(), "still_unanswered": _still_unanswered()}
++            "work_again": _work_again(), "still_unanswered": _still_unanswered(),
++            # the rules under which an item's later window decides its kind of work (states.LATE_KIND_RULES, work_type),
++            # for the rows' kind (today.js signalKindFor)
++            "late_kind_rules": _late_kind_rules()}
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 09f4486a93fc373c46b8f897ba1fc82aef2f6116..61a1caa564c968a01501793a53dfdbf3655988cf 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -6342,6 +6342,18 @@ def paid_as_billed(f: dict) -> dict | None:
+     return pab if f.get("actionable") == "appeal" and isinstance(pab, dict) and pab.get("n") else None
+ 
+ 
++# The state rules under which route_of works a denial by the later window it is open under (no earlier rule of route_of
++# takes them): open_late, and the rules a person's action or a date gives an item whose work is still the denial's own (a
++# person's Started or reopen, a follow-up date with nothing sent since the answer, a claim sent again unchanged, Medicare's
++# own denial another payer answered). Past a corrected claim's limit its work is the dispute, past the window to appeal a
++# corrected claim. The run stores that window's kind beside the rule (findings.late_kind), and every reader of the item's
++# kind of work, packet, What to do and fax reads it under these rules, as the step does (insights.work_type and kind_sql,
++# appeals.late_fix and late_dispute, api._letter_kind, today.js signalKindFor through the brief's late_kind_rules). The
++# review of 14 Dec 2026 (M1): a person's Started past a corrected claim's limit kept the dispute in its step, while its
++# packet, kind, export and fax went back to the corrected claim the payer no longer takes. None is a rule of WORK_AGAIN.
++LATE_KIND_RULES = ("open_late", "person_started", "person_reopened", NOTHING_SENT_RULE, RESEND_UNCHANGED_RULE, "medicare_open")
++
++
+ def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
+     """The kind of work the item takes, from its state and facts: appeal, corrected, call, post, bill_patient,
+     bill_secondary, refund, contract, policy, fees, eob_first, cob, rate, repricing, decide, wait, nothing. The one place it is
+diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
+index e00f863de3bf00b9a9dcfac5833c0f14f789264c..2c0c1145eb5494be8cc59688c8fd472959b1f6b0 100644
+--- a/remitwatch/static/today.js
++++ b/remitwatch/static/today.js
+@@ -73,19 +73,20 @@ function kindFor(b, r){
+   return again;
+ }
+ // the kind its signal names (ownKindFor), whatever its state says is due now, as the server's send reads it
+-// (api._letter_kind): an item open only under a later window goes by that window's work. One open only under a later
+-// corrected-claim window (open_late, late_kind 'corrected': insights.LATE_FIX_FROM) takes a corrected claim, whatever its
+-// signal's own appeal or check, except a denial only EMA saw (its EOB first); a corrected claim's denial open only under a
+-// later dispute window (late_kind 'appeal': insights.LATE_DISPUTE_FROM) takes a dispute with the note, except a denial only
+-// EMA saw and a claim that never reached a payer. A person's own appeal by fax goes by it, as the server's send does
++// (api._letter_kind): an item open only under a later window goes by that window's work, under the rules route_of reads it
++// under (b.late_kind_rules, states.LATE_KIND_RULES: open_late, a person's Started...; the review of 14 Dec 2026, M1). One
++// open only under a later corrected-claim window (late_kind 'corrected': insights.LATE_FIX_FROM) takes a corrected claim,
++// whatever its signal's own appeal or check, except a denial only EMA saw (its EOB first); a corrected claim's denial open
++// only under a later dispute window (late_kind 'appeal': insights.LATE_DISPUTE_FROM) takes a dispute with the note, except a
++// denial only EMA saw and a claim that never reached a payer. A person's own appeal by fax goes by it, as the server's send does
+ // (api.appeals_send): the item's panel offers its fax, its packet and its letter's preview by it, so an appeal sent again
+ // after every fax failed, or a letter a person sends after checking the item, is never refused by the page while the server
+ // takes it (the review of 11 Dec 2026). The lists, the counts and a bulk send go by kindFor. No rule of b.work_again is
+-// open_late, so the two readings never meet on one item.
++// one of b.late_kind_rules, so the two readings never meet on one item.
+ function signalKindFor(b, r){
+-  const k = ownKindFor(b, r);
+-  if(r.state_rule === 'open_late' && r.late_kind === 'corrected' && r.signal !== 'EMA_DENIED' && ['note', 'rule', 'check'].includes(k)) return 'fix';
+-  if(r.state_rule === 'open_late' && r.late_kind === 'appeal' && !['EMA_DENIED', 'REJECTED_PRE_PAYER', 'NOT_SENT'].includes(r.signal) && k === 'fix') return 'note';
++  const k = ownKindFor(b, r), late = ((b && b.late_kind_rules) || ['open_late']).includes(r.state_rule);
++  if(late && r.late_kind === 'corrected' && r.signal !== 'EMA_DENIED' && ['note', 'rule', 'check'].includes(k)) return 'fix';
++  if(late && r.late_kind === 'appeal' && !['EMA_DENIED', 'REJECTED_PRE_PAYER', 'NOT_SENT'].includes(r.signal) && k === 'fix') return 'note';
+   return k;
+ }
+ // the kind its signal's problem takes (insights._signal_kind): a modifier denial detection gives a dispute (its payer paid
+diff --git a/tests/late_kind_row_check.js b/tests/late_kind_row_check.js
+index 4b529de37c21bbc43aecbc152b27e2e12b3b1ded..86284d4039245e10c2ffc489c957a400a84252cd 100644
+--- a/tests/late_kind_row_check.js
++++ b/tests/late_kind_row_check.js
+@@ -5,6 +5,8 @@
+ // The other way round, a modifier denial past its plan's corrected-claim limit and open only under its window to dispute
+ // (late_kind 'appeal') is worked by a dispute: Appeal with the visit note, Dispute by that window; inside the limit it is Fix.
+ // A modifier denial the payer paid as billed on its other lines (actionable 'appeal') is the same dispute, whatever its window.
++// A person's Started keeps either later window's kind (the brief's late_kind_rules, states.LATE_KIND_RULES: the review of
++// 14 Dec 2026, M1), as the server's lists read it.
+ // Usage: node late_kind_row_check.js <static dir> <brief.json>. Exit 1 when one is wrong.
+ const fs = require('fs'), vm = require('vm'), path = require('path');
+ const read = f => fs.readFileSync(path.join(process.argv[2], f), 'utf8');
+@@ -36,6 +38,12 @@ const cases = {
+   // a modifier denial the payer paid as billed on its other lines: detection gives it a dispute (actionable 'appeal')
+   asbilled: row({ finding_id: 'l6', signal: 'DENIED_MISSING_MODIFIER', actionable: 'appeal', carc: '16', appeal_deadline: '2027-01-15',
+                   state_rule: 'open' }),
++  // a person's Started on each of the two, analysed again: the rule is the person's, the later window the run stored stays
++  started_dispute: row({ finding_id: 'l7', signal: 'DENIED_MISSING_MODIFIER', actionable: 'correct_and_resubmit', carc: '16',
++                         appeal_deadline: '2026-05-31', state_rule: 'person_started', status: 'in_progress', late_kind: 'appeal',
++                         late_until: '2027-04-06', closes_on: '2027-04-06', legal_deadline: '2027-04-06' }),
++  started_fix: row({ finding_id: 'l8', state_rule: 'person_started', status: 'in_progress', late_kind: 'corrected',
++                     late_until: '2027-04-01', closes_on: '2027-04-01', legal_deadline: '2027-04-01' }),
+ };
+ const cell = h => { const m = h.match(/<td class="day" title="([^"]*)"><span class="l1[^"]*">([^<]*)<\/span><span class="l2">([^<]*)<\/span>/);
+   return m ? { title: m[1], l1: m[2], l2: m[3] } : null; };
+@@ -49,6 +57,12 @@ const checks = {
+   dispute: out.dispute.kind === label('note') && /^Dispute by Apr 6/.test(out.dispute.due.l1) && ctx.kindFor(BRIEF, cases.dispute) === 'note',
+   fixing: out.fixing.kind === label('fix') && ctx.kindFor(BRIEF, cases.fixing) === 'fix',
+   asbilled: out.asbilled.kind === label('note') && ctx.kindFor(BRIEF, cases.asbilled) === 'note',
++  ...(BRIEF.late_kind_rules ? {
++    started_dispute: out.started_dispute.kind === label('note') && ctx.kindFor(BRIEF, cases.started_dispute) === 'note'
++      && ctx.signalKindFor(BRIEF, cases.started_dispute) === 'note',
++    started_fix: out.started_fix.kind === label('fix') && ctx.kindFor(BRIEF, cases.started_fix) === 'fix'
++      && ctx.signalKindFor(BRIEF, cases.started_fix) === 'fix',
++  } : {}),
+ };
+ console.log(JSON.stringify({ out, checks }));
+ process.exit(Object.values(checks).every(Boolean) ? 0 : 1);
+diff --git a/tests/test_late_window_after_started.py b/tests/test_late_window_after_started.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0488576fc194c90dbb14b3839089dacca08b0573
+--- /dev/null
++++ b/tests/test_late_window_after_started.py
+@@ -0,0 +1,258 @@
++"""
++A person's Started keeps the later window's work: its packet, its kind, its export and its fax (the review of the merge of
++list/states and list/story, 14 Dec 2026, M1).
++
++Past a corrected claim's limit, inside the payer's window to dispute the answer, a denial a corrected claim fixes is
++disputed (states' open_late, late window 'appeal'). A biller presses Started on it and the next analysis runs: the rule the
++run stores is then the person's (person_started), and the later window it stores beside it is still the dispute's
++(late_kind 'appeal'). The item's step still said "Do not send a corrected claim ... Dispute it with ..." and "Build the
++appeal packet", but the packet was a corrected claim's, its kind in every list and count was "Fix and resubmit", the
++Worklist's export said "resubmit as a corrected claim", and the fax from its panel was held as a corrected claim: each of
++them read the later window under open_late only. The other way round, an appeal's denial past its window to appeal is
++worked by a corrected claim whatever rule a person's action gave it.
++
++Now the state rules under which route_of reads the later window (states.LATE_KIND_RULES: open_late, a person's Started or
++reopen, a follow-up date with nothing sent, a claim sent again unchanged, Medicare's own denial another payer answered) are
++read the same way by insights.work_type and kind_sql, appeals.late_dispute and late_fix, api._letter_kind and today.js
++signalKindFor (the brief's late_kind_rules).
++
++Every claim, patient, payer and amount here is invented (tests/review3/r3helpers, tests/test_expected_amounts). Each test
++runs detection on the server's store file and on the compact in-memory store the serverless cycle builds, and the pages'
++tests serve both hosts (the server's store file, the serverless site's dashboard copy).
++"""
++from __future__ import annotations
++
++import csv
++import io
++import itertools
++import json
++import os
++import re
++import shutil
++import sqlite3
++import subprocess
++
++import pytest
++
++from remitwatch import appeals, insights, states, story
++from tests.test_dispute_after_corrected_limit import LATE, _item, _send, _send_site, _surgery_day
++from tests.test_expected_amounts import World
++
++KINDS = ["file", "compact"]
++HERE = os.path.dirname(os.path.abspath(__file__))
++
++
++def _started(w: World, f: dict, today: str) -> dict:
++    """A biller presses Started on the item, and the next analysis runs on the same day."""
++    from remitwatch import actions
++    assert actions.apply_status(w.store.conn, f["finding_id"], "in_progress", actor="Biller One", at=today + "T15:00:00+00:00")
++    w.store.conn.commit()
++    w.run(run_id="r2", today=today)
++    return dict(w.store.conn.execute("SELECT * FROM findings WHERE finding_id=?", (f["finding_id"],)).fetchone())
++
++
++def _with_ev(f: dict) -> dict:
++    return dict(f, evidence=json.loads(f["evidence"]) if isinstance(f.get("evidence"), str) else f.get("evidence"))
++
++
++def _kind(f: dict) -> str:
++    return insights.work_type(f["signal"], f["actionable"], f["carc"], f["state_rule"], f["late_kind"])
++
++
++def _listed_kind(w: World, f: dict) -> str:
++    """The kind the lists filter the item under (insights.kind_sql), on the analysed store itself."""
++    cols = {r[1] for r in w.store.conn.execute("PRAGMA table_info(findings)")}
++    got = [t["key"] for t in insights.WORK_TYPES
++           if w.store.conn.execute(f"SELECT 1 FROM findings WHERE finding_id=? AND {insights.kind_sql(t['key'], cols)[0]}",
++                                   [f["finding_id"]] + insights.kind_sql(t["key"], cols)[1]).fetchone()]
++    assert len(got) == 1, got
++    return got[0]
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_dispute_a_person_started_keeps_its_packet_kind_and_export_after_the_next_analysis(tmp_path, kind):
++    """The review's case: a modifier denial past the plan's corrected-claim limit, Started by a biller, then analysed again.
++    The step, the packet, the kind, the list it is filtered under and the export's What to do are the dispute's."""
++    from remitwatch import api
++    w = World(tmp_path, kind)
++    _surgery_day(w)
++    w.run(today=LATE)
++    before = _item(w)
++    assert (before["state_rule"], before["late_kind"]) == ("open_late", "appeal"), before["state_basis"]
++    f = _started(w, before, LATE)
++    try:
++        assert (f["work_state"], f["state_rule"], f["late_kind"]) == ("work_now", "person_started", "appeal"), f["state_basis"]
++        nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
++        assert nxt["route"] == "appeal" and "Dispute it with" in nxt["action"] and "build_packet" in nxt["buttons"], nxt
++        assert "frequency 7" not in nxt["action"], nxt["action"]
++        # the packet the step builds is the dispute, never a corrected claim the payer no longer takes
++        p = appeals.build_packet({"finding": _with_ev(f), "remit": {}, "claim": {}, "lines": []})
++        assert p["corrected_claim_instructions"] is None, p["corrected_claim_instructions"]
++        assert "Claim payment dispute: 99215-57 denied (16" in p["letter"], p["letter"][:400]
++        assert appeals.late_dispute(f) and not appeals.late_fix(f)
++        # its kind in every list, count and send, the list that holds it, and the export's What to do
++        assert _kind(f) == "note" and api._letter_kind(f) == "note" and _listed_kind(w, f) == "note"
++        said = appeals.next_step(_with_ev(f))
++        assert said and said.startswith("Do not send a corrected claim"), said
++        assert said == appeals.next_step(_with_ev(before)), (said, appeals.next_step(_with_ev(before)))
++    finally:
++        w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_an_appeal_a_person_started_past_its_window_stays_a_corrected_claim_after_the_next_analysis(tmp_path, kind):
++    """The other way round: a visit billed 24 denied as post-op care, past the plan's window to appeal and inside its year
++    for a corrected claim, Started by a biller, then analysed again: still a corrected claim, in its kind and its export."""
++    from remitwatch import api
++    from tests.test_corrected_claim_limit_late import LATE as LATE_FIX
++    from tests.test_corrected_claim_limit_late import _item as _visit_item
++    from tests.test_corrected_claim_limit_late import _postop_visit
++    w = World(tmp_path, kind)
++    _postop_visit(w)
++    w.run(today=LATE_FIX)
++    before = _visit_item(w)
++    assert (before["state_rule"], before["late_kind"]) == ("open_late", "corrected"), before["state_basis"]
++    f = _started(w, before, LATE_FIX)
++    try:
++        assert (f["state_rule"], f["late_kind"]) == ("person_started", "corrected"), f["state_basis"]
++        nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE_FIX)
++        assert nxt["route"] == "corrected" and "build_packet" not in nxt["buttons"], nxt
++        assert _kind(f) == "fix" and api._letter_kind(f) == "fix" and _listed_kind(w, f) == "fix"
++        assert appeals.late_fix(f) and not appeals.late_dispute(f)
++        assert appeals.next_step(_with_ev(f)) == appeals.LATE_FIX_NEXT
++    finally:
++        w.store.close()
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_each_hosts_export_and_fax_keep_the_dispute_a_person_started(host, tmp_path, monkeypatch):
++    """On each host: the Worklist's export says the dispute and names its kind, the list filtered by kind holds it, and the
++    fax from its panel works it as the dispute (here it stops only at the payer's fax number, which nobody has saved)."""
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _surgery_day(w)
++    w.run(today=LATE)
++    f = _started(w, _item(w), LATE)
++    assert f["state_rule"] == "person_started"
++    c = _send_site(w, host, tmp_path, monkeypatch, LATE)
++    table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist&status=open,in_progress").text)) if r["Code"] == "99215"]
++    labels = {t["key"]: t["label"] for t in insights.WORK_TYPES}
++    assert len(table) == 1 and table[0]["Kind of work"] == labels["note"], table
++    assert table[0]["What to do"].startswith("Do not send a corrected claim"), table[0]["What to do"]
++    assert f["finding_id"] in [r["finding_id"] for r in c.get("/api/findings?kind=note&status=open,in_progress&limit=50").json()["items"]]
++    assert f["finding_id"] not in [r["finding_id"] for r in c.get("/api/findings?kind=fix&status=open,in_progress&limit=50").json()["items"]]
++    r = _send(c, f["finding_id"])
++    assert (r["status"], r["kind"], r["code"]) == ("held", "note", "no_number"), r
++
++
++# the Work now rules whose route route_of decides by the item's own signal or by what the rule is for, never by a later
++# window, though route_of reaches its later-window reading for them with a denial: "open" is given only with no later window
++# (states._decide gives open_late then), "stored" is story's own name for a state with no rule stored, and the rest are the
++# rules of signals that are not denials (a takeback's fees, a fee schedule's repricing, the owner's contract questions, a
++# second payer's bill), whose routes go by those signals first
++NOT_LATE = {"open", "stored", "fees", "repricing", "owner_decision", "second_needs_new_answer"}
++
++
++def _work_now_rules() -> set[str]:
++    from remitwatch import mistakes
++    src = open(os.path.join(os.path.dirname(HERE), "remitwatch", "states.py")).read()
++    out = {"stored", "stored_person"}
++    for x in re.findall(r'put\("work_now", ([A-Za-z_."]+)', src):
++        out.add(x.strip('"') if x.startswith('"') else getattr(mistakes, x[2:]) if x.startswith("m.") else getattr(states, x))
++    return out
++
++
++def test_the_rules_that_keep_a_later_windows_work_are_the_ones_route_of_reads_it_under():
++    """states.LATE_KIND_RULES is exactly the Work now rules under which route_of works a denial by its later window (a
++    dispute past a corrected claim's limit, a corrected claim past the window to appeal), less NOT_LATE; none of them is a
++    rule of WORK_AGAIN, whose own kind comes first."""
++    fix = {"signal": "DENIED_MISSING_MODIFIER", "category": "denial", "actionable": "correct_and_resubmit", "carc": "16",
++           "payer_group": "Plan A", "payer_kind": "commercial"}
++    appeal = {"signal": "EM_BUNDLED_MOD24", "category": "bundling", "actionable": "appeal", "carc": "97", "payer_group": "Plan A",
++              "payer_kind": "commercial"}
++    rules = _work_now_rules()
++    assert "person_started" in rules and states.NOTHING_SENT_RULE in rules and len(rules) > 30, sorted(rules)
++    late = set()
++    for rule in rules:
++        got = [states.route_of({"item": f, "outcome": {}}, {"work_state": "work_now", "rule": rule,
++                                                           "late_window": {"process": p, "date": "2027-01-01"}})
++               for f, p in ((fix, "appeal"), (appeal, "corrected"))]
++        if got == ["appeal", "corrected"]:
++            late.add(rule)
++    assert late - NOT_LATE == set(states.LATE_KIND_RULES), sorted(late - NOT_LATE)
++    assert not set(states.LATE_KIND_RULES) & set(states.WORK_AGAIN)
++
++
++def test_work_type_reads_the_later_window_under_every_such_rule_and_nothing_else_moves():
++    for rule in states.LATE_KIND_RULES:
++        assert insights.work_type("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16", rule, "appeal") == "note", rule
++        assert insights.work_type("EM_BUNDLED_MOD24", "appeal", "97", rule, "corrected") == "fix", rule
++        f = {"signal": "DENIED_MISSING_MODIFIER", "actionable": "correct_and_resubmit", "carc": "16", "state_rule": rule}
++        assert appeals.late_dispute(dict(f, late_kind="appeal")) and not appeals.late_dispute(dict(f, late_kind="corrected"))
++        g = {"signal": "EM_BUNDLED_MOD24", "actionable": "appeal", "carc": "97", "state_rule": rule}
++        assert appeals.late_fix(dict(g, late_kind="corrected")) and not appeals.late_fix(dict(g, late_kind="appeal"))
++    # a rule outside them keeps its signal's kind, or its own (WORK_AGAIN); a denial only EMA saw keeps its own
++    assert insights.work_type("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16", "bill_patient", "appeal") == "fix"
++    assert insights.work_type("DENIED_MISSING_MODIFIER", "correct_and_resubmit", "16", "follow_up_due", "appeal") == "follow"
++    assert insights.work_type("EMA_DENIED", "correct_and_resubmit", "16", "person_started", "appeal") == "fix"
++    assert not appeals.late_dispute({"signal": "DENIED_MISSING_MODIFIER", "actionable": "correct_and_resubmit", "carc": "16",
++                                     "state_rule": "bill_patient", "late_kind": "appeal"})
++
++
++def test_each_kind_lists_exactly_the_items_it_counts_under_every_such_rule():
++    """For every kind of work, the rows insights.kind_sql selects are the rows insights.work_type names that kind, under
++    every Work now rule and later window, so a count and the list it opens agree; every row is of exactly one kind."""
++    from tests.test_dispute_after_corrected_limit import SIGNALS
++    c = sqlite3.connect(":memory:")
++    c.execute("CREATE TABLE findings (id INTEGER PRIMARY KEY, signal TEXT, actionable TEXT, carc TEXT, state_rule TEXT, late_kind TEXT)")
++    rows = []
++    more = [("EM_BUNDLED_MOD24", "appeal", "97"), ("EMA_DENIED", "appeal", "97"), ("DENIED_AUTH", "appeal", "197")]
++    for i, ((sig, act, carc), rule, late) in enumerate(itertools.product(
++            list(SIGNALS) + more, [None] + sorted(_work_now_rules()), [None, "corrected", "appeal", "reopening"])):
++        c.execute("INSERT INTO findings VALUES (?,?,?,?,?,?)", (i, sig, act, carc, rule, late))
++        rows.append((i, insights.work_type(sig, act, carc, rule, late)))
++    cols = {r[1] for r in c.execute("PRAGMA table_info(findings)")}
++    seen: dict[int, list[str]] = {}
++    for t in insights.WORK_TYPES:
++        cond, params = insights.kind_sql(t["key"], cols)
++        got = {r[0] for r in c.execute(f"SELECT id FROM findings WHERE {cond}", params)}
++        assert got == {i for i, k in rows if k == t["key"]}, t["key"]
++        for i in got:
++            seen.setdefault(i, []).append(t["key"])
++    assert all(len(v) == 1 for v in seen.values()) and len(seen) == len(rows)
++
++
++def test_the_brief_carries_the_rules_for_the_rows():
++    """today.js signalKindFor reads the rules from the brief (late_kind_rules), as the server reads them."""
++    from tests.test_selfcheck import Kind
++    import tempfile
++    with tempfile.TemporaryDirectory() as d:
++        k = Kind("file", __import__("pathlib").Path(d))
++        try:
++            b = insights.brief(k.conn, "2026-12-14")
++        finally:
++            k.store.close()
++    assert b["late_kind_rules"] == list(states.LATE_KIND_RULES), b.get("late_kind_rules")
++
++
++def test_the_row_keeps_the_dispute_and_the_corrected_claim_a_person_started():
++    """today.js kindFor (tests/late_kind_row_check.js): a dispute and a corrected claim a person started keep their later
++    window's kind on the row, as the server's lists do."""
++    node = shutil.which("node")
++    if not node:
++        pytest.skip("node is not installed")
++    brief = {"today": "2026-12-31", "work_types": insights.WORK_TYPES, "claim_kinds": {}, "work_again": states.WORK_AGAIN,
++             "late_kind_rules": list(states.LATE_KIND_RULES),
++             "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
++                        for k, v in insights.SIGNAL_LABELS.items()}}
++    path = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"late_started_brief_{os.getpid()}.json")
++    with open(path, "w") as fh:
++        json.dump(brief, fh)
++    try:
++        r = subprocess.run([node, os.path.join(HERE, "late_kind_row_check.js"), os.path.join(os.path.dirname(HERE), "remitwatch", "static"), path],
++                           capture_output=True, text=True, timeout=60)
++    finally:
++        os.remove(path)
++    assert r.returncode == 0, r.stdout + r.stderr
++    checks = json.loads(r.stdout)["checks"]
++    assert checks.get("started_dispute") and checks.get("started_fix"), checks
++
+-- 
+2.43.0
+

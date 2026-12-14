@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 08:08:03 +0000
+Subject: [PATCH 82/89] Docs: Ask's paragraph on names off says "a sent
+ claim's" numbers, never a number the code does not hold
+
+The docs commit before this one wrote "an 837's authorization and referral numbers" into Ask's section of
+docs/OPERATIONS.md. tests/test_docs.py checks that every number that section states is one of the code's limits, and 837
+is none: the sentence now says "a sent claim's authorization and referral numbers". Wording only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 5159bd5c42f5c33bc3fe5c52fcd0267d6c2d0a43..59d8ecc76423758b0680bb1342e6292f72982173 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -748,8 +748,8 @@ when the question has less time left, and one value it builds is held to 5 MB. A
+ all as a PDF, 5,000 as a Word document and 20,000 as a workbook or CSV.
+ 
+ What it reads is what the person asking may see on the pages: patients' names and ids only where the site shows names
+-(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, an 837's authorization and referral numbers and an item's evidence
+-included, which can copy a Medicare takeback's reference, and a typed name or id is masked before the model sees it:
++(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, a sent claim's authorization and referral numbers and an item's
++evidence included, which can copy a Medicare takeback's reference, and a typed name or id is masked before the model sees it:
+ a patient's name the store holds however it is typed (in any case, with or without its accents, with its own letters such as Đ, Ł or Ø, with a phone's apostrophe, part
+ of a double surname, a name made only of everyday words, held as its pairs of words, or a word of everyday English
+ beside a name the store holds, which goes with the name), anything shaped like a claim or member id (typed in groups
+-- 
+2.43.0
+

@@ -1,0 +1,402 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 16:01:09 +0000
+Subject: [PATCH 58/89] Past a corrected-claim limit, a visit sent with no
+ modifier is disputed with the 25, never as billed
+
+Past a plan's corrected-claim limit, a corrected claim's denial is disputed. A visit billed with no
+modifier beside a same-day procedure, which the rule itself names as missing its 25, was disputed "as
+billed": the step asked the plan to reprocess the claim as billed, the letter "Fax it to the payer"
+sends said "The claim was billed correctly", and the export said the same. As billed is what the plan
+denied. The same held for a claim a missing-information remark says went out without a diagnosis
+(M76), a referring provider (N286) or the billing provider's taxonomy (N255).
+
+Now the dispute asks for the change the item's own facts name, in the step, the letter and the
+export's "What to do": modifier 25 added to the visit; 24 for a post-op visit with no procedure that
+day, only where the note shows a problem unrelated to the surgery; or the diagnosis of the condition
+treated listed first, the referring or ordering provider's name and NPI, or the billing provider's
+taxonomy as enrolled, each left for a person to fill in. The packet never says the claim was billed
+correctly. A remark that asks only for records is still disputed as billed, with the records, and
+inside the corrected-claim limit nothing changes. The referring and ordering provider remarks get
+their texts, so the letter names them. Tested on the file store, the compact store, and through the
+site on both hosts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                          |   2 +-
+ remitwatch/appeals.py                       | 102 +++++++++++++-
+ remitwatch/codes.py                         |   2 +
+ remitwatch/story.py                         |  30 +++-
+ tests/test_dispute_after_corrected_limit.py | 143 ++++++++++++++++++++
+ 5 files changed, 271 insertions(+), 8 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index c03e0e1291dfe81a0d8392adee2cb0c7a0e58bfb..e48a41f6bcad4e0d344bd0f83383f1136eefe387 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1226,7 +1226,7 @@ A claim fixed and sent again runs on a different clock from an appeal. Where the
+ 
+ A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day (the export's "File by" is the same day, and its "What to do" the corrected claim), and its next step says not to appeal and what the corrected claim changes. "Fax it to the payer" holds it: no appeal is faxed for it. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. For a procedure the payer put inside another surgery's global period (CO-97 with N525, or with M144 after an earlier surgery on file), it is modifier 79, never 59 or XS, as the appeal argued; for a procedure bundled into a service of the same day, it is XS (or 59) where the note shows a separate lesion or site. The item's last day is the same as before.
+ 
+-The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. Where that corrected-claim limit is an estimate, not confirmed for the payer (for example a guide's example of an agreement's limit, marked "not confirmed" in the filing window), the step and the export say so: if the participation agreement allows a corrected claim later, send one instead. Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79, or modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period. Its packet and the export say the same. The item's last day is the same as before. A payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before.
++The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. Where that corrected-claim limit is an estimate, not confirmed for the payer (for example a guide's example of an agreement's limit, marked "not confirmed" in the filing window), the step and the export say so: if the participation agreement allows a corrected claim later, send one instead. Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79; modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period; modifier 25 added to a visit billed with no modifier beside a same-day procedure, or 24 for a post-op visit with no procedure that day, only where the note shows a problem unrelated to the surgery; or what a missing-information remark says the claim lacked: the diagnosis of the condition treated, listed first, the billing provider's taxonomy, or the referring or ordering provider's name and NPI. Its packet and the export say the same, and the packet never says the claim was billed correctly. A remark that asks only for records is disputed as billed, with the records. The item's last day is the same as before. A payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before.
+ 
+ A modifier denial the payer itself pays as billed. Some plans deny a line for a missing or wrong modifier (CO-16 with N822, for example a visit billed with modifier 57 on a surgery day) and later pay most such lines as billed: on the original claim, the modifier unchanged, with no corrected claim. Detection reads each payer's own record for the denial: its other lines of the same code (every level of an office visit counts) with the same modifiers, denied with the same reason and remark, then paid as billed by a later answer, against those it paid only once corrected (a replacement claim, or other modifiers). Where it paid at least three as billed, and more than it paid once corrected, the new denial is not a billing error to correct. Its step asks the payer to reprocess the line as billed, with the visit note, names how many it paid that way and the newest one, says one request can list every denial like it still open, and says not to send a corrected claim changing the modifier. Its kind of work is "Appeal with the visit note", its date is the payer's window to dispute, and its packet is a dispute that names the payer's record. If that window closes while a later corrected-claim limit is still open, a corrected claim goes only where the note shows the modifier was wrong; otherwise the item is let go. A payer that paid the earlier ones only once corrected, fewer than three, another payer's record, Medicare Part B (its clerical fixes have their own routes) and a payer that takes no appeal of a claim denial keep the corrected claim, as before. A visit billed with 57 on a day whose procedures all have a 0- or 10-day global period never takes the payer's record of its major surgery days: 57 (the decision for a major surgery) does not apply to that day, so its step is the corrected claim changing 57 to 25, naming the day's procedures.
+ 
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index 34ba158489acd3cd77ebfee996380c271021177d..accaeb691af45d19dc9b58582b7145875f81ca92 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -144,6 +144,24 @@ LATE_79_NEXT = ("Do not send a corrected claim: the payer's limit for one has pa
+ LATE_25_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the visit note before its "
+                 "window to dispute closes: ask it to reprocess the visit with modifier 25 in place of 57 (the day's procedures have a 0- or "
+                 "10-day global period, so 57 does not apply); let it go if the note shows no separate evaluation.")
++LATE_ADD_25_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the visit note before its "
++                    "window to dispute closes: ask it to reprocess the visit with modifier 25 added (the claim sent it with no modifier "
++                    "beside a same-day procedure); let it go if the note shows no separate evaluation.")
++LATE_24_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Only if the visit note shows a problem unrelated to "
++                "the earlier surgery whose global period the visit fell in, dispute its answer before its window to dispute closes: ask it "
++                "to reprocess the visit with modifier 24 added. A post-op visit of that surgery is in its payment: let it go.")
++# a late dispute of a claim a missing-information remark says went out without something (named_change's 'supply')
++LATE_SUPPLY_NEXT = {
++    "diagnosis": ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the visit note before its "
++                  "window to dispute closes: ask it to reprocess the line with the diagnosis of the condition treated listed first, which the "
++                  "remark says was missing or invalid on the claim."),
++    "taxonomy": ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer before its window to dispute "
++                 "closes: ask it to reprocess the claim with the billing provider's taxonomy as enrolled with the payer, which the remark "
++                 "says was missing or invalid on the claim."),
++    "referrer": ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the referral or order before "
++                 "its window to dispute closes: ask it to reprocess the line with the referring or ordering provider's name and NPI, which "
++                 "the remark says were missing or invalid on the claim."),
++}
+ AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit note: it paid its other lines denied the same way as "
+                   "billed (the item names them). Do not send a corrected claim changing the modifier.")
+ GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim; let it "
+@@ -207,7 +225,7 @@ def next_step(f: dict) -> str | None:
+         return LATE_FIX_NEXT
+     if late_dispute(f):
+         chg = named_change(f)
+-        text = (LATE_79_NEXT if chg["add"] == "79" else LATE_25_NEXT) if chg else LATE_DISPUTE_NEXT
++        text = _late_change_next(chg) if chg else LATE_DISPUTE_NEXT
+         return f"{text} {UNCONFIRMED_LIMIT_NEXT}" if limit_unconfirmed(f) else text
+     if as_billed(f):
+         return AS_BILLED_NEXT
+@@ -410,14 +428,24 @@ def late_fix(f: dict) -> bool:
+             and work_type(f.get("signal"), f.get("actionable"), f.get("carc")) in LATE_FIX_FROM)
+ 
+ 
++# The remarks that say what a claim went out without, by what it lacked (story._corrected_change reads the same ones to say
++# what a corrected claim supplies): a late dispute asks for it (named_change's 'supply')
++SUPPLY_RARCS = (("diagnosis", frozenset({"MA63", "M64", "M76", "M81"})), ("taxonomy", frozenset({"N255"})),
++                ("referrer", frozenset({"N285", "N286", "N264", "N265"})))
++
++
+ def named_change(f: dict) -> dict | None:
+     """The change to the line the item's own facts name, where the rules know how it went out wrong: modifier 79 left off a
+     line denied inside another surgery's global period while a paid line of the same claim and day carries it
+-    (detect.global_79_twin: {'add': '79', 'twin', 'remark'}), or modifier 57 on a visit whose same-day procedures all have a
++    (detect.global_79_twin: {'add': '79', 'twin', 'remark'}); modifier 57 on a visit whose same-day procedures all have a
+     0- or 10-day global period, where 25 is the modifier (EM_BUNDLED_MOD57_MINOR, or a modifier denial whose evidence names
+-    such a day: {'add': '25', 'replaces': '57', 'same'}). None where only the note can say. A dispute past the payer's
+-    corrected-claim limit asks for that change, never for the line as billed, which is what the payer denied (review of 11
+-    Dec 2026)."""
++    such a day: {'add': '25', 'replaces': '57', 'same'}); a visit billed with no modifier beside a same-day procedure, which
++    takes 25 ({'add': '25', 'same'}), or inside the same clinician's earlier surgery's global period with no procedure that
++    day, which takes 24 and only for an unrelated problem (EM_BUNDLED_NO_MODIFIER, stakes.postop_of: {'add': '24',
++    'postop'}); or what a missing-information remark says the claim lacked: the diagnosis of the condition treated, the
++    billing provider's taxonomy, the referring or ordering provider (DENIED_MISSING_INFO: {'supply': what, 'remark'}).
++    None where only the note can say. A dispute past the payer's corrected-claim limit asks for that change, never for the
++    line as billed, which is what the payer denied (reviews of 11 Dec 2026)."""
+     from .codes import GLOBAL_DAYS
+     from .states import _ev
+     sig = f.get("signal") or ""
+@@ -431,9 +459,32 @@ def named_change(f: dict) -> dict | None:
+     minor = bool(same) and all((GLOBAL_DAYS.get(c) or 0) in (0, 10) for c in same)
+     if sig == "EM_BUNDLED_MOD57_MINOR" or (sig == "DENIED_MISSING_MODIFIER" and "57" in mods and minor):
+         return {"add": "25", "replaces": "57", "same": [c for c in same if GLOBAL_DAYS.get(c) in (0, 10)] or same}
++    if sig == "EM_BUNDLED_NO_MODIFIER":
++        # the rule's own title: billed with a procedure and no modifier 25; a post-op visit (story._corrected_change reads it
++        # first, through stakes.postop_step) takes 24 instead, and only for a problem unrelated to that surgery
++        post = ev.get("postop")
++        if isinstance(post, dict) and post.get("procedure"):
++            return {"add": "24", "postop": post}
++        return {"add": "25", "same": same}
++    if sig == "DENIED_MISSING_INFO":
++        rarcs = {x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()}
++        for what, said in SUPPLY_RARCS:
++            if rarcs & said:
++                return {"supply": what, "remark": sorted(rarcs & said)[0]}
+     return None
+ 
+ 
++def _late_change_next(chg: dict) -> str:
++    """The Worklist's and the item box's "What to do" for a late dispute asking for the change named_change gives."""
++    if chg.get("supply"):
++        return LATE_SUPPLY_NEXT[chg["supply"]]
++    if chg.get("add") == "79":
++        return LATE_79_NEXT
++    if chg.get("replaces") == "57":
++        return LATE_25_NEXT
++    return LATE_24_NEXT if chg.get("add") == "24" else LATE_ADD_25_NEXT
++
++
+ def limit_unconfirmed(f: dict) -> bool:
+     """The corrected-claim limit an item is dated by is one RemitWatch estimates, not one the payer's own manual sets (its
+     deadline basis marks that limit "(not confirmed ...)", before what it says of a later window to dispute: detect._dated).
+@@ -540,7 +591,46 @@ def build_packet(d: dict, show_phi: bool = False, clinical: list[str] | None = N
+                 f"{CARC.get(f.get('carc') or '', '')}" + (f"; remark {f.get('rarc')}: {RARC.get((f.get('rarc') or '').split(',')[0], '')}"
+                                                            if f.get("rarc") else "") + ".")
+         note = ("\n\n" + "\n".join("  " + p for p in clinical)) if clinical else ""
+-        if chg["add"] == "79":
++        if chg.get("supply"):
++            # what a missing-information remark says the claim went out without: the dispute supplies it
++            what, blank, want, encl = {
++                "diagnosis": ("the claim's diagnosis was missing or invalid", "The condition treated, as the attached note documents, "
++                              "is [the diagnosis code and its description]", "with that diagnosis listed first",
++                              ["Complete progress or procedure note for the date of service, signed"]),
++                "taxonomy": ("the billing provider's taxonomy on the claim was missing or invalid", "The billing provider's taxonomy, as "
++                             "enrolled with the plan, is [the taxonomy code]", "with that taxonomy", []),
++                "referrer": ("the referring or ordering provider on the claim was missing or invalid", "The referring or ordering provider "
++                             "is [the provider's name and NPI], as the attached referral or order documents", "with that provider",
++                             ["The referral or order naming the referring or ordering provider"]),
++            }[chg["supply"]]
++            body = "\n".join([said, "", f"The remark says {what}. {blank}." + (note if chg["supply"] == "diagnosis" else ""), "",
++                              f"We ask that CPT {code} be reprocessed {want} and paid."])
++            named = {"diagnosis": "with the diagnosis named above listed first", "taxonomy": "with the taxonomy named above",
++                     "referrer": "with the referring or ordering provider named above"}[chg["supply"]]
++            ask = f"Requested action: reprocess CPT {code} {named} and pay the allowed amount of {money(f.get('expected_cents'))}."
++            attachments += encl
++        elif chg.get("add") == "24":
++            # a post-op visit billed with no modifier (stakes.postop_of): 24, and only for a problem unrelated to that surgery
++            post = chg.get("postop") or {}
++            span = f"{post['global_days']}-day global period" if post.get("global_days") else "global period"
++            why = (f"The visit, CPT {code}, treated a problem unrelated to the earlier surgery, CPT {post.get('procedure')} on "
++                   f"{post.get('procedure_date')}, whose {span} the date of service falls in, as the attached note documents"
++                   + (":" + note if note else ": [describe the unrelated problem evaluated and managed]."))
++            body = "\n".join([said, "", why, "", "Modifier 24, an unrelated evaluation during a postoperative period, applies to it and "
++                              "was left off the claim.", "", f"We ask that CPT {code} be reprocessed with modifier 24 and paid."])
++            ask = f"Requested action: reprocess CPT {code} with modifier 24 and pay the allowed amount of {money(f.get('expected_cents'))}."
++            attachments += ["Complete progress note for the date of service, signed"]
++        elif chg.get("add") == "25" and not chg.get("replaces"):
++            # a visit billed with no modifier beside a same-day procedure: 25, left off the claim
++            same_day = ", ".join(chg.get("same") or []) or "procedure"
++            why = (f"The visit, CPT {code}, was a significant, separately identifiable evaluation beyond the pre-procedure work of the "
++                   f"same-day {same_day}, as the attached note documents" + (":" + note if note else ": [describe the separate problem "
++                                                                                      "evaluated and managed]."))
++            body = "\n".join([said, "", why, "", "Modifier 25 says so, and it was left off the claim.", "",
++                              f"We ask that CPT {code} be reprocessed with modifier 25 and paid."])
++            ask = f"Requested action: reprocess CPT {code} with modifier 25 and pay the allowed amount of {money(f.get('expected_cents'))}."
++            attachments += ["Complete progress note for the date of service, signed", "Procedure note for the same-day procedure"]
++        elif chg["add"] == "79":
+             why = (f"CPT {code} was unrelated to the earlier surgery whose global period the date of service falls in, as the attached "
+                    "operative note documents" + (":" + note if note else ": [describe the site or problem it treated, and why it was not "
+                                                                         "part of the earlier surgery's care]."))
+diff --git a/remitwatch/codes.py b/remitwatch/codes.py
+index 160a84024c23b1d2f1754a1c85733dddcf2d53ea..d48c104cb1ec562934caa47998e4912b9d42f50e 100644
+--- a/remitwatch/codes.py
++++ b/remitwatch/codes.py
+@@ -92,6 +92,8 @@ RARC: dict[str, str] = {
+     "N142": "The original claim was denied; resubmit a new claim, not a replacement", "N174": "This is not a covered service/procedure/equipment/bed; patient is liable",
+     "N179": "Additional information has been requested from the member", "N185": "Alert: do not resubmit this claim; a replacement claim is being processed",
+     "N198": "Rendering provider must be affiliated with the pay-to provider", "N255": "Missing/incomplete/invalid billing provider taxonomy",
++    "N264": "Missing/incomplete/invalid ordering provider name", "N265": "Missing/incomplete/invalid ordering provider primary identifier",
++    "N285": "Missing/incomplete/invalid referring provider name", "N286": "Missing/incomplete/invalid referring provider primary identifier",
+     "N381": "Alert: consult contractual agreement for restrictions/billing/payment information", "N390": "This service/report cannot be billed separately",
+     "N408": "This payer does not cover deductibles assessed by a previous payer", "N418": "Misrouted claim; see the payer's claim submission instructions",
+     "N431": "Not covered with this procedure", "N463": "Missing support data for claim", "N519": "Invalid combination of HCPCS modifiers",
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 5000fca982a8edb46c5c5b55d3b319966a9995cb..4f465e09e766c943cfb7ce1bdd50813723e71633 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2404,7 +2404,35 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
+         payer = f.get("payer_group") or "the payer"
+         from . import appeals
+         chg = appeals.named_change(f)
+-        if chg and chg["add"] == "79":
++        if chg and chg.get("supply"):
++            # what a missing-information remark says the claim went out without: the dispute supplies it (review of 11 Dec 2026)
++            what, needs_, ask_ = {
++                "diagnosis": ("the claim's diagnosis was missing or invalid", note + " showing the condition treated",
++                              "with the diagnosis of the condition treated listed first, as the note records it"),
++                "taxonomy": ("the billing provider's taxonomy on the claim was missing or invalid",
++                             f"the billing provider's taxonomy as enrolled with {payer}", f"with the billing provider's taxonomy as enrolled with {payer}"),
++                "referrer": ("the referring or ordering provider on the claim was missing or invalid",
++                             "the referral or order naming the referring or ordering provider",
++                             "with the referring or ordering provider's name and NPI, from the referral or order"),
++            }[chg["supply"]]
++            return ([needs_], f"ask {payer} to reprocess {code} {ask_}: the remark, {_rarc_words(chg.get('remark'))}, says {what}. If "
++                              f"{payer} takes no change past its corrected-claim limit, let it go.")
++        if chg and chg.get("add") == "24":
++            # a post-op visit billed with no modifier (stakes.postop_of): 24, and only for a problem unrelated to that surgery
++            post = chg.get("postop") or {}
++            return ([note + " showing a problem unrelated to the earlier surgery"],
++                    f"only if the note shows a problem unrelated to the {post.get('procedure')} of {day(post.get('procedure_date'))}, whose "
++                    f"{post.get('global_days')}-day global period {code} falls in, ask {payer} to reprocess {code} with modifier 24 added. A "
++                    f"post-op visit of that surgery is in its payment: if the note shows the visit was its own care, or {payer} takes no "
++                    "change past its corrected-claim limit, let it go.")
++        if chg and chg.get("add") == "25" and not chg.get("replaces"):
++            # a visit billed with no modifier beside a same-day procedure (the rule's own title): 25, left off the claim
++            return ([note + " showing a significant, separately identifiable evaluation"],
++                    f"ask {payer} to reprocess {code} with modifier 25 added: the claim sent it with no modifier beside the same-day "
++                    f"{', '.join(chg.get('same') or []) or 'procedure'}, and 25 says the visit was a significant, separately identifiable "
++                    f"evaluation beyond the procedure's own. If the note shows no evaluation beyond the procedure's own, or {payer} takes "
++                    "no change past its corrected-claim limit, let it go.")
++        if chg and chg.get("add") == "79":
+             # the 79 a paid line of the same claim carries, left off this one (detect.global_79_twin): as billed, without it, is
+             # what the payer denied (review of 11 Dec 2026)
+             said = _carcs(fx) + (f" with {chg['remark']}" if chg.get("remark") else "")
+diff --git a/tests/test_dispute_after_corrected_limit.py b/tests/test_dispute_after_corrected_limit.py
+index e339077ddf8030d6fe148eb3dbff98dbed56b063..8de2ba344c738d633b47ed595a3f6219ec98c439 100644
+--- a/tests/test_dispute_after_corrected_limit.py
++++ b/tests/test_dispute_after_corrected_limit.py
+@@ -389,3 +389,146 @@ def test_the_late_dispute_says_whether_the_corrected_claim_limit_is_confirmed(co
+         assert words.startswith("Do not send a corrected claim: Testcare Health's limit for one passed on May 31, 2026 (an estimate, not "
+                                 "confirmed for this practice: if the participation agreement allows a corrected claim later"), words
+         assert appeals.next_step(f) == appeals.LATE_DISPUTE_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, appeals.next_step(f)
++
++
++# ------------------------------------------------------- a line the item's own facts say went out wrong, past the limit
++def _no_modifier_day(w: World) -> None:
++    """The plan's usual rates; then one claim: a Mohs stage (a 0-day global period) paid, and the visit of the same day
++    billed with no modifier, denied CO-97 as bundled into it, answered Apr 6."""
++    w.remit(usual("99215", "260.00", "150.00", 100, dos="20260202") + usual("17311", "650.00", "500.00", 200, dos="20260202"),
++            "20260216", **PLAN)
++    lines = (sv("17311", "650.00", "500.00", 1, "CAS*CO*45*150.00~", DOS, allowed="500.00")
++             + sv("99215", "260.00", "0.00", 1, "CAS*CO*97*260.00~", DOS))
++    w.remit([clm(VISIT, "1", "910.00", "500.00", lines, who=who(900), payer_ctl="UH900A", dos=DOS)], "20260406", **PLAN)
++
++
++def _postop_visit_day(w: World) -> None:
++    """The plan's usual rates; an incision and drainage (a 10-day global period) on Mar 1, paid; then the same patient's visit
++    on Mar 4, alone on its claim with no modifier and no procedure that day, denied CO-97 with M144, answered Apr 6: a post-op
++    visit (stakes.postop_of)."""
++    w.remit(usual("99214", "200.00", "120.00", 100, dos="20260202") + usual("10060", "150.00", "95.00", 200, dos="20260202"),
++            "20260216", **PLAN)
++    drain = sv("10060", "150.00", "95.00", 1, "CAS*CO*45*55.00~", "20260301", allowed="95.00")
++    w.remit([clm("CB0000902C017", "1", "150.00", "95.00", drain, who=who(900), payer_ctl="UH902A", dos="20260301")], "20260320", **PLAN)
++    visit = sv("99214", "200.00", "0.00", 1, "CAS*CO*97*200.00~LQ*HE*M144~", "20260304")
++    w.remit([clm(VISIT, "1", "200.00", "0.00", visit, who=who(900), payer_ctl="UH900A", dos="20260304")], "20260406", **PLAN)
++
++
++def _info_day(remark: str):
++    def build(w: World) -> None:
++        """The plan's usual rate; then one claim: a visit denied CO-16 with `remark`, answered Apr 6."""
++        w.remit(usual("99214", "200.00", "120.00", 100, dos="20260202"), "20260216", **PLAN)
++        visit = sv("99214", "200.00", "0.00", 1, f"CAS*CO*16*200.00~LQ*HE*{remark}~", DOS)
++        w.remit([clm(VISIT, "1", "200.00", "0.00", visit, who=who(900), payer_ctl="UH900A", dos=DOS)], "20260406", **PLAN)
++    return build
++
++
++NAMED = {
++    # case: (build, signal, the dispute the step asks for, what the letter asks for, the "What to do" constant's name)
++    "no_modifier": (_no_modifier_day, "EM_BUNDLED_NO_MODIFIER", "ask UHC Medicare Advantage to reprocess 99215 with modifier 25 added",
++                    "We ask that CPT 99215 be reprocessed with modifier 25 and paid.", "LATE_ADD_25_NEXT"),
++    "postop": (_postop_visit_day, "EM_BUNDLED_NO_MODIFIER", "only if the note shows a problem unrelated to the 10060 of Mar 1, 2026, "
++               "whose 10-day global period 99214 falls in, ask UHC Medicare Advantage to reprocess 99214 with modifier 24 added",
++               "We ask that CPT 99214 be reprocessed with modifier 24 and paid.", "LATE_24_NEXT"),
++    "diagnosis": (_info_day("M76"), "DENIED_MISSING_INFO", "ask UHC Medicare Advantage to reprocess 99214 with the diagnosis of the "
++                  "condition treated listed first", "We ask that CPT 99214 be reprocessed with that diagnosis listed first and paid.",
++                  "diagnosis"),
++    "referrer": (_info_day("N286"), "DENIED_MISSING_INFO", "ask UHC Medicare Advantage to reprocess 99214 with the referring or ordering "
++                 "provider's name and NPI", "We ask that CPT 99214 be reprocessed with that provider and paid.", "referrer"),
++    "taxonomy": (_info_day("N255"), "DENIED_MISSING_INFO", "ask UHC Medicare Advantage to reprocess 99214 with the billing provider's "
++                 "taxonomy as enrolled with UHC Medicare Advantage", "We ask that CPT 99214 be reprocessed with that taxonomy and paid.",
++                 "taxonomy"),
++}
++
++
++def _todo(name: str) -> str:
++    from remitwatch import appeals
++    return appeals.LATE_SUPPLY_NEXT[name] if name in appeals.LATE_SUPPLY_NEXT else getattr(appeals, name)
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", sorted(NAMED))
++def test_past_the_limit_a_line_its_own_facts_say_went_out_wrong_is_disputed_with_the_change_never_as_billed(tmp_path, kind, case):
++    """Past the plan's corrected-claim limit, a line whose rule says how it went out wrong is disputed with that change, never
++    as billed, which is what the plan denied: a visit billed with no modifier beside a same-day procedure (the rule's own
++    title: no modifier 25) asks for 25; a post-op visit asks for 24, only for an unrelated problem; a missing-information
++    remark asks for what it names (the diagnosis, the referring provider, the billing provider's taxonomy). The step, the
++    packet the fax sends and the export's "What to do" say the same; the amount stays the item's."""
++    from remitwatch import appeals
++    build, signal, asks, letter_asks, todo = NAMED[case]
++    w = World(tmp_path, kind)
++    build(w)
++    w.run(today=LATE)
++    f = _item(w, signal)
++    assert (f["work_state"], f["state_rule"], f["late_kind"]) == ("work_now", "open_late", "appeal"), f["state_basis"]
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
++    words = " ".join([nxt["action"]] + list(nxt["steps"]) + list(nxt["needs"]))
++    assert nxt["route"] == "appeal" and nxt["action"].startswith("Do not send a corrected claim"), nxt["action"]
++    assert f"Dispute it with UHC Medicare Advantage: {asks}" in nxt["action"], nxt["action"]
++    assert "as billed" not in words and "billed correctly" not in words, words
++    assert nxt["expected_cents"] == f["shortfall_cents"] and f["shortfall_cents"] > 0, (nxt["expected_cents"], f["shortfall_cents"])
++    g = dict(f, evidence=json.loads(f["evidence"]))
++    for row in (g, f):                  # parsed, or as the store row keeps it (the export)
++        assert appeals.next_step(row) == _todo(todo) + " " + appeals.UNCONFIRMED_LIMIT_NEXT, appeals.next_step(row)
++    p = appeals.build_packet({"finding": g, "remit": {}, "claim": {}, "lines": []})
++    assert p["corrected_claim_instructions"] is None, p["corrected_claim_instructions"]
++    assert "billed correctly" not in p["letter"] and "as billed" not in p["letter"] and letter_asks in p["letter"], p["letter"]
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_inside_the_limit_a_visit_with_no_modifier_is_still_the_corrected_claim_adding_25(tmp_path, kind):
++    """The real case the dispute leaves alone: inside the corrected-claim limit the visit is the corrected claim adding 25, as
++    before, and its packet carries the correction."""
++    from remitwatch import appeals
++    w = World(tmp_path, kind)
++    _no_modifier_day(w)
++    w.run(today=EARLY)
++    f = _item(w, "EM_BUNDLED_NO_MODIFIER")
++    assert f["state_rule"] == "open", f["state_basis"]
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=EARLY)
++    assert nxt["route"] == "corrected" and nxt["action"].startswith("Add modifier 25 to 99215"), nxt["action"]
++    assert appeals.next_step(f) is None
++    p = appeals.build_packet({"finding": dict(f, evidence=json.loads(f["evidence"])), "remit": {}, "claim": {}, "lines": []})
++    assert "Append modifier 25 to 99215" in (p["corrected_claim_instructions"] or ""), p["corrected_claim_instructions"]
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_past_the_limit_a_records_remark_is_still_disputed_as_billed_with_the_records(tmp_path, kind):
++    """The other real case left alone: a remark asking for records says nothing went out wrong on the claim. Past the limit
++    it is disputed as billed, with the records the remark asks for, as before."""
++    w = World(tmp_path, kind)
++    _info_day("N29")(w)
++    w.run(today=LATE)
++    f = _item(w, "DENIED_MISSING_INFO")
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=LATE)
++    assert "Dispute it with UHC Medicare Advantage: where the note supports 99214 as billed" in nxt["action"], nxt["action"]
++    w.store.close()
++
++
++def test_the_dispute_reads_the_remarks_the_corrected_claim_reads():
++    """The missing-information remarks the dispute supplies are ones the corrected claim's step reads the same way."""
++    from remitwatch import appeals
++    sets = dict(appeals.SUPPLY_RARCS)
++    assert sets["diagnosis"] <= story._DIAGNOSIS_RARCS and sets["referrer"] <= story._REFERRER_RARCS and sets["taxonomy"] == {"N255"}
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_each_hosts_letter_and_export_ask_for_the_25_past_the_limit(host, tmp_path, monkeypatch):
++    """Through the site, on the server's store and on the serverless dashboard's copy: the packet of the visit billed with no
++    modifier asks for 25 and never says the claim was billed correctly, and the Worklist export's "What to do" says the same."""
++    import csv
++    import io
++
++    from remitwatch import appeals
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _no_modifier_day(w)
++    w.run(today=LATE)
++    fid = _item(w, "EM_BUNDLED_NO_MODIFIER")["finding_id"]
++    c = _send_site(w, host, tmp_path, monkeypatch, LATE)
++    p = c.get(f"/api/appeal/{fid}").json()
++    assert "billed correctly" not in p["letter"] and "We ask that CPT 99215 be reprocessed with modifier 25 and paid." in p["letter"], p["letter"]
++    table = list(csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)))
++    (row,) = [r for r in table if r["Code"] == "99215"]
++    assert row["What to do"] == appeals.LATE_ADD_25_NEXT + " " + appeals.UNCONFIRMED_LIMIT_NEXT, row["What to do"]
+-- 
+2.43.0
+

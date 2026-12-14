@@ -205,6 +205,87 @@ notes-only commits. None of it is on main. The session works in a second checkou
 - 02:06: patient's second answer (5 commits, head 9e512d16; the two Medicaid mediums and three lows). 02:17: unposted's
   third review said fix (bonus-held-reads-another-payments-money only partly fixed; two new lows); if it is still open
   at the gate, a0a218b6 and 643c1b98 leave together (both revert cleanly).
+- 14 Dec, from 05:05 UTC (times are UTC; "r22/..." is this session's scratch folder, not kept):
+- 05:05: s5/denials_writeoffs accepted at 62d9017b (no commit left out; two new lows: with no charge row, share_posted
+  compares payer groups, not payers; and any patient reason of the denying payer makes all of EMA's allowed amount the
+  patient's, with no cap). 05:16: patient's fifth review said fix again: N2 only partly fixed and a new medium N3
+  (_medicaid_plan counts a remittance line naming no state as the plan's own when no linked line names another state, so
+  a company's two state plans under one payer name and id pool their rates); 1f8cb554 still cannot leave alone. Its last
+  answer and review run now; if a medium is still open at that gate, release 1 leaves list/patient out.
+- 06:10 to 06:30 UTC 14 Dec. The five-hour limit hit at about 05:45 and reset at 06:10; the seven-day use is 46 percent
+  (it resets 20 Dec 11:00 UTC). Restarted four runs: merge batch B again (wf_4fda55ba-0fc; list/states was already
+  merged as 412e2830, so the merger checks it and merges list/story), the short payments review (wf_0e7b7f34-ab9
+  resumed), unposted's answer (wf_c62d200b-086: the stopped builder had committed 6432efa6 and 1079c080) and patient's
+  last answer (wf_0e18f91b-434: the stopped builder had committed c3b33f1e for N3 and left N4 uncommitted). Unposted and
+  patient get one review each: an open medium after it leaves the branch's named commits (unposted) or the whole branch
+  (patient) out of release 1.
+- The states branch's whole suite (5d26d126, python3): 7 failures, none the branch's. Three are the panel race panelwait
+  fixes. Two in test_ask_money (takebacks' days left one off; the model-bound keys carrying the blindness section) are a
+  flake main has too: the test file fixes T = practice_today() when it is collected, and the run crossed the practice's
+  midnight (05:00 UTC) partway, so the code's today moved and T did not. Both pass at 5d26d126 and on main when run
+  alone. One in test_hotfix2_pages is the same panel walk under load. Release suites must not cross 05:00 UTC, or the
+  test reads its day when it runs.
+- test_hotfix2_pages on the states branch (5d26d126): 3 of 3 runs passed under a load average of 9.5, so the suite's one
+  failure there was load.
+- 06:50 UTC: merge batch C's low L1 fixed on list/amounts as 647e92c7 (test first, both breaks fail, python3 2313
+  passed; py311 only the 11 allowed serialize failures; test_docs passed). A priced denial's proof and the drawer's now
+  name the charge and each cut (CO-45, CO-59) with its amount, and a payer's name keeps its capital. One review of it
+  runs (wf_455ee58a-587); batch A merges list/amounts again for it.
+- 07:13 UTC: the review of 647e92c7 (list/amounts, L1) accepted it, no finding, no commit left out (wf_455ee58a-587;
+  result r22/run9_amounts_l1.json). list/amounts's gate is now 647e92c7.
+- 07:35 UTC: patient's sixth review (wf_0e18f91b-434, results r22/run8_*.json) said fix at d14a88f5: N3 and N2 fixed,
+  two new mediums N5 and N6, a low N7, all the same harm (the Medicaid rule retires an owed claim at $0). The branch
+  carries about a dozen other list fixes (credits, second payers, N770, visits with 57), so rather than leave it all
+  out, release 1 narrows the Medicaid rule: it never retires a claim at $0; a claim it finds nothing owed on stays
+  listed at the share with the drawer saying what the plan's rate shows. One builder and one review (wf_3158c53a-3ac).
+  If that review holds a medium, list/patient stays out of release 1 entirely. Retirement comes back in release 2 once
+  N5, N6 and N7 are measured on the private copy.
+- 07:40 UTC: unposted's fifth review (wf_c62d200b-086, results r22/run7_*.json) said fix at d276e1fc:
+  bonus-held-reads-another-payments-money fixed (6432efa6 with the reviewer's narrower bound and an own-line reading),
+  the low audit-bonus-needs-link-map left open on purpose (a "could not be checked" count is release 2 work), one new
+  medium own-line-reads-zero-lines (the own-line reading counts lines paid $0, so another payment's real lack goes
+  unlisted; a regression against main). Its fix is narrow (count only the lines the payment paid), so one last answer
+  and review (wf_ce08fee2-db1). If a medium holds after it, release 1 leaves out 6432efa6, d276e1fc, a0a218b6 and
+  643c1b98.
+- 08:5x UTC: unposted wf_ce08fee2-db1: answer 995a22b2 (own line = paid > $0), review1 ACCEPT at 995a22b2, leave-out
+  none. Two new lows for release 2: paid-lines-also-name-the-claim (a separate paid_items set for own_overs keeps the
+  claim's codes and date in its words), zero-line-bonus-mirror (R2 class, documented). Saved run10_answer_unposted.json,
+  run10_review1_unposted.json. list/unposted goes into batch A in full.
+- 09:0x UTC: s5_sp wf_0e7b7f34-ab9: answer2 (48b09529 K12-CT, cba6dd5a, 0a3a4ba4, ee5a512c, a6d38118, ce3722ce), review2
+  FIX at ce3722ce. Open: N3 partly (medium; the plan path's PA/NP rate is not detection's: no plan state rule, no plan
+  rule over every code, no clinician's own rate on the plan's lines; root 84bc4455, no commit can be left out for it)
+  and new medium PLAN-PA-85 (since ee5a512c the audit counts a gap of 15% on a plan's PA visits paid the plan's own PA
+  rate; detection lists nothing). Lows: MPPR-PA (not a bug, test added), PERF (36 s, 23 MB per world for _cov_short_pay,
+  was 16 s). Saved run11_answer2_s5_short_payments.json, run11_review2_s5_short_payments.json; probes
+  gate_s5_short_payments_2/probes/test_r2_probes.py. DECISION (lead): s5/short_payments is LEFT OUT of release 1 whole
+  (a medium is open that no leave-out removes; the branch only measures, so main's list loses nothing). Release 2: fix
+  the plan path in place, best by having the audit call detection's own rate functions (Detector._yardstick, _np_rate,
+  prov_rates) instead of mirroring them, so the two cannot drift again; then a review.
+- Batch B wf_4fda55ba-0fc: merge 412e2830 + 31f0dfbc + 5fecd28b + d731183d; review1 FIX (M1 started dispute packet is a
+  corrected claim's; M2 Medicaid own_amounts gate vs _yardstick median; L1 agreement wording; L2 Ask's what_to_do of a
+  late item). Fix commits bb3e5314 (M1), 6f4e7a7e (M2), d8dba7af (L2). Review2 next.
+- 09:2x UTC: patient wf_3158c53a-3ac: answer 664249c0 (never retire; kept at the share with a check-first hint and step)
+  and 983fb1fa (two-rate count), review7 FIX at 983fb1fa: N5 and N6 mediums 'partly' (harm at $0 closed; causes remain
+  and size a listed claim below the share with a proof clause that is false against the raw rows); lows N4, N7 partly;
+  new lows NF1 (counts before later drops), NF2 (check-first hint on a claim rejected before the payer), NF3 (min(share,
+  billed) with a left-out line's coinsurance). No commit can be left out alone (1f8cb554 folded). Saved
+  run12_answer_patient.json, run12_review1_patient.json. DECISION (lead): one last round, narrowed further: the sixth
+  review's two hunks for N5/N6's causes, and in release 1 the Medicaid rule sizes nothing below the share (its figure is
+  information in the hint and drawer with a check-first step); NF1, NF2 fixed; N4 and NF3 closed by the narrowing. Run
+  wf_f8e4d072-0a7 (args r22/l9_args.json). If a medium holds after its review, list/patient is left out of release 1
+  whole.
+- 10:07 UTC: merge batch B ended (wf_4fda55ba-0fc; results r22/run13_batch_b.json). Review 2 found two mediums: N1 (the
+  Worklist export's File by stayed on the item's own passed target after a person's Started, while the page's Due column
+  shows the later window's day) and the M2 residual (a Medicaid denial's size flipped with a third disagreeing line of
+  the year). fix2 answered both, test first: 3b202706 (File by is the day the Due column shows, for every rule, on both
+  hosts), 5401c42b (a Medicaid plan reads the nearest other year's agreeing amounts before the year's middle; other
+  plans unchanged), c1ac2a49 (a test's words). L1 (the UnitedHealthcare and FEP agreement wording) stays open as a low
+  for the owner or a judge read. merge_batch2.js ends on a fix, so those three commits have no review yet:
+  merge_batch3.js (scratch/workflows) reviews them beside batch A's merge, then runs review and fix rounds that always
+  end on a review (up to 3).
+- 10:15 UTC: merge batch A is set (args r22/batch_a_args.json): list/amounts (647e92c7), s5/denials_writeoffs
+  (62d9017b), list/unposted (995a22b2); list/patient follows in its own batch if its last review accepts it. It starts
+  at the five-hour reset (11:10 UTC): at 10:08 the window was at 84 percent (seven-day 60 percent).
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 

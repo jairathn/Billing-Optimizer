@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 20:38:18 +0000
-Subject: [PATCH 03/14] Audit: a plan's own amounts are read on its physicians'
+Subject: [PATCH 03/22] Audit: a plan's own amounts are read on its physicians'
  lines only, never a PA's or NP's
 
 What the owner saw: an employer group seen mostly by a PA was read by the weekly

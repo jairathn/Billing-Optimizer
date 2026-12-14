@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 04:45:19 +0000
-Subject: [PATCH 13/14] Audit: the payer's rate for a clinician's own service
+Subject: [PATCH 13/22] Audit: the payer's rate for a clinician's own service
  is read on its physicians' lines
 
 The audit read the payer's rate on every clinician's lines. Where a PA bills nearly half a code's visits at 85

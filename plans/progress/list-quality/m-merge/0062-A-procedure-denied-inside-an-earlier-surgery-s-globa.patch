@@ -1,0 +1,306 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 16:36:00 +0000
+Subject: [PATCH 62/89] A procedure denied inside an earlier surgery's global
+ period: the step names 58 and 78 beside 79
+
+The steps of a global-period denial gave two choices: modifier 79 when the line was unrelated to the earlier surgery, or
+"let it go" when it was part of that surgery's own care. A wider re-excision of the same site for margins is neither: it is
+not unrelated, so a biller reading the note let it go, yet a corrected claim with 58 would have been paid. A return to the
+operating or procedure room for a complication (78) is paid outside the package too, where the payer pays that. A line
+already billed with 79 was told a corrected claim "can change only the diagnosis", though 58 in place of 79 is the usual fix
+for a re-excision billed as unrelated.
+
+Every global-period step now names 58 (staged or planned at the earlier surgery, or more extensive than it) and 78 beside
+79: the appeal's argument, the corrected claim past the window to appeal, the corrected claim and Medicare's reopening for
+the 79 a paid line of the same claim carries, the dispute past the corrected-claim limit, and the item box's and the
+export's "What to do" (appeals.OTHER_GLOBAL_NEXT). A line billed with 79 is told it can take 58 in its place. The letter still
+asks for 79; the step says to change it, or send the correction, where the note shows 58 or 78. Only the surgery's own care
+is let go. Tested on the file store and the compact image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                       |  2 +-
+ remitwatch/appeals.py                    | 27 ++++++++++----
+ remitwatch/story.py                      | 47 ++++++++++++++++++------
+ tests/test_corrected_claim_limit_late.py | 43 +++++++++++++++++++++-
+ tests/test_global_period_79.py           | 25 +++++++++++++
+ 5 files changed, 123 insertions(+), 21 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 78134adb51915eedf01e0c203728ef1472f2b40c..b0b811dce9f298de9f014a084c80fa2b320848ef 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1194,7 +1194,7 @@ Every day (whoever works the claims):
+    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+    An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first. A main procedure the payer answered on the claim with nothing paid and no denial reason (only the contract's write-down of its charge) is on the claim: the step says to ask the payer why it paid nothing for it, and to let the add-on go too if that stands, never to send a corrected claim adding it.
+-   A procedure denied as inside another surgery's global period (CO-97 with M144, pre- and post-operative care in the surgery's payment, or N525), billed without modifier 79 while another line of the same claim and day was billed with 79 and paid, lacks only the 79: the paid line shows the visit's procedures were unrelated to the earlier surgery. It is listed as a modifier to fix ("Fix and resubmit"), never as a bundled procedure to appeal. For Medicare Part B the step asks for a reopening (a clerical error, within a year of the remittance) to add 79, naming the paid line, and if the reopening is refused, a redetermination with the operative note by its own date. Its steps also say where the 20 percent coinsurance goes once Medicare pays: to the supplement Medicare crossed the claim over to (check that it arrives), to the secondary payer EMA names, or else to the patient's secondary payer if there is one, or the patient. For other payers it is a corrected claim adding 79, let go if the note shows the line was part of the earlier surgery's own care; past the plan's corrected-claim limit, inside its window to dispute, the dispute asks for the line with 79 added, never as billed. No bulk appeal takes it. A global-period denial with no such paid line stays an appeal. Where the remark is N525, or M144 with an earlier surgery on file whose global period covers the date, its argument is modifier 79, never that the codes are separately reportable. Its packet's letter argues the same, with the operative note: the line was unrelated to the earlier surgery (named where it is on file), so it takes 79, in place of a 59 or X modifier the claim carried, or as billed where the line already carries 79. A line already billed with 79 is never told to add it: its step asks for the operative note showing it was unrelated, and says a corrected claim (a reopening for Medicare) can only point the unrelated problem's own diagnosis to it. It never says no NCCI edit bundles the codes, nor a separate lesion, site or session. The note review is asked the same question, and the item's and the export's "What to do" say it too. M144 with no such surgery on file is read as a procedure bundled into a surgery of the same day (payers use M144 for that too): its argument is a separate lesion or site, and the step says 79 is right instead if an earlier surgery not on file covers the date. The payer's earlier payment of the same code on a day whose surgery's global period covers this date (that surgery's own payment) is never cited as the payer paying the code.
++   A procedure denied as inside another surgery's global period (CO-97 with M144, pre- and post-operative care in the surgery's payment, or N525), billed without modifier 79 while another line of the same claim and day was billed with 79 and paid, lacks only the 79: the paid line shows the visit's procedures were unrelated to the earlier surgery. It is listed as a modifier to fix ("Fix and resubmit"), never as a bundled procedure to appeal. For Medicare Part B the step asks for a reopening (a clerical error, within a year of the remittance) to add 79, naming the paid line, and if the reopening is refused, a redetermination with the operative note by its own date. Its steps also say where the 20 percent coinsurance goes once Medicare pays: to the supplement Medicare crossed the claim over to (check that it arrives), to the secondary payer EMA names, or else to the patient's secondary payer if there is one, or the patient. For other payers it is a corrected claim adding 79, let go if the note shows the line was part of the earlier surgery's own care; past the plan's corrected-claim limit, inside its window to dispute, the dispute asks for the line with 79 added, never as billed. No bulk appeal takes it. A global-period denial with no such paid line stays an appeal. Where the remark is N525, or M144 with an earlier surgery on file whose global period covers the date, its argument is modifier 79, never that the codes are separately reportable. Its packet's letter argues the same, with the operative note: the line was unrelated to the earlier surgery (named where it is on file), so it takes 79, in place of a 59 or X modifier the claim carried, or as billed where the line already carries 79. A line already billed with 79 is never told to add it: its step asks for the operative note showing it was unrelated, and says a corrected claim (a reopening for Medicare) can only point the unrelated problem's own diagnosis to it, or put 58 in place of 79. A procedure inside the earlier surgery's global period that was not unrelated to it can still be paid outside that surgery's payment: one staged or planned at that surgery, or more extensive than it (a wider re-excision for margins), takes 58, and a return to the operating or procedure room for a complication of that surgery takes 78, where the payer pays that. Every step and "What to do" of a global-period denial names them beside 79; only that surgery's own care is let go. The letter still asks for 79: where the note shows 58 or 78, change the letter or send a corrected claim. It never says no NCCI edit bundles the codes, nor a separate lesion, site or session. The note review is asked the same question, and the item's and the export's "What to do" say it too. M144 with no such surgery on file is read as a procedure bundled into a surgery of the same day (payers use M144 for that too): its argument is a separate lesion or site, and the step says 79 is right instead if an earlier surgery not on file covers the date. The payer's earlier payment of the same code on a day whose surgery's global period covers this date (that surgery's own payment) is never cited as the payer paying the code.
+    A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+ 4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index 4fcb1531f97e868e3ffb3f5cbcdda547de85f488..97a058f6227a0601c1fe067311d2c162767606ea 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -137,10 +137,19 @@ LATE_FIX_NEXT = ("Do not appeal: the payer's window to appeal has passed. Send a
+ # corrected claim
+ UNCONFIRMED_LIMIT_NEXT = ("The corrected-claim limit used here is not confirmed for this practice: check the participation agreement "
+                           "first, and if it allows a corrected claim later, send one instead.")
++# A procedure inside an earlier surgery's global period that was not unrelated to it can still be paid outside that surgery's
++# package (review 2 of 12 Dec 2026): staged or planned at it, or more extensive than it (a re-excision for margins), with 58;
++# a return to the operating or procedure room for a complication of it, with 78, where the payer pays that. Only that
++# surgery's own care (a post-op visit, a complication treated in the office) is in its payment. Every step of a
++# global-period denial names them beside 79 (story's words read these two).
++STAGED_WORDS = "staged or planned at {surgery}, or more extensive than it (a wider re-excision for margins)"
++RETURN_WORDS = "78 for a return to the operating or procedure room for a complication of that surgery, where {payer} pays that"
++OTHER_GLOBAL_NEXT = (f"If the note shows the line was {STAGED_WORDS.format(surgery='the earlier surgery')}, the modifier is 58 instead, or "
++                     f"{RETURN_WORDS.format(payer='the payer')}.")
+ # a late dispute whose line went out wrong in a way the item's own facts name (named_change): the dispute asks for that change
+ LATE_79_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the operative note before "
+                 "its window to dispute closes: ask it to reprocess the line with modifier 79 added, as on the paid line of the same claim "
+-                "that carries it; let it go if the note shows the line was part of the earlier surgery's own care.")
++                f"that carries it. {OTHER_GLOBAL_NEXT} Let it go if the note shows the line was part of the earlier surgery's own care.")
+ LATE_25_NEXT = ("Do not send a corrected claim: the payer's limit for one has passed. Dispute its answer with the visit note before its "
+                 "window to dispute closes: ask it to reprocess the visit with modifier 25 in place of 57 (the day's procedures have a 0- or "
+                 "10-day global period, so 57 does not apply); let it go if the note shows no separate evaluation.")
+@@ -164,8 +173,8 @@ LATE_SUPPLY_NEXT = {
+ }
+ AS_BILLED_NEXT = ("Ask the payer to reprocess the line as billed, with the visit note: it paid its other lines denied the same way as "
+                   "billed (the item names them). Do not send a corrected claim changing the modifier.")
+-GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim; let it "
+-                  "go if the note shows the line was part of the earlier surgery's own care.")
++GLOBAL_79_NEXT = ("Add modifier 79 to the line, as on the paid line of the same claim that carries it, and send a corrected claim. "
++                  f"{OTHER_GLOBAL_NEXT} Let it go if the note shows the line was part of the earlier surgery's own care.")
+ # a visit billed with 57 on a day whose procedures all have a 0- or 10-day global period (named_change's 'replaces'), while the
+ # payer still takes the change: 25 in place of 57, never a modifier added beside it (review 2 of 12 Dec 2026)
+ MINOR_57_NEXT = ("Change modifier 57 to 25 on the visit and send a corrected claim: the day's procedures have a 0- or 10-day global "
+@@ -177,13 +186,15 @@ MEDICARE_MINOR_57_NEXT = ("Medicare Part B takes no corrected claims. Ask the Me
+ # a procedure the payer put inside an earlier surgery's global period (global_period_remarks), with no paid line carrying 79:
+ # the appeal's question is modifier 79, never a separate lesion or site (the label's 59 or XS answers a bundle of the same day)
+ GLOBAL_PERIOD_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period. If the note shows "
+-                      "it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS (or send a corrected claim adding 79); "
+-                      "if it was part of that surgery's own care, let it go.")
++                      "it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS (or send a corrected claim adding 79). "
++                      f"{OTHER_GLOBAL_NEXT} If it was part of that surgery's own care, let it go.")
+ GLOBAL_PERIOD_MEDICARE_NEXT = ("File a redetermination with the operative note: Medicare put the line inside an earlier surgery's global "
+-                               "period. If the note shows it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS; if it "
+-                               "was part of that surgery's own care, let it go.")
++                               "period. If the note shows it was unrelated to that surgery, ask for it with modifier 79, not 59 or XS. "
++                               f"{OTHER_GLOBAL_NEXT} If it was part of that surgery's own care, let it go.")
+ GLOBAL_PERIOD_HAS_79_NEXT = ("Appeal with the operative note: the payer put the line inside an earlier surgery's global period though it "
+-                             "was billed with modifier 79. Show it was unrelated to that surgery; if it was part of that surgery's own "
++                             "was billed with modifier 79. Show it was unrelated to that surgery. If the note shows it was "
++                             f"{STAGED_WORDS.format(surgery='that surgery')}, the fix is 58 in place of 79 (a corrected claim, or a "
++                             f"reopening for Medicare), or {RETURN_WORDS.format(payer='the payer')}. If it was part of that surgery's own "
+                              "care, let it go.")
+ 
+ 
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 8dfe9654ac3f0aa54102ed9965e73a344aa832c0..9a07fc4ab4077f5d69ef1e4538474918cd48592a 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2188,9 +2188,11 @@ def _corrected_change(f: dict, fx: dict) -> str:
+     if sig == "DENIED_MISSING_MODIFIER" and isinstance(g79, dict) and g79.get("code"):
+         # denied inside another surgery's global period without the 79 a paid line of the claim carries (detect.global_79_twin)
+         said = _carcs(fx) + (f" with {g79['remark']}" if g79.get("remark") else "")
++        staged, ret = _staged_words(f)
+         return (f"Add modifier 79 to {code}, as {g79['code']}-79 on the same claim, which {f.get('payer_group') or 'the payer'} paid: "
+                 f"{code} was denied as inside another surgery's global period ({said}), and 79 says it was unrelated to that "
+-                f"surgery{tail_}; if the note shows {code} was part of that surgery's own care, let it go")
++                f"surgery; if the note shows {code} was {staged}, add modifier 58 instead, or {ret}{tail_}; if the note shows {code} "
++                "was part of that surgery's own care, let it go")
+     if sig == "DENIED_MISSING_MODIFIER" and S.paid_as_billed(f):
+         # past its window to dispute, inside a later corrected-claim limit: a corrected claim changes only the claim
+         return (f"{f.get('payer_group') or 'The payer'} paid its other lines denied this way as billed, but its window to dispute has "
+@@ -2238,13 +2240,19 @@ def _corrected_change(f: dict, fx: dict) -> str:
+             # inside another surgery's global period (N525, or M144 after an earlier surgery on file): the modifier 79 question,
+             # as the appeal argues it (_appeal_needs), never XS or 59, which the payer denies again (review of 11 Dec 2026)
+             if "79" in marks:
+-                return (f"{code} already carries modifier 79: a corrected claim can change only the diagnosis pointed to it. If the note "
+-                        f"shows a problem unrelated to the earlier surgery whose own diagnosis the claim did not point to {code}, point it "
+-                        f"there{tail_}; if not, let it go")
++                # 79 may be the claim's error: a staged or more extensive procedure takes 58 in its place (_staged_words)
++                staged, ret = _staged_words(f, "the earlier surgery whose global period it fell in")
++                return (f"{code} already carries modifier 79, so a corrected claim can change only that modifier or the diagnosis "
++                        f"pointed to it. If the note shows {code} was {staged}, put 58 in place of 79, or {ret}; if it shows a problem "
++                        f"unrelated to that surgery whose own diagnosis the claim did not point to {code}, point it there{tail_}; if it "
++                        "was part of that surgery's own care, let it go")
+             swap = sorted(marks & {"59", "XE", "XP", "XS", "XU"})
+             mod = f"replace {' and '.join(swap)} on it with 79" if swap else "add modifier 79 to it (not 59 or XS)"
++            mod58 = f"replace {' and '.join(swap)} on it with 58" if swap else "add modifier 58 to it"
++            staged, ret = _staged_words(f)
+             return (f"CO-97 with {' and '.join(said)} puts {code} inside another surgery's global period. If the note shows {code} was "
+-                    f"unrelated to that surgery, {mod}{tail_}; if it was part of that surgery's own care, let it go")
++                    f"unrelated to that surgery, {mod}; if it was {staged}, {mod58} instead, or {ret}{tail_}; if it was part of that "
++                    "surgery's own care, let it go")
+         have = sorted(marks & {"XE", "XP", "XS", "XU"})
+         if have:
+             return (f"{code} already carries modifier {have[0]}: a corrected claim can change only the diagnosis pointed to it. If the note "
+@@ -2364,6 +2372,15 @@ def _surgery_days(conn: sqlite3.Connection, f: dict, days: list) -> set:
+     return out
+ 
+ 
++def _staged_words(f: dict, surgery: str = "that surgery") -> tuple[str, str]:
++    """What a procedure inside an earlier surgery's global period takes when it was not unrelated to that surgery but is still
++    paid outside its package (appeals.STAGED_WORDS, RETURN_WORDS: 58, or 78 where the payer pays that; review 2 of 12 Dec
++    2026), with the payer's name."""
++    from . import appeals
++    return (appeals.STAGED_WORDS.format(surgery=surgery),
++            appeals.RETURN_WORDS.format(payer=f.get("payer_group") or "the payer"))
++
++
+ def _global_period_remarks(f: dict) -> list[str]:
+     """The payer's words that put a procedure denied as bundled (CO-97) inside another surgery's global period, where they
+     do (appeals.global_period_remarks: N525 always, M144 only after an earlier surgery on file), read in one place so the
+@@ -2439,8 +2456,8 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
+             return ([f"the operative note showing {code} was unrelated to the earlier surgery"],
+                     f"ask {payer} to reprocess {code} with modifier 79 added, as {chg['twin']}-79 on the same claim, which it paid: {code} "
+                     f"was denied as inside another surgery's global period ({said}), and 79 says it was unrelated to that surgery. If "
+-                    f"the note shows {code} was part of that surgery's own care, or {payer} takes no change past its corrected-claim "
+-                    "limit, let it go.")
++                    f"the note shows {code} was {_staged_words(f)[0]}, ask for 58 instead, or {_staged_words(f)[1]}. If the note shows "
++                    f"{code} was part of that surgery's own care, or {payer} takes no change past its corrected-claim limit, let it go.")
+         if chg:
+             # modifier 57 on a day whose procedures all have a 0- or 10-day global period: 25 is the modifier there
+             return ([note + " showing a significant, separately identifiable evaluation"],
+@@ -2488,16 +2505,22 @@ def _appeal_needs(conn: sqlite3.Connection, f: dict, fx: dict) -> tuple[list[str
+                 # already billed with 79: the appeal shows it was unrelated, as billed; a correction can change only the
+                 # diagnosis pointed to it, as _corrected_change says (review of 11 Dec 2026)
+                 fix = "a reopening" if f.get("payer_kind") == "medicare" else "a corrected claim"
++                staged, ret = _staged_words(f)
+                 return (["the operative note showing the procedure was unrelated to the earlier surgery"],
+                         f"{code} was billed with modifier 79, yet CO-97 with {' and '.join(said)} puts it inside another surgery's global "
+                         f"period: the operative note has to show it was unrelated to that surgery. If the claim did not point that "
+-                        f"unrelated problem's own diagnosis to {code}, {fix} pointing it there instead may do; if the note shows {code} "
+-                        "was part of that surgery's own care, let it go.")
++                        f"unrelated problem's own diagnosis to {code}, {fix} pointing it there instead may do. If the note shows {code} "
++                        f"was {staged}, {fix} with 58 in place of 79 is the fix, or {ret}; if it shows {code} was part of that "
++                        "surgery's own care, let it go.")
+             how = ("ask in the redetermination for 79, with the operative note" if f.get("payer_kind") == "medicare" else
+                    "send a corrected claim with 79 or appeal with the note")
++            staged, ret = _staged_words(f)
++            # the letter asks for 79 (appeals.build_packet): where the note shows 58 or 78, the letter changes, or a correction goes
++            fix = "ask for a reopening with it" if f.get("payer_kind") == "medicare" else "send a corrected claim with it"
+             return (["the operative note showing the procedure was unrelated to the earlier surgery"],
+                     f"CO-97 with {' and '.join(said)} puts {code} inside another surgery's global period: when it was unrelated, the right "
+-                    f"modifier is 79 (not 59 or XS); {how}.")
++                    f"modifier is 79 (not 59 or XS); {how}. When it was {staged}, the modifier is 58 instead, or {ret}: change the "
++                    f"letter's 79 to it, or {fix}; if it was part of that surgery's own care, let it go.")
+         if is_radiation_code(code):      # every radiation code (codes.is_radiation_code), the label's own rule
+             return (["the treatment record of the course (each fraction and what was delivered)", "the physician's order for the course"],
+                     f"{code} is a service separate from the radiation delivery it was bundled into, documented on its own in the treatment "
+@@ -2926,9 +2949,11 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+                 # the 79 left off one line (detect.global_79_twin): the reopening says what it changes and why
+                 code_ = f.get("procedure_code") or "the line"
+                 said = _carcs(fx) + (f" with {g79['remark']}" if g79.get("remark") else "")
++                staged, ret = _staged_words(f)
+                 nxt = (f"Ask {grp} for a reopening to add modifier 79 to {code_}: a clerical error, within a year of the remittance. "
+                        f"{grp} denied {code_} as inside another surgery's global period ({said}), and {g79['code']}-79 on the same "
+-                       "claim, which it paid, says the procedures of this visit were unrelated to that surgery.")
++                       f"claim, which it paid, says the procedures of this visit were unrelated to that surgery. If the note shows "
++                       f"{code_} was {staged}, ask for 58 instead, or {ret}.")
+             else:
+                 g79 = None
+             if nxt:
+diff --git a/tests/test_corrected_claim_limit_late.py b/tests/test_corrected_claim_limit_late.py
+index c30c0715664d939c47d306568d053cc4ecb61cc3..eaaf35b88259b14a5b26eab72bb86e810fc20f57 100644
+--- a/tests/test_corrected_claim_limit_late.py
++++ b/tests/test_corrected_claim_limit_late.py
+@@ -255,13 +255,54 @@ def test_a_procedure_inside_an_earlier_surgerys_global_period_past_the_appeal_wi
+     w.store.close()
+ 
+ 
++# what a procedure inside an earlier surgery's global period that was not unrelated to it takes instead of 79
++STAGED = "staged or planned at"
++WIDER = "more extensive than it (a wider re-excision for margins)"
++RETURN = "78 for a return to the operating or procedure room for a complication of"
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("mods", ["", "59", "79"], ids=["none", "59", "79"])
++@pytest.mark.parametrize("today", ["2026-06-01", LATE], ids=["appeal", "corrected"])
++def test_a_procedure_inside_an_earlier_surgerys_global_period_names_58_and_78_beside_79(tmp_path, kind, mods, today):
++    """A wider re-excision of the same site for margins a week after the excision (a 10-day global period), denied CO-97
++    with N525. It was not unrelated to that surgery, so 79 does not fit, yet it is paid outside the surgery's package:
++    staged or planned at that surgery, or more extensive than it, it takes 58; a return to the operating or procedure room
++    for a complication of it takes 78, where the payer pays that. The step names both beside 79, inside the window to
++    appeal and past it (the corrected claim), whatever modifier the line carries, and the item box says the same; only the
++    surgery's own care is let go. A line billed with 79 is never told to add 79: it can take 58 in its place."""
++    from remitwatch import appeals
++    w = World(tmp_path, kind)
++    line = sv("11644", "520.00", "0.00", 1, "CAS*CO*97*520.00~LQ*HE*N525~", "20260401", mods=mods)
++    _postop_visit(w, code_line=line)
++    w.run(today=today)
++    f = _item(w, "PROCEDURE_BUNDLED")
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=today)
++    words = " ".join([nxt["action"]] + list(nxt["steps"]) + list(nxt["needs"]))
++    assert nxt["route"] == ("corrected" if today == LATE else "appeal"), (nxt["route"], nxt["action"])
++    assert STAGED in words and WIDER in words and RETURN in words, words
++    assert "part of that surgery's own care, let it go" in words, words
++    if mods == "79":
++        assert "58 in place of 79" in words and "add modifier 79" not in words and "the right modifier is 79" not in words, words
++    else:
++        assert "79" in words and ("add modifier 58" in words or "58 instead" in words or "replace 59 on it with 58" in words), words
++    box = appeals.next_step(f)
++    if today != LATE:           # past the window to appeal, the box defers to the item's own step (appeals.LATE_FIX_NEXT)
++        assert "58" in box and STAGED in box and RETURN in box, box
++    w.store.close()
++
++
+ @pytest.mark.parametrize("sig, rarc, mods, ev, want", [
+     ("PROCEDURE_BUNDLED", "M144", "", {"global_of": {"code": "11644", "date": "2026-03-25", "global_days": 10}},
+      "CO-97 with M144 puts 11305 inside another surgery's global period. If the note shows 11305 was unrelated to that surgery, add "
+      "modifier 79 to it (not 59 or XS)"),
+     ("PROCEDURE_BUNDLED", "M144", "", {}, "If the note shows 11305 was done on a separate lesion or site, add modifier XS (or 59) to it"),
+     ("PROCEDURE_BUNDLED", "N525", "59", {}, "If the note shows 11305 was unrelated to that surgery, replace 59 on it with 79"),
+-    ("PROCEDURE_BUNDLED", "N525", "79", {}, "11305 already carries modifier 79: a corrected claim can change only the diagnosis pointed to it"),
++    # a line billed with 79: never told to add it, and 58 may take its place (review 2 of 12 Dec 2026)
++    ("PROCEDURE_BUNDLED", "N525", "79", {}, "11305 already carries modifier 79, so a corrected claim can change only that modifier or the "
++                                            "diagnosis pointed to it. If the note shows 11305 was staged or planned at the earlier surgery "
++                                            "whose global period it fell in, or more extensive than it (a wider re-excision for margins), "
++                                            "put 58 in place of 79"),
+     ("PROCEDURE_BUNDLED", "", "59", {}, "change modifier 59 on it to XS (a separate structure)"),
+     ("ADDON_BUNDLED", "N525", "", {}, "(modifier 79 on both, where the note shows they were unrelated to the earlier surgery whose "
+                                       "global period this date falls in; not 59 or XS)"),
+diff --git a/tests/test_global_period_79.py b/tests/test_global_period_79.py
+index a1078197d9c511532bbc6749624acfe07c9d0417..2140bfa48fbe420c77a028dfab4192ffa26160fa 100644
+--- a/tests/test_global_period_79.py
++++ b/tests/test_global_period_79.py
+@@ -209,6 +209,31 @@ def test_the_packets_correction_adds_the_79(tmp_path, payer, words):
+     w.store.close()
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("payer", [MEDICARE, PLAN], ids=["medicare", "plan"])
++@pytest.mark.parametrize("today", [TODAY, "2026-07-15"], ids=["inside", "past_the_limit"])
++def test_the_79_a_paid_line_carries_is_not_the_only_modifier_the_step_names(tmp_path, kind, payer, today):
++    """The line lacking the 79 its paid twin carries may have been a re-excision of the earlier surgery's own site for
++    margins, or staged at it: 58 is its modifier then, and a return to the operating or procedure room for a complication of
++    that surgery takes 78 where the payer pays that. The step (Medicare's reopening, the plan's corrected claim, the dispute
++    past the plan's corrected-claim limit) and the item box's "What to do" name them beside 79."""
++    from remitwatch import appeals
++    w = World(tmp_path, kind)
++    _graft_days(w, payer)
++    w.run(today=today)
++    f = _item(w)
++    assert f["signal"] == "DENIED_MISSING_MODIFIER", f["signal"]
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=today)
++    words = _words(nxt)
++    staged, wider = "staged or planned at", "more extensive than it (a wider re-excision for margins)"
++    ret = "78 for a return to the operating or procedure room for a complication of"
++    assert "modifier 79" in words and "58" in words and staged in words and wider in words and ret in words, words
++    box = appeals.next_step(f)
++    if payer is PLAN:           # Medicare's box is its reopening route's (MEDICARE_NEXT), whatever the line
++        assert "58" in box and staged in box and ret in box, box
++    w.store.close()
++
++
+ LATE = "2026-07-15"           # past the plan's corrected-claim limit (Jun 8, 2026), inside its 12 months to dispute (Apr 14, 2027)
+ 
+ 
+-- 
+2.43.0
+

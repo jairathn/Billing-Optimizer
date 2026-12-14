@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 04:40:15 +0000
-Subject: [PATCH 12/14] Audit: a PA's or NP's visit is held to the payer's rate
+Subject: [PATCH 12/22] Audit: a PA's or NP's visit is held to the payer's rate
  for PAs and NPs, as detection holds it
 
 The audit held a PA's or NP's visit to the payer's full rate. Detection holds it to the payer's PA/NP rate: the

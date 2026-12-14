@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 22:49:19 +0000
+Subject: [PATCH 73/89] A Medicare line billed 79 inside an earlier surgery's
+ global period reads "File a redetermination" in the box
+
+A Medicare Part B procedure billed with modifier 79 and denied inside an earlier surgery's global period is worked by a
+redetermination, as its step says. The item box and the Worklist export said "Appeal with the operative note", the words
+for a plan, because the line's 79 was read before its payer. Every other Medicare global-period text says redetermination.
+
+Now the box and the export say "File a redetermination with the operative note" for Medicare, and name a reopening for 58
+in place of 79; a plan's line keeps its appeal. Wording only: the step, the letter, the amount and the state do not change.
+Tested on the file store and the compact store.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/appeals.py          | 11 +++++++++--
+ tests/test_global_period_79.py | 21 +++++++++++++++++++++
+ 2 files changed, 30 insertions(+), 2 deletions(-)
+
+diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
+index cefea2ae05a979cdcaac0a27a577ad7c6760d4be..ddb7328dcac52fbdd3bcd7c0fa480ebdbb1c8e83 100644
+--- a/remitwatch/appeals.py
++++ b/remitwatch/appeals.py
+@@ -234,6 +234,13 @@ GLOBAL_PERIOD_HAS_79_NEXT = ("Appeal with the operative note: the payer put the
+                              f"{STAGED_WORDS.format(surgery='that surgery')}, the fix is 58 in place of 79 (a corrected claim, or a "
+                              f"reopening for Medicare), or {RETURN_WORDS.format(payer='the payer')}. If it was part of that surgery's own "
+                              "care, let it go.")
++# the same at Medicare Part B, whose global-period texts all say redetermination (review 3 of 13 Dec 2026: its box said
++# "Appeal" beside the step's redetermination)
++GLOBAL_PERIOD_HAS_79_MEDICARE_NEXT = ("File a redetermination with the operative note: Medicare put the line inside an earlier surgery's "
++                                      "global period though it was billed with modifier 79. Show it was unrelated to that surgery. If the "
++                                      f"note shows it was {STAGED_WORDS.format(surgery='that surgery')}, the fix is 58 in place of 79 (a "
++                                      f"reopening), or {RETURN_WORDS.format(payer='Medicare')}. If it was part of that surgery's own care, "
++                                      "let it go.")
+ 
+ 
+ # The signals whose next_step reads the item's evidence (a payer's record of paying the denial as billed, the 79 a paid twin
+@@ -298,9 +305,9 @@ def next_step(f: dict) -> str | None:
+         # inside an earlier surgery's global period: the modifier 79 question the step argues, never the label's 59 or XS; a
+         # line billed with 79, 58 or 78 as billed (global_modifier)
+         held = global_modifier(f)
+-        if held == "79":
+-            return GLOBAL_PERIOD_HAS_79_NEXT
+         medicare = f.get("payer_kind") == "medicare"
++        if held == "79":
++            return GLOBAL_PERIOD_HAS_79_MEDICARE_NEXT if medicare else GLOBAL_PERIOD_HAS_79_NEXT
+         if held:
+             return (GLOBAL_PERIOD_AS_BILLED_MEDICARE_NEXT if medicare else GLOBAL_PERIOD_AS_BILLED_NEXT)[held]
+         return GLOBAL_PERIOD_MEDICARE_NEXT if medicare else GLOBAL_PERIOD_NEXT
+diff --git a/tests/test_global_period_79.py b/tests/test_global_period_79.py
+index 9481f41034ab1fe30bbb399f503766af405fb114..b91d76d0840046a74273f09ac24a3a604dbf31c1 100644
+--- a/tests/test_global_period_79.py
++++ b/tests/test_global_period_79.py
+@@ -654,3 +654,24 @@ def test_a_line_billed_58_or_78_beside_a_paid_79_line_is_appealed_as_billed_neve
+     assert appeals.next_step(f) == want, appeals.next_step(f)
+     assert f"We ask that CPT 15002-{mods} be reprocessed as billed and paid." in _packet(f)["letter"]
+     w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("remark", ["N525", "M144"])
++def test_a_medicare_line_billed_with_79_reads_file_a_redetermination_in_the_box(tmp_path, kind, remark):
++    """A Medicare Part B line billed with 79 and denied inside an earlier surgery's global period is worked by a
++    redetermination, as its step says. The item box's and the export's "What to do" say "File a redetermination" too, as every
++    other Medicare global-period text does, never a plan's "Appeal" (review 3 of 13 Dec 2026). A plan's line keeps its appeal."""
++    from remitwatch import appeals
++    w = World(tmp_path, kind)
++    _graft_days(w, MEDICARE, graft_mods="", line_mods="79", remark=remark)
++    w.run(today=TODAY)
++    f = _item(w)
++    assert (f["signal"], f["payer_kind"]) == ("PROCEDURE_BUNDLED", "medicare"), f["signal"]
++    want = appeals.GLOBAL_PERIOD_HAS_79_MEDICARE_NEXT
++    for row in (dict(f, evidence=json.loads(f["evidence"])), f):          # parsed, or as the store row keeps it (the export)
++        assert appeals.next_step(row) == want, appeals.next_step(row)
++    assert want.startswith("File a redetermination with the operative note: Medicare put the line") and "Appeal" not in want, want
++    assert "billed with modifier 79" in want and "58 in place of 79" in want and "corrected claim" not in want, want
++    assert appeals.GLOBAL_PERIOD_HAS_79_NEXT.startswith("Appeal with the operative note: the payer put the line")
++    w.store.close()
+-- 
+2.43.0
+

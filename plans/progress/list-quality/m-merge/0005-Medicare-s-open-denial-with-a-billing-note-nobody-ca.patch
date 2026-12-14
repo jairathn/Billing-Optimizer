@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 11:14:04 +0000
-Subject: [PATCH 05/47] Medicare's open denial with a billing note nobody can
+Subject: [PATCH 05/89] Medicare's open denial with a billing note nobody can
  read is read first, never bulk-appealed
 
 The biller saw traditional Medicare's denial on Work now as plain appeal work, open to a bulk

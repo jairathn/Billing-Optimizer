@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 08:52:42 +0000
+Subject: [PATCH 84/89] A Medicaid plan's year of amounts that do not agree
+ sizes nothing beside another year's
+
+Detector.own_amounts said yes on another year's agreeing amounts while
+usual_rate gave the year's own middle (_own_median) first, so for a Medicaid
+plan whether a middle of amounts that do not agree sized a denial depended on
+unrelated lines of another year (a $210.00 charge sized at $61.40). The gate now
+follows _yardstick's order: the year's agreeing amounts say yes, the year's
+middle says no, and only then another year's agreeing amounts say yes.
+
+The merge review of 14 Dec 2026, M2.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                          |  2 +-
+ remitwatch/detect.py                        | 13 +++++---
+ tests/test_medicaid_plan_own_few_amounts.py | 36 +++++++++++++++++++--
+ 3 files changed, 43 insertions(+), 8 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index d2182a3741b476eebf635abee5b2a1aaf082225a..785457659d45d4b38bab2ee8a7a8b1d81de4395b 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1406,7 +1406,7 @@ Every day (whoever works the claims):
+ 1. Open the site. It opens on Today. If a yellow "Before you start" line is at the top, the numbers are behind (usually no new remittance files): tell the billing lead, then carry on.
+ 2. Start with Most likely to win at the top of Today: press Start and work the items in order (the likeliest wins first; a red "Closes in N days" marks one whose window closes within a week). A row with a red box (SKIN SUB, 77600 RADIATION, RADIATION, BILL THE PATIENT) is seldom worth the time: press its Let go or Billed the patient once it is dealt with, or Hide flagged to keep them out of the way. Then work the plan from the top. Step 1 is always what closes within seven days. Press its button: the Worklist opens with exactly those items, soonest first, flagged items last.
+ 3. Open an item. The box at the top says what happened, what to do, what you need and the date. Do it in EMA or the payer's portal, then press "Mark sent and open the next". Use "Started" for something you began and will finish later, "Let go" for something not worth pursuing, and "Lost" when the payer upholds its decision. A claim the payer never answered, or one rejected before it reached the payer, is let go or marked lost one at a time, with a note saying why. Paid is set by itself when a later remittance pays.
+-   A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too. A Medicaid plan's member is never billed for a missing referral: the item asks for the retroactive referral and the corrected claim (its hint, "Who should pay ... What to fix", says so too and never offers a bill), and is worth what the plan pays for the service once the referral is on the claim (its own rate, where one is on file), not the charge it put on the member (the judge's reads of 11 Dec 2026). A Medicaid plan's own rate is read from its own lines only: five clean lines make a rate, and fewer that agree (at least two at one amount, more than half of them) count as its own too. Another plan's amounts and Medicare's fee schedule never size it.
++   A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too. A Medicaid plan's member is never billed for a missing referral: the item asks for the retroactive referral and the corrected claim (its hint, "Who should pay ... What to fix", says so too and never offers a bill), and is worth what the plan pays for the service once the referral is on the claim (its own rate, where one is on file), not the charge it put on the member (the judge's reads of 11 Dec 2026). A Medicaid plan's own rate is read from its own lines only: five clean lines make a rate, and fewer that agree (at least two at one amount, more than half of them) count as its own too, and with no line of the code that year, the nearest other year's that agree. The year's own lines that do not agree size nothing, even where another year's agree (the year's lines come first). Another plan's amounts and Medicare's fee schedule never size it.
+    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+    An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first. A main procedure the payer answered on the claim with nothing paid and no denial reason (only the contract's write-down of its charge) is on the claim: the step says to ask the payer why it paid nothing for it, and to let the add-on go too if that stands, never to send a corrected claim adding it.
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index e10716a76ceec21699c2b4ac0416ee17d814f8f4..2b3a25a8bc0e041e6fb7c6e8452d29299a7c6eb6 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -3919,9 +3919,10 @@ class Detector:
+         group's in the nearest other year (_few_own_other_year), as _yardstick reads them for a payer that does not follow
+         Medicare's fee schedule. They are the payer's own money, never another payer's: a Medicaid plan may be sized by them
+         (archive_rules._det_rate), never by Medicare's fee schedule or the typical amount of its class. _yardstick reads the
+-        middle of the year's own lines that agree on no amount (_own_median) between the two: that middle alone does not
+-        count here (amounts that do not agree size nothing for a Medicaid plan), though usual_rate gives it before another
+-        year's agreeing amounts where both are on file."""
++        middle of the year's own lines that agree on no amount (_own_median) between the two, and that middle does not count
++        here (amounts that do not agree size nothing for a Medicaid plan). The answer follows _yardstick's order: where that
++        middle is what usual_rate gives, it is no, whatever another year's lines show (the review of 14 Dec 2026, M2: the
++        year before's agreeing amounts said yes while the year's middle sized the item)."""
+         if is_unlisted(code) or self._rate_kind(l) in MEDICARE_PRICED:
+             return False
+         pos = l.get("pos_class") or "office"
+@@ -3930,7 +3931,11 @@ class Detector:
+         comp = component_of(l.get("modifiers_list"))
+         grp, year = self._base(l), str(l.get("year") or "")
+         rg = self._rate_group(l)
+-        return bool(self._few_own(rg, grp, year, code, pos, comp) or self._few_own_other_year(grp, year, code, pos, comp))
++        if self._few_own(rg, grp, year, code, pos, comp):
++            return True
++        if not comp and pos in ("office", "facility") and self._own_median(rg, grp, year, code, pos, comp):
++            return False            # the year's middle comes before another year's amounts (_yardstick): they do not agree
++        return bool(self._few_own_other_year(grp, year, code, pos, comp))
+ 
+     def usual_rate(self, l: dict, code: str) -> tuple[int | None, str, dict | None]:
+         """The payer's usual allowed amount per unit for this code, the part of it the line bills (26, TC or the whole), the
+diff --git a/tests/test_medicaid_plan_own_few_amounts.py b/tests/test_medicaid_plan_own_few_amounts.py
+index 7aa204911c4e7dce99f0584a4c1d6dec62d91911..825165d7107428f18f33cb79d1a2ed209ab4128a 100644
+--- a/tests/test_medicaid_plan_own_few_amounts.py
++++ b/tests/test_medicaid_plan_own_few_amounts.py
+@@ -22,16 +22,19 @@ from tests.test_features import claim, clean_visits, svc
+ from tests.test_payer_windows import _run
+ 
+ DOS = "20260302"
++OLD = "20250303"            # the year before
+ PAY = "20260410"
+ TODAY = "2026-05-01"
+ 
+ 
+-def _item(tmp_path, compact: bool, amounts: list[str]) -> tuple:
+-    """The plan (filed MC): 25 clean visits of another code, the new-patient visits it allowed at `amounts`,
+-    and the denied one (PR-288, the $210.00 charge put on the member)."""
++def _item(tmp_path, compact: bool, amounts: list[str], old: list[str] = ()) -> tuple:
++    """The plan (filed MC): 25 clean visits of another code, the new-patient visits it allowed at `amounts` (and in the year
++    before at `old`), and the denied one (PR-288, the $210.00 charge put on the member)."""
+     book = clean_visits(1, 25, "99214", "223.65", "117.60", cfi="MC", plan="", dos=DOS)
+     paid = [claim(100 + i, svc("99203", "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=DOS), cfi="MC", plan="", dos=DOS)
+             for i, a in enumerate(amounts)]
++    paid += [claim(200 + i, svc("99203", "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=OLD), cfi="MC", plan="", dos=OLD)
++             for i, a in enumerate(old)]
+     denied = claim(300, svc("99203", "210.00", "0.00", None, "CAS*PR*288*210.00~", dos=DOS, mods="25"), cfi="MC", plan="", dos=DOS)
+     got = _run(tmp_path, compact, book + paid + [denied], PAY, "BIGCO HEALTH", "BIG01", today=TODAY)
+     return got.pop("_store"), got["DENIED_REFERRAL"]
+@@ -61,6 +64,33 @@ def test_amounts_of_its_own_that_do_not_agree_size_nothing(tmp_path, compact):
+         store.close()
+ 
+ 
++@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
++def test_amounts_of_the_year_that_do_not_agree_size_nothing_beside_another_years_that_agree(tmp_path, compact):
++    """The review of 14 Dec 2026 (M2): the year's own amounts do not agree and the year before's do. The Detector sizes such a
++    denial by the year's own middle before another year's amounts (_yardstick, _own_median), and for a Medicaid plan that
++    middle sizes nothing: the gate (Detector.own_amounts) follows the same order, so the item keeps the charge, as it does
++    with no lines of the year before. It had said yes on the year before's lines while the middle of the year sized it."""
++    store, f = _item(tmp_path, compact, ["61.40", "61.40", "58.10", "58.10"], old=["59.00", "59.00"])
++    try:
++        assert "payer_rate_cents" not in json.loads(f["evidence"]), json.loads(f["evidence"]).get("payer_rate_basis")
++        assert f["shortfall_cents"] == 21000, f["shortfall_cents"]
++    finally:
++        store.close()
++
++
++@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
++def test_with_no_amounts_of_its_own_that_year_the_year_befores_agreeing_amounts_size_it(tmp_path, compact):
++    """No line of the code that year; the year before's agree: they are the plan's own money, and size its denial."""
++    store, f = _item(tmp_path, compact, [], old=["59.00", "59.00"])
++    try:
++        ev = json.loads(f["evidence"])
++        assert ev.get("payer_rate_cents") == 5900, ev.get("payer_rate_basis")
++        assert "own 2025 amount" in ev["payer_rate_basis"], ev["payer_rate_basis"]
++        assert f["shortfall_cents"] == 5900, f["shortfall_cents"]
++    finally:
++        store.close()
++
++
+ def test_a_medicaid_line_is_still_never_sized_from_medicares_fee_schedule():
+     """The fake Detector of tests/test_archive_rules.py, with own_amounts: a fallback that is not the plan's own stays out."""
+     from remitwatch import archive_rules as ar
+-- 
+2.43.0
+

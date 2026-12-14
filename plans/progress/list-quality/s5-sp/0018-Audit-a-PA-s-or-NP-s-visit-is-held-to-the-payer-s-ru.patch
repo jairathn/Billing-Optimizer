@@ -1,0 +1,325 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 07:27:01 +0000
+Subject: [PATCH 18/22] Audit: a PA's or NP's visit is held to the payer's rule
+ for its office's state, as in detection
+
+Where a payer pays its PAs and NPs by the office's state (in full in Kentucky's offices, 85 percent in Indiana's),
+detection holds a PA's or NP's visit to the rule of the visit's state, before any other PA/NP amount, and to the
+lower of the two where the state is not known. The audit read one PA/NP amount for the code over both states. So a
+PA's Indiana visit allowed $90 was held to the PA's commonest amount, $120 (a tie to the higher), and counted $30
+short, before detection and beside detection's $12 item after; and in an employer group read apart, held to the
+group's $108, $23 beside $6.80.
+
+The rule now reads the payer's PA/NP rule in each state's offices (the state the 837 names), on the PA's and NP's
+clean visits as it reads the rule over every code, and where two states' rules differ holds the visit to its
+state's, the lower one where the state is not known; in a plan read apart, the payer's rule for the state of the
+plan's own amount.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                            |  13 +-
+ remitwatch/selfcheck.py                       | 126 ++++++++++++------
+ .../test_audit_review_fixes_short_payments.py |  45 +++++++
+ 3 files changed, 141 insertions(+), 43 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index fda3f950dbf89b68473d2ce711226bdeae81793a..a11a31a038eccd962ac976ff31b30edf907227bf 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -803,11 +803,14 @@ dropped.
+   a multiple-procedure 50%, 75% or 25% of a procedure first on its claim, whose day's larger procedure can be on another
+   claim). For a clinician's own service, the rate is read on the lines of the clinicians who are not PAs or NPs, as
+   detection reads it, where those lines show one; else on every line. A PA's or NP's visit is held to the payer's rate
+-  for PAs and NPs, as detection holds it. That is the payer's own amount for a PA's or NP's visit of the code that year
+-  in that setting (five such visits or more, at 83 to 87% of the rate), else the share of its rates it pays PAs and NPs
+-  on every code that year (ten such visits or more, 60% of them at 85% or at the full rate), else 85% for Medicare,
+-  else the full rate. A visit of a plan read
+-  apart is held the same way against the plan's own amount, the plan's own PA and NP visits first. The clinician is
++  for PAs and NPs, as detection holds it. Where the payer pays PAs and NPs by the office's state (in full in one
++  state's offices and 85% in the other's), it is the share for the state of the visit's office, the state its 837
++  names, and the lower of the two where that is not known. Else it is the payer's own amount for a PA's or NP's visit
++  of the code that year in that setting (five such visits or more, at 83 to 87% of the rate), else the share of its
++  rates it pays PAs and NPs on every code that year (ten such visits or more, 60% of them at 85% or at the full rate),
++  else 85% for Medicare, else the full rate. A state's share is read the same way, on the visits in its offices. A
++  visit of a plan read apart is held the same way against the plan's own amount, the plan's own PA and NP visits
++  first after the state's share. The clinician is
+   typed as detection types one (below). A rate that is already the PA's or NP's takes no second 85% as a known cut. A
+   rate shows a line is short only where at least 20 of the payer's clean first procedures for that code, year and
+   setting back it, and 60% of them are at that rate. Lines with no modifier count, and so do lines with a modifier
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 077ba166023ef4a601491dad93e9b71224132eb2..a80802e16e3f3d9487141108ee9d1f794b909a7f 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5600,7 +5600,8 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "NPs, the payer's rate read and proven on its physicians' lines where PAs and NPs bill many of "
+                         "a code's visits, and a line allowed exactly the own amount of a plan read apart from its "
+                         "payer taken as that plan's schedule; a product's own amount read among the clinicians of the "
+-                        "line's type"}
++                        "line's type, and a PA's or NP's visit held to the payer's rule for PAs and NPs in its office's "
++                        "state where the payer pays them by state"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+@@ -7911,37 +7912,68 @@ def _clinician_types(conn: sqlite3.Connection, plans: _Plans) -> dict[str, str]:
+     return dict(tier)
+ 
+ 
+-def _np_rules(np_amt: dict, rates: dict) -> dict:
+-    """The payer's PA/NP rule over every code each year, as detection's np_ratio reads it: {(base, year): 0.85 or 1.0}
+-    where TIER_MIN_LINES or more of its PA/NP clean first procedures that year (`np_amt`: {(base, code, year, setting):
+-    Counter}), each against its code's rate (`rates`), show one: TIER_MIN_SHARE of them at 85 percent of it (NP_BAND), or
+-    at it within 1 percent. None where they show neither (too few, or other amounts)."""
+-    from .detect import NP_BAND, NP_TIER, SAME_BAND, TIER_MIN_LINES, TIER_MIN_SHARE, in_band, top_of
++def _np_votes(np_amt: dict, rates: dict) -> dict:
++    """How the PA/NP clean first procedures (`np_amt`: {(base, code, year, setting, ...): Counter}) sit against their
++    code's rate (`rates`), as detection's votes read them: {(base, year, ...): Counter of '1.00' (the rate within 1
++    percent), '0.85' (NP_BAND) and 'other'}, the key's parts after the setting kept (an office's state)."""
++    from .detect import NP_BAND, SAME_BAND, in_band
+     votes: dict[tuple, Counter] = defaultdict(Counter)
+     for k, cnt in np_amt.items():
+-        rate = rates.get(k)
++        rate = rates.get(k[:4])
+         if not rate:
+             continue
+         for amount, n in cnt.items():
+             x = amount / rate
+-            votes[(k[0], k[2])]["1.00" if abs(x - 1) <= SAME_BAND else "0.85" if in_band(x, NP_BAND) else "other"] += n
+-    out = {}
+-    for bk, v in votes.items():
+-        top, n = top_of(v)
+-        total = sum(v.values())
+-        if total >= TIER_MIN_LINES and n >= TIER_MIN_SHARE * total and top != "other":
+-            out[bk] = 1.0 if top == "1.00" else NP_TIER
+-    return out
++            votes[(k[0], k[2]) + k[4:]]["1.00" if abs(x - 1) <= SAME_BAND else "0.85" if in_band(x, NP_BAND) else "other"] += n
++    return votes
++
++
++def _np_rule(v: Counter) -> float | None:
++    """The PA/NP rule one set of votes (_np_votes) shows, as detection reads one: 0.85 or 1.0 where TIER_MIN_LINES or more
++    of them, TIER_MIN_SHARE at one, show it; None where they show neither (too few, or other amounts)."""
++    from .detect import NP_TIER, TIER_MIN_LINES, TIER_MIN_SHARE, top_of
++    top, n = top_of(v)
++    total = sum(v.values())
++    if total >= TIER_MIN_LINES and n >= TIER_MIN_SHARE * total and top != "other":
++        return 1.0 if top == "1.00" else NP_TIER
++    return None
+ 
+ 
+-def _pa_np_rate(rate: int, np_cnt: Counter | None, rule: float | None, kind: str | None) -> int:
+-    """The rate a PA's or NP's visit is held to, as detection's _np_rate reads it: the payer's own PA/NP amount for the
+-    code (five of its PA/NP clean first procedures of the code that year in that setting or more, `np_cnt`, their commonest
+-    amount 83 to 87 percent of the rate; the rate itself where that amount is the rate within 1 percent), else its PA/NP
+-    rule over every code that year (`rule`, _np_rules: 85 percent, or the rate), else Medicare's 85 percent for Medicare
+-    (`kind`); else the rate: what the payer pays its PAs and NPs is not known, and an amount at 85 percent of it stays a
+-    known cut (_a_cut)."""
++def _np_rules(np_amt: dict, rates: dict) -> dict:
++    """The payer's PA/NP rule over every code each year, as detection's np_ratio reads it: {(base, year): 0.85 or 1.0}
++    where TIER_MIN_LINES or more of its PA/NP clean first procedures that year (`np_amt`: {(base, code, year, setting):
++    Counter}), each against its code's rate (`rates`), show one: TIER_MIN_SHARE of them at 85 percent of it (NP_BAND), or
++    at it within 1 percent. None where they show neither (too few, or other amounts)."""
++    rules = {bk: _np_rule(v) for bk, v in _np_votes(np_amt, rates).items()}
++    return {bk: q for bk, q in rules.items() if q}
++
++
++def _np_state_rules(np_st: dict, rates: dict) -> dict:
++    """The payer's PA/NP rule by the office's state, as detection's np_state reads it: {(base, year): {state: 0.85 or
++    1.0}} from its PA/NP clean first procedures in each state's offices (`np_st`: {(base, code, year, setting, state):
++    Counter}, the state its 837 names), each state's rule read as the rule over every code is (_np_rule), kept only where
++    two states' rules differ (one state's PAs and NPs paid in full, the other's 85 percent)."""
++    out: dict[tuple, dict] = {}
++    for (base, yr, st), v in _np_votes(np_st, rates).items():
++        q = _np_rule(v)
++        if q:
++            out.setdefault((base, yr), {})[st] = q
++    return {k: v for k, v in out.items() if len(set(v.values())) > 1}
++
++
++def _pa_np_rate(rate: int, np_cnt: Counter | None, rule: float | None, kind: str | None,
++                state_rule: float | None = None) -> int:
++    """The rate a PA's or NP's visit is held to, as detection's _np_rate reads it: where the payer pays PAs and NPs by the
++    office's state, its rule for the visit's state (`state_rule`: _np_state_rules, the lower of the states' where the
++    visit's state is not known), before any other (detection's _yardstick reads np_state first); else the payer's own
++    PA/NP amount for the code (five of its PA/NP clean first procedures of the code that year in that setting or more,
++    `np_cnt`, their commonest amount 83 to 87 percent of the rate; the rate itself where that amount is the rate within 1
++    percent), else its PA/NP rule over every code that year (`rule`, _np_rules: 85 percent, or the rate), else
++    Medicare's 85 percent for Medicare (`kind`); else the rate: what the payer pays its PAs and NPs is not known, and an
++    amount at 85 percent of it stays a known cut (_a_cut)."""
+     from .detect import NP_BAND, NP_TIER, SAME_BAND, in_band
++    if state_rule is not None:
++        return rate if state_rule >= 1 else int(round(rate * state_rule))
+     if np_cnt and rate and sum(np_cnt.values()) >= 5:
+         mode = max(np_cnt.items(), key=lambda kv: (kv[1], kv[0]))[0]
+         if abs(mode / rate - 1) <= SAME_BAND:
+@@ -8341,11 +8373,14 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     multiple-procedure 50%, 75% or 25% of a reducible procedure first on its claim, whose day's larger procedure can be on
+     another claim), inside the window (a line past it is counted past its window). A PA's or NP's visit (the clinician
+     typed as detection types one: _clinician_types) of a clinician's own service is held to the payer's PA/NP rate, as
+-    detection holds it (_np_rate): the payer's own PA/NP amount for the code that year in that setting (five of its
+-    PA/NP clean first procedures or more, their commonest amount 83 to 87 percent of the rate, or the rate itself), else
+-    its PA/NP rule over every code that year (_np_rules: ten of them or more, 60 percent at 85 percent of their rates or
+-    at them), else Medicare's 85 percent for Medicare, else the rate; in a plan read apart, of the plan's own amount, by
+-    the plan's own PA/NP amount for the code, else the payer's rule. A rate that is already a PA's or NP's takes no
++    detection holds it (_np_rate): where the payer pays PAs and NPs by the office's state (each state's rule read as the
++    rule over every code is, two states' differing: _np_state_rules), its rule for the visit's state (the state its 837
++    names; the lower of them where none is known), first; else the payer's own PA/NP amount for the code that year in
++    that setting (five of its PA/NP clean first procedures or more, their commonest amount 83 to 87 percent of the rate,
++    or the rate itself), else its PA/NP rule over every code that year (_np_rules: ten of them or more, 60 percent at 85
++    percent of their rates or at them), else Medicare's 85 percent for Medicare, else the rate; in a plan read apart, of
++    the plan's own amount, by the payer's rule for the state, else the plan's own PA/NP amount for the code, else the
++    payer's rule. A rate that is already a PA's or NP's takes no
+     second 85 percent as a known cut. A claim's reducible procedures (codes.MPPR_CODES, never an add-on) are ranked as
+     detection ranks them, highest allowed first (temp.sc_mppr): the rates are read on first procedures only, as detection reads
+     them on full-rate lines, and a second or later procedure, or one the payer cut under its multiple-procedure reason
+@@ -8453,9 +8488,13 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     # of the line's type (physician, nonphysician or unknown, as detection's _product_keys)
+     tiers = _clinician_types(conn, plans)
+     pa_np = frozenset(npi for npi, t in tiers.items() if t == "nonphysician")
++    # the state of each claim id's office (its 837's): a product's own amount is read in it, and where PAs or NPs bill,
++    # the payer's PA/NP rule by the office's state (detection's np_state)
++    states = _office_states(conn) if pa_np else None
+     modes: dict[tuple, Counter] = defaultdict(Counter)
+     backing: dict[tuple, Counter] = defaultdict(Counter)
+     np_amt: dict[tuple, Counter] = defaultdict(Counter)    # the PAs' and NPs' clean first procedures, by rate key
++    np_st: dict[tuple, Counter] = defaultdict(Counter)     # ... and by rate key and their office's state
+     np_modes: dict[tuple, Counter] = defaultdict(Counter)  # ... and their plain ones of every year
+     later_paid: dict[tuple, Counter] = defaultdict(Counter)
+     prod_n: Counter = Counter()             # each product value's clean first procedures: the plans large enough to read
+@@ -8465,7 +8504,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     # all of them, as detection's _plan_schedules reads a plan (ten clean lines of any years, each year's own amounts
+     # against that year's rates). The lines judged, what proves their rates and the shares they are owed stay those of
+     # SERVICE_FROM on
+-    for (_lk, _pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, grp_no,
++    for (_lk, pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, grp_no,
+          lpid, pos, rk, npi) in conn.execute(SHORT_PAY_SQL, (EVERY_YEAR,)):
+         if allowed <= 0:
+             continue
+@@ -8481,6 +8520,9 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                     backing[k][allowed] += 1
+                     if npi in pa_np:
+                         np_amt[k][allowed] += 1
++                        st = states.get(pcn or "")
++                        if st:
++                            np_st[k + (st,)][allowed] += 1
+                 prod_n[(name, cfi, cc, grp_no, lpid)] += 1
+                 if plain:
+                     modes[k][allowed] += 1
+@@ -8507,6 +8549,8 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                 break
+     del modes, np_modes
+     np_rule = _np_rules(np_amt, rates)      # the payer's PA/NP rule over every code each year (detection's np_ratio)
++    np_state = _np_state_rules(np_st, rates)    # ... and by the office's state, where two states' differ (np_state)
++    del np_st
+     # the rates the payer's lines prove (detection's _backed and FULL_SHARE): SHORT_PAY_BACKED or more of its clean first
+     # procedures of the code that year in that setting, SHORT_PAY_SHARE of them at the rate. Counting the plain lines alone
+     # called a rate thin that its visits with 25 prove, and proved one its visits with 25 at half leave unproven. Where
+@@ -8572,12 +8616,17 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+         if lcn and (pcn, svc, code, paid_on, lcn) in splits:
+             # a service the payer split (pieces sharing its line control number on one remittance): judged together
+             allowed, charge = splits[(pcn, svc, code, paid_on, lcn)]
+-        # a PA's or NP's visit is held to the payer's PA/NP rate, as detection holds it (_np_rate): its own PA/NP amount
+-        # for the code, else its PA/NP rule over every code that year, else Medicare's 85 percent for Medicare. Held to
+-        # the full rate it was counted 15 percent of the rate too high, beside detection's item
+-        pa = (plans.kind(name, cfi, cc, lpid) or _group_kind(name, cfi)[1], np_rule.get((base, rkey[2]))) \
+-            if npi in pa_np and professional_service(code) else None
+-        due = _pa_np_rate(rate, np_amt.get(rkey), pa[1], pa[0]) if pa else rate
++        # a PA's or NP's visit is held to the payer's PA/NP rate, as detection holds it (_np_rate): its PA/NP rule for the
++        # office's state where it pays PAs and NPs by state (the lower of the states' where the visit's is not known),
++        # else its own PA/NP amount for the code, else its PA/NP rule over every code that year, else Medicare's 85
++        # percent for Medicare. Held to the full rate it was counted 15 percent of the rate too high, beside detection's
++        # item
++        pa = None
++        if npi in pa_np and professional_service(code):
++            by_state = np_state.get((base, rkey[2]))
++            pa = (plans.kind(name, cfi, cc, lpid) or _group_kind(name, cfi)[1], np_rule.get((base, rkey[2])),
++                  (by_state.get(states.get(pcn or "")) or min(by_state.values())) if by_state else None)
++        due = _pa_np_rate(rate, np_amt.get(rkey), pa[1], pa[0], pa[2]) if pa else rate
+         # a later procedure is owed the payer's share of its rate (detection's MPPR_EXCESS), any other line the rate; the
+         # payer allows the lesser of the charge and that: never more than the charge is owed
+         share = _share_of(shares, base, yr, rk)
+@@ -8592,7 +8641,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+         at_amount = backing[rkey].get(allowed, 0) if rkey[2] == yr else 0
+         short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated,
+                       share, rkey not in proven, at_amount, lk, due, pa, tiers.get(npi or "", "unknown")))
+-    del usual, proven, fac_amount, splits, backing, np_amt
++    del usual, proven, fac_amount, splits, backing, np_amt, np_state
+     if not short:
+         return []
+     # what the lines short of their base's rate are read against besides it (one more pass, counting only what these lines
+@@ -8600,7 +8649,8 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+     # and its own amounts, to tell whether detection reads it apart: _read_apart), and what each product (in its office's
+     # state) pays these lines' codes that year in their setting (detection's K12, read on every line of the code but a
+     # part of it, 26 or TC, as detection reads it)
+-    plans.states = _office_states(conn)
++    plans.states = states if states is not None else _office_states(conn)
++    del states
+     want = {(k, x[2], str(x[1])[:4], x[13]) for x in short if x[15] is None
+             for k in plans.keys(x[0], x[4], x[5], x[7], x[11], x[21])}
+     # the plans that can hold a short line. Detection reads plans apart one dimension at a time, each on the lines no
+@@ -8764,7 +8814,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                 # a PA's or NP's visit: the plan's own PA/NP amount for the code, else the payer's PA/NP rule, of the
+                 # plan's rate (detection's _np_rate on the plan's record, a plan with too few PA/NP lines taking its
+                 # payer's rule)
+-                due = _pa_np_rate(rate, plan_np.get((plan, code, yr, setting)), pa[1], pa[0]) if pa else rate
++                due = _pa_np_rate(rate, plan_np.get((plan, code, yr, setting)), pa[1], pa[0], pa[2]) if pa else rate
+             routine = bool(mine) and mine.get(allowed, 0) >= ROUTINE_MIN_LINES
+         exp = _expected(due, charge, share)     # a later procedure: the payer's share of its plan's rate
+         gap = exp - allowed
+diff --git a/tests/test_audit_review_fixes_short_payments.py b/tests/test_audit_review_fixes_short_payments.py
+index d40c8d6d8436175782b3c714172d1137b859550d..06b503f1e34f4cd46a761fb272469f2031012d1b 100644
+--- a/tests/test_audit_review_fixes_short_payments.py
++++ b/tests/test_audit_review_fixes_short_payments.py
+@@ -1241,3 +1241,48 @@ def test_a_products_own_amount_is_read_among_the_clinicians_of_the_lines_type(ki
+     assert _work_now(kind.conn) == ([("UNDERPAID_VS_OWN_RATE", f"ZZ00T{bill:04d}C001", owed)] if owed else []), case
+     after = _row(kind)
+     assert (after["listed_n"], after["listed_cents"], after["gap_n"]) == (want[0], want[1], 0), (case, after)
++
++
++PA_STATE_CASES = {
++    # case: (the office's state of the PA's visit, None for one no 837 places; what it was allowed; its employer group;
++    # what detection lists and the audit counts, in cents)
++    # Indiana's offices, where the payer pays its PA 85 percent: $12 short of $102
++    "indiana": ("IN", 90, None, 1200),
++    # an office of no known state: the lower of the states' rules holds the visit, $102
++    "not_known": (None, 90, None, 1200),
++    # Kentucky's offices, where the payer pays its PA in full: $25 short of $120
++    "kentucky": ("KY", 95, None, 2500),
++    # Indiana's offices, in an employer group read apart that pays 90 percent of the payer's rates: 85 percent of its
++    # $108, $91.80 (the group shows too few PA visits for a rule of its own), $6.80 short
++    "indiana_in_a_group_read_apart": ("IN", 85, "BIG777", 680),
++}
++
++
++@pytest.mark.parametrize("case", list(PA_STATE_CASES))
++def test_a_pa_visit_is_held_to_the_pa_rule_of_its_offices_state(kind, case):
++    """N3 by the office's state. The payer allows a 99213 $120 and a 99214 $170 on sixty of the physician's visits each,
++    in Kentucky's offices. It pays its PA in full in Kentucky's offices (twelve visits of each code at $120 and $170) and
++    85 percent in Indiana's (twelve of each at $102 and $144.50). Detection reads the payer's PA/NP rule by the office's
++    state where the states' rules differ (Detector._yardstick's np_state, before any other PA/NP amount), and holds the
++    PA's Indiana visit allowed $90 to $102: $12 short. A visit of no known state is held to the lower of the two, and one
++    of an employer group read apart (twenty-five of the physician's visits of each code at 90 percent) to Indiana's 85
++    percent of the group's own amount. The audit took the PA's commonest amount for the code over both states, $120 (a
++    tie to the higher), held the Indiana visit to it and counted $30, before detection and beside its $12 item after;
++    and the group's visit to the group's $108, $23 beside $6.80."""
++    st, allowed, group, owed = PA_STATE_CASES[case]
++    c = kind.conn
++    _type_pa(c, "medicare")
++    n = 1000
++    for code, full in (("99213", 120), ("99214", 170)):
++        for amount, k, who, state, grp in ((full, 60, MD, "KY", None), (full, 12, PA, "KY", None),
++                                           (round(full * 0.85, 2), 12, PA, "IN", None),
++                                           (round(full * 0.9, 2), 25 if group else 0, MD, "KY", group)):
++            for _ in range(k):
++                _seen(c, n, code, amount, npi=who, state=state, group=grp, svc="2026-02-01", paid_on="2026-02-05"); n += 1
++    _seen(c, 31, "99213", allowed, npi=PA, state=st, group=group)
++    before = _row(kind)
++    assert (before["gap_n"], before["gap_cents"]) == (1, owed), (case, before)
++    _detect(kind)
++    assert _work_now(kind.conn) == [("UNDERPAID_VS_OWN_RATE", "ZZ00T0031C001", owed)], case
++    after = _row(kind)
++    assert (after["listed_n"], after["listed_cents"], after["gap_n"]) == (1, owed, 0), (case, after)
+-- 
+2.43.0
+

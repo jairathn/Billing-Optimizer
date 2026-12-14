@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 07:48:48 +0000
+Subject: [PATCH 21/22] Audit: an amount on a tenth of a code's lines is read
+ on every clinician's lines
+
+The audit takes an amount the payer pays on a tenth of a code's lines for another schedule, and counts no short
+payment at it. Since the payer's rate was read on the physicians' lines, the tenth was read on them alone. Where a
+physician bills eight visits of a code and a PA twenty, one or two of the physician's visits allowed $95 were that
+tenth by themselves: the audit counted nothing, while detection lists each $25 short of $120 (the rate proven by
+every line at it or at the PA's $102).
+
+The tenth is now read on every clinician's lines of the code, as before, counting at the amount only the lines of the
+clinicians of the line's kind (the PAs' and NPs' for theirs, the others' for any other). So one physician's short
+visit is never the tenth by itself, and the PAs' 85 percent is never a physician's schedule: a physician's visit at
+that amount stays money, as detection lists it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                            | 19 ++++++++------
+ remitwatch/selfcheck.py                       | 21 +++++++++++----
+ .../test_audit_review_fixes_short_payments.py | 26 +++++++++++++++++++
+ 3 files changed, 53 insertions(+), 13 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index fe9195f99bb0c72a956199d5c0df2cd5e37f6a59..c458dbf973da11c637940c4d41bfabbe05359386 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -799,14 +799,17 @@ dropped.
+   it is open.
+ - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate
+   for the code that year (one amount on at least 60% of at least 8 lines) by more than $2 and 3%, at an amount the
+-  payer does not pay regularly (a tenth of its lines: another schedule) and that is not a known cut (a PA or NP's 85%,
+-  a multiple-procedure 50%, 75% or 25% of a procedure first on its claim, whose day's larger procedure can be on
+-  another claim). 85% of the rate is a PA or NP's cut only where detection takes it for one: a PA's or NP's visit
+-  where nothing shows what the payer pays PAs and NPs, or a line whose remittance names no clinician (its 837 may name
+-  a PA). A physician's visit at 85%, a visit of a clinician no rule types, or a PA's or NP's where the payer's rate
+-  for them is known, is short, as detection lists it. For a clinician's own service, the rate is read on the lines of
+-  the clinicians who are not PAs or NPs, as detection reads it, where those lines show one; else on every line. A PA's
+-  or NP's visit is held to the payer's rate
++  payer does not pay regularly (a tenth of its lines of the code: another schedule) and that is not a known cut (a PA
++  or NP's 85%, a multiple-procedure 50%, 75% or 25% of a procedure first on its claim, whose day's larger procedure
++  can be on another claim). 85% of the rate is a PA or NP's cut only where detection takes it for one: a PA's or NP's
++  visit where nothing shows what the payer pays PAs and NPs, or a line whose remittance names no clinician (its 837
++  may name a PA). A physician's visit at 85%, a visit of a clinician no rule types, or a PA's or NP's where the
++  payer's rate for them is known, is short, as detection lists it. The tenth is read on every clinician's lines of the
++  code. At the amount, it counts only the visits of clinicians of the line's kind: PAs' and NPs' for a PA's or NP's
++  visit, the others' for any other. So one physician's short visit among few physicians' and many PAs' visits is never
++  a tenth by itself, and the PAs' 85% is never a physician's schedule. For a clinician's own service, the rate is read
++  on the lines of the clinicians who are not PAs or NPs, as detection reads it, where those lines show one; else on
++  every line. A PA's or NP's visit is held to the payer's rate
+   for PAs and NPs, as detection holds it. Where the payer pays PAs and NPs by the office's state (in full in one
+   state's offices and 85% in the other's), it is the share for the state of the visit's office, the state its 837
+   names, and the lower of the two where that is not known. Else it is the payer's own amount for a PA's or NP's visit
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index e6181ab31778ad73ca707bb7398e3f9421a2d099..616cc53d3c1019ba3fd04f290391ef2b9a2bcc23 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5603,7 +5603,8 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "line's type, and a PA's or NP's visit held to the payer's rule for PAs and NPs in its office's "
+                         "state where the payer pays them by state, else to the clinician's own clear amount for the code; "
+                         "85 percent of the rate taken for a PA's or NP's cut only where nothing shows what the payer pays "
+-                        "them, or the line names no clinician"}
++                        "them, or the line names no clinician; an amount the payer pays regularly read on every "
++                        "clinician's lines of the code"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+@@ -8399,7 +8400,8 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     payer's own consistent rate for the code that year (the most frequent allowed amount, at least 60% of at least 8 lines;
+     of a clinician's own service, read on the lines of the clinicians not typed as PAs or NPs where those show one, as
+     detection reads its full rate, else on every line) by more than max($2, 3%), where the amount paid is not one the
+-    payer pays regularly (10% of its lines: another schedule) and not a known cut (85% of the rate where detection takes
++    payer pays regularly (10% of its lines of the code, every clinician's, counting at the amount those of the clinicians
++    of the line's kind, a PA's or NP's or any other's: another schedule) and not a known cut (85% of the rate where detection takes
+     it for a PA's or NP's cut: a PA's or NP's visit where nothing shows what the payer pays them, its np_unknown, or a
+     line whose remittance names no clinician, whose 837 may name a PA, never a physician's or a clinician's no rule
+     types; a multiple-procedure 50%, 75% or 25% of a reducible procedure first on its claim, whose day's larger procedure
+@@ -8588,7 +8590,9 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+             if n >= SHORT_PAY_MIN_LINES and m / n >= SHORT_PAY_SHARE:
+                 rates[k] = top
+                 if k[2] >= since:
+-                    usual[k] = (top, amounts, n)
++                    # the rate, the lines of the code (every clinician's: an amount on a tenth of them is another
++                    # schedule), how many lines the rate was read on, and the PAs' and NPs' among the code's lines
++                    usual[k] = (top, cnt, n, npc)
+                 break
+     del modes, np_modes
+     np_rule = _np_rules(np_amt, rates)      # the payer's PA/NP rule over every code each year (detection's np_ratio)
+@@ -8646,7 +8650,7 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+             u = usual.get((base, code, yr, "office"))
+         if not u:
+             continue
+-        rate, cnt, n = u
++        rate, cnt, _n, npc = u
+         if allowed >= rate:
+             continue
+         if not pos:
+@@ -8689,7 +8693,14 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+         # payer allows the lesser of the charge and that: never more than the charge is owed
+         share = _share_of(shares, base, yr, rk)
+         exp = _expected(due, charge, share)
+-        if exp - allowed <= max(200, int(due * 0.03)) or cnt.get(allowed, 0) >= 0.10 * n \
++        # an amount the payer pays on a tenth of the code's lines, every clinician's, is another schedule: counted at the
++        # amount on the lines of the clinicians of the line's kind (a PA's or NP's, or any other), so one physician's
++        # short visit among few physicians' and many PAs' is never the tenth by itself, nor the PAs' 85 percent a
++        # physician's schedule
++        at = cnt.get(allowed, 0)
++        if npc:
++            at = npc.get(allowed, 0) if npi in pa_np else at - npc.get(allowed, 0)
++        if exp - allowed <= max(200, int(due * 0.03)) or at >= 0.10 * sum(cnt.values()) \
+                 or _paid_as_cut(allowed, due, exp, share, code, mppr, cut85):
+             continue
+         # an amount on ROUTINE_MIN_LINES of the clean first procedures the line's rate is read on, that year, is the payer's
+diff --git a/tests/test_audit_review_fixes_short_payments.py b/tests/test_audit_review_fixes_short_payments.py
+index 8f0dd5a8e7b1c57bd7fa9cd792a735ba1fef71bb..efebf9f7c61c39c4d3113f1d3fa034aa87f61e73 100644
+--- a/tests/test_audit_review_fixes_short_payments.py
++++ b/tests/test_audit_review_fixes_short_payments.py
+@@ -1383,3 +1383,29 @@ def test_85_percent_is_a_known_cut_only_where_detection_takes_it_for_one(kind, c
+     after = _row(kind)
+     assert (after["listed_n"], after["listed_cents"], after["listed_owner_cents"], after["gap_n"]) == \
+         (1 if owed else 0, owed, owner, 0), (case, after)
++
++
++@pytest.mark.parametrize("short", [1, 2])
++def test_a_few_physicians_short_visits_are_no_schedule_of_the_payers(kind, short):
++    """TEN-PCT-MD. The payer's physician bills eight visits of each code at $120 and $170, its PA twenty of each at 85
++    percent. The physician's 99213 (one visit, or two) is allowed $95: $25 short, and detection lists each, the rate
++    proven by every line at it or at the PA's $102. The audit takes an amount on a tenth of the payer's lines for
++    another schedule; read on the physicians' lines alone, one or two short visits among eight or nine were that tenth,
++    and it counted nothing. The tenth is read on every line of the code, counting at the amount the lines of the
++    clinicians of the line's kind (the PAs' and NPs' for theirs, the others' for any other)."""
++    c = kind.conn
++    _type_pa(c, "medicare")
++    n = 1000
++    for code, full in (("99213", 120), ("99214", 170)):
++        for _ in range(8):
++            _seen(c, n, code, full, npi=MD, svc="2026-02-01", paid_on="2026-02-05"); n += 1
++        for _ in range(20):
++            _seen(c, n, code, round(full * 0.85, 2), npi=PA, svc="2026-02-01", paid_on="2026-02-05"); n += 1
++    for k in range(short):
++        _seen(c, 31 + k, "99213", 95, npi=MD)
++    before = _row(kind)
++    assert (before["gap_n"], before["gap_cents"]) == (short, 2500 * short), (short, before)
++    _detect(kind)
++    assert _work_now(kind.conn) == [("UNDERPAID_VS_OWN_RATE", f"ZZ00T{31 + k:04d}C001", 2500) for k in range(short)]
++    after = _row(kind)
++    assert (after["listed_n"], after["listed_cents"], after["gap_n"]) == (short, 2500 * short, 0), (short, after)
+-- 
+2.43.0
+
