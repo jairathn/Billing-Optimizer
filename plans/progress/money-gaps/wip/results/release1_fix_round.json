@@ -1,0 +1,555 @@
+{
+ "answer:r1_states": {
+  "commits": [
+   {
+    "sha": "632409bf1542ea43ebca8a06aa2f2b2f26e1bcf1",
+    "subject": "A takeback the payer repaid closes even when EMA keyed its check with dashes",
+    "answers": [
+     "states-1"
+    ]
+   },
+   {
+    "sha": "677cc9595e537aecc452aa6df1006e8ffbfbed41",
+    "subject": "A second payer's share EMA wrote off at posting is Work now, not \"Not due yet\"",
+    "answers": [
+     "patient-1"
+    ]
+   },
+   {
+    "sha": "b0735a1b01ac8c9e2ac167b4e7f31fa23780a421",
+    "subject": "A second payer's bill a person reopened says to bill the second payer, not to appeal the first",
+    "answers": [
+     "states-2"
+    ]
+   },
+   {
+    "sha": "0272f26f675fe70ee80955a08e26e023ca1f4734",
+    "subject": "The 837 span and an 837 line's units log what they catch",
+    "answers": [
+     "hosts_and_whole-1"
+    ]
+   },
+   {
+    "sha": "9fc784c579eca5a9b51f17005090924b4b99c3d7",
+    "subject": "A person's Started on a check keeps the check, its words and its amount",
+    "answers": [
+     "critic-3"
+    ]
+   },
+   {
+    "sha": "8ff5ce7d853333c9171bb10a0bb5d18d19eab0b1",
+    "subject": "A second payer's bill that turned into a bill to the patient says so on every surface",
+    "answers": [
+     "critic-2"
+    ]
+   }
+  ],
+  "outcomes": [
+   {
+    "id": "states-1",
+    "status": "fixed",
+    "how": "remitwatch/states.py: _ema now dates a posting through COALESCE(y.trace_key, ck.trace_key), so a loose check match also gets its 835's date. The TAKEBACK rule's 'again' postings and its dated and undated negatives go by posting_of_835 and trace_date, not by in_835 alone. remitwatch/settled.py paper_answer uses S.posting_of_835 too, as the critic noted. New tests: tests/test_taken_back_late_posting.py (loose and exact takeback, a refund of the repayment, a first payment keyed loosely and posted late) and tests/test_list_paid_by_patient.py (test_a1_..._keyed_loosely_is_no_paper_answer[exact/loose]). They run on the file store, the compact store and the image. 8 failed before the fix and pass after it. The break check confirmed this. docs/OPERATIONS.md updated."
+   },
+   {
+    "id": "patient-1",
+    "status": "fixed",
+    "how": "states.second_bill_wait returns None when ev['ema_wrote_off_share'] is set, so a share EMA wrote off when it posted the payment goes to Work now at once (reverse the write-off, then bill the second payer). New test test_w1_a_share_ema_wrote_off_when_it_posted_the_payment_is_work_now_not_a_wait in tests/test_list_second_payer.py, on file and compact, with the open-share control. It failed first, and the break check confirmed it. docs/OPERATIONS.md updated."
+   },
+   {
+    "id": "critic-2",
+    "status": "fixed",
+    "how": "Reproduced on file and compact with a failing test, tests/test_list_second_payer.py::test_s1_every_surface_says_to_bill_the_patient_never_the_second_payer. Before the fix, work_type gave 'bill' (Bill the second payer), kind_sql('bill') held the item, and due_now was None, so the export and Ask said 'Send the claim to the second payer', while the panel said 'Bill the patient ... Do not call'. Fix in states.py: PATIENT_AGAIN_RULES = ('second_pays_nothing',) is added to WORK_AGAIN as 'check'. Every surface (work_type, kind_sql and Today's counts, the brief's work_again for desk.js dueOf and today.js kindFor, due_now for the export, Ask and the What to do box) now says Check first with the state's own words 'Bill the patient $X ... Do not call'. The route stays bill_patient (ROUTE_BLOCKS 'bill'), so no bulk appeal takes it. Two existing assertions changed with reasons. The S1 test's WORK_AGAIN.get is None became == 'check' (still never a follow-up call). The test_work_again route invariant now allows bill_patient for PATIENT_AGAIN_RULES, and its table test now asserts WORK_AGAIN == CALL_RULES + DECIDE_RULES + PATIENT_AGAIN_RULES minus decided_no_appeal. The break check confirmed it (2 failed without the fix). docs/OPERATIONS.md updated."
+   },
+   {
+    "id": "critic-3",
+    "status": "fixed",
+    "how": "Reproduced first, then fixed. A person's Started on preop_visit, patient_side_credit, post_backed_out or post_charge_voided had dropped the check on the next run. states.py adds STARTED_KEEPS_CHECK and _started_check. In the person_started branch the automatic decision is worked out with the item open and the manual events left out. When it is Work now under one of those rules, the item keeps that check's state, rule, words and size, with person=True, the Started named on top and its evidence rows added. New tests: tests/test_list_bundled_visit.py::test_p1_a_persons_started_keeps_the_check_of_the_note, tests/test_list_paid_by_patient.py::test_n1_a_persons_started_on_the_credit_keeps_the_patients_credit_as_the_work (with a serving-copy check), and tests/test_unposted_list_fixes.py::test_a_persons_started_on_the_check_keeps_the_check_and_its_words[backed_out/voided]. 8 failed first, and the break check confirmed it. docs/OPERATIONS.md updated."
+   },
+   {
+    "id": "states-2",
+    "status": "fixed",
+    "how": "route_of's SECONDARY_NOT_BILLED bill_secondary list now includes person_reopened. New test in tests/test_trace_net.py: a second payer's bill that a person reopened says to bill the second payer, never to appeal the first. It failed first, and the break check confirmed it."
+   },
+   {
+    "id": "hosts_and_whole-1",
+    "status": "fixed",
+    "how": "span_837 now calls runlog.caught(exc, 'states:span_837', level='warning') in its sqlite3.Error handler. The same gap in _units (TypeError/ValueError on a units value that is no number) now calls runlog.caught(exc, 'states:units', level='warning'). Both functions were added to tests/test_reads_log_their_errors.py's FUNCTIONS list, with a new test that the logged event carries the step and no value. It failed first, and the break check confirmed it."
+   }
+  ],
+  "tests_run": "Groups of files only, never the whole suite, run with the env-unset command given. Python 3.13 (SQLite 3.53): states-1 group (archive_rules, corrected_denied_again, guard_a, guard_a_settled, states, story, taken_back*, list_paid_by_patient, ema_checks) 819 passed. patient-1 group (706_worked_rules, billed_second_payer_closes_or_stays_listed, list_second_payer, m1_ledger_second_share_cover, merge_same_second_runs, review_e1*, routes, rv_d*, rvneed*, secondary_share_recovered, work_again, docs) 484 passed, 1 skipped. states-2 group (trace_net, routes, work_again, states, bill_patient_in_ema, billed_second_payer...) 445 passed. hosts_and_whole-1 group (reads_log_their_errors, fx_837, runlog) 207 passed. critic-3: list group (guard_unposted_claims, list_amounts, list_amounts_rates, list_bundled_visit, list_never_answered, list_paid_by_patient, list_second_payer, listed_by_mistake, listed_once, unposted_bonus_audit, unposted_list_fixes, docs) 736 passed, 1 skipped; second group (states, story, trace_net, work_again, routes, practice_day, paid_on_corrected_claim, 706_worked_rules, bill_patient_in_ema) 816 passed. critic-2, after the last commit: docs, work_again, list_second_payer, insights, late_window_after_started, dispute_after_corrected_limit, paid_as_billed_pattern, late_corrected_kind 331 passed, 1 skipped; api_review, ask_items, bill_patient_in_ema, billed_second_payer..., flags, routes, routes_review, secondary_share_recovered, states, trace_net 581 passed; fax, story, ask_status, ask_pages 255 passed. Python 3.11 (SQLite 3.40, /root/rw-envs/py311): states-1 group 802 passed, 17 failed. patient-1 group 467 passed, 1 skipped. states-2 group 428 passed. hosts_and_whole-1 group 201 passed, 6 failed. critic-3 (guard_unposted_claims, list_bundled_visit, list_paid_by_patient, unposted_list_fixes, states, trace_net, work_again, practice_day, docs) 620 passed, 1 skipped. critic-2 (docs, work_again, list_second_payer, insights, late_window_after_started, ask_items, routes, states, bill_patient_in_ema, api_review) 560 passed, 1 skipped, 1 failed. Every 3.11 failure is a store-image case that fails only because that build has no Connection.serialize, which is allowed. Node: tests/calc_model_check.js 79/79 and tests/lab_review_check.js 143/143 pass. No static/ page changed; the node page-parity checks inside test_work_again also passed. Not run here: the Python 3.12/SQLite 3.45 environment and the fresh requirements-dev virtual environment.",
+  "head": "8ff5ce7d853333c9171bb10a0bb5d18d19eab0b1",
+  "notes": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/f-states, branch fix/r1-states. Six commits on 026f91a8, one per finding. The tree is clean and nothing was pushed. My scratch probe tests/test_scratch_spn.py was deleted before any commit and never committed. tests/test_scratch_isolation.py is an older tracked file from main, which I did not touch. Rule lists: WORK_AGAIN gains PATIENT_AGAIN_RULES (second_pays_nothing \u2192 check). It stays disjoint from LATE_KIND_RULES. insights.work_type and kind_sql, and the pages (desk.js dueOf, today.js kindFor, faxes.js), read it through the brief, so no page code changed. Two existing test assertions were changed for critic-2, each with its reason in the test (S1's WORK_AGAIN None became 'check'; the route invariant allows bill_patient for PATIENT_AGAIN_RULES). No test was deleted or skipped. A follow-up for a later review, not changed here: the other bill-to-the-patient rules (bill_patient, bill_patient_denial, patient_unpaid) keep their signal's kind on the lists. Where that signal's kind is not 'check' (for example a whole claim denied with a note or auth reason), the row's kind could name the payer's work while the panel says bill the patient. It is the same shape as critic-2 but outside the finding, and needs its own failing test. The new runlog.caught calls in span_837 and _units log at warning level. A caught error still marks that run 'partial', which only happens on a store with no meta table or an 837 units value that is not a number."
+ },
+ "answer:r1_unposted": {
+  "commits": [
+   {
+    "sha": "8b242d7d",
+    "subject": "Two checks of one payer paid the same day now offset each other",
+    "answers": [
+     "unposted-1"
+    ]
+   },
+   {
+    "sha": "24429de7",
+    "subject": "Money EMA filed under a bonus check's number now offsets the payment it belongs to",
+    "answers": [
+     "unposted-2"
+    ]
+   },
+   {
+    "sha": "fa1fe24a",
+    "subject": "A check posted short beside the payer's bonus now names the bonus in what the 835 paid",
+    "answers": [
+     "unposted-3"
+    ]
+   },
+   {
+    "sha": "5776a46a",
+    "subject": "A check posted short now says what explains the rest of its difference",
+    "answers": [
+     "unposted-4"
+    ]
+   },
+   {
+    "sha": "bcf70bb6",
+    "subject": "A payment EMA never posted for a voided charge no longer hints \"Post the payment\"",
+    "answers": [
+     "unposted-5"
+    ]
+   }
+  ],
+  "outcomes": [
+   {
+    "id": "unposted-1",
+    "status": "fixed",
+    "how": "Added ema_checks._within(a, b, days): a gap of 0 days now counts as the same day, and a missing date never offsets. The offset filter in unposted_remits uses it in place of `abs(_days(...) or 999)`. New test test_a_payment_posted_under_the_payers_other_check_of_the_same_day_is_offset in tests/test_unposted_list_fixes.py, on file and compact stores, covers the same day, the day after and the day before, with all or part of the money posted under the other check. A unit test checks that a missing date still never offsets. Before the fix, the 4 same-day cases failed. Break check: putting back `or 999` makes those same 4 fail. The fix was then restored exactly. docs/OPERATIONS.md now says the same day is included in the 60 days."
+   },
+   {
+    "id": "unposted-2",
+    "status": "fixed",
+    "how": "A check of bonus claims alone where EMA holds more under its number than the bonus it paid (diff < 0, bonus > 0) no longer leaves the run. Its bonus is counted apart in full (bonus_n, bonus_cents). Everything EMA holds under its number becomes the payer's over-posting (paid 0, diff -posted). That over-posting is offset against the payments it touches and counted in over_n and over_cents. _claim_dates_of gives such a check its bonus claims' service dates and no claim id, so the coverage filter keeps it. A bonus taken back (paid <= 0) and a bonus check holding nothing or just its bonus are read as before. New tests on both store kinds: money filed under the bonus check (all of A, or part of A), plus controls for nothing held and just the bonus held. The existing taken-back-bonus test now also asserts bonus_n, bonus_cents and over_n are 0. Before the fix, 4 cases failed. Break checks on each half (the continue, and the coverage dates) fail those 4 again, and dropping the paid <= 0 guard fails the takeback test. The fix was restored exactly. Docs and the unposted_remits docstring are updated. Not changed, and on main too: when EMA holds less than the bonus under such a check, that money is still read as part of the bonus. That case is ambiguous."
+   },
+   {
+    "id": "unposted-3",
+    "status": "fixed",
+    "how": "New story._short_paid(ev). When ev['bonus_cents'] is set, it gives the 835's total and its two parts: the claims' money and the payer's bonus, or the earlier bonus it took back, which EMA does not post to a claim. Used by both _posted_short_sentence and _posted_short_step. The amount is unchanged, and claims' money less what EMA holds is still the shortfall. New test, parametrized over a bonus and a bonus taken back, on both store kinds. It failed before the fix and fails again with the fix undone; the fix was restored exactly. Docs updated. The list title is unchanged: its own figures already add up, using the claims' money."
+   },
+   {
+    "id": "unposted-4",
+    "status": "fixed",
+    "how": "New story._short_gap(f, ev, payer). When claims_explained_cents or offset_cents explain part of claim_paid minus ema_posted, the sentence and step say '$X less. Of that, $Y is not money to post (reasons) [, and EMA holds $Z under another check of <payer> near this one]: $S short.' The reasons come from the *_cents keys in the evidence, each with its dollars when the parts add up exactly. This runs only when paid - posted == explained + offset + short to the cent; otherwise the old words stay. New tests on both store kinds cover a takeback since and an offset by another check, plus a unit test of the parts and fallback rules. They failed before the fix and fail again with it undone; the fix was restored exactly. One existing assertion changed: test_a_zero_row_payment_of_two_claims_names_only_the_claim_ema_lacks asserted '$48.27' never appears. It now asserts 'post $48.27' never appears and that $48.27 is named as 'not money to post (posted in EMA under another number)', which keeps its intent: claim 1 is never to be posted again. The list title's arithmetic, on main too, is not changed. Docs updated."
+   },
+   {
+    "id": "unposted-5",
+    "status": "fixed",
+    "how": "New ema_checks._missing_hint(ev), shared by the never-posted and posted-short branches. A voided charge gives the 'decide' hint and a person's back-out gives the 'check for a refund' hint; otherwise the old hints stay. In story._work_now_sentence, a REMIT_NOT_POSTED item under post_charge_voided or post_backed_out with named claims now gets 'The 835 paid $X under the trace ending N, but EMA never posted it.' followed by the claim and voided-charge words (the shared _missing_claims_bits). The stray space before the comma is gone when there are no row references. New test on both store kinds: the state, the hint, the drawer sentence and the drawer's hint row. Break checks on each half (hint, sentence) fail it; both were restored exactly. Docs updated."
+   }
+  ],
+  "tests_run": "Every run used the task's env-unset command from the worktree. Python 3.13 (SQLite 3.53), at the final head bcf70bb6: (1) test_unposted_list_fixes, test_guard_unposted_claims, test_unposted_bonus_audit, test_guard_b_ema_side, test_ema_checks, test_docs, test_vanished_posted_or_sent_again: 451 passed, 1 skipped. (2) test_story, test_money_review_fixes2_words, test_money_review_fixes, test_money_review_fixes2, test_review_e7_posting_is_never_recovered, test_guard_paid_elsewhere, test_credit_posted_off, test_credit_posted_off_check, test_guard_credit: 514 passed. (3) test_ema_wiring, test_audit_review_holdings, test_workable, test_work_again, test_code_policy, test_sweep_fix2, test_audit_money_rules: 1203 passed. (4) test_ema_pages, test_ema_pages2, test_results, test_medicare_window_r2_extra, test_medicare_window_review: 421 passed. (5) test_skin_label, test_owner_work, test_fx_people, test_skin_subs, test_archive: 476 passed. Python 3.11.1 (SQLite 3.40.0), same groups at the final head: (1) 427 passed, 25 skipped. (2) 415 passed, 99 skipped, all skips 'this SQLite build cannot serialize a store image'. (3) 919 passed, 281 skipped, 3 failed: test_code_policy::test_the_journal_carries_the_rule_to_the_serverless_run, test_sweep_fix2::test_p1_on_the_store_image_the_serverless_site_loads and test_audit_money_rules::test_on_vercel_the_tidy_run_counts_them_and_the_copy_carries_them, each AttributeError: Connection has no 'serialize'. (4) 421 passed. (5) 394 passed, 16 failed, 66 errors, every one AttributeError on Connection.serialize or deserialize (no other error lines). For each commit, the core group (unposted list fixes and guards, bonus audit, docs, plus story after the story changes) also passed in both Pythons before committing. The verifiers' tests for unposted-1 and unposted-2, copied into tests/test_scratch_* (never committed, deleted after), failed at 026f91a8 and pass at head: 22 passed. Node checks were not run because static/ did not change.",
+  "head": "bcf70bb6",
+  "notes": "Worktree: /home/user/Billing-Optimizer/.claude/worktrees/f-unposted, branch fix/r1-unposted, 5 new commits on 026f91a8. Nothing was pushed, and git status is clean. The scratch test files were removed. Files changed: remitwatch/ema_checks.py, remitwatch/story.py, tests/test_unposted_list_fixes.py, docs/OPERATIONS.md. ema_checks.py is in detect.RULE_FILES, so the next run on each host analyses again, and the stored hints and summaries refresh. Choices a reviewer may want to check: (a) unposted-2 follows the verifier and the documented mixed-check rule. When EMA holds more than the bonus under a check of bonus claims alone, everything EMA holds there is treated as another payment's money, not that amount less the bonus. If a poster ever put the bonus itself on a touched payment's claim under that check, the offset could hide up to the bonus. That is the same per-check limit every over-posted check of a payer has, and the docs already name it ('off by up to the bonus'). (b) unposted-2 leaves one case unchanged, and it is on main too: EMA holding less than the bonus under such a check is still read as part of the bonus. (c) The list titles of short items are unchanged (unposted-3 and -4 fix the drawer sentence and step). The title for a check with claims explained still reads 'Paid $500 ... EMA posted $150, $150 short', the same as on main."
+ },
+ "review1:r1_states": {
+  "verdict": "fix",
+  "head": "8ff5ce7d853333c9171bb10a0bb5d18d19eab0b1",
+  "answered": [
+   {
+    "id": "states-1",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "632409bf: _ema dates a posting through COALESCE(y.trace_key, ck.trace_key). ema_ledger._marks sets ema_checks.trace_key only for 'exact' and 'loose' matches, never for a misnumbered pair. So a recoupment keyed with dashes now goes by its 835's date. The TAKEBACK rule's 'again' list now uses posting_of_835, so a loosely keyed first payment is never counted as paid again. settled.paper_answer uses S.posting_of_835 too. Break check: with the states.py and settled.py hunks undone, 8 tests fail: test_taken_back_late_posting loose takeback (file, compact, image), first payment keyed loosely (file, compact, image), and test_a1_..._keyed_loosely_is_no_paper_answer[file-loose, compact-loose]. All pass with the fix restored."
+   },
+   {
+    "id": "patient-1",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "677cc959: second_bill_wait returns None when ev['ema_wrote_off_share'] is set. detect sets that flag when EMA's balance is $1 or less with nothing from the patient or a second payer. The item goes to Work now 'open': bill the second payer, after reversing the write-off. The open-share control still waits. Break check: with the fix undone, test_w1_a_share_ema_wrote_off_..._is_work_now_not_a_wait fails on file and compact."
+   },
+   {
+    "id": "critic-2",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "8ff5ce7d: second_pays_nothing is added to WORK_AGAIN as 'check' through PATIENT_AGAIN_RULES. The route stays bill_patient, and the rule sets appeal_block 'bill'. It is only ever given with Work now. work_type, kind_sql, the brief's work_again (desk.js, today.js, faxes.js) and due_now (export, Ask, What to do) all now say 'Bill the patient ... Do not call', as the drawer does. The bulk rule excludes it too. Break check: with only the WORK_AGAIN entry removed, 7 tests fail: the four S1 cases, test_s1_every_surface on file and compact, and test_work_again's table test."
+   },
+   {
+    "id": "critic-3",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "9fc784c5 fixes the case the finding names. A plain Started on preop_visit, patient_side_credit, post_backed_out or post_charge_voided keeps the check's rule, words, route and $0 size, with 'Started by' on top. This holds on file and compact, and on the dashboard's copy for the credit. Break check: with the states.py hunks undone, 8 tests fail (p1 on file and compact, n1 on file and compact, unposted backed_out and voided on file and compact). The same commit adds a regression, N1 below: _started_check strips every manual event, including an earlier Sent."
+   },
+   {
+    "id": "states-2",
+    "severity": "low",
+    "status": "fixed",
+    "why": "b0735a1b adds person_reopened to route_of's SECONDARY_NOT_BILLED bill_secondary list. Break check in a scratch copy: with the hunk undone, the new test_trace_net reopened test fails on file and compact."
+   },
+   {
+    "id": "hosts_and_whole-1",
+    "severity": "low",
+    "status": "fixed",
+    "why": "0272f26f: span_837 and _units call runlog.caught at warning level. The value stays out of the manifest (the test asserts this). Break check in a scratch copy: with the hunks undone, both test_reads_log_their_errors tests fail (the except-block scan and the new test)."
+   }
+  ],
+  "new_findings": [
+   {
+    "id": "N1",
+    "severity": "medium",
+    "commit": "9fc784c5",
+    "summary": "states._started_check works out the automatic state with every manual event removed. That removes a person's earlier Sent too, not only the Started. When a person has already appealed (marked Sent) a check-first item and then presses Started, the next run ignores the appeal: the item goes back to the check at $0 and its step says to let it go. The person's decision is overwritten, which CLAUDE.md forbids. The commit's own doc line says the check holds only 'until the person ... sends the corrected claim or the appeal and marks it Sent'. A fax sent through the app survives, because rw.faxes is not stripped. A Sent recorded by status alone (a portal or mailed appeal) is lost. Suggested fix: drop only the manual Started lines in _started_check, or return None when the item has a person's Sent or Billed row. Add a Sent-then-Started test on file and compact.",
+    "scenario": "Invented case, the p1_world of tests/test_list_bundled_visit.py: Testcare Health denies 99215-57 (CO-97) beside a 90-day repair, and the same clinician biopsied 40 days before. The run lists preop_visit at $0. Biller One reads the note, finds a separate new problem, appeals on the portal and marks it Sent on Aug 3: the next run gives waiting, work_waiting, $110.00. On Sep 12 she presses Started to work the answer or the next level. Next run at head: in_progress, work_now, preop_visit, shortfall 0, basis 'Started by Biller One on Sep 12, 2026. Check the note first: ... Let it go with that reason unless the note shows a separate'. The drawer shows route decide at $0. At 0272f26f, before the fix, the same steps give person_started at $110.00 with the appeal step. Reproduced with a scratch probe on file and compact. The probe was deleted and never committed."
+   },
+   {
+    "id": "N2",
+    "severity": "low",
+    "commit": "9fc784c5",
+    "summary": "The Started prefix goes in front of a check basis that _put already cut to 300 characters, and the result is cut to 300 again. Each check loses its last 30 to 40 characters. The patient_side_credit basis was written 'step first, then what EMA holds' to survive the cut, but the pre-op basis now ends mid-sentence on the list's hover and in the stored state_basis.",
+    "scenario": "Same invented pre-op item after a person's Started: the stored state_basis ends '... Let it go with that reason unless the note shows a separate'. The words 'new problem' are cut off. The drawer's next step is whole: it is built from the rule, not from the basis."
+   }
+  ],
+  "leave_out": [
+   {
+    "commit": "9fc784c5",
+    "subject": "A person's Started on a check keeps the check, its words and its amount",
+    "reverts_cleanly": true,
+    "why": "New medium N1 is in this commit: after Sent then Started, a check-first item drops to $0 and its step says to let it go. git revert applies cleanly on 8ff5ce7d (5 files changed, 4 insertions, 145 deletions; the later critic-2 commit does not conflict). The reverted tree passes 842 tests with 1 skip, in 15 related files under Python 3.13. Reverting reopens critic-3 (medium): a Started check-first item shows the signal's own step at full dollars again. The better path is a small fix to _started_check (keep a person's earlier Sent or Billed rows) plus a Sent-then-Started test, not a revert. The other five commits are right and stay in."
+   }
+  ],
+  "tests_run": "I ran 77 test files: the 8 the branch changed, every test file that names a changed rule or function (paper_answer, person_started, WORK_AGAIN, second_bill_wait, span_837, _units, repaid_after_takeback, posting_of_835, second_pays_nothing, preop_visit, patient_side_credit, post_backed_out, post_charge_voided, person_reopened, work_again, due_now, kind_sql), plus the takeback and second-payer files, test_docs, test_ema_checks and test_cloud. They ran in 4 groups with the given env -u command. Results:\n- Python 3.13.18 with SQLite 3.53.1: 5159 passed, 1 skipped.\n- Python 3.12.3 with SQLite 3.45.1: 5159 passed, 1 skipped.\n- Python 3.11.1 with SQLite 3.40.0: 4694 passed, 312 skipped, 51 failed and 86 errors. I re-ran all 137 with --tb=line: every one is AttributeError: Connection has no serialize (the store image and copy tests, including the [image] cases of test_taken_back_late_posting). CLAUDE.md allows these failures in that build.\n- Break checks under 3.13: states-1 gave 8 failures without the fix, patient-1 2, critic-2 7, critic-3 8, and states-2 with hosts_and_whole-1 gave 4 (run in a scratch copy). Every fix was restored exactly and git status is clean at 8ff5ce7d.\n- Head with 9fc784c5 reverted (scratch copy): 842 passed, 1 skipped in 15 related files.\n- A scratch probe for N1 ran on head and on 0272f26f, on file and compact, and was deleted.\n- The branch diff has no em or en dashes and adds no skip markers."
+ },
+ "answer:r1_amounts": {
+  "commits": [
+   {
+    "sha": "dac9490e",
+    "subject": "The audit counts a Medicaid second payer's write-off however much the first payer paid",
+    "answers": [
+     "audit-1"
+    ]
+   },
+   {
+    "sha": "041f0dc6",
+    "subject": "A check sized at $0 ranks at $0, never at the payer's rate it keeps",
+    "answers": [
+     "critic-1"
+    ]
+   },
+   {
+    "sha": "283b9b3b",
+    "subject": "A payment taken back never sizes a denial above the price on the payer's new answer",
+    "answers": [
+     "amounts-2"
+    ]
+   },
+   {
+    "sha": "521ddced",
+    "subject": "Lines that agree on no amount size a denial by their middle, never their highest",
+    "answers": [
+     "amounts-3"
+    ]
+   },
+   {
+    "sha": "ee7ba9dc",
+    "subject": "Docs: the AUDIT_GAPS entry names every rule the version 4 alert names",
+    "answers": [
+     "audit-3"
+    ]
+   },
+   {
+    "sha": "2d4558ff",
+    "subject": "Docs: the CO-147 sentences name the line the plan paid or priced, not its denial in full",
+    "answers": [
+     "L3"
+    ]
+   },
+   {
+    "sha": "4f2c08b1",
+    "subject": "A rate lookup that fails in archive rule 8 is in the run's error log, never its message",
+    "answers": [
+     "amounts-7"
+    ]
+   }
+  ],
+  "outcomes": [
+   {
+    "id": "audit-1",
+    "status": "fixed",
+    "how": "selfcheck._cov_auto_writeoffs: when Medicaid is the second payer, no half-paid or 80%-moved test settles the line, because the money in is the first payer's and never Medicaid's own payment. The gap is Medicaid's rate less that money, whatever share of the rate it was. Medicaid second lines with no rate are now counted apart (medicaid_second), as the docs say. Test in tests/test_audit_more_writeoffs.py: first payer paid $25, $30, $45 or $50 against Medicaid KY's rate gives gaps of $25, $20, $5 and none. Runs on the file store, the compact store and the image. Break check: 3 failed (file, compact, image), then the fix was restored exactly."
+   },
+   {
+    "id": "critic-1",
+    "status": "fixed",
+    "how": "Reproduced on both store kinds: a preop_visit or patient_side_credit item sized at $0 was ranked at the payer's full rate ($110.00 or $105.00) through expected_value_cases' expected-cents fallback. Added selfcheck.ZERO_CHECK_RULES = {preop_visit, patient_side_credit}. An item with those rules and $0 ranks at 0 with recovery_rate None and the basis 'A check at $0: nothing to recover until a person decides it, so it ranks below money to recover'. Tests in tests/test_list_bundled_visit.py and tests/test_list_paid_by_patient.py check expected_value_cents, Ask's likely_worth and the drawer's ranked figure. Break check: 4 failed (11000 and 10500 instead of 0)."
+   },
+   {
+    "id": "amounts-2",
+    "status": "fixed",
+    "how": "detect.py: the cap at the answer's price (_priced_size) now also runs after answered_worth, so a payment taken back ($560.00) never lifts a denial above the price on the payer's new answer ($300.00). tests/test_expected_amounts.py covers both kinds and both price cuts. It also checks that the list, the drawer, the worklist CSV export and Ask's item answer all show the same figure on the server and serverless hosts. OPERATIONS.md says so. Break check: 6 failed (the list, export and Ask showed $560.00 while the drawer showed $300.00)."
+   },
+   {
+    "id": "amounts-3",
+    "status": "fixed",
+    "how": "detect.py: added Detector._usual_record(key), which keeps a rate record only when its share is at least FULL_SHARE (a clear majority). _own_yard (the year and plus or minus one year), _few_own, _own_median and yard_np_few now treat a record of 5+ lines with no clear majority like 3-4 lines. Their middle sizes the denial, never the highest tied amount. The basis words name why: 'short of the clear majority a rate of its own needs' and 'too far apart for a rate of its own'. New tests: tests/test_expected_amounts.py (four, five and six spread lines give $70, $70 and $80, not $200; five lines with a clear majority are still the usual rate; the list, drawer, export and Ask agree) and a 'five' case in tests/test_medicaid_plan_own_few_amounts.py ($59.00 with older lines, or the charge without them; it was $62.00 'usual rate' before). Existing test figures moved: none. Every existing test in the neighbouring files passed unchanged, and only the new cases add figures. ARCHITECTURE.md and OPERATIONS.md were updated. Break check: 10 failed (for example $200.00 'usual 2026 rate (n=5)', and Medicaid five at $62.00)."
+   },
+   {
+    "id": "audit-3",
+    "status": "fixed",
+    "how": "docs/TROUBLESHOOTING.md: the AUDIT_GAPS entry was rewritten so its version 4 clauses match selfcheck.NEW_RULES_WORDS['4'], including the three rules it left out. New test in tests/test_docs.py (test_the_audit_gaps_entry_names_every_rule_the_current_audits_alert_names) checks each clause of the current version's words against the entry. Break check: it failed against the old entry."
+   },
+   {
+    "id": "L3",
+    "status": "fixed",
+    "how": "docs/OPERATIONS.md 'Every day' step 3: the CO-147 sentence now names a line the plan paid or priced with its answer when the clinician's contracted rate is not on file. A CO-147 line the plan denied in full is a credentialing denial, sized by the middle of the year's own lines. The same paragraph says five lines make a rate only with a clear majority. tests/test_medicaid_co147_keeps_the_years_middle.py gained a test that records the full-denial behaviour: DENIED_PROVIDER at $60.00, own 2026 median, the drawer agrees, and no DENIED_CONTRACT_RATE shortfall. It passed on the existing code, so it documents the behaviour and is not a regression test."
+   },
+   {
+    "id": "amounts-7",
+    "status": "fixed",
+    "how": "archive_rules._det_rate: both except blocks now call runlog.caught(e, 'archive_rules.det_rate'). The run's summary keeps only the exception type ('usual_rate ValueError', 'expected_allowed ValueError') and never the message. New test in tests/test_archive_rules.py: a rate lookup raises with an invented name in its message. The test checks the two error events with that step, the type-only error strings, and that the name is in no event and no error. Break check: it failed with the whole fix undone, and again with only the caught() calls removed."
+   },
+   {
+    "id": "amounts-1",
+    "status": "not_done",
+    "how": "Left as instructed. It waits for the owner's choice. Note: after amounts-3, a gated Medicaid (own_only) item whose 5+ lines agree on no amount sizes the same way 3-4 lines already did (another year's agreeing amounts, else the charge), so it now falls under the same open amounts-1 question."
+   }
+  ],
+  "tests_run": "All runs used the task's env-unset command with -p no:cacheprovider, in groups (the whole suite was never run). python3 (3.13, SQLite 3.53): audit group 1 (7 test_audit_* files) 1680 passed. Audit group 2 (ask_status, flags, fx_ema, hook_review, hooks, medicare_window_review, money_review_fixes, money_review_fixes2, money_review_fixes2_hosts) 608 passed. Audit group 3 (money_review_fixes2_words, money_review_fixes_hosts, money_review_fixes_privacy, money_table, recovered_review2, runlog, selfcheck, skin_subs, docs) 669 passed, 1 skipped. audit_more_writeoffs 114 passed. list_bundled_visit and list_paid_by_patient 76 passed. recovery_rates, flags, ask_items, owner_work, decisions, skin_label, scoreboard_year 437 passed. expected_amounts, left_on_table, imap_rate_audit, guard_jlm, workable, em25_thin, docs, export_step_evidence 628 passed, 1 skipped. ema_wiring, 706_worked_rules, addon_main_procedure, guard_ci, let_go_line_not_back_as_claim_denial, listed_once, guard_b_ema_side 348 passed. amounts-3 neighbour groups 795, 658, 452, 167 and 210 passed (these include test_remitwatch, imap_r3/r4/r5, insurer_key and the rvC files). r3_patterns, r6_cov_brief_no_deadline, hotfix2c, jlm_follow, merge_vanished_policy, next_ndc_answer, payer_code_rules, skin_label, skin_subs, guard_jlm, listed_once 556 passed, 1 xfailed. results, service_split, merge_skin_rows, rate_reviews_expire_past_every_window, listed_by_mistake, guard_paid_elsewhere, ema_pages, cloud_caught 546 passed. archive_rules 188 passed. medicaid_co147_keeps_the_years_middle 18 passed. docs 42 passed, 1 skipped. /root/rw-envs/py311 (3.11, SQLite 3.40): the changed test files (audit_more_writeoffs, list_bundled_visit, list_paid_by_patient, expected_amounts, medicaid_plan_own_few_amounts, medicaid_co147, archive_rules, docs) 591 passed, 35 skipped, 6 errors, all from the missing Connection.serialize. Every new test passed except the one image-store case, which was skipped. Audit group 1: 1052 passed, 513 skipped, 1 failed (serialize). Audit group 2: 458 passed, 76 skipped, 47 failed, 27 errors, all serialize. Audit group 3 plus audit_more_writeoffs: 566 passed, 94 skipped, 14 failed, 67 errors; every E line is the serialize AttributeError. sizes_and_rates, list_amounts_rates, list_amounts, export_step_evidence, ask_items, recovery_rates, list_never_answered, left_on_table: 564 passed, 21 skipped, 0 failed.",
+  "head": "4f2c08b1",
+  "notes": "Branch fix/r1-amounts in /home/user/Billing-Optimizer/.claude/worktrees/f-amounts, seven commits on 026f91a8. The worktree is clean. Nothing was pushed, and no scratch test file was committed. (1) amounts-3, existing test figures moved: zero. No existing assertion changed. Only the new cases (four, five and six spread lines; the Medicaid 'five' case) add figures. Side effects found by reading the code, which no test covers: DOWNCODE_RATE's own_r, CODE_CHANGED N22 and the third-procedure check no longer call a line short against a 5+ line record with no clear majority (the underpayment path already refused those). A plus or minus one year usual record is now found when the year's own record has no majority, as with 3-4 lines. A gated Medicaid item with 5+ disagreeing lines joins the amounts-1 question (see that outcome). Detection now agrees more closely with the self-audit's _usual_rates, which already used the middle. (2) critic-1 was reproduced before the fix on both the file store and the compact store ($110.00 and $105.00 ranked for $0 checks). (3) critic-5 (not in this round): selfcheck.py is not in RULE_FILES, so a selfcheck-only change would not re-run detection. This branch also changes detect.py, so DETECT_VERSION moves and both hosts analyse again after deploy. (4) A background run of every test file in groups was refused because it counted as running the whole suite. It was not retried, and only the targeted groups above were run. Before merging, the full four-environment run (including the requirements-dev venv and Python 3.12/SQLite 3.45) is still needed. The node checks are not needed: static/ did not change. (5) On py311, the only failures are the allowed missing Connection.serialize."
+ },
+ "answer2:r1_states": {
+  "commits": [
+   {
+    "sha": "9e6f2251",
+    "subject": "A person's Started after their own Sent works what they sent, never the check again",
+    "answers": [
+     "N1"
+    ]
+   },
+   {
+    "sha": "35a3634e",
+    "subject": "A check a person Started keeps its own words whole under the Started",
+    "answers": [
+     "N2"
+    ]
+   }
+  ],
+  "outcomes": [
+   {
+    "id": "N1",
+    "status": "fixed",
+    "how": "states._started_check now returns None when the item has a person's Sent or Billed, or a fax sent through the app, on record (_evidence rows of kind sent, fax or billed, source remitwatch: the same set the appealed branch uses). So a Started after a Sent works the person's own line at full dollars (person_started), as before 9fc784c5. A Started with no Sent before it keeps the check. The reviewer's first option (drop only the Started lines) was tried and rejected with probes: it fixed preop_visit only, because patient_side_credit, post_backed_out and post_charge_voided ignore a person's Sent row once the item is read as To do, and N1 reproduced on all four (credit after 1 or 40 days, the posting checks when Started the next day). Tests that fail first, on file and compact: tests/test_list_bundled_visit.py::test_p1_a_persons_started_after_their_sent_works_the_appeal_they_sent (the reviewer's case: Sent Aug 3, waiting $110; Started Sep 12; now person_started, 11000, drawer route appeal at 11000), tests/test_list_paid_by_patient.py::test_n1_a_persons_started_after_their_sent_works_the_claim_they_sent, and tests/test_unposted_list_fixes.py::test_a_persons_started_after_their_sent_on_the_check_works_their_own_line[backed_out, voided]. Break check: 8 failed without the two lines; restored exactly (diff compared). docs/OPERATIONS.md says this for the pre-op visit, the patient's credit and the two posting checks."
+   },
+   {
+    "id": "N2",
+    "status": "fixed",
+    "how": "In _decide's person-Started branch, the check's basis is now built with _fit over three leads: 'Started by <who> on <day>. ', then 'Started by <who>. ', then 'Started. '. The first that leaves the check's words whole within 300 characters wins; past that, _fit cuts between two words, never inside one. The pre-op visit now reads 'Started by Biller One. Check the note first: ... a separate new problem'. The shorter checks (post_backed_out, post_charge_voided) and the credit in the existing tests keep the full 'Started by <who> on <day>' prefix. New test tests/test_list_bundled_visit.py::test_p1_a_persons_started_on_the_check_keeps_its_words_whole, parametrized with Biller One and a long invented name, on file and compact, asserts the stored basis is exactly the lead plus the whole To-do basis. The earlier 9fc784c5 test's prefix assertion, which matched only because of the cut, now expects 'Started by Biller One. Check the note first' and the whole step at the end. Break check: 6 failed with the old line; restored exactly. story._started_words still gives who and day from the history when the basis lacks them, and it applies only to person_started."
+   }
+  ],
+  "tests_run": "Python 3.13.x with SQLite 3.53, after N1: tests/test_list_bundled_visit.py, test_list_paid_by_patient.py, test_unposted_list_fixes.py and test_docs.py gave 305 passed, 1 skipped. test_states.py, test_trace_net.py, test_work_again.py, test_handoff_started_is_judged_by_the_rules.py, test_late_window_after_started.py, test_dispute_after_corrected_limit.py, test_fx_people.py and test_routes.py gave 522 passed. After N2: test_list_bundled_visit.py, test_list_paid_by_patient.py, test_unposted_list_fixes.py, test_states.py, test_trace_net.py and test_routes.py gave 459 passed. Python 3.11.1 with SQLite 3.40.0 (/root/rw-envs/py311), the same groups: 305 passed, 1 skipped; then 506 passed, 7 skipped, 9 failed, all 9 in test_fx_people.py with AttributeError: no Connection.serialize, the allowed failure for want of serialize; then 459 passed. Break checks: N1, 8 new tests failed with the fix undone; N2, 6 tests failed with the old line. Both fixes restored exactly (git diff compared).",
+  "head": "35a3634e",
+  "notes": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/f-states, branch fix/r1-states. It was clean at the start and is clean now; the scratch probes (tests/test_scratch_n1*.py, test_scratch_n2.py) were deleted and never committed. Nothing pushed, no earlier commit changed, plans/ untouched. One edge for the next review: after the N1 fix, the history Sent, then Back to To do, then Started also gives person_started (the signal's own step at full dollars), because the Sent stays on record. That follows the docs' rule that a Sent ends the check. Before the run that follows a Started, the drawer shows the state the last run stored (for Sent then Started, 'wait'); that comes from the code before this round and is not changed here."
+ },
+ "review1:r1_unposted": {
+  "verdict": "accept",
+  "head": "bcf70bb6",
+  "answered": [
+   {
+    "id": "unposted-1",
+    "severity": "high",
+    "status": "fixed",
+    "why": "Commit 8b242d7d replaces abs(_days(..) or 999) <= OFFSET_DAYS with ema_checks._within(a, b, days), which is `n is not None and abs(n) <= days`. A gap of 0 days now offsets, and a missing date still never does. The same-day tests in test_unposted_list_fixes.py run on both store kinds, each with all and with part of the money under B. Break check: I put `abs(_days(...) or 999)` back and exactly the 4 same_day cases failed (file and compact, all and part); git checkout restored it. No other `or 999` remains in ema_checks.py. The ones left in activity.py sit under a strict x > d test, so their gap is never 0. The sort key's `or 0` is harmless because _within already filters out missing dates."
+   },
+   {
+    "id": "unposted-2",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "Commit 24429de7. A bonus-only check where EMA holds more than the bonus (diff < 0, paid > 0) no longer leaves the run. Its bonus is counted apart in full, and everything EMA holds under its number becomes the payer's over-posting (diff = -posted). That is offset against payments it touches (_excess_places: with no claims of its own, all of its money counts as excess) and counted in over_n and over_cents. _claim_dates_of gives it its bonus claims' service dates so the coverage filter keeps it. The paid <= 0 guard keeps a taken-back bonus as before. Two break checks, each restored exactly: removing the new branch (back to plain continue) failed 4 cases (all and part, on file and compact), and removing the alone-dates fallback in _claim_dates_of failed the same 4. Controls (EMA holds nothing, or just the bonus) pass. Reading all of it as another payment's money matches the documented mixed-check rule (money on a claim that is not the check's own is never the bonus) and the judge read's finding that this practice never posts a bonus to a claim. It does leave a narrow case where an item is hidden: see new finding gate1-bonus-room (low)."
+   },
+   {
+    "id": "unposted-3",
+    "severity": "low",
+    "status": "fixed",
+    "why": "Commit fa1fe24a adds story._short_paid. When bonus_cents is set, the posted-short drawer sentence and step give the 835's total and its two parts. Example: 'The 835 paid $240.00: $205.00 on its claims and the payer's $35.00 bonus, which EMA does not post to a claim. EMA holds $140.00 under it: $65.00 short.' A taken-back bonus reads '...less $35.00 of an earlier bonus...'. Break check: forcing no parts failed the 4 cases (bonus and taken back, on both stores); restored."
+   },
+   {
+    "id": "unposted-4",
+    "severity": "low",
+    "status": "fixed",
+    "why": "Commit 5776a46a adds story._short_gap. It runs only when claim_paid - posted == explained + offset + shortfall to the cent, and it names each part with its dollars only when the parts add up; otherwise the old words stay. A rendered example reconciles: '$500 ... EMA holds $150 under it, $350 less. Of that, $200 is not money to post (taken back by the payer since): $150 short.' Break check (always returning None) failed 7 tests, the zero-row assertion that was changed included; restored. Not changed, and the same on main: the list title ('EMA posted $150.00, $150.00 short') still does not show the reconciliation."
+   },
+   {
+    "id": "unposted-5",
+    "severity": "low",
+    "status": "fixed",
+    "why": "Commit bcf70bb6 adds the shared ema_checks._missing_hint, used for never-posted items too. _work_now_sentence now sends a never-posted post_charge_voided or post_backed_out item with named claims to _posted_short_sentence's never-posted head, followed by the claim and voided-charge words, and the stray ' ,' is gone. Break checks on the hint and on the sentence each failed the new test on both stores; restored. One small gap: the hint does not repeat states.voided_charge_state's test that the named claims' cents sum to the shortfall within $1. So if a touching over-posting offset part of such an item, its state would be post_payment while the hint says to decide. The short branch already worked this way on base, and the case is rare."
+   }
+  ],
+  "new_findings": [
+   {
+    "id": "gate1-bonus-room",
+    "severity": "low",
+    "commit": "24429de7",
+    "summary": "For a bonus-only check where EMA holds more than the bonus, the whole amount EMA holds (bonus included) is offered as over-posting. If EMA also put the bonus itself on some claim under that number, the over-posting is too large by the bonus. A payment that touches it and is still short by up to the bonus can then be dropped from the list. The author flagged this as choice (a), and OPERATIONS.md already says the list can be 'off by up to the bonus'. It is low because it needs two posting errors on one check number, and the judge read found this practice never posts a bonus to a claim. A possible refinement: when one EMA claim under the bonus check holds the bonus to the cent (the same one-claim test bonus_on_claims uses), offer only the rest as over-posting.",
+    "scenario": "All invented. The fund's payment A pays claim 1 $100 (ACH, 2026-03-20). No EMA check carries A's number. The fund's check B (2026-03-23) pays only its $41.10 bonus. Under B's number EMA holds $60 of A on claim 1 and $41.10 on another patient's claim. EMA lacks $40 of A. Ran in a scratch copy on both stores. Head (bcf70bb6): A is not listed, because B's room of $101.10 offsets all $100 and the $40 to post is dropped. Base 026f91a8: A listed for $100 (overstated, but listed). Without the bonus on the other claim, head rightly lists A for $40."
+   }
+  ],
+  "leave_out": [],
+  "tests_run": "I checked out fix/r1-unposted detached at bcf70bb6 in my own worktree, and git status was clean at the end. Each of the 5 fixes was broken in place and restored with git checkout (results in 'answered'). I ran the 53 test files that cover the change in groups of 8: every test file that names unposted, never-posted, EMA-holds, bonus_n or _posted_short, plus tests/test_docs.py, with env -u for the live-service variables. Python 3.13.18 / SQLite 3.53.1: 3,850 passed, 1 skipped, 0 failed. Python 3.12.3 / SQLite 3.45.1: 3,850 passed, 1 skipped, 0 failed. Python 3.11.1 / SQLite 3.40.0: 3,506 passed, 318 skipped, 16 failed, 12 errors. I re-ran those 28 with --tb=line: every one is AttributeError for Connection.serialize or deserialize in remitwatch/store.py, the store-image gap on that build that CLAUDE.md allows. tests/test_unposted_list_fixes.py alone: 204 passed on 3.13. The scenario test for gate1-bonus-room ran in scratch copies of head and base (since deleted), never in the repository. No static/ change, so no node checks were needed."
+ },
+ "review2:r1_states": {
+  "verdict": "fix",
+  "head": "35a3634eac92d6ddf97bcebf80fff875278245f1",
+  "answered": [
+   {
+    "id": "states-1",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "632409bf: _ema now dates a posting through COALESCE(y.trace_key, ck.trace_key). ema_ledger._marks sets trace_key for 'exact' and 'loose' matches only, so a misnumbered pair is never dated. The TAKEBACK rule's 'again', 'dated' and 'undated' lists, and settled.paper_answer, now go by posting_of_835 and trace_date. A posting that is only a guess now keeps the item listed and never closes it. Break check in a scratch copy: with the commit's remitwatch hunks reverse-applied, 8 tests fail: the loose takeback (file, compact, image), the first payment keyed loosely (file, compact, image) and test_a1_..._keyed_loosely_is_no_paper_answer[file-loose, compact-loose]. All pass once the hunks are restored."
+   },
+   {
+    "id": "patient-1",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "677cc959: second_bill_wait returns None when ev['ema_wrote_off_share'] is set, so the item goes straight to Work now. The open-share control still waits. Break check: with that condition removed, test_w1_a_share_ema_wrote_off_when_it_posted_the_payment_is_work_now_not_a_wait fails on file and compact. The other 56 tests in test_list_second_payer pass."
+   },
+   {
+    "id": "critic-2",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "8ff5ce7d adds second_pays_nothing to WORK_AGAIN as 'check' (PATIENT_AGAIN_RULES). work_type, kind_sql, due_now and the brief now say 'Check first' with the state's own words ('Bill the patient ... Do not call'), as the drawer does. The route stays bill_patient: ROUTE_BLOCKS gives it 'bill', and the bulk rule needs status 'open' and a NULL appeal_block. WORK_TYPES has no bill-the-patient kind, so 'check' is the nearest. Break check: with the WORK_AGAIN entry removed, 7 tests fail (the four S1 cases, test_s1_every_surface on file and compact, and test_work_again's table test)."
+   },
+   {
+    "id": "critic-3",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "9fc784c5: a plain Started on preop_visit, patient_side_credit, post_backed_out or post_charge_voided keeps the check's rule, words, route and $0 size, with the Started named on top. This holds on file and compact, and on the dashboard's copy for the credit. Break check: with `chk = _started_check(...)` replaced by `chk = None`, 12 tests fail (p1 keeps_the_check and keeps_its_words_whole, n1 credit, and unposted backed_out and voided, each on file and compact). One path now loses the check again: Sent, then To do, then Started. 9e6f2251 brought that back (N3 below)."
+   },
+   {
+    "id": "N1",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "9e6f2251: _started_check returns None when a person's Sent or Billed, or a fax sent through the app, is on record. A Started straight after a Sent then works the person's own line at full dollars (person_started, appeal at $110.00 for the pre-op visit). Break check: with the two guard lines removed, 8 tests fail (test_p1_..._after_their_sent, test_n1_..._after_their_sent, and test_a_persons_started_after_their_sent_on_the_check[backed_out, voided], each on file and compact). They pass once restored. The guard reaches too far, though, and breaks a path that worked before: N3."
+   },
+   {
+    "id": "N2",
+    "severity": "low",
+    "status": "fixed",
+    "why": "35a3634e builds the Started check's basis with _fit over three leads: 'Started by <who> on <day>. ', 'Started by <who>. ', 'Started. '. The check's own words now stay whole: the pre-op basis ends '... a separate new problem'. Break check: with the old [:300] line restored, 6 tests fail (p1 keeps_the_check and the keeps_its_words_whole parameters, on file and compact). One edge only: a payment-proof tail (' ...: mark it Paid.') could be cut on a long check. With a proof and no credit, though, the To do reading closes the item as done, so the two do not meet in practice."
+   },
+   {
+    "id": "states-2",
+    "severity": "low",
+    "status": "fixed",
+    "why": "b0735a1b adds person_reopened to route_of's SECONDARY_NOT_BILLED bill_secondary list. Break check: with it removed, the new test_trace_net reopened test fails on file and compact."
+   },
+   {
+    "id": "hosts_and_whole-1",
+    "severity": "low",
+    "status": "fixed",
+    "why": "0272f26f: span_837 and _units call runlog.caught(..., level='warning') in their except blocks. lines_837.units is REAL (to_float), so the _units path is rare. Break check: with both calls removed, test_every_except_block_..._logs_through_runlog_caught and the new span and units test fail."
+   }
+  ],
+  "new_findings": [
+   {
+    "id": "N3",
+    "severity": "medium",
+    "commit": "9e6f2251",
+    "summary": "_started_check returns None whenever a person's Sent, Billed or app fax is anywhere in the item's history, even when that person later set the item back to To do. The To do reading of the same history ignores the Sent and shows the check at $0. So for Sent, then To do, then Started, the Started drops the check and works the signal's own step at full dollars. That is critic-3's failure again, on a path that kept the check before this commit (checked by removing the guard: the check comes back). The list flips from a $0 check under To do to $110.00 or $105.00 of the payer's work on a Started, with no new information. For the patient's credit it gives the step the docs say never to give ('never to ask the payer'). The docs line 'A person's Sent ends the check' does not hold under To do either. Suggested fix: count a Sent, Billed or fax only when it is later than the person's newest To do line (a manual line to 'open'). Add a Sent, To do, Started test on file and compact for the pre-op visit and the credit. Sent then Started, the N1 case, keeps working what was sent.",
+    "scenario": "Invented data, p1_world(n=27) of tests/test_list_bundled_visit.py. Testcare Health denies 99215-57 (CO-97) beside a 90-day repair, and the same clinician biopsied 40 days before. The run gives preop_visit at $0. On Aug 3 Biller One marks it Sent by mistake (run: appealed, waiting, $110.00). On Aug 10 she sets it back to To do (run: open, work_now, preop_visit, $0, 'Check the note first: ... Let it go with that reason unless the note shows a separate new problem'; drawer route decide at $0). On Aug 12 she presses Started to read the note. Next run at head: in_progress, work_now, person_started, $110.00, basis 'Started by Biller One on Aug 12, 2026'. The drawer shows route appeal at $110.00, 'Appeal to Testcare Health: Modifier 57: the decision ... was made at this visit'. Same path on n1_world(n=49, paid=(120.00, 110.00)) of tests/test_list_paid_by_patient.py: To do shows patient_side_credit at $0 ('A credit of $22.00 on the patient's side: refund it or apply it'). The Started after it gives person_started at $105.00, and the drawer says 'Look the claim up on the payer's portal or call ... send it again now as a new claim'. Both reproduce on file and compact with a scratch probe kept outside the repository. With the guard lines removed, the same probe keeps preop_visit and patient_side_credit at $0 with 'Started by Biller One' on top."
+   }
+  ],
+  "leave_out": [
+   {
+    "commit": "9e6f2251",
+    "subject": "A person's Started after their own Sent works what they sent, never the check again",
+    "reverts_cleanly": false,
+    "why": "N3 is about this commit. git revert on the head applies to remitwatch/states.py and docs/OPERATIONS.md without conflict. tests/test_list_bundled_visit.py conflicts, because 35a3634e's keeps_its_words_whole test sits next to the N1 test. Resolved by keeping 35a3634e's test, the four affected files pass (301 passed; 1 skipped, the docs privacy-word scan, which needs REMITWATCH_PRIVATE_WORDS, the same skip as at head). The worktree was then reset hard to 35a3634e. Leaving this commit out reopens N1, a medium: Sent then Started throws away the person's appeal and goes back to the check at $0. Either choice ships one medium. A small fix-up is better than leaving the commit out: in _started_check, count only a Sent, Billed or fax later than the person's newest To do line."
+   }
+  ],
+  "tests_run": "Every run started with the UNSET prefix and used -p no:cacheprovider -o tmp_path_retention_policy=failed.\n\nGroup A, the branch's changed test files: tests/test_list_bundled_visit.py, test_list_paid_by_patient.py, test_list_second_payer.py, test_reads_log_their_errors.py, test_taken_back_late_posting.py, test_trace_net.py, test_unposted_list_fixes.py, test_work_again.py.\n- python3 3.13 (SQLite 3.53.1): 559 passed.\n- py312 (SQLite 3.45.1): 559 passed.\n- py311 (SQLite 3.40.0): 540 passed, 19 failed. All 19 fail with AttributeError: Connection has no attribute 'serialize' (the [image] cases of test_taken_back_late_posting and two [compact] cases of test_reads_log_their_errors). These are the store-image failures CLAUDE.md allows on that build.\n\nGroup B, the tests of the code changed (states, settled, routes, story, takebacks, second payer, Started, work kinds): test_guard_a, test_guard_a_settled, test_sweep_fix, test_dispute_after_corrected_limit, test_insights, test_late_corrected_kind, test_late_window_after_started, test_paid_as_billed_pattern, test_note_of_the_answered_send, test_billed_second_payer_closes_or_stays_listed, test_fx_people, test_handoff_started_is_judged_by_the_rules, test_paid_on_corrected_claim, test_routes, test_states, test_ema_wiring, test_guard_b_ema_side, test_taken_back, test_taken_back_states, test_review_takeback, test_rv_b_takeback_parts, test_m1_ledger_paid_later_ema_taken_back, test_rvneed_serving_copy_ledger_taken, test_settled_in_ema, test_story, test_rv_b_states, test_rvneed_second_payer_share_step, test_review_e1_second_payer_routine_share. All ran in a scratch copy identical to the head.\n- python3 3.13: 1289 passed.\n- py312, with test_docs.py added: 1330 passed, 1 skipped (REMITWATCH_PRIVATE_WORDS not set).\n- py311, with test_docs.py added: 1297 passed, 8 skipped, 9 failed. All 9 are test_fx_people serverless cases failing with the same missing 'serialize'.\n\nBreak checks, each run in the scratch copy and then restored:\n- states-1: 8 fail.\n- patient-1: 2 fail.\n- critic-2: 7 fail.\n- critic-3: 12 fail.\n- N1: 8 fail.\n- N2: 6 fail.\n- states-2: 2 fail.\n- hosts_and_whole-1: 2 fail.\n\nN3 probe: a scratch test (Sent, then To do, then Started) on the pre-op visit and the patient's credit, on file and compact, at the head and with the N1 guard removed. It lives only in /tmp/claude-0/s/301116028638/scratchpad/gate_r1_states_2/copy/tests/test_scratch_gate2_probe.py, outside the repository.\n\nRevert of 9e6f2251 in my worktree, with its test conflict resolved: test_list_bundled_visit, test_list_paid_by_patient, test_unposted_list_fixes and test_docs gave 301 passed, 1 skipped. The worktree was reset to 35a3634e and is clean.\n\nScan of the branch diff: no em or en dashes, and no value that looks copied from real data."
+ },
+ "review1:r1_amounts": {
+  "verdict": "fix",
+  "head": "4f2c08b1878b4b7f4a1272f8dca60bcb8e201642",
+  "answered": [
+   {
+    "id": "audit-1",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "dac9490e: in selfcheck._cov_auto_writeoffs, a Medicaid second payer's line is no longer settled by the half-paid or 80%-moved test. It counts at Medicaid's rate less what came in, and is counted apart as medicaid_second when there is no Medicaid rate. Break check: with the selfcheck.py change undone, the new test in tests/test_audit_more_writeoffs.py fails 3 times (file, compact, image) with [] == [684 $25, 685 $20, 686 $5]. With the fix back it passes. The verifier's own tests (rr1/audit-1/test_audit_1.py and test_probe_norate.py) pass at head, 9 passed. No line is now counted that is not owed: it drops when the first payer paid all of Medicaid's rate, the size is capped at EMA's write-off amount, and a no-rate line is counted apart (lines only, no dollars)."
+   },
+   {
+    "id": "critic-1",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "041f0dc6: expected_value_cases gives an item whose state_rule is preop_visit or patient_side_credit, sized at $0, a value of 0 with rate None. apply_expected_values selects state_rule, and detection's save runs _set_states before ranking. The Worklist order (api._value_sql), Results' at-risk value, Ask's likely_worth and the drawer's ranked_cents all read that stored figure. Break check: 4 failed without the fix (file and compact, ranked 11000 and 10500 instead of 0)."
+   },
+   {
+    "id": "amounts-2",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "283b9b3b: _priced_size now runs again after answered_worth, so a payment taken back ($560) never sizes a denial above the new answer's price ($300, or $350 when the code ranks second). Break check: 6 failed without the fix (the list, export and Ask showed $560, the drawer $300, on both store kinds and both hosts). The verifier's rr2/amounts-2 test passes at head. The Medicare 80% path sits below the price and does not move."
+   },
+   {
+    "id": "amounts-3",
+    "severity": "medium",
+    "status": "fixed",
+    "why": "521ddced: denial sizing no longer takes the highest tied amount of a 5+ line record with no clear majority. Break check: 14 failed without the fix, including the verifier's rr2/amounts-3 test ($200 'usual 2026 rate (n=5)'). But the same change in _own_yard reaches every caller of a rate record, not only denial sizing: see new findings N1, N2 and N3 on this commit. The finding as stated is closed, but the commit is not right as a whole."
+   },
+   {
+    "id": "audit-3",
+    "severity": "low",
+    "status": "fixed",
+    "why": "ee7ba9dc: the AUDIT_GAPS entry now names all version 4 rules. test_docs' new check fails against the old entry (break check). No em dashes."
+   },
+   {
+    "id": "L3",
+    "severity": "low",
+    "status": "fixed",
+    "why": "2d4558ff: OPERATIONS.md step 3 now says 'a line the plan paid or priced', and says a CO-147 line denied in full is sized by the middle. The new test pins DENIED_PROVIDER at $60 on both stores. It passes on the old code too (documenting only), as the note says. Its added clause 'five clean lines make a rate when a clear majority of them ... are at one amount' depends on 521ddced."
+   },
+   {
+    "id": "amounts-7",
+    "severity": "low",
+    "status": "fixed",
+    "why": "4f2c08b1: both except blocks in _det_rate call runlog.caught(e, 'archive_rules.det_rate'), and the summary keeps only the exception type. The new test fails with the fix undone (break check). The invented name appears in no event and no summary."
+   },
+   {
+    "id": "amounts-1",
+    "severity": "medium",
+    "status": "not_fixed",
+    "why": "Left as instructed: it waits for the owner. No commit of this branch is about it. Note: 521ddced moves a gated Medicaid item with 5+ lines that agree on no amount into the same question."
+   }
+  ],
+  "new_findings": [
+   {
+    "id": "N1",
+    "severity": "medium",
+    "commit": "521ddced",
+    "summary": "Treating a 5+ line record with no clear majority as 'no rate' (Detector._usual_record inside _own_yard) also removes it from DOWNCODE_RATE (needs own_r) and CODE_CHANGED/N22 (short_n22 needs r). Those items now drop instead of being sized at the year's middle. A CODE_CHANGED item already listed is closed on the next run by detect:code_change_nothing_short, although the middle says the line is short. The self-audit lists neither, so the money is on no list.",
+    "scenario": "Invented data, file and compact stores (probes in /tmp/claude-0/s/301116028638/scratchpad/gate_r1_amounts_1/probes/). (a) BIGCO HEALTH, filed CI. In 2026: 25 99213 lines at $80. 99214 lines at $110, $115, $120, $125 and $130. One 99214 allowed exactly $80, the payer's 99213 rate: a downcode. Before 521ddced: DOWNCODE_RATE $50. At head: no item on any list, and the audit's short_payments has nothing. The middle of the 99214 lines says about $35 is owed. (b) 2026 11102 lines at $50, $60, $70, $80 and $200, plus an 11102 allowed $40 with remark N22. Before: CODE_CHANGED (sized $160 off the highest tie). At head: no item. two_runs.py shows the live effect: an item listed by the old code is removed in the next run with item_decisions kind 'gone', rule detect:code_change_nothing_short, while expected_allowed (the middle, about $70) says it is about $30 short. Same gap as 3-4 lines today, but now extended to any year whose lines disagree."
+   },
+   {
+    "id": "N2",
+    "severity": "medium",
+    "commit": "521ddced",
+    "summary": "The same _own_yard change makes detection call lines short where it refused before, and the self-audit's mirror of rate reading was not changed, so the two now disagree on the same money. A year whose 5+ lines agree on no amount now borrows the year before's usual rate, so UNDERPAID_VS_OWN_RATE lists lines the payer now pays at a new amount (for example after a mid-year contract cut). Before, the year's no-majority record refused them. A line no place of service names, allowed exactly the payer's facility amount, is no longer seen as priced at the facility when the facility lines show no majority, so it is called short against the office rate. selfcheck._short_pay_lines still reads the old way: office rates of the year only, fac_amount at any share, and _record_amount 'whatever their share'. So it counts none of these lines as short.",
+    "scenario": "Invented data, file and compact stores. (a) BIGCO HEALTH: 25 lines of 99213 at $80 in 2025. In 2026: $70, $70, $70, $72, $72, $80. Before 521ddced: no item. At head: 5 Work now UNDERPAID_VS_OWN_RATE items ($10, $10, $10, $8, $8; $46 in total), basis 'usual 2025 rate for 99213 (n=25)'. The weekly self-audit's short_payments row is empty: nothing listed, no gap. (b) 2025: 25 99203 lines at $120. 2026: $50, $60, $70, $80, $200 and a CO-197 denial. At head: four new UNDERPAID items ($70, $60, $50, $40) against 2025's $120. Before: none. (c) 25 office 99213 lines at $100. Five POS 22 lines at $60, $62, $64, $66, $68. One line with no place of service allowed $68. Before: held to the facility amount, no item. At head: UNDERPAID_VS_OWN_RATE $32 against the office rate, and the audit's short_payments lists nothing. A narrower fix would apply the no-majority rule only where a denial is sized (_yardstick's denial path) and leave the underpayment, facility, downcode and N22 readers as they were. Or change those readers and selfcheck._short_pay_lines together, with tests."
+   },
+   {
+    "id": "N3",
+    "severity": "low",
+    "commit": "521ddced",
+    "summary": "docs/OPERATIONS.md's new sentence ('five or more lines that agree on no amount are no usual rate, so their middle sizes the denial') and the commit title are not true when the year before or after has a usual rate. Then that year's rate sizes the denial, not the middle.",
+    "scenario": "2025: 25 99203 lines at $120. 2026: $50, $60, $70, $80, $200 and a CO-197 denial. At head DENIED_AUTH is $120, 'usual 2025 rate for 99203 (n=25)', not the 2026 middle of $70."
+   }
+  ],
+  "leave_out": [
+   {
+    "commit": "521ddced",
+    "subject": "Lines that agree on no amount size a denial by their middle, never their highest",
+    "why": "New findings N1, N2 and N3 are about this commit. Leaving it out reopens amounts-3, which is on main too, so release 1 is no worse than main there. git revert 521ddced on 4f2c08b1 applies cleanly (5 files; it removes its own tests). With it reverted, groups A (the branch's changed test files and test_docs), D and E (detection sizing, lists, drawer, rates) pass on python3: 1547 passed, 1 skipped, and 887 passed. Groups B and C (the audit files) were not run with the revert. The worktree was reset to 4f2c08b1 after. If it leaves, also take out 2d4558ff's clause 'five clean lines make a rate when a clear majority of them (three of five, say) are at one amount' in OPERATIONS.md: it describes this commit's rule. The rest of 2d4558ff is right and stays.",
+    "reverts_cleanly": true
+   }
+  ],
+  "tests_run": "Files: the 8 changed test files plus test_docs (group A); the 23 other files that name self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION (B, C); and 28 tests of the changed code (expected_value, usual_rate/_yardstick, _det_rate, recovery and rates: D, E). Lists are in /tmp/claude-0/s/301116028638/scratchpad/gate_r1_amounts_1/group_*.txt. Each run unset the live-service env vars, with -p no:cacheprovider. Python 3.13.18 / SQLite 3.53.1: A 631 passed, 1 skipped (test_docs' private-words check, env unset); B 1926 passed; C 875 passed; D 887 passed; E 930 passed. Python 3.12.3 / SQLite 3.45.1: the same counts, all passed. Python 3.11.1 / SQLite 3.40.0: every failure and error is the allowed missing Connection.serialize/deserialize (A 6 errors; B 44 failed and 27 errors; C 18 and 61; D 6 and 1; E 2 and 17; each count matches the serialize lines). Break checks on a scratch copy (python3), each fix undone and then restored exactly: audit-1 3 failed; critic-1 4 failed; amounts-2 6 failed; amounts-3 14 failed (with the verifier's rr2 test); audit-3 1 failed; amounts-7 1 failed. The verifiers' rr1/audit-1 tests (9) and rr2/amounts-2 and amounts-3 tests (12) pass at head. The new findings' probes ran on HEAD and on HEAD with 521ddced's code undone, on both store kinds: test_probe_prev_year.py, test_probe_downcode.py, test_probe_facility.py, test_probe_denial_prev.py and two_runs.py, in /tmp/claude-0/s/301116028638/scratchpad/gate_r1_amounts_1/probes/. Revert check: git revert 521ddced on head, groups A+E 1547 passed 1 skipped and D 887 passed, then git reset --hard 4f2c08b1. Nothing committed or pushed, and the worktree is clean."
+ }
+}

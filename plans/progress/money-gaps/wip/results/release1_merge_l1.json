@@ -1,0 +1,137 @@
+{
+  "summary": "Bring list fixes and step-5 audit fixes to their release-1 gate: answer the open reviews test first, then a fresh skeptic per round that names any commit to leave out",
+  "agentCount": 2,
+  "logs": [
+    "streams: merge_l1; 1 agent(s) at a time",
+    "merge_l1: review 1 accept, 0 high or medium open, leave out 0"
+  ],
+  "result": [
+    {
+      "name": "merge_l1",
+      "answers": [
+        {
+          "commits": [
+            {
+              "sha": "026f91a814d1d852e900e308a70b3965e841d268",
+              "subject": "A Medicaid plan's CO-147 line keeps the year's middle first, never another year's amounts",
+              "answers": [
+                "L1-co147-takes-the-medicaid-year-order-docs-say-only-patient-items"
+              ]
+            }
+          ],
+          "outcomes": [
+            {
+              "id": "L1-co147-takes-the-medicaid-year-order-docs-say-only-patient-items",
+              "status": "fixed",
+              "how": "Fixed by option (b), narrowly, as the lead decided. archive_rules._rate_for now takes rule 8's reason and passes own_only=reason in PR_GROUP_CODES to _det_rate.by_line. by_line gained a parameter, own_only (default True, so the existing direct callers and tests read the line as before), and marks the own_only copy only when it is set. So only the patient-group denials (PR-288/27/26/200/49/204) get the other-year order (Detector._medicaid_other_year_first). A CO-147 line is read as detection reads it, with the year's middle first. In the reviewer's 3-line case the gate then refuses the middle and the size is (None, None), not known again. The basis text is identical to 3b202706 ('no rate of ... own ... own 2026 median ... would be'), and the drawer shows no amount. I checked this against my own git-archive export of 3b202706. Every patient-group line keeps 319488a3's figure: the missing referral is 9000/9000 and the service not covered names 9000 as the plan's rate, with 'its 3 lines of 2026 agree on no amount'. The older own_amounts path is untouched: with 1 or 2 lines of the year a CO-147 line is still 9000/5000. Docs: OPERATIONS.md 'Every day' step 3 and ARCHITECTURE.md line 36 now say what a CO-147 line is sized by. It is read from the plan's own lines in the middle-first order, so with 3 or more disagreeing lines of the year its size is not known, and with 1 or 2 or none the nearest other year's agreeing amounts size it. Because it is often a paid line, it can be called short, by another year's amounts too. ARCHITECTURE's 'never calls a paid line short' now names CO-147 as its one exception. The docstrings of _medicaid_other_year_first, own_amounts, _det_rate and _rate_for, and two test docstrings in tests/test_medicaid_plan_own_few_amounts.py, say the same. New test file tests/test_medicaid_co147_keeps_the_years_middle.py (16 cases, file store and compact image): the CO-147 3-line case with and without another year (expects 3b202706's figures), and a PR-288 plus a PR-204 in the same store (keep 319488a3's other-year 9000). It also pins the CO-147 case with 1 or 2 lines of the year as it is (9000/5000, the drawer 5000). The test failed first at 319488a3: 2 cases, (9000, 5000) against (None, None). Break checks: reverting archive_rules.py makes the CO-147 test fail with 9000/5000. Setting own_only=False for every reason makes the patient-group test fail. Both times the fix was restored exactly (git diff matched the saved diff)."
+            },
+            {
+              "id": "L2-resolution-list-names-clean-merges-as-hand-resolved",
+              "status": "not_done",
+              "how": "Not assigned in this task. It is an inaccuracy in the merger's report, not in the repository. The merge commits may not be amended and plans/ may not be edited, so nothing in the tree can carry the fix. The review itself gives the correct list of hand resolutions (from git show --remerge-diff), and no code is affected."
+            }
+          ],
+          "tests_run": "I ran the same 26 files on each Python, in 4 groups of at most 8, with the listed variables unset (-p no:cacheprovider -o tmp_path_retention_policy=failed). The files: test_archive, test_archive_rules, test_bill_patient_in_ema, test_build1_chk703, test_c1_credit_holds_all, test_cloud, test_code_policy, test_coverage_lapse, test_decisions, test_decisions_review, test_docs, test_em25_thin, test_ema_wiring, test_expected_amounts, test_guard_jlm, test_jlm_follow, test_late_window_after_started, test_list_never_answered, test_medicaid_co147_keeps_the_years_middle (new), test_medicaid_plan_own_few_amounts, test_owner_work, test_paid_on_corrected_claim, test_plan_rates, test_runlog, test_settled_elsewhere, test_story. That is every test file naming pr_group_denials, _det_rate, by_line, own_only, _medicaid_other_year_first, _unpaid_rank, line_expected or DENIED_CONTRACT_RATE, plus the files the task named.\n- python3 (3.13.18, SQLite 3.53.1): 1841 passed, 1 skipped (585 / 598+1 skipped / 537 / 121).\n- /root/rw-envs/py312/bin/python (3.12.3, SQLite 3.45.1): 1841 passed, 1 skipped (585 / 598+1 skipped / 537 / 121).\n- /root/rw-envs/py311/bin/python (3.11.1, SQLite 3.40.0): 1800 passed, 1 skipped, 28 failed, 13 errors. I checked every traceback: all 41 are AttributeError, sqlite3.Connection has no attribute 'serialize' (39) or 'deserialize' (2), which that build is allowed to fail on. Group 4 and every Medicaid/CO-147 test passed.\nI also ran the reviewer's probes, copied to /tmp/claude-0/s/301116028638/scratchpad/l1co147. On the new head, test_probe_co147.py gives the 3-line case (None, None) with and without another year, the same as my export of 3b202706. test_probe_co147_one.py stays 9000/5000. test_probe_medicaid_gate.py passes 8 of 8. static/ is unchanged, so no node checks were needed.",
+          "head": "026f91a814d1d852e900e308a70b3965e841d268",
+          "notes": "I made one new commit on merge/money-gaps on top of 319488a3. Nothing was amended, rebased or pushed, and the worktree is clean (my tests/test_scratch_* files were removed). Files changed: /home/user/Billing-Optimizer/.claude/worktrees/m-merge/remitwatch/archive_rules.py (_rate_for, _det_rate.by_line and its docstring), remitwatch/detect.py (docstrings only), ARCHITECTURE.md line 36, docs/OPERATIONS.md step 3, tests/test_medicaid_plan_own_few_amounts.py (two docstrings), and the new tests/test_medicaid_co147_keeps_the_years_middle.py.\n\nWhat changes for the money: a Medicaid plan's CO-147 line on a paid line, with 3 or more of the year's own lines that agree on no amount, goes from 'expected 90.00, 50.00 short' back to 'size not known', as at 3b202706. The item stays listed, unsized, and is not removed.\n\nWhat stays open: the older path the lead chose to keep. With 1 or 2 of the year's lines, another year's agreeing amounts still call a paid CO-147 line short, as they already did at 3b202706. The docs now say this plainly. A size-not-known CO-147 item shows 0 ('the amount the item lists') in the drawer, as it did before batch B. The test checks that the drawer shows no amount, not that it shows 0.\n\nMy before/after export of 3b202706 is at /tmp/claude-0/s/301116028638/scratchpad/l1co147/export_3b2. The per-group logs are at /tmp/claude-0/s/301116028638/scratchpad/l1co147/py313.log, py312.log and py311.log (with .gN files beside them)."
+        }
+      ],
+      "reviews": [
+        {
+          "verdict": "accept",
+          "head": "026f91a814d1d852e900e308a70b3965e841d268",
+          "answered": [
+            {
+              "id": "L1-co147-takes-the-medicaid-year-order-docs-say-only-patient-items",
+              "severity": "low",
+              "status": "fixed",
+              "why": "The fix is in archive_rules._rate_for. It now passes own_only=reason in PR_GROUP_CODES to _det_rate.by_line, and by_line marks the own_only copy only when that flag is set. So a Medicaid CO-147 line goes back to detection's order, with the year's middle first. I checked no rank, yardstick or expected_allowed cache could carry the flag from one line to another: the order is decided on each call, and the rank cache is already split into _unpaid_ranks_own and _unpaid_ranks. The reviewer's probe gives the same result at 026f91a8 and at the 3b202706 export, on both store kinds, with and without the other year's lines: (None, None), with the identical 'no rate of ... own 2026 median ... would be' basis. With one line of the year the probe gives 9000/5000 with another year's agreeing lines and 'no baseline' without them, as at 3b202706. The fix fails when undone. Restoring archive_rules.py to its 319488a3 version fails the 2 other_year cases of the new test (9000 against None). Changing just the one argument to own_only=True fails the same 2 cases. Setting own_only=False fails the patient-group test (2 cases) and 6 cases in test_medicaid_plan_own_few_amounts.py. Each time the file was restored and git status was clean. I also tried a probe with 4 of the year's lines, the year's lines agreeing (60, 60, 58.10), no lines in the year, and the other year's lines disagreeing (90, 88). The paid CO-147 line was not known with 3 or 4 disagreeing lines, 60.00/20.00 where the year's lines agree, and 90.00/50.00 with no lines in the year. The missing referral stayed at 90.00 when the other year's lines agree and at the charge when they do not. The plan's CO-197 kept the year's middle (60.00). List and drawer agree except for the pre-existing 0 shown for an item whose size is not known. The docs no longer say 'never calls a paid line short' without naming CO-147, and step 3 no longer contradicts the code for rule 8's line. One residual wording issue is reported below as a new low."
+            },
+            {
+              "id": "L2-resolution-list-names-clean-merges-as-hand-resolved",
+              "severity": "low",
+              "status": "not_fixed",
+              "why": "This is about the merger's report, which is outside the repository. The batch A review's own text gives the correct list (from git show --remerge-diff), and no code or doc in the tree is affected. A low left open does not hold the branch back."
+            }
+          ],
+          "new_findings": [
+            {
+              "id": "L3-operations-co147-wording-covers-detections-wholly-denied-co147-too",
+              "severity": "low",
+              "commit": "026f91a8",
+              "summary": "The new CO-147 sentences in docs/OPERATIONS.md 'Every day' step 3 speak of 'the plan's answer that the clinician's contracted rate is not on file (CO-147)' in general. They say that with three or more of the year's lines that do not agree 'its size is not known' and that 'lines that do not agree size nothing for a Medicaid plan'. That holds only for the line archive rule 8 raises (DENIED_CONTRACT_RATE: a line the plan paid or priced). A CO-147 line the plan denied in full is raised by detection as DENIED_PROVIDER (PROVIDER_CARCS) and is sized by the year's middle. The plan's other denials (for example CO-197) are also sized by the middle, which the sentence just before already says. ARCHITECTURE.md is right here, because it says 'Rule 8's other answer, CO-147'. Docs only: no figure is wrong.",
+              "scenario": "Invented case: BIGCO HEALTH filed MC, 25 clean 99214 visits. Its 2026 99203 lines were allowed 61.40, 58.10 and 60.00, its 2025 lines 90.00 and 90.00. One 99203 line charged 210.00 was paid 40.00 with CAS*CO*147*170.00, and another was denied in full with CAS*CO*147*210.00. At 026f91a8, on both store kinds, the paid line is DENIED_CONTRACT_RATE (None, None) and the denied line is DENIED_PROVIDER 6000/6000 with the basis 'own 2026 median ... the middle of its 3 lines'. A biller who reads step 3 would expect both to show no size. Suggested wording: 'a CO-147 line the plan paid or priced (a line it denied in full is a credentialing denial, sized by the middle like its other denials)'."
+            }
+          ],
+          "leave_out": [],
+          "tests_run": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/wf_3dcc9aab-e6b-2, detached at 026f91a8 (git log 319488a3..merge/money-gaps lists only 026f91a8). The listed env vars were unset, with -p no:cacheprovider -o tmp_path_retention_policy=failed, in three groups per interpreter.\nGroup 1: test_medicaid_co147_keeps_the_years_middle, test_medicaid_plan_own_few_amounts, test_archive_rules, test_medicaid_referral_size, test_docs.\nGroup 2: test_bill_patient_in_ema, test_coverage_lapse, test_decisions, test_decisions_review, test_expected_amounts, test_flags.\nGroup 3: test_fx_people, test_guard_jlm, test_imap_rate_audit, test_note_of_the_answered_send, test_owner_work, test_plan_rates, test_resend_unchanged.\nThese are every test file that names DENIED_CONTRACT_RATE, pr_group_denials, _det_rate, CO*147, own_amounts, _medicaid_other_year_first or DENIED_REFERRAL, plus test_docs for the doc changes.\n- python3 3.13.18 / SQLite 3.53.1: 283 passed, 1 skipped; 422 passed; 492 passed.\n- py312 3.12.3 / SQLite 3.45.1: 283 passed, 1 skipped; 422 passed; 492 passed.\n- py311 3.11.1 / SQLite 3.40.0: 283 passed, 1 skipped; group 2 had 415 passed, 1 failed and 6 errors; group 3 had 481 passed and 11 failed. All 18 are Connection.serialize or deserialize being absent from that build (7 in group 2; 9 plus 2 in group 3), which CLAUDE.md allows.\n- The one skip is test_docs.py:616: REMITWATCH_PRIVATE_WORDS is not set. The private word list is outside this task, so I did not read it.\nBreak checks:\n- Restored archive_rules.py to its 319488a3 version: 2 failed in the new file (other_year, both stores), 14 passed.\n- Changed the argument to own_only=True: the same 2 failed (47 passed with the own-few-amounts file).\n- Changed it to own_only=False: 8 failed (2 patient-group cases in the new file, 6 in test_medicaid_plan_own_few_amounts).\n- After each, I restored the file with git checkout and git status was clean.\nProbes, copied to /tmp/claude-0/s/301116028638/scratchpad/gate_merge_l1_1/t/:\n- test_probe_co147.py: run at the head and at /tmp/claude-0/s/301116028638/scratchpad/merge_review_a/export_3b2. Both give (None, None) on both stores, with the identical basis.\n- test_probe_co147_one.py: 9000/5000 with another year's agreeing lines, 'no baseline' without them.\n- test_probe_more.py: year shapes none, agree, four, old_disagree and three, with the PR-288, CO-197 and wholly denied CO-147 lines beside the paid one, on both stores.\nLogs are py313/py312/py311.g1-g3.log in /tmp/claude-0/s/301116028638/scratchpad/gate_merge_l1_1/. Nothing committed or pushed, and the worktree is clean."
+        }
+      ],
+      "gate": {
+        "verdict": "accept",
+        "open": [],
+        "leave_out": [],
+        "head": "026f91a814d1d852e900e308a70b3965e841d268"
+      }
+    }
+  ],
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Answer"
+    },
+    {
+      "type": "workflow_phase",
+      "index": 2,
+      "title": "Review"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "answer:merge_l1",
+      "phaseIndex": 1,
+      "phaseTitle": "Answer",
+      "agentId": "a08fe57fd0868b942",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797258305843,
+      "queuedAt": 1797258305840,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "I ran the same 26 files on each Python, in 4 groups of at m…",
+      "promptPreview": "You answer an independent review of a fix in RemitWatch (CLAUDE.md is the project's rules). Work ONLY in the git\nworktree /home/user/Billing-Optimizer/.claude/worktrees/m-merge (branch merge/money-gaps, made at 319488a3); cd there first and read git log --oneline 319488a3..HEAD.\nIt must be clean (git status) when you start.\nWHY THIS WORK. The owner's practice manager keeps finding items on RemitWa…",
+      "promptFramed": true,
+      "lastProgressAt": 1797259985927,
+      "tokens": 204249,
+      "toolCalls": 64,
+      "durationMs": 1680084,
+      "resultPreview": "{\"commits\":[{\"sha\":\"026f91a814d1d852e900e308a70b3965e841d268\",\"subject\":\"A Medicaid plan's CO-147 line keeps the year's middle first, never another year's amounts\",\"answers\":[\"L1-co147-takes-the-medicaid-year-order-docs-say-only-patient-items\"]}],\"outcomes\":[{\"id\":\"L1-co147-takes-the-medicaid-year-order-docs-say-only-patient-items\",\"status\":\"fixed\",\"how\":\"Fixed by option (b), narrowly, as the lead…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "review1:merge_l1",
+      "phaseIndex": 2,
+      "phaseTitle": "Review",
+      "agentId": "af8d322a60f085adc",
+      "isolation": "worktree",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797259986089,
+      "queuedAt": 1797259985933,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "accept",
+      "promptPreview": "You are an independent skeptic: review 1 of this round, the last gate before RemitWatch's release 1 for one fix\n(CLAUDE.md is the project's rules). You are in a fresh git worktree of your own: FIRST run git checkout -q --detach merge/money-gaps\n(its own worktree is /home/user/Billing-Optimizer/.claude/worktrees/m-merge: never change it; the fix's commits: git log --oneline 319488a3..merge/money-ga…",
+      "promptFramed": true,
+      "lastProgressAt": 1797261130947,
+      "tokens": 169901,
+      "toolCalls": 50,
+      "durationMs": 1144857,
+      "resultPreview": "{\"verdict\":\"accept\",\"head\":\"026f91a814d1d852e900e308a70b3965e841d268\",\"answered\":[{\"id\":\"L1-co147-takes-the-medicaid-year-order-docs-say-only-patient-items\",\"severity\":\"low\",\"status\":\"fixed\",\"why\":\"The fix is in archive_rules._rate_for. It now passes own_only=reason in PR_GROUP_CODES to _det_rate.by_line, and by_line marks the own_only copy only when that flag is set. So a Medicaid CO-147 line goe…"
+    }
+  ],
+  "totalTokens": 374150,
+  "totalToolCalls": 114
+}

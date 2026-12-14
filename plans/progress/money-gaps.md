@@ -58,6 +58,51 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
+## Resume here, 14 Dec (release 2): what is left, and how each step ran on 14 Dec
+
+Release 1 went to main on 14 Dec as one commit (plans/HANDOFF.md, the Now block of 14 Dec); the notes above "Resume
+here, 11 Dec" hold each step with its numbers. Release 2 is everything else:
+
+1. **Set up** (a new container): the 11 Dec steps R0 and 2a (the private world, the word lists, the private download).
+   On 14 Dec the session made a newer private download (remitwatch_private_2026-12-14.tar.gz: the one of 11 Dec plus
+   the private tools, the 12 real figures main held before release 1 for the release scan (tools/rf.txt), and the
+   final measure's outputs); ask the owner for it. Make the worktrees again from the saved patches
+   (`plans/progress/list-quality/save_list.sh` saves them; `plans/progress/money-gaps/wip/apply.sh` and the folders'
+   README say how to apply them). Release 2's branches start from merge/money-gaps at 5a4e0ae9 (its tree outside
+   plans/ is release 1's code, which main now holds).
+2. **Bring in the second session's branch** `claude/serene-rubin-r2` (7bf864f: takebacks, detection, denials, round
+   2's never answered and never posted, round 3's audit part A and detection; none at its gate yet; notes of 13 Dec,
+   16:45 to 17:28).
+3. **Each group to its gate** with `scratch/workflows/list_round_r22.js` (args: `{slots, streams: [{name, kind: 'list'
+   or 'audit', wt, branch, base, answerFirst, maxReviews, open, notes, unreviewed, dirty}]}`; it answers the open
+   review test first, then a fresh reviewer per round that names any commit to leave out). The R3 list of 11 Dec
+   (below) still holds; add release 1's leftovers:
+   - story_export-1 and -2 (the release review's story and export area: `wip/results/release1_review.json`).
+   - amounts-3 with its review's N1 and N2 (`wip/results/release1_fix_round.json`, review1:r1_amounts; the unfinished
+     answer in `wip/scratch/amounts3_wip/`).
+   - amounts-1 once the owner chooses (a Medicaid missing referral whose own lines disagree: "size not known" or the
+     year's middle, instead of the full charge).
+   - The lows: G1 (`wip/results/release1_states_n3.json`), the bonus check's room (review1:r1_unposted),
+     story_export-3 and -4, patient-2 and -3, audit-2, critic-4 and -5, amounts-4 to -6 (release1_review*.json).
+4. **Merge** each accepted group into merge/money-gaps with a review of every resolution; two branches that both append
+   tests to one file are resolved by keeping both (`git merge-file --union` of the three stages, then no duplicate
+   names).
+5. **Release review** of the whole: `scratch/workflows/release_review.js` (args `{main, head, out, areas: [{name, refs,
+   focus}], noCritic}`: find by area, verify each high or medium with a test that records whether main has it too,
+   then a critic). Fix round with list_round_r22.js. A commit with an open high or medium the release adds stays out.
+6. **Checks**, as on 14 Dec: measure.sh on the private world (`KEEP_COPY=1` keeps the store copy to read items),
+   compared with release 1's (m_pv_eb4762ff in the private download); the four environments one at a time with
+   `plans/tools/shard.sh <tree> <python> <label> 3` (a background command stops at 2 hours, so two environments per
+   command at most); on py311 every failure section must name serialize or deserialize; the two node checks; then the
+   release tree (the branch head without `plans/progress/list-quality/` and `plans/progress/money-gaps/`, made with
+   `GIT_INDEX_FILE=<tmp> git read-tree <head>; git rm --cached -r -q <the two folders>; git write-tree`), its ids
+   check (`git diff origin/main <tree> | RW_PRIV=<private> python3 -I -B plans/tools/privwords/ids_check.py <main
+   checkout>`: on 14 Dec only the words unknown and champva matched), and the 12 real figures (none may be in the
+   release tree beyond what main had). Then `git commit-tree <tree> -p origin/main`, a fast-forward of main, and both
+   sites' /api/health.
+7. **Ask the owner** the questions ("The owner's questions" below, and amounts-1's choice) with release 2 at the
+   latest.
+
 ## Resume here, 13 Dec (a session picking up the 11 Dec plan below): what is done, what is running
 
 - R0 done in the container of 10 Dec (its private world of 10 Dec is still there). The worktrees came back with the
@@ -450,6 +495,20 @@ notes-only commits. None of it is on main. The session works in a second checkou
   equals 5a4e0ae9's. Next: the four environments on the release tree (this branch without plans/progress/list-quality/
   and plans/progress/money-gaps/, which hold the judge read's figures in saved patches; tests/test_docs.py scans every
   file, so the suite runs on that tree), the node checks, the scans on that tree, then main.
+- 22:05 UTC: pushed 58a10895. The final measure (m_pv_eb4762ff, the tree of merge/money-gaps 5a4e0ae9, which is wip
+  58a10895 outside plans/): the judge's part identical to the preview's, the self-audit equal to it in every figure but
+  the peak memory, gaps and owner signals the same. The release tree aba67fa9 (58a10895 without
+  plans/progress/list-quality/ and plans/progress/money-gaps/: 850 files, 132 differ from main), exported for the four
+  environments. Its scans: the ids check found 23 hits, two distinct words: unknown (21, one inside a test's name, split
+  at the underscores) and champva (2); none of the store's names. Of the 12 real figures main held, none is in the
+  release tree beyond what main has, but a CPT code in codes.py's span table that contains one (a coincidence).
+  rel2_py3 then rel2_pinned run in one background command, then rel2_py312 and rel2_py311.
+- 22:06 UTC: the handoff: a Now block of 14 Dec at the top of plans/HANDOFF.md section 00 and "Resume here, 14 Dec"
+  (release 2) above. The evening's workflow results are copied to wip/results/release1_*.json (no finding id, no private
+  path), the amounts-3 answer left unfinished to wip/scratch/amounts3_wip/, the two workflow scripts to
+  wip/scratch/workflows/ (list_round_r22.js, release_review.js). A newer private download
+  (remitwatch_private_2026-12-14.tar.gz: the one of 11 Dec, the merged word lists, the private tools with the 12 real
+  figures, release 1's measure outputs) is for the owner to keep.
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 

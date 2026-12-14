@@ -1,0 +1,256 @@
+{
+  "summary": "Release 1: a fresh, unanchored review of everything between main and the release head, by area, each serious finding proved or refuted by a test, then a completeness critic",
+  "agentCount": 4,
+  "logs": [
+    "amounts: 4 low finding(s) kept without a verifier: amounts-4, amounts-5, amounts-6, amounts-7",
+    "release review of 026f91a814d1d852e900e308a70b3965e841d268: 3 high or medium not refuted: amounts-1 confirmed medium (on main too); amounts-2 confirmed medium (on main too); amounts-3 confirmed medium (on main too)"
+  ],
+  "result": {
+    "head": "026f91a814d1d852e900e308a70b3965e841d268",
+    "results": [
+      {
+        "area": "amounts",
+        "found": {
+          "area": "amounts",
+          "findings": [
+            {
+              "id": "amounts-1",
+              "commit": "6f4e7a7e (gate kept by 5401c42b, 76f4be8c, 026f91a8); MEDICAID_REFERRAL_SIZE from 1987ccbc",
+              "file": "remitwatch/states.py",
+              "line": 7779,
+              "severity": "medium",
+              "category": "wrong_amount_step_or_date",
+              "claim": "A Medicaid plan's missing-referral denial (archive rule 8, PR-288 and similar) is listed at the full charge when the plan's own lines for the code in that year do not agree and no other year has agreeing lines. The plan pays about a third of that. The drawer's basis also says no rate of the plan's own is on file, although three of the plan's own lines are. CO-147 on the same facts says the size is not known. The same evidence gets two answers, and the charge is a guess the rules know is too high.",
+              "failure_scenario": "Medicaid plan, 99203, charge $210. The plan allowed $61.40, $58.10 and $60.00 on its own 2026 lines and has no 2025 lines. PR-288 with no referral on file: own_amounts refuses the middle, so by_line returns None, payer_rate_cents is missing, states keeps share = $210, and the list, export, Ask and drawer all show $210 to recover. If one of the three lines is changed by $1.30 so that two agree, the item drops to $61.40. The work is ranked about 3.5 times too high, and the dashboard's recoverable total is inflated by the gap. A CO-147 line under the same facts gets None ('not known'). On main, every such item was sized at the charge. The release fixes the cases that have a rate but leaves this one at the charge and pins it with a test.",
+              "evidence": "Probe (scratchpad rr2/probe/test_probe_medicaid.py, file and compact stores): DENIED_REFERRAL expected and shortfall 21000. Drawer basis: 'what the plan put on the patient for the missing referral (no rate of the plan's own for the code is on file)' (story.py:3003). states.py:7778-7780 sizes the item by rate only when payer_rate_cents > 0, otherwise keeps share['cents']. archive_rules.py:3319-3321 returns None when own_amounts refuses. detect.py:4007-4010: the year's middle is refused. Pinned by tests/test_medicaid_plan_own_few_amounts.py:96 (asserts shortfall 21000). Documented in ARCHITECTURE.md:36 and docs/OPERATIONS.md:1613 ('with none it keeps the charge').",
+              "suggested_fix": "When rule 8's Medicaid referral item has no figure of the plan's own, either size it as not known, as CO-147 does (the list says the size is not known and ranks it accordingly), or size it at the middle of the year's own lines, which is the plan's own money. Do not size it at the charge. Make the drawer's basis say which case it is ('the plan's own 2026 lines do not agree: $58.10 to $61.40'). Update the pinned test and the two docs, and put the choice to the owner."
+            },
+            {
+              "id": "amounts-2",
+              "commit": "f8ce2d1c (in merge cdf37da2)",
+              "file": "remitwatch/detect.py",
+              "line": 7854,
+              "severity": "medium",
+              "category": "wrong_amount_step_or_date",
+              "claim": "Detection applies answered_worth after _priced_size, so a payment the payer took back can lift a denial's size above the price on the new answer. The drawer (story._expected) caps the same item at answer_price. The list row, export and Ask's 'dollars' show one amount and the drawer shows another, and a person checking the item sees two figures.",
+              "failure_scenario": "Medicare paid $560.00 on a line, then reversed it. The new answer: charge $750.00, CO-45 $450.00, CO-16 $300.00, paid $0. _priced_size caps line_expected at $300 (answer_price), then answered_worth replaces it with $560, the payment taken back. The list, export (api.py:2181, shortfall_cents) and Ask show $560. The drawer's next step shows $300, 'the 835's allowed amount (the charge of $750.00 less its contractual reduction (CO-45) of $450.00)'. Main had the same disagreement: main's list had no price cap and main's looser drawer cap gave $300.",
+              "evidence": "Probe rr2/probe/test_probe_taken.py on file and compact: findings.shortfall_cents 56000, story.explain next_step expected_cents 30000. detect.py:7854-7855: answered_worth(l, code, *self._priced_size(l, *self._sibling_size(...))). _priced_size's docstring (detect.py:5176) says 'the drawer reads the item the same way (story._expected)', but story.py:5111-5117 caps at answer_price whatever the item's basis.",
+              "suggested_fix": "Choose one order and apply it in both places. Either make _priced_size the outermost call (self._priced_size(l, *self.answered_worth(...))), so a taken-back payment never sizes above the new answer's price. Or have story._expected skip the price cap when the item's evidence carries answered_worth's basis. Add a test on both store kinds that asserts findings.shortfall_cents equals the drawer's expected_cents for this case."
+            },
+            {
+              "id": "amounts-3",
+              "commit": "pre-existing full_rate and _own_yard; the jump is made by the release's _own_median (f8ce2d1c)",
+              "file": "remitwatch/detect.py",
+              "line": 3724,
+              "severity": "medium",
+              "category": "wrong_amount_step_or_date",
+              "claim": "A payer's rate record built on 5 or more lines with no clear majority sizes a denial at the highest of the tied amounts and calls it the 'usual rate (n=5)'. With 3 or 4 lines the release uses the middle. One more line can therefore triple an item's size. Sizing never checks FULL_SHARE (0.6), although the comment at detect.py:934 says a usual rate needs a clear majority, and the underpayment path at detect.py:8062 enforces it.",
+              "failure_scenario": "Commercial payer, 99203, 2026 lines at $50, $60, $70 and $200: a denial is sized at $70, 'own 2026 median ... its 4 lines'. With one more line at $80 (lines $50, $60, $70, $80 and $200), full_rate makes a record with 5 lines, each amount held by one line; the tie goes to the highest, so the denial is sized at $200, 'usual 2026 rate for 99203 (n=5)'. With 6 lines (adding $90) it is still $200. The item is listed at about 3 times what the payer usually pays, and the basis calls it a usual rate.",
+              "evidence": "Probe rr2/probe/test_probe_mode.py (rule 8 payer_rate, commercial): [50,60,70,200] gives 7000; [50,60,70,80,200] and [50,60,70,80,90,200] give 20000 with basis 'usual 2026 rate for 99203 (unknown, n=5)'. full_rate (detect.py:1005) returns a record for any key with enough lines, and 'a tie goes to the higher amount'. grep FULL_SHARE finds no use in _own_yard (3724) or _yardstick (3784). The 5-line behaviour is also on main; the release's 3-4 line median makes the jump.",
+              "suggested_fix": "For sizing, treat a yardstick record whose share is below FULL_SHARE as no rate, and fall through to _own_median, which already handles amounts that do not agree. Or require share >= FULL_SHARE in _own_yard's use by usual_rate for denials. Add tests for 5 and 6 lines that do not agree on both store kinds, and check that the docs ('else the middle of three or more of its lines') then hold."
+            },
+            {
+              "id": "amounts-4",
+              "commit": "f8ce2d1c (list); main's drawer had the same cap",
+              "file": "remitwatch/detect.py",
+              "line": 896,
+              "severity": "low",
+              "category": "wrong_amount_step_or_date",
+              "claim": "answer_price treats CO-147 (contracted rate not on file) and CO-242 (out of network) like any other denial. A line the payer priced without the contract is capped at that non-contract price. Once the clinician is loaded on the contract, reprocessing pays the contract rate, which can be higher, so the item understates what can be recovered. Rule 8's own CO-147 reasoning (archive_rules.py:2612: 'the line's own allowed amount is the non-contract one') says this price is not the baseline.",
+              "failure_scenario": "Charge $210, CO-45 $110.00, CO-147 $100.00, paid $0, payer's usual contract rate $120. DENIED_PROVIDER is listed and shown in the drawer at $100.00 ('the 835's allowed amount ...'). The step is to fix enrollment and ask for reprocessing, which pays $120. The understatement is $20 a line, and the item ranks lower than it should. CO-242 gives the same $100.",
+              "evidence": "Probes rr2/probe/test_probe_priced.py and test_probe_c147all.py (file and compact): DENIED_PROVIDER 10000/10000, drawer 10000. IGNORE_CARCS does not hold 147 or 242, so they count as 'denied' in answer_price (detect.py:896-901). On main only the drawer capped this way (main story._expected); the release's _priced_size now caps the list too.",
+              "suggested_fix": "Leave out of answer_price the reasons whose fix changes the pricing itself (147, and probably 242): return None when the denied amount is under those reasons, in both detect.answer_price and the drawer, which already calls the same function. Add a test that a priced CO-147 line keeps the contract rate on both store kinds."
+            },
+            {
+              "id": "amounts-5",
+              "commit": "f8ce2d1c",
+              "file": "remitwatch/detect.py",
+              "line": 3077,
+              "severity": "low",
+              "category": "wrong_amount_step_or_date",
+              "claim": "_own_median takes the upper of the two middle values for an even count (sorted(full.elements())[n // 2]), so with 4 or 6 lines it always rounds the size up. The docs and the basis call it 'the middle'.",
+              "failure_scenario": "Own lines at $50, $60, $70 and $200 (4 lines): the denial is sized at $70, not the $65 midpoint and not the lower $60. Each such item is overstated by up to half the gap between the two middle values, with the basis saying 'median'.",
+              "evidence": "detect.py:3076-3077. Probe test_probe_mode.py with [50,60,70,200] gives 7000, basis 'own 2026 median'.",
+              "suggested_fix": "For an even count use the lower middle (a conservative size: index (n - 1) // 2) or the mean of the two middle values, and name it in the basis. Add a test with 4 lines on both store kinds."
+            },
+            {
+              "id": "amounts-6",
+              "commit": "f8ce2d1c",
+              "file": "remitwatch/detect.py",
+              "line": 5254,
+              "severity": "low",
+              "category": "docs_mismatch",
+              "claim": "_sibling_size's basis always says 'its usual rate rests on too few lines (...)', even when there is no rate record and the figure it replaced was the year's middle, Medicare's fee or the class's typical amount. A person checking the item is told the payer has a thin rate that does not exist.",
+              "failure_scenario": "A payer has no rate record for a code, so line_expected sizes the denial at the class's typical amount, and _sibling_size finds the same patient's visit allowed $95. The drawer reads 'what X allowed ... ($95.00): the plan's price for this service then; its usual rate rests on too few lines (typical amount of its class ...)'. No usual rate exists.",
+              "evidence": "detect.py:5203-5204 return early only when r is a backed record; r None falls through to line 5254, which uses the same wording for both cases.",
+              "suggested_fix": "Word the clause by case: 'its usual rate rests on only N lines' when r exists, otherwise 'no usual rate of its own for the code' with the replaced basis. Add a test that asserts the wording in each case."
+            },
+            {
+              "id": "amounts-7",
+              "commit": "pre-existing (also on main); release adds the own_amounts call inside the same try",
+              "file": "remitwatch/archive_rules.py",
+              "line": 3324,
+              "severity": "low",
+              "category": "owner_rule",
+              "claim": "_det_rate.by_line catches every exception from the rate lookup (now including the new own_amounts gate) and only appends f'{type(e).__name__}: {e}' to a list for the hook's summary. It never calls runlog.caught, which CLAUDE.md requires, and it puts the raw exception text into the summary.",
+              "failure_scenario": "A bug in own_amounts or _medicaid_other_year_first (for example a KeyError on a compact-store line, or a ValueError on a malformed amount) makes every Medicaid referral item fall back to 'no size: the rate lookup failed'. The items keep the charge (amounts-1), and the only trace is rate_errors in archive_summary: no event-log line, no stack, nothing in the diagnostic bundle's first-error view.",
+              "evidence": "archive_rules.py:3324-3326: except Exception as e: errors.append(f\"expected_allowed {type(e).__name__}: {e}\"[:200]). The same code is at line 3294 on main.",
+              "suggested_fix": "Call runlog.caught(e, 'archive_rules.det_rate') in the except block, keep only type(e).__name__ in the stored error (no message text), and add a test that a failing lookup writes an event."
+            }
+          ],
+          "checks_run": "All runs from the worktree at 026f91a8, with the env-unset command and in groups of at most 8 files.\n- Python 3.13: tests/test_list_amounts.py, test_list_amounts_rates.py, test_expected_amounts.py and test_medicaid_plan_own_few_amounts.py: 281 passed.\n- Python 3.12 / SQLite 3.45 (/root/rw-envs/py312), the same files plus test_medicaid_co147_keeps_the_years_middle.py: 297 passed.\n- Python 3.11 / SQLite 3.40 (/root/rw-envs/py311), the same files: 297 passed.\n- Break test: _priced_size's cap disabled on purpose. 6 P1 tests in test_list_amounts.py failed. Restored with git checkout, and git status was clean.\n- Scratch probes under /tmp/claude-0/s/301116028638/scratchpad/rr2/probe/, each on file and compact stores, all with invented data:\n  - test_probe_medicaid.py (Medicaid PR-288, year lines that disagree): $210 charge.\n  - test_probe_priced.py and test_probe_c147all.py (priced CO-147 and CO-242): $100.\n  - test_probe_taken.py (payment taken back, then a lower price): list $560 vs drawer $300.\n  - test_probe_mode.py (5 or more lines with no majority): $200 vs a $70 middle.\n- Read the full detect.py diff of cdf37da2 (saved at rr2/amounts_detect.diff) and checked these against main 92ec0681: story._expected, states.qmb_share and the Medicaid referral sizing, archive_rules._det_rate and _rate_for, hindsight's answer-posting skip, ema_checks._answer_pricing, the api.py export and ask_items.\n- grep checks: FULL_SHARE uses, SQL functions newer than SQLite 3.40, the docs (ARCHITECTURE.md:27-36, OPERATIONS.md steps 3 and 4) against the code.",
+          "notes": "The worktree is unchanged (git status is clean; only gitignored __pycache__ was written). Nothing was committed or pushed and no network was used. Scratch files are only under /tmp/claude-0/s/301116028638/scratchpad/rr2/.\n\nChecked and judged fine:\n- The priced-denial proof (answer_price_words) names the charge, the CO-45 amount and the CO-59 cut with their amounts. mid_sentence keeps payer names capitalised.\n- For detection-path priced denials, the list row, drawer, export (shortfall_cents) and Ask agree on both store kinds. The exception is amounts-2.\n- QMB sizes (states.qmb_share) take PR-1 and PR-3 out of the allowed amount before the share is applied.\n- The Medicaid exception is consistent:\n  - own_only is set only on rule 8's patient-group copy, never on CO-147 (026f91a8).\n  - own_amounts follows _yardstick's order.\n  - _unpaid_ranks_own keeps a separate rank cache, so the own_only copy does not poison the shared ranks.\n  - dict(line, own_only=True) works with the slotted Line class.\n- The multiple-procedure rule: _rate_line and _own_median leave out surg_rank > 1 and the CO-59 halves, and _split_halves ranks the denied line by the day's procedures.\n- The SQL in the area uses nothing newer than SQLite 3.40 and passes on 3.40 and 3.45.\n- ema_checks._answer_pricing reads adjustments through a temp table in chunks of 500, the same pattern states.py uses. It was not judged a per-line lookup.\n- The new tests use invented data and are parametrised over file and compact stores. The P1 tests fail without the price cap.\n- Docs match the code's intent, including the 'keeps the charge' rule questioned in amounts-1.\n\nOn main:\n- amounts-2: main already had the same list-vs-drawer split.\n- amounts-3: main already had the 5-line case.\n- amounts-4: main's drawer already capped this way.\n- amounts-7: main had the identical code.\n- amounts-1: main sized every Medicaid referral item at the charge. The release narrows this to the case with no figure of the plan's own and pins it with a test.\n\nSeverity is set by money and ranking: medium for item amounts that can be off by 1.5 to 3.5 times; low for understatement, wording and logging."
+        },
+        "verdicts": [
+          {
+            "id": "amounts-1",
+            "verdict": "confirmed",
+            "severity": "medium",
+            "on_main_too": true,
+            "reasons": "I reproduced this at 026f91a8 on the server's store file and on the compact image. The setup is a Medicaid plan (filed MC) whose own 2026 lines for 99203 were allowed at $61.40, $58.10 and $60.00, with no lines of the code in any other year. Its missing-referral denial (PR-288, $210.00 charge, archive rule 8) is listed in Work now at $210.00. The list's shortfall_cents is 21000, expected_cents is 21000, and story.next_step also gives 21000. The drawer's basis reads \"no rate of the plan's own for the code is on file\", although three of the plan's own lines are on file.\n\nHow it happens:\n- With no other year's agreeing amounts, Detector._yardstick returns the year's middle (_own_median, $60.00).\n- Detector.own_amounts (detect.py about line 4008) then returns False for that middle, so archive_rules._det_rate.by_line returns None.\n- Rule 8 therefore writes no payer_rate_cents, and states.py:7778-7780 keeps share['cents'], the charge.\n\nWhy this is wrong by the money and by the release's own rules:\n1. A Medicaid member is never billed. The only money is what the plan pays after a retroactive referral and a corrected claim: about $60, the plan's own range. states.py's own comment above the line says \"never the charge it put on the member\", and the code falls through to exactly that.\n2. In the same run, the same plan's CO-197 denial of the same code is sized at $60.00 (the 'own 2026 median'), so the same evidence gives two answers. The pinned test test_a_medicaid_plans_other_denial_keeps_the_years_own_middle_first[no_other_year] shows this itself.\n3. There is a cliff: change one line by $1.30 so two lines agree, and the item drops to $61.40. My control test shows this.\n4. The rules know the charge is about 3.5 times too high. Yet it ranks the work and adds to the recoverable total. It does not say \"not known\" (as CO-147 does on the same facts) or \"check first\".\n\nSeverity is medium, not high. The item is still listed with the right step (retroactive referral, then a corrected claim); only its amount and rank are wrong. It needs a Medicaid plan, 3 or more of its own lines that year that agree on no amount, no rate record of its own, and no agreeing amounts in another year. That is rare, but a practice will meet it.\n\nIt is on main too, and the release did not make it worse. On main (92ec0681) the same item is also 21000 in the list and the drawer, because main sized every Medicaid referral at the charge. The release fixed the cases with a rate and left this one, pinned by tests/test_medicaid_plan_own_few_amounts.py and documented in ARCHITECTURE.md:36 and docs/OPERATIONS.md (\"with none it keeps the charge\"). On main, my control and CO-197 assertions also fail, for main's own reasons (everything at the charge; CO-197 at 10176 from the typical amount of the class).\n\nFix checked at 026f91a8 (applied, then reverted; the worktree is clean):\n- own_amounts accepts the year's middle on the gated own_only copy. CO-147 lines carry no own_only, so they keep \"not known\".\n- My test passes, on Python 3.13, 3.12 and 3.11.\n- The CO-147 tests still pass unchanged.\n- Five pinning tests (10 cases) asserted the charge, and the fix updates them to the middle (6000 or 6140). With one or two lines (no middle) the item still keeps the charge.\n- All 14 neighbouring test files that touch this code (889 tests) pass.\n- The docs sentence \"with none it keeps the charge\" (ARCHITECTURE.md:36, OPERATIONS.md section 7) and own_amounts' docstring need the same change. They are not in the diff.",
+            "test_file": "/tmp/claude-0/s/301116028638/scratchpad/rr2/amounts-1/test_amounts_1.py",
+            "test_output": "At 026f91a8 (python3, SQLite 3.53):\nFAILED ::test_the_plans_own_lines_that_do_not_agree_never_leave_the_referral_at_the_charge[store_file]\nFAILED ::test_the_plans_own_lines_that_do_not_agree_never_leave_the_referral_at_the_charge[compact_image]\nE   AssertionError: {'list': 21000, 'expected': 21000, 'drawer': 21000, 'drawer_basis': \"what the plan put on the patient for the missing referral (no rate of the plan's own for the code is on file)\"}\nE   assert 21000 <= 6140\n2 failed, 2 passed (control: two agreeing lines -> 6140 passes; same-run CO-197 of the same plan and code -> 6000 'own 2026 median' passes)\n\nAt main 92ec0681: 4 failed. The referral is 21000 in the list and the drawer, basis 'what the plan put on the patient for the missing referral: what it pays once the referral is on the claim'. The control is also 21000, and CO-197 is 10176.\n\nWith the fix at 026f91a8: probe + test_medicaid_plan_own_few_amounts.py + test_medicaid_co147_keeps_the_years_middle.py: 53 passed (py3.13); with test_medicaid_referral_size.py 59 passed on py3.11/SQLite 3.40 and on py3.12/SQLite 3.45. test_archive_rules, test_bill_patient_in_ema, test_decisions, test_decisions_review, test_expected_amounts, test_flags, test_fx_people: 691 passed. test_imap_rate_audit, test_list_amounts, test_medicaid_referral_size, test_note_of_the_answered_send, test_resend_unchanged, test_payer_windows: 198 passed.",
+            "fix": "Saved as /tmp/claude-0/s/301116028638/scratchpad/rr2/amounts-1/fix.diff (not committed; worktree restored).\n\n--- a/remitwatch/detect.py\n+++ b/remitwatch/detect.py\n@@ -4007,7 +4007,11 @@ class Detector:\n             return True\n         if not comp and pos in (\"office\", \"facility\") and self._own_median(rg, grp, year, code, pos, comp) \\\n                 and not self._medicaid_other_year_first(l, grp, year, code, pos, comp):\n-            return False            # the year's middle comes before another year's amounts (_yardstick): they do not agree\n+            # the year's middle comes before another year's amounts (_yardstick). On the gated denial (its `own_only` copy:\n+            # what a Medicaid plan put on the patient, a missing referral among them) it is the plan's own money of the year,\n+            # good enough to size a denial, as detection sizes the plan's other denials by it, never the charge it put on the\n+            # member; a CO-147 line (no `own_only`), often a paid line, is never called short by it: its size is not known\n+            return bool(l.get(\"own_only\"))\n         return bool(self._few_own_other_year(grp, year, code, pos, comp))\n\nThe tests that pinned the charge change with it:\n- tests/test_medicaid_plan_own_few_amounts.py: test_amounts_of_its_own_that_do_not_agree_size_nothing is renamed ..._size_it_by_their_middle and expects payer_rate_cents 6140, 'own 2026 median', shortfall 6140.\n- Same file, test_amounts_of_the_year_that_do_not_agree_and_no_other_year_size_nothing: one or two lines keep 21000; three expects 6000 and four expects 6140, both 'own 2026 median'.\n- Same file, test_a_medicaid_plans_other_denial_keeps_the_years_own_middle_first[no_other_year]: the referral expects 6000, 'own 2026 median'.\n- tests/test_medicaid_co147_keeps_the_years_middle.py, test_the_plans_patient_group_denials_beside_it_keep_another_years_amounts_first[no_other_year]: the referral and the plan-exclusion items name payer_rate_cents 6000, and the referral's shortfall is 6000. The exclusion stays at 21000, the share.\n- The CO-147 tests are unchanged and pass.\nAlso update the sentence \"with none it keeps the charge\" in ARCHITECTURE.md:36 and docs/OPERATIONS.md section 7, and own_amounts' docstring: three or more of the year's lines that do not agree size the item by their middle."
+          },
+          {
+            "id": "amounts-2",
+            "verdict": "confirmed",
+            "severity": "medium",
+            "on_main_too": true,
+            "reasons": "Confirmed at 026f91a8, on both the file store and the compact store.\n\nThe code: at detect.py:7854 the item's size is worked out as answered_worth(l, code, *self._priced_size(...)). The price cap (_priced_size) runs first. answered_worth then runs outermost, and when a payment of the same service was taken back it returns min(took + shifted, max(took, allowed then)) without looking at the cap. So a takeback can lift the size back above the price the payer put on the line in its new answer. The comment just above says \"Never more than the price the payer put on the line on this answer\". The _priced_size docstring says \"reversing the denial pays that price, so the item is never worth more ... the drawer reads the item the same way (story._expected)\". Commit 65acd94e gives the release's aim: \"so the list and the drawer give one amount\".\n\nThe drawer (story._expected, story.py:5111-5117) caps every denial or bundling line item at answer_price whatever its basis. So the two disagree. The list row, the export's Amount ($) and Ask's dollars all read findings.shortfall_cents, and they show the taken-back payment. The drawer's next step shows the price.\n\nMy test (invented data built with the helpers in tests/test_expected_amounts.py) runs two cases:\n(a) The reviewer's case. Medicare paid 14040 $560.00 (allowed $700.00), reversed it, then answered again: charge $750.00, CO-45 $450.00, CO-16 $300.00. List $560.00, drawer $300.00.\n(b) A case a practice can meet. The new answer pays a 17311 as the first procedure and ranks 14040-51 second: CO-45 $50.00, CO-59 $350.00, CO-16 $350.00. List $560.00, drawer $350.00, whose basis names CO-45 and CO-59.\n\nThe list's figure is wrong by the money, not just different. Fixing the CO-16 and having the denial reprocessed pays at most the new answer's price ($300 or $350 allowed, and Medicare pays 80% of that). The $560 cannot come back through this item. The overstatement also raises the item's place in the money ranking (owner's rule 4) and makes the biller see two figures.\n\nOn main 92ec0681: the same test fails.\n- Case (a): main's list $560, main's drawer $300. The same disagreement.\n- Case (b): main's list and drawer both showed $560. Both were above the price, but they agreed, because main's drawer cap did not subtract CO-59.\nSo the release did not change the list's amount in either case. It narrowed the gap elsewhere, but in case (b) the corrected drawer now disagrees with the unchanged list. The fault is pre-existing in kind and in the list's figure.\n\nMedium, not high: it needs a takeback followed by a new answer whose price is below the payment taken back (a re-ranked procedure or a lowered price). That is uncommon for Medicare, whose payment is 80% of the allowed amount.",
+            "test_file": "/tmp/claude-0/s/301116028638/scratchpad/rr2/amounts-2/test_amounts_2.py",
+            "test_output": "At 026f91a8 (python3 3.13): 4 failed (file and compact, each with cut False and True).\n  [cut=False] LIST DENIED_MISSING_INFO work_now 56000 \"the payment Medicare KY (CGS J15) made for this service on 2026-04-15 ($560.00) and took back by its reversal: what it pays for the service\" / DRAWER 30000 \"the 835's allowed amount (the charge of $750.00 less its contractual reduction (CO-45) of $450.00)\" -> AssertionError: assert 56000 <= 30000\n  [cut=True] LIST 56000 (same basis) / DRAWER 35000 \"the 835's allowed amount (the charge of $750.00 less its contractual reduction (CO-45) of $50.00 and its multiple-procedure cut (CO-59) of $350.00)\" -> assert 56000 <= 35000\nAt main 92ec0681: 4 failed. cut=False: LIST 56000 / DRAWER 30000 \"the 835's allowed amount (charge less CO-45)\". cut=True: LIST 56000 / DRAWER 56000 (they agree, both above the $350 price).\nWith the fix at 026f91a8: 4 passed. LIST 30000 / DRAWER 30000 and LIST 35000 / DRAWER 35000. The list's basis now reads \"the payer's own price on this answer, $300.00: ... the rest denied; below the payment Medicare KY ... took back by its reversal\".\nTests next to the code, with the fix, python3: tests/test_expected_amounts.py, test_left_on_table.py, test_imap_rate_audit.py, test_guard_jlm.py, test_workable.py, test_ema_wiring.py, test_em25_thin.py: 649 passed. Then test_706_worked_rules.py, test_addon_main_procedure.py, test_archive_rules.py, test_guard_ci.py, test_let_go_line_not_back_as_claim_denial.py, test_listed_once.py, test_list_paid_by_patient.py, test_guard_b_ema_side.py: 507 passed. My test plus test_expected_amounts.py on py312 (SQLite 3.45): 144 passed; on py311 (SQLite 3.40): 144 passed.",
+            "fix": "Run the price cap again after answered_worth. Swapping the two calls instead would change the Medicare 80% branch (80% of a capped price would become the uncapped 80% then capped). With the second cap, that branch's result is already at or below the price, so the extra call does nothing there. Applied in the worktree, not committed:\n\ndiff --git a/remitwatch/detect.py b/remitwatch/detect.py\n--- a/remitwatch/detect.py\n+++ b/remitwatch/detect.py\n@@ -7850,9 +7850,10 @@ class Detector:\n                 # to this payer (answered_worth, K14). A G2211 at a payer with no G2211 rate yet: what it allows (_g2211_size).\n                 # Never more than the price the payer put on the line on this answer (_priced_size: the check of 11 Dec 2026)\n                 # A thin usual rate gives way to what the payer allowed the same patient's same service under the same plan\n-                # (_sibling_size, the same check)\n-                exp, basis = self.answered_worth(l, code, *self._priced_size(\n-                    l, *self._sibling_size(l, code, *(self._g2211_size(l) if code == \"G2211\" else self.line_expected(l, code)))))\n+                # (_sibling_size, the same check). A payment taken back is held to that price too: reversing the denial pays the\n+                # price on this answer, and the drawer reads the item the same way (story._expected)\n+                exp, basis = self._priced_size(l, *self.answered_worth(l, code, *self._priced_size(\n+                    l, *self._sibling_size(l, code, *(self._g2211_size(l) if code == \"G2211\" else self.line_expected(l, code))))))\n                 later = self.later_payment(l, expected=exp)\n                 emit = self._emit\n                 self._emit = lambda *a, **k: emit(*a, **dict(k, resolved_by=later))  # noqa: E731"
+          },
+          {
+            "id": "amounts-3",
+            "verdict": "confirmed",
+            "severity": "medium",
+            "on_main_too": true,
+            "reasons": "Confirmed at 026f91a8, but the fault was already on main; the release did not create it.\n\nHow it happens: _build_yardsticks (detect.py:3559-3588) keeps a rate record for any key with 5 or more lines. full_rate (detect.py:1005) breaks a tie on line count by taking the higher amount, and never checks FULL_SHARE. _own_yard (detect.py:3724) and _yardstick (detect.py:3784) then use that record as the payer's \"usual rate\" to size a denial. The share is never looked at, although the comment at detect.py:934 says \"A usual rate needs a clear majority of those lines (FULL_SHARE)\". Other paths do enforce it: the underpayment path (detect.py:8062: r[\"share\"] < FULL_SHARE -> continue) and _medicaid_own_rate (detect.py:11450).\n\nReproduced with invented data on both store kinds (commercial plan filed CI, 99203, a CO-197 missing-authorization denial sized by detection, and a PR-288 denial whose payer_rate_cents archive rule 8 shows):\n- 4 lines at $50/$60/$70/$200: release $70.00, \"own 2026 median ... its 4 lines\". Main gave $101.76 (the payer's level against the fee schedule).\n- 5 lines at $50/$60/$70/$80/$200 (each amount on one line, share 0.2): $200.00, \"Bigco Health usual 2026 rate for 99203 (unknown, n=5)\". Same on main.\n- 6 lines (adding $90): still $200.00, \"n=6\". Same on main.\n- The list row's expected and shortfall amounts and the drawer (story.next_step) all agree on $200, so all of them are wrong together. Four of the five lines show the payer pays $50 to $80.\n- Guard case: 5 lines with 3 at $70 (share 0.6) is correctly the usual rate of $70 on both commits.\n\nWhy it is truly wrong:\n- The item's amount is overstated by up to about 3 times. That skews the ranking by money (rule 4) and the dollars counted as recoverable.\n- The proof wording calls one line out of five the payer's \"usual rate\", which is false by the code's own definition.\n- The release's own rule for lines that agree on no amount sizes by their middle. With 3 or 4 lines it does that; with 5 or more it does not.\n\nRelease versus main: the 5-or-more-line behaviour is identical on main. The release made the 4-line case better (main $101.76, release $70) and so widened the jump: from 4 to 5 lines it was $101.76 to $200 on main and is $70 to $200 now. This is a pre-existing fault the release did not add or make worse at 5 or more lines.\n\nSeverity is medium: a wrong amount on a listed item. No item is dropped or hidden, and the denial does need work. A practice will meet this where a payer group mixes plans that pay different fees for one code (5 to 19 lines with no 60% majority). The extreme case needs an outlier line; ordinary spreads overstate less.\n\nSide effects of the fix. These are reasoned from the code; no test exercises them:\n- CODE_CHANGED (N22, detect.py:7781) and the third-procedure check (detect.py:18294) no longer call a line short against a record with no clear majority. Both read the record without a share check today.\n- A Medicaid plan whose 5 or more lines agree on no amount now keeps the charge at archive rule 8's gate, where today it gets the highest tied amount. This matches the release's rule for 3 or 4 such lines.",
+            "test_file": "/tmp/claude-0/s/301116028638/scratchpad/rr2/amounts-3/test_amounts_3.py",
+            "test_output": "At 026f91a8 (python3 3.13): 4 failed, 4 passed. The failures are the five-line and six-line cases on store_file and compact_image, e.g.\n  AssertionError: {'auth': 20000, 'auth_short': 20000, 'auth_basis': 'Bigco Health usual 2026 rate for 99203 (unknown, n=5)', 'auth_drawer': 20000, ...}  assert (20000 == 7000)\n  AssertionError: {'auth': 20000, ..., 'auth_basis': 'Bigco Health usual 2026 rate for 99203 (unknown, n=6)', ...}  assert (20000 == 8000)\nThe four-line case ($70 median) and the clear-majority guard pass.\n\nAt main 92ec0681: 6 failed, 2 passed.\n- Five and six lines fail identically ($200, 'usual 2026 rate ... n=5' and 'n=6').\n- Four lines also fail there, at $101.76 (\"no rate of Bigco Health's own for 99203: ... x the fee schedule's $110.59\"), because main has no _own_median.\n\nWith the fix at 026f91a8: my test 8 passed. Neighbouring tests all passed on python3:\n- 775 passed: test_audit_more_short_payments, test_day_ranking, test_expected_amounts, test_list_amounts, test_list_amounts_rates, test_list_never_answered, test_medicaid_co147_keeps_the_years_middle, test_medicaid_plan_own_few_amounts\n- 658 passed: test_rvC_rates, test_sizes_and_rates, test_sweep_fix3, test_archive_rules, test_build1_chk703, test_code_policy, test_plan_rates, test_product_rates\n- 452 passed: test_decisions_review, test_imap_rate_audit, test_left_on_table, test_office_state_837, test_paid_on_corrected_claim, test_rate_of_a_payer_with_no_remittance, test_ratebook, test_resend_unchanged\n- 167 passed: test_rvC_ratebook, test_rv_check_later_year_rate, test_rvcd_ratebook, test_features, test_payer_windows, test_imap_r6_rates, test_imap_r4_known_edges, test_imap_r4_plan_split_in_two\n- 154 passed: test_remitwatch, four test_imap_r3/r4/r5 files, test_rvC_need_medicaid_share_size, test_imap_694_ema_denials, test_insurer_key\n\nOn py312 (SQLite 3.45) and py311 (SQLite 3.40), my test plus test_medicaid_plan_own_few_amounts, test_list_amounts_rates and test_sizes_and_rates: 121 passed each.\n\nAfter I reverted the fix, my test failed again (4 failed). The worktree is clean at 026f91a8. The diff is saved at /tmp/claude-0/s/301116028638/scratchpad/rr2/amounts-3/fix.diff.",
+            "fix": "Smallest fix: a rate record counts as a usual rate only with a clear majority (FULL_SHARE). A record of lines that agree on no amount is then read like too few lines, so the release's _own_median sizes the denial by their middle ($70 for 5 lines, $80 for 6). It is applied in one place (_own_yard), and _few_own, _own_median and yard_np_few skip only usual records. diff (remitwatch/detect.py):\n\n@@ -3045,7 +3045,7 @@ (_few_own)\n-            if not cnt or (g, year, code, pos, comp) in self.yard:\n+            if not cnt or self._usual_record((g, year, code, pos, comp)):\n@@ -3067,7 +3067,7 @@ (_own_median)\n-            if not cnt or key in self.yard:\n+            if not cnt or self._usual_record(key):\n@@ -3588,7 +3588,7 @@ (_build_yardsticks)\n-        self.yard_np_few: dict[tuple, Counter] = {k: v for k, v in obs_np.items() if k not in self.yard}\n+        self.yard_np_few: dict[tuple, Counter] = {k: v for k, v in obs_np.items() if not self._usual_record(k)}\n@@ -3721,14 +3721,22 @@\n+    def _usual_record(self, key: tuple) -> dict | None:\n+        \"\"\"The payer's rate record for a key where it is a usual rate: a clear majority of its full-rate lines at one amount\n+        (FULL_SHARE). A record of lines that agree on no amount is none: its mode is only the highest of tied amounts (five\n+        lines at $50, $60, $70, $80 and $200 would make $200 the \"usual rate\"), so such lines are read as too few for a rate\n+        (_few_own, _own_median) and size a denial by their middle.\"\"\"\n+        r = self.yard.get(key)\n+        return r if r and r[\"share\"] >= FULL_SHARE else None\n+\n     def _own_yard(self, grp: str, year: str, code: str, pos: str, comp: str, exact: bool = False) -> tuple[dict | None, str]:\n-        \"\"\"The payer's own rate record for the year, else the year before or after (the payer's own, one year apart); with\n-        `exact`, the year's own record only.\"\"\"\n-        r = self.yard.get((grp, year, code, pos, comp))\n+        \"\"\"The payer's own usual rate record for the year (_usual_record), else the year before or after (the payer's own,\n+        one year apart); with `exact`, the year's own record only.\"\"\"\n+        r = self._usual_record((grp, year, code, pos, comp))\n         if r or exact or not year.isdigit():\n             return r, year\n         for y in (str(int(year) - 1), str(int(year) + 1)):\n-            r = self.yard.get((grp, y, code, pos, comp))\n+            r = self._usual_record((grp, y, code, pos, comp))\n             if r:\n                 return r, y\n         return None, year\n\nThe underpayment path already refuses such records, so it is unchanged. Two things to follow up:\n- _own_median's words \"too few and too far apart\" should become \"too far apart\" when there are 5 or more lines.\n- Check that the self-audit's \"item vanished\" check accepts any CODE_CHANGED or third-procedure item this drops."
+          }
+        ]
+      }
+    ],
+    "critic": null,
+    "open": [
+      "amounts-1 confirmed medium (on main too)",
+      "amounts-2 confirmed medium (on main too)",
+      "amounts-3 confirmed medium (on main too)"
+    ]
+  },
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Find"
+    },
+    {
+      "type": "workflow_phase",
+      "index": 2,
+      "title": "Verify"
+    },
+    {
+      "type": "workflow_phase",
+      "index": 3,
+      "title": "Critic"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "find:amounts",
+      "phaseIndex": 1,
+      "phaseTitle": "Find",
+      "agentId": "a198a846538d9abaa",
+      "isolation": "worktree",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797261191896,
+      "queuedAt": 1797261191671,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "amounts",
+      "promptPreview": "You review code for RemitWatch (CLAUDE.md is the project's rules: read it) as an independent, skeptical reader, before its\nrelease 1 goes to main and both live sites. You are in your own fresh git worktree. FIRST run:\n  git checkout -q --detach 026f91a814d1d852e900e308a70b3965e841d268\nThe release is everything between main 92ec0681e6297207ffc751ef5fba700ac3395486 and 026f91a814d1d852e900e308a70b39…",
+      "promptFramed": true,
+      "lastProgressAt": 1797262442890,
+      "tokens": 118652,
+      "toolCalls": 134,
+      "durationMs": 1250994,
+      "resultPreview": "{\"area\":\"amounts\",\"findings\":[{\"id\":\"amounts-1\",\"commit\":\"6f4e7a7e (gate kept by 5401c42b, 76f4be8c, 026f91a8); MEDICAID_REFERRAL_SIZE from 1987ccbc\",\"file\":\"remitwatch/states.py\",\"line\":7779,\"severity\":\"medium\",\"category\":\"wrong_amount_step_or_date\",\"claim\":\"A Medicaid plan's missing-referral denial (archive rule 8, PR-288 and similar) is listed at the full charge when the plan's own lines for th…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "verify:amounts-1",
+      "phaseIndex": 2,
+      "phaseTitle": "Verify",
+      "agentId": "ad6268494fa50dd3d",
+      "isolation": "worktree",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797262443128,
+      "queuedAt": 1797262442932,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "amounts-1",
+      "promptPreview": "You review code for RemitWatch (CLAUDE.md is the project's rules: read it) as an independent, skeptical reader, before its\nrelease 1 goes to main and both live sites. You are in your own fresh git worktree. FIRST run:\n  git checkout -q --detach 026f91a814d1d852e900e308a70b3965e841d268\nThe release is everything between main 92ec0681e6297207ffc751ef5fba700ac3395486 and 026f91a814d1d852e900e308a70b39…",
+      "promptFramed": true,
+      "lastProgressAt": 1797263014805,
+      "tokens": 164673,
+      "toolCalls": 39,
+      "durationMs": 571676,
+      "resultPreview": "{\"id\":\"amounts-1\",\"verdict\":\"confirmed\",\"severity\":\"medium\",\"on_main_too\":true,\"reasons\":\"I reproduced this at 026f91a8 on the server's store file and on the compact image. The setup is a Medicaid plan (filed MC) whose own 2026 lines for 99203 were allowed at $61.40, $58.10 and $60.00, with no lines of the code in any other year. Its missing-referral denial (PR-288, $210.00 charge, archive rule 8)…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 3,
+      "label": "verify:amounts-2",
+      "phaseIndex": 2,
+      "phaseTitle": "Verify",
+      "agentId": "a20de99a057671627",
+      "isolation": "worktree",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797262443467,
+      "queuedAt": 1797262442933,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "amounts-2",
+      "promptPreview": "You review code for RemitWatch (CLAUDE.md is the project's rules: read it) as an independent, skeptical reader, before its\nrelease 1 goes to main and both live sites. You are in your own fresh git worktree. FIRST run:\n  git checkout -q --detach 026f91a814d1d852e900e308a70b3965e841d268\nThe release is everything between main 92ec0681e6297207ffc751ef5fba700ac3395486 and 026f91a814d1d852e900e308a70b39…",
+      "promptFramed": true,
+      "lastProgressAt": 1797262946434,
+      "tokens": 137514,
+      "toolCalls": 30,
+      "durationMs": 502966,
+      "resultPreview": "{\"id\":\"amounts-2\",\"verdict\":\"confirmed\",\"severity\":\"medium\",\"on_main_too\":true,\"reasons\":\"Confirmed at 026f91a8, on both the file store and the compact store.\\n\\nThe code: at detect.py:7854 the item's size is worked out as answered_worth(l, code, *self._priced_size(...)). The price cap (_priced_size) runs first. answered_worth then runs outermost, and when a payment of the same service was taken b…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 4,
+      "label": "verify:amounts-3",
+      "phaseIndex": 2,
+      "phaseTitle": "Verify",
+      "agentId": "a3dd430034d4763b5",
+      "isolation": "worktree",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797262946761,
+      "queuedAt": 1797262442933,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "amounts-3",
+      "promptPreview": "You review code for RemitWatch (CLAUDE.md is the project's rules: read it) as an independent, skeptical reader, before its\nrelease 1 goes to main and both live sites. You are in your own fresh git worktree. FIRST run:\n  git checkout -q --detach 026f91a814d1d852e900e308a70b3965e841d268\nThe release is everything between main 92ec0681e6297207ffc751ef5fba700ac3395486 and 026f91a814d1d852e900e308a70b39…",
+      "promptFramed": true,
+      "lastProgressAt": 1797263675970,
+      "tokens": 164820,
+      "toolCalls": 43,
+      "durationMs": 729209,
+      "resultPreview": "{\"id\":\"amounts-3\",\"verdict\":\"confirmed\",\"severity\":\"medium\",\"on_main_too\":true,\"reasons\":\"Confirmed at 026f91a8, but the fault was already on main; the release did not create it.\\n\\nHow it happens: _build_yardsticks (detect.py:3559-3588) keeps a rate record for any key with 5 or more lines. full_rate (detect.py:1005) breaks a tie on line count by taking the higher amount, and never checks FULL_SHA…"
+    }
+  ],
+  "totalTokens": 585659,
+  "totalToolCalls": 246
+}

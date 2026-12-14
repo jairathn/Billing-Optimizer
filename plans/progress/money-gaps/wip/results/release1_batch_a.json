@@ -1,0 +1,317 @@
+{
+  "summary": "Merge accepted build branches into the merge branch, resolving conflicts by both sides' intent; an independent review of every resolution",
+  "agentCount": 4,
+  "logs": [
+    "batch a: 1 review(s); last accept; open high or medium: 0; head 319488a337a7254c241eb27977387faf92fdf60f"
+  ],
+  "result": {
+    "merge": {
+      "merges": [
+        {
+          "sha": "68d5f8b4525ae734cb4ec7ba86d627e65f6176fc",
+          "branch": "list/amounts (647e92c7)"
+        },
+        {
+          "sha": "48a4143a78a810368d05ebe854cff366905e8093",
+          "branch": "s5/denials_writeoffs (62d9017b)"
+        },
+        {
+          "sha": "80bcf2b247205c7cbd9ece85ae4fb923c2aa7b60",
+          "branch": "list/unposted (995a22b2)"
+        },
+        {
+          "sha": "287a940e61727e70163074c3942f328c07b28856",
+          "branch": "list/patient (13aef42d)"
+        }
+      ],
+      "conflicts": [
+        {
+          "file": "docs/OPERATIONS.md",
+          "where": "Merge 1 (list/amounts): Every day, step 4",
+          "how": "Kept both. The merge branch's step-4 line stays (list/prows: an item's row names the same kind of work). list/amounts' paragraph on how a denial is sized also stays (CO-59 named; the item's proof names the charge and each cut with its amount).",
+          "contradicted": false
+        },
+        {
+          "file": "remitwatch/selfcheck.py",
+          "where": "Merge 2 (s5/denials_writeoffs): _cov_auto_writeoffs docstring",
+          "how": "Kept the branch's paragraph on denials the payer priced and EMA wrote off, and the merge branch's clause that the 835's own line under its bill is the same money, counted once (_one_service). Also extended the AUDIT_VERSION comment to name s5's two counting rules (a priced denial EMA wrote off; CO-42 or B6 alone on a line that brought nothing) and, among the rules that need no version, one service under two bills and the held G2211. No version bump: no side bumped it and it stays \"4\".",
+          "contradicted": false
+        },
+        {
+          "file": "tests/test_audit_review_fixes_denials_writeoffs.py",
+          "where": "Merge 2, a silent clash with no textual conflict: test_a_g2211_whose_835_ema_posted_under_another_claim_id_is_held_by_the_question_of_the_payer_that_835_names",
+          "how": "s5 expected two listed lines: one under the A/R's bill and a duplicate under the 835's bill. The merge branch's reviewed selfcheck._one_service (bca7f44e) counts one service under two bills once. Changed the expectation to one line, held by the question under the A/R's bill and naming the 835's bill, and added a docstring note. s5's point, that the G2211 is held by the question of the payer its 835 names, is kept. Break check on a copy (named = payer): the case where the payer's name is spelled another way fails and the same-name case passes. Before the fix, 6 cases failed on python3 and 4 on py311. Fixed by amending my own merge 2 (6a3b988a became 48a4143a) after aborting the uncommitted merge 3. The file then passed 156 on python3, and 104 passed with 52 skipped on py311.",
+          "contradicted": false
+        },
+        {
+          "file": "remitwatch/states.py",
+          "where": "Merge 3 (list/unposted): DECIDE_RULES (CHECK_RULES merged by itself)",
+          "how": "Union: touched_unsettled, touched_answered, CORRECTED_AGAIN_RULE, then unposted's post_backed_out and post_charge_voided. WORK_AGAIN, built from CALL_RULES and DECIDE_RULES, picks them up the same way.",
+          "contradicted": false
+        },
+        {
+          "file": "remitwatch/selfcheck.py",
+          "where": "Merge 3: NOTE_FIGURES and its comment",
+          "how": "Union: the merge branch's thin_rate_n and thin_rate_cents plus unposted's bonus_n and bonus_cents. The comment names both: thin_rate, and a payer's bonus paid as a claim of its own on a check EMA never posted.",
+          "contradicted": false
+        },
+        {
+          "file": "remitwatch/states.py",
+          "where": "Merge 4 (list/patient): RATE_KEPT_SIZES, COPY_BLIND_RULES and their comments, DECIDE_RULES, CHECK_RULES, decide-rules comment",
+          "how": "Unions. RATE_KEPT_SIZES = {CORRECTED_REST, QMB_SIZE, preop, patient_credit}. PATIENT_SIDE_RULE, PATIENT_SIDE_CREDIT_RULE and PATIENT_CREDIT_SIZE are now defined before COPY_BLIND_RULES, which holds the four corrected and resend rules plus the two patient-side rules. DECIDE_RULES gains preop_visit, patient_side_credit, PREOP_RULE and PREOP_SIZE after unposted's two rules. CHECK_RULES = check_first, settled_in_ema, note_says_paid, post_backed_out, post_charge_voided, preop_visit, patient_side_credit. The comments name all of them.",
+          "contradicted": false
+        },
+        {
+          "file": "remitwatch/story.py",
+          "where": "Merge 4: SIZE_BASIS, _next, _decide_choices",
+          "how": "SIZE_BASIS keeps QMB_SIZE, MEDICAID_REFERRAL_SIZE, PREOP_SIZE and PATIENT_CREDIT_SIZE. _next keeps the merge branch's early late-filing step block, then patient's Medicaid check-first block, so 'Check first' stays the first step. _decide_choices keeps post_backed_out and post_charge_voided, then PATIENT_SIDE_CREDIT_RULE and PREOP_RULE. Changes to functions edited on both sides (_emit_open_claim, dup_units, _decide, _ema, _wait_step) did not overlap. Batch B's _medicaid_other_year_first and patient's _medicaid_own_rate are separate rules, and both are kept.",
+          "contradicted": false
+        },
+        {
+          "file": "docs/OPERATIONS.md",
+          "where": "Merge 4: Every week, step 3",
+          "how": "Kept both: the merge branch's post-op sentence and patient's paragraph on modifier 57 and the pre-op visit.",
+          "contradicted": false
+        }
+      ],
+      "docs_commit": "0da1217d2aad87c899b48050e11486dcad29cb49",
+      "tests_run": "Every run used the given env prefix (feed and secret variables unset) and -p no:cacheprovider. Each ran on python3 (3.13, SQLite 3.53) and on /root/rw-envs/py311 (3.11.1, SQLite 3.40.0), on a git-archive snapshot of the merge commit, in groups of 8 files.\nMerge 1 (70 files): python3 all passed (5141 passed, 1 skipped). py311: 192 failures or errors, all 'no attribute serialize'.\nMerge 2 (71 files): python3 failed only the s5 G2211 test (6 cases), a silent clash fixed by amending merge 2. py311's only non-serialize failures were the same 4 G2211 cases. After the fix the file passed on both (python3 156 passed; py311 104 passed, 52 skipped).\nMerge 3 (90 files): python3 all passed (12 groups, about 6300 tests, 1 skipped). py311: 214 failures or errors, all store-image ones (212 'no attribute serialize'; 2 'no attribute deserialize' in tests/test_owner_work.py at store.py's image load, the same class). test_panel.py: 4 passed. node tests/calc_model_check.js: 79 checks, rc 0. node tests/lab_review_check.js: 143 checks, rc 0. No branch changed static/.\nMerge 4 (111 files, including test_states, test_work_again, test_workable, test_cloud, test_runlog, test_panel and every test naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION): python3 7432 passed, 1 skipped, 0 failed. py311: 214 failures or errors, all serialize or deserialize.\nAfter the docs commit: tests/test_docs.py in the worktree passed 41 with 1 skipped (a skip already in the suite) on both Pythons. The 24 audit test files passed 2912 on python3. On py311, 156 failures or errors, all serialize.\nNo failure was there before the merges, and none was hidden. The worktree is clean. Nothing was pushed.\nOne error in a commit message: the docs commit's message says list/unposted's audit changes count apart 'voided, thin_rate, bonus, no_facility_rate'. In fact that branch added only the bonus figure, plus the bonus handling in the posted-short check; voided, thin_rate and no_facility_rate were already on the merge branch. I left it as it is, because the commit is not a merge commit and may not be amended.",
+      "head": "0da1217d2aad87c899b48050e11486dcad29cb49"
+    },
+    "pre": {
+      "verdict": "fix",
+      "findings": [
+        {
+          "id": "A-medicaid-exception-skips-the-middle-for-a-medicare-priced-plan",
+          "severity": "high",
+          "summary": "5401c42b closes M2's residual for the missing-referral item but gets one kind of plan wrong. _medicaid_other_year_first only checks l['payer_kind'] == 'medicaid'. But _yardstick's next branch after the middle checks the rate kind (`kind in MEDICARE_PRICED`). So take a plan filed MC (payer_kind medicaid) whose contract class names Medicare Advantage (insurer_key: rate kind medicare_advantage, rate base '<stem> Medicare Advantage'). For that plan the year's own middle is now skipped, and Medicare's fee sizes the line before the other year's amounts the commit means to use. For this plan own_amounts is always no (it returns False for MEDICARE_PRICED rate kinds), so the gate the exception rests on never applies to it. This undoes the 11 Dec 2026 order ('its own figure of the year, before Medicare's fee', the check made for a Medicare Advantage plan) for this plan, and moves the money up. The commit's commercial-plan test does not cover this case. A one-line guard, `and self._rate_kind(l) not in MEDICARE_PRICED` in _medicaid_other_year_first, fixes it in a scratch copy. With it, all 29 tests in test_medicaid_plan_own_few_amounts plus the scratch case pass.",
+          "where": "remitwatch/detect.py Detector._medicaid_other_year_first (the payer_kind check) and _yardstick (med = None, then `if kind in MEDICARE_PRICED`)",
+          "scenario": "Invented data: one store with KY MEDICARE paying 99203 at 75.00 on 12 lines, and BIGCO HEALTH filed MC with REF*CE 'MEDICARE ADVANTAGE HMO'. Its 2026 99203 lines are 61.40, 58.10 and 60.00 (middle 60.00), its 2025 lines are 40.00 and 40.00, and it has a CO-197 denial of 99203 at a 210.00 charge on 2026-03-02. Before 5401c42b, DENIED_AUTH expected_cents is 6000 ('own 2026 median'). At c1ac2a49 it is 7500 ('Medicare 2026 rate for 99203'), on the store file and the compact image, and under Python 3.11 too. That is above anything the plan paid that year. Scratch test: /tmp/claude-0/s/301116028638/scratchpad/merge_review_a_pre/t/test_medicaid_other_year_scope.py::test_a_medicare_advantage_priced_plan_filed_mc_keeps_its_own_middle_before_medicares_fee. It passes on an export of 3b202706 and fails at HEAD. Probes: /tmp/claude-0/s/301116028638/scratchpad/merge_review_a_pre/t/test_probe_ma_mc2.py."
+        },
+        {
+          "id": "B-medicaid-reorder-reaches-every-medicaid-denial-not-only-rule-8",
+          "severity": "medium",
+          "summary": "The reorder sits in _yardstick, so it reaches every Medicaid line that usual_rate or expected_allowed sizes: DENIED_AUTH and the other detect.py denials, and any other caller. It is not limited to the rule-8 missing-referral item that own_amounts and _det_rate gate. Outside rule 8 no gate applies, so the reason given for the change ('a Medicaid plan's amounts that do not agree size nothing') does not hold there. Such a denial is still sized by the year's middle when no other year agrees, and by the other year's amounts when one does. So the 11 Dec order (the year's own middle before another year's amounts) is lost for those denials whenever another year's lines agree. ARCHITECTURE.md now says 'A Medicaid plan is the exception: its amounts that do not agree size nothing ... and with none its denial keeps the charge', which is false for every Medicaid item except the referral one. OPERATIONS.md describes only the referral item. No test covers a Medicaid denial outside rule 8. One fix: keep the year's middle first in _yardstick and confine the other-year-first order to the gated path (_det_rate.by_line / own_amounts). The other: own the wider change, test it on both stores, and say in the docs which items it covers.",
+          "where": "remitwatch/detect.py _yardstick (the _medicaid_other_year_first branch); ARCHITECTURE.md line 36 'A Medicaid plan is the exception ...'",
+          "scenario": "Invented data, same store as A but plain BIGCO HEALTH filed MC (no contract class): 2026 lines of 99203 at 61.40, 58.10 and 60.00, and a CO-197 denial. With 2025 lines at 40.00 and 40.00: before the commit DENIED_AUTH expected_cents is 6000 (own 2026 median); at HEAD it is 5810 ('own 2025 amount ...; its 3 lines of 2026 agree on no amount, raised to the least ... has paid'). With no 2025 lines it is 6000 at HEAD too: the middle still sizes it, and the item does not keep the charge as the architecture says. Results are the same on both stores and under Python 3.11. Scratch test: /tmp/claude-0/s/301116028638/scratchpad/merge_review_a_pre/t/test_medicaid_other_year_scope.py::test_a_medicaid_denial_outside_rule_8_is_sized_the_same_with_or_without_another_years_lines (other_year cases fail at HEAD, pass on an export of 3b202706)."
+        },
+        {
+          "id": "C-file-by-always-overstated-for-routine-rate-and-follow-up-rows",
+          "severity": "low",
+          "summary": "N1 is closed for every state rule. But the new docs sentence ('The export's File by is always the day the row's Due column shows') and the file_by_day docstring claim more than the code does. On the default Worklist (no deadline filter), a routine-rate review row (the owner's work) is dated by appeal_deadline on the page: api.findings sets next_deadline only when deadline is in DEADLINE_RANGES. The export passes `own` = its first claim still open, because _pattern_cents builds `each` for every filter. A Waiting row due for follow-up shows 'Follow up ...' in its Due cell, while File by is a filing day. Both gaps were there before (the old code read each[...][1] the same way), so this is wording, not a regression. Fix: say 'for every item a biller works' or name these two cases, or set next_deadline on the page rows the same way.",
+          "where": "docs/OPERATIONS.md section 8 'The other way round' (the File by sentence); remitwatch/api.py file_by_day docstring and _worklist_csv (own=each[...][1]) vs api.findings (next_deadline only under DEADLINE_RANGES)",
+          "scenario": "Invented data with the builder of tests/test_insights.py (an Aetna routine second rate, claims closing in 3 days and in 5 months): GET /api/findings?signal=SECOND_RATE gives appeal_deadline 2027-05-13 and no next_deadline, so the Due column shows May 13, 2027. The worklist export's File by is 2026-12-17. Probe: /tmp/claude-0/s/301116028638/scratchpad/merge_review_a_pre/t/test_probe_rate_file_by.py."
+        }
+      ],
+      "tests_run": "I checked out c1ac2a49 (detached); the worktree is unchanged. Nothing was committed; scratch files are under /tmp/claude-0/s/301116028638/scratchpad/merge_review_a_pre/.\n\npython3 (3.13, recent SQLite): 107 test files in three parts, 7766 passed, 3 skipped, 0 failed. The files: the commits' own (test_late_window_after_started, test_medicaid_plan_own_few_amounts, test_expected_amounts); every file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION; test_docs, test_cloud, test_runlog, test_states, test_work_again and test_workable; every file naming own_amounts, _yardstick, _own_median, _few_own, usual_rate, payer_rate_basis, expected_allowed, _det_rate, DENIED_REFERRAL, file_by, File by, _worklist_csv, findings.csv, dueOf, LATE_KIND_RULES, person_started or open_late; every file that pins the other-year basis words; and every Medicaid file that names expected_cents, usual_rate or payer_rate. test_docs passes on its own too (41 passed, 1 skipped).\n\n/root/rw-envs/py311/bin/python (3.11.1, SQLite 3.40.0), same 107 files: 6851 passed, 681 skipped, 96 failed, 124 errors. I reran all 220 with --tb=line. 95 tracebacks are AttributeError: sqlite3.Connection has no serialize. The other one is test_cloud's selftest assertion, and runtime.selftest calls Store.to_bytes, which needs serialize. CLAUDE.md allows these in that build. The three changed test files alone pass there: 185 passed.\n\nNode checks: calc_model_check.js and lab_review_check.js remitwatch/static both exit 0 (static/ is unchanged).\n\nN1: putting b6566182's api.py into an export of HEAD makes 5 of the new tests fail, and they pass again with the fix. A fuzz of 6000 random rows over every rule (LATE_KIND_RULES, WORK_AGAIN, open, open_late, the skin substitute rule, decided_no_appeal and others), with random dates around today, compared api.file_by_day with desk.js dueOf in node: 0 mismatches (scratch t/fuzz_file_by.py). Both review cases give the later window's day before and after Started, on the server and on the serverless host. N1 is closed. The low on medicare_open is closed in OPERATIONS.md.\n\nM2 residual: for the missing-referral item, all four variants give 5900 on both stores. With no other year's lines the item keeps the charge. A commercial plan still gets its 6000 middle. So it is closed for the referral item, but see A and B. I ran probes before and after 5401c42b on an export of 3b202706: t/test_probe_ma_mc.py, t/test_probe_ma_mc2.py and t/test_medicaid_other_year_scope.py. The scope test fails 4 cases at HEAD on both stores and under 3.11, and passes all 6 before the commit. A one-line MEDICARE_PRICED guard in a scratch copy fixes A and keeps every Medicaid test green.\n\nL1 is still open, as the fixer says. Docs: no em dashes or jargon in the added lines."
+    },
+    "rounds": [
+      {
+        "review": {
+          "verdict": "accept",
+          "findings": [
+            {
+              "id": "L1-co147-takes-the-medicaid-year-order-docs-say-only-patient-items",
+              "severity": "low",
+              "summary": "The answer to B (76f4be8c, then the docs in 319488a3) limits the Medicaid year order to the own_only copy that archive_rules._det_rate.by_line marks. Both docs say that covers only what a Medicaid plan put on the patient. OPERATIONS.md: 'This holds only for what a Medicaid plan put on the patient (these items)'. ARCHITECTURE.md: 'a service the plan put on the patient, a missing referral among them'. But rule 8 (pr_group_denials) also raises CO-147 lines (the clinician's contracted rate not on file), and _rate_for runs before the CO-147 branch, so a Medicaid plan's CO-147 line takes the copy too. A CO-147 line is often a paid line priced without the contract, so another year's agreeing amounts now call it short even where the year's own lines show the plan pays less. Before batch B (3b202706) the size was 'not known'. With one or two lines of the year this already happened at 3b202706, so the code change only widens an existing path. The defect is the stated scope, plus ARCHITECTURE's 'Such a figure sizes a denial, never calls a paid line short', which rule 8's CO-147 path already contradicted before. Fix one of two ways. (a) Name CO-147 in both docs. (b) Mark own_only only for the patient-group reasons, or never size a priced CO-147 line's shortfall from a figure that is not a rate record.",
+              "where": "remitwatch/archive_rules.py _det_rate.by_line (own_only on every Medicaid line) and _pr_actions (_rate_for before `if reason == \"147\"`); docs/OPERATIONS.md 'Every day' step 3; ARCHITECTURE.md line 36",
+              "scenario": "Invented data. BIGCO HEALTH filed MC, 25 clean 99214 visits. Its 2026 99203 lines were allowed 61.40, 58.10 and 60.00, and its 2025 lines 90.00 and 90.00. One 2026 99203 line charged 210.00 was paid and allowed 40.00 with CAS*CO*147*170.00. At 319488a3, DENIED_CONTRACT_RATE has expected 9000 and shortfall 5000 ('own 2025 amount ...; its 3 lines of 2026 agree on no amount'), on both store kinds. At 3b202706 it is (None, None), size not known. With one 2026 line, 3b202706 already gives 9000/5000. Probes: /tmp/claude-0/s/301116028638/scratchpad/merge_review_a/t/test_probe_co147.py and /tmp/claude-0/s/301116028638/scratchpad/merge_review_a/t/test_probe_co147_one.py (run against /tmp/claude-0/s/301116028638/scratchpad/merge_review_a/export_3b2 for the before figures)."
+            },
+            {
+              "id": "L2-resolution-list-names-clean-merges-as-hand-resolved",
+              "severity": "low",
+              "summary": "The merger's resolution list says remitwatch/detect.py (merges list/amounts and list/patient), remitwatch/ema_checks.py (list/unposted), and settled.py, stakes.py and ask_query.py (list/patient) were 'resolved by hand'. git show --remerge-diff shows no conflict in any of them. The only hand resolutions were docs/OPERATIONS.md (merges 1 and 4), selfcheck.py and the G2211 test (merge 2), selfcheck.py and states.py (merge 3), and states.py and story.py (merge 4). This is a reporting inaccuracy only. Comparing each branch's own diff with its merge's diff shows every branch hunk arrived unchanged, apart from the stated unions and the G2211 expectation.",
+              "where": "merger's report (resolution entries for detect.py, ema_checks.py, settled.py/stakes.py/ask_query.py)",
+              "scenario": "git show --remerge-diff --stat on 68d5f8b4, 48a4143a, 80bcf2b2 and 287a940e lists only OPERATIONS.md, selfcheck.py plus the test, selfcheck.py plus states.py, and OPERATIONS.md plus states.py plus story.py."
+            }
+          ],
+          "tests_run": "Worktree checked out detached at 319488a3. Ran 87 test files with the listed env vars unset (-p no:cacheprovider -o tmp_path_retention_policy=failed). They are every test file the four branches, the post-merge commits and 6f4e7a7e..c1ac2a49 added or changed; the 24 files naming self_audit/_cov_/short_payments/SHORT_PAY/AUDIT_VERSION; test_docs, test_cloud, test_runlog, test_states, test_work_again and test_workable; and every test file naming a changed function, rule or signal (_medicaid_other_year_first, own_amounts, _unpaid_rank, line_expected, _det_rate, pr_group_denials, file_by_day, unposted_remits, post_backed_out, preop_visit, patient_side_credit, second_pays_nothing, medicaid_check_first, refused_whole, _one_service, answer_price, mid_sentence, early_late_filing, DECIDE_RULES/CHECK_RULES/COPY_BLIND_RULES/RATE_KEPT_SIZES/NOTE_FIGURES/SIZE_BASIS and others). python3 (3.13, SQLite 3.53): 6847 passed, 1 skipped. /root/rw-envs/py311/bin/python (3.11.1, SQLite 3.40): 5936 passed, 707 skipped, 205 failed or errored; every one of the 205 tracebacks is AttributeError: 'sqlite3.Connection' object has no attribute 'serialize', which that build is allowed to fail on. test_docs, test_medicaid_plan_own_few_amounts and test_late_window_after_started were also run alone on both: 98 passed, 1 skipped each. static/ is unchanged, so no node checks were needed. Each merge was checked with git show --remerge-diff, and each branch's own diff was compared with its merge's diff: amounts, s5, unposted and patient all arrived unchanged except the stated unions and the G2211 expectation. Previous reviewer's scratch tests (test_medicaid_other_year_scope.py, test_probe_rate_file_by.py) now pass at HEAD, which confirms A and B are fixed. New probes (/tmp/claude-0/s/301116028638/scratchpad/merge_review_a/t/test_probe_medicaid_gate.py) pass on both store kinds: the gated other-year size reaches the drawer and the row (5900), the Medicaid DENIED_AUTH keeps the 2026 middle (6000), and the Medicare Advantage priced plan filed MC keeps its middle (6000). Break checks were run in an export (/tmp/claude-0/s/301116028638/scratchpad/merge_review_a/export). Removing the own_only requirement, the MEDICARE_PRICED guard, the rank-cache split or the own_only copy each fails its test, and so does the s5 G2211 naming (named = payer: 6 ema_spells_it_otherwise cases fail). Finding C is answered in the docs (OPERATIONS section 8 and the file_by_day docstring now name the waiting row and the routine-rate review row), and the waiting-row File by is pinned in test_late_window_after_started. No em dashes in any changed docs. NEW_RULES_WORDS['4'] names s5's two counting rules, and AUDIT_VERSION stays \"4\"."
+        },
+        "head_before": "319488a337a7254c241eb27977387faf92fdf60f"
+      }
+    ],
+    "prefix": {
+      "merges": [
+        {
+          "sha": "68d5f8b4525ae734cb4ec7ba86d627e65f6176fc",
+          "branch": "list/amounts"
+        },
+        {
+          "sha": "48a4143a78a810368d05ebe854cff366905e8093",
+          "branch": "s5/denials_writeoffs"
+        },
+        {
+          "sha": "80bcf2b247205c7cbd9ece85ae4fb923c2aa7b60",
+          "branch": "list/unposted"
+        },
+        {
+          "sha": "287a940e61727e70163074c3942f328c07b28856",
+          "branch": "list/patient"
+        }
+      ],
+      "conflicts": [
+        {
+          "file": "remitwatch/detect.py",
+          "where": "merges list/amounts and list/patient",
+          "how": "Resolved by hand in those merges and left as merged. This round's fix (76f4be8c) changes only _medicaid_other_year_first, the _unpaid_rank cache and line_expected's read of that cache, which come from 5401c42b below the merges, not from the merge resolutions.",
+          "contradicted": false
+        },
+        {
+          "file": "docs/OPERATIONS.md",
+          "where": "merges list/amounts, s5/denials_writeoffs, list/unposted and list/patient",
+          "how": "Resolved by hand and left as merged. This round rewords only two sentences that came from commits below the merges: the Medicaid year order in the bill-the-patient paragraph (76f4be8c, 319488a3) and the File by sentence in section 8 (0636cc1f).",
+          "contradicted": false
+        },
+        {
+          "file": "remitwatch/story.py",
+          "where": "merges list/amounts, list/unposted and list/patient",
+          "how": "Resolved by hand in those merges. Not touched this round.",
+          "contradicted": false
+        },
+        {
+          "file": "remitwatch/selfcheck.py",
+          "where": "merges s5/denials_writeoffs, list/unposted and list/patient",
+          "how": "Resolved by hand in those merges. Not touched this round.",
+          "contradicted": false
+        },
+        {
+          "file": "remitwatch/states.py",
+          "where": "merges list/unposted and list/patient",
+          "how": "Resolved by hand in those merges. Not touched this round.",
+          "contradicted": false
+        },
+        {
+          "file": "remitwatch/ema_checks.py",
+          "where": "merge list/unposted",
+          "how": "Resolved by hand in that merge. Not touched this round.",
+          "contradicted": false
+        },
+        {
+          "file": "remitwatch/settled.py, remitwatch/stakes.py, remitwatch/ask_query.py",
+          "where": "merge list/patient",
+          "how": "Resolved by hand in that merge. Not touched this round.",
+          "contradicted": false
+        },
+        {
+          "file": "tests/test_expected_amounts.py, tests/test_audit_review_fixes_denials_writeoffs.py",
+          "where": "merges list/amounts and s5/denials_writeoffs",
+          "how": "Resolved by hand in those merges. Not touched this round. test_expected_amounts passes on both Pythons.",
+          "contradicted": false
+        }
+      ],
+      "tests_run": "Three new commits. 76f4be8c fixes A and B. 0636cc1f fixes C. 319488a3 corrects wording only.\n\nA and B (76f4be8c): I took the review's first fix. The other-year order now applies only on the line the gate reads. archive_rules._det_rate.by_line passes a copy of a Medicaid line marked own_only. Detector._medicaid_other_year_first now needs three things: that mark, payer_kind medicaid, and a rate kind outside MEDICARE_PRICED (the review's guard). Every other line again has the year's middle first, as on 11 Dec, so a Medicaid plan's other denials are sized as before 5401c42b.\n\nThe marked copy can be sized by a different figure, so _unpaid_rank keeps its rank in a separate cache, and line_expected reads the matching cache. Without that split, the rule-8 hook's read cached rank 2 at half (from the other year's 40.00) for the line itself, and a later read by detection then sized it at 40.00 instead of 80.00, its full middle as the day's first procedure.\n\nNew tests in tests/test_medicaid_plan_own_few_amounts.py, all with invented data and on both store kinds:\n- test_a_medicaid_plans_other_denial_keeps_the_years_own_middle_first: a CO-197 denial beside a PR-288 denial in one store, with and without other-year lines.\n- test_a_medicare_advantage_priced_plan_filed_mc_keeps_its_own_middle_before_medicares_fee: covers the denial and the gate's words.\n- test_the_gated_lines_rank_is_read_against_the_figure_that_sizes_it\n\nAll failed before the fix (6000 expected, 5900 and 7500 at the old head). Each part was then broken on purpose and its test failed: the own_only check, the MEDICARE_PRICED guard, the mark in by_line and the cache split. Each was restored, checked with git diff. The review's scratch tests (merge_review_a_pre/t/test_medicaid_other_year_scope.py) pass 6 of 6 at the new head.\n\nThe architecture and operations docs now say the order covers only what archive rule 8 raises for a Medicaid plan. That is pr_group_denials, the services the plan put on the patient, not only the missing referral; 319488a3 makes this correction.\n\nC (0636cc1f): fixed by wording only. The operations guide and the file_by_day docstring now say \"for an item a biller files\" and name the two rows that differ: a waiting row with a follow-up date, and a routine-rate review shown without a deadline filter. The row-by-row File by test now checks the waiting row. Nothing else changes.\n\nTest run, with the env -u list, -p no:cacheprovider and tmp_path_retention_policy=failed. 96 files at 0636cc1f:\n- Named in the review: test_medicaid_plan_own_few_amounts, test_expected_amounts, test_late_window_after_started.\n- Every test file that names self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION.\n- Every test file that names a changed function or signal: _medicaid_other_year_first, own_amounts, _det_rate, by_line, _unpaid_rank, line_expected, _yardstick, file_by_day, usual_rate, expected_allowed, DENIED_REFERRAL, DENIED_AUTH.\n- test_docs, test_cloud, test_runlog, test_states, test_work_again and test_workable.\n\nResults:\n- python3 (3.13.18, SQLite 3.53.1): 6881 passed, 1 skipped, 1 xfailed, 0 failed. The skip is test_docs' private-word scan, because REMITWATCH_PRIVATE_WORDS is not set here.\n- /root/rw-envs/py311/bin/python (SQLite 3.40): 5919 passed, 117 failed, 118 errors. I read every one of the 235 failure sections: each is \"sqlite3.Connection has no attribute serialize/deserialize\", the store-image limit CLAUDE.md allows. No other failure.\n\nAfter 319488a3 (docs and docstrings only), I re-ran test_docs, test_medicaid_plan_own_few_amounts, test_expected_amounts and test_late_window_after_started on both Pythons: 238 passed and 1 skipped (the same private-word scan) each.\n\nstatic/ did not change, so the node checks were not needed. I did not run the fresh requirements-dev venv or the Python 3.12 environment; the task named only these two interpreters. Nothing was pushed.",
+      "head": "319488a337a7254c241eb27977387faf92fdf60f",
+      "docs_commit": "319488a337a7254c241eb27977387faf92fdf60f"
+    },
+    "head": "319488a337a7254c241eb27977387faf92fdf60f"
+  },
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Merge"
+    },
+    {
+      "type": "workflow_phase",
+      "index": 2,
+      "title": "Review"
+    },
+    {
+      "type": "workflow_phase",
+      "index": 3,
+      "title": "Fix"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "merge",
+      "phaseIndex": 1,
+      "phaseTitle": "Merge",
+      "agentId": "afd7d8ba41908b718",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797246599781,
+      "queuedAt": 1797246599777,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "0da1217d2aad87c899b48050e11486dcad29cb49",
+      "promptPreview": "You merge reviewed work into RemitWatch's merge branch (CLAUDE.md is the project's rules). Work ONLY in the git\nworktree /home/user/Billing-Optimizer/.claude/worktrees/m-merge (branch merge/money-gaps): cd there first; it must be clean (git status). Never push, never touch another\nworktree or the main checkout, never rewrite history, no network.\n\nMerge these branches, in this order, each with git …",
+      "promptFramed": true,
+      "lastProgressAt": 1797254075669,
+      "tokens": 98649,
+      "toolCalls": 184,
+      "durationMs": 7475887,
+      "resultPreview": "{\"merges\":[{\"sha\":\"68d5f8b4525ae734cb4ec7ba86d627e65f6176fc\",\"branch\":\"list/amounts (647e92c7)\"},{\"sha\":\"48a4143a78a810368d05ebe854cff366905e8093\",\"branch\":\"s5/denials_writeoffs (62d9017b)\"},{\"sha\":\"80bcf2b247205c7cbd9ece85ae4fb923c2aa7b60\",\"branch\":\"list/unposted (995a22b2)\"},{\"sha\":\"287a940e61727e70163074c3942f328c07b28856\",\"branch\":\"list/patient (13aef42d)\"}],\"conflicts\":[{\"file\":\"docs/OPERATIO…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "review:pre",
+      "phaseIndex": 2,
+      "phaseTitle": "Review",
+      "agentId": "a44593912e7c60ae5",
+      "isolation": "worktree",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797246599967,
+      "queuedAt": 1797246599777,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "fix",
+      "promptPreview": "You independently review commits on RemitWatch's merge branch that nobody has reviewed yet (CLAUDE.md is the\nproject's rules). You are in a fresh git worktree of your own: FIRST run git checkout -q --detach c1ac2a49. Never push, never\nchange another checkout. The commits: [\"3b202706 The export's File by is the day the row's Due column shows, after a person's Started too\",\"5401c42b A Medicaid plan'…",
+      "promptFramed": true,
+      "lastProgressAt": 1797249067874,
+      "tokens": 262141,
+      "toolCalls": 92,
+      "durationMs": 2467907,
+      "resultPreview": "{\"verdict\":\"fix\",\"findings\":[{\"id\":\"A-medicaid-exception-skips-the-middle-for-a-medicare-priced-plan\",\"severity\":\"high\",\"summary\":\"5401c42b closes M2's residual for the missing-referral item but gets one kind of plan wrong. _medicaid_other_year_first only checks l['payer_kind'] == 'medicaid'. But _yardstick's next branch after the middle checks the rate kind (`kind in MEDICARE_PRICED`). So take a …"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 3,
+      "label": "fix:pre",
+      "phaseIndex": 3,
+      "phaseTitle": "Fix",
+      "agentId": "a8ed0593b4a1be913",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797254075675,
+      "queuedAt": 1797254075672,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Three new commits. 76f4be8c fixes A and B. 0636cc1f fixes C…",
+      "promptPreview": "You merged branches into RemitWatch's merge branch in /home/user/Billing-Optimizer/.claude/worktrees/m-merge (head 0da1217d2aad87c899b48050e11486dcad29cb49); an independent review found:\n[{\"id\":\"A-medicaid-exception-skips-the-middle-for-a-medicare-priced-plan\",\"severity\":\"high\",\"summary\":\"5401c42b closes M2's residual for the missing-referral item but gets one kind of plan wrong. _medicaid_other_y…",
+      "promptFramed": true,
+      "lastProgressAt": 1797255969970,
+      "tokens": 246721,
+      "toolCalls": 90,
+      "durationMs": 1894295,
+      "resultPreview": "{\"merges\":[{\"sha\":\"68d5f8b4525ae734cb4ec7ba86d627e65f6176fc\",\"branch\":\"list/amounts\"},{\"sha\":\"48a4143a78a810368d05ebe854cff366905e8093\",\"branch\":\"s5/denials_writeoffs\"},{\"sha\":\"80bcf2b247205c7cbd9ece85ae4fb923c2aa7b60\",\"branch\":\"list/unposted\"},{\"sha\":\"287a940e61727e70163074c3942f328c07b28856\",\"branch\":\"list/patient\"}],\"conflicts\":[{\"file\":\"remitwatch/detect.py\",\"where\":\"merges list/amounts and li…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 4,
+      "label": "review1:merge",
+      "phaseIndex": 2,
+      "phaseTitle": "Review",
+      "agentId": "ab2fb90b46be83fa1",
+      "isolation": "worktree",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797255971174,
+      "queuedAt": 1797255969974,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "accept",
+      "promptPreview": "You independently review merge commits in RemitWatch's merge branch (CLAUDE.md is the project's rules). You are\nin a fresh git worktree of your own: FIRST run git checkout -q --detach 319488a337a7254c241eb27977387faf92fdf60f. Never push, never change another checkout.\nThe merger merged: [{\"sha\":\"68d5f8b4525ae734cb4ec7ba86d627e65f6176fc\",\"branch\":\"list/amounts (647e92c7)\"},{\"sha\":\"48a4143a78a810368…",
+      "promptFramed": true,
+      "lastProgressAt": 1797258204031,
+      "tokens": 294247,
+      "toolCalls": 125,
+      "durationMs": 2232857,
+      "resultPreview": "{\"verdict\":\"accept\",\"findings\":[{\"id\":\"L1-co147-takes-the-medicaid-year-order-docs-say-only-patient-items\",\"severity\":\"low\",\"summary\":\"The answer to B (76f4be8c, then the docs in 319488a3) limits the Medicaid year order to the own_only copy that archive_rules._det_rate.by_line marks. Both docs say that covers only what a Medicaid plan put on the patient. OPERATIONS.md: 'This holds only for what a …"
+    }
+  ],
+  "totalTokens": 901758,
+  "totalToolCalls": 491
+}

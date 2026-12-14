@@ -33,7 +33,61 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (11 Dec 2026, 16:30 UTC, session on `claude/serene-rubin-kr4sui`): paused at a stopping point on the owner's word; two releases planned, nothing released
+### Now (14 Dec 2026, 22:05 UTC, session on `claude/serene-rubin-kr4sui`): release 1 is checked and goes to main; release 2 is next
+
+**Start here.** Release 1 (the billers' list) passed every check of the owner's rule ("Release when all checks pass")
+and goes to main as one commit (below); whether both sites run it is in the progress file's newest notes. Release 2 is what is
+left. The next session reads, in order: this block, then `plans/progress/money-gaps.md` ("Resume here, 14 Dec", for
+release 2; the notes of 13 and 14 Dec above "Resume here, 11 Dec" hold every step with its numbers). It runs on the
+personal environment `Billing-Optimizer`. The seven-day usage window was at 81% at 22:00 UTC and resets on 20 Dec at
+11:00 UTC; on 14 Dec heavy agent work used about 2.4 points of it an hour.
+
+**The owner's words of 13 and 14 Dec:** "Can you pick up where the last Claude left off?", "I really need this
+application finished", "Do whatever will get this done ASAP", "Yeah continue with Extra and ultracode" (ultracode:
+workflows are approved for every substantive step), "You can run a few agents to move things faster", "When you get
+close to the next usage limit prep your handoff". The owner uploaded the private download of 11 Dec again on 13 Dec.
+
+**What release 1 holds:** the merge branch's groups (holdings, the takeback state, the Work rows fix, write-offs, short
+payments), the five list fixes (unposted, states, story, patient, amounts) and the row fix, step 5's fixes, all merged
+with a review of every resolution (merge/money-gaps), then a release review of the whole of it in six areas plus a
+critic (`plans/progress/money-gaps/wip/results/release1_review.json` and `release1_review_amounts.json`) and its fix
+round (`release1_fix_round.json`, `release1_states_n3.json`): every finding the release adds, high or medium, is fixed
+and its fix reviewed. One fix was left out (amounts-3, below).
+
+**What it measured** (the private world of 11 Dec, plans/tools/world3/measure.sh; main, then release 1):
+- Work now 2,513 items, then 2,489; their shortfall $276,688, then $247,065.
+- The weekly self-audit: lines with money still recoverable that have an item or a person's decision, 50.7%, then
+  64.7%; the money it sees missed, $103,713, then $71,125; Work now with no sign of being settled (precision), 97.62%,
+  then 97.66%; possible waste $19,291, then $5,537; charges of gaps with no size, $110,537, then $50,475.
+- The judge's 162 verdicts of 11 Dec: every item the judge read as right is still listed (107); of 16 the judge read as
+  wrong, 11 are gone and 5 still listed ($76.76 in all); of 11 with the wrong amount, 10 are right now; of 26 with the
+  wrong step, 23 are kept and 3 left the list on purpose (two wait for a window, one for EMA to post the first
+  payment, as the judge's own step says).
+- The four environments on the release tree, the node checks (79 of 79, 143 of 143), the private-word and id scans and
+  the scan for main's real figures: see the progress file's notes of 14 Dec, 22:05 on.
+
+**How it goes to main:** one new commit on main (git commit-tree, parent main), never the branch's history. Its tree is
+the branch head's without `plans/progress/list-quality/` and `plans/progress/money-gaps/`: those two folders hold the
+saved patches, and the patches still carry some of the judge read's real figures from early test commits (their later
+commits told them in invented figures). Main never held those folders and no code or test reads them; they stay on
+this branch only. Then both sites' /api/health must show the new commit.
+
+**Left for release 2** (the progress file's "Resume here, 14 Dec" has each with its file):
+- From release 1's review, on main too: story_export-1 and -2; amounts-1 (it needs the owner's choice: a Medicaid
+  missing referral whose own lines disagree, shown as "size not known" or at the year's middle, instead of the full
+  charge); amounts-3 with its review's N1 and N2 (the unfinished answer is in
+  `plans/progress/money-gaps/wip/scratch/amounts3_wip/`).
+- Lows: G1 (a To do and a Sent in the same second), the bonus check's room, story_export-3 and -4, patient-2 and -3,
+  audit-2, critic-4 and -5, amounts-4 to -6.
+- The older list: takebacks, detection, denials, round 2 (never answered, never posted) and round 3 (the second payer),
+  the critic's five, and the second session's branch `claude/serene-rubin-r2`.
+- The owner's questions (the progress file's "The owner's questions", plus amounts-1's choice), not asked yet.
+
+**Private files** (never in git): the private download of 11 Dec (the judge's verdicts, the word lists, main's measure)
+is needed again in a new container; the measures of 14 Dec (`m_*` beside it) can be made again with measure.sh. The
+scratch folder's results are copied, with no private value, into `plans/progress/money-gaps/wip/results/release1_*`.
+
+### Earlier on 11 Dec (16:30 UTC, session on `claude/serene-rubin-kr4sui`): paused at a stopping point on the owner's word; two releases planned, nothing released
 
 **Start here.** No session and no agent is running: on the owner's word at 14:20 ("Pause your work and prep handoff",
 "get to a good stopping point first, finish whatever you're doing") every agent in flight finished its step, the
