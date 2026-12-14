@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 16:10:08 +0000
-Subject: [PATCH 05/16] Money on the table: the docs, version 4's words and
+Subject: [PATCH 05/18] Money on the table: the docs, version 4's words and
  AW9's catalog entry for one service's two readings
 
 docs/OPERATIONS.md: the general rule (One service, several kinds of money) now says its exception: a denial and

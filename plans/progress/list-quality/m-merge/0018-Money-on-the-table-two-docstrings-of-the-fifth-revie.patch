@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 23:55:24 +0000
+Subject: [PATCH 18/18] Money on the table: two docstrings of the fifth
+ review's fixes rewrapped (whitespace only)
+
+_one_per_kind's docstring had a line cut short after "of one denial (the", and the test module's docstring one after
+"past their windows,". Both are rewrapped at 120 columns. Nothing else changes: each file's syntax tree is the same,
+its strings equal up to whitespace, and git diff -w shows no changed word.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py            | 39 +++++++++++++++---------------
+ tests/test_audit_more_writeoffs.py | 13 +++++-----
+ 2 files changed, 25 insertions(+), 27 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 6558fbbdab08219b53a0e2bcbb31cec2ea4bee13..71426402527b2ec0e1c74ba96d6dccb9888267ae 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5780,26 +5780,25 @@ class _Inside(NamedTuple):
+ def _one_per_kind(lines: list[dict], past: Iterable[tuple] = ()) -> tuple[list[dict], _Inside]:
+     """The audit's lines, one per service (its key), kind of money (its row's: to collect, to post, owed back, withheld)
+     and payer whose turn it is (_turn: the first payer's money, a second payer's denial, or a next payer's), in
+-    CATEGORY_ORDER. Two rules that find the same kind of one payer's money on one service find the same dollars: they are
+-    counted once, by the first of CATEGORY_ORDER (the answer key's R20). A denial and EMA's write-off of it are two readings
+-    of one denial (the
+-    write-off's by the denial EMA wrote off, with every item that holds it, the other bill's too; the 835's line's by its
+-    own bill's items and its newest denial). The write-off's reading counts them, unless the payer denied the service
+-    again after the denial EMA wrote off: then the one _counts_first puts first counts them, a gap when either reading
+-    is one, so a person's decision on the denial EMA wrote off never hides a newer denial nobody decided, and an older
+-    denial of the line's own bill never takes the line from the item that holds the denial EMA wrote off. EMA's
+-    write-off of a denial whose 835 answered another bill of the same service and that 835's own line under its bill are
+-    counted once too (_one_service; the write-offs past their window among `past` name them as well). Lines of different
+-    kinds, or of two payers, on one service are different money (a check EMA posted short and a short payment against
+-    the payer's own rate; a short payment and the coinsurance the second payer owes; EMA's write-off of the first payer's
+-    denial and the second payer's denial of the share the first payer left): each stays, judged by that service's items,
+-    in its own row or beside the other in one. A next payer's line sized from EMA's balance (basis 'ema': no 835 named
+-    its share) keeps only what is left beyond the first payer's own line on the service (unless EMA wrote that line's
+-    money off by its posting rule: then its balance never held it). Each line gets the key the audit's lists store it
+-    under ('skey'): its service's key, for a second line on one service the key with its row added, and for a second
+-    line of that row there (the two payers' denials) its turn too (a list keeps one line per key). Returns the lines and
+-    what the rules found inside a window (_Inside: _past_window counts a service once). The lines are changed in place
+-    (no copy: the tidy run's memory)."""
++    CATEGORY_ORDER. Two rules that find the same kind of one payer's money on one service find the same dollars: they
++    are counted once, by the first of CATEGORY_ORDER (the answer key's R20). A denial and EMA's write-off of it are two
++    readings of one denial (the write-off's by the denial EMA wrote off, with every item that holds it, the other bill's
++    too; the 835's line's by its own bill's items and its newest denial). The write-off's reading counts them, unless
++    the payer denied the service again after the denial EMA wrote off: then the one _counts_first puts first counts
++    them, a gap when either reading is one, so a person's decision on the denial EMA wrote off never hides a newer
++    denial nobody decided, and an older denial of the line's own bill never takes the line from the item that holds the
++    denial EMA wrote off. EMA's write-off of a denial whose 835 answered another bill of the same service and that 835's
++    own line under its bill are counted once too (_one_service; the write-offs past their window among `past` name them
++    as well). Lines of different kinds, or of two payers, on one service are different money (a check EMA posted short
++    and a short payment against the payer's own rate; a short payment and the coinsurance the second payer owes; EMA's
++    write-off of the first payer's denial and the second payer's denial of the share the first payer left): each stays,
++    judged by that service's items, in its own row or beside the other in one. A next payer's line sized from EMA's
++    balance (basis 'ema': no 835 named its share) keeps only what is left beyond the first payer's own line on the
++    service (unless EMA wrote that line's money off by its posting rule: then its balance never held it). Each line gets
++    the key the audit's lists store it under ('skey'): its service's key, for a second line on one service the key with
++    its row added, and for a second line of that row there (the two payers' denials) its turn too (a list keeps one line
++    per key). Returns the lines and what the rules found inside a window (_Inside: _past_window counts a service once).
++    The lines are changed in place (no copy: the tidy run's memory)."""
+     first: dict[tuple, dict] = {}
+     wrote_off: set[tuple] = set()       # the services whose first line in CATEGORY_ORDER is EMA's write-off
+     for ln in sorted(lines, key=lambda x: _rank(x["category"])):
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 8eb66ed69ea8bc71b8a1f0e6e8f8844597040010..cd687616823564534610a937b4805b21ee6d892b 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -14,13 +14,12 @@ second review), while an older denial of that bill, or the same one read by one
+ reading of the denial EMA wrote off (the third review), and that denial is dated by the 835 EMA posted, one posted
+ before the payment date it carries too, known by its check or by the reasons and money EMA posted, for a newer denial
+ and a person's decision alike (the fourth review), never by a newer denial of the line's own bill dated before EMA's
+-posting (the fifth review); two of EMA's written-off lines are two lines past their windows,
+-even while one that names the other's bill is inside its own (the fourth review); a second payer's denial of the share
+-the first payer left is a line of its own beside EMA's write-off of the first payer's denial, inside a window or past
+-it, on one key or under two bills, and the same line week to week, while EMA's write-off of a denial the second payer
+-sent (the second payer on file, or a payer whose 835s answered only as a later payer) is that denial read twice, one
+-line (the fifth review); the window runs from that 835's payment date; and a claim EMA voided with its charge kept is
+-counted apart, never a gap.
++posting (the fifth review); two of EMA's written-off lines are two lines past their windows, even while one that names
++the other's bill is inside its own (the fourth review); a second payer's denial of the share the first payer left is a
++line of its own beside EMA's write-off of the first payer's denial, inside a window or past it, on one key or under two
++bills, and the same line week to week, while EMA's write-off of a denial the second payer sent (the second payer on
++file, or a payer whose 835s answered only as a later payer) is that denial read twice, one line (the fifth review); the
++window runs from that 835's payment date; and a claim EMA voided with its charge kept is counted apart, never a gap.
+ 
+ Invented data only: made-up claim ids (ZZ00T....C...), EMA claim numbers, checks, payers and patients (tests/test_selfcheck.py's
+ builders, and tests/test_ema_wiring.py's for the worlds that run EMA's real readers, the ledger and the Detector). Every
+-- 
+2.43.0
+

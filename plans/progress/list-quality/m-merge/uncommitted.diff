@@ -1,0 +1,209 @@
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 71426402527b2ec0e1c74ba96d6dccb9888267ae..9e0372eaf1993aa3793bc3cf220574f96c09d364 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6387,11 +6387,11 @@ class _Facts:
+         """The 835 lines EMA posted on each of these EMA lines (the audit's service keys): of the payments EMA posted on a
+         line, those whose check the ledger matched to an 835 payment exactly (ema_line_payments.trace_key), and on that
+         payment the lines of the same date of service and code (the code billed), as {key: [(bill, the 835's payment
+-        date, the day EMA posted it, same, the payer EMA posted it under)]}. `same`: the 835's line is the service's own
+-        (its bill is the line's), or its claim names the same patient as EMA's line (its name or its corrected name,
+-        keyed as EMA keys a name): another patient's line on the same check never is. One join of these lines' postings
+-        (ema_line_payments' own key) and one pass over the 835 lines of their payments (temp.sc_svc); a claim's patient
+-        is read (its own key) only for a line under another bill."""
++        date, the day EMA posted it, same, the payer EMA posted it under, the 835 claim's status)]}. `same`: the 835's
++        line is the service's own (its bill is the line's), or its claim names the same patient as EMA's line (its name or
++        its corrected name, keyed as EMA keys a name): another patient's line on the same check never is. One join of
++        these lines' postings (ema_line_payments' own key) and one pass over the 835 lines of their payments
++        (temp.sc_svc); a claim's patient is read (its own key) only for a line under another bill."""
+         conn, out = self.conn, {}
+         if not self.has_835 or not _has_table(conn, "ema_line_payments"):
+             return out
+@@ -6417,30 +6417,30 @@ class _Facts:
+             conn.execute("DROP TABLE IF EXISTS temp.sc_wo_lines")
+         if not posts:
+             return out
+-        found: dict[tuple, list] = defaultdict(list)    # (835 payment, date, code): [(bill, payment date, claim)]
++        found: dict[tuple, list] = defaultdict(list)    # (835 payment, date, code): [(bill, payment date, claim, status)]
+         conn.execute("DROP TABLE IF EXISTS temp.sc_wo_traces")
+         conn.execute("CREATE TEMP TABLE sc_wo_traces (tk TEXT, svc TEXT, code TEXT, PRIMARY KEY (tk, svc, code))")
+         try:
+             conn.executemany("INSERT OR IGNORE INTO temp.sc_wo_traces VALUES (?, ?, ?)",
+                              sorted({(tk, k[1], k[2]) for k, ps in posts.items() for tk, _d, _n, _py in ps}))
+-            for tk, svc, code, b, paid_on, ck in conn.execute(
+-                    """SELECT tk, SUBSTR(svc, 1, 10), code, bill, paid_on, ck FROM temp.sc_svc
++            for tk, svc, code, b, paid_on, ck, st in conn.execute(
++                    """SELECT tk, SUBSTR(svc, 1, 10), code, bill, paid_on, ck, st FROM temp.sc_svc
+                        WHERE (tk, SUBSTR(svc, 1, 10), code) IN (SELECT tk, svc, code FROM temp.sc_wo_traces)"""):
+                 if b:
+-                    found[(str(tk), svc, code)].append((b, str(paid_on or "")[:10], ck))
++                    found[(str(tk), svc, code)].append((b, str(paid_on or "")[:10], ck, str(st or "")))
+         finally:
+             conn.execute("DROP TABLE IF EXISTS temp.sc_wo_traces")
+         salt, names = None, {}
+         for key, ps in posts.items():
+             got = set()
+             for tk, day, nk, payer in ps:
+-                for b, paid_on, ck in found.get((tk, key[1], key[2]), ()):
++                for b, paid_on, ck, st in found.get((tk, key[1], key[2]), ()):
+                     if b != key[0] and nk is not None and ck not in names:
+                         if salt is None:
+                             from .ema_reports import stored_salt
+                             salt = stored_salt(conn) or b""
+                         names[ck] = self._patient_keys(ck, salt)
+-                    got.add((b, paid_on, day, b == key[0] or (nk is not None and nk in names.get(ck, ())), payer))
++                    got.add((b, paid_on, day, b == key[0] or (nk is not None and nk in names.get(ck, ())), payer, st))
+             if got:
+                 out[key] = sorted(got)
+         return out
+@@ -6996,19 +6996,12 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # payer, which need not be the payer whose denial EMA posted (a Medicare denial is dated by Medicare's window)
+         by = facts.denier(key, e["den_first"])
+         dgrp, dkind = facts.group_of(by)
+-        second = second_medicaid = False
++        second_medicaid = False
+         if dgrp and not _same_payer(dgrp, grp):
+             sgrp, skind = facts.group_of(e.get("second"))
+-            on_file = bool(sgrp) and _same_payer(dgrp, sgrp)
+-            # the second payer denied the share the first payer left: its money, never the first payer's (a line of its own
+-            # beside the first payer's on the service, and the same denial as its 835's line: _second_denials). The second
+-            # payer on file, or a payer the 835s show answered the service (under the line's bill, or a bill whose 835 EMA
+-            # posted on it) only as a later payer: a crossover EMA holds no second payer for
+-            second = on_file or facts.answered_later(
+-                [key] + [(b, key[1], key[2]) for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]], dgrp)
+-            # Medicaid, the second payer on file, denied that share: it owes nothing beyond its own rate (the answer key's
+-            # R3). Detection's C5 leaves out every such line whatever that rate (second_payer_medicaid)
+-            second_medicaid = on_file and "medicaid" in (skind, dkind)
++            # Medicaid, the second payer on file, denied the share the first payer left: it owes nothing beyond its own rate
++            # (the answer key's R3). Detection's C5 leaves out every such line whatever that rate (second_payer_medicaid)
++            second_medicaid = bool(sgrp) and _same_payer(dgrp, sgrp) and "medicaid" in (skind, dkind)
+             grp, kind, payer, plan = dgrp, dkind or "other", by, None
+         if facts.policy(grp, key[2]) or key[2] == "99024":
+             continue                            # a code the payer never pays; a post-op visit (no fee: nothing to pursue)
+@@ -7035,9 +7028,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # payer's when no reason names one), is matched exactly to an 835 that answered the service (its own line, or the
+         # same patient's under another bill), the newest of two such answers as the denial rule dates a service; another
+         # payer's 835 posted that day (a supplement's crossover) never dates it; EMA's posting otherwise
+-        matched = max((p for _b, p, d, same, py in posted.get(key, ())
+-                       if same and p and d == e["den_first"] and (not by or py.strip().upper() == str(by).strip().upper())),
+-                      default=None)
++        mine = [(p, st) for _b, p, d, same, py, st in posted.get(key, ())
++                if same and p and d == e["den_first"] and (not by or py.strip().upper() == str(by).strip().upper())]
++        matched = max((p for p, _st in mine), default=None)
+         answered = matched or e["den_first"]
+         deadline = _appeal_end(grp, kind, answered, key[1], **_rule_facts(
+             plan=plan, payer_name=payer, carc=top[0] if len(top) == 1 else None, paid=e["ins_paid"] > 0))
+@@ -7062,7 +7055,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+             who = g2211_who({"payer_group": grp, "payer_name": payer})
+         # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
+         # patient's line on the same check
+-        alt = sorted({f"{b}|{key[1]}|{key[2]}" for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
++        alt = sorted({f"{b}|{key[1]}|{key[2]}" for b, _p, _d, same, _py, _st in posted.get(key, ()) if same and b != key[0]})
+         # the denial's day, which a person's decision on an item no longer raised must reach (_live) and a denial of the
+         # line's own bill must come after to take the line from the write-off's reading (_one_per_kind): the day of the
+         # 835 EMA posted, known by its check matched exactly (the one the window runs from, whatever its date: an ERA
+@@ -7075,8 +7068,20 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         ans = facts.answers(key)
+         wrote = str(matched)[:10] if matched else facts.wrote_off_answer(key, posted_on, grp, ans)
+         denied_on = wrote or max([str(d)[:10] for d, *_r in ans if d and str(d)[:10] <= posted_on]
+-                                 + [p for b, p, _d, same, _py in posted.get(key, ()) if same and b != key[0] and p and p <= posted_on],
++                                 + [p for b, p, _d, same, _py, _st in posted.get(key, ())
++                                    if same and b != key[0] and p and p <= posted_on],
+                                  default=posted_on)
++        # whose turn the denial EMA wrote off is: the claim status of its 835, the one source the 835's own line takes its
++        # turn from (a second or third payer's status: _second_denials), so the two readings of one denial are one line
++        # whatever EMA's payer order or group says. That 835 is the one whose check EMA posted, matched exactly, else the
++        # answers of the payer that denied dated the day of the denial EMA wrote off (denied_on: the line's own bill's,
++        # and the other bill's whose 835 EMA posted on it). A second or third payer's status, and never the first payer's,
++        # is the second payer's money (_turn); the first payer's, or no such answer on file, the first payer's
++        sts = ({st for p, st in mine if p == matched} if matched else
++               {st for b in [key[0]] + [a.split("|")[0] for a in alt]
++                for d, _p, st, py, cf, _pr, _lk in (ans if b == key[0] else facts.answers((b, key[1], key[2])))
++                if str(d or "")[:10] == denied_on and _same_payer(_group_kind(py, cf)[0], grp)})
++        second = bool(sts & set(LATER_ANSWER)) and not sts & set(FIRST_ANSWER)
+         hold = {"key": "|".join(key), "category": "auto_written_off_appealable", "g2211": who, "denied_on": denied_on}
+         if alt:
+             hold["alt"] = alt
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index cd687616823564534610a937b4805b21ee6d892b..dc4fc7a980d3313a6abba38a597363b16bc6d7d6 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -1289,6 +1289,78 @@ def test_a_payer_that_answered_as_the_first_payer_too_is_never_read_as_a_later_p
+     assert (a["gaps_n"], a["gaps_cents"], a["coverage"]["lines"]) == (1, 10000, 1)
+ 
+ 
++# one denial EMA wrote off, whose payer's turn EMA's payer order or group and the 835's claim status name differently
++PAST = "2028-06-01"                 # past every window of these worlds (the latest closes on Mar 19 2028)
++STATES = ["no_decision", "decided", "past"]
++
++
++def one_line(kind, state: str, cents: int, pattern: str) -> None:
++    """The world's one denial EMA wrote off is one line of `cents` on line 681: a gap with no decision, held by the
++    owner's write-off pattern `pattern`, and one line past its window once every window has closed."""
++    if state == "decided":
++        decide(kind.conn, pattern)
++    a, got = every_list(kind, PAST if state == "past" else TODAY)
++    p = a["totals"]["past_window"]
++    if state == "past":
++        assert got == {"gap": [], "listed": [], "held": []} and (p["n"], p["cents"]) == (1, cents), (got, p)
++        return
++    line = [(K681, CAT, cents, None)]
++    assert got == {"gap": [] if state == "decided" else line, "listed": [], "held": line if state == "decided" else []}, got
++    assert (a["coverage"]["lines"], a["gaps_n"], a["gaps_cents"], p["n"]) == (1, 0 if state == "decided" else 1,
++                                                                               0 if state == "decided" else cents, 0), a
++
++
++@pytest.mark.parametrize("state", STATES)
++@pytest.mark.parametrize("carc", ["22", "97"])
++@pytest.mark.parametrize("bill,match", [(681, True), (681, False), (691, True)],
++                         ids=["one_key", "one_key_no_check_match", "two_bills"])
++def test_a_denial_the_second_payer_on_file_sent_as_the_first_payer_is_one_line(kind, bill, match, carc, state, monkeypatch):
++    """Testcare is the claim's second payer on file in EMA (Blue Cross its primary), but its 835 answered bill 681's 11102
++    (or bill 691's, the same patient's) as the first payer (claim status 1) and denied it on Mar 20 (CO-22 or CO-97,
++    $200). EMA posted that check on line 681 on Mar 28 (matched exactly, or under a check no 835 carries) and wrote the
++    line off. EMA's payer order names Testcare the second payer, the 835's claim status the first: the write-off and the
++    835's line are one denial read twice, one $100 line, never two (the sixth review's a2 and b1). Held by the owner's
++    pattern for Testcare's reason; past every window, one line past its window."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    usual(c, code="11102", paid=100, charge=200, start=420, **TESTCARE)
++    lk = remit(c, "2026-03-20", f"ZZ00T{bill:04d}C001", [("11102", 200, 0, [("CO", carc, 200)], "2026-03-02")], **TESTCARE)[0]
++    c.execute("UPDATE claims SET patient_last = 'TESTPATIENT', patient_first = 'ALPHA'")
++    c.commit()
++    written_off(c, 681, code="11102", payer=BC_EMA, charges=20000, written=20000, secondary_payer=TC_EMA,
++                reasons=(("CO", carc, "other", TC_EMA, 20000),))
++    posted(c, 681, c.execute("SELECT transaction_key FROM lines WHERE line_key = ?", (lk,)).fetchone()[0] if match else None,
++           payer=TC_EMA)
++    one_line(kind, state, 10000, f"Testcare Health|11102||CO-{carc}")
++
++
++@pytest.mark.parametrize("state", STATES)
++@pytest.mark.parametrize("on_file", [False, True], ids=["no_second_on_file", "second_on_file"])
++@pytest.mark.parametrize("bill,match", [(681, True), (681, False), (691, True)],
++                         ids=["one_key", "one_key_no_check_match", "two_bills"])
++def test_a_second_plan_of_the_first_payers_group_that_denied_as_the_second_payer_is_one_line(kind, bill, match, on_file,
++                                                                                            state, monkeypatch):
++    """Blue Cross's plan A paid $20 of bill 681's 11102 (or bill 691's) on Mar 20 and put $10 on the coinsurance; plan B, of
++    the same payer group, denied that $10 on Mar 25 as the second payer (claim status 2, CO-16). EMA posted plan B's
++    check on line 681 on Mar 28 (matched exactly, or under a check no 835 carries), under Blue Cross, and wrote the $10
++    off; plan B is the second payer on file or not. EMA's payer group names the first payer, the 835's claim status the
++    second: the write-off and the 835's second-payer line are one denial read twice, one $10 line, never two (the sixth
++    review's a1 and b2)."""
++    monkeypatch.delenv("REMITWATCH_TZ", raising=False)
++    c = kind.conn
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    remit(c, "2026-03-20", f"ZZ00T{bill:04d}C001", [("11102", 200, 20, [("CO", "45", 170), ("PR", "2", 10)], "2026-03-02")], **BC)
++    lk = remit(c, "2026-03-25", f"ZZ00T{bill:04d}C001", [("11102", 200, 0, [("CO", "16", 10)], "2026-03-02")], status="2",
++               **BC2)[0]
++    c.execute("UPDATE claims SET patient_last = 'TESTPATIENT', patient_first = 'ALPHA'")
++    c.commit()
++    written_off(c, 681, code="11102", payer=BC_EMA, charges=20000, written=1000, ins_paid=2000,
++                reasons=(("CO", "16", "info", BC_EMA, 1000),), **({"secondary_payer": BC_EMA} if on_file else {}))
++    posted(c, 681, c.execute("SELECT transaction_key FROM lines WHERE line_key = ?", (lk,)).fetchone()[0] if match else None)
++    one_line(kind, state, 1000, "Anthem / BCBS|11102||CO-16")
++
++
+ @pytest.mark.parametrize("again", ["other_bill", "own_bill", "other_bill_own_before"])
+ def test_one_service_under_two_bills_is_counted_once_inside_a_window_or_past_it(kind, again, monkeypatch):
+     """Bill 691's denial of Mar 20 2026 is the one EMA posted on line 681 on Mar 28 and wrote off: the write-off's window

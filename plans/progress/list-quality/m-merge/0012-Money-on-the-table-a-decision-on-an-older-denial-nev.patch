@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 21:39:50 +0000
-Subject: [PATCH 12/16] Money on the table: a decision on an older denial never
+Subject: [PATCH 12/18] Money on the table: a decision on an older denial never
  holds the write-off of an ERA EMA posted before its date
 
 The fourth review's fix dates the denial EMA wrote off by the 835 EMA posted, also when EMA posted that ERA before the

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 23:25:44 +0000
-Subject: [PATCH 13/16] Money on the table: a second payer's denial is a line
+Subject: [PATCH 13/18] Money on the table: a second payer's denial is a line
  of its own beside EMA's write-off of the first payer's denial
 
 The fifth review (r3-second-payer-denial-takes-write-off): on one key, a second payer's denial of the share the first

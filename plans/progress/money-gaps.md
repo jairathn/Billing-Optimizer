@@ -139,6 +139,20 @@ notes-only commits. None of it is on main. The session works in a second checkou
   on 3.12 and 3.13 with the same FastAPI and Starlette). Fix it before release 1's check on 3.11.
 - Usage: at 23:19 and 23:45 the two list rounds were stopped as their next agent started (window at 71% and rising
   about 23% an hour); they resume after the 01:10 reset. The seven-day window was at 26%.
+- 14 Dec, 00:20: merge_r20's fourth review (of 7648ca86) said fix. Review 3's medium and low are fixed, its high only
+  in part, and one new high: the write-off takes its payer's turn from EMA's payer order or group and the 835's line
+  from the claim status, so where the two disagree one denial EMA wrote off is two lines (a regression from 6e7f3d5a).
+  Three lows (the past tuple's turn untested, the week-to-week turn fault untested, a second payer's denial never held
+  by an accepted write-off pattern). The owner turned on the most thorough mode, so the script was let run one more
+  round for that high alone (fix4, then review5). If review5 still has a high or medium, release 1 reverts the chain
+  6e7f3d5a..its head (17 commits so far; fix3 checked the revert applies cleanly and leaves 6e7f3d5a's tree).
+- The panel test's failure on 3.11 was a race in the test, not the site: the walk to the next item waits for that
+  item's answers, and on a busy machine they took more than the check's fixed 400 ms (6 of 8 runs failed on main under
+  load). Branch list/panelwait (5c965388, from main, tests/panel_page.js only) waits up to 10 s for the panel to move;
+  8 of 8 pass under the same load, and the file passes on the newest Python, the pinned libraries and 3.12. It is in
+  merge batch C.
+- Whole suite on python3: s5/short_payments 83ca9c4d (13,035 passed) and s5/denials_writeoffs 62d9017b (13,017
+  passed), none failed. Their reviews are in the second list round, after states' second answer.
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 
