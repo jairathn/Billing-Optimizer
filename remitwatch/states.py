@@ -1196,23 +1196,27 @@ def _ema(conn: sqlite3.Connection, items: list[dict], outcomes: dict) -> dict[st
         if pcols:
             in835 = "y.in_835" if "in_835" in pcols else "0"
             tkey = "y.trace_key" if "trace_key" in pcols else "NULL"
-            # 'trace_date': the date of the 835 that carries the posting's check (by its primary key, kept in a compact
-            # store too), so a takeback EMA posted late is told from one of money paid after it (the TAKEBACK rule)
-            tdate, tjoin = (("t.payment_date", "LEFT JOIN transactions t ON t.transaction_key = y.trace_key")
-                            if "trace_key" in pcols and _table(conn, "transactions") else ("NULL", ""))
             # 'match' and 'cause': what the check match (ema_checks) made of the posting's check, beyond in_835 (an exact
             # match only): an 835's loosely, or with no 835 of its number the likely cause (posting_of_835 reads them);
             # 'trace_835': the 835 it paired the check with (by its number, exactly or loosely, or a misnumbered check's pair)
             kcols = _cols(conn, "ema_checks")
+            kok = {"check_no", "payer", "match", "cause", "damaged", "trace_key", "pair_trace"} <= kcols
             kmatch, kjoin = (("ck.match, ck.cause, ck.damaged, COALESCE(ck.trace_key, ck.pair_trace)",
                               "LEFT JOIN ema_checks ck ON ck.check_no = y.check_no AND ck.payer = y.payer")
-                             if {"check_no", "payer", "match", "cause", "damaged", "trace_key", "pair_trace"} <= kcols
-                             else ("NULL, NULL, NULL, NULL", ""))
+                             if kok else ("NULL, NULL, NULL, NULL", ""))
+            # 'trace_date': the date of the 835 whose number the posting's check carries, exactly (in_835) or loosely (dashes,
+            # letters' case, leading zeros, a long trace's last 10 characters: ema_checks keeps that 835 as its trace_key),
+            # never a misnumbered check's pair, which is a guess. By the 835's primary key, kept in a compact store too. So a
+            # takeback EMA posted late is told from one of money paid after it (the TAKEBACK rule; the release review's
+            # states-1: a recoupment keyed with dashes had counted as a new taking)
+            tdate, tjoin = (("t.payment_date", "LEFT JOIN transactions t ON t.transaction_key = "
+                             + ("COALESCE(y.trace_key, ck.trace_key)" if kok else "y.trace_key"))
+                            if "trace_key" in pcols and _table(conn, "transactions") else ("NULL", ""))
             for lk, svc, cpt, chk, posted, payer, grp, cents, i8, role, tk, td, km, kc, kd, kt in conn.execute(
                     f"""SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, {in835},
                                {'y.role' if 'role' in pcols else 'NULL'}, {tkey}, {tdate}, {kmatch}
                         FROM temp.st_ek k JOIN ema_line_payments y ON y.link = k.link AND y.svc = k.svc AND y.cpt = k.cpt
-                        {tjoin} {kjoin}"""):
+                        {kjoin} {tjoin}"""):
                 pays.setdefault((lk, svc, cpt), []).append({"check": chk or "", "check_tail": tail(chk), "posted": posted, "payer": payer or "",
                                                            "group": grp, "cents": cents or 0, "in_835": bool(i8), "role": role,
                                                            "trace_key": tk, "trace_date": td, "match": km,
@@ -7245,13 +7249,16 @@ def _decide(fx: dict, today: str) -> dict:
             # is the takeback this item measures (or an earlier one) and never counts; after it, a new taking that always
             # does. Any other negative (off the 835s, or its 835's date unknown) counts once posted after the first payment
             # back, or after the takeback once the takeback's own 835 postings cover what it took (it cannot be the takeback
-            # posted by hand then; before that it may be, so it is left out)
+            # posted by hand then; before that it may be, so it is left out). A check is an 835's as the check match reads it,
+            # not only by its exact number (the release review's states-1): a payment of an 835 keyed with dashes is that
+            # 835's, never paid again (posting_of_835: nor a misnumbered or damaged one, which never closes an item), and a
+            # negative keyed so goes by that 835's date (trace_date, by its number exactly or loosely)
             pays = fx["ema"]["pays"]
-            again = [p for p in pays if (p["cents"] or 0) > 0 and (p["posted"] or "") > str(tb["date"]) and not p.get("in_835")]
+            again = [p for p in pays if (p["cents"] or 0) > 0 and (p["posted"] or "") > str(tb["date"]) and not posting_of_835(p)]
             first = (again[0]["posted"] or "") if again else ""
             tb_day = str(tb["date"])[:10]
-            dated = [p for p in pays if (p["cents"] or 0) < 0 and p.get("in_835") and p.get("trace_date")]
-            undated = [p for p in pays if (p["cents"] or 0) < 0 and not (p.get("in_835") and p.get("trace_date"))]
+            dated = [p for p in pays if (p["cents"] or 0) < 0 and p.get("trace_date")]
+            undated = [p for p in pays if (p["cents"] or 0) < 0 and not p.get("trace_date")]
             own = -sum(p["cents"] for p in dated if str(p["trace_date"])[:10] <= tb_day)
             back = (sum(p["cents"] or 0 for p in again)
                     + sum(p["cents"] for p in dated if str(p["trace_date"])[:10] > tb_day)

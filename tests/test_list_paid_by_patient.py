@@ -340,7 +340,7 @@ SVC_A1 = D(2025, 3, 10)
 
 
 def a1_world(store, lg, tmp_path, *, n, notice=True, paper_after=True, pat=(30.00, 20.80, 23.30),
-             paper_off=(("CO-45", 61.20),)):
+             paper_off=(("CO-45", 61.20),), paper_check=None):
     """One patient's 88342 of a day on two bills (EMA claims n and n + 1, $84.50 each). Bill n + 1 billed the reading
     (modifier 26): the payer allowed $50.80, all of it the patient's deductible (PR-1), and took $33.70 off (CO-45). Bill n
     billed the reading too and was denied as a copy of the other (OA-18, whole claim); the practice's corrected claim
@@ -349,7 +349,8 @@ def a1_world(store, lg, tmp_path, *, n, notice=True, paper_after=True, pat=(30.0
     day 25, before the note, when not paper_after) under the payer's EOB number, a $0 answer and $61.20 off as contractual
     (`paper_off`: the reasons EMA posted it with, as contractual, and their dollars), so EMA holds $23.30 open on bill n's
     line and $50.80 on the other's. The patient paid `pat` with no claim link (the day-22, day-40 and day-57 payments).
-    Returns bill n's EMA claim number."""
+    `paper_check`: the number EMA posted that answer under, when not the payer's EOB number. Returns bill n's EMA claim
+    number."""
     b1, b1c, b2 = F.claim_id(n), F.claim_id(n, sub=2), F.claim_id(n + 1)
     l1, l2 = F.link_no(n), F.link_no(n + 1)
     day = SVC_A1.isoformat()
@@ -371,14 +372,15 @@ def a1_world(store, lg, tmp_path, *, n, notice=True, paper_after=True, pat=(30.0
          "claim_adj": [("CO", "129", 84.50)], "crmk": rmk,
          "lines": [ln("88342", 84.50, 0, [("CO", "129", 84.50)], svc=day, mods=mods("TC"), rmk=rmk)]}])
     paper = after(39 if paper_after else 25)
+    paper_check = paper_check or f"EOB{n:05d}"
     rows = [charge(l1, "88342", 84.50, svc=SVC_A1, posted=after(2)), charge(l2, "88342", 84.50, svc=SVC_A1, posted=after(2)),
             pay(l2, f"7743{n:02d}101", 0, "88342", svc=SVC_A1, posted=after(18)),
             F.production_row(link=l2, cpt="88342", svc=SVC_A1, posted=after(18), reason="CO-45", contractual=33.70,
                              check=f"7743{n:02d}101"),
             pay(l1, f"7743{n:02d}102", 0, "88342", svc=SVC_A1, posted=after(20)),
             pay(l1, f"7743{n:02d}103", 0, "88342", svc=SVC_A1, posted=after(34)),
-            pay(l1, f"EOB{n:05d}", 0, "88342", svc=SVC_A1, posted=paper)]
-    rows += [F.production_row(link=l1, cpt="88342", svc=SVC_A1, posted=paper, reason=why, contractual=off, check=f"EOB{n:05d}")
+            pay(l1, paper_check, 0, "88342", svc=SVC_A1, posted=paper)]
+    rows += [F.production_row(link=l1, cpt="88342", svc=SVC_A1, posted=paper, reason=why, contractual=off, check=paper_check)
              for why, off in paper_off]
     for d, cents in zip((22, 40, 57), pat):
         rows.append(F.production_row(payer="Patient", link=None, cpt="88342", svc=SVC_A1, posted=after(d), pat_paid=cents))
@@ -446,6 +448,22 @@ def test_a1_controls_stay_as_before(world, tmp_path, variant):
     run(store, TODAY_A1)
     r = a1_item(store)
     assert r["state_rule"] != "paper_answer" and r["work_state"] == "work_now", (r["state_rule"], r["state_basis"])
+
+
+@pytest.mark.parametrize("keyed", ["exact", "loose"])
+def test_a1_a_posting_after_the_note_of_an_835s_check_keyed_loosely_is_no_paper_answer(world, tmp_path, keyed):
+    """The release review's states-1 (the critic's note): after the payer's N770 note, only a posting no 835 on file carries
+    is the payer's answer on paper. EMA's posting under the check of the payer's own 835 of day 18 (the copy denial, its
+    trace 7743nn102) repeats that 835, whether EMA keyed the number exactly or with dashes ('7743-nn-102', which the check
+    match pairs with that 835 loosely): it is never the processing the note names. Work now, as with the exact number."""
+    store, lg = world
+    trace = f"7743{48:02d}102"
+    a1_world(store, lg, tmp_path, n=48, paper_check=trace if keyed == "exact" else "-".join([trace[:4], trace[4:6], trace[6:]]))
+    if keyed == "loose":
+        assert {r[0] for r in store.conn.execute("SELECT match FROM ema_checks WHERE check_no LIKE '7743-%'")} == {"loose"}
+    run(store, TODAY_A1)
+    r = a1_item(store)
+    assert r["state_rule"] != "paper_answer" and r["work_state"] == "work_now", (keyed, r["state_rule"], r["state_basis"])
 
 
 @pytest.mark.parametrize("variant", ["denial_as_contractual", "nothing_allowed", "a_denial_beside_the_reduction"])
