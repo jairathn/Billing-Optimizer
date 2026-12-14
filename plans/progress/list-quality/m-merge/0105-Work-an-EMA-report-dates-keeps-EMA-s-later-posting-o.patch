@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 02:43:22 +0000
-Subject: [PATCH 105/136] Work an EMA report dates keeps EMA's later posting of
+Subject: [PATCH 105/137] Work an EMA report dates keeps EMA's later posting of
  an earlier 835 as its answer
 
 The review of 13 Dec 2026 (G1) found the late-posting rule of 11 Dec (L1) too wide. That rule reads EMA's posting, after

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 08:52:43 +0000
-Subject: [PATCH 123/136] Ask's item says the step its facts decide, as the
+Subject: [PATCH 123/137] Ask's item says the step its facts decide, as the
  export and the item box do
 
 ask_items._base gave what_to_do from the signal's label unless a follow-up or a

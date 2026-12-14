@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 12:59:50 +0000
-Subject: [PATCH 133/136] Docs: name every version 4 audit rule in the
+Subject: [PATCH 133/137] Docs: name every version 4 audit rule in the
  AUDIT_GAPS troubleshooting entry
 
 After merging list/amounts, s5/denials_writeoffs, list/unposted and list/patient,

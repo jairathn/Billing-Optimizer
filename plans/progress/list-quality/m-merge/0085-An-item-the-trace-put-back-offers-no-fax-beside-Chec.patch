@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 18:54:23 +0000
-Subject: [PATCH 085/136] An item the trace put back offers no fax beside
+Subject: [PATCH 085/137] An item the trace put back offers no fax beside
  "Check it before working it", before the next analysis too
 
 On a site whose newest analysis ran before the trace's two rules became checks, an item the trace put back on Work now

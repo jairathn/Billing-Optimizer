@@ -326,6 +326,35 @@ notes-only commits. None of it is on main. The session works in a second checkou
   narrowly (CO-147 keeps the year's middle first; docs say truthfully what a CO-147 line can be sized by): round
   wf_3dcc9aab-e6b (args r22/l16_args.json, answer then up to 2 reviews). Beside it the measure of 319488a3 runs with
   KEEP_COPY=1 into the private folder's m_a_319488a3 (log r22/measure_a_319488a3.log).
+- 14:35 UTC: saved and pushed bbe1e4d5 (check_push all 0). Release review started (wf_f264d460-362, script
+  r22/release_review.js, args r22/rr1_args.json, out rr1/): a fresh, unanchored review of main 92ec0681..319488a3 in
+  six areas (states, story_export, patient, unposted, audit, hosts_and_whole), a verifier with a test for each high or
+  medium (and whether main has it too), then a critic. The amounts area runs later at the final head (after the L1
+  round), as its own small run. The four environments start on the final head. Release tree to settle: wip/money-gaps
+  after merging merge/money-gaps (the 10 Dec plan) puts 16M of plans/progress patches in main's tree, and
+  .vercelignore does not leave plans/ out: check the Vercel bundle's size first, or take the release tree as wip's.
+- 14:50 UTC: measure of batch A's head 319488a3 (m_a_319488a3, KEEP_COPY=1, against m_main; cycles 816 s, checks 71
+  s): Work now 2513 -> 2489 items, shortfall $276,688 -> $247,065, sort value $143,181 -> $136,157; 32 left, 8 joined,
+  45 changed. Judge's gold: R 107 of 107 kept; W 11 gone and 5 still listed (amounts-2 2 $24.76, patient-2 1 $16.51,
+  states-2 2 $35.49; batch B's head had 14 still listed); S 23 kept, 3 left; A 10 now right, 1 still off; U 2. The
+  three S items that left Work now are each on purpose: the two of list/states (windows closed; reprocessing never
+  restarts the window) and one of patient-2 (a second payer not billed while EMA has not posted the first payer's
+  payment: now waiting, which is the judge's right step "Not work yet ... never list while EMA has not posted the
+  first payer's payment"). Self-audit (main -> batch B -> batch A): coverage 50.7% -> 64.3% -> 64.7% (listed 1771 ->
+  1866 -> 1913 of 4031 -> 3589 -> 3642 lines; held by a reason 540 -> 685 -> 684); missed $103,713 -> $70,971 ->
+  $71,125; precision 97.62% -> 97.68% -> 97.66%; possible waste $19,291 -> $5,537 -> $5,537 (51 lines); unsized gap
+  charges $110,537 -> $51,403 -> $50,475.
+- 15:20 UTC: L1 round (wf_3dcc9aab-e6b; r22/run16_merge_l1.json): 026f91a8 (archive_rules._rate_for passes own_only
+  only for PR_GROUP_CODES; a Medicaid CO-147 line keeps the year's middle first; the 3-line case is size not known
+  again, as at 3b202706; the 1-2 line own_amounts path left as it was and the docs now say so; new
+  tests/test_medicaid_co147_keeps_the_years_middle.py, 16 cases, both store kinds). Review ACCEPT at 026f91a8, no high
+  or medium, nothing left out; new low L3 (OPERATIONS' CO-147 sentences hold only for archive rule 8's
+  DENIED_CONTRACT_RATE, not detection's wholly denied CO-147, DENIED_PROVIDER, sized by the middle): docs, fold into
+  the release's last docs commit or release 2. Release code = merge/money-gaps 026f91a8; merged into wip as 079f60d3
+  (outside plans/ the tree is identical to 026f91a8). The four environments run one at a time on trees/rel_079f60d3
+  (labels rel1_py3, rel1_newest, rel1_py312, rel1_py311 in full/runs; a background command stops at 2 hours, so
+  four_envs.sh in one go cannot run). The amounts area of the release review runs at 026f91a8 (wf_a56f1352-4ab, out
+  rr2/, no critic).
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 

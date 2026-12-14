@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 06:52:54 +0000
-Subject: [PATCH 114/136] A priced denial's proof names the charge and each
+Subject: [PATCH 114/137] A priced denial's proof names the charge and each
  cut, so it checks to the cent
 
 Merge batch C's review (L1, 14 Dec 2026): a 17111 charged $182.00 that its answer priced at $56.00 ($70.00

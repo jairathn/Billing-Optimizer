@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 14:47:11 +0000
-Subject: [PATCH 027/136] A post-op visit is closed by the resend's answer
+Subject: [PATCH 027/137] A post-op visit is closed by the resend's answer
  only, whatever number EMA keyed the first check under
 
 The review of 11 Dec 2026 (N2) found the fix of the post-op rule (stakes._answers_to_send) held only where EMA's check

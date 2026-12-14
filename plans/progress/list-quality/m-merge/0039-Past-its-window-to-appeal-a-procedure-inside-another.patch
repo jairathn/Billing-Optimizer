@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 14:55:20 +0000
-Subject: [PATCH 039/136] Past its window to appeal, a procedure inside another
+Subject: [PATCH 039/137] Past its window to appeal, a procedure inside another
  surgery's global period is corrected with 79, never XS
 
 What the biller saw: a procedure billed a week after an excision with a repair

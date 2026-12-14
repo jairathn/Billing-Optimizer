@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 03:30:03 +0000
-Subject: [PATCH 107/136] Merged list fixes: the two rules of list/prows the
+Subject: [PATCH 107/137] Merged list fixes: the two rules of list/prows the
  operations guide did not name yet
 
 After the merges of list/amounts, list/prows and list/panelwait, docs/OPERATIONS.md names

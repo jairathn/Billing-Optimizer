@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 07:48:50 +0000
-Subject: [PATCH 116/136] Merged list fixes: the rules of list/states and
+Subject: [PATCH 116/137] Merged list fixes: the rules of list/states and
  list/story the operations guide did not name yet
 
 After the merges of list/states (412e2830) and list/story (31f0dfbc), docs/OPERATIONS.md names the rules each branch made

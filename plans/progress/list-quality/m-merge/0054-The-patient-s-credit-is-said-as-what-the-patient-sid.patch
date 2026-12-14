@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 15:13:45 +0000
-Subject: [PATCH 054/136] The patient's credit is said as what the patient side
+Subject: [PATCH 054/137] The patient's credit is said as what the patient side
  holds, not what the patient paid
 
 The previous commit's words said "the patient paid $22.00 more than the

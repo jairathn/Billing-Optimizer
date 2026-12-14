@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 09:53:23 +0000
-Subject: [PATCH 129/136] A Medicaid plan's denial is sized by another year's
+Subject: [PATCH 129/137] A Medicaid plan's denial is sized by another year's
  agreeing amounts however many of the year's own lines disagree
 
 After the first M2 fix own_amounts followed _yardstick's order, so a Medicaid

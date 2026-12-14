@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 23:22:28 +0000
-Subject: [PATCH 096/136] A reversal EMA posted under its own number never
+Subject: [PATCH 096/137] A reversal EMA posted under its own number never
  keeps a payment off the offset
 
 What the biller saw: a supplement's payment whose four lines EMA filed under a later reversal remittance's number, with
