@@ -87,7 +87,7 @@ CLAIM_DENIAL = "CLAIM_DENIED_UNPAID"
 # a denial only EMA saw (no remittance on file) is worked like a whole claim denied: by its action, else by its reason
 CLAIM_DENIALS = (CLAIM_DENIAL, "EMA_DENIED")
 CLAIM_KIND_CARCS = {
-    "auth": {"197", "198", "15", "39", "210", "243"},
+    "auth": {"197", "198", "15", "39", "62", "210", "243", "288"},
     "note": {"50", "B12", "B22", "167", "56", "A1", "B5", "272", "58", "216", "150", "186", "151", "119", "222", "273", "B14", "35"},
     "rule": {"97", "B10", "236", "234", "231", "M15"},
 }

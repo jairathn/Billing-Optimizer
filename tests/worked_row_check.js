@@ -38,6 +38,9 @@ const cases = {
   // a decision not to appeal in EMA's note, with other work beside it: a person decides by the day, never "Appeal by"
   decided: row({ finding_id: 'w9', signal: 'DENIED_MEDICAL_NECESSITY', actionable: 'appeal', carc: '50', state_rule: 'decided_no_appeal',
                  state_basis: "EMA's billing note records a decision not to appeal (first on the A/R of Nov 2, 2026)" }),
+  // a denial only EMA shows is a whole claim denied: its kind goes by its reason (the brief's claim_kinds), as on the server
+  ema_referral: row({ finding_id: 'w10', signal: 'EMA_DENIED', actionable: 'appeal', carc: '288', state_rule: 'open' }),
+  ema_note: row({ finding_id: 'w11', signal: 'EMA_DENIED', actionable: 'appeal', carc: '50', state_rule: 'open' }),
 };
 // rules under which nobody at the practice did anything: never "worked" on the row or in its kind
 const NOBODY = {
@@ -97,6 +100,9 @@ const checks = {
   kindFor: ctx.kindFor(BRIEF, cases.bill_again) === 'follow' && ctx.kindFor(BRIEF, cases.auth_note) === 'check'
     && ctx.kindFor(BRIEF, cases.bill_open) === 'bill' && ctx.kindFor(BRIEF, cases.chase_again) === 'chase'
     && ctx.kindFor(BRIEF, cases.chase_answered) === 'follow',
+  // a missing referral only EMA shows is getting the authorization; a medical-necessity one is an appeal with the note
+  ema_referral: out.ema_referral.kind === label('auth') && ctx.kindFor(BRIEF, cases.ema_referral) === 'auth',
+  ema_note: out.ema_note.kind === label('note') && ctx.kindFor(BRIEF, cases.ema_note) === 'note',
 };
 console.log(JSON.stringify({ out, checks }));
 process.exit(Object.values(checks).every(Boolean) ? 0 : 1);

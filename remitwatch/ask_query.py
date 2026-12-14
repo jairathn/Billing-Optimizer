@@ -114,16 +114,17 @@ LEDGER_TABLES = {
     "names": "The ledger's names by id: payers, plans, kinds, statuses and actions.",
 }
 # patients' names and ids: readable only where the site shows names (REMITWATCH_SHOW_PHI), as the pages show them: names,
-# member and record numbers, authorization numbers, a takeback's reference (a Medicare one can carry the patient's
-# Medicare number); free text people typed too, which can hold a name
+# member and record numbers, authorization and referral numbers, a takeback's reference (a Medicare one can carry the
+# patient's Medicare number); free text people typed too, which can hold a name
 PHI_COLUMNS = {
     "claims": {"patient_last", "patient_first", "patient_middle", "patient_id", "insured_last", "insured_first",
                "insured_id", "corrected_patient_last", "corrected_patient_first", "member_id_ref", "medical_record_number",
                "authorization_number", "prior_authorization", "group_number"},
     "ema_rows": {"patient_id", "policy_number", "auth_number", "group_number", "batch_name"},
-    # the patient's name the 837s and EMA's A/R report keep since 7 Dec 2026, the member ID a claim was billed under,
-    # and the A/R's initials
-    "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id", "prior_auth"},
+    # the patient's name the 837s and EMA's A/R report keep since 7 Dec 2026, the member ID a claim was billed under, the
+    # claim's authorization number (REF*G1) and its referral number (REF*9F, kept since the 837 reader's version 7), and
+    # the A/R's initials
+    "claims_837": {"patient_last", "patient_first", "patient_middle", "subscriber_id", "prior_auth", "referral"},
     "ema_ar": {"patient_name", "initials"},
     "plb": {"reference"},
     # an item's evidence: a takeback's (TAKEBACK) and a vendor fee's (FEE_SKIM) copy the provider-level adjustment's

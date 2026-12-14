@@ -1,0 +1,125 @@
+"""
+A late-filing write-off the practice posted in EMA while the payer's filing limit is still open is reversed, and the
+denial is worked by its own fix.
+
+The judge's reads of 11 Dec 2026: Medicare returned a visit as unprocessable (CO-16 with MA130 and N382, an invalid
+patient identifier) a week after the service. Months later EMA wrote the line off as late filing (CO-29), in a posting
+of many patients' lines the same day. No remittance ever said CO-29, and Medicare's limit (a calendar year from the
+service) was months away. EMA's outcome read the line as lost to late filing, so its step said "appeal only with proof
+the claim reached the payer in time ... else let it go as lost to timely filing": the money was still owed, and the fix
+was a new claim with the patient's right identifier. Now, while no remittance of the service says CO-29 and the payer's
+filing limit for the service has not passed, the item is routed by its own denial (MA130: a new claim) and says to
+reverse the write-off. A payer's own late-filing denial (an 835 with CO-29), and a write-off after the filing limit
+passed, keep the late-filing step.
+
+Invented data only (the builders of tests/test_states.py, tests/ema_fixtures.py), on the server's store file with its
+ledger and on the compact image the serverless cycle analyses (the review of 11 Dec 2026, L6), each with the dashboard's
+copy the serverless site serves built from it.
+"""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+
+from remitwatch import ema_checks as ec, settled, states, story
+from tests import ema_fixtures as F
+from tests.test_states import SVC, adj, charge, item, later, line_key, ln, load, remit, pay
+from tests.test_scoreboard_year import store  # noqa: F401  (store: the file store and the compact image)
+from tests.test_story import _env, dashboard_copy, ledger  # noqa: F401  (fixtures, as the suite imports them)
+
+D = dt.date
+P = F.PAYERS
+TODAY = "2026-09-14"
+WROTE_OFF = D(2026, 7, 27)
+MA130 = ("Medicare Part B: a claim returned as unprocessable (MA130) is fixed by sending a new claim within 1 calendar year of the "
+         "date of service (42 CFR 424.44)")
+
+
+def _world(store, ledger, tmp_path, *, payer_29: bool = False, svc: D = SVC) -> None:
+    """Medicare's answer of the visit (99203) eight days after it: CO-16 with MA130 and N382. EMA posted it at $0, then
+    wrote the line off as late filing (CO-29) on a day it did the same to ten other patients' lines (a bulk posting)."""
+    day = svc.isoformat()
+    paid_on = (svc + dt.timedelta(days=8)).isoformat()
+    tk = remit(store, trace=F.check_no(1), paid_on=paid_on, payer="MEDICARE PART B TEST",
+               claims=[{"pcn": F.claim_id(1), "cfi": "MB", "received": (svc + dt.timedelta(days=2)).isoformat(),
+                        "lines": [ln("99203", 140, 0, [("CO", "16", 140)], svc=day, lcn="1", rmk=["MA130", "N382"])]}])
+    if payer_29:
+        # the payer's own late-filing denial of the service, on a later remittance
+        remit(store, trace=F.check_no(2), paid_on=(svc + dt.timedelta(days=60)).isoformat(), payer="MEDICARE PART B TEST",
+              claims=[{"pcn": F.claim_id(1, sub=2), "cfi": "MB", "received": (svc + dt.timedelta(days=50)).isoformat(),
+                       "lines": [ln("99203", 140, 0, [("CO", "29", 140)], svc=day, lcn="1")]}])
+    item(store, signal="DENIED_MISSING_INFO", carc="16", rarc="MA130,N382", actionable="correct_and_resubmit",
+         title="Denied: information missing", procedure_code="99203", billed_code="99203", charge_cents=14000,
+         expected_cents=7230, shortfall_cents=7230, payer_name="MEDICARE PART B TEST", payer_group="Medicare KY (CGS J15)",
+         payer_kind="medicare", service_date=day, payment_date=paid_on,
+         appeal_deadline=(svc.replace(year=svc.year + 1)).isoformat(), deadline_basis=MA130,
+         line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
+    rows = [charge(F.link_no(1), cpt="99203", amount=140, svc=svc, payer=P["medicare"], primary=P["medicare"]),
+            pay(F.link_no(1), F.check_no(1), 0, cpt="99203", svc=svc, posted=svc + dt.timedelta(days=14), payer=P["medicare"],
+                primary=P["medicare"]),
+            adj(F.link_no(1), "CO-29", 140, cpt="99203", svc=svc, posted=WROTE_OFF, payer=P["medicare"], primary=P["medicare"])]
+    for i in range(1, settled.BATCH_PATIENTS + 1):
+        lk = F.link_no(10 + i)
+        s_, dob = D(2026, 1, 5) + dt.timedelta(days=i), D(1950, 1, i + 1)
+        rows += [charge(lk, amount=150, patient=i % 4, svc=s_, dob=dob),
+                 adj(lk, "CO-29", 150, patient=i % 4, svc=s_, dob=dob, posted=WROTE_OFF)]
+    load(store, ledger, tmp_path, rows + [later(posted=D(2026, 9, 1))])
+
+
+def _explain(store, ledger, tmp_path, host: str) -> dict:
+    if host == "server":
+        return story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
+    # the dashboard's copy shows the state the run stored on the full store (story._state_of), as the cycle saves it
+    st = states.states_of(store.conn, [dict(r) for r in store.conn.execute("SELECT * FROM findings")], today=TODAY)["F1"]
+    store.conn.execute("UPDATE findings SET work_state=?, follow_up_on=?, state_basis=?, state_rule=?, appeal_block=? WHERE finding_id='F1'",
+                       (st["work_state"], st["follow_up_on"], st["state_basis"], st["rule"], st["appeal_block"]))
+    store.conn.commit()
+    mem = dashboard_copy(store, tmp_path)
+    try:
+        return story.explain(mem.conn, "F1", today=TODAY)
+    finally:
+        mem.close()
+
+
+@pytest.mark.parametrize("host", ["server", "dashboard copy"])
+def test_a_late_filing_write_off_no_remittance_gave_is_reversed_and_the_denial_worked(store, ledger, tmp_path, host):
+    _world(store, ledger, tmp_path)
+    f = dict(store.conn.execute("SELECT * FROM findings WHERE finding_id='F1'").fetchone())
+    assert ec.line_outcomes(store.conn, [f], code_once=lambda x: True, today=TODAY)["F1"]["outcome"] == "lost_to_timely_filing"
+    out = _explain(store, ledger, tmp_path, host)
+    n = out["next_step"]
+    assert out["state"]["work_state"] == "work_now", out["state"]
+    assert n["route"] == "corrected", (n["route"], n["action"])
+    words = " ".join([n["action"]] + list(n["steps"]))
+    assert "proof" not in n["action"] and "lost to timely filing" not in words, words
+    assert "new claim" in n["action"], n["action"]
+    # the write-off is the practice's own, made early: reverse it
+    assert "reverse EMA's write-off of $140.00" in words and "CO-29" in words, words
+    assert "no remittance" in words and "Mar 2, 2027" in words, words
+    # N382: the claim went out with an identifier Medicare could not match
+    assert "Medicare ID" in words, words
+
+
+@pytest.mark.parametrize("host", ["server", "dashboard copy"])
+def test_the_payers_own_late_filing_denial_keeps_the_late_filing_step(store, ledger, tmp_path, host):
+    _world(store, ledger, tmp_path, payer_29=True)
+    n = _explain(store, ledger, tmp_path, host)["next_step"]
+    assert n["route"] == "decide" and "proof" in n["action"], (n["route"], n["action"])
+
+
+def test_the_route_reads_the_payers_answers_and_its_filing_limit():
+    """route_of on the facts alone: an EMA write-off read as late filing routes by the denial's own fix only while no
+    remittance of the service says CO-29 and the payer's filing limit for the service has not passed."""
+    f = {"signal": "DENIED_MISSING_INFO", "category": "denial", "actionable": "correct_and_resubmit", "carc": "16", "rarc": "MA130",
+         "payer_group": "Medicare KY (CGS J15)", "payer_kind": "medicare", "service_date": "2026-03-02", "payment_date": "2026-03-10"}
+    row = {"line_key": "L1", "status": "1", "date": "2026-03-10", "svc": "2026-03-02", "code": "99203", "adj": [("CO", "16", 14000)],
+           "cadj": [], "reversed_by": None}
+    fx = {"item": f, "outcome": {"outcome": "lost_to_timely_filing", "carcs": ["CO-29"]}, "r835": {"rows": [row]},
+          "ctx": {"today": "2026-09-14"}}
+    st = {"work_state": "work_now", "rule": "open"}
+    assert states.route_of(fx, st) == "corrected"
+    assert states.route_of(dict(fx, ctx={"today": "2027-03-03"}), st) == "decide"
+    late = dict(row, adj=[("CO", "29", 14000)], date="2026-05-01")
+    assert states.route_of(dict(fx, r835={"rows": [row, late]}), st) == "decide"
+    assert states.route_of(dict(fx, ctx={}), st) == "decide"         # no day to measure the limit by: as before

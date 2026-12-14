@@ -345,14 +345,17 @@ def test_the_follow_up_kind_never_says_the_item_was_worked():
 def test_the_rows_say_what_is_due_now_and_what_was_done_on_hover(tmp_path):
     """desk.js and today.js with invented rows (tests/worked_row_check.js), the brief's pieces taken from the server's own
     tables: a second payer billed since says Follow up with the payer and Follow up now, the state's words on hover; a note
-    EMA holds says Check first; the same kinds with nothing done keep their first problem's kind and date; and no row under
-    a rule nobody at the practice acted on says the item was worked. The brief is written in the test's own folder, never
-    the machine's shared one (other checkouts' runs use it too: tests/conftest.py)."""
+    EMA holds says Check first; the same kinds with nothing done keep their first problem's kind and date; a denial only
+    EMA shows goes by its reason, as on the server (a missing referral: Get the authorization); and no row under a rule
+    nobody at the practice acted on says the item was worked. The brief is written in the test's own folder, never the
+    machine's shared one (other checkouts' runs use it too: tests/conftest.py)."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    brief = {"today": TODAY, "work_types": insights.WORK_TYPES, "claim_kinds": {}, "work_again": states.WORK_AGAIN,
+    brief = {"today": TODAY, "work_types": insights.WORK_TYPES, "work_again": states.WORK_AGAIN,
              "still_unanswered": sorted(states.STILL_UNANSWERED),
+             "claim_kinds": {k: sorted(v) for k, v in insights.CLAIM_KIND_CARCS.items()},
+             "claim_denials": list(insights.CLAIM_DENIALS),
              "labels": {k: {"label": v[0], "next": v[1], "work": insights.SIGNAL_WORK.get(k), "short": insights.SHORT_LABELS.get(k, v[0])}
                         for k, v in insights.SIGNAL_LABELS.items()}}
     path = tmp_path / "worked_row_brief.json"

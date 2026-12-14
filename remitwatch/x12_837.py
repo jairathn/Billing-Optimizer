@@ -43,6 +43,10 @@ two N4 are read: no street line (N3) of anyone, no city, and no N4 of the subscr
 payer (2010BB) or another payer's loops (2320 to 2330G), so the store holds no address of a person. At a visit in the
 patient's home (place of service 12), or with a facility named as a person (NM102 1), the facility's name, NPI and ZIP
 can be the patient's: only its state is kept there. A line's own facility or clinician (2420C, 2420A) is not the claim's.
+
+Read since READ_VERSION 7, per claim: the referral number (REF*9F, of the claim or of a line; the authorization number,
+REF*G1, has always been kept in prior_auth). A claim sent again after a referral denial carries it once the referral was
+got; read before version 7, a claim's referral number is unknown, not absent.
 """
 from __future__ import annotations
 
@@ -57,8 +61,12 @@ from .x12_835 import Seg, cents, iso_date, iter_segments, sniff_delims, split_en
 # the one before the claim's own place, with the patient's keyed first name (3), since what that payer left the
 # patient is read from the lines' AMT*EAF (2430) when its claim loop has none (4), with the patient's name (5), and since
 # the plan's group, the office and the rendering clinician's taxonomy are read (6: the insurer map, built as a version 5 of
-# its own beside the names; a store read under either 5 is read again once, and then holds both)
-READ_VERSION = 6
+# its own beside the names; a store read under either 5 is read again once, and then holds both), and since the referral
+# number is read (7: REF*9F, which a claim sent again after a referral denial carries when the referral was got)
+READ_VERSION = 7
+# the version since which a claim's referral number (REF*9F) is on file: a claim read before it may have carried one
+# (states.resend_unchanged reads a referral denial's resend only from it on)
+REFERRAL_SINCE = 7
 
 DDL = """
 CREATE TABLE IF NOT EXISTS claims_837 (
@@ -88,6 +96,9 @@ EXTRA_CLAIM_COLS = {
     # and a "no" drops sbr_group_name and the two ZIP columns here. The dashboard's copy never carries any of these.
     "sbr_group_number": "TEXT", "sbr_group_name": "TEXT", "billing_state": "TEXT", "billing_zip5": "TEXT", "facility_npi": "TEXT",
     "facility_name": "TEXT", "facility_state": "TEXT", "facility_zip5": "TEXT", "rendering_taxonomy": "TEXT",
+    # READ_VERSION 7: the referral number (REF*9F of the claim, or of a line), as the authorization number (REF*G1) is kept in
+    # prior_auth. Never on the dashboard's copy (cloud.CLAIMS_837_COLUMNS), as prior_auth is not
+    "referral": "TEXT",
 }
 # what the reader before READ_VERSION 2 could take from another payer's loop (2330A NM1*IL, 2330B NM1*PR, 2330D NM1*82):
 # reading a file again rewrites them from the fresh read (reread_837_bytes)
@@ -353,6 +364,7 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                     "frequency_code": pos[2] if len(pos) > 2 else None, "place_of_service": pos[0] if pos else None,
                     "payer_name": payer_name, "payer_id": payer_id, "billing_npi": billing_npi, "rendering_npi": rendering_npi,
                     "subscriber_id": subscriber_id, "service_date": None, "original_reference_number": None, "prior_auth": None,
+                    "referral": None,
                     "line_count": 0, "payer_resp": sub["resp"], "relationship": rel, "filing_indicator": sub["cfi"],
                     "patient_key": pk, "person_key": prk, "other_payer_name": None, "other_payer_id": None, "other_payer_resp": None,
                     "other_paid_cents": None, "other_left_cents": None, "other_pr_cents": None, "read_version": READ_VERSION,
@@ -416,6 +428,9 @@ def parse_837_bytes(data: bytes, source: str = "", salt: bytes | None = None) ->
                     claim["original_reference_number"] = v
                 elif q == "G1":
                     claim["prior_auth"] = v
+                elif q == "9F" and v and not claim.get("referral"):
+                    # the referral number (READ_VERSION 7), the claim's or a line's: the first one the claim gives
+                    claim["referral"] = v
             elif sid == "DTP":
                 q, v = seg.get(1), seg.get(3)
                 if q == "472":
