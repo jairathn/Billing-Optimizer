@@ -3773,6 +3773,8 @@ class Detector:
             # pays on a schedule of its own (the review of 11 Dec 2026: the payer's rate book holds them, and a large employer
             # plan's own lower amounts sized a network plan's denial)
             med = self._own_median(rg, grp, year, code, pos, comp) if not comp and pos in ("office", "facility") else None
+            if med and self._medicaid_other_year_first(l, grp, year, code, pos, comp):
+                med = None          # a Medicaid plan's amounts that do not agree size nothing: its own agreeing ones of another year do
             if med:
                 rate = int(round(med[0] * NP_TIER)) if tier == "nonphysician" and professional_service(code) and np_q == NP_TIER else med[0]
                 return rate, (f"{grp}'s own {year} median for {part} ({tier}{where}): the middle of its {med[1]} lines that year, "
@@ -3792,8 +3794,11 @@ class Detector:
             if other:
                 oy, amount, n, total = other
                 rate = int(round(amount * NP_TIER)) if tier == "nonphysician" and professional_service(code) and np_q == NP_TIER else amount
-                return rate, (f"{grp}'s own {oy} amount for {part} ({tier}{where}): {n} of its {total} lines; none of its own for "
-                              f"{year or 'the service year'}"), None
+                # the service year's own lines, where it has some: they agree on no amount (said so, never "none of its own")
+                seen = max((sum(self.yard_obs.get((g, year, code, pos, comp), Counter()).values()) for g in {rg, grp}), default=0)
+                mine = (f"its {seen} line{'s' if seen != 1 else ''} of {year} agree on no amount" if seen > 1 else
+                        f"its one line of {year} is too few on its own" if seen else f"none of its own for {year or 'the service year'}")
+                return rate, f"{grp}'s own {oy} amount for {part} ({tier}{where}): {n} of its {total} lines; {mine}", None
             # the typical amount of the payer's own product class (a payer of no known class: a commercial plan's, which most are).
             # Where the class has lines enough across settings but too few in the line's own (fix7c-r1-2: once the 837 named the
             # surgery center's claims, a code billed in both settings can have too few in each), the setting's own few lines
@@ -3922,7 +3927,9 @@ class Detector:
         middle of the year's own lines that agree on no amount (_own_median) between the two, and that middle does not count
         here (amounts that do not agree size nothing for a Medicaid plan). The answer follows _yardstick's order: where that
         middle is what usual_rate gives, it is no, whatever another year's lines show (the review of 14 Dec 2026, M2: the
-        year before's agreeing amounts said yes while the year's middle sized the item)."""
+        year before's agreeing amounts said yes while the year's middle sized the item). For a Medicaid plan another year's
+        agreeing amounts come before that middle in both (_medicaid_other_year_first), so they say yes however many of the
+        year's own lines there are."""
         if is_unlisted(code) or self._rate_kind(l) in MEDICARE_PRICED:
             return False
         pos = l.get("pos_class") or "office"
@@ -3933,9 +3940,20 @@ class Detector:
         rg = self._rate_group(l)
         if self._few_own(rg, grp, year, code, pos, comp):
             return True
-        if not comp and pos in ("office", "facility") and self._own_median(rg, grp, year, code, pos, comp):
+        if not comp and pos in ("office", "facility") and self._own_median(rg, grp, year, code, pos, comp) \
+                and not self._medicaid_other_year_first(l, grp, year, code, pos, comp):
             return False            # the year's middle comes before another year's amounts (_yardstick): they do not agree
         return bool(self._few_own_other_year(grp, year, code, pos, comp))
+
+    def _medicaid_other_year_first(self, l: dict, grp: str, year: str, code: str, pos: str, comp: str) -> bool:
+        """Whether a Medicaid plan's own agreeing amounts of another year (_few_own_other_year) size its line before the middle
+        of the service year's own lines that agree on no amount (_own_median). A Medicaid plan's amounts that do not agree
+        size nothing (archive_rules._det_rate gates its sizing on own_amounts, read from the same payer kind), so its own
+        agreeing money of the nearest other year is the next figure of its own; without one the item keeps the charge. Every
+        other plan keeps the year's middle first (the check of 11 Dec 2026). The residual of the review of 14 Dec 2026 (M2):
+        with one or two of the year's lines (too few for a middle) the year before's agreeing amounts sized the denial, and
+        with three or more the middle came first, the gate refused it and the item kept the whole charge."""
+        return l.get("payer_kind") == "medicaid" and bool(self._few_own_other_year(grp, year, code, pos, comp))
 
     def usual_rate(self, l: dict, code: str) -> tuple[int | None, str, dict | None]:
         """The payer's usual allowed amount per unit for this code, the part of it the line bills (26, TC or the whole), the
