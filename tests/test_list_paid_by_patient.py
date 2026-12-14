@@ -298,6 +298,37 @@ def test_n1_a_persons_started_on_the_credit_keeps_the_patients_credit_as_the_wor
         ("work_now", "patient_side_credit", "decide", 0), (got["state"], got["next_step"]["action"])
 
 
+def test_n1_a_persons_started_after_their_sent_works_the_claim_they_sent(world, tmp_path):
+    """The review of 14 Dec 2026 (N1). A person sent the claim again and marked it Sent (the next run waits on it, at the
+    payer's $105.00), then pressed Started to work the payer's answer. The next run threw the Sent away: the patient's
+    credit again at $0 from the payer, as if nobody had sent anything. A person's Sent ends the check: the Started works
+    the claim they sent, at the payer's dollars, in the list and the drawer alike."""
+    from remitwatch import story
+    store, lg = world
+    cid = n1_world(store, lg, tmp_path, n=48, paid=(120.00, 110.00))
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert r["state_rule"] == "patient_side_credit", (r["state_rule"], r["state_basis"])
+    assert actions.apply_status(store.conn, r["finding_id"], "appealed", "sent the claim again", None, "Biller One",
+                                at=f"{TODAY_N1}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert (r["status"], r["work_state"], r["shortfall_cents"]) == ("appealed", "waiting", 10500), (r["state_rule"], r["state_basis"])
+    nxt_day = (dt.date.fromisoformat(TODAY_N1) + dt.timedelta(days=1)).isoformat()
+    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "working the answer", None, "Biller One",
+                                at=f"{nxt_day}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, nxt_day)
+    r = n1_item(store, cid)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "person_started", 10500), \
+        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    assert r["state_basis"] == "Started by Biller One on Nov 4, 2025", r["state_basis"]
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=nxt_day)["next_step"]
+    assert nxt["route"] != "decide" and nxt["expected_cents"] == r["shortfall_cents"], (nxt["route"], nxt["expected_cents"], nxt["action"])
+
+
 def test_n1_a_credit_made_by_what_was_taken_off_never_says_the_patient_paid_more_than_the_charge(world, tmp_path):
     """The second review of 11 Dec 2026 (R2-4): the patient paid $120.00 and $90.00 against the $212.40 charge, and $10.00
     was taken off their balance: a credit of $7.60 on the patient's side, though the patient paid $2.40 less than the

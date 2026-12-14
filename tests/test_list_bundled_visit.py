@@ -201,3 +201,35 @@ def test_p1_a_persons_started_keeps_the_check_of_the_note(world):
     assert (nxt["action"], nxt["steps"], nxt["buttons"]) == (before["action"], before["steps"], before["buttons"]), nxt["action"]
     assert "build_packet" not in nxt["buttons"] and not nxt["appeal_ok"], nxt["buttons"]
 
+
+def test_p1_a_persons_started_after_their_sent_works_the_appeal_they_sent(world):
+    """The review of 14 Dec 2026 (N1). Biller One read the note, found a separate new problem, appealed on the payer's portal
+    and marked it Sent: the next run waits on that appeal at the visit's $110.00. Weeks later she presses Started to work
+    the payer's answer or the next level. The next run threw her appeal away: the check of the note again at $0, "Let it go
+    with that reason unless the note shows a separate new problem", which her Sent had already answered. A person's Sent
+    ends the check: her Started works the appeal she sent, at the visit's rate, in the list and the drawer alike."""
+    store, _lg = world
+    pcn = p1_world(store, n=26)
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    assert r["state_rule"] == "preop_visit", brief([r])
+    assert actions.apply_status(store.conn, r["finding_id"], "appealed", "Appealed on the portal with the note", None, "Biller One",
+                                at=f"{TODAY}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["work_state"], r["shortfall_cents"]) == ("appealed", "waiting", 11000), brief([r])
+    later = "2026-09-12"
+    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "working the answer", None, "Biller One",
+                                at=f"{later}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, later)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "person_started", 11000), \
+        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    assert r["state_basis"] == "Started by Biller One on Sep 12, 2026", r["state_basis"]
+    assert "Check the note first" not in r["state_basis"] and "Let it go" not in r["state_basis"], r["state_basis"]
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=later)["next_step"]
+    assert (nxt["route"], nxt["expected_cents"]) == ("appeal", r["shortfall_cents"]), (nxt["route"], nxt["action"])
+    assert not nxt["action"].startswith("Check the note first"), nxt["action"]

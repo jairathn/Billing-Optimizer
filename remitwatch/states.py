@@ -7008,7 +7008,12 @@ STARTED_KEEPS_CHECK = frozenset({"post_backed_out", "post_charge_voided", PREOP_
 def _started_check(fx: dict, today: str) -> dict | None:
     """The state the automatic rules give an item a person Started, read as To do with no person's status line, when it is a
     check of STARTED_KEEPS_CHECK in Work now (its words, its size, its proof rows); else None, and the person's Started
-    decides as before. Nothing of the person's is overwritten: the item stays Started, in Work now, and says so."""
+    decides as before. Nothing of the person's is overwritten: the item stays Started, in Work now, and says so. A person's
+    Sent or Billed, or a fax sent through the app, on record ends the check (the docs: it holds until the person sends the
+    corrected claim or the appeal and marks it Sent): the person's Started works that line, never the check again at $0
+    (the review of 14 Dec 2026, N1: reading the item as To do without every manual line dropped the Sent too)"""
+    if any(e["kind"] in ("sent", "fax", "billed") and e["source"] == "remitwatch" for e in _evidence(fx)):
+        return None
     f = fx["item"]
     rw = fx.get("rw") or {}
     auto = _decide(dict(fx, item=dict(f, status="open"),
