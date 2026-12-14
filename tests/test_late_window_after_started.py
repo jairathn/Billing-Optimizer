@@ -256,3 +256,28 @@ def test_the_row_keeps_the_dispute_and_the_corrected_claim_a_person_started():
     checks = json.loads(r.stdout)["checks"]
     assert checks.get("started_dispute") and checks.get("started_fix"), checks
 
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("started", [False, True], ids=["open_late", "started"])
+def test_asks_item_says_the_later_windows_work_as_the_export_and_the_box_do(tmp_path, kind, started, monkeypatch):
+    """The review of 14 Dec 2026 (L2): Ask's item (ask_items._base) said the signal's step ("resubmit as a corrected claim")
+    for a denial open only under its window to dispute, beside a kind_of_work of Appeal with the visit note, while the
+    Worklist's export and the item's What to do box said the dispute. It says the export's words now (appeals.next_step)."""
+    from remitwatch import ask_items
+    # Ask's name masker reads the live store's names (api_chat): none are in these fixed words, and this test has no site
+    monkeypatch.setattr(ask_items, "mask_question", lambda t: (t, 0))
+    w = World(tmp_path, kind)
+    _surgery_day(w)
+    w.run(today=LATE)
+    f = _item(w)
+    if started:
+        f = _started(w, f, LATE)
+    try:
+        got = ask_items._base(_with_ev(f), ())
+        want = appeals.next_step(_with_ev(f))
+        assert want and want.startswith("Do not send a corrected claim"), want
+        assert got["kind_of_work"]["key"] == "note", got["kind_of_work"]
+        assert got["what_to_do"] == ask_items._said(want, ()), got["what_to_do"]
+        assert "resubmit as a corrected claim" not in got["what_to_do"], got["what_to_do"]
+    finally:
+        w.store.close()
