@@ -2498,13 +2498,15 @@ def _rate_units(a: Ans) -> float:
     return u if 1 < u <= 20 else 1
 
 
-def _rate_for(rate: Callable | None, a: Ans, year: str) -> tuple[int | None, str | None, float]:
+def _rate_for(rate: Callable | None, a: Ans, year: str, reason: str) -> tuple[int | None, str | None, float]:
     """(cents per unit, basis, units) to size a raised line: the Detector's own reading of the line where the rate carries
     one (rate.by_line: the line's payer group, provider tier, place of service, year, rank and units), else
-    rate(payer group, code, year) per unit for the units the line billed."""
+    rate(payer group, code, year) per unit for the units the line billed. Only a patient-group denial (PR_GROUP_CODES) is
+    read as the gate's `own_only` copy; a CO-147 line, often a paid line priced without the contract, is read as detection
+    reads it (the merge review of 14 Dec 2026, L1)."""
     by_line = getattr(rate, "by_line", None) if rate else None
     if by_line is not None:
-        got = by_line(a.claim_key, a.line_key, a.code)
+        got = by_line(a.claim_key, a.line_key, a.code, own_only=reason in PR_GROUP_CODES)
         if got is not None:
             return got
     got = rate(a.group, a.code, year) if rate else None
@@ -2597,7 +2599,7 @@ def _pr_actions(conn: sqlite3.Connection, items: list, arch: Archive, cand: Mapp
         signal, severity, actionable, _who, _fix = PR_REASONS[reason]
         who, fix = _pr_words(reason, kind)
         year = (a.dos or "")[:4]
-        per, usual_basis, units = _rate_for(rate, a, year)
+        per, usual_basis, units = _rate_for(rate, a, year, reason)
         usual = int(round(min(per * units, a.charge))) if per else None
         if usual is not None:
             # a payer allows the lesser of the charge and its rate, for every unit billed (detect.py's own sizing)
@@ -3276,9 +3278,15 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
     denials: Detector.expected_allowed for the line (its payer group, provider tier, place of service, year, rank), per
     unit, with Detector.billed_units. A Medicaid plan is sized only from its own rates (usual_rate's record, or its own
     agreeing amounts too few for one: Detector.own_amounts), never from Medicare's fee schedule or the cross-payer typical
-    amount: then (None, why, units). Its line is read as a copy marked `own_only`, the one line on which the plan's own
+    amount: then (None, why, units). A denial the plan put on the patient (own_only, the default: rule 8's patient-group
+    reasons, a missing referral among them) is read as a copy marked `own_only`, the one line on which the plan's own
     agreeing amounts of another year come before the middle of the year's own (Detector._medicaid_other_year_first). A
-    lookup that fails says so in the basis and is counted in rate.errors (the hook's summary shows them)."""
+    CO-147 line (own_only=False) keeps detection's order, the year's middle first, so with three or more of the year's
+    lines that agree on no amount the gate refuses that middle and its size is not known: it is often a line the plan paid,
+    priced without the contract, and another year's amounts would call it short where the year's own lines show the plan
+    pays less (the merge review of 14 Dec 2026, L1). With one or two of the year's lines (no middle) own_amounts still
+    takes the nearest other year's agreeing amounts for it, an older path left as it is. A lookup that fails says so in
+    the basis and is counted in rate.errors (the hook's summary shows them)."""
     errors: list[str] = []
 
     def rate(group: str, code: str, year: str) -> tuple[int, str] | None:
@@ -3290,14 +3298,16 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
             return None
         return (cents, basis) if cents else None
 
-    def by_line(claim_key: str, line_key: str, code: str) -> tuple[int | None, str, float] | None:
+    def by_line(claim_key: str, line_key: str, code: str, own_only: bool = True) -> tuple[int | None, str, float] | None:
         line = next((x for x in det.lines_by_claim.get(claim_key, []) if x.get("line_key") == line_key), None)
         if line is None:
             return None
-        if line.get("payer_kind") == "medicaid":
-            # the gated line, marked on a copy: the plan's amounts that do not agree size nothing here, so its own agreeing
+        if own_only and line.get("payer_kind") == "medicaid":
+            # the gated denial, marked on a copy: the plan's amounts that do not agree size nothing here, so its own agreeing
             # amounts of another year come before the year's middle (Detector._medicaid_other_year_first); every other
-            # denial of the plan, which no gate reads, keeps the year's middle first (the merge review of 14 Dec 2026, B)
+            # denial of the plan, which no gate reads, keeps the year's middle first (the merge review of 14 Dec 2026, B),
+            # and so does a CO-147 line (own_only=False): often a paid line, which another year's amounts would call short
+            # where the year's own lines show the plan pays less (L1)
             line = dict(line, own_only=True)
         try:
             units = det.billed_units(line)
