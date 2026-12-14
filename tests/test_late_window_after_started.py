@@ -281,3 +281,111 @@ def test_asks_item_says_the_later_windows_work_as_the_export_and_the_box_do(tmp_
         assert "resubmit as a corrected claim" not in got["what_to_do"], got["what_to_do"]
     finally:
         w.store.close()
+
+
+# desk.js dueOf on each row (argv: the static folder, a brief with the rows): its Due cell's first line and the row's
+# expected day as the page writes a day (shortDay)
+_DUE_DAYS_JS = r"""
+const fs = require('fs'), vm = require('vm'), path = require('path');
+const read = f => fs.readFileSync(path.join(process.argv[1], f), 'utf8');
+const html = read('index.html');
+const grab = (src, re) => { const m = src.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
+const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc = [^\n]*\n/, /const SIGNAL_HELP = \{[\s\S]*?\n\};/]
+  .map(re => grab(html, re)).join('\n') + '\n' + grab(read('faxes.js'), /const FAX_KINDS = [^\n]*\n/);
+const BRIEF = JSON.parse(process.argv[2]);
+const ctx = { console, state: { brief: BRIEF }, api: async () => ({}), render: async () => {}, openDetail: () => {}, closeDetail: () => {}, showPhi: () => false };
+vm.createContext(ctx);
+for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js')]) vm.runInContext(src, ctx);
+console.log(JSON.stringify(BRIEF.rows.map(r => ({ id: r.finding_id, l1: ctx.dueOf(BRIEF, r).l1, day: ctx.shortDay(r.want) }))));
+"""
+
+
+# the two items of the review of the merge (14 Dec 2026, N1): (the claim's builder, its item, the day, the later window's last day)
+def _cases():
+    from tests.test_corrected_claim_limit_late import LATE as LATE_FIX
+    from tests.test_corrected_claim_limit_late import _item as _visit_item
+    from tests.test_corrected_claim_limit_late import _postop_visit
+    return {"dispute": (_surgery_day, _item, LATE, "2027-04-06"), "corrected": (_postop_visit, _visit_item, LATE_FIX, "2027-04-01")}
+
+
+@pytest.mark.parametrize("host", ["server", "serverless"])
+@pytest.mark.parametrize("case", ["dispute", "corrected"])
+@pytest.mark.parametrize("started", [False, True], ids=["open_late", "started"])
+def test_each_hosts_export_files_a_later_windows_work_by_the_day_its_row_shows(host, case, started, tmp_path, monkeypatch):
+    """The review of the merge (14 Dec 2026, N1): the Worklist's export dated an item open only under a later window by that
+    window's last day under open_late alone. After a person's Started and the next analysis (person_started, one of
+    states.LATE_KIND_RULES) its File by fell back to the item's own target, which had passed, while the row's Due column
+    (desk.js dueOf), Ask's Due words and Today's counts (states.last_day) all said the later window's last day; the export,
+    sorted by File by, sorted a live dispute as if its window had closed. Now File by is the day the row shows, before the
+    Started and after it, on each host."""
+    from remitwatch import api_chat
+    build, item, today, last = _cases()[case]
+    w = World(tmp_path, "file" if host == "server" else "compact")
+    build(w)
+    w.run(today=today)
+    f = item(w)
+    assert f["state_rule"] == "open_late" and f["closes_on"] == last, f["state_basis"]
+    if started:
+        f = _started(w, f, today)
+        assert (f["state_rule"], f["closes_on"]) == ("person_started", last), f["state_basis"]
+        assert f["appeal_deadline"] < today, f["appeal_deadline"]
+    # the day every count dates it by (states.last_day) is the later window's
+    assert states.last_day(f["appeal_deadline"], f["legal_deadline"], today, f["closes_on"]) == last
+    c = _send_site(w, host, tmp_path, monkeypatch, today)
+    got = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist&status=open,in_progress").text))
+           if r["Claim ID"] == f["patient_control_number"] and r["Code"] == f["procedure_code"]]
+    assert [r["File by"] for r in got] == [last], (case, started, got)
+    # Ask's Due words for the row say the window is still open (never "Window closed")
+    assert "closed" not in (api_chat.due_words(f) or ""), api_chat.due_words(f)
+
+
+def test_the_exports_file_by_is_the_day_the_rows_due_column_shows():
+    """api.file_by_day, row by row, as desk.js rowDay and dueOf date a row: our target while it is open; then the payer's own
+    limit while it is open (rule 'open' past its target: the export said the target that passed, the row the payer's own
+    limit); then a later window the run named (closes_on) while it is open, under any rule that keeps one; open_late by its
+    later window's last day; once every window has closed, the last of them. A routine-rate review's own day is its
+    claims'."""
+    from remitwatch import api
+    today = "2026-12-14"
+
+    def row(rule, own, legal=None, closes=None, late=None):
+        return {"state_rule": rule, "appeal_deadline": own, "legal_deadline": legal, "closes_on": closes, "late_until": late}
+    cases = [
+        (row("open", "2026-12-20", "2027-03-01", "2027-03-01"), "2026-12-20"),        # our target, still ahead
+        (row("open", "2026-12-14", "2027-03-01", "2027-03-01"), "2026-12-14"),        # our target, today
+        (row("open", "2026-11-30", "2027-03-01", "2027-03-01"), "2027-03-01"),        # the payer's own limit, last chance
+        (row("person_started", "2026-05-31", "2027-04-06", "2027-04-06"), "2027-04-06"),  # a Started dispute
+        (row("person_started", "2026-08-08", "2026-09-12", "2027-04-01"), "2027-04-01"),  # a Started corrected claim
+        (row("open_late", "2026-08-08", "2026-09-12", "2027-04-01", "2027-04-01"), "2027-04-01"),
+        (row("open_late", "2026-08-08", "2026-09-12", None, "2027-02-01"), "2027-02-01"),  # a store from before closes_on
+        (row("open", "2026-08-08", "2026-09-12", "2026-10-01"), "2026-10-01"),        # every window closed: the last of them
+        (row("open", "2026-08-08"), "2026-08-08"),                                     # no later window at all
+        (row("open", None), None),                                                     # no date
+        # let go by the owner's skin substitute policy: the last day still open, as its row says "Window open until"
+        (row(states.SKIN_RULE, "2026-12-20", "2027-03-01", "2027-03-01"), "2027-03-01"),
+        (row(states.SKIN_RULE, "2026-08-08", "2026-09-12", "2026-10-01"), "2026-10-01"),
+    ]
+    for r, want in cases:
+        assert api.file_by_day(r, today) == want, (r, want)
+    # the page's own Due cell (desk.js dueOf) names the same day, row by row
+    node = shutil.which("node")
+    if node:
+        dated = [dict(r, finding_id=f"f{i}", status="open", work_state="work_now", signal="EM_BUNDLED_MOD24", actionable="appeal",
+                      carc="97", late_kind="corrected", want=want) for i, (r, want) in enumerate(cases) if want]
+        r = subprocess.run([node, "-e", _DUE_DAYS_JS, os.path.join(os.path.dirname(HERE), "remitwatch", "static"),
+                            json.dumps({"today": today, "rows": dated, "work_types": insights.WORK_TYPES, "claim_kinds": {},
+                                        "work_again": states.WORK_AGAIN, "late_kind_rules": list(states.LATE_KIND_RULES), "labels": {}})],
+                           capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stdout + r.stderr
+        for got in json.loads(r.stdout):
+            assert got["l1"].endswith(got["day"]), got
+    # a routine-rate review by its claims in range, never the stored target
+    assert api.file_by_day(row("open", "2026-01-01"), today, own="2027-01-05") == "2027-01-05"
+    # Today's counts (states.last_day) never date an open row before the day it shows (a row let go by the skin substitute
+    # policy is in none of them)
+    for r, want in cases:
+        if r["state_rule"] == states.SKIN_RULE:
+            continue
+        lday = states.last_day(r["appeal_deadline"], r["legal_deadline"], today, r["closes_on"] or r["late_until"])
+        if lday and lday >= today and want:
+            assert want <= lday, (r, want, lday)

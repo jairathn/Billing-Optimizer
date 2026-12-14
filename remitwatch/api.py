@@ -2118,6 +2118,37 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
     return StreamingResponse(chunks(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=remitwatch-findings.csv"})
 
 
+def file_by_day(r: dict, today: str, own: str | None = None) -> str | None:
+    """The day a Worklist row is dated by, as its Due column shows it (static/desk.js dueOf and rowDay), for the export's
+    File by and its order. `own` is the row's own day where it is not the stored target (a routine-rate review's claims in
+    range). An item past its own date and the payer's own limit, open only under a later window (states' open_late), by
+    that window's last day; let go by the owner's skin substitute policy, the last day still open; else our target while it
+    is open, then the payer's own limit while it is open (the last chance), then a later window the run named (closes_on)
+    while it is open, whatever rule keeps the item in Work now (a person's Started, a follow-up with nothing sent:
+    states.LATE_KIND_RULES); once every window has closed, the last of them. The export dated a row by its later window
+    under open_late alone, so after a person's Started its File by fell back to the target that had passed while the row,
+    Ask and Today's counts said the later window's last day (the review of the merge, 14 Dec 2026, N1)."""
+    def day(x: Any) -> str | None:
+        return str(x)[:10] if x else None
+    own_day, legal, closes, late = day(own) or day(r.get("appeal_deadline")), day(r.get("legal_deadline")), \
+        day(r.get("closes_on")), day(r.get("late_until"))
+    from .states import SKIN_RULE
+    if r.get("state_rule") == "open_late" and (late or closes):
+        return closes or late
+    if r.get("state_rule") == SKIN_RULE:
+        days = sorted(d for d in (own_day, legal, closes or late) if d)
+        still = [d for d in days if d >= today]
+        return (still or days or [None])[-1]
+    if not own_day:
+        return None
+    for d in (own_day, legal):
+        if d and d >= today:
+            return d
+    if closes and closes > own_day and closes >= today:
+        return closes
+    return max((d for d in (legal, closes) if d and d > own_day), default=own_day)
+
+
 def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) -> StreamingResponse:
     """The worklist as the page shows it: the date it must be done by, the kind of work, what happened and what to do in
     plain words, the amount (a routine-rate pattern's claims in the date range), the status in the page's words."""
@@ -2136,13 +2167,11 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) 
         evidence.update((x["finding_id"], x["evidence"]) for x in rows(
             f"SELECT finding_id, evidence FROM findings WHERE finding_id IN ({','.join('?' * len(part))})", tuple(part)))
 
+    today = _day(0)
+
     def file_by(r: dict) -> str | None:
-        # the day the row's Due column shows (desk.js dueOf): a routine-rate pattern's claims in range by theirs; an item past
-        # its own date and open only under a later window by that window's last day (states.last_day: closes_on), never the
-        # target date that passed (review of 11 Dec 2026); else the target date
-        if r.get("state_rule") == "open_late" and (r.get("late_until") or r.get("closes_on")):
-            return r.get("closes_on") or r.get("late_until")
-        return each.get(r["finding_id"], (0, None, 0))[1] or r.get("appeal_deadline")
+        # the day the row's Due column shows (file_by_day); a routine-rate pattern's own day is its claims' in range
+        return file_by_day(r, today, own=each.get(r["finding_id"], (0, None, 0))[1])
     # the owner's work after every item a biller works, as the page lists it (detect.OWNER_WORK_SIGNALS), its kind of work
     # said as "For the owner"
     data.sort(key=lambda r: (r.get("signal") in OWNER_WORK_SIGNALS, file_by(r) is None, file_by(r) or "", -(r.get("shortfall_cents") or 0)))
