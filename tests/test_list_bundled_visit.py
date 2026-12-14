@@ -167,3 +167,37 @@ def test_p1_a_persons_work_decides_before_the_check_of_the_note(world):
     r = visit_item(store, pcn)
     assert r["state_rule"] != "preop_visit" and r["work_state"] == "waiting", brief([r])
     assert (r["shortfall_cents"] or 0) > 0, brief([r])
+
+
+def test_p1_a_persons_started_keeps_the_check_of_the_note(world):
+    """The release review's critic-3. A person presses Started on the check of the note (starting to read it). The next run
+    kept the Started but dropped the check: the visit's $110.00 at stake again, "Appeal to ...: Modifier 57: the decision
+    ... was made at this visit", the packet and Mark sent, which is what the check found unlikely. A person's Started
+    keeps the check: $0 in the list and the drawer, its words and its choices (Let go, or a corrected claim with 25, or the
+    appeal with the note), the Started named on top. A person's Sent still decides (the test above)."""
+    store, _lg = world
+    pcn = p1_world(store, n=25)
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    store.conn.row_factory = None
+    before = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
+    assert r["state_rule"] == "preop_visit" and before["route"] == "decide", brief([r])
+    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "reading the note", None, "Biller One",
+                                at=f"{TODAY}T15:00:00+00:00")
+    store.conn.commit()
+    # at once, before the next run, the drawer keeps the check
+    store.conn.row_factory = None
+    now = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
+    assert (now["route"], now["action"], now["expected_cents"]) == ("decide", before["action"], 0), now["action"]
+    nxt_day = (dt.date.fromisoformat(TODAY) + dt.timedelta(days=1)).isoformat()
+    run(store, nxt_day)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "preop_visit", 0), brief([r])
+    assert r["state_basis"].startswith("Started by Biller One on Aug 3, 2026. Check the note first"), r["state_basis"]
+    assert insights.work_type(r["signal"], r["actionable"], r["carc"], r["state_rule"]) == "check"
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=nxt_day)["next_step"]
+    assert (nxt["route"], nxt["expected_cents"]) == ("decide", 0), (nxt["route"], nxt["action"])
+    assert (nxt["action"], nxt["steps"], nxt["buttons"]) == (before["action"], before["steps"], before["buttons"]), nxt["action"]
+    assert "build_packet" not in nxt["buttons"] and not nxt["appeal_ok"], nxt["buttons"]
+

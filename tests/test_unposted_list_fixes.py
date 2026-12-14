@@ -1616,3 +1616,33 @@ def test_a_claim_with_no_ema_claim_and_a_charge_still_standing_stays_a_payment_t
     assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 28936)], said(store, tk)
     d = _drawer(store, got[0], "2026-06-05")
     assert d["route"] == "post" and F.claim_id(3) in d["text"] and "voided" not in d["text"], d["text"]
+
+
+@pytest.mark.parametrize("case", ["backed_out", "voided"])
+def test_a_persons_started_on_the_check_keeps_the_check_and_its_words(world, tmp_path, case):
+    """The release review's critic-3. A person presses Started on a payment a person reversed in EMA (check for a refund
+    first) or on one whose EMA charge was voided (decide: reinstate and post, or refund). The next run kept the Started
+    but dropped the check: "Post the rest of the payment", or "post it", as if the check were done. The check's outcome is
+    not the signal's own step (a refund to the payer, or a voided charge, leaves nothing to post), so a person's Started
+    keeps the check: Check first, its words and amount, the Started named on top. A put-back item's check (hindsight),
+    whose way to its own work is a Started, is tests/test_trace_net.py's."""
+    from remitwatch import actions
+    store, lg = world
+    tk, rows, ar = _harbor(store) if case == "backed_out" else _voided(store)
+    rule, today, cents = (("post_backed_out", "2026-11-10", 4280) if case == "backed_out" else ("post_charge_voided", "2026-06-05", 28936))
+    load(store, lg, tmp_path, rows, ar)
+    run(store, today=today)
+    (f,) = listed(store, tk)
+    assert (f["state_rule"], f["shortfall_cents"]) == (rule, cents), said(store, tk)
+    before = _drawer(store, f, today)
+    assert actions.apply_status(store.conn, f["finding_id"], "in_progress", "checking it", None, "Biller One", at=f"{today}T15:00:00+00:00")
+    store.conn.commit()
+    nxt = (dt.date.fromisoformat(today) + dt.timedelta(days=1)).isoformat()
+    run(store, today=nxt)
+    (f,) = listed(store, tk)
+    assert (f["status"], f["work_state"], f["state_rule"], f["shortfall_cents"]) == ("in_progress", "work_now", rule, cents), said(store, tk)
+    assert f["state_basis"].startswith("Started by Biller One on "), f["state_basis"]
+    d = _drawer(store, f, nxt)
+    assert (d["route"], d["expected"], d["kind"]) == ("decide", cents, "check"), d
+    assert d["text"] == before["text"] and d["buttons"] == before["buttons"], (d["text"], before["text"])
+    assert d["sentence"].strip() == before["sentence"].strip(), (d["sentence"], before["sentence"])

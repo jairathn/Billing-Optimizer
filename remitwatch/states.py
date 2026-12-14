@@ -6991,6 +6991,28 @@ def _skin_policy(fx: dict, res: dict) -> None:
     res["skin_scope"] = scope
 
 
+# The check-first states whose check leads somewhere other than the item's own first step: a pre-op visit (let go, or a
+# corrected claim with 25), a patient's credit (a refund to the patient, never the payer), a payment a person reversed in
+# EMA (post it again only if no refund went to the payer) and a payment whose EMA charge was voided (reinstate and post, or
+# refund). A person's Started on one is the check under way: the item keeps the check (_started_check), never the signal's
+# own step at full dollars (the release review's critic-3). A check whose finding leads to the item's own work keeps the
+# Started as the way to it (hindsight's put-back item: "a person who finds nothing settled it presses Started")
+STARTED_KEEPS_CHECK = frozenset({"post_backed_out", "post_charge_voided", PREOP_RULE, PATIENT_SIDE_CREDIT_RULE})
+
+
+def _started_check(fx: dict, today: str) -> dict | None:
+    """The state the automatic rules give an item a person Started, read as To do with no person's status line, when it is a
+    check of STARTED_KEEPS_CHECK in Work now (its words, its size, its proof rows); else None, and the person's Started
+    decides as before. Nothing of the person's is overwritten: the item stays Started, in Work now, and says so."""
+    f = fx["item"]
+    rw = fx.get("rw") or {}
+    auto = _decide(dict(fx, item=dict(f, status="open"),
+                        rw=dict(rw, events=[e for e in rw.get("events") or [] if e.get("kind") != "manual"], report=None)), today)
+    if auto.get("work_state") == "work_now" and auto.get("rule") in STARTED_KEEPS_CHECK:
+        return auto
+    return None
+
+
 def _decide(fx: dict, today: str) -> dict:
     f = fx["item"]
     ctx = fx["ctx"]
@@ -7147,8 +7169,17 @@ def _decide(fx: dict, today: str) -> dict:
     if st == "in_progress" and person_started(events):
         res["person"] = True
         base = f"Started by {who} on {day(when)}"
-        return put("work_now", "person_started", base + (f".{conflict}" if conflict else ""),
-                   [e for e in ev if e["kind"] == "started"][-1:])
+        started_rows = [e for e in ev if e["kind"] == "started"][-1:]
+        chk = _started_check(fx, today)
+        if chk is not None:
+            # a check whose outcome is not the item's own first step (STARTED_KEEPS_CHECK): the person's Started is the check
+            # under way, so the item keeps the check's words, route and size, the Started named on top (the release review's
+            # critic-3: the next run showed the signal's own step, an appeal or a payment to post, at full dollars)
+            chk.update(person=True, appeal_block=None)
+            chk["state_basis"] = (f"{base}. {chk.get('state_basis') or ''}".rstrip(" .") + (f".{conflict}" if conflict else ""))[:300]
+            chk["evidence"] = list(chk.get("evidence") or []) + started_rows
+            return chk
+        return put("work_now", "person_started", base + (f".{conflict}" if conflict else ""), started_rows)
     if st == "in_progress":
         # Started by the run, not a person (detect.save's via_bill: the payer's answer to a claim a person was chasing starts
         # Started, a new matter). Nobody decided anything on this item: the automatic states decide it as if it were To do
