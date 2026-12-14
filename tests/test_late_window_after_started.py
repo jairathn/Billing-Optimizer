@@ -381,6 +381,10 @@ def test_the_exports_file_by_is_the_day_the_rows_due_column_shows():
             assert got["l1"].endswith(got["day"]), got
     # a routine-rate review by its claims in range, never the stored target
     assert api.file_by_day(row("open", "2026-01-01"), today, own="2027-01-05") == "2027-01-05"
+    # a row waiting on the payer with a follow-up date: its Due column shows the follow-up, its File by the day to file by
+    # (the two rows the operations guide names as differing from the column)
+    waiting = dict(row("work_waiting", "2027-01-20", "2027-03-01", "2027-03-01"), work_state="waiting", follow_up_on="2026-12-28")
+    assert api.file_by_day(waiting, today) == "2027-01-20"
     # Today's counts (states.last_day) never date an open row before the day it shows (a row let go by the skin substitute
     # policy is in none of them)
     for r, want in cases:

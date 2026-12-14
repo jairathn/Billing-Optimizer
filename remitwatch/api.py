@@ -2119,9 +2119,12 @@ def findings_csv(signal: Optional[str] = None, category: Optional[str] = None, p
 
 
 def file_by_day(r: dict, today: str, own: str | None = None) -> str | None:
-    """The day a Worklist row is dated by, as its Due column shows it (static/desk.js dueOf and rowDay), for the export's
-    File by and its order. `own` is the row's own day where it is not the stored target (a routine-rate review's claims in
-    range). An item past its own date and the payer's own limit, open only under a later window (states' open_late), by
+    """The day a Worklist row is dated by, as its Due column shows it (static/desk.js dueOf and rowDay) for every item a
+    biller files, for the export's File by and its order. `own` is the row's own day where it is not the stored target (a
+    routine-rate review's claims in range: the export passes the first of them still open whatever the filter, while the
+    page shows it, as next_deadline, only under a deadline filter). A row waiting on the payer with a follow-up date shows
+    that date in its Due column; its File by stays the day to file by (the merge review of 14 Dec 2026, C). An item past
+    its own date and the payer's own limit, open only under a later window (states' open_late), by
     that window's last day; let go by the owner's skin substitute policy, the last day still open; else our target while it
     is open, then the payer's own limit while it is open (the last chance), then a later window the run named (closes_on)
     while it is open, whatever rule keeps the item in Work now (a person's Started, a follow-up with nothing sent:
