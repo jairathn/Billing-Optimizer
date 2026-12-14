@@ -2501,7 +2501,11 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
             ls = lines_of.get(ck) or []
             kept = paid - sum(lp for *_l, lp in ls)        # any part of the claim's payment its lines do not carry
             for lk, code, svc, lp in ls:
-                x["items"].add((str(code or ""), str(svc or "")))
+                if lp > 0:
+                    # the lines this payment paid (own_overs). Never one it lists at $0: a payer lists the line another
+                    # payment paid (a duplicate denied), and that payment's money EMA filed there under this check is never
+                    # this payment's own (the review of 11 Dec 2026, its fifth pass)
+                    x["items"].add((str(code or ""), str(svc or "")))
                 k = lp - taken_after(lk, day, lp) if lp > 0 else lp
                 if lp > 0 and k < lp:
                     x["kept_all"] = False   # a later takeback of the payer took part of this line

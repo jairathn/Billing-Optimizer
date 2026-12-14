@@ -886,13 +886,16 @@ dropped.
   another payment's money filed under this number (that payment is offset by it, as by any check of the payer) or a
   claim's money posted on the wrong claim. So a bonus never makes a check whose claims EMA posted in full read short,
   and a bonus the payer takes back on the same remittance never hides a claim's money. A bonus EMA posted on a line the
-  check paid stays in the check's sum, so it does not hide what another claim lacks, and a payment whose money EMA filed
-  on a claim of the bonus's check is offset by that check, as by any check of the payer. The check alone cannot always
-  tell the bonus from other money on its claims: when EMA put the bonus on a line the check did not pay, or the check's
-  own claims lack money too, what is listed can be off by up to the bonus, and an item can name the other payment's
-  claim instead of the claim that lacks the money. A check whose claims EMA holds once the bonus is left out leaves Work
-  now on purpose. The audit judges each check whole the same way, and counts the bonus on a check EMA never posted
-  apart, on the payments row with its dollars ("confirm the check was deposited"), never as a line.
+  check paid more than $0 stays in the check's sum, so it does not hide what another claim lacks. A line the check lists
+  at $0 is not its own: the payer may list a line another payment paid (denied as a duplicate), and that payment's money
+  EMA filed there under this check is that payment's. A payment whose money EMA filed on a claim of the bonus's check is
+  offset by that check, as by any check of the payer. The check alone cannot always tell the bonus from other money on
+  its claims: when EMA put the bonus on a line the check did not pay, when another payment paid a line of the same code
+  and date on that claim, or when the check's own claims lack money too, what is listed can be off by up to the bonus,
+  and an item can name the other payment's claim instead of the claim that lacks the money. A check whose claims EMA
+  holds once the bonus is left out leaves Work now on purpose. The audit judges each check whole the same way, and
+  counts the bonus on a check EMA never posted apart, on the payments row with its dollars ("confirm the check was
+  deposited"), never as a line.
 - **Each check judged whole.** Then each check is judged whole, as detection's own check of unposted payments (C4) judges
   a payment: what the 835's claims under the check's number paid against EMA's insurance postings under that number. A
   line's money is money to post only as far as the checks that paid it are short, after what their claims explain (C4's

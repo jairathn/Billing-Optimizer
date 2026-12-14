@@ -528,6 +528,47 @@ def test_a_bonus_ema_posted_on_its_own_line_beside_another_payments_money_stays_
     assert (s["bonus_n"], s["bonus_cents"]) == ((0, 0) if bonus_posted else (1, 4000)), s
 
 
+@pytest.mark.parametrize("bonus_posted, claim2, want", [(False, 0, 5000), (True, 0, 5000), (True, 30, 8000)],
+                         ids=["bonus_not_posted", "bonus_on_its_line", "bonus_on_its_line_claim_2_short"])
+def test_a_line_the_bonus_check_paid_nothing_is_never_its_own_line(world, tmp_path, bonus_posted, claim2, want):
+    """The case above, but check 2 also lists claim 1's 99214 at $0 (CO-18: the payer lists the line payment B paid before,
+    a duplicate). Check 1 (payment B) pays the 99214 $220; EMA holds $120 of it under check 1 and $50 under check 2, and
+    lacks the other $50. Check 2 (payment A) pays the 99213 $100 and the fund's $40 bonus, which EMA posted on the 99213
+    ($140). The own-line reading counted every line A's claim lists, the $0 one too, so B's $50 on the 99214 read as A's
+    own: claim 1's excess on A's lines was $90, not the bonus, the bonus was left out, check 2 read over by $90 and offset
+    all but $10 of B, and B's $50 went unlisted (with claim 2 $30 short too, $40 listed of the $80 EMA lacks). A line A
+    paid nothing is never A's own line: B's money there stays B's, the bonus stays in check 2's sum, and B is listed for
+    its $50, as when A's claim does not list the 99214."""
+    store, lg = world
+    tk_b = remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer=FUND,
+                 claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 300, 220, [("CO", "45", 80)])]}])
+    claims_a = [{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)]),
+                                                 ln("99214", 300, 0, [("CO", "18", 300)])]},
+                bonus("QUALITYBONUS", 40)]
+    if claim2:
+        claims_a.append({"pcn": F.claim_id(2), "lines": [ln("99212", 120, 60, [("CO", "45", 60)])]})
+    tk_a = remit(store, trace=F.check_no(2), paid_on="2026-04-02", payer=FUND, claims=claims_a)
+    rows = [charge(F.link_no(1), cpt="99214", amount=300, status="Payment Pending"),
+            charge(F.link_no(1), cpt="99213", amount=150, status="Payment Pending"),
+            pay(F.link_no(1), F.check_no(1), 120, cpt="99214", posted=D(2026, 3, 23)),
+            pay(F.link_no(1), F.check_no(2), 140 if bonus_posted else 100, cpt="99213", posted=D(2026, 4, 4)),
+            pay(F.link_no(1), F.check_no(2), 50, cpt="99214", posted=D(2026, 4, 4)), later()]
+    if claim2:
+        rows += [charge(F.link_no(2), cpt="99212", amount=120, status="Payment Pending"),
+                 pay(F.link_no(2), F.check_no(2), claim2, cpt="99212", posted=D(2026, 4, 4))]
+    load(store, lg, tmp_path, rows, pairs(1, 2) if claim2 else pairs(1))
+    run(store)
+    got = listed(store, tk_a) + listed(store, tk_b)
+    assert sum(f["shortfall_cents"] for f in got) == want, (said(store, tk_a), said(store, tk_b))
+    if not claim2:
+        assert listed(store, tk_a) == [], said(store, tk_a)
+        assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk_b)] == [("post_payment", 5000)], said(store, tk_b)
+        d = _drawer(store, listed(store, tk_b)[0], "2026-05-03")
+        assert d["expected"] == 5000 and "$50.00" in d["text"], d["text"]
+    s = summary(store)
+    assert (s["bonus_n"], s["bonus_cents"]) == ((0, 0) if bonus_posted else (1, 4000)), s
+
+
 @pytest.mark.parametrize("bonus_posted", [False, True], ids=["bonus_not_posted", "bonus_on_its_line"])
 def test_the_audits_whole_check_reads_the_bonus_on_the_checks_own_line_as_detection_does(world, tmp_path, bonus_posted):
     """The weekly self-audit's whole-check reading (selfcheck._whole_checks) holds a bonus where detection does. Check 2

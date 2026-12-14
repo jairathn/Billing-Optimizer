@@ -209,3 +209,46 @@ def test_a_bonus_and_a_claims_money_on_one_claim_leave_the_rest_to_post(kind):
     assert got == [("ZZ00T0962|2026-08-20|99212", "posted_short", 2000)], got
     moved = a["rows"].get("posted_elsewhere") or {}
     assert (moved.get("moved_n"), moved.get("moved_cents")) == (1, 1000), moved
+
+
+@pytest.mark.parametrize("zero_line", [False, True], ids=["claim_lists_its_own_line", "claim_lists_a_line_at_0"])
+def test_a_line_the_check_paid_nothing_never_holds_its_bonus(kind, zero_line):
+    """The audit's whole-check reading on detection's own-line rule (ema_checks.bonus_on_claims): a check pays bill 991's
+    99213 $100, bill 992's 99212 $60 and the payer's $40 bonus. EMA posted bill 992's $60 under a paper number (money
+    posted elsewhere, none to post), and under the check $140 on bill 991's 99213 (its $100 and the bonus, on the line
+    the check paid) and $50 on bill 991's 99214, another payment's money. The bonus is on the check's own line: the check
+    is judged whole with it, $200 against EMA's $190. Where the check also lists the 99214 at $0 (CO-18: the payer lists a
+    line another payment paid), the own-line reading counted that line too: the $50 read as the check's own, the bonus
+    was left out, and the check read $160 against $190, over-posted by the other payment's money. A line the check paid
+    nothing is never its own line: the same $200."""
+    c = kind.conn
+    span(c)
+    tk = check(c, "2026-09-01", [("ZZ00T0991", SVC2, "99213", 100), ("ZZ00T0992", SVC2, "99212", 60)])
+    if zero_line:
+        ck = f"{tk}-C0"
+        c.execute("""INSERT INTO lines (line_key, claim_key, transaction_key, procedure_code, charge_cents, paid_cents, allowed_cents,
+                     paid_units, service_date, patient_control_number, claim_status_code, payer_name, payer_id, payment_date)
+                     SELECT ?, claim_key, transaction_key, '99214', 30000, 0, 0, 1, service_date, patient_control_number,
+                            claim_status_code, payer_name, payer_id, payment_date FROM lines WHERE line_key = ?""",
+                  (f"{ck}-L1", f"{ck}-L0"))
+        c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
+                     VALUES (?,?,?,?,?,?,?)""", (tk, ck, f"{ck}-L1", "line", "CO", "18", 30000))
+        c.execute("UPDATE claims SET charge_cents = charge_cents + 30000 WHERE claim_key = ?", (ck,))
+    bonus_claim(c, tk, "QUALITYBONUS", 40)
+    ema_check(c, "CHK-991", "2026-09-05", "2026-09-05", trace_key=tk, cents=19000)
+    ema_line(c, 991, svc=SVC2, cpt="99213", bill="ZZ00T0991", charges=15000, ins_charges=15000, ins_paid=14000, balance=1000,
+             status_class="paid")
+    ema_line(c, 991, svc=SVC2, cpt="99214", bill="ZZ00T0991", charges=30000, ins_charges=30000, ins_paid=5000, balance=25000,
+             status_class="pending")
+    ema_line(c, 992, svc=SVC2, cpt="99212", bill="ZZ00T0992", ins_paid=6000, balance=9000, status_class="pending")
+    for link, bill in ((991, "ZZ00T0991"), (992, "ZZ00T0992")):
+        c.execute("INSERT INTO ema_link_map (link, bill) VALUES (?, ?)", (link, bill))
+    payment(c, 991, "2026-09-05", 14000, svc=SVC2, cpt="99213", check="CHK-991", in_835=1)
+    payment(c, 991, "2026-09-05", 5000, svc=SVC2, cpt="99214", check="CHK-991", in_835=1)
+    payment(c, 992, "2026-09-08", 6000, svc=SVC2, cpt="99212", check="PAPER00077", in_835=0)
+    kind.reopen()
+    of, checks = sc._whole_checks(kind.conn, [tk])
+    got = checks[of[tk]]
+    assert (got["paid"], got["posted"], got["full"]) == (20000, 19000, False), got
+    audit(kind.conn, AFTER)
+    assert gaps(kind.conn, "not_posted") == [], gaps(kind.conn, "not_posted")
