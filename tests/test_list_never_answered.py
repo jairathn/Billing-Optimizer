@@ -873,6 +873,59 @@ def test_m1_a_claim_rejected_before_it_reached_the_plan_has_no_answer_of_the_pla
     s.close()
 
 
+def _paid_on_an_earlier_submission(s, plan: tuple, n: int, paid: float) -> None:
+    """`plan`'s answer, as the second payer, to an earlier submission of claim `n`'s bill (its claim id with C000), paying
+    `paid` in all on its 17000 and 99212 of March 5."""
+    from tests.test_sweep_fix3 import ln, remit
+    half, s5 = round(paid / 2, 2), VISIT.isoformat()
+    remit(s, trace=f"88{n:03d}01", paid_on="2026-03-25", payer=plan[0], payer_id=plan[1], claims=[
+        {"pcn": F.claim_id(n)[:-4] + "C000", "cfi": "MC", "status": "2",
+         "lines": [ln("17000", 110, half, [("OA", "23", 110 - half)], svc=s5),
+                   ln("99212", 120, paid - half, [("OA", "23", 120 - paid + half)], svc=s5)]}])
+    s.conn.commit()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["nothing_owed_paid_all", "two_rates_paid_all", "nothing_owed_paid_part"])
+def test_m1_the_medicaid_counts_are_only_of_claims_that_stay_listed(tmp_path, kind, monkeypatch, case):
+    """The seventh review (NF1): the Data tab and Ask say the claims the Medicaid rule counts stay on the Work now list, but
+    the rule counted a claim before the later steps that can still drop it. (nothing_owed_paid_all) The judges' claim
+    (the plan's own rate finds $0 owed on the $43.00 share), and the plan paid $43.00 on an earlier submission of the same
+    bill: that payment covers the claim's size, so it is not listed (as on f6f2d07), and it was still counted among the
+    claims kept on the list for a check. (two_rates_paid_all) The same with a plan whose 2026 lines show the 99212 at two
+    rates and a $16.25 share the plan paid on an earlier submission: counted as a claim the two-rate check kept at the
+    share. Now neither is counted. (nothing_owed_paid_part) The control: the plan paid $20.00 on the earlier submission,
+    the claim is listed at the $23.00 left, as on f6f2d07, and counted with its $43.00 share."""
+    if case == "two_rates_paid_all":
+        s, lg = m1_world(tmp_path, kind, monkeypatch, n=98, second=ANM, first_paid=(30.00, 35.00), contractual=(72.50, 76.25),
+                         left="16.25", later=None, second_ema=AKY_EMA, cc="PPO", sent_to=ANM_KY)
+        m1_later(s, tmp_path, ANM, full=False, rows=M1_ALL_ZERO, cc="PPO")
+        low_own(s, tmp_path, plan=ANM, n=10, rates=("38.00", "29.00"))
+        _paid_on_an_earlier_submission(s, ANM, 98, 16.25)
+        n = 98
+    else:
+        s, lg = m1_world(tmp_path, kind, monkeypatch)
+        _paid_on_an_earlier_submission(s, MCD, 77, 43.00 if case == "nothing_owed_paid_all" else 20.00)
+        n = 77
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    cid = F.claim_id(n)
+    from remitwatch import selfcheck
+    panel = selfcheck.panel(s.conn)
+    if case.endswith("paid_all"):
+        assert cid not in listed and det.ema_counts.get("open_claim_own_payer_paid_all") == 1, dict(det.ema_counts)
+        assert not any(det.ema_counts.get(k) for k in ("open_claim_medicaid_nothing_owed", "open_claim_medicaid_nothing_owed_cents",
+                                                       "open_claim_medicaid_two_rates", "open_claim_medicaid_two_rates_cents")), \
+            dict(det.ema_counts)
+        assert panel.get("medicaid_nothing_owed") is None, panel.get("medicaid_nothing_owed")
+        s.close()
+        return
+    item = listed.get(cid)
+    assert item is not None and item["shortfall_cents"] == 2300, (item and item["shortfall_cents"], dict(det.ema_counts))
+    assert panel.get("medicaid_nothing_owed") == {"n": 1, "cents": 4300}, panel.get("medicaid_nothing_owed")
+    assert det.ema_counts.get("open_claim_medicaid_nothing_owed_cents") == 4300, dict(det.ema_counts)
+    s.close()
+
+
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("case", ["named_full", "unnamed_full", "unnamed_more", "unnamed_less", "no_extra"])
 def test_m1_an_answer_under_the_plans_name_and_id_that_names_no_state_is_read_by_the_guard(tmp_path, kind, monkeypatch, case):

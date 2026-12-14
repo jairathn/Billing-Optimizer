@@ -11173,6 +11173,10 @@ class Detector:
                                    f"payer left ${left / 100:,.2f}{paid_}; EMA leaves ${max(0, ev['ema_open_cents']) / 100:,.2f} open "
                                    "(the rest was written off with no answer from this payer): check the payer's portal before "
                                    "you send it again or let it go")
+        # the Medicaid rule's counts (meta ema:wiring), {key: the share's cents, or None for a count alone}: added only once
+        # the claim is listed, after the steps below that can still take it off (another payer's or the plan's own earlier
+        # payment covering it), as the Data tab and Ask say they are claims kept on the list (the seventh review, NF1)
+        m_counts: dict[str, int | None] = {}
         if kind == "medicaid" and (ev.get("sent_as") or cd.get("ema_second")) and expected:
             # a Medicaid plan as a later payer pays up to its own rate less what the payers before it paid, service by service,
             # never the whole share they left (its secondary answers pay its allowed amount less that payment, CO-23; the
@@ -11205,13 +11209,12 @@ class Detector:
                 # the claim keeps the share because the plan's lines of a year show a code at two rates (the fifth review,
                 # N4): counted with the share's dollars (meta ema:wiring), so the check's reach can be measured on real data
                 # before the rule's figures are trusted to take claims off the list (the sixth review, N7)
-                self.ema_counts["open_claim_medicaid_two_rates"] += 1
-                self.ema_counts["open_claim_medicaid_two_rates_cents"] += max(0, int(expected if share is None else share))
+                m_counts["open_claim_medicaid_two_rates"] = max(0, int(expected if share is None else share))
             how = self._medicaid_later_answers(grp, ids=plan_ids, names=plan_names) if mr is not None else None
             if how is not None and (how["full"] or how["more"] or how["less"] < self.MEDICAID_LATER_MIN):
                 # the plan's own answers as a later payer do not show that it pays so (or show it pays the whole share, or
                 # more than its rate less the payment: N1): the size stays the share, as before, counted for the maintainers
-                self.ema_counts["open_claim_medicaid_rule_unproven"] += 1
+                m_counts["open_claim_medicaid_rule_unproven"] = None
                 mr = None
             if mr is not None and (share is None or mr["owed_cents"] < share):
                 # the rule's figure is below the share the payer before it left (or no share is known to set it against). In
@@ -11234,8 +11237,7 @@ class Detector:
                 if mr is not None and mr["owed_cents"] <= 0:
                     # counted with the share's dollars (meta ema:wiring) for the Data tab: claims on which the plan's own
                     # rate finds nothing owed, kept on the list for that check
-                    self.ema_counts["open_claim_medicaid_nothing_owed"] += 1
-                    self.ema_counts["open_claim_medicaid_nothing_owed_cents"] += max(0, int(expected if share is None else share))
+                    m_counts["open_claim_medicaid_nothing_owed"] = max(0, int(expected if share is None else share))
                 mr = None
             if mr is not None:
                 mr["later_answers"] = how
@@ -11316,6 +11318,10 @@ class Detector:
             # sized in part: its size is its lines' own sum, which leaves these out (named with their charges). A size
             # another figure set (what the payer before it left, the claim's charges) covers every line: nothing left out
             ev["unsized_lines"] = unsized
+        for count, cents in m_counts.items():
+            self.ema_counts[count] += 1
+            if cents is not None:
+                self.ema_counts[count + "_cents"] += cents
         if rejected or unsent:
             made = f" (bill made {sent})" if cd["basis"] == SENT_BILLED else ""
             title = (f"In EMA's print batch, never sent to {grp}{made}: {label}" if unsent else
