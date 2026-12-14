@@ -1771,6 +1771,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
         return done(f"Overpaid: {st['state_basis']} {_refs(ns)}.", ns, "proven" if ns else "one_source")
     if sig == "REMIT_NOT_POSTED" or rule == "post_payment":
         ns = _mark(rows, "own_remit")
+        ev_ = S._ev(f)
+        if sig == "REMIT_NOT_POSTED" and ev_.get("short") and ev_.get("missing_claims"):
+            # a payment EMA posted short, claim by claim (the judge read of 11 Dec 2026)
+            return done(_posted_short_sentence(f, ev_, ns), ns, "proven" if ns else "one_source")
         paid = f.get("paid_cents") or f.get("shortfall_cents")
         return done(f"The 835 paid {usd(paid)} {_refs(ns)}, but EMA never posted it.", ns, "proven" if ns else "one_source")
     if sig == "SECONDARY_NOT_BILLED":
@@ -3622,6 +3626,8 @@ def _post_step(f: dict, fx: dict, st: dict):
                  "Then mark it posted."]
         return action, steps, "Payment poster", None, "Fix it when convenient: nothing is owed back, the credit misstates the A/R"
     ev = S._ev(f)
+    if f.get("signal") == "REMIT_NOT_POSTED" and ev.get("short") and ev.get("missing_claims"):
+        return _posted_short_step(f, ev)
     paid = f.get("paid_cents") or f.get("shortfall_cents")
     trace = ev.get("trace_tail") or next((x.get("check_tail") for x in S.own_rows(fx) if x.get("check_tail")), None)
     action = (f"Post the payment in EMA: {grp} paid {usd(paid)} on {day(f.get('payment_date'))}"
@@ -3629,7 +3635,248 @@ def _post_step(f: dict, fx: dict, st: dict):
     steps = ["Find the deposit on the bank statement (or the payer's portal) for that date and amount.",
              "Post each claim line of the remittance in EMA under that trace: payment, contractual adjustment and patient share as the 835 shows.",
              "If EMA posted it under another number, correct the number; if it never arrived, ask the payer to reissue it."]
+    bonus = int(ev.get("bonus_cents") or 0) if f.get("signal") == "REMIT_NOT_POSTED" else 0
+    if bonus:
+        # ema_checks: a payer's bonus beside the claims is never part of the money to post, but it moves the deposit
+        dep = f" The deposit is {usd(ev.get('deposit_cents'))}." if ev.get("deposit_cents") is not None else ""
+        steps[0] = (steps[0][:-1] + ": " + (f"it also carries the payer's bonus of {usd(bonus)}" if bonus > 0 else
+                                             f"the payer took {usd(-bonus)} of an earlier bonus back from it")
+                    + f", outside any claim, which EMA does not post to a claim.{dep}")
     return action, steps, "Payment poster", None, "Post it now: the deposit is in the bank and nobody else will find it"
+
+
+# A payment EMA posted short, claim by claim (ema_checks._claims_unposted's 'missing_claims', the judge read of 11 Dec 2026):
+# the claims it lacks are named, each with its own step, so the poster never reconciles a whole check to find one claim
+NAMED_STEPS = 8
+
+
+def _payer_words(f: dict) -> str:
+    """The payer as a biller knows it: its group, or within a group of many payers (the supplements, the TPAs) its name."""
+    from .ema_checks import MANY_PAYER_GROUPS
+    grp = f.get("payer_group") or ""
+    return (f.get("payer_name") or grp or "the payer") if grp in MANY_PAYER_GROUPS or not grp else grp
+
+
+def _claim_words(m: dict) -> str:
+    """'claim <id> (<codes>, service <date>)' for a claim a payment's item names (ema_checks._missing_claim)."""
+    bits = [", ".join(m.get("codes") or [])] if m.get("codes") else []
+    if m.get("svc"):
+        bits.append(f"service {day(m['svc'])}")
+    return f"claim {m.get('claim') or '(no claim id on the 835)'}" + (f" ({', '.join(bits)})" if bits else "")
+
+
+def _back_out_words(m: dict, payer: str) -> str:
+    """What happened to a payment's money on a claim a person backed out of EMA (ema_checks._person_back_out)."""
+    took = int(m.get("backed_out_cents") or m.get("cents") or 0)
+    words = (f"On {_claim_words(m)}, EMA posted {usd(m.get('posted_cents') or m.get('cents'))} of {_poss(payer)} payment on "
+             f"{day(m.get('posted_on'))}, and a person reversed {usd(took)} under the same check on {day(m.get('backed_out_on'))}. "
+             f"No 835 from {payer} took it back")
+    if took > int(m.get("cents") or 0) + 100:
+        words += f", and {usd(m.get('cents'))} of it is posted under no other number"
+    return words + "."
+
+
+def _back_out_check(m: dict, payer: str, lacks: bool = False) -> str:
+    """The check a person's back-out asks for before anything is posted: a refund to the payer, or a reversal by mistake.
+    A later payer's request to reprocess goes with the first payer's newest answer (ema_checks._first_answer). With
+    `lacks` (EMA holds part of the claims' money elsewhere, and a step after the claims says where: _held_elsewhere_step),
+    it never says to post the claim's money again in full (the review of 11 Dec 2026: doing both would over-post the
+    check)."""
+    fp = m.get("first_payer") or {}
+    with_ = ""
+    if fp.get("date"):
+        first = S._grp_kind(fp.get("payer"))[0] if fp.get("payer") else "the first payer"
+        share = f", {usd(fp.get('patient_cents'))} left on the patient" if fp.get("patient_cents") else ""
+        with_ = f", and send it the first payer's newest answer ({first}, {day(fp['date'])}{share})"
+    if lacks:
+        return (f"Check that reversal in EMA. If no refund went to {payer}, the claim lacks its {usd(m.get('cents'))}, but EMA "
+                f"already holds part of it elsewhere: the step below says where, and what is left to post. If {payer} was "
+                f"refunded, ask {payer} to reprocess the claim{with_}.")
+    return (f"Check that reversal in EMA: if no refund went to {payer}, post the {usd(m.get('cents'))} again; if {payer} was "
+            f"refunded, ask {payer} to reprocess the claim{with_}.")
+
+
+def _voided_words(m: dict, payer: str) -> str:
+    """A claim whose EMA charge was voided (ema_checks._voided_charges): what happened, every payment of the service, and
+    the decision it takes."""
+    others = [o for o in m.get("others") or [] if isinstance(o, dict)]
+    name = lambda o: S._grp_kind(o.get("payer"))[0] if o.get("payer") else "Another payer"      # noqa: E731
+    also = "".join(f" {name(o)} also paid {usd(o.get('cents'))} on it on {day(o.get('date'))}." for o in others)
+    who = " and ".join([payer] + [name(o) for o in others])
+    post = "both payments" if len(others) == 1 else "every payment" if others else "the payment"
+    return (f"{_claim_words(m)[0].upper()}{_claim_words(m)[1:]}: {payer} paid {usd(m.get('cents'))}, but EMA voided its charge for "
+            f"this service (EMA claim {m.get('ema_claim') or '?'}: charged {day(m.get('charged_on'))}, last posted "
+            f"{day(m.get('last_posted'))}), so there is nothing in EMA to post it to.{also} Decide whether the service was the "
+            f"practice's to bill: if it was, reinstate the charge in EMA and post {post}; if it was not, refund {who}, and ask "
+            f"{payer} to void its claim.")
+
+
+def _named_claim_step(m: dict, payer: str, lacks: bool = False) -> str:
+    """One named claim's step on a payment EMA posted short. With `lacks` (EMA holds part of the claims' money elsewhere: a
+    step after these says where), a claim EMA holds short says what it lacks, never to post all of it."""
+    if m.get("how") == "backed_out":
+        return _back_out_words(m, payer) + " " + _back_out_check(m, payer, lacks)
+    if m.get("how") == "voided":
+        return _voided_words(m, payer)
+    if m.get("how") == "no_ema_claim":
+        return (f"{_claim_words(m)[0].upper()}{_claim_words(m)[1:]}: {usd(m.get('cents'))} to post. RemitWatch finds no EMA claim for it: "
+                "find the visit in EMA and post it there, line by line as the 835 shows.")
+    if lacks:
+        return f"{_claim_words(m)[0].upper()}{_claim_words(m)[1:]}: EMA lacks {usd(m.get('cents'))} of what the 835 paid on it."
+    return (f"{_claim_words(m)[0].upper()}{_claim_words(m)[1:]}: post {usd(m.get('cents'))} under this payment's trace, line by line as "
+            "the 835 shows.")
+
+
+def _held_elsewhere_step(f: dict, ev: dict, payer: str, named: int) -> str:
+    """When the claims a payment EMA posted short names come to more than the item: where EMA holds the difference, by the
+    item's evidence (the review of 11 Dec 2026: the step said another check of the payer held it when EMA had over-posted
+    another claim of this same check). What an offset against another check of the payer took is under that check
+    ('offset_cents'); the rest EMA holds under this same check beyond what the 835 paid, on the claims it names
+    ('over_claims') or on claims the payment did not pay: a posting to move to the claims named."""
+    short = int(f.get("shortfall_cents") or 0)
+    extra = named - short
+    off = min(extra, max(0, int(ev.get("offset_cents") or 0)))
+    same = extra - off
+    one = len([m for m in ev.get("missing_claims") or [] if isinstance(m, dict)]) == 1
+    bits = []
+    big = same > 100 or off > 100           # a part of a dollar or less is said only when no part is larger
+    if same > (100 if big else 0):
+        overs = [o for o in ev.get("over_claims") or [] if isinstance(o, dict)]
+        places = [_claim_words(o) for o in overs[:3]]
+        if not places or same - sum(int(o.get("cents") or 0) for o in overs) > 100:
+            places.append("claims this payment did not pay")
+        where = " and ".join(places) if len(places) <= 2 else ", ".join(places[:-1]) + ", and " + places[-1]
+        bits.append(f"EMA holds {usd(same)} more than the 835 paid on {where}, under this same check: move it to the "
+                    + ("claim above" if one else "claims above"))
+    if off > (100 if big else 0):
+        bits.append(f"EMA holds {usd(off)} of it under another check of {payer} near this one")
+    return (("This claim comes" if one else "These claims come") + f" to {usd(named)}, but " + "; and ".join(bits)
+            + f". Only {usd(short)} is left to post under this payment's trace.")
+
+
+def _bonus_held_words(ev: dict, payer: str) -> str:
+    """The payer's bonus EMA holds under a payment's check (ema_checks: 'bonus_held_cents', on the claims 'bonus_on'), part of
+    what the check's sum asks of EMA (the review of 11 Dec 2026): where it sits, and that it is no claim's money. Empty when
+    EMA holds no bonus there."""
+    cents = int(ev.get("bonus_held_cents") or 0)
+    if cents <= 0:
+        return ""
+    on = [o for o in ev.get("bonus_on") or [] if isinstance(o, dict)]
+    where = (" and ".join(_claim_words(o) for o in on[:3]) if len(on) <= 2 else
+             ", ".join(_claim_words(o) for o in on[:2]) + ", and other claims")
+    return (f"EMA also holds {_poss(payer)} bonus of {usd(cents)} under this check" + (f", on {where}" if on else "")
+            + ": the 835 pays a bonus outside any claim, so it is no claim's money.")
+
+
+def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
+    """The steps of the claims a payment EMA posted short names, the ones not named in a line, where EMA holds the rest when
+    the claims add up to more than the item (_held_elsewhere_step), and the payer's reversals of another payment set aside
+    (ema_checks._unfiled_reversals)."""
+    ms = [m for m in ev.get("missing_claims") or [] if isinstance(m, dict)]
+    n = int(ev.get("missing_claims_n") or len(ms))
+    named = sum(int(m.get("cents") or 0) for m in ms)
+    more = n == len(ms) and named > int(f.get("shortfall_cents") or 0) + 100
+    steps = [_named_claim_step(m, payer, lacks=more) for m in ms[:NAMED_STEPS]]
+    if n > len(steps):
+        rest = n - len(steps)
+        steps.append(f"And {rest} more claim{'s' if rest != 1 else ''}: compare the remittance with EMA's postings under this trace to "
+                     "find them.")
+    if more:
+        steps.append(_held_elsewhere_step(f, ev, payer, named))
+    held = _bonus_held_words(ev, payer)
+    if held:
+        steps.append(held + " If it is in fact a claim's money posted on the wrong claim, move it to that claim and post only what "
+                     "is still missing.")
+    for u in ev.get("unfiled_reversals") or []:
+        if not isinstance(u, dict):
+            continue
+        codes = ", ".join(u.get("codes") or [])
+        # where EMA never posted the reversal, it still holds the money the 835 took back: posting this payment's money again
+        # as told would leave EMA holding both (the review of 11 Dec 2026)
+        unposted = ("" if u.get("reversal_posted", True) else
+                    f" EMA has not posted that reversal, so it still holds the {usd(u.get('cents'))} {payer} took back: post that "
+                    f"reversal in EMA, from the 835 of {day(u.get('date'))}.")
+        # the payment it reversed may be an 835 on file that EMA posted under another number (ema_checks: 'on_file')
+        how = (f"that it had paid on its 835 of {day(u.get('on_file'))} and EMA had posted on {day(u.get('posted'))} under another "
+               "number" if u.get("on_file") else f"that EMA had posted on {day(u.get('posted'))} with no 835")
+        steps.append(f"Separately: {_poss(payer)} 835 of {day(u.get('date'))} reversed {usd(u.get('cents'))}" + (f" ({codes})" if codes else "")
+                     + f" {how}. That was another payment, not this one, and the "
+                     f"reversal leaves it unpaid by {payer}: check that the claim went to {payer} again and was answered." + unposted)
+    return steps
+
+
+def _posted_short_step(f: dict, ev: dict):
+    """A payment EMA posted short: the claims it lacks, each named with its own step (the judge read of 11 Dec 2026)."""
+    payer = _payer_words(f)
+    trace = ev.get("trace_tail")
+    action = (f"Post the rest of {_poss(payer)} payment in EMA: it paid {usd(ev.get('claim_paid_cents'))} on {day(f.get('payment_date'))}"
+              + (f" (trace ending {trace})" if trace else "") + f", and EMA holds {usd(ev.get('ema_posted_cents'))} under it, "
+              f"{usd(f.get('shortfall_cents'))} short.")
+    return action, _named_claims_steps(f, ev, payer), "Payment poster", None, "Post it now: the money came, and EMA does not hold it"
+
+
+def _backed_out_choice(f: dict) -> tuple[str, list[str], str, list[str]]:
+    """states.backed_out_state: every claim the item names a person reversed in EMA under the payment's own check, with no
+    835 behind it: a check for a refund to the payer before anything is posted (Check first)."""
+    ev = S._ev(f)
+    payer = _payer_words(f)
+    trace = ev.get("trace_tail")
+    short = usd(f.get("shortfall_cents"))
+    action = (f"Check first: a person reversed {short} of {_poss(payer)} payment of {day(f.get('payment_date'))}"
+              + (f" (trace ending {trace})" if trace else "") + f" in EMA under its own check, and no 835 from {payer} took that money "
+              f"back. Find out whether a refund went to {payer} before posting anything.")
+    steps = _named_claims_steps(f, ev, payer)
+    steps.append("Once it is posted again, press Mark posted; if a refund went to the payer, log what you found and the request to "
+                 "reprocess.")
+    return action, steps, "Payment poster", ["open_in_ema", "copy_instructions", "mark_posted", "log_outcome"]
+
+
+def _voided_choice(f: dict) -> tuple[str, list[str], str, list[str]]:
+    """states.voided_charge_state: every claim the item names has no EMA claim on file, and EMA voided its charge for the
+    service the payment paid: a decision before anything is posted or refunded (Check first)."""
+    ev = S._ev(f)
+    payer = _payer_words(f)
+    trace = ev.get("trace_tail")
+    action = (f"Decide first: {payer} paid {usd(f.get('shortfall_cents'))} on {day(f.get('payment_date'))}"
+              + (f" (trace ending {trace})" if trace else "") + " for a service whose charge EMA voided, so there is nothing in EMA to "
+              "post it to. Decide whether the service was the practice's to bill before posting or refunding anything.")
+    steps = _named_claims_steps(f, ev, payer)
+    steps.append("Once the charge is back and the payment posted, press Mark posted; if the money goes back, log the refund.")
+    return action, steps, "Billing lead", ["open_in_ema", "copy_instructions", "mark_posted", "log_outcome"]
+
+
+def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
+    """The drawer's sentence for a payment EMA posted short whose missing claims the rules name."""
+    trace = ev.get("trace_tail")
+    head = (f"The 835 paid {usd(ev.get('claim_paid_cents'))}" + (f" under the trace ending {trace}" if trace else "")
+            + (f" {_refs(ns)}" if ns else "") + f", and EMA holds {usd(ev.get('ema_posted_cents'))} under it: "
+            f"{usd(f.get('shortfall_cents'))} short.")
+    ms = [m for m in ev.get("missing_claims") or [] if isinstance(m, dict)]
+    bits = []
+    for m in ms[:3]:
+        if m.get("how") == "backed_out":
+            bits.append(f"On {_claim_words(m)}, EMA posted {usd(m.get('posted_cents') or m.get('cents'))} on {day(m.get('posted_on'))} and "
+                        f"a person reversed {usd(m.get('backed_out_cents') or m.get('cents'))} under the same check on "
+                        f"{day(m.get('backed_out_on'))}, with no 835 behind it.")
+        elif m.get("how") == "voided":
+            bits.append(f"{_claim_words(m)[0].upper()}{_claim_words(m)[1:]}, {usd(m.get('cents'))}, has no EMA claim to post to: EMA "
+                        f"voided its charge for this service (charged {day(m.get('charged_on'))}, last posted {day(m.get('last_posted'))}).")
+        elif m.get("how") == "no_ema_claim":
+            bits.append(f"{_claim_words(m)[0].upper()}{_claim_words(m)[1:]}, {usd(m.get('cents'))}, has no EMA claim RemitWatch can find.")
+        else:
+            bits.append(f"{_claim_words(m)[0].upper()}{_claim_words(m)[1:]} lacks {usd(m.get('cents'))} in EMA.")
+    more = int(ev.get("missing_claims_n") or len(ms)) - len(bits)
+    if more > 0:
+        bits.append(f"And {more} more claim{'s' if more != 1 else ''}.")
+    overs = [o for o in ev.get("over_claims") or [] if isinstance(o, dict)]
+    if overs and more <= 0 and sum(int(m.get("cents") or 0) for m in ms) > int(f.get("shortfall_cents") or 0) + 100:
+        # where the claims' money may sit on this same check (_held_elsewhere_step says to move it)
+        bits.append(f"EMA holds {usd(sum(int(o.get('cents') or 0) for o in overs[:3]))} more than the 835 paid on "
+                    + " and ".join(_claim_words(o) for o in overs[:3]) + ".")
+    held = _bonus_held_words(ev, _payer_words(f))
+    if held:
+        bits.append(held)
+    return " ".join([head] + bits)
 
 
 def _insurance_side_step(st: dict, owed: int) -> str | None:
@@ -4334,6 +4581,10 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
     if rule == "check_first":
         a, s_, w = _check_first_step(f, fx, st)
         return a, s_, w, check
+    if rule == "post_backed_out":
+        return _backed_out_choice(f)
+    if rule == "post_charge_voided":
+        return _voided_choice(f)
     if rule == "settled_in_ema" and (st.get("settled") or {}).get("kind") == "reversed_share":
         se = st.get("settled") or {}
         return (f"Check first: EMA shows {usd(se.get('ins'))} from an insurer on this line, {usd(se.get('pat'))} from the patient and "

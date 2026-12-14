@@ -5628,13 +5628,14 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
 # payment, and the charge of the lines no usual payment sizes), a Medicaid second payer's denial with no Medicaid rate on
 # file for the code and no item that holds it (medicaid_second: its charge), a line in a facility setting whose payer has
 # no facility rate of its own to judge it by (no_facility_rate), a line short of a rate too few of the payer's lines show
-# to prove it (thin_rate)
+# to prove it (thin_rate), a payer's bonus paid as a claim of its own on a check EMA never posted (bonus: money outside any
+# claim, never posted to one)
 NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
                 "not_chased_n", "not_chased_cents", "voided_n", "voided_cents", "voided_charge_cents",
                 "medicaid_second_n", "medicaid_second_charge_cents", "no_facility_rate_n", "no_facility_rate_cents",
-                "thin_rate_n", "thin_rate_cents")
+                "thin_rate_n", "thin_rate_cents", "bonus_n", "bonus_cents")
 PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
 PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
 WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
@@ -7197,13 +7198,23 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
         # the bills the checks EMA never posted paid (each judged whole below), and what the checks paid after the cut that
         # EMA posted paid each bill (EMA's lines hold it: the comparison counts it too)
         odd: dict[tuple, list] = {}
+        from .ema_checks import bonus_claim_sql
         try:
+            # a payer's bonus paid as a claim of its own (ema_checks.bonus_claim_sql: every line procedure code BONUS, paid as
+            # charged) is money outside any claim, which EMA does not post to one: never a line to post, as detection's C4
+            # never lists it. A check EMA never posted counts its bonus apart, on the payments row
             rows = conn.execute(
                 f"""SELECT c.transaction_key, k.np, c.patient_control_number, {_bill_sql('l.patient_control_number')},
                            l.service_date, COALESCE(l.original_procedure_code, l.procedure_code), COALESCE(l.paid_cents, 0),
                            l.claim_status_code
                     FROM temp.sc_tk k JOIN claims c ON c.transaction_key = k.tk JOIN lines l ON l.claim_key = c.claim_key
-                    WHERE COALESCE(l.paid_cents, 0) <> 0 AND l.service_date >= ?""", (SERVICE_FROM,)).fetchall()
+                    WHERE COALESCE(l.paid_cents, 0) <> 0 AND l.service_date >= ? AND NOT {bonus_claim_sql('c')}""",
+                (SERVICE_FROM,)).fetchall()
+            for _tk, cents in conn.execute(f"""SELECT c.transaction_key, SUM(COALESCE(c.paid_cents, 0)) FROM temp.sc_tk k
+                                               JOIN claims c ON c.transaction_key = k.tk WHERE k.np = 1 AND {bonus_claim_sql('c')}
+                                               GROUP BY c.transaction_key"""):
+                if int(cents or 0) > 0:
+                    facts.note("era_payment_not_posted", bonus_n=1, bonus_cents=int(cents))
             # and the money its claims were paid at their own level, under no code (CLAIM_MONEY_SQL's rule)
             for tk, is_np, pcn, b, svc, above, st, has_lines in conn.execute(CLAIM_MONEY_TK_SQL):
                 if above and str(svc or "") >= SERVICE_FROM and (is_np or not has_lines):
@@ -7605,8 +7616,11 @@ def _post_line(idx: dict, b: str, sc: tuple, s: dict, np_cents: int, ck_cents: i
 def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[str, str], dict[str, dict]]:
     """The checks the 835 payments `tks` came on, each judged whole, as detection's own check of unposted payments (ema_checks
     C4) judges a payment: what the 835's claims under the check's number paid (CLP04, every remittance of that number not
-    superseded) against EMA's insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1
-    matched or paired to one of its payments). A check EMA posted within max($1, 0.5%) of it (C4's DIFF_MIN, DIFF_SHARE)
+    superseded; a payer's bonus paid as a claim of its own, which EMA does not post to a claim, only where EMA holds it too:
+    a claim over by the bonus, or the lines the check paid on it, or, where EMA holds more under the check than its claims
+    paid, its claims over by the bonus and at most what its own claims lack besides, ema_checks.bonus_on_claims) against
+    EMA's insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1 matched or paired to
+    one of its payments). A check EMA posted within max($1, 0.5%) of it (C4's DIFF_MIN, DIFF_SHARE)
     holds no money to post: EMA posted it, to other lines or claims where the bill-by-bill comparison sees a line short
     ('full'). One posted short, or not at all, holds at most what it is short by, less what its payments' claims explain
     (C4's own claim-by-claim reading, ema_checks.payment_shortfalls: taken back since, the payer's newer word, a recoupment
@@ -7616,7 +7630,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
     {check's key: {'paid', 'posted', 'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment
     with no check number has no check."""
     from . import ema_reports as er
-    from .ema_checks import DIFF_MIN, DIFF_SHARE, payment_shortfalls
+    from .ema_checks import DIFF_MIN, DIFF_SHARE, bonus_claim_sql, bonus_on_claims, payment_shortfalls
     from .ema_ledger import check_key
     want = {str(t) for t in tks if t}
     out_tk: dict[str, str] = {}
@@ -7636,13 +7650,21 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
             out_tk[tk] = k
     del rows
     paid: dict[str, int] = defaultdict(int)
+    extra: dict[str, int] = defaultdict(int)            # payment -> the payer's bonus paid beside its claims
     bills_of: dict[str, set] = defaultdict(set)
     conn.execute("DROP TABLE IF EXISTS temp.sc_wc")
     conn.execute("CREATE TEMP TABLE sc_wc (tk TEXT PRIMARY KEY)")
     try:
         conn.executemany("INSERT OR IGNORE INTO temp.sc_wc VALUES (?)", [(tk,) for tk in sorted(out_tk)])
-        for tk, pcn, cents in conn.execute("""SELECT c.transaction_key, c.patient_control_number, COALESCE(c.paid_cents, 0)
-                                              FROM temp.sc_wc w JOIN claims c ON c.transaction_key = w.tk"""):
+        # a payer's bonus paid as a claim of its own beside the claims (ema_checks.bonus_claim_sql) is money EMA does not post
+        # to a claim: what the check's claims paid leaves it out, as C4's does (a bonus made a check EMA posted in full read
+        # short, and a bonus taken back cut a claim's money to post), unless EMA holds it too (below)
+        for tk, pcn, cents, is_bonus in conn.execute(f"""SELECT c.transaction_key, c.patient_control_number,
+                                                                COALESCE(c.paid_cents, 0), {bonus_claim_sql('c')}
+                                                         FROM temp.sc_wc w JOIN claims c ON c.transaction_key = w.tk"""):
+            if is_bonus:
+                extra[tk] += int(cents or 0)
+                continue
             paid[tk] += int(cents or 0)
             bills_of[tk].add(er.bill_of_claim(pcn) if pcn else "")
     finally:
@@ -7656,14 +7678,32 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
             k = k if k in keys else out_tk.get(str(trace_key or "")) or out_tk.get(str(pair_trace or ""))
             if k:
                 posted[k] += int(ins or 0)
-    for k, ms in members.items():
-        p = sum(paid.get(tk, 0) for tk, _d in ms)
-        short = p - posted.get(k, 0)
+
+    def judged(p: int, po: int) -> dict:
+        short = p - po
         # within C4's rounding of what EMA posted under it (a check EMA holds nothing under is never posted, whatever its size:
         # the audit has no dollar floor)
-        full = posted.get(k, 0) != 0 and short <= max(DIFF_MIN, DIFF_SHARE * abs(p))
-        checks[k] = {"paid": p, "posted": posted.get(k, 0), "short": max(0, short), "cap": 0 if full else short, "full": full}
-    short_ones = {tk: day for k, ms in members.items() if not checks[k]["full"] for tk, day in ms}
+        full = po != 0 and short <= max(DIFF_MIN, DIFF_SHARE * abs(p))
+        return {"paid": p, "posted": po, "short": max(0, short), "cap": 0 if full else short, "full": full}
+    # check -> (the payer's bonus beside its claims that EMA may hold on a claim, what EMA holds under the check beyond what
+    # its claims paid, above C4's rounding)
+    maybe: dict[str, tuple[int, int]] = {}
+    for k, ms in members.items():
+        p = sum(paid.get(tk, 0) for tk, _d in ms)
+        bonus = sum(extra.get(tk, 0) for tk, _d in ms)
+        po = posted.get(k, 0)
+        if bonus > 0 and po != 0 and p + bonus - po > max(DIFF_MIN, DIFF_SHARE * abs(p + bonus)):
+            # EMA may hold the bonus too (the review of 11 Dec 2026: a bonus EMA posted on a claim, left out of the check's
+            # sum, hid what another claim lacked): it does when a claim (or the lines the check paid on it) holds the bonus
+            # beyond what it paid, or, where EMA holds more under the check than its claims paid, the claims together hold
+            # the bonus beyond what they paid and at most what the check's own claims lack besides (C4's reading:
+            # ema_checks.bonus_on_claims, below). Never on EMA's money under the check alone: it may sit on another claim,
+            # another payment's or a claim's posted on the wrong claim (the review's third pass), nor on claims holding
+            # more than that (another payment's money, the review's fourth pass). Then the check is judged whole, the bonus
+            # in its sum
+            maybe[k] = (bonus, po - p if po - p > max(DIFF_MIN, DIFF_SHARE * abs(p)) else 0)
+        checks[k] = judged(p, po)
+    short_ones = {tk: day for k, ms in members.items() if not checks[k]["full"] or k in maybe for tk, day in ms}
     linked: set[str] = set()
     if short_ones and _has_table(conn, "ema_link_map"):
         bills = sorted({b for tk in short_ones for b in bills_of.get(tk, ()) if b})
@@ -7678,12 +7718,19 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
             conn.execute("DROP TABLE IF EXISTS temp.sc_wb")
         linked = {tk for tk in short_ones if bills_of.get(tk) and all(b and b in have for b in bills_of[tk])}
     missing: dict[str, int] = {}
+    overs: dict[str, list] = {}
+    own: dict[str, list] = {}
     if linked:
         try:
-            missing = payment_shortfalls(conn, [{"tk": tk, "paid_on": short_ones[tk]} for tk in sorted(linked)])
+            missing = payment_shortfalls(conn, [{"tk": tk, "paid_on": short_ones[tk]} for tk in sorted(linked)], overs=overs,
+                                         own=own)
         except sqlite3.Error as exc:
             _caught(exc, "whole_check")
-            missing = {}
+            missing, overs, own = {}, {}, {}
+    for k, (bonus, more) in maybe.items():
+        if bonus_on_claims([x for tk, _d in members[k] for x in overs.get(tk, ())], bonus, more,
+                           sum(missing.get(tk, 0) for tk, _d in members[k]), [x for tk, _d in members[k] for x in own.get(tk, ())]):
+            checks[k] = judged(checks[k]["paid"] + bonus, checks[k]["posted"])
     for k, ms in members.items():
         c = checks[k]
         if not c["full"]:
@@ -9091,10 +9138,15 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
     if r.get("nolines_n"):
         out.append(f"{_n(r['nolines_n'], 'bill')} paid on checks EMA posted with no lines in EMA to compare "
                    f"({_dollars(r['nolines_cents'])}): not checked line by line.")
+    if r.get("bonus_n"):
+        out.append(f"{_n(r['bonus_n'], 'check')} EMA never posted carried a payer's bonus paid outside any claim (procedure code "
+                   f"BONUS, {_dollars(r['bonus_cents'])}): EMA does not post a bonus to a claim, so it is not money to post; "
+                   "confirm the check was deposited.")
     if r.get("explained_n"):
         out.append(f"{_lines_word(r['explained_n'])} short in EMA that the payments' own claims explain "
                    f"({_dollars(r['explained_cents'])}: taken back since, the payer's newer word, a recoupment, posted under "
-                   "another number, paid twice, or the payment's fee): not money to post.")
+                   "another number, paid twice, the payment's fee, or a takeback EMA posted twice that the payer's own "
+                   "credit gave back): not money to post.")
     if r.get("not_chased_n"):
         out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
                    "does not chase these codes' takebacks; not counted.")
@@ -9268,7 +9320,12 @@ def _table_words(latest: dict | None, la: dict | None, this_week: bool, serverle
     if tot["explained_n"]:
         lines.append(f"{_lines_word(tot['explained_n'], 'is', 'are')} short in EMA by money the payments' own claims explain "
                      f"({_dollars(tot['explained_cents'])}: taken back since, the payer's newer word, a recoupment, posted "
-                     "under another number, paid twice, or the payment's fee): not money to post, not counted above.")
+                     "under another number, paid twice, the payment's fee, or a takeback EMA posted twice that the payer's "
+                     "own credit gave back): not money to post, not counted above.")
+    if tot["bonus_n"]:
+        lines.append(f"{_n(tot['bonus_n'], 'check')} EMA never posted carried a payer's bonus paid outside any claim (procedure "
+                     f"code BONUS, {_dollars(tot['bonus_cents'])}): EMA does not post a bonus to a claim, so it is not money "
+                     "to post, not counted above. Confirm the check was deposited.")
     if tot["nolines_n"]:
         one = tot["nolines_n"] == 1
         lines.append(f"{_n(tot['nolines_n'], 'bill')} paid on checks EMA posted {'has' if one else 'have'} no lines in EMA to "
