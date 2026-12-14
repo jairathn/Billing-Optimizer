@@ -380,7 +380,12 @@ A sweep of every listed item found items already worked or settled that the rule
   number, exactly or loosely), and a reason EMA posted with it that day, are that earlier answer, posted late (the review
   of 11 Dec 2026: a claim sent again read "the payer answered: work its answer" on the day EMA posted the denial it
   followed). The work waits for its own answer, then comes back as a follow-up. A check no remittance on file carries,
-  and a remittance that answers the work, still answer it.
+  and a remittance that answers the work, still answer it. This holds only for work with a day of its own (a claim file,
+  the day the payer received a claim, a person's mark, a date the note states). A claim action, a follow-up date or a
+  billing note with no date is dated by the EMA report that first showed it, and may be older than a remittance dated
+  before that report, which may be the payer's answer to it: EMA's posting of that remittance after the report still
+  answers such work (the review of 13 Dec 2026: a corrected claim the payer had denied waited, then read "no answer from
+  the payer").
 - A follow-up date set in EMA that has passed is a follow-up, except on a Medicare claim returned as unprocessable (MA130),
   which only a new claim through the clearinghouse fixes (the judge's reads of 11 Dec 2026). When the 837 files on file
   run from before Medicare's answer past the follow-up date, carry the claim Medicare answered, and show no claim of the
