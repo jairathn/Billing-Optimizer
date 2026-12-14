@@ -6854,8 +6854,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     denial's reasons under (_Facts.denier), never EMA's primary payer when that is another payer group: its window, its
     usual payment and its rules size and date the line. When that payer is Medicaid as the second payer on file, it owes
     nothing beyond its own rate (the answer key's R3): the line counts, at Medicaid's usual payment less what came in,
-    only where that usual payment is above what came in, and the share the first payer left is never read as the
-    patient's there (a Medicaid member is never billed for it); with no Medicaid rate on file for the code what it owes
+    only where that usual payment is above what came in, whatever share of it that was (the money in is the first
+    payer's, never Medicaid's own payment, so no half-paid test settles it), and the share the first payer left is never
+    read as the patient's there (a Medicaid member is never billed for it); with no Medicaid rate on file for the code what it owes
     is not known, so the line is counted apart with its charge (medicaid_second: inside its window, when no item holds
     it), never sized by a guess and never dropped. Detection's C5 leaves out every such denial, whatever Medicaid's rate
     (second_payer_medicaid), so a line counted at Medicaid's rate is a gap with no item unless an 835's item holds it:
@@ -6931,8 +6932,12 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         no_charge_row = int(e["charges"]) == 0 and not e["first_charge"]
         moved = max(facts.patient_share(key, grp), 0 if second_medicaid else _allowed_to_patient(
             e, share_posted=no_charge_row and facts.share_posted(key, e, grp)))
-        if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
-                or (e["last_paid"] and e["last_paid"] > e["den_first"])):
+        # what came in on a Medicaid second payer's line is the first payer's money, never a payment of Medicaid's: the
+        # half-paid test of the denying payer's own payment never settles it (the release review's audit-1: a first payer
+        # paying $30 of Medicaid's $50 dropped the $20 Medicaid owes). It owes its rate less what came in (sized below),
+        # settled only by the first payer's paying all of it (above); with no Medicaid rate on file it is counted apart
+        settled = not second_medicaid and (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp)
+        if settled or (e["last_paid"] and e["last_paid"] > e["den_first"]):
             continue
         top = sorted(codes)
         # the payer's window runs from its remittance, as detection dates the 835's item, never from the day EMA posted it:
