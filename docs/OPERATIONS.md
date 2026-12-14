@@ -601,7 +601,10 @@ named), or under another check of the payer near this one. Only what is left is 
 what it lacks, never to post all of it (a claim a person reversed too: its step points to the one that says what to move
 and what is left). Where the payment carries the payer's bonus beside its claims, the item says what the 835 paid in all
 and its two parts: the claims' money and the bonus, which EMA does not post to a claim. What is short is the claims'
-money less what EMA holds. Two cases are a check first ("Check first"), never "Post the payment":
+money less what EMA holds, less what explains the rest, which the item says with its dollars so the figures add up to
+the cent: what the claims explain (taken back by the payer since, posted under another number, paid twice, the payment's
+own fee, and the like) and what EMA holds under another check of the payer. Two cases are a check first ("Check first"),
+never "Post the payment":
 
 - A person reversed it. EMA posted the payment in full under its own check, and a person later took part of it back under
   that same check, while no 835 of the payer took that money back and the claim is still open. It may have been a refund

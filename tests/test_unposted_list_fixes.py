@@ -758,7 +758,10 @@ def test_a_zero_row_payment_of_two_claims_names_only_the_claim_ema_lacks(world, 
     got = listed(store, tk)
     assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 5740)], said(store, tk)
     d = _drawer(store, got[0], "2026-05-04")
-    assert F.claim_id(2) in d["text"] and F.claim_id(1) not in d["text"] and "$48.27" not in d["text"], d["text"]
+    assert F.claim_id(2) in d["text"] and F.claim_id(1) not in d["text"], d["text"]
+    # claim 1's $48.27 is never to post again: the step names it only as money EMA holds under another number, which with
+    # claim 2's $57.40 makes the check's $105.67 (the release review of 14 Dec 2026: the figures add up to the cent)
+    assert "post $48.27" not in d["text"] and "$48.27 is not money to post (posted in EMA under another number)" in d["text"], d["text"]
     assert d["expected"] == 5740
     assert ec.payment_shortfalls(store.conn, [{"tk": tk, "paid_on": "2026-03-27"}]) == {tk: 5740}
 
@@ -1724,3 +1727,65 @@ def test_a_check_posted_short_beside_a_bonus_names_the_bonus_in_what_the_835_pai
     for said_ in (d["sentence"], d["text"]):
         for words in (total, "$205.00 on its claims", "bonus", "$35.00", "does not post to a claim", "$140.00", "$65.00 short"):
             assert words in said_, (words, said_)
+
+
+def _taken_back_since(store):
+    """The payer paid claim 1 $300 and claim 2 $200 under check 1; its 835 of three weeks later reversed claim 2's $200.
+    EMA posted $150 of claim 1 under check 1. Returns check 1's key and EMA's rows."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 400, 300, [("CO", "45", 100)])]},
+                       {"pcn": F.claim_id(2), "lines": [ln("99213", 300, 200, [("CO", "45", 100)])]}])
+    remit(store, trace=F.check_no(5), paid_on="2026-04-10",
+          claims=[{"pcn": F.claim_id(2), "status": "22", "lines": [ln("99213", -300, -200, [("CO", "45", -100)])]}])
+    return tk, [charge(F.link_no(1), cpt="99214", amount=400), charge(F.link_no(2), amount=300, status="Payment Pending"),
+                pay(F.link_no(1), F.check_no(1), 150, cpt="99214"), later()]
+
+
+def _offset_by_another_check(store):
+    """Check 1 pays claim 1 $220 and EMA posted $120 of it under check 1; check 2 pays claim 2 $100 and EMA posted $130
+    under it, $30 of that on claim 1 (the offset). Returns check 1's key and EMA's rows."""
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 300, 220, [("CO", "45", 80)])]}])
+    remit(store, trace=F.check_no(2), paid_on="2026-04-02",
+          claims=[{"pcn": F.claim_id(2), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}])
+    return tk, [charge(F.link_no(1), cpt="99214", amount=300, status="Payment Pending"), charge(F.link_no(2)),
+                pay(F.link_no(1), F.check_no(1), 120, cpt="99214", posted=D(2026, 3, 23)),
+                pay(F.link_no(2), F.check_no(2), 100, posted=D(2026, 4, 4)),
+                pay(F.link_no(1), F.check_no(2), 30, cpt="99214", posted=D(2026, 4, 4)), later()]
+
+
+@pytest.mark.parametrize("build, short, words", [
+    (_taken_back_since, 15000, ("$500.00", "$150.00 under it", "$350.00 less", "$200.00", "taken back", "$150.00 short")),
+    (_offset_by_another_check, 7000, ("$220.00", "$120.00 under it", "$100.00 less", "$30.00", "under another check",
+                                      "$70.00 short"))], ids=["taken_back", "offset"])
+def test_a_check_posted_short_says_what_explains_the_rest_of_the_difference(world, tmp_path, build, short, words):
+    """The payer paid $500 under check 1 and took $200 of it back since; EMA holds $150 under the check. The item is $150,
+    rightly, but the drawer and the step said 'paid $500.00, EMA holds $150.00: $150.00 short': a biller checking by hand
+    gets $350 and cannot see where $200 went. They now say what explains the rest of the difference, from the item's own
+    evidence (what the claims explain, and what EMA holds under another check of the payer), so the figures reconcile to
+    the cent."""
+    store, lg = world
+    tk, rows = build(store)
+    load(store, lg, tmp_path, rows, pairs(1, 2))
+    run(store)
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", short)], said(store, tk)
+    d = _drawer(store, got[0], "2026-05-03")
+    for said_ in (d["sentence"], d["text"]):
+        for w in words:
+            assert w in said_, (w, said_)
+
+
+def test_the_difference_names_each_part_only_when_the_parts_add_up():
+    """What the claims explain is named part by part with its dollars when the parts come to the whole; else by name only.
+    Evidence whose figures do not add up (an older item) keeps the words it had: never a sum that does not reconcile."""
+    from remitwatch import story
+    f = {"shortfall_cents": 4000}
+    ev = {"claim_paid_cents": 30000, "ema_posted_cents": 20000, "claims_explained_cents": 5000, "taken_back_cents": 3000,
+          "fee_cents": 2000, "offset_cents": 1000}
+    assert story._short_gap(f, ev, "Test Payer") == (
+        ", $100.00 less. Of that, $50.00 is not money to post ($30.00 taken back by the payer since; $20.00 the payment's own "
+        "fee), and EMA holds $10.00 under another check of Test Payer near this one: $40.00 short.")
+    assert "(taken back by the payer since; the payment's own fee)" in story._short_gap(f, dict(ev, fee_cents=1500), "Test Payer")
+    assert story._short_gap(f, dict(ev, offset_cents=0), "Test Payer") is None
+    assert story._short_gap(f, {"claim_paid_cents": 30000, "ema_posted_cents": 26000}, "Test Payer") is None

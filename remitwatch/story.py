@@ -3948,6 +3948,40 @@ def _short_paid(ev: dict) -> tuple[int, str]:
     return paid + bonus, f"{usd(paid)} on its claims{part}, which EMA does not post to a claim"
 
 
+# what a payment's own claims explain of what EMA does not hold under its check (ema_checks: 'claims_explained_cents', each
+# part under its own key): never money to post
+_EXPLAINED = (("taken_back", "taken back by the payer since"), ("elsewhere", "posted in EMA under another number"),
+              ("twice", "paid twice, with EMA holding the other payment"), ("fee", "the payment's own fee"),
+              ("copy", "the same payment on another remittance, which EMA holds"),
+              ("offset_self", "added and taken back on the same remittance"),
+              ("credited", "a takeback EMA posted twice that the payer's credit gave back"))
+
+
+def _short_gap(f: dict, ev: dict, payer: str) -> str | None:
+    """Why a payment EMA posted short is short by less than what its claims paid less what EMA holds under it: what its
+    claims explain ('claims_explained_cents') and what EMA holds under another check of the payer ('offset_cents'), so the
+    figures reconcile to the cent (the release review of 14 Dec 2026: 'paid $500.00, EMA holds $150.00: $150.00 short'
+    left $200 unexplained). The words after 'EMA holds $X under it', or None when nothing explains part of it (or the
+    evidence does not add up, an older item: its words stay as they were)."""
+    diff = int(ev.get("claim_paid_cents") or 0) - int(ev.get("ema_posted_cents") or 0)
+    short = int(f.get("shortfall_cents") or 0)
+    explained = max(0, int(ev.get("claims_explained_cents") or 0))
+    off = max(0, int(ev.get("offset_cents") or 0))
+    if not (explained or off) or diff != explained + off + short:
+        return None
+    bits = []
+    if explained:
+        parts = [(int(ev.get(k + "_cents") or 0), words) for k, words in _EXPLAINED if int(ev.get(k + "_cents") or 0) > 0]
+        if len(parts) > 1 and sum(c for c, _w in parts) == explained:
+            why = "; ".join(f"{usd(c)} {w}" for c, w in parts)
+        else:
+            why = "; ".join(w for _c, w in parts) or "what its claims show"
+        bits.append(f"{usd(explained)} is not money to post ({why})")
+    if off:
+        bits.append(f"EMA holds {usd(off)} under another check of {payer} near this one")
+    return f", {usd(diff)} less. Of that, " + ", and ".join(bits) + f": {usd(short)} short."
+
+
 def _posted_short_step(f: dict, ev: dict):
     """A payment EMA posted short: the claims it lacks, each named with its own step (the judge read of 11 Dec 2026)."""
     payer = _payer_words(f)
@@ -3955,7 +3989,8 @@ def _posted_short_step(f: dict, ev: dict):
     paid, parts = _short_paid(ev)
     action = (f"Post the rest of {_poss(payer)} payment in EMA: it paid {usd(paid)} on {day(f.get('payment_date'))}"
               + (f" (trace ending {trace})" if trace else "") + (f", {parts}. EMA holds " if parts else ", and EMA holds ")
-              + f"{usd(ev.get('ema_posted_cents'))} under it, {usd(f.get('shortfall_cents'))} short.")
+              + f"{usd(ev.get('ema_posted_cents'))} under it"
+              + (_short_gap(f, ev, payer) or f", {usd(f.get('shortfall_cents'))} short."))
     return action, _named_claims_steps(f, ev, payer), "Payment poster", None, "Post it now: the money came, and EMA does not hold it"
 
 
@@ -3995,7 +4030,8 @@ def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
     paid, parts = _short_paid(ev)
     head = (f"The 835 paid {usd(paid)}" + (f" under the trace ending {trace}" if trace else "")
             + (f" {_refs(ns)}" if ns else "") + (f": {parts}. EMA holds " if parts else ", and EMA holds ")
-            + f"{usd(ev.get('ema_posted_cents'))} under it: {usd(f.get('shortfall_cents'))} short.")
+            + f"{usd(ev.get('ema_posted_cents'))} under it"
+            + (_short_gap(f, ev, _payer_words(f)) or f": {usd(f.get('shortfall_cents'))} short."))
     ms = [m for m in ev.get("missing_claims") or [] if isinstance(m, dict)]
     bits = []
     for m in ms[:3]:
