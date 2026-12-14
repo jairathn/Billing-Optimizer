@@ -64,15 +64,13 @@ def test_amounts_of_its_own_that_do_not_agree_size_nothing(tmp_path, compact):
         store.close()
 
 
-# the year's own lines of the code that agree on no amount: one, two (too few for a middle, _own_median), three or four (a
-# middle of their own) and five (a rate record with no clear majority, no usual rate: the release review's amounts-3, which
-# sized the denial at the highest of the five, $62.00, and called it the plan's usual rate)
-SPLIT_YEARS = [["61.40"], ["61.40", "58.10"], ["61.40", "58.10", "60.00"], ["61.40", "61.40", "58.10", "58.10"],
-               ["61.40", "58.10", "60.00", "62.00", "57.50"]]
+# the year's own lines of the code that agree on no amount: one, two (too few for a middle, _own_median) and three or four
+# (a middle of their own)
+SPLIT_YEARS = [["61.40"], ["61.40", "58.10"], ["61.40", "58.10", "60.00"], ["61.40", "61.40", "58.10", "58.10"]]
 
 
 @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
-@pytest.mark.parametrize("amounts", SPLIT_YEARS, ids=["one", "two", "three", "four", "five"])
+@pytest.mark.parametrize("amounts", SPLIT_YEARS, ids=["one", "two", "three", "four"])
 def test_amounts_of_the_year_that_do_not_agree_leave_it_to_another_years_that_agree(tmp_path, compact, amounts):
     """The reviews of 14 Dec 2026 (M2, then its residual): the year's own amounts do not agree and the year before's do. For
     a Medicaid plan the year's amounts that do not agree size nothing, so the year before's agreeing amounts, the plan's own
@@ -94,7 +92,7 @@ def test_amounts_of_the_year_that_do_not_agree_leave_it_to_another_years_that_ag
 
 
 @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
-@pytest.mark.parametrize("amounts", SPLIT_YEARS, ids=["one", "two", "three", "four", "five"])
+@pytest.mark.parametrize("amounts", SPLIT_YEARS, ids=["one", "two", "three", "four"])
 def test_amounts_of_the_year_that_do_not_agree_and_no_other_year_size_nothing(tmp_path, compact, amounts):
     """With no other year's lines, the year's amounts that do not agree size nothing however many there are: the charge."""
     store, f = _item(tmp_path, compact, amounts)

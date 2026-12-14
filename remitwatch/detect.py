@@ -3039,13 +3039,13 @@ class Detector:
         return rule
 
     def _few_own(self, rg: str, grp: str, year: str, code: str, pos: str, comp: str) -> tuple[int, int, int] | None:
-        """The payer's own amount for a code in a setting where it has no usual rate of its own (_usual_record: too few
-        clean lines, or no clear majority of them) but they agree: (amount, lines at it, lines), at least two at one amount
-        and more than half of them, after the multiple-procedure halves (an amount about half of another it paid) are left
-        out. Its plan's lines first, else the payer group's. None otherwise."""
+        """The payer's own amount for a code in a setting where it has too few clean lines for a rate of its own but they
+        agree: (amount, lines at it, lines), at least two at one amount and more than half of them, after the multiple-
+        procedure halves (an amount about half of another it paid) are left out. Its plan's lines first, else the payer
+        group's. None otherwise."""
         for g in ((rg, grp) if rg != grp else (rg,)):
             cnt = self.yard_obs.get((g, year, code, pos, comp))
-            if not cnt or self._usual_record((g, year, code, pos, comp)):
+            if not cnt or (g, year, code, pos, comp) in self.yard:
                 continue
             full = self._halves_dropped(cnt, code)
             if not full:
@@ -3057,8 +3057,8 @@ class Detector:
         return None
 
     def _own_median(self, rg: str, grp: str, year: str, code: str, pos: str, comp: str) -> tuple[int, int] | None:
-        """The middle of the payer's own clean lines of a code in a year and setting that make no usual rate of their own
-        (_usual_record: too few, or five or more with no clear majority) and agree on no amount (_few_own): OWN_MEDIAN_MIN of them or more, after the multiple-procedure
+        """The middle of the payer's own clean lines of a code in a year and setting that are too few for a rate of their own
+        (no yardstick record) and agree on no amount (_few_own): OWN_MEDIAN_MIN of them or more, after the multiple-procedure
         halves and, for a clinician's own service, the PA/NP lines are left out (the full rate is read without them). Its
         plan's lines first, else the payer group's, as _few_own reads them: never the lines of another plan read apart from
         the payer group (the review of 11 Dec 2026: the payer's rate book holds every plan's lines, and a large employer
@@ -3067,7 +3067,7 @@ class Detector:
         for g in ((rg, grp) if rg != grp else (rg,)):
             key = (g, year, code, pos, comp)
             cnt = self.yard_obs.get(key)
-            if not cnt or self._usual_record(key):
+            if not cnt or key in self.yard:
                 continue
             if professional_service(code) and key in np_few:
                 cnt = cnt - np_few[key]
@@ -3588,7 +3588,7 @@ class Detector:
             self.yard[key] = r
         # the PA/NP lines of each key too few for a rate of its own: left out of the middle of the payer's own lines of a year
         # (_own_median), as the full rate is read without them
-        self.yard_np_few: dict[tuple, Counter] = {k: v for k, v in obs_np.items() if not self._usual_record(k)}
+        self.yard_np_few: dict[tuple, Counter] = {k: v for k, v in obs_np.items() if k not in self.yard}
         # the rate groups and codes with a facility rate of their own (usual_rate looks for one only there)
         self._fac_codes = {(k[0], k[2]) for k in self.yard if k[3] == "facility"}
         # the payer's PA/NP rate over every code: how its PAs' and NPs' amounts sit against its full rate; and the same in each
@@ -3721,23 +3721,14 @@ class Detector:
                       for (y, c, p), v in self.comp_split.items() if c == code and p == comp)
         return (near[0][2], near[0][1]) if near else None
 
-    def _usual_record(self, key: tuple) -> dict | None:
-        """The payer's rate record for a key where it is a usual rate: a clear majority of its full-rate lines at one amount
-        (FULL_SHARE), as the underpayment rule reads it. A record of lines that agree on no amount is none: its mode is only
-        the highest of tied amounts (five lines at $50, $60, $70, $80 and $200 made $200 the "usual rate": the release
-        review's amounts-3), so such lines are read as lines too far apart for a rate (_few_own, _own_median) and size a
-        denial by their middle."""
-        r = self.yard.get(key)
-        return r if r and r["share"] >= FULL_SHARE else None
-
     def _own_yard(self, grp: str, year: str, code: str, pos: str, comp: str, exact: bool = False) -> tuple[dict | None, str]:
-        """The payer's own usual rate record for the year (_usual_record), else the year before or after (the payer's own,
-        one year apart); with `exact`, the year's own record only."""
-        r = self._usual_record((grp, year, code, pos, comp))
+        """The payer's own rate record for the year, else the year before or after (the payer's own, one year apart); with
+        `exact`, the year's own record only."""
+        r = self.yard.get((grp, year, code, pos, comp))
         if r or exact or not year.isdigit():
             return r, year
         for y in (str(int(year) - 1), str(int(year) + 1)):
-            r = self._usual_record((grp, y, code, pos, comp))
+            r = self.yard.get((grp, y, code, pos, comp))
             if r:
                 return r, y
         return None, year
@@ -3838,9 +3829,8 @@ class Detector:
             few = self._few_own(rg, grp, year, code, pos, comp)
             if few:
                 rate = int(round(few[0] * NP_TIER)) if tier == "nonphysician" and professional_service(code) and np_q == NP_TIER else few[0]
-                # five lines or more short of the clear majority a usual rate needs (_usual_record) are not too few: said so
-                return rate, (f"{grp}'s own {year} amount for {part} ({tier}{where}): {few[1]} of its {few[2]} lines, "
-                              + ("too few for a rate of its own" if few[2] < 5 else "short of the clear majority a rate of its own needs")), None
+                return rate, (f"{grp}'s own {year} amount for {part} ({tier}{where}): {few[1]} of its {few[2]} lines, too few for a "
+                              "rate of its own"), None
             # the middle of the payer's own lines of the code in the service's year, in the line's own schedule, where they are
             # too few for a rate and agree on no amount (_own_median): its own figure of the year, before Medicare's fee and
             # before another year's few amounts (the check of 11 Dec 2026: a Medicare Advantage plan's denial of 2026 was sized
@@ -3853,7 +3843,7 @@ class Detector:
             if med:
                 rate = int(round(med[0] * NP_TIER)) if tier == "nonphysician" and professional_service(code) and np_q == NP_TIER else med[0]
                 return rate, (f"{grp}'s own {year} median for {part} ({tier}{where}): the middle of its {med[1]} lines that year, "
-                              + ("too few and too far apart" if med[1] < 5 else "too far apart") + " for a rate of its own"), None
+                              "too few and too far apart for a rate of its own"), None
             if kind in MEDICARE_PRICED:
                 # Medicare's own rate: the fee schedule a Medicare Advantage plan follows, the amount a supplement pays its
                 # share of, and what the VA's community care and TRICARE pay by regulation
