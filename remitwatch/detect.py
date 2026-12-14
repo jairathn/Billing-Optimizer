@@ -7850,9 +7850,11 @@ class Detector:
                 # to this payer (answered_worth, K14). A G2211 at a payer with no G2211 rate yet: what it allows (_g2211_size).
                 # Never more than the price the payer put on the line on this answer (_priced_size: the check of 11 Dec 2026)
                 # A thin usual rate gives way to what the payer allowed the same patient's same service under the same plan
-                # (_sibling_size, the same check)
-                exp, basis = self.answered_worth(l, code, *self._priced_size(
-                    l, *self._sibling_size(l, code, *(self._g2211_size(l) if code == "G2211" else self.line_expected(l, code)))))
+                # (_sibling_size, the same check). A payment taken back is held to that price too: reversing the denial pays
+                # the price on this answer, and the drawer reads the item the same way (story._expected; the release
+                # review's amounts-2: a $560.00 payment taken back listed a denial priced at $300.00 at $560.00)
+                exp, basis = self._priced_size(l, *self.answered_worth(l, code, *self._priced_size(
+                    l, *self._sibling_size(l, code, *(self._g2211_size(l) if code == "G2211" else self.line_expected(l, code))))))
                 later = self.later_payment(l, expected=exp)
                 emit = self._emit
                 self._emit = lambda *a, **k: emit(*a, **dict(k, resolved_by=later))  # noqa: E731
