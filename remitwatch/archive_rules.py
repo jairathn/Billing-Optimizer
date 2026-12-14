@@ -867,6 +867,15 @@ def _cap(size: float, f: Mapping) -> float:
     return min(size, exp) if exp > 0 else size
 
 
+def _size_words(per: float, units: float, size: float) -> str:
+    """How a denied unit's size was reached (_cap): at the rate per unit the payer allowed on the lines it paid, or, below
+    it, at the item's own expected amount (a lesion Medicare paid in full on another line, the denied one reopened as the
+    day's second procedure at Medicare's share for it: the check of 11 Dec 2026)."""
+    if size >= per * units - 1:
+        return " at the payer's own rate per unit"
+    return f", the item's own expected amount (its basis says why), below the {_usd(per)} a unit the payer allowed on the line it paid"
+
+
 def _codes(a: Ans) -> list[dict]:
     out, seen = [], set()
     for g, r, c in sorted(a.adj or [], key=lambda x: -abs(x[2])):
@@ -1605,7 +1614,7 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: 
             size = _cap(per * a.billed_units, f) if per else f.get("shortfall_cents")
             hint = (f"{got:g} of {_units_text(need)} of {a.billed_code} paid by {who}, on the claim's other line"
                     f"{'s' if len({x.lcn or x.line_key for x in other}) > 1 else ''}; this line is the one denied"
-                    + (f", worth about {_usd(size)} at the payer's own rate per unit." if per else "."))
+                    + (f", worth about {_usd(size)}{_size_words(per, a.billed_units, size)}." if per else "."))
             out.append(_reclass(R_UNITS, f, "unit_denied", "Units: another line was paid", hint, size, "work_now", proof, "proven",
                                 units_billed=need, units_paid=got))
             continue
@@ -1616,7 +1625,7 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: 
             size = _cap(per * left, f) if per else f.get("shortfall_cents")
             hint = (f"{got:g} of {_units_text(need)} of {a.billed_code} paid by {who}; this line is "
                     f"{'the unit' if left == 1 else f'{left:g} of the units'} denied"
-                    + (f", worth about {_usd(size)} at the payer's own rate per unit." if per else "."))
+                    + (f", worth about {_usd(size)}{_size_words(per, left, size)}." if per else "."))
             out.append(_reclass(R_UNITS, f, "unit_denied", "Units: part paid", hint, size, "work_now", proof, "proven",
                                 units_billed=need, units_paid=got))
     return out

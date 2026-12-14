@@ -2606,6 +2606,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
         who = "Owner"
         buttons += ["copy_instructions"]
         deadline, basis = None, "the agreement's renewal or notice date"
+        if sig == "SECOND_RATE":
+            got = _with_review_words(conn, f) if S._ev(f).get("with_review") else _companion_words(conn, f)
+            if got:
+                steps.append(got)
         if sig in S.WINDOWED_CONTRACT:
             steps.append(_claim_windows_words(f, st, t))
     elif route == "repricing":
@@ -2853,6 +2857,53 @@ def _claim_windows_words(f: dict, st: dict, today: str) -> str:
     still = sum(1 for c in claims if not c[3] or max(str(c[3])[:10], str(c[4] or "")[:10] if len(c) > 4 else "") >= today)
     return (f"{still} of its {len(claims)} claims {'are' if still != 1 else 'is'} still inside {'their' if still != 1 else 'its'} "
             f"filing window" + (f"; the last closes on {day(last)}: raise them with {grp} before then." if last else "."))
+
+
+def _with_review_words(conn: sqlite3.Connection, f: dict) -> str:
+    """The step of a routine-rate review of lines the payer priced with their claims on the lower schedule of another
+    review (detect._second_schedule_lines): it names that review, so the owner asks about both in one request."""
+    ev = S._ev(f)
+    title = None
+    try:
+        row = conn.execute("SELECT title FROM findings WHERE finding_id=?", (str(ev.get("with_review") or ""),)).fetchone()
+        title = row[0] if row else None
+    except sqlite3.Error as exc:
+        from .runlog import caught
+        caught(exc, "story.with_review")
+    code = ev.get("with_code") or "other line"
+    from .detect import Detector
+    why = Detector.SCHEDULE_MARKS.get(str(ev.get("schedule_mark") or ""))
+    return (f"Ask about it in the same request as the owner's review of the claim's {code}" + (f" ({title})" if title else "")
+            + ": the payer priced the claim on that lower schedule" + (f" ({why})" if why else "")
+            + ", so one request covers every line of it.")
+
+
+def _companion_words(conn: sqlite3.Connection, f: dict) -> str | None:
+    """The step of a routine-rate review whose claims' other lines the payer paid short on the same lower schedule, each
+    such line a review of its own that names this one (detect._second_schedule_lines): those reviews, to ask about in the
+    same request. None where there are none."""
+    fid = str(f.get("finding_id") or "")
+    try:
+        rows = conn.execute("SELECT procedure_code, shortfall_cents, evidence FROM findings WHERE signal='SECOND_RATE' "
+                            "AND COALESCE(stale, 0) = 0 AND finding_id <> ? AND evidence LIKE ?", (fid, f"%{fid}%")).fetchall()
+    except sqlite3.Error as exc:
+        from .runlog import caught
+        caught(exc, "story.companions")
+        return None
+    got = []
+    for code, cents, raw in rows:
+        try:
+            ev = json.loads(raw) if raw else {}
+        except ValueError as exc:
+            from .runlog import caught
+            caught(exc, "story.companions")
+            continue
+        if isinstance(ev, dict) and fid in (ev.get("with_reviews") or [ev.get("with_review")]):
+            got.append(f"{code} ({usd(cents)})")
+    if not got:
+        return None
+    return (f"The same claims' other lines the payer paid short on this lower schedule are reviews of their own: "
+            f"{', '.join(sorted(got))}. Ask about them in the same request.")
 
 
 def _pattern_words(pattern: str) -> str:
@@ -3938,12 +3989,14 @@ def _expected(f: dict, fx: dict, story: dict | None = None) -> tuple[int, str | 
     charge = f.get("charge_cents") or (S._ev(f).get("billed_cents") if f.get("signal") in S.CLAIM_SIGNALS else None)
     if charge and exp > charge:
         exp, basis = charge, "the charge"
-    if f.get("category") in ("denial", "bundling"):
+    if f.get("category") in ("denial", "bundling") and f.get("line_key"):
+        # the price the payer put on the item's own line on its answer, as detection sizes the line's denial (detect.answer_price):
+        # the list and the drawer read one rule. Only a line's item: a whole claim's lines are each a price of their own
+        from .detect import answer_price
         for x in S.own_rows(fx):
-            co45 = sum(a for g, c, a in x["adj"] if g == "CO" and c == "45")
-            denied = sum(a for g, c, a in x["adj"] if not (g == "CO" and c in ("45", "253")) and g != "PR")
-            if co45 and denied and x.get("charge") and (x["charge"] or 0) - co45 < exp:
-                exp, basis = (x["charge"] or 0) - co45, "the 835's allowed amount (charge less CO-45)"
+            price = answer_price(x.get("charge"), x.get("adj"))
+            if price and price <= exp:
+                exp, basis = price, "the 835's allowed amount (charge less CO-45)"
     if f.get("signal") == "EMA_DENIED" and fx["ema"]["lines"]:
         pay_day = f.get("payment_date")
         took = sum((z["contr"] or 0) + (z["nonc"] or 0) for z in fx["ema"]["reasons"]

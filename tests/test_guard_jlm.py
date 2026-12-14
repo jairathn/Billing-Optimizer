@@ -461,6 +461,25 @@ def test_k19_co16_n657_on_a_visit_with_24_or_57_is_a_modifier_question(tmp_path,
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_k19_a_modifier_question_the_payer_priced_on_its_answer_is_worth_that_price(tmp_path, kind):
+    """99214-24 beside a repair, answered CO-45 $45.00 and CO-16 N657 for the rest ($105.00): the payer priced the visit
+    at $105.00 on that answer. The modifier question is worth that price in the list, as the drawer reads it, never the
+    payer's usual $108.63 above it (the review of 11 Dec 2026: the two disagreed on this path)."""
+    s = _store(tmp_path, kind)
+    base = _visits(1000, 25, "99214", "150.00", "108.63")
+    item = [claim(1102, svc("99214", "150.00", "0.00", None, "CAS*CO*45*45.00~CAS*CO*16*105.00~LQ*HE*N657~", mods="24")
+                  + svc("14040", "900.00", "600.00", "600.00", "CAS*CO*45*300.00~"))]
+    _remits(s, tmp_path, base + item, "20260515", payer="ANTHEM", payer_id="00660")
+    rows = run(s, today="2026-06-15")
+    a = [r for r in rows.values() if (r["patient_control_number"] or "").startswith("CB0001102") and r["procedure_code"] == "99214"]
+    assert [(r["signal"], r["expected_cents"], r["shortfall_cents"]) for r in a] == [("DENIED_MISSING_MODIFIER", 10500, 10500)], \
+        [(r["signal"], r["expected_cents"], r["shortfall_cents"]) for r in a]
+    from remitwatch import story
+    assert story.explain(s.conn, a[0]["finding_id"], today="2026-06-15")["next_step"]["expected_cents"] == 10500
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_k20_nothing_allowed_on_an_hmo_product_is_the_owners_contract_question(tmp_path, kind):
     """An HMO line (claim filing indicator HM): 99204 billed, 99203 shown, nothing allowed, nothing paid, nothing on the
     patient, CO-45 for the whole $293.16: capitation or another arrangement, the owner's question (HMO_ZERO_ALLOWED,

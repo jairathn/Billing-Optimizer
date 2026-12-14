@@ -856,6 +856,28 @@ def is_surgical(code: str | None) -> bool:
     return bool(code) and code in MPPR_CODES and code not in ADD_ON_CODES
 
 
+def answer_price(charge: int | None, adj) -> int | None:
+    """The price a payer put on a line it answered with nothing paid, from that answer's own amounts (adjustments as
+    (group, reason, cents)): the charge less its contractual reduction (CO-45) and its multiple-procedure cut (CO-59),
+    where a reason of its own (no authorization, a coding or a bundling reason: anything but its pricing, IGNORE_CARCS,
+    and the patient's share) denied all of the rest, and the answer's amounts add up to the charge, each within $1.
+    Reversing that denial pays that price, so an item is never worth more (the check of 11 Dec 2026: a radiation code the
+    payer priced at its own fee and denied for authorization was listed at other plans' typical amount, a quarter above
+    it, and a lesion's coding denial at the payer group's usual rate above the payer's price). Detection's denials and
+    the drawer read it alike (story._expected). None otherwise: no CO-45, nothing denied, or amounts that do not add up."""
+    charge = int(charge or 0)
+    rows = [(str(g or "").upper(), str(rc or "").upper(), int(a or 0)) for g, rc, a in (adj or ())]
+    contractual = sum(a for g, rc, a in rows if g == "CO" and rc == "45")
+    cut = sum(a for g, rc, a in rows if g == "CO" and rc == "59")
+    denied = sum(a for g, rc, a in rows if g in ("CO", "OA", "PI") and rc not in IGNORE_CARCS)
+    price = charge - contractual - cut
+    if charge <= 0 or contractual <= 0 or denied <= 0 or price <= 0:
+        return None
+    if abs(denied - price) > 100 or abs(sum(a for _g, _rc, a in rows) - charge) > 100:
+        return None
+    return price
+
+
 SECOND_RATE_MIN_LINES = 5        # a lower amount the payer allowed this often for a code is a rule of the payer's, not a one-off
 PRODUCT_MIN_LINES = 3            # a product's own amount for a code (_own_product_amount) needs this many of its lines
 DAY_RATE_MIN_LINES = 3           # a split day's top procedure is sized by its year's rate when this many of that year's lines show it
@@ -910,6 +932,9 @@ OLD_RUN_LINES = 5
 # A product class's typical amount for a code needs 10 lines in a setting; with fewer, this many of the line's own setting
 # size a denial before the class's lines of every setting together (a surgery center's amounts are not an office's)
 CLASS_FEW_MIN = 3
+# A denial whose payer has no rate of its own for the code in the service's year, nor amounts that agree, is sized by the
+# middle of the payer's own lines that year in the line's own schedule where there are this many (Detector._own_median)
+OWN_MEDIAN_MIN = 3
 COMPONENTS = ("26", "TC")
 RATE_COMPONENTS = ("",) + COMPONENTS          # _rate_lines keeps a line's component as its index here
 RATE_SIGNALS = ("UNDERPAID_VS_OWN_RATE", "SECOND_RATE", "MPPR_EXCESS", "PROVIDER_RATE_GAP",      # items a baseline makes: never new past their window
@@ -2931,6 +2956,27 @@ class Detector:
                 return top, n, total
         return None
 
+    def _own_median(self, rg: str, grp: str, year: str, code: str, pos: str, comp: str) -> tuple[int, int] | None:
+        """The middle of the payer's own clean lines of a code in a year and setting that are too few for a rate of their own
+        (no yardstick record) and agree on no amount (_few_own): OWN_MEDIAN_MIN of them or more, after the multiple-procedure
+        halves and, for a clinician's own service, the PA/NP lines are left out (the full rate is read without them). Its
+        plan's lines first, else the payer group's, as _few_own reads them: never the lines of another plan read apart from
+        the payer group (the review of 11 Dec 2026: the payer's rate book holds every plan's lines, and a large employer
+        plan's own lower amounts made the middle that sized a network plan's denial). (amount, lines), else None."""
+        np_few = self.__dict__.get("yard_np_few") or {}
+        for g in ((rg, grp) if rg != grp else (rg,)):
+            key = (g, year, code, pos, comp)
+            cnt = self.yard_obs.get(key)
+            if not cnt or key in self.yard:
+                continue
+            if professional_service(code) and key in np_few:
+                cnt = cnt - np_few[key]
+            full = self._halves_dropped(cnt, code)
+            n = sum(full.values())
+            if n >= OWN_MEDIAN_MIN:
+                return sorted(full.elements())[n // 2], n
+        return None
+
     def _few_own_other_year(self, grp: str, year: str, code: str, pos: str, comp: str) -> tuple[str, int, int, int] | None:
         """The payer group's own amounts for a code in a setting that agree (_few_own) in its nearest other year, the year
         before first: for a service whose own year has neither a rate nor agreeing amounts of the payer's own. Its plans'
@@ -3194,6 +3240,108 @@ class Detector:
         due = {int(round(rate * NP_TIER))} | ({int(r["np"])} if r.get("np") else set()) | ({int(round(rate * q))} if q else set())
         return any(abs(allowed - d) <= 100 for d in due)
 
+    def _np_levels(self, per_of: array, comp_of: bytearray, person: set) -> dict[tuple, dict]:
+        """Each PA's or NP's own level now with a rate base, read across every code (the check of 11 Dec 2026: a clinician's
+        own amount for one code needs TIER_MIN_LINES lines of that code, so a code the clinician bills seldom was held to
+        the payer's rate for others, or to her own level of months before): from the clinician's newest clean line back
+        (the lines the payer's rate is read on, a professional service each, against its code's full rate where that
+        rate was read on other clinicians' lines), the lines paid one share of the full rate, within $1 each. The share
+        is the newest line's: the PA/NP 85 percent where that line is at it within $1, none where it is the full rate.
+        {(rate base, NPI): {'q', 'n', 'since', 'keys', 'days', 'remits'}} for a clinician with SECOND_RATE_MIN_LINES lines
+        or more in the run ('days' and 'remits': how many dates of service and remittances the run spans); a line of another
+        level ends it (the payer changed what it pays the clinician there, or paid one line apart)."""
+        by: dict[tuple, list] = defaultdict(list)
+        for i, l in enumerate(self.lines):
+            per, npi = per_of[i], l.get("rendering_provider_npi")
+            if not per or l.get("provider_tier") != "nonphysician" or npi not in person or not professional_service(l.get("procedure_code")):
+                continue
+            r = self.yard.get((self._rate_group(l), l["year"], l["procedure_code"], l["pos_class"], RATE_COMPONENTS[comp_of[i]]))
+            if not r or r.get("pa_read") or r["share"] < FULL_SHARE or not r.get("mode"):
+                continue
+            by[(self._base(l), npi)].append((l.get("service_date") or "", l["line_key"], per, r["mode"], l.get("payment_date") or ""))
+        out: dict[tuple, dict] = {}
+        for k, rows in by.items():
+            if len(rows) < SECOND_RATE_MIN_LINES:
+                continue
+            rows.sort()
+            _d, _lk, per, mode, _p = rows[-1]
+            if abs(per - round(mode * NP_TIER)) <= 100:
+                q = NP_TIER
+            elif abs(per / mode - 1) <= SAME_BAND:
+                continue            # paid the full rate now: no level of the clinician's own below it
+            else:
+                q = per / mode
+            run = []
+            for d, lk, per, mode, paid_on in reversed(rows):
+                if abs(per - round(mode * q)) > 100:
+                    break
+                run.append((d, lk, paid_on))
+            if len(run) >= SECOND_RATE_MIN_LINES:
+                out[k] = {"q": q, "n": len(run), "since": run[-1][0], "keys": {lk for _d, lk, _p in run},
+                          "days": len({d for d, _lk, _p in run}), "remits": len({p for _d, _lk, p in run if p})}
+        return out
+
+    def _own_level_of(self, l, r: dict | None) -> str | None:
+        """Whether a PA's or NP's line the rate rules call short is paid the clinician's own level now (_np_levels: every
+        one of the clinician's clean lines with the rate base, from a date to the newest, at one share of the payer's
+        full rate; this line one of them), and what that makes it:
+        - 'tier': the PA/NP 85 percent on a Medicare Advantage plan, which pays PAs and NPs as Medicare does. The plan's
+          pricing of the clinician now (it may have paid the clinician in full before), never a short payment (the check
+          of 11 Dec 2026), where the run spans two remittances and two dates of service or more: one remittance's batch
+          (five visits of one day) is no sign the plan kept paying it, and 85 percent here and there among full payments
+          is short (the review of 11 Dec 2026). A commercial plan's PA/NP rate is its contract's: its 85 percent stays
+          short as before;
+        - 'level': another share below the payer's rate (not 85 percent, not a multiple-procedure half): a level of the
+          clinician's own, which the owner's rule of 24 Nov 2026 lists once per payer and clinician (PROVIDER_RATE_GAP)
+          with its dollars, never as one appeal per line (the plan may pay its PAs and NPs at a second level: the owner
+          checks the contract once).
+        None for any other line, and for a line of a payer that pays PAs and NPs by the office's state (_np_state_of: the
+        state's rate decides, as the skeptic of 11 Dec 2026 read a PA paid 85 percent where her state's PAs are paid in
+        full)."""
+        npi = l.get("rendering_provider_npi")
+        if not npi or l.get("provider_tier") != "nonphysician" or not professional_service(l.get("procedure_code")):
+            return None
+        lvl = (self.__dict__.get("np_level") or {}).get((self._base(l), npi))
+        if not lvl or l["line_key"] not in lvl["keys"]:
+            return None
+        pk = (r or {}).get("payer_key")
+        if pk and self._np_state_of(pk[0], self._base(l), str(pk[1])):
+            return None
+        q = lvl["q"]
+        if q == NP_TIER:
+            seen = lvl.get("remits", 0) >= 2 and lvl.get("days", 0) >= 2
+            return "tier" if self._rate_kind(l) == "medicare_advantage" and seen else None
+        if q >= 1 - SAME_BAND or in_band(q, NP_BAND) or in_band(q, HALF_BAND):
+            return None
+        return "level"
+
+    def _level_peers(self, base: str, npi: str) -> tuple[dict | None, int]:
+        """A PA's or NP's own level now with a rate base (_np_levels) and how many other PAs and NPs the payer pays the same
+        share of its rate on every line there (within half a percent): (level or None, count)."""
+        levels = self.__dict__.get("np_level") or {}
+        lv = levels.get((base, npi))
+        if not lv:
+            return None, 0
+        return lv, sum(1 for (b, n), o in levels.items() if b == base and n != npi and abs(o["q"] - lv["q"]) <= 0.005)
+
+    def _one_off(self, l, one_off: tuple, r: dict | None) -> None:
+        """A line's one-off short payment (UNDERPAID_VS_OWN_RATE), unless it is paid its PA's or NP's own level now
+        (_own_level_of): the PA/NP 85 percent of a Medicare Advantage plan is no item (it leaves by its rule, counted in
+        np_level_medicare_85); another level of the clinician's own joins the clinician's review for the payer
+        (provider_gaps, PROVIDER_RATE_GAP: emit_second_rates emits the reviews after its own groups' one-offs). The
+        caller has left out a line a person worked."""
+        how = self._own_level_of(l, r)
+        if how == "tier":
+            self.ema_counts["np_level_medicare_85"] += 1
+            self.ema_counts["np_level_medicare_85_cents"] += max(0, int(one_off[7] or 0))
+            self._retire(_fid("UNDERPAID_VS_OWN_RATE", l["line_key"]), "np_level_medicare_85")
+            return
+        if how == "level":
+            self.ema_counts["np_level_own"] += 1
+            self.provider_gaps[(self._base(l), l["rendering_provider_npi"])].append((l, one_off, r))
+            return
+        self._emit(*one_off)
+
     def _own_floor(self, l, code: str) -> int | None:
         """The least the payer has paid for a code in the line's setting and year (its own clean full lines, halves left out,
         its plan's where it has some, else its payer group's): a denial is never sized below it (fix7c-r1-4)."""
@@ -3327,6 +3475,8 @@ class Detector:
                     r = full_rate(md, halves=is_surgical(key[2]))
                 if r is None:
                     r = full_rate(cnt, npc, halves=is_surgical(key[2]))
+                    if npc:
+                        r["pa_read"] = True     # read with the PAs' and NPs' own lines: no PA's share of the rate (_np_levels)
             r["n_all"] = sum(cnt.values())
             r["key"] = key
             if npc and r["np"] is None and sum(npc.values()) >= 5:
@@ -3336,6 +3486,9 @@ class Detector:
                 elif in_band(np_mode / r["mode"], NP_BAND):
                     r["np"] = np_mode
             self.yard[key] = r
+        # the PA/NP lines of each key too few for a rate of its own: left out of the middle of the payer's own lines of a year
+        # (_own_median), as the full rate is read without them
+        self.yard_np_few: dict[tuple, Counter] = {k: v for k, v in obs_np.items() if k not in self.yard}
         # the rate groups and codes with a facility rate of their own (usual_rate looks for one only there)
         self._fac_codes = {(k[0], k[2]) for k in self.yard if k[3] == "facility"}
         # the payer's PA/NP rate over every code: how its PAs' and NPs' amounts sit against its full rate; and the same in each
@@ -3373,6 +3526,8 @@ class Detector:
             if top < TIER_MIN_SHARE * n:
                 continue
             self.prov_rates[key] = {"mode": max(a for a, k in cnt.items() if k == top), "n": n, "share": top / n}
+        # each PA's or NP's own level now, read across every code (_own_level_of)
+        self.np_level = self._np_levels(per_of, comp_of, person)
         # Medicare's own rates (the fee schedule): the fallback for Medicare and its Advantage plans, and where a payer has no
         # rate of its own for a component, how the fee schedule splits the global into its 26 and TC parts
         self.medicare_yard: dict[tuple, int] = {}
@@ -3576,6 +3731,17 @@ class Detector:
                 rate = int(round(few[0] * NP_TIER)) if tier == "nonphysician" and professional_service(code) and np_q == NP_TIER else few[0]
                 return rate, (f"{grp}'s own {year} amount for {part} ({tier}{where}): {few[1]} of its {few[2]} lines, too few for a "
                               "rate of its own"), None
+            # the middle of the payer's own lines of the code in the service's year, in the line's own schedule, where they are
+            # too few for a rate and agree on no amount (_own_median): its own figure of the year, before Medicare's fee and
+            # before another year's few amounts (the check of 11 Dec 2026: a Medicare Advantage plan's denial of 2026 was sized
+            # by three agreeing lines of 2025, below what the plan pays in 2026). Never the lines of another plan the payer
+            # pays on a schedule of its own (the review of 11 Dec 2026: the payer's rate book holds them, and a large employer
+            # plan's own lower amounts sized a network plan's denial)
+            med = self._own_median(rg, grp, year, code, pos, comp) if not comp and pos in ("office", "facility") else None
+            if med:
+                rate = int(round(med[0] * NP_TIER)) if tier == "nonphysician" and professional_service(code) and np_q == NP_TIER else med[0]
+                return rate, (f"{grp}'s own {year} median for {part} ({tier}{where}): the middle of its {med[1]} lines that year, "
+                              "too few and too far apart for a rate of its own"), None
             if kind in MEDICARE_PRICED:
                 # Medicare's own rate: the fee schedule a Medicare Advantage plan follows, the amount a supplement pays its
                 # share of, and what the VA's community care and TRICARE pay by regulation
@@ -4673,6 +4839,90 @@ class Detector:
             exp, basis = charge, f"{basis}, capped at the line's charge"
         return exp, basis
 
+    def _priced_size(self, l, exp: int | None, basis: str) -> tuple[int | None, str]:
+        """A denied line's size (`exp`, `basis`: line_expected's) held to the price the payer put on the line on this very
+        answer (answer_price: the charge less CO-45, the rest denied): reversing the denial pays that price, so the item is
+        never worth more, and a line no rate sizes is worth that price. A price above the size never raises it: the drawer
+        reads the item the same way (story._expected)."""
+        price = answer_price(l.get("charge_cents"), self.adj.get(l["line_key"], []))
+        if not price or (exp is not None and price >= exp):
+            return exp, basis
+        why = (f"the payer's own price on this answer, ${price / 100:,.2f}: the charge less its contractual reduction (CO-45), the "
+               "rest denied")
+        return price, (f"{why}; below {basis[:1].lower() + basis[1:]}" if exp is not None and basis else why)
+
+    SIBLING_DAYS = 60       # the same patient's same service this near in date is on the plan's fee schedule of the time
+
+    def _sibling_size(self, l, code: str, exp: int | None, basis: str) -> tuple[int | None, str]:
+        """A denied line's size (`exp`, `basis`) where the payer's usual rate for the code rests on too few lines to back it
+        (fewer than 20, _backed) or there is none: what the same payer allowed for the same service on the same patient's
+        other visit within SIBLING_DAYS in the same year, under the same plan (rate group), by the same clinician (both
+        answers name the rendering clinician's NPI), with the same modifiers, one unit, in the same setting (pos_class: a
+        facility's visit is paid less by design, and the yardstick keeps the two apart), as primary and still standing, the
+        nearest in date; and where the payer pays PAs and NPs by the office's state (_np_state_of), at an office of the same
+        state, the line's own state known (the review of 11 Dec 2026: an office visit was sized by the same patient's visit
+        at a hospital outpatient department). That is the plan's price for this
+        member's service at that time (the check of 11 Dec 2026: a visit denied as bundled was sized by its plan's usual
+        rate on five lines, mostly of a later fee schedule, above what the plan allowed the same patient's same visit
+        a week later). Only a code no multiple-procedure rule ranks: a procedure's amount depends on its day. Any other line
+        keeps `exp`."""
+        if not code or code != l.get("procedure_code") or is_surgical(code) or not l.get("service_date") \
+                or not l.get("rendering_provider_npi") or self.billed_units(l) != 1:
+            return exp, basis
+        _rate, _b, r = self.usual_rate(l, code)
+        if r is not None and self._backed(r):
+            return exp, basis
+        idx = self.__dict__.get("_sibling_lines")
+        if idx is None:
+            # the clean answers of the plan's codes that a denied line of the same plan may be sized by: only the (plan, code)
+            # pairs some line was paid nothing for (a full index of the archive would hold far more)
+            want = {(self._rate_group(x), x.get("procedure_code")) for x in self.lines
+                    if not (x.get("paid_cents") or 0) and not (x.get("allowed_cents") or 0) and x.get("procedure_code")
+                    and x.get("claim_status_code") in ("1", "19")}
+            idx = self._sibling_lines = defaultdict(list)
+            for x in self.lines:
+                if x.get("claim_status_code") in ("1", "19") and (x.get("paid_cents") or 0) > 0 and (x.get("allowed_cents") or 0) > 0 \
+                        and x.get("service_date") and not x.get("original_procedure_code") and not x.get("pricing_mod") \
+                        and self.paid_units_of(x) == 1 and (self._rate_group(x), x.get("procedure_code")) in want \
+                        and not any(rc in ("59", "B10", "97", "236", "234", "150", "186", "147") for _g, rc, _a in self.adj.get(x["line_key"], ())):
+                    idx[(self._rate_group(x), x["procedure_code"])].append(x)
+            del want
+        mine, dos = self._ident_of(l.get("claim_key")), l["service_date"]
+        mods, npi = sorted(l.get("modifiers_list") or ()), l.get("rendering_provider_npi")
+        pos = l.get("pos_class") or "office"
+        # a payer that pays PAs and NPs by the office's state: the other visit is the same service only at an office of the
+        # same state, and a visit whose state is not known has none
+        by_state = (l.get("provider_tier") == "nonphysician" and professional_service(code)
+                    and bool(self._np_state_of(self._rate_group(l), self._base(l), str(l.get("year") or ""))))
+        state = self._office_state(l) if by_state else None
+        if by_state and not state:
+            return exp, basis
+        best = None
+        for x in idx.get((self._rate_group(l), code), ()):
+            gap = _days_between(dos, x["service_date"])
+            gap = abs(gap) if gap is not None else None
+            if x["line_key"] == l.get("line_key") or not gap or gap > self.SIBLING_DAYS or x["service_date"][:4] != dos[:4]:
+                continue
+            if sorted(x.get("modifiers_list") or ()) != mods or self._gone(x):
+                continue
+            if x.get("rendering_provider_npi") != npi or (x.get("pos_class") or "office") != pos:
+                continue
+            if by_state and self._office_state(x) != state:
+                continue
+            if not self._day_person(mine, self._ident_of(x.get("claim_key"))):
+                continue
+            key = (gap, -int((x.get("payment_date") or "0000-00-00").replace("-", "") or 0), x["line_key"])
+            if best is None or key < best[0]:
+                best = (key, x)
+        if best is None:
+            return exp, basis
+        x = best[1]
+        amount = x.get("allowed_cents") or 0
+        why = (f"what {l.get('payer_group') or 'the payer'} allowed for {code} on the same patient's visit of {x['service_date'][:10]}, "
+               f"same plan, clinician and setting{', at an office in the same state' if by_state else ''} (${amount / 100:,.2f}): "
+               "the plan's price for this service then")
+        return amount, (f"{why}; its usual rate rests on too few lines ({basis})" if basis else why)
+
     def answered_worth(self, l, code: str, exp: int | None, basis: str) -> tuple[int | None, str]:
         """What a line its payer answered with nothing paid is worth to that payer (K14), from what it sized at (`exp`,
         line_expected): what the payer itself paid for this very service on an answer whose payment it took back since (a
@@ -4794,7 +5044,9 @@ class Detector:
         rank, why = (1 if not n else 2 if n == 1 else 3), ""
         if rank >= 2:
             w, top = max(above, key=lambda t: (t[0], t[1]["line_key"]))
-            where = "on this claim" if top["claim_key"] == l.get("claim_key") else "on the patient's other claim that day"
+            where = ("on this claim" if top["claim_key"] == l.get("claim_key") else
+                     "on the other part of this claim (the payer split the claim, MA15)"
+                     if top.get("patient_control_number") == l.get("patient_control_number") else "on the patient's other claim that day")
             why = (f": the day's {top.get('procedure_code')} {where} is worth more (${w / 100:,.2f})"
                    + (f" and {n - 1} more" if n > 1 else ""))
         cache[ck] = (rank, why)
@@ -4823,7 +5075,7 @@ class Detector:
         writes one member id with and without its plan prefix, the practice manager's case of 2026-12-01; never by the name
         alone, which two people can share), on the same day, clinician and payer."""
         out = [x for x in self.lines_by_claim.get(l.get("claim_key"), []) if x["line_key"] != l.get("line_key")
-               and is_surgical(x.get("procedure_code"))]
+               and is_surgical(x.get("procedure_code"))] + self._split_halves(l)
         npi, dos, grp = l.get("rendering_provider_npi"), l.get("service_date"), l.get("payer_group")
         if not npi or not dos:
             return out
@@ -4850,6 +5102,40 @@ class Detector:
                 continue
             if self._day_person(me, self._ident_of(x["claim_key"])):
                 out.append(x)
+        return out
+
+    def _split_halves(self, l) -> list:
+        """The reducible procedures of the other claims a payer split this line's claim into (remark MA15 on this claim or on
+        that one: the same claim id, each part answered on a claim of its own, on one remittance or several), as the payer
+        paid them as primary on the line's date, by the same clinician, the payment still standing: one claim's procedures,
+        ranked together as the claim's own lines are (the check of 11 Dec 2026: Medicare split a claim that billed a lesion
+        twice, denied one line as the other's duplicate and paid the other in full on the other part; the denied lesion was
+        sized as the day's first procedure, though reopened it is the second, paid at Medicare's share for it). Only the
+        payer's payments: a denial on the other part is no procedure the payer took first, and an answer of the same line
+        again (a claim the payer did not split) is never read as another procedure."""
+        pcn, ck = l.get("patient_control_number"), l.get("claim_key")
+        if not pcn or not ck:
+            return []
+        got = self.__dict__.get("_split_claims")
+        if got is None:
+            marked = {c for c, rems in self.claim_rem.items() if "MA15" in rems}
+            pcns = {(self.lines_by_claim.get(c) or [{}])[0].get("patient_control_number") for c in marked} - {None}
+            by_pcn: dict[str, list] = defaultdict(list)
+            for c, ls in self.lines_by_claim.items():
+                if ls and ls[0].get("patient_control_number") in pcns:
+                    by_pcn[ls[0]["patient_control_number"]].append(c)
+            got = self._split_claims = (by_pcn, marked)
+        by_pcn, marked = got
+        npi, dos, grp = l.get("rendering_provider_npi"), l.get("service_date"), l.get("payer_group")
+        out = []
+        for c in by_pcn.get(pcn, ()):
+            if c == ck or (ck not in marked and c not in marked):
+                continue
+            for x in self.lines_by_claim.get(c, []):
+                if x.get("claim_status_code") in ("1", "19") and (x.get("paid_cents") or 0) > 0 and not self._gone(x) \
+                        and x.get("service_date") == dos and x.get("payer_group") == grp and is_surgical(x.get("procedure_code")) \
+                        and (not npi or not x.get("rendering_provider_npi") or x["rendering_provider_npi"] == npi):
+                    out.append(x)
         return out
 
     def _ident_of(self, claim_key: str | None) -> tuple[str, str, str] | None:
@@ -5454,7 +5740,8 @@ class Detector:
         multiple-procedure reduction, a rate change). It carries each claim's filing deadline and shows the last. Without a
         reason, each line stays a one-off underpayment to appeal. A finding someone worked keeps the lines it had, and is
         emitted again with them whatever the rules now say; lines paid at that amount since go to a new finding. Services
-        paid on the payer's previous year's schedule are settled first (emit_old_schedules)."""
+        paid on the payer's previous year's schedule are settled first (emit_old_schedules), and the clinicians' reviews
+        last (emit_provider_gaps), as a short group's line at its PA's or NP's own level joins one (_one_off)."""
         for fid, w in self.worked_patterns.items():
             lines = self.pattern_lines.get(fid)
             if lines:
@@ -5463,12 +5750,15 @@ class Detector:
                 # still short, and names the others
                 keep, left = self._still_short(lines)
                 if keep:
-                    self._emit_pattern(kp, keep, w.get("usual_cents"), w.get("note") or "", w.get("continues"), left=left)
+                    self._emit_pattern(kp, keep, w.get("usual_cents"), w.get("note") or "", w.get("continues"), left=left,
+                                       with_review={k: w[k] for k in ("with_review", "with_reviews", "with_code", "schedule_mark")
+                                                    if w.get(k)} or None)
                 else:
                     self._emit_pattern_settled(kp, lines, left, w)
         self.emit_old_schedules()
-        self.emit_provider_gaps()
         if not self.second_rates:
+            self._second_schedule_lines()
+            self.emit_provider_gaps()
             return
         surg_lines: dict[tuple, set] = defaultdict(set)     # (bill, date) -> primary surgical lines still paid
         for l in self.lines:
@@ -5540,7 +5830,7 @@ class Detector:
             if not supported:
                 if len(group) < SECOND_RATE_MIN_LINES:
                     for _l, one_off in group:
-                        self._emit(*one_off)
+                        self._one_off(_l, one_off, r)       # (a PA's or NP's own level now: no one-off)
                     continue
                 # an amount the payer used on this many lines is a rule of its own even where the remittances name no reason:
                 # one routine-rate item to review with the payer, not one appeal per line (trace finding T-N4)
@@ -5556,7 +5846,7 @@ class Detector:
             # on file, unless a review on file already lists it
             lines, late, days_of = self._listed_or_due(group, grp)
             for one_off in late:
-                self._emit(*one_off)
+                self._one_off(one_off[5], one_off, r)
             if not lines:
                 continue
             if late:
@@ -5567,6 +5857,169 @@ class Detector:
             self._emit_pattern(kp, lines, rate, note, continues, by_tier=tiers, by_state=states, by_plan=plans,
                                at_amount=self.yard_obs.get(r.get("payer_key"), {}).get(amount, 0), for_code=r["n"], left=left,
                                days_of=days_of)
+        self._second_schedule_lines()
+        # the clinicians' reviews last: a group's one-off above at its PA's or NP's own level joins the clinician's (_one_off)
+        self.emit_provider_gaps()
+
+    # the evidence of a one-off that is more than a line below its rate: a day's ranking, a second procedure cut on the
+    # highest-valued one, a line put on the patient. Such an item has an argument of its own (_second_schedule_lines)
+    OWN_ARGUMENT = frozenset({"highest_valued", "every_cut", "same_day", "net_cents", "ranked_with", "to_patient", "kept_on_worked_line"})
+    SCHEDULE_SHARE_BAND = 0.02      # a line paid this near the review's share of its own rate is priced on the review's schedule
+    # what shows a one-off was priced with its claim on a review's lower schedule (_schedule_mark), in the item's words
+    SCHEDULE_MARKS = {"share": "this line is paid the same share of its own rate as the review's code",
+                      "amount": "the same code is paid this amount on the review's other claims",
+                      "no_sequestration": ("like the review's claims, the claim carries no sequestration (CO-253), which the payer "
+                                           "takes on its standard claims")}
+
+    def _takes_sequestration(self, l, besides: set) -> bool:
+        """Whether the payer takes sequestration (CO-253) on its standard claims: on 90 percent or more of its paid primary
+        claims of the line's year in its rate base, 20 claims or more, leaving out the claims `besides` (those a lower
+        schedule priced: they are what is weighed). The tally is read once a run."""
+        tally = self.__dict__.get("_seq_tally")
+        if tally is None:
+            seen: dict[str, list] = {}           # claim -> [rate base, year]
+            for x in self.lines:
+                if x.get("claim_status_code") in ("1", "19") and (x.get("paid_cents") or 0) > 0:
+                    seen.setdefault(x["claim_key"], [self._base(x), str(x.get("year") or "")])
+            tally = defaultdict(lambda: [0, 0])
+            for ck, (base, year) in seen.items():
+                t = tally[(base, year)]
+                t[0] += 1
+                t[1] += self._sequestered(ck)
+            tally = self._seq_tally = dict(tally)
+        key = (self._base(l), str(l.get("year") or ""))
+        n, seq = tally.get(key, (0, 0))
+        for ck in besides:
+            x = next((x for x in self.lines_by_claim.get(ck, []) if x.get("claim_status_code") in ("1", "19")
+                      and (x.get("paid_cents") or 0) > 0), None)
+            if x is not None and (self._base(x), str(x.get("year") or "")) == key:
+                n, seq = n - 1, seq - self._sequestered(ck)
+        return n >= 20 and seq >= 0.9 * n
+
+    def _sequestered(self, ck: str) -> bool:
+        """Whether a claim carries sequestration (CO-253) on a line or on the claim."""
+        return any(g == "CO" and rc == "253" for x in self.lines_by_claim.get(ck, []) for g, rc, _a in self.adj.get(x["line_key"], ())) \
+            or any(g == "CO" and rc == "253" for g, rc, _a in self.claim_adj.get(ck, ()))
+
+    def _schedule_mark(self, l, f: dict, pev: dict, claims: set) -> str | None:
+        """What shows a one-off (`f`, its line `l`) was priced with its claim on the lower schedule of a routine-rate review
+        (`pev`, its evidence; `claims`, the claims it lists), else None (the review of 11 Dec 2026: a line was moved beside a
+        review though the schedule had paid its code in full on the review's other claims): 'share', the line's share of its
+        own rate is the review's (SCHEDULE_SHARE_BAND); 'amount', the same code is allowed the same amount per unit on
+        another claim the review lists; 'no_sequestration', the payer takes sequestration on its standard claims and neither
+        the line's claim nor most of the review's other claims carry it (the judge's mark of the payer's second schedule on
+        11 Dec 2026)."""
+        allowed, exp = l.get("allowed_cents") or 0, f.get("expected_cents") or 0
+        pct = float(pev.get("pct_of_usual") or 0)
+        if pct and exp > 0 and abs(allowed / exp - pct) <= self.SCHEDULE_SHARE_BAND:
+            return "share"
+        code, per = l.get("procedure_code"), allowed / max(self.paid_units_of(l), 1)
+        others = claims - {l["claim_key"]}
+        for ck in sorted(others):
+            for x in self.lines_by_claim.get(ck, []):
+                if x.get("procedure_code") == code and (x.get("allowed_cents") or 0) > 0 and x.get("claim_status_code") in ("1", "19") \
+                        and abs(x["allowed_cents"] / max(self.paid_units_of(x), 1) - per) <= 1:
+                    return "amount"
+        if others and not self._sequestered(l["claim_key"]) and self._takes_sequestration(l, others | {l["claim_key"]}) \
+                and 2 * sum(not self._sequestered(ck) for ck in others) > len(others):
+            return "no_sequestration"
+        return None
+
+    def _second_schedule_lines(self) -> None:
+        """A line paid short on its own (a one-off, UNDERPAID_VS_OWN_RATE) on a claim whose other line the payer paid at a
+        routine lower amount of its own (a routine-rate review this run lists that line): the payer priced the claim on
+        that lower schedule, so the line is no appeal of its own (the check of 11 Dec 2026: a radiation planning claim's
+        code was listed for an appeal at the standard rate, while the same claim's other code was in the owner's review of
+        the payer's second schedule, which asks the payer once to reprocess every such claim). It is the owner's question
+        too: a routine-rate review of its own code and amount (the claims' money in the owner's line, each claim with its
+        window, as a review keeps them), whose note and evidence ('with_review') name the claim's review, so the owner asks
+        about both in one request. Only where something shows the line was priced on that schedule (_schedule_mark: its
+        share of its own rate is the review's, its amount is the same code's on the review's other claims, or a mark of the
+        claim's such as the sequestration the payer takes on its standard claims missing from it as from the review's); a
+        line the schedule did not touch stays a one-off (the review of 11 Dec 2026). Not for a review at the PA/NP 85
+        percent or a multiple-procedure half (the line's own cut, not the claim's schedule), nor a one-off with an argument
+        of its own (OWN_ARGUMENT), one a later payment closed, one a person worked, a line of another rate base or year than
+        the review's, or one past its claim's due date that no review on file lists (the one-off it is, as _listed_or_due
+        leaves a review's late claim). The one-off leaves by its rule (claim_on_second_schedule), its line listed by the new
+        review."""
+        listed: dict[str, tuple] = {}           # a review's line -> (its id, its finding, its evidence)
+        line_keys: dict[str, list] = {}         # each review's lines
+        for fid, f in self.findings.items():
+            if f.get("signal") != "SECOND_RATE" or f.get("auto_status"):
+                continue
+            ev = json.loads(f["evidence"]) if f.get("evidence") else {}
+            pct = float(ev.get("pct_of_usual") or 0)
+            if ev.get("with_review") or in_band(pct, NP_BAND) or in_band(pct, HALF_BAND) or not ev.get("key_parts"):
+                continue
+            line_keys[fid] = list(ev.get("line_keys") or [])
+            for lk in line_keys[fid]:
+                listed.setdefault(lk, (fid, f, ev))
+        if not listed:
+            return
+        claim_of = {x["line_key"]: x["claim_key"] for x in self.lines if x["line_key"] in listed}
+        claims = {fid: {claim_of[lk] for lk in lks if lk in claim_of} for fid, lks in line_keys.items()}
+        evs = {fid: ev for fid, _f, ev in listed.values()}
+        # the new review's key -> [(line, one-off's id, rate, record, claim's review, what shows the schedule)]
+        made: dict[tuple, list] = defaultdict(list)
+        for fid, f in list(self.findings.items()):
+            lk, ck = f.get("line_key"), f.get("claim_key")
+            if f.get("signal") != "UNDERPAID_VS_OWN_RATE" or not lk or not ck or f.get("auto_status") or lk in self.worked_underpaid:
+                continue
+            ev = json.loads(f["evidence"]) if f.get("evidence") else {}
+            if ev.keys() & self.OWN_ARGUMENT:
+                continue
+            mine = [x for x in self.lines_by_claim.get(ck, []) if x["line_key"] == lk]
+            if not mine:
+                continue
+            l = mine[0]
+            code, allowed = l.get("procedure_code"), l.get("allowed_cents") or 0
+            parents = sorted({listed[x["line_key"]][0] for x in self.lines_by_claim.get(ck, [])
+                              if x["line_key"] != lk and x["line_key"] in listed
+                              and listed[x["line_key"]][2]["key_parts"][1] == self._base(l)
+                              and str(listed[x["line_key"]][2]["key_parts"][2]) == str(l.get("year") or "")
+                              and listed[x["line_key"]][1].get("procedure_code") != code})
+            if not parents or not allowed or not (f.get("expected_cents") or 0) > allowed:
+                continue
+            # only a review whose schedule shows on this line (_schedule_mark); else the one-off it is
+            marks = {p: self._schedule_mark(l, f, evs[p], claims.get(p, set())) for p in parents}
+            parents = [p for p in parents if marks[p]]
+            if not parents:
+                continue
+            _rate, _basis, r = self.usual_rate(l, code)
+            key = (r or {}).get("key")
+            if not key or str(key[1]) != str(l.get("year") or "") or not self._still_short([l])[0]:
+                continue
+            kp = ("SECOND_RATE", key[0], key[1], key[2], key[3], key[4], allowed)
+            if _fid("SECOND_RATE", *kp) in self.findings:
+                continue            # (a review of that amount this run already: its lines are its own)
+            days = self._claim_last_day(l, key[0], "SECOND_RATE")[0]
+            if days and days[0] < self.today and not self._listed_in_a_review(l):
+                continue            # past its due date: the one-off it is, as a review's late claim is (_listed_or_due)
+            made[kp].append((l, fid, f["expected_cents"], r, parents[0], marks[parents[0]]))
+        for kp, rows in sorted(made.items(), key=lambda kv: str(kv[0])):
+            parent = self.findings[rows[0][4]]
+            pcode, pgrp = parent.get("procedure_code"), parent.get("payer_group") or kp[1]
+            pev = json.loads(parent["evidence"]) if parent.get("evidence") else {}
+            many = len(rows) > 1
+            mark = rows[0][5]
+            note = (f"{'The same claims' + chr(39) + ' ' + pcode + ' lines are' if many else 'The same claim' + chr(39) + 's ' + pcode + ' is'} "
+                    f"in the owner's review of {pgrp}'s lower amount for {pcode} (${(pev.get('amount_cents') or 0) / 100:,.2f}): {pgrp} "
+                    f"priced {'these claims' if many else 'the claim'} on that lower schedule ({self.SCHEDULE_MARKS[mark]}), so "
+                    f"{'these lines are' if many else 'this line is'} asked about in the same request, never appealed on their own. "
+                    "Check the contract, then ask the payer once to reprocess every such claim still inside its filing window, every "
+                    "line of it")
+            lines = [l for l, *_x in rows]
+            r = rows[0][3]
+            self._emit_pattern(kp, lines, max(x[2] for x in rows), note, None,
+                               at_amount=self.yard_obs.get(r.get("payer_key"), {}).get(kp[6], 0), for_code=r.get("n"),
+                               with_review={"with_review": rows[0][4], "with_reviews": sorted({x[4] for x in rows}), "with_code": pcode,
+                                            "schedule_mark": mark})
+            if _fid("SECOND_RATE", *kp) not in self.findings:
+                continue
+            for _l, fid, _rate, _r, _p, _m in rows:
+                self.findings.pop(fid, None)
+                self.ema_counts["claim_on_second_schedule"] += 1
+                self._retire(fid, "claim_on_second_schedule")
 
     def _listed_or_due(self, group: list, grp: str) -> tuple[list, list, dict]:
         """detect.save's T-N4 rule, claim by claim, for a routine-rate review: (the lines the review lists, the one-off items
@@ -6074,7 +6527,9 @@ class Detector:
         payments, TIER_MIN_SHARE of them at one amount) that no rule explains (not the same rate, not the PA/NP 85 percent of
         a PA or NP, not a multiple-procedure half): one contract or credentialing review per payer and clinician, with the
         claims paid at that level and what they fell short of the payer's rate (the owner's rule, section 4.1), never one
-        appeal per line and never taken as the clinician's rate. It carries each claim's filing deadline and shows the last."""
+        appeal per line and never taken as the clinician's rate. A PA's or NP's line at the clinician's own level across
+        every code joins it too (_one_off, the check of 11 Dec 2026), and where the payer pays other PAs or NPs that same
+        share, its note says so (_level_peers). It carries each claim's filing deadline and shows the last."""
         for (grp, npi), group in sorted(self.provider_gaps.items()):
             worked = _fid("PROVIDER_RATE_GAP", grp, npi) in self.worked_gaps
 
@@ -6113,14 +6568,22 @@ class Detector:
             usual_all = {u for _l, u, _g in gaps}
             amounts = {l.get("allowed_cents") for l in lines}
             pct = (sum(l.get("allowed_cents") or 0 for l in lines) / sum(u for _l, u, _g in gaps)) if gaps else 0
+            # a PA's or NP's level the payer pays other PAs and NPs too (_np_levels): likely a second PA/NP rate of its own
+            level, peers = self._level_peers(grp, npi)
+            note = (f"{grp} pays this clinician {pct:.0%} of its usual rate on {len(lines)} claims, at a level of the clinician's "
+                    "own that no rule explains (not the rate for a PA or NP, not the multiple-procedure rule). Check the "
+                    "clinician's credentialing and the contract with the payer")
+            if level and peers:
+                note = (f"{grp} pays this clinician {level['q']:.0%} of its full rate on every line since {level['since']}, the same "
+                        f"share it pays {peers} other PA{'s' if peers > 1 else ''} or NP{'s' if peers > 1 else ''} on all their lines: "
+                        "probably a second PA/NP rate of its own, not the one it pays most often for some of these codes. Check which "
+                        "rate the contract gives this clinician")
             evidence = {"usual_cents": next(iter(usual_all)) if len(usual_all) == 1 else None,
                         "amount_cents": next(iter(amounts)) if len(amounts) == 1 else None, "pct_of_usual": round(pct, 3),
                         "lines": len(lines), "codes": {c: v for c, v in sorted(by_code.items())},
                         "clinician_npi": npi, "clinician": name, "provider_tier": first.get("provider_tier"),
-                        "note": (f"{grp} pays this clinician {pct:.0%} of its usual rate on {len(lines)} claims, at a level of the clinician's "
-                                 "own that no rule explains (not the rate for a PA or NP, not the multiple-procedure rule). Check the "
-                                 "clinician's credentialing and the contract with the payer; if the payer is wrong, one request can fix "
-                                 "every claim listed that is still inside its filing window"),
+                        "note": note + "; if the payer is wrong, one request can fix every claim listed that is still inside its "
+                                       "filing window",
                         # [claim, date, allowed, due] and the payer's own last day where that is later
                         "claims": [[l.get("patient_control_number"), l.get("service_date"), l.get("allowed_cents")]
                                    + _row_days(dated.get(l["line_key"])) for l, _u, _g in ordered],
@@ -6132,7 +6595,9 @@ class Detector:
                     "year": max(l.get("year") or "" for l in lines) or None,
                     "procedure_code": codes.most_common(1)[0][0] if len(codes) == 1 else None,
                     "payment_date": max((l.get("payment_date") or l.get("txn_payment_date") or "") for l in lines) or None}
-            title = (f"{grp} pays {name} {pct:.0%} of its usual rate on {len(lines)} claim{'s' if len(lines) != 1 else ''} "
+            # (where the note gives the clinician's level, the title gives the same share: of the payer's full rate)
+            share = f"{level['q']:.0%} of its full rate" if level and peers else f"{pct:.0%} of its usual rate"
+            title = (f"{grp} pays {name} {share} on {len(lines)} claim{'s' if len(lines) != 1 else ''} "
                      f"({', '.join(sorted(codes)[:4])}{'…' if len(codes) > 4 else ''}): a contract or credentialing question")
             # worth what can still be raised: the claims inside their windows, unless a person worked the item (their request
             # covers every claim it had: `worked`, above)
@@ -6163,10 +6628,11 @@ class Detector:
 
     def _emit_pattern(self, kp: tuple, lines: list, rate: int | None, note: str, continues: str | None, by_tier: Counter | None = None,
                       by_state: Counter | None = None, by_plan: Counter | None = None, at_amount: int | None = None, for_code: int | None = None,
-                      left: list | None = None, days_of: dict | None = None) -> None:
+                      left: list | None = None, days_of: dict | None = None, with_review: dict | None = None) -> None:
         """One SECOND_RATE finding for these lines, with each claim's filing deadline; `left`, the claims that left it since
         (_still_short), named in its evidence. `days_of`: each line's dates where the caller worked them out already
-        (_listed_or_due), by line key."""
+        (_listed_or_due), by line key. `with_review`: the review of the claims' other lines whose lower schedule priced these
+        (_second_schedule_lines: 'with_review', 'with_reviews', 'with_code'), kept in the evidence and named in the title."""
         _sig, grp, year, code, tier, pos, amount = kp[:7]
         rate = rate or max((l.get("allowed_cents") or 0) for l in lines)
         n = len(lines)
@@ -6221,6 +6687,10 @@ class Detector:
         base["plan_name"] = top_of(sched)[0] if sched else None
         title = (f"{who} allowed {code} at ${amount/100:,.2f} instead of its usual ${rate/100:,.2f} on {n} line{'s' if n != 1 else ''} "
                  f"in {year} ({ratio:.0%} of usual)" + (": paid since an earlier finding at this amount was worked" if continues else ""))
+        if with_review and with_review.get("with_review"):
+            evidence.update({k: with_review[k] for k in ("with_review", "with_reviews", "with_code", "schedule_mark") if k in with_review})
+            title += (f": priced with {'their claims' if n != 1 else 'its claim'} on the lower schedule of the "
+                      f"{with_review.get('with_code') or 'other'} review")
         # the id is _fid("SECOND_RATE", *kp), and kp itself starts with "SECOND_RATE": kept as the first release had it
         self._emit("SECOND_RATE", "underpayment", "medium" if gap >= 100000 else "low", "review", title, None, rate * n, gap,
                    None, None, evidence, key_parts=kp, claim=base)
@@ -6977,11 +7447,14 @@ class Detector:
                 exp, basis = self.expected_allowed(l, code)
                 if stakes.modifier_question(carcs, rarcs, mods):
                     # guard JLM (K19): CO-16 N657 on a visit with 24 or 57 is a modifier question on a procedure day (resend
-                    # with the right modifier and the note), never a level denial; the id it had stays
+                    # with the right modifier and the note), never a level denial; the id it had stays. A denial, so never
+                    # worth more than the price the payer put on the line on this answer, as the drawer reads it (_priced_size:
+                    # the review of 11 Dec 2026 found the two disagreeing on this path)
+                    pexp, pbasis = self._priced_size(l, exp, basis)
                     self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit",
                                f"{code}-{','.join(mods)} denied CO-16 N657 (bill with the appropriate code): the modifier on a procedure "
-                               f"day, not the visit's level ({l['payer_group']})", l, exp, exp, top or "16", rarc, {"basis": basis},
-                               id_signal="DOWNCODE_LEVEL_DENIED", resolved_by=self.later_payment(l, expected=exp))
+                               f"day, not the visit's level ({l['payer_group']})", l, pexp, pexp, top or "16", rarc, {"basis": pbasis},
+                               id_signal="DOWNCODE_LEVEL_DENIED", resolved_by=self.later_payment(l, expected=pexp))
                     continue
                 # a lower-level visit line paid on the same claim and date means the payer swapped the line rather than denied the visit
                 swap = next((o for o in self.lines_by_claim[l["claim_key"]] if o["line_key"] != l["line_key"] and (o.get("paid_cents") or 0) > 0
@@ -7022,8 +7495,12 @@ class Detector:
                 # each unit billed is a service of its own (a second Mohs stage, a third specimen): the denial is of all of
                 # them, each at the payer's rate for the part billed, never above the charge (T-C7); a payment the payer took
                 # back before this answer, or Medicare's share once another payer paid the coinsurance, is what it is worth
-                # to this payer (answered_worth, K14). A G2211 at a payer with no G2211 rate yet: what it allows (_g2211_size)
-                exp, basis = self.answered_worth(l, code, *(self._g2211_size(l) if code == "G2211" else self.line_expected(l, code)))
+                # to this payer (answered_worth, K14). A G2211 at a payer with no G2211 rate yet: what it allows (_g2211_size).
+                # Never more than the price the payer put on the line on this answer (_priced_size: the check of 11 Dec 2026)
+                # A thin usual rate gives way to what the payer allowed the same patient's same service under the same plan
+                # (_sibling_size, the same check)
+                exp, basis = self.answered_worth(l, code, *self._priced_size(
+                    l, *self._sibling_size(l, code, *(self._g2211_size(l) if code == "G2211" else self.line_expected(l, code)))))
                 later = self.later_payment(l, expected=exp)
                 emit = self._emit
                 self._emit = lambda *a, **k: emit(*a, **dict(k, resolved_by=later))  # noqa: E731
@@ -7661,7 +8138,10 @@ class Detector:
             self.ema_counts["paid_np_rate_by_837"] += 1      # a PA's or NP's line (by its 837) paid the PA/NP rate (coding K6)
             self._retire(_fid("UNDERPAID_VS_OWN_RATE", l["line_key"]), "paid_np_rate_by_837")
             return
-        self._emit(*one_off)
+        if worked:
+            self._emit(*one_off)
+        else:
+            self._one_off(l, one_off, r)        # a PA's or NP's own level now is no one-off (the check of 11 Dec 2026)
 
     def _settle_mppr_candidates(self) -> None:
         """Reducible procedures first on their own claim and paid below the payer's usual rate, ranked with the patient's

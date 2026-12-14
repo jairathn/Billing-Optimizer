@@ -912,16 +912,17 @@ def test_a_medicare_advantage_plans_own_few_amounts_come_before_medicares_fee(tm
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("cas, expected", [
-    ("CAS*CO*45*70.00~CAS*OA*4*112.00~", 12460),     # its own answer priced it $112.00: not the day's later procedure
+    ("CAS*CO*45*70.00~CAS*OA*4*112.00~", 11200),     # its own answer priced it $112.00: not the day's later procedure
     ("CAS*OA*4*182.00~", 6230),                       # the whole charge denied: the day's ranking, half of $124.60
-    ("CAS*CO*45*70.00~CAS*CO*59*56.00~CAS*OA*4*56.00~", 6230),   # priced, and cut as the later procedure (CO-59): half
+    ("CAS*CO*45*70.00~CAS*CO*59*56.00~CAS*OA*4*56.00~", 5600),   # priced, and cut as the later procedure (CO-59): its price
 ])
 def test_a_denied_procedure_its_own_answer_priced_as_a_first_is_not_cut_by_the_days_ranking(tmp_path, kind, cas, expected):
     """A 17111 denied for its modifier (OA-4) beside the claim's 11313, which is worth more: the day's ranking makes it the
     second procedure, sized at half its $124.60 rate. Where its own answer shows the payer priced it ($182.00 less its $70.00
-    write-down, $112.00: more than half the rate), the payer did not take it as a later procedure: sized at the rate, as
-    before (the review's 3f6980bf; the day's ranking had cut such a line to half its rate, below what the payer itself
-    priced). Priced and cut as the later procedure on the answer (CO-59), it is the day's later procedure: half."""
+    write-down, $112.00: more than half the rate), the payer did not take it as a later procedure, and the price it put on
+    the line is what reversing the denial pays: $112.00, never the payer group's usual rate above it (the day's ranking had
+    cut such a line below what the payer itself priced). Priced and cut as the later procedure on the answer (CO-59), it is
+    worth that cut price."""
     w = World(tmp_path, kind)
     w.remit(usual("17111", "182.00", "124.60", 100) + usual("11313", "250.00", "156.20", 150), "20260320")
     lines = sv("11313", "250.00", "156.20", 1, "CAS*CO*45*93.80~", DOS, allowed="156.20") + sv("17111", "182.00", "0.00", 1, cas, DOS, mods="59")

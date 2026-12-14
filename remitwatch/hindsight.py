@@ -7,8 +7,11 @@ The trace: the net under the named rules, and the record of what they missed (ru
    837 sends of it to any payer, EMA's postings of any kind on its line (payments, adjustments, transfers, reversals, a
    charge posted again), EMA's claim status and action changes, the A/R's notes and worked marks, the patient's
    payments. Left out: what the listing itself rests on (the remittance's own posting on its posting day, EMA's
-   posting-rule write-off that day) and statement runs. summary() says by source what was checked and found; the run
-   keeps it on the item (findings.trace) and the drawer shows it, so a person can hand-check the item.
+   posting-rule write-off that day), the pricing EMA posts with any payer's answer on file (that answer's own CO-45 and
+   CO-253 on the day EMA posted its check, over every day EMA posted one where its row holds several: _posting_of_answer)
+   and statement runs. summary() says by source what was
+   checked and found; the run keeps it on the item (findings.trace) and the drawer shows it, so a person can hand-check
+   the item.
 
 2. The hook (decide): states._decide's last fallback, after every named rule. Activity of a handled-evidence kind
    (HANDLED_KINDS, calibrated on the reviewers' judged items) holds an item only while it waits for the answer to that
@@ -266,11 +269,14 @@ def _touches(fx: dict) -> list[dict]:
         cents = int(p.get("cents") or 0)
         add("ema_reversal" if cents < 0 else "ema_payment", d, "ema", cents=cents, payer=p.get("payer") or "")
         seen_days.add(d)
+    answers = _answers_posted(fx)
     for z in fx["ema"]["reasons"]:
         d = _day10(z.get("last"))
         if not d or d <= post:
             continue
         kind, cents = _reason_kind(z)
+        if kind == "ema_contractual" and _posting_of_answer(z, cents, answers):
+            continue            # EMA's posting of a payer's answer on file, its own pricing: that answer, never work on the item
         grp = str(z.get("grp") or "").upper()
         add(kind, d, "ema", cents=cents, code=f"{grp}-{z.get('code')}" if grp else str(z.get("code") or ""))
         seen_days.add(d)
@@ -323,6 +329,48 @@ def _touches(fx: dict) -> list[dict]:
             seen.add(k)
             uniq.append(t)
     return uniq
+
+
+def _answers_posted(fx: dict) -> dict[str, dict[tuple, int]]:
+    """What EMA's posting of each payer's answer on file brings with it, by the day EMA posted it (the item's own answer's
+    posting day too): {day: {(group, reason): cents}}, the adjustments of every 835 line of the item's services on the
+    check EMA posted that day (its trace, or its own record of the 835: trace_key). EMA posts a remittance's payment with
+    that remittance's own pricing (CO-45, CO-253) the same day."""
+    from . import states as S
+    rows = [x for x in fx["r835"]["rows"] if x.get("trace") or x.get("tk")]
+    out: dict[str, dict[tuple, int]] = {}
+    for p in fx["ema"]["pays"]:
+        d = _day10(p.get("posted"))
+        if not d:
+            continue
+        mine = [x for x in rows if (p.get("trace_key") and p.get("trace_key") == x.get("tk"))
+                or (x.get("trace") and S._same_check(p.get("check"), x["trace"]))]
+        for x in {id(x): x for x in mine}.values():
+            if x.get("status") == "22" or str(x.get("date") or "")[:10] > d:
+                continue
+            got = out.setdefault(d, {})
+            for g, c, a in x.get("adj") or ():
+                k = (str(g or "").upper(), str(c or "").upper())
+                got[k] = got.get(k, 0) + int(a or 0)
+    return out
+
+
+def _posting_of_answer(z: dict, cents: int, answers: dict[str, dict[tuple, int]]) -> bool:
+    """Whether one of EMA's routine reason rows (a contractual adjustment) is the posting of payers' answers on file: its
+    first and its last posting each on a day EMA posted an answer's check (_answers_posted), and its total, every posting of
+    the reason on the line, what those answers carry of the reason over every day EMA posted one of them from the first to
+    the last. It is those answers (the trace shows them), never anyone's work on the item (the check of 11 Dec 2026: EMA
+    holds a lesion billed twice as one line of two units, and its posting of the other lesion's payment, with that payment's
+    own sequestration, held the denied lesion as worked and brought it back as a follow-up; and EMA keeps one total for a
+    reason on a line, so a denial priced with its own CO-45 the day it posted and the other lesion's CO-45 posted later make
+    one row over two days, the review of 11 Dec 2026). A row with a posting on another day, or of more than the answers
+    carry (a person's adjustment, or one beside them), stays work on file."""
+    first, last = _day10(z.get("first")), _day10(z.get("last"))
+    if not first or not last or first not in answers or last not in answers:
+        return False
+    k = (str(z.get("grp") or "").upper(), str(z.get("code") or "").upper())
+    carried = sum(got.get(k, 0) for d, got in answers.items() if first <= d <= last)
+    return carried > 0 and abs(carried - cents) <= 1
 
 
 def _reason_kind(z: dict) -> tuple[str, int]:

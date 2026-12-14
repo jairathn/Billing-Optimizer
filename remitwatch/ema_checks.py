@@ -3275,9 +3275,9 @@ def _outcome_chunk(conn, part, code_once, fr, lags, policy, has_handling) -> dic
     lines_wanted = {(ln["link"], ln["svc"], ln["cpt"]) for v in cand.values() for _p, ln in v}
     _temp(conn, "ec_lw", ["link INTEGER", "svc TEXT", "cpt TEXT"], sorted(lines_wanted), ["link, svc, cpt"])
     pays: dict[tuple, list] = defaultdict(list)
-    for (lk, svc, cpt, chk, posted, payer, grp, cents, in835, match, cause, tdate, pdate, pair, damaged) in conn.execute(
+    for (lk, svc, cpt, chk, posted, payer, grp, cents, in835, match, cause, tdate, pdate, pair, damaged, tk835) in conn.execute(
             """SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, y.in_835,
-                      c.match, c.cause, c.trace_payment_date, t2.payment_date, c.pair_trace, c.damaged
+                      c.match, c.cause, c.trace_payment_date, t2.payment_date, c.pair_trace, c.damaged, y.trace_key
                FROM temp.ec_lw w JOIN ema_line_payments y ON y.link = w.link AND y.svc = w.svc AND y.cpt = w.cpt
                LEFT JOIN ema_checks c ON c.check_no = y.check_no AND c.payer = y.payer
                LEFT JOIN transactions t2 ON t2.transaction_key = c.pair_trace"""):
@@ -3286,7 +3286,9 @@ def _outcome_chunk(conn, part, code_once, fr, lags, policy, has_handling) -> dic
         pays[(lk, svc, cpt)].append({"check": chk, "ckey": el.check_key(chk), "posted": posted, "payer": payer, "group": grp,
                                      "cents": cents or 0, "in_835": in835, "match": match, "cause": cause,
                                      "pair": pair if cause == "misnumbered" else None,
-                                     "date_835": tdate if match in ("exact", "loose") else pdate if cause == "misnumbered" else None})
+                                     "date_835": tdate if match in ("exact", "loose") else pdate if cause == "misnumbered" else None,
+                                     # the 835 on file the check carries (its trace, or the one a misnumbered check is)
+                                     "tk835": tk835 or (pair if cause == "misnumbered" else None)})
     reasons: dict[tuple, list] = defaultdict(list)
     for (lk, svc, cpt, grp, code, cls, payer, contr, nonc, first, last) in conn.execute(
             """SELECT z.link, z.svc, z.cpt, z.grp, z.code, z.reason_class, z.payer, z.contractual, z.noncontractual,
@@ -3309,13 +3311,94 @@ def _outcome_chunk(conn, part, code_once, fr, lags, policy, has_handling) -> dic
                                             lags, policy, same=same)
     # E16: patient money after the denial is the patient's share only when no later remittance moved it there itself
     moved = [f for f in part if out[f["finding_id"]].get("outcome") == "patient" and f.get("signal") != "EMA_DENIED"]
+    no_patient: set = set()
     if moved:
         stand = _moved_stands(conn, moved)
         for f in moved:
             if f["finding_id"] not in stand:
+                no_patient.add(f["finding_id"])
                 out[f["finding_id"]] = _outcome_of(f, targets[f["finding_id"]], cand, mapped, own, pays, reasons, handled, code_once,
                                                     fr, lags, policy, no_patient=True, same=same)
+    # a line closed by routine contractual postings, one of them after the day EMA posted the item's own answer on a day EMA
+    # posted another answer on file: read again with what those answers carry (_routine_late)
+    again = [f for f in part if out[f["finding_id"]].pop("pricing_needed", None)]
+    if again:
+        wanted: dict[str, set] = defaultdict(set)
+        for f in again:
+            res = out[f["finding_id"]]
+            for t in res.get("answers_after") or ():
+                wanted[res.get("bill") or ""].add(t)
+        pricing = _answer_pricing(conn, wanted)
+        for f in again:
+            out[f["finding_id"]] = _outcome_of(f, targets[f["finding_id"]], cand, mapped, own, pays, reasons, handled, code_once, fr,
+                                                lags, policy, no_patient=f["finding_id"] in no_patient, same=same, pricing=pricing)
+    for res in out.values():
+        res.pop("answers_after", None)
+        res.pop("pricing_needed", None)
     return out
+
+
+def _answer_pricing(conn: sqlite3.Connection, wanted: dict[str, set]) -> dict[tuple, dict]:
+    """What the named remittances carry on each bill's lines, by the payer's own reasons: {(transaction key, bill, date of
+    service, code): {(group, reason): cents}} for wanted {bill: {transaction keys}}, under the line's code and its original
+    code. Read only for the few lines _routine_late cannot tell without it."""
+    if not wanted or not _table(conn, "claims") or not _table(conn, "adjustments"):
+        return {}
+    lines: dict[str, tuple] = {}
+    for part in _chunks(sorted(b for b in wanted if b)):
+        _temp(conn, "ec_ap", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
+        for b, tk, svc, code, ocode, lk in conn.execute("""SELECT b.bill, c.transaction_key, COALESCE(l.service_date, c.statement_from),
+                    l.procedure_code, l.original_procedure_code, l.line_key
+                FROM temp.ec_ap b JOIN claims c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi
+                JOIN lines l ON l.claim_key = c.claim_key
+                WHERE rw_bill(c.patient_control_number) = b.bill"""):
+            if lk and tk in wanted[b]:
+                lines[lk] = (tk, b, str(svc or "")[:10], {x for x in (code, ocode) if x})
+        _drop(conn, "ec_ap")
+    out: dict[tuple, dict] = defaultdict(lambda: defaultdict(int))
+    for part in _chunks(sorted(lines)):
+        _temp(conn, "ec_apl", ["lk TEXT PRIMARY KEY"], [(k,) for k in part])
+        for lk, g, rc, amt in conn.execute("""SELECT a.line_key, a.group_code, a.reason_code, a.amount_cents FROM adjustments a
+                                               WHERE a.line_key IN (SELECT lk FROM temp.ec_apl)"""):
+            tk, b, svc, codes = lines[lk]
+            for c in codes:
+                out[(tk, b, svc, c)][(str(g or "").upper(), str(rc or "").upper())] += int(amt or 0)
+        _drop(conn, "ec_apl")
+    return {k: dict(v) for k, v in out.items()}
+
+
+def _routine_late(routine_co: list, bill: str | None, pricing: dict | None) -> tuple[list, list]:
+    """The days of the routine contractual postings (CO-45 and the like, routine_co: EMA's reason rows of the item's lines,
+    each with its line's anchor and the days EMA posted a check on that line) that are no payer's answer's posting: (those
+    days, the 835s on file whose pricing would tell where pricing is None). EMA keeps one row of a reason for a line, its
+    first and last posting days known. A day on or before the day EMA posted the item's own answer is an answer's posting
+    when EMA posted a check that day (the posting rule's write-off of the rest included), or when the item's own posting is
+    not found (its day a guess, as before); a day with no posting of a check is a contractual adjustment of its own (the
+    review of 11 Dec 2026: a line taken off as CO-45 by itself on Jul 20, before the claim was answered again on Jul 25, was
+    read as closed the day the first remittance posted). A day after it is a later answer's posting only when an 835 on
+    file that EMA posted that day carries the reason (a contractual adjustment posted the day EMA posted a reversal, or a
+    payment that carries none, is a person's)."""
+    late: list = []
+    need: list = []
+    for z in routine_co:
+        anchor, checks = z["anchor"], z["checks"]
+        for d in {str(x)[:10] for x in (z.get("first"), z.get("last")) if x}:
+            on = checks.get(d)
+            if anchor and d <= anchor:
+                if on or not z["own_day"]:
+                    continue
+                late.append(d)
+                continue
+            tks = sorted({t for t in on or () if t})
+            if not tks:
+                late.append(d)
+            elif pricing is None:
+                need += tks
+                late.append(d)
+            elif not any((pricing.get((t, bill, str(z["svc"] or "")[:10], z["cpt"])) or {}).get((z["grp"], z["code"]), 0) > 0
+                         for t in tks):
+                late.append(d)
+    return late, need
 
 
 def _moved_stands(conn: sqlite3.Connection, items: list[dict]) -> set[str]:
@@ -3345,7 +3428,7 @@ def _moved_stands(conn: sqlite3.Connection, items: list[dict]) -> set[str]:
 
 
 def _outcome_of(f, ts, cand, mapped, own, pays, reasons, handled, code_once, fr, lags, policy, no_patient: bool = False,
-                same: Callable | None = None) -> dict:
+                same: Callable | None = None, pricing: dict | None = None) -> dict:
     fid = f["finding_id"]
     same = same or (lambda group, f_, payer=None: _same_payer_named(group, payer, f_.get("payer_group")) if f_.get("payer_group") else False)
     ema_item = f.get("signal") == "EMA_DENIED"
@@ -3502,7 +3585,14 @@ def _outcome_of(f, ts, cand, mapped, own, pays, reasons, handled, code_once, fr,
             mine_reason = own_carc is not None and z["code"] == own_carc
             if z["cls"] in ROUTINE_CLASSES and not mine_reason:
                 if z["grp"] == "CO" and z["code"] in ROUTINE_SHORT_CODES and (z["contr"] or 0) > 0:
-                    routine_co.append(dict(z, anchor=anchor))
+                    # with the days EMA posted a check on the line (and the 835 each carries), and whether the anchor is the
+                    # day EMA posted the item's own answer (_routine_late)
+                    checks: dict[str, list] = defaultdict(list)
+                    for q in pays.get(key, []):
+                        if q.get("check") and q.get("posted"):
+                            checks[str(q["posted"])[:10]].append(q.get("tk835"))
+                    routine_co.append(dict(z, anchor=anchor, checks=checks, own_day=bool(mine) and not ema_item,
+                                           svc=ln["svc"], cpt=ln["cpt"]))
                 continue
             cents = (z["contr"] or 0) + (z["nonc"] or 0)
             res["reasons"].append([z["grp"], z["code"], cents, z["first"]])
@@ -3606,8 +3696,17 @@ def _outcome_of(f, ts, cand, mapped, own, pays, reasons, handled, code_once, fr,
         # closed by the routine contractual reduction (CO-45 and the like): for an underpayment or a downcode that is
         # the shortfall accepted as contractual; for a denial, EMA posted it under a routine reason
         first_r = min((z["first"] for z in routine_co if z["first"]), default=None)
-        at = bool(first_r) and bool(res["anchor"]) and first_r <= res["anchor"]
-        out, on = ("contractual_at_posting" if at else "contractual_later"), first_r
+        # at posting only when every posting of it is a payer's answer's (_routine_late): a contractual adjustment posted by
+        # itself closed the line later, on its own day, whether before the day EMA posted the item's own answer (the claim
+        # answered again after it) or after (the check of 11 Dec 2026: a denied lesion's line, priced by its answer's CO-45
+        # the day it posted, was closed by the rest taken off as CO-45 months later, and read as taken as contractual the
+        # day the remittance posted); a later answer's own pricing posted with it is no person's
+        last_r = max((z["last"] or z["first"] for z in routine_co if z["last"] or z["first"]), default=None)
+        late, need = _routine_late(routine_co, res["bill"] or bill, pricing)
+        if need:
+            res["pricing_needed"], res["answers_after"] = True, need
+        at = bool(first_r) and bool(res["anchor"]) and not late
+        out, on = ("contractual_at_posting", first_r) if at else ("contractual_later", max(late) if late else last_r or first_r)
         res["written_off_kind"] = "contractual"
         res["written_off_when"] = "at_posting" if at else "later"
         short = f.get("shortfall_cents") or 0
