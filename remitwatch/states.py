@@ -7006,18 +7006,30 @@ STARTED_KEEPS_CHECK = frozenset({"post_backed_out", "post_charge_voided", PREOP_
 
 
 def _started_check(fx: dict, today: str) -> dict | None:
-    """The state the automatic rules give an item a person Started, read as To do with no person's status line, when it is a
-    check of STARTED_KEEPS_CHECK in Work now (its words, its size, its proof rows); else None, and the person's Started
-    decides as before. Nothing of the person's is overwritten: the item stays Started, in Work now, and says so. A person's
-    Sent or Billed, or a fax sent through the app, on record ends the check (the docs: it holds until the person sends the
-    corrected claim or the appeal and marks it Sent): the person's Started works that line, never the check again at $0
-    (the review of 14 Dec 2026, N1: reading the item as To do without every manual line dropped the Sent too)"""
-    if any(e["kind"] in ("sent", "fax", "billed") and e["source"] == "remitwatch" for e in _evidence(fx)):
-        return None
+    """The state the automatic rules give an item a person Started, read as To do as the person's newest To do left it (their
+    status lines up to that To do, none after it; with no To do, none at all), when it is a check of STARTED_KEEPS_CHECK in
+    Work now (its words, its size, its proof rows); else None, and the person's Started decides as before. Nothing of the
+    person's is overwritten: the item stays Started, in Work now, and says so. A person's Sent or Billed, or a fax sent
+    through the app, after their newest To do (any, with no To do) ends the check (the docs: it holds until the person
+    sends the corrected claim or the appeal and marks it Sent): the person's Started works that line, never the check
+    again at $0 (the review of 14 Dec 2026, N1). One on or before that To do is work the person set aside, as the To do
+    reading sets it aside (_work_seen), so the Started keeps the check the To do showed (the second review of 14 Dec 2026,
+    N3: a Sent anywhere in the history ended the check, and Sent, To do, Started went from the check at $0 to the payer's
+    work at full dollars with nothing new)"""
     f = fx["item"]
     rw = fx.get("rw") or {}
+    events = rw.get("events") or []         # ordered by their moments (_rw)
+    cut = max((i for i, e in enumerate(events) if e.get("kind") == "manual" and e.get("to") == "open"), default=-1)
+    todo = str(events[cut].get("at") or "") if cut >= 0 else ""
+
+    def after_todo(e: dict) -> bool:
+        # a row a person's status line made carries its moment; a fax only its day, after the To do's day as _work_seen reads it
+        return not todo or (str(e["at"]) > todo if e.get("at") else str(e.get("date") or "") > _pday(todo))
+    if any(e["kind"] in ("sent", "fax", "billed") and e["source"] == "remitwatch" and after_todo(e) for e in _evidence(fx)):
+        return None
     auto = _decide(dict(fx, item=dict(f, status="open"),
-                        rw=dict(rw, events=[e for e in rw.get("events") or [] if e.get("kind") != "manual"], report=None)), today)
+                        rw=dict(rw, events=[e for i, e in enumerate(events) if e.get("kind") != "manual" or i <= cut], report=None)),
+                   today)
     if auto.get("work_state") == "work_now" and auto.get("rule") in STARTED_KEEPS_CHECK:
         return auto
     return None

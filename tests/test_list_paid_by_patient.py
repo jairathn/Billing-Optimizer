@@ -329,6 +329,62 @@ def test_n1_a_persons_started_after_their_sent_works_the_claim_they_sent(world, 
     assert nxt["route"] != "decide" and nxt["expected_cents"] == r["shortfall_cents"], (nxt["route"], nxt["expected_cents"], nxt["action"])
 
 
+def test_n1_a_persons_started_after_their_sent_and_to_do_keeps_the_patients_credit(world, tmp_path, monkeypatch):
+    """The second review of 14 Dec 2026 (N3). A person marked the credit Sent by mistake (the next run waits at the payer's
+    $105.00), set it back to To do the next day (the patient's credit again, at $0 from the payer: the Sent is set aside
+    once the person reopened it) and pressed Started the day after to work the refund. The next run dropped the credit:
+    "Look the claim up on the payer's portal or call ...", at $105.00 from the payer, the step the docs say never to give,
+    with nothing new since the To do. A Sent before the person's newest To do ends nothing: the Started keeps the credit
+    the To do showed, at $0 from the payer, in the list and the drawer alike, and on the dashboard's copy."""
+    import sqlite3
+
+    from remitwatch import insights, story
+    from tests.test_ema_checks import serving_copy
+    store, lg = world
+    cid = n1_world(store, lg, tmp_path, n=49, paid=(120.00, 110.00))
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert r["state_rule"] == "patient_side_credit", (r["state_rule"], r["state_basis"])
+    fid = r["finding_id"]
+    assert actions.apply_status(store.conn, fid, "appealed", "sent by mistake", None, "Biller One", at=f"{TODAY_N1}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert (r["status"], r["work_state"], r["shortfall_cents"]) == ("appealed", "waiting", 10500), (r["state_rule"], r["state_basis"])
+    day1, day2 = ((dt.date.fromisoformat(TODAY_N1) + dt.timedelta(days=k)).isoformat() for k in (1, 2))
+    assert actions.apply_status(store.conn, fid, "open", "not sent after all", None, "Biller One", at=f"{day1}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, day1)
+    r = n1_item(store, cid)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("open", "work_now", "patient_side_credit", 0), \
+        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    store.conn.row_factory = None
+    at_todo = story.explain(store.conn, fid, today=day1)["next_step"]
+    assert (at_todo["route"], at_todo["expected_cents"]) == ("decide", 0), (at_todo["route"], at_todo["action"])
+    assert actions.apply_status(store.conn, fid, "in_progress", "refunding the credit", None, "Biller One", at=f"{day2}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, day2)
+    r = n1_item(store, cid)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "patient_side_credit", 0), \
+        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    assert r["state_basis"].startswith("Started by Biller One on Nov 5, 2025. A credit of $22.00 on the patient's side"), r["state_basis"]
+    assert insights.work_type(r["signal"], r["actionable"], r["carc"], r["state_rule"]) == "check"
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, fid, today=day2)["next_step"]
+    assert (nxt["route"], nxt["expected_cents"]) == ("decide", 0), (nxt["route"], nxt["action"])
+    assert (nxt["action"], nxt["steps"], nxt["buttons"]) == (at_todo["action"], at_todo["steps"], at_todo["buttons"]), nxt["action"]
+    assert "payer's portal" not in nxt["action"], nxt["action"]
+    path = tmp_path / "serving.sqlite"
+    serving_copy(store, path, monkeypatch)
+    copy = sqlite3.connect(str(path))
+    try:
+        got = story.explain(copy, fid, today=day2)
+    finally:
+        copy.close()
+    assert (got["state"]["work_state"], got["state"]["rule"], got["next_step"]["route"], got["next_step"]["expected_cents"]) == \
+        ("work_now", "patient_side_credit", "decide", 0), (got["state"], got["next_step"]["action"])
+
+
 def test_n1_a_credit_made_by_what_was_taken_off_never_says_the_patient_paid_more_than_the_charge(world, tmp_path):
     """The second review of 11 Dec 2026 (R2-4): the patient paid $120.00 and $90.00 against the $212.40 charge, and $10.00
     was taken off their balance: a credit of $7.60 on the patient's side, though the patient paid $2.40 less than the

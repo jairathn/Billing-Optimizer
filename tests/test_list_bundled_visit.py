@@ -237,6 +237,66 @@ def test_p1_a_persons_started_after_their_sent_works_the_appeal_they_sent(world)
     assert not nxt["action"].startswith("Check the note first"), nxt["action"]
 
 
+@pytest.mark.parametrize("case", ["sent", "fax", "sent_again"])
+def test_p1_a_persons_started_after_their_sent_and_to_do_keeps_the_check_the_to_do_shows(world, case):
+    """The second review of 14 Dec 2026 (N3). Biller One marked the check Sent by mistake on Aug 3 (the next run waits at the
+    visit's $110.00), set it back to To do on Aug 10 (the check of the note again, at $0: her Sent is set aside once she
+    reopened it) and pressed Started on Aug 12 to read the note. The next run dropped the check: the payer's appeal at
+    $110.00, "Appeal to ...: Modifier 57", with nothing new since the To do. A Sent before the person's newest To do ends
+    nothing: the Started keeps the check the To do showed, at $0, in the list and the drawer alike. "fax": the Sent of Aug
+    3 is a fax sent through the app (the fax and the Sent it marks), set aside the same way. "sent_again": she sent it
+    once more after the To do, an hour later on the same day, so the Started works what she sent (N1), at $110.00."""
+    store, _lg = world
+    pcn = p1_world(store, n=28)
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    assert r["state_rule"] == "preop_visit", brief([r])
+    fid = r["finding_id"]
+    if case == "fax":
+        actions.ensure_fax_tables(store.conn)
+        store.conn.execute("""INSERT INTO faxes (fax_key, direction, finding_id, payer_group, number, purpose, level, provider, status,
+                              created_at, sent_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           ("out:fake:p1n3:appeal:1:1", "out", fid, "Testcare Health", "8005550142", "appeal", 1, "fake", "sent",
+                            f"{TODAY}T14:00:00+00:00", f"{TODAY}T14:05:00+00:00", f"{TODAY}T14:05:00+00:00"))
+    assert actions.apply_status(store.conn, fid, "appealed", "sent by mistake", None, "Biller One", at=f"{TODAY}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["work_state"], r["shortfall_cents"]) == ("appealed", "waiting", 11000), brief([r])
+    todo = "2026-08-10"
+    assert actions.apply_status(store.conn, fid, "open", "not sent after all", None, "Biller One", at=f"{todo}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, todo)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("open", "work_now", "preop_visit", 0), brief([r])
+    store.conn.row_factory = None
+    at_todo = story.explain(store.conn, fid, today=todo)["next_step"]
+    assert (at_todo["route"], at_todo["expected_cents"]) == ("decide", 0), (at_todo["route"], at_todo["action"])
+    if case == "sent_again":
+        assert actions.apply_status(store.conn, fid, "appealed", "appealed with the note", None, "Biller One",
+                                    at=f"{todo}T16:00:00+00:00")
+        store.conn.commit()
+    started = "2026-08-12"
+    assert actions.apply_status(store.conn, fid, "in_progress", "reading the note", None, "Biller One", at=f"{started}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, started)
+    r = visit_item(store, pcn)
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, fid, today=started)["next_step"]
+    if case == "sent_again":
+        assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "person_started", 11000), \
+            (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+        assert (nxt["route"], nxt["expected_cents"]) == ("appeal", 11000), (nxt["route"], nxt["action"])
+        return
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "preop_visit", 0), \
+        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    assert r["state_basis"].startswith("Started by Biller One") and "Check the note first" in r["state_basis"], r["state_basis"]
+    assert insights.work_type(r["signal"], r["actionable"], r["carc"], r["state_rule"]) == "check"
+    assert (nxt["route"], nxt["expected_cents"]) == ("decide", 0), (nxt["route"], nxt["action"])
+    assert (nxt["action"], nxt["steps"], nxt["buttons"]) == (at_todo["action"], at_todo["steps"], at_todo["buttons"]), nxt["action"]
+    assert "build_packet" not in nxt["buttons"] and not nxt["appeal_ok"], nxt["buttons"]
+
+
 @pytest.mark.parametrize("who,lead", [("Biller One", "Started by Biller One. "),
                                       ("Biller Two of the Invented Front Desk Team", "Started. ")])
 def test_p1_a_persons_started_on_the_check_keeps_its_words_whole(world, who, lead):
