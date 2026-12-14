@@ -884,15 +884,20 @@ def checks_csv(conn: sqlite3.Connection, *, cause: str | None = None, date_from:
 # ----------------------------------------------------------------------------------------- C4: 835 payments not posted
 def _claim_dates_of(conn: sqlite3.Connection, tks: Sequence[str]) -> dict[str, dict]:
     """For these 835 payments: their claims' service dates and claim ids (never a payer's bonus paid as a claim of its own,
-    bonus_claim_sql: no claim to post)."""
+    bonus_claim_sql: no claim to post). A payment of such claims alone (a bonus check EMA holds more under than its bonus,
+    the payer's over-posting) has its bonus claims' service dates, for Production's coverage, and no claim id."""
     out: dict[str, dict] = {}
+    alone: dict[str, list] = {}
     for part in _chunks(list(tks)):
         _temp(conn, "ec_tk", ["tk TEXT PRIMARY KEY"], [(t,) for t in part])
-        for tk, lo, hi, pcn in conn.execute(f"""SELECT c.transaction_key,
+        for tk, lo, hi, pcn, is_bonus in conn.execute(f"""SELECT c.transaction_key,
                     COALESCE(c.statement_from, (SELECT MIN(l.service_date) FROM lines l WHERE l.claim_key = c.claim_key)),
                     COALESCE(c.statement_to, c.statement_from, (SELECT MAX(l.service_date) FROM lines l WHERE l.claim_key = c.claim_key)),
-                    c.patient_control_number
-                FROM claims c WHERE c.transaction_key IN (SELECT tk FROM temp.ec_tk) AND NOT {bonus_claim_sql('c')}"""):
+                    c.patient_control_number, {bonus_claim_sql('c')}
+                FROM claims c WHERE c.transaction_key IN (SELECT tk FROM temp.ec_tk)"""):
+            if is_bonus:
+                alone.setdefault(tk, []).extend(x for x in (lo, hi) if x)
+                continue
             d = out.setdefault(tk, {"svcs": [], "pcns": []})
             for x in (lo, hi):
                 if x:
@@ -900,6 +905,8 @@ def _claim_dates_of(conn: sqlite3.Connection, tks: Sequence[str]) -> dict[str, d
             if pcn:
                 d["pcns"].append(pcn)
     _drop(conn, "ec_tk")
+    for tk, svcs in alone.items():
+        out.setdefault(tk, {"svcs": svcs, "pcns": []})
     return out
 
 
@@ -1049,7 +1056,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
     a posting to tidy in EMA with no cash in it, counted apart (credited_n, credited_cents).
     A payer's bonus paid as a claim of its own (bonus_claim_sql: every line procedure code BONUS, paid as charged) is
     never money to post: a payment of such claims alone is a bonus check, counted apart (bonus_n, bonus_cents) and never
-    offset against the payer's other payments; a payment that also pays real claims is judged on those claims alone (what
+    offset against the payer's other payments (what EMA holds under its number, when more than the bonus, is another
+    payment's money filed there: the payer's over-posting, offset as any other); a payment that also pays real claims is judged on those claims alone (what
     they paid, the bonus left out, against what EMA holds under it), its bonus counted apart beside them. Unless EMA holds
     the bonus too: a claim holds the bonus beyond what it paid (or the lines the payment paid on it do), or, where EMA
     holds more under the check than the claims paid, the claims together hold the bonus beyond what they paid and at most
@@ -1153,13 +1161,21 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
             continue
         if (bonus.get(tk) or {}).get("all"):
             # a bonus check: every claim it pays is the payer's bonus paid as a claim of its own (bonus_claim_sql), money
-            # outside any claim that EMA does not post to one. Never an item, never offset against the payer's other
-            # payments: counted apart
+            # outside any claim that EMA does not post to one. Never an item, its bonus never offset against the payer's
+            # other payments: counted apart
+            bonus_tks.append(tk)
             if diff > 0:
                 summary["bonus_n"] += 1
                 summary["bonus_cents"] += diff
-            bonus_tks.append(tk)
-            continue
+            if diff > 0 or paid <= 0:
+                continue
+            # EMA holds more under its number than the bonus it paid (the release review of 14 Dec 2026). The check pays no
+            # claim of its own and EMA does not post a bonus to one, so all EMA holds there is another payment's money filed
+            # under this number, as on a check that also pays claims: the payer's over-posting, offset against the payments
+            # it touches as any other, and counted (over_n, over_cents). The bonus is counted apart in full
+            summary["bonus_n"] += 1
+            summary["bonus_cents"] += paid
+            beside, paid, diff = paid, 0, -posted
         diffs.append({"tk": tk, "paid_on": paid_on, "grp": grp, "kind": kind, "payer": payer, "paid": paid, "deposit": deposit,
                       "trace": trace, "posted": posted, "diff": diff, "unmatched": bool(unmatched), "left": diff, "bonus": beside,
                       "bonus_held": 0, "bonus_maybe": maybe, "zero_only": bool(zero_only) and not unmatched,

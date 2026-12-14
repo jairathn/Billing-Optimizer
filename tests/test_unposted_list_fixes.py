@@ -179,7 +179,10 @@ def test_a_bonus_taken_back_never_offsets_the_payers_payment_ema_never_posted(wo
     load(store, lg, tmp_path, [charge(F.link_no(1), status="Payment Pending"), later()], pairs(1))
     run(store)
     assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk)] == [("post_payment", 7500)], said(store, tk)
-    assert summary(store)["offset_n"] == 0
+    s = summary(store)
+    # nor is a bonus taken back ever counted as a bonus, nor its check as an over-posting (the release review of 14 Dec
+    # 2026 reads EMA's money under a bonus check's number only beside a bonus paid)
+    assert (s["offset_n"], s["over_n"], s["bonus_n"], s["bonus_cents"]) == (0, 0, 0, 0), s
 
 
 def test_a_bonus_taken_back_under_the_claims_own_id_never_offsets_its_payment(world, tmp_path):
@@ -228,6 +231,49 @@ def test_a_bonus_ema_posted_beside_the_claims_is_no_over_posting(world, tmp_path
     assert said(store, tk) == [], said(store, tk)
     s = summary(store)
     assert (s["short_n"], s["over_n"], s["bonus_n"]) == (0, 0, 0), s
+
+
+def _under_the_bonus_check(store, lg, tmp_path, under_b):
+    """The release review of 14 Dec 2026. The fund's payment A pays claim 1 $100 by ACH on 2026-03-20; its paper check B
+    of 2026-03-23 pays only its $41.10 bonus. No EMA check carries A's number; EMA holds `under_b` dollars on claim 1
+    under B's number. Returns A's and B's keys."""
+    tk_a = remit(store, trace=F.check_no(2), paid_on="2026-03-20", payer=FUND,
+                 claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}])
+    tk_b = remit(store, trace=F.check_no(9), paid_on="2026-03-23", method="CHK", payer=FUND, claims=[bonus("QUALITYBONUS", 41.10)])
+    rows = [charge(F.link_no(1), status="Payment Pending"), later()]
+    if under_b:
+        rows.append(pay(F.link_no(1), F.check_no(9), under_b))
+    load(store, lg, tmp_path, rows, pairs(1))
+    run(store)
+    return tk_a, tk_b
+
+
+@pytest.mark.parametrize("under_b, want", [(100, []), (60, [("post_payment", 4000)])], ids=["all", "part"])
+def test_another_payments_money_ema_filed_under_a_bonus_checks_number_offsets_it(world, tmp_path, under_b, want):
+    """The poster filed A's money on claim 1 under the number of the fund's bonus check. EMA does not post a bonus to a
+    claim, and the check pays no claim of its own, so all EMA holds under its number is another payment's money: it is
+    the payer's over-posting, set against A as any check of the payer is. The bonus check left the run before that, so A
+    was listed 'not posted in EMA' for all $100, and no figure of the summary held what EMA filed under B's number. A is
+    now listed only for what EMA does not hold of it, and the bonus is counted apart in full."""
+    store, lg = world
+    tk_a, tk_b = _under_the_bonus_check(store, lg, tmp_path, under_b)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk_a)] == want, said(store, tk_a)
+    assert said(store, tk_b) == [], said(store, tk_b)
+    s = summary(store)
+    assert (s["bonus_n"], s["bonus_cents"]) == (1, 4110), s
+    assert (s["over_n"], s["over_cents"], s["offset_n"], s["offset_cents"]) == (1, under_b * 100, 1, under_b * 100), s
+
+
+@pytest.mark.parametrize("under_b", [0, 41.10], ids=["nothing", "the_bonus"])
+def test_a_bonus_check_holding_nothing_or_its_bonus_never_offsets_another_payment(world, tmp_path, under_b):
+    """Controls: EMA holds nothing under B's number, or just the bonus. Neither is another payment's money: A stays to
+    post in full, B is never listed and never an over-posting."""
+    store, lg = world
+    tk_a, tk_b = _under_the_bonus_check(store, lg, tmp_path, under_b)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk_a)] == [("post_payment", 10000)], said(store, tk_a)
+    assert said(store, tk_b) == [], said(store, tk_b)
+    s = summary(store)
+    assert (s["over_n"], s["offset_n"]) == (0, 0), s
 
 
 @pytest.mark.parametrize("posted", [(132, 58), (119, 71)], ids=["in_full", "split_wrong"])

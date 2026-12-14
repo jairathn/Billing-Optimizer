@@ -1221,7 +1221,9 @@ dropped.
   check paid more than $0 stays in the check's sum, so it does not hide what another claim lacks. A line the check lists
   at $0 is not its own: the payer may list a line another payment paid (denied as a duplicate), and that payment's money
   EMA filed there under this check is that payment's. A payment whose money EMA filed on a claim of the bonus's check is
-  offset by that check, as by any check of the payer. The check alone cannot always tell the bonus from other money on
+  offset by that check, as by any check of the payer. So is a payment whose money EMA filed under the number of a check
+  of bonus claims alone: when EMA holds more there than the bonus, all of it is another payment's money (the check pays
+  no claim of its own), and the bonus is counted apart. The check alone cannot always tell the bonus from other money on
   its claims: when EMA put the bonus on a line the check did not pay, when another payment paid a line of the same code
   and date on that claim, or when the check's own claims lack money too, what is listed can be off by up to the bonus,
   and an item can name the other payment's claim instead of the claim that lacks the money. A check whose claims EMA
