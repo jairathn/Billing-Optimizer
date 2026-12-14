@@ -762,31 +762,76 @@ def paid_on_work(fx: dict, anchor: str | None, text: str, rows: list, put) -> di
 
 
 # ------------------------------------------------------------------------------- a paper answer EMA posted (C07, K11)
+ADJUSTMENT_NOTICE = ("129", "N770")      # prior processing information incorrect; the adjustment request was processed
+
+
+def adjustment_notice(fx: dict) -> dict | None:
+    """The list fix of 11 Dec 2026: the item's own standing 835 answers are only the payer's note that it processed the
+    practice's adjustment request on the original claim: each pays nothing, gives reason 129 alone (on the line or the
+    claim) and carries remark N770 ("the adjustment request received from the provider has been processed; the original
+    claim has been adjusted"). That note answers no service: the original claim's processing does (the archive rules read it
+    so: archive_rules.Archive.adj_requests), and the item works from it. {'date', 'codes'} of the newest note, else None."""
+    rows = [x for x in S.own_rows(fx) if x.get("status") != "22" and not x.get("reversed_by")]
+    if not rows:
+        return None
+    for x in rows:
+        said = {(g, c) for g, c, a in list(x.get("adj") or []) + list(x.get("cadj") or []) if a}
+        if (x.get("paid") or 0) != 0 or not said or {c for _g, c in said} != {ADJUSTMENT_NOTICE[0]}:
+            return None
+        if ADJUSTMENT_NOTICE[1] not in set(x.get("rmk") or []) | set(x.get("crmk") or []):
+            return None
+    return {"date": max(str(x.get("date") or "")[:10] for x in rows),
+            "codes": sorted({f"{g}-{c}" for x in rows for g, c, a in list(x.get("adj") or []) + list(x.get("cadj") or []) if a})}
+
+
 def paper_answer(fx: dict, put) -> dict | None:
     """C07, K11: a claim no 835 answered (NO_ANSWER) whose EMA lines carry the payer's posting of an answer: an allowed
     amount and the contract's reduction taken off as contractual, under a check or EOB of the payer (any spelling of it).
-    That is the payer's answer on paper: done; what is open is the patient's share of the allowed amount."""
+    That is the payer's answer on paper: done; what is open is the patient's share of the allowed amount. So is a denial
+    whose own answers are only the payer's note that it processed the practice's adjustment request on the original claim
+    (adjustment_notice, the list fix of 11 Dec 2026), when EMA posted that processing after the note, under a check or EOB
+    no 835 on file carries, and every reduction on the lines came with it: the processing is the answer the note names."""
     f = fx["item"]
-    if f.get("signal") != "NO_ANSWER":
+    notice = adjustment_notice(fx) if f.get("signal") != "NO_ANSWER" and f.get("category") in ("denial", "bundling") else None
+    if f.get("signal") != "NO_ANSWER" and notice is None:
         return None
     lines = fx["ema"]["lines"]
     if not lines or not all((ln.get("contractual") or 0) > 0 for ln in lines):
         return None
     mine = f.get("payer_group")
+    since = notice["date"] if notice else ""
+    if notice and any(a.get("source") == "835" for a in S._payer_answers_after(fx, since)):
+        return None             # the processing's own 835 came after the note: the rules read it, never a paper copy
 
     def theirs(name: Any, group: Any = None) -> bool:
         return not mine or same_company(group or (S._grp_kind(name)[0] if name else ""), mine)
-    # the payer's posting: a check or EOB row of its own, or the contract's routine reduction it set (CO-45 and the like)
+
+    def after(d: Any) -> bool:
+        # after the note, the processing it names (any day for a claim no 835 answered)
+        return not notice or str(d or "")[:10] > since
+    # the payer's posting: a check or EOB row of its own, or the contract's routine reduction it set (CO-45 and the like).
+    # After a note, only a posting no 835 on file carries is the paper answer (EMA's posting of an 835 repeats that 835)
     posts = [(p["posted"], p.get("payer")) for p in fx["ema"]["pays"] if p.get("posted") and (p.get("check") or p.get("cents"))
-             and theirs(p.get("payer"), p.get("group"))]
+             and theirs(p.get("payer"), p.get("group")) and after(p["posted"]) and not (notice and p.get("in_835"))]
+    if notice and not posts:
+        return None
     posts += [(z["first"], z.get("payer")) for z in fx["ema"]["reasons"] if z.get("first") and z.get("grp") == "CO"
-              and z.get("cls") == "routine" and (z.get("contr") or 0) > 0 and theirs(z.get("payer"))]
+              and z.get("cls") == "routine" and (z.get("contr") or 0) > 0 and theirs(z.get("payer")) and after(z["first"])]
     if not posts:
         return None
     tot = S._ema_line_totals(fx)
     if tot["several"] or tot["contractual"] <= 0 or tot["noncontractual"] > 0:
         return None
+    if notice and sum(int(z.get("contr") or 0) for z in fx["ema"]["reasons"] if after(z.get("first"))) != tot["contractual"]:
+        return None             # a reduction posted before the note belongs to an earlier answer
     allowed = tot["charges"] - tot["contractual"]
+    if notice and (allowed <= 0 or any(z.get("cls") != "routine" for z in fx["ema"]["reasons"] if after(z.get("first"))
+                                       and (z.get("contr") or 0) + (z.get("nonc") or 0) > 0)):
+        # the review of 11 Dec 2026 (F2): the processing the note names allows something and takes off only the contract's
+        # routine reduction (CO-45, CO-253). EMA posts some denials as contractual (a medical-necessity denial of the whole
+        # charge, a bundling denial beside the reduction): such a posting, or one that allows nothing, is a denial to work,
+        # never the answer that settles the item
+        return None
     p0 = min(posts, key=lambda p: p[0])
     p0 = {"posted": p0[0], "payer": p0[1]}
     who = p0.get("payer") or mine or "the payer"
@@ -794,10 +839,20 @@ def paper_answer(fx: dict, put) -> dict | None:
     rest = (f"; {_usd(tot['balance'])} of the allowed amount is the patient's share, open in EMA" if tot["balance"] > 0 else
             "; nothing is open")
     pat = f" (the patient has paid {_usd(tot['pat_paid'])})" if tot["pat_paid"] > 0 else ""
-    text = (f"Answered on paper: EMA posted {who}'s answer on {_day(p0['posted'])} (no 835 carries it): allowed {_usd(allowed)}, "
-            f"{_usd(tot['contractual'])} taken off as contractual{paid}{rest}{pat}")
-    return put("done", "paper_answer", text, [{"source": "production", "kind": "answer", "date": p0["posted"], "text": text},
-                                              _reconcile(tot)])
+    rows = []
+    if notice:
+        codes = ", ".join(notice["codes"]) or "CO-129"
+        text = (f"Answered on paper: the payer's note of {_day(notice['date'])} ({codes}, N770) says it processed the adjustment request on "
+                f"the original claim; EMA posted that answer on {_day(p0['posted'])} (no 835 carries it): allowed {_usd(allowed)}, "
+                f"{_usd(tot['contractual'])} taken off{paid}{rest}{pat}")
+        rows.append({"source": "835", "kind": "answer", "date": notice["date"],
+                     "text": f"{f.get('payer_group') or 'The payer'}'s answer of {_day(notice['date'])} paid nothing and said {codes} with "
+                             "remark N770: the adjustment request was processed on the original claim"})
+    else:
+        text = (f"Answered on paper: EMA posted {who}'s answer on {_day(p0['posted'])} (no 835 carries it): allowed {_usd(allowed)}, "
+                f"{_usd(tot['contractual'])} taken off as contractual{paid}{rest}{pat}")
+    return put("done", "paper_answer", text, rows + [{"source": "production", "kind": "answer", "date": p0["posted"], "text": text},
+                                                     _reconcile(tot)] + S.tied_rows(fx))
 
 
 def claim_on_patient(fx: dict) -> bool:

@@ -1287,8 +1287,9 @@ def sync_catalog(store: Any, ledger: Ledger, file_ids: Iterable[str] | None = No
 # 204,359 lines, 281,391 payments and 319,656 reasons take 145 MB of the store, where the lean rule's 63,000 lines took
 # 37 MB (a serverless image of 894 MB instead of 779 MB, about 0.85 KB a line with the checks and the map).
 # meta ema:keep_rule: a store summarized by another rule is summarized again, once. "3": the lines also carry the charge
-# EMA posted off the claim's link beside the patient's money (pat_charge_joined, sweep fix 3 P2), filled by that once
-KEEP_RULE = "3"
+# EMA posted off the claim's link beside the patient's money (pat_charge_joined, sweep fix 3 P2), filled by that once. "4":
+# the patient's own postings no single claim line takes are kept too (er.ema_patient_side, the list fix of 11 Dec 2026)
+KEEP_RULE = "4"
 KEEP_RULES = ("nonroutine", "no835", "unmapped", "on_ar", "open_status", "second_payer")
 
 
@@ -1465,6 +1466,21 @@ def _part_a(conn: sqlite3.Connection, log: Any) -> dict:
                   AS link
           FROM {W}.pa_pat g""")
     x(f"CREATE UNIQUE INDEX {W}.ix_pa_pj ON pa_pj(person, svc, cpt)")
+    # the same money where no single claim line takes it (er.ema_patient_side): no claim line of the patient's day and code,
+    # with a charge on the patient's side (a service EMA holds there alone: the list fix of 11 Dec 2026, a claim the 837s
+    # show sent that EMA settled with the patient), or several lines. Products are no service a claim bills
+    x(f"CREATE TABLE {W}.pa_side AS SELECT * FROM main.ema_patient_side WHERE 0")
+    n_side = _insert_select(conn, f"{W}.pa_side", {
+        "person": "p.person", "svc": "p.svc", "cpt": cptc, "name_key": "MAX(p.name_key)", "claim_lines": "MAX(j.n)",
+        "charges": "SUM(COALESCE(p.charges, 0))", "pat_paid": "SUM(COALESCE(p.pat_paid, 0))",
+        "pat_adj": "SUM(COALESCE(p.pat_adj, 0))", "rows": "COUNT(*)", "first_posted": "MIN(p.posted)",
+        "last_posted": "MAX(p.posted)", "first_charge_posted": "MIN(CASE WHEN COALESCE(p.charges, 0) > 0 THEN p.posted END)",
+        "last_paid": "MAX(CASE WHEN COALESCE(p.pat_paid, 0) <> 0 THEN p.posted END)", "as_of": "MAX(f.as_of)"},
+        f"""FROM {L}.postings p JOIN {L}.ledger_files f ON f.src = p.src
+            JOIN {W}.pa_pj j ON j.person = p.person AND j.svc = p.svc AND j.cpt = {cpt}
+            WHERE p.link IS NULL AND (p.flags & 16) <> 0 AND (p.flags & 1) = 0 AND p.person IS NOT NULL AND j.n <> 1
+            GROUP BY p.person, p.svc, {cpt}
+            HAVING MAX(j.n) > 1 OR SUM(COALESCE(p.charges, 0)) <> 0""")
     x(f"""CREATE TABLE {W}.pa_pad AS SELECT j.link AS link, j.svc AS svc, j.cpt AS cpt, SUM(COALESCE(p.pat_paid, 0)) AS cents
           FROM {L}.postings p
           JOIN {W}.pa_pj j ON j.person = p.person AND j.svc = p.svc AND j.cpt = {cpt} AND j.n = 1
@@ -1566,7 +1582,7 @@ def _part_a(conn: sqlite3.Connection, log: Any) -> dict:
     _drop(conn, "pa_twc")
     conn.commit()               # only the work database changed: the store is written in one step by _publish
     return {"lines": n_lines, "payments": n_pay, "reasons": n_rsn, "checks": n_chk, "months": n_mon, "events": n_ev,
-            "seconds": round(time.time() - t0, 1)}
+            "patient_side": n_side, "seconds": round(time.time() - t0, 1)}
 
 
 REASON_EXPRS = {
@@ -2108,6 +2124,10 @@ def _publish(conn: sqlite3.Connection, *, part_a: bool, meta: dict, cutoff: str 
             x(f"INSERT OR IGNORE INTO main.ema_link_events (link, kind, value, first_seen) SELECT link, kind, value, first_seen FROM {W}.pa_ev")
             if cutoff:
                 x(f"DELETE FROM main.ema_link_events WHERE first_seen < ? AND link NOT IN (SELECT link FROM {W}.pa_lk)", (cutoff,))
+            x("DELETE FROM main.ema_patient_side")
+            if _table_exists(conn, W, "pa_side"):
+                sc = cols("ema_patient_side")
+                x(f"INSERT INTO main.ema_patient_side ({sc}) SELECT {sc} FROM {W}.pa_side")
             x("DELETE FROM meta WHERE key=?", (META_KEEP_DIRTY,))
             _meta_set(conn, META_KEEP_RULE, KEEP_RULE)      # only a summary read from the ledger holds every line
         for k, v in meta.items():

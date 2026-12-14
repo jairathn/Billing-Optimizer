@@ -61,6 +61,9 @@ TABLES = {
     "ema_lines": "EMA's charge lines from the Production report, with their balances.",
     "ema_line_payments": "Payments posted to EMA's charge lines.",
     "ema_line_reasons": "Adjustment reasons posted to EMA's charge lines.",
+    "ema_patient_side": "The patient's own postings in the Production report (no claim link) of a day and code that no single "
+                        "charge line takes: claim_lines 0 (EMA holds the service on the patient's side only) or 2 and more "
+                        "(several claims share it); charges, pat_paid, pat_adj in cents; person is a keyed id, not a name.",
     "ema_checks": "Insurance checks EMA posted, matched to 835 payments.",
     "ema_claim_links": "835 claims matched to EMA claims.",
     "ema_link_map": "835 lines matched to EMA lines.",

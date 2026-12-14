@@ -10040,6 +10040,13 @@ def panel(conn: sqlite3.Connection, today: Any = None) -> dict:
         lines.append(f"Patients' shares a second payer on file never paid, now past that payer's filing limit and a month's "
                      f"grace: {_n(past['n'], 'share')} ({usd0(past['cents'])}). They are no longer work (the second-payer rule "
                      "counts them every run); the ones that expired on Work now are also in Results' lost to deadlines.")
+    mcd = medicaid_nothing_owed(conn)
+    if mcd:
+        lines.append(f"Claims to a Medicaid plan after another payer that nobody answered, where the plan's own rate less what "
+                     f"the payers before it paid is $0 on every service: {_n(mcd['n'], 'claim')} ({usd0(mcd['cents'])} of "
+                     "patients' shares). They stay on the Work now list, because the plan's own remittances cannot always be told "
+                     "apart from another plan's: a person checks the plan's answer before anyone is billed. The member cannot be "
+                     "billed: when the plan's $0 answer comes, adjust the share off in EMA.")
     gaps = (money.get("gaps") or {}) if isinstance(money, dict) else {}
     if gaps.get("total_cents"):
         lines.append(f"Money the checks could not tie to the cent: {usd0(gaps['total_cents'])} (the Data tab shows each part).")
@@ -10052,7 +10059,8 @@ def panel(conn: sqlite3.Connection, today: Any = None) -> dict:
             "checks": checks, "audit": _panel_audit(audit), "track": track, "patterns": pats,
             "money": {k: money.get(k) for k in ("at", "ledger_seq", "conservation", "ar_balance", "posted", "gaps")},
             "acceptances": (meta_get(conn, K_ACCEPTED, []) or [])[-10:],
-            "given_up": gu, "blind": blind, "housekeeping": house, "rates": rates, "second_payer_past_limit": past}
+            "given_up": gu, "blind": blind, "housekeeping": house, "rates": rates, "second_payer_past_limit": past,
+            "medicaid_nothing_owed": mcd}
 
 
 def second_payer_past_limit(conn: sqlite3.Connection) -> dict | None:
@@ -10061,12 +10069,28 @@ def second_payer_past_limit(conn: sqlite3.Connection) -> dict | None:
     retired by its rule. {'n', 'cents'}, or None when there is none. Read from meta, so the dashboard's copy shows it too;
     the Data tab's panel names it, so a share retired before it was ever Work now (Results counts as lost to deadlines only
     the items that expired on Work now) is never a silent drop."""
+    return _wiring_count(conn, "snb_past_limit")
+
+
+def medicaid_nothing_owed(conn: sqlite3.Connection) -> dict | None:
+    """The claims to a Medicaid plan as a later payer on which the newest analysis found nothing owed: the plan's own rate
+    less what the payers before it paid is $0 on every service, and its own answers as a later payer show it pays so
+    (detection's _emit_open_claim: meta ema:wiring counts open_claim_medicaid_nothing_owed and its _cents, the shares those
+    claims carry). Release 1 takes none of them off the list (the lead's decision of 14 Dec 2026): each stays listed for a
+    person to check the plan's answer, and the Data tab's panel counts them with their dollars as claims kept for that
+    check (the review of 11 Dec 2026, F5, and the second review's R2-3). {'n', 'cents'}, or None when there is none. Read
+    from meta, so the dashboard's copy shows it too."""
+    return _wiring_count(conn, "open_claim_medicaid_nothing_owed")
+
+
+def _wiring_count(conn: sqlite3.Connection, name: str) -> dict | None:
+    """{'n', 'cents'} of a count the newest analysis kept in meta ema:wiring with its dollars (name, name_cents), or None."""
     w = meta_get(conn, "ema:wiring", {}) or {}
     counts = w.get("counts") if isinstance(w, dict) else None
     if not isinstance(counts, dict):
         return None
     try:
-        n, cents = int(counts.get("snb_past_limit") or 0), int(counts.get("snb_past_limit_cents") or 0)
+        n, cents = int(counts.get(name) or 0), int(counts.get(f"{name}_cents") or 0)
     except (TypeError, ValueError):
         return None
     return {"n": n, "cents": cents} if n > 0 else None
