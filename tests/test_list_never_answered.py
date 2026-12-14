@@ -427,6 +427,64 @@ def test_m1_a_companys_medicaid_plans_of_two_states_in_one_group_are_each_priced
     s.close()
 
 
+ANM_EMA = "Anthem Medicaid Testplan"    # the shared plan as EMA names it, with no state
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["claim_ky_other_unnamed", "claim_unnamed_own_unnamed", "claim_unnamed_answers_unnamed",
+                                  "claim_unnamed_one_state"])
+def test_m1_a_remittance_that_names_no_state_is_the_plans_own_only_where_none_under_its_id_names_a_state(tmp_path, kind,
+                                                                                                         monkeypatch, case):
+    """The fifth review (N3): a company's Kentucky and Indiana Medicaid plans share one payer name and id, and only one
+    state's remittances name their state (REF*CE). A line that named no state was taken as the plan's own whenever no line
+    under its id named a different state, so the other state's unnamed lines were pooled into the plan's rate. The claim:
+    Medicare paid the 17000 $30.00 and the 99212 $35.00 and left $16.25. Kentucky's 25 own claims pay $29.00 and $41.00,
+    so it owes $0.00 and $6.00; Kentucky's four answers as a later payer each paid $0.00. Indiana's 60 claims pay $15.00
+    and $20.00, on more claims than Kentucky's.
+    (claim_ky_other_unnamed) The 837 sent the claim to Anthem Kentucky Medicaid. Kentucky's remittances name KENTUCKY
+    MEDICAID, Indiana's name no state: Indiana's rate retired the claim at $0. Now a line that names no state is the plan's
+    own only where no line under its id or name names any state, so only Kentucky's own lines price it: $6.00 on the list
+    and in the drawer. (claim_unnamed_own_unnamed) The claim's names give no state, Kentucky's remittances name none and
+    Indiana's name INDIANA MEDICAID, its four answers as a later payer too (each paid $0.00): the claim was taken for
+    Indiana's and retired at $0. A line that names a state beside lines that name none says two plans may share the id,
+    and nothing says which is the claim's: no rate is read and the claim keeps the $16.25 share.
+    (claim_unnamed_answers_unnamed) The same where every rate line under the id names
+    KENTUCKY MEDICAID and two answers as a later payer under it name no state: any line under the id counts, not only the
+    lines a rate is read on, so the claim keeps the share. (claim_unnamed_one_state) The control: the claim's names give
+    no state and every line under its id names KENTUCKY MEDICAID: those lines are its own, $6.00 before and after."""
+    own_cc = "KENTUCKY MEDICAID" if case != "claim_unnamed_own_unnamed" else "PPO"
+    named = case == "claim_ky_other_unnamed"
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=95, first_paid=(30.00, 35.00), contractual=(72.50, 76.25), left="16.25",
+                     later=None, second=ANM, second_ema=AKY_EMA if named else ANM_EMA, cc=own_cc,
+                     sent_to=ANM_KY if named else None)
+    m1_later(s, tmp_path, ANM, full=False, rows=M1_ALL_ZERO, cc=own_cc)
+    if case == "claim_unnamed_answers_unnamed":
+        m1_later(s, tmp_path, ANM, full=False, start=620, rows=M1_ALL_ZERO[:2], cc="PPO")
+    elif case != "claim_unnamed_one_state":
+        low_own(s, tmp_path, plan=ANM, cc="INDIANA MEDICAID" if case == "claim_unnamed_own_unnamed" else "PPO")
+    if case == "claim_unnamed_own_unnamed":
+        m1_later(s, tmp_path, ANM, full=False, start=630, rows=M1_ALL_ZERO, cc="INDIANA MEDICAID")
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    cid = F.claim_id(95)
+    item = listed.get(cid)
+    assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", cid)))
+    assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
+    ev = json.loads(item["evidence"])
+    if case in ("claim_unnamed_own_unnamed", "claim_unnamed_answers_unnamed"):
+        assert item["shortfall_cents"] == 1625, (item["shortfall_cents"], item["hint"])
+        assert "medicaid_rate_less_paid" not in ev, ev["medicaid_rate_less_paid"]
+        assert _drawer_expected(s, cid) == 1625
+        s.close()
+        return
+    assert item["shortfall_cents"] == 600, (item["shortfall_cents"], item["hint"])
+    mr = ev["medicaid_rate_less_paid"]
+    assert [r[2] for r in mr["lines"]] == [2900, 4100] and [r[4] for r in mr["lines"]] == [0, 600], mr["lines"]
+    assert mr["later_answers"] == {"less": 4, "full": 0, "more": 0, "other": 0}, mr["later_answers"]
+    assert "99212 $41.00 less $35.00 paid: $6.00" in item["hint"] and "$6.00 in all" in item["hint"], item["hint"]
+    assert _drawer_expected(s, cid) == 600
+    s.close()
+
+
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("case", ["with_low", "alone", "retired_with_low"])
 def test_m1_a_claim_priced_at_the_plans_own_rate_is_sized_and_shown_at_that_rate_never_the_groups(tmp_path, kind, monkeypatch,

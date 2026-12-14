@@ -10453,8 +10453,12 @@ class Detector:
     def _medicaid_line_state(self, x) -> str | None:
         """The state a remittance line's plan names (codes.plan_state: its contract class, REF*CE, else its payer's name), or
         None: a company's Medicaid plans of two states can come under one payer name and id, told apart only by the plan."""
+        return self._medicaid_state_of(x.get("contract_class"), x.get("payer_name"))
+
+    def _medicaid_state_of(self, plan, payer_name) -> str | None:
+        """_medicaid_line_state of a line's plan (REF*CE) and payer's name, read once a run for each pair."""
         memo = self.__dict__.setdefault("_medicaid_line_states", {})
-        k = ((x.get("contract_class") or "").strip(), x.get("payer_name") or "")
+        k = ((plan or "").strip(), payer_name or "")
         if k not in memo:
             memo[k] = _codes.plan_state(k[0] or None, k[1] or None)
         return memo[k]
@@ -10467,10 +10471,14 @@ class Detector:
         company's Medicaid group its Kentucky and its Indiana plans, which may share one payer name and id (the fourth
         review, N2: a list of fax numbers named only the first, and Indiana's rate retired a Kentucky plan's claim at $0).
         So a plan is known by its own remittances, never by its group. A line under the plan's id or name that names another
-        state is another plan's; one that names none is the plan's only where its id's and names' lines name no state but
-        the plan's. Where the claim's names say no state and its id's and names' lines name two, or the claim's names say
-        two, nothing tells which plan it is: no line is its own. {'own': line, tied -> bool (`tied`: whether the line is
-        tied to the plan another way, an 837 that sent its bill there; None to read the ids and names), 'states'}."""
+        state is another plan's. One that names no state is the plan's only where no line under its id or name names any
+        state (the fifth review, N3): where one state's remittances name it and the other's name none, the unnamed lines may
+        be the other state's plan, and pooled into the plan's rate they retired an owed claim at $0. Where the claim's names
+        say no state, its state is the one its id's and names' lines name only where every one of them names it: lines that
+        name two states, or a state beside lines that name none, say two plans may share the id and nothing tells which is
+        the claim's, so no line is its own; nor where the claim's names say two. {'own': line, tied -> bool (`tied`: whether
+        the line is tied to the plan another way, an 837 that sent its bill there; None to read the ids and names),
+        'states'}."""
         pid_, name_ = self._plan_key_id, self._plan_key_name
         ids = frozenset(i for i in map(pid_, ids) if i)
         names = frozenset(n for n in map(name_, names) if n)
@@ -10484,15 +10492,27 @@ class Detector:
             return pid_(x.get("payer_id")) in ids or name_(x.get("payer_name")) in names
 
         said = {s for s in (_codes.plan_state(None, n) for n in names) if s}
-        shown = ({s for x, _p, _c in self._medicaid_family_rate_lines(grp) if tie(x) for s in (self._medicaid_line_state(x),) if s}
-                 if grp and (ids or names) else set())
+        # every line of the family under the plan's ids or names, its rate lines or not (a denial, an answer as a later
+        # payer): the states they name, and whether one names none
+        shown, blank = set(), False
+        if grp and (ids or names):
+            self._medicaid_family_rate_lines(grp)
+            for k in self.__dict__["_medicaid_family_keys"][grp]:
+                if pid_(k[0]) in ids or name_(k[1]) in names:
+                    st = self._medicaid_state_of(k[2], k[1])
+                    if st:
+                        shown.add(st)
+                    else:
+                        blank = True
         states = said or shown
+        # the claim's names give no state, and its id's lines name one beside lines that name none: which is the claim's?
+        mixed = not said and bool(shown) and blank
 
         def own(x, tied: bool | None = None) -> bool:
-            if len(states) > 1 or not (tie(x) if tied is None else tied):
+            if len(states) > 1 or mixed or not (tie(x) if tied is None else tied):
                 return False
             st = self._medicaid_line_state(x)
-            return st in states if st else shown <= states
+            return st in states if st else not shown
 
         got = memo[key] = {"own": own, "states": frozenset(states)}
         return got
@@ -10539,13 +10559,16 @@ class Detector:
     def _medicaid_family_rate_lines(self, grp: str) -> list[tuple]:
         """The clean full-rate lines (_rate_line) of a payer group's family, as (line, amount per unit, component), read once
         a run per group: each plan's own rate is then read on its own of them (_medicaid_own_rate), never by passing every
-        line of the run again for each plan a claim names."""
+        line of the run again for each plan a claim names. The same pass keeps each payer id, payer name and plan (REF*CE)
+        the family's lines carry, rate lines or not (_medicaid_family_keys[grp]), for the states a plan's lines name
+        (_medicaid_plan)."""
         fam = self.__dict__.setdefault("_medicaid_own_family", {})
         got = fam.get(grp)
         if got is None:
             from . import ema_checks as ec
             same: dict = {}
             got = fam[grp] = []
+            keys = self.__dict__.setdefault("_medicaid_family_keys", {})[grp] = set()
             for x in self.lines:
                 pg = x.get("payer_group")
                 if not pg:
@@ -10554,6 +10577,7 @@ class Detector:
                 if ok is None:
                     ok = same[pg] = ec._same_payer(pg, grp)
                 if ok:
+                    keys.add((x.get("payer_id"), x.get("payer_name"), x.get("contract_class")))
                     rl = self._rate_line(x)
                     if rl:
                         got.append((x, rl[0], rl[1]))
@@ -10568,8 +10592,9 @@ class Detector:
         plan's claims or put them back (the second review of 11 Dec 2026, R2-1). An answer of the payer group's family is
         the plan's own where its remittance gives one of the payer ids the claim was sent under (`ids`: its 837's, EMA's),
         or the exact name it was sent to (`names`, case and spacing aside), or where every 837 that sent its bill to a
-        later payer sent it to the plan (by one of those ids or names), and it names no other state than the plan's
-        (_medicaid_plan: a company's Kentucky and Indiana plans may share one payer name and id, the fourth review, N2).
+        later payer sent it to the plan (by one of those ids or names), and the state it names, or its naming none, makes it
+        the plan's (_medicaid_plan: a company's Kentucky and Indiana plans may share one payer name and id, the fourth
+        review, N2, and only one of them may name its state, the fifth review, N3).
         Each such answer processed as the second or third
         payer (claim status 2, 3, 20 or 21) of a service whose payers before it (their answers as first payer on the same
         bill, code and date, reversals netted) left the patient a share larger, by more than a dollar, than the plan's own

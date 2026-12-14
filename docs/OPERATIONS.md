@@ -203,10 +203,11 @@ group's. A group can hold several plans and their rates differ: "Medicaid (other
 companies' plans, and a company's Medicaid group holds its Kentucky and its Indiana plans. The plan's remittances are
 known by the payer id the claim was sent under or the exact name it was sent to, as its answers are. Where the name the
 claim was sent to gives the plan's state (Anthem Kentucky Medicaid), a remittance that names another state's plan, in
-its plan or its payer's name, is never this plan's, even under the same payer id, and one that names no state is the
-plan's only where none under its id or name names another state. Where the name gives no state and the plan's
-remittances name two states, nothing tells which are its own: no rate is read and the claim keeps the share. Its answers
-are judged by that rate too, and the hint names the plan. When the plan's rate less what was paid before it is $0 for
+its plan or its payer's name, is never this plan's, even under the same payer id. A remittance that names no state is
+the plan's only where none under its id or name names any state: one state's plan may name its state while the other
+state's plan, under the same id, names none. Where the name gives no state, and the plan's remittances name two states,
+or name one while others name none, nothing tells which are its own: no rate is read and the claim keeps the share. Its
+answers are judged by that rate too, and the hint names the plan. When the plan's rate less what was paid before it is $0 for
 every service, the claim is not chased: it is counted with the share's dollars (meta ema:wiring,
 open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel counts those claims with their dollars.
 It does not list them one by one, and no page or Ask figure names them yet. The member cannot be billed: when the plan's
