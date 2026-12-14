@@ -467,7 +467,9 @@ A sweep of every listed item found items already worked or settled that the rule
   payment in EMA if it is not posted yet, and to check on the day the wait ends that the second payer was billed. After
   that day, with nothing on file, it is "bill the second payer" on Work now, as before. A claim the first payer sent on
   itself (a crossover) keeps its own wait of 45 days. Work on file, EMA's claim to the second payer and a person's decision
-  come first.
+  come first. When EMA posted the payment and wrote the share off the same day, there is no wait: posting the payment
+  closed the share instead of sending the second claim, so nothing will bill the second payer. The item is on Work now at
+  once: reverse the write-off, then bill the second payer.
 - A second payer that paid $0 on every earlier bill of the patient (Dec 11, 2026). Its answers can come under another
   payer's name: the bill's 837 to it as the second payer ties them to it. When at least three of the patient's earlier
   bills, the first and the last a year or more apart, were answered by it with $0 and the share put on the patient, the

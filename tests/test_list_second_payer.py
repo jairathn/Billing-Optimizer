@@ -30,15 +30,17 @@ P = F.PAYERS
 # ====================================================== W1: the second payer is billed when EMA posts the first payment
 def w1_rows(store, *, n: int, svc: D, paid_after: int = 13, posted_after: int | None = None, report_after: int = 14,
             crossover: bool = False, second_ar: bool = False, second: str = P["commercial"],
-            reproc_after: int | None = None) -> tuple[str, list, list]:
+            reproc_after: int | None = None, wrote_off: bool = False) -> tuple[str, list, list]:
     """Medicare (MEDICARE TEST, claim status 1, or 19 with a carrier named when crossover) paid two lines of EMA claim n
     `paid_after` days after the visit and left 20 percent coinsurance (PR-2) on each. EMA holds `second` (Testcare Health)
     as the second payer. With `reproc_after`, Medicare took that payment back that many days after the visit and paid the
     lines again, the same coinsurance left (a reprocessing). EMA's Production report reaches `report_after` days after the
     visit; it posted Medicare's payment `posted_after` days after the visit, or not at all (None). The A/R of the report's
     day holds the lines on the Primary coverage, or (second_ar) the share on the second payer's own claim, Payment
-    Pending. The remittance goes in the store; returns EMA's claim id, the Production rows and the A/R rows (load them
-    once: a newer report supersedes an older one that covers less)."""
+    Pending. With `wrote_off`, EMA's posting of the payment wrote each line's coinsurance off the same day (PR-2,
+    noncontractual, nobody's decision) and the A/R holds nothing of the lines. The remittance goes in the store; returns
+    EMA's claim id, the Production rows and the A/R rows (load them once: a newer report supersedes an older one that
+    covers less)."""
     cid, link, s = F.claim_id(n), F.link_no(n), svc.isoformat()
     after = lambda d: svc + dt.timedelta(days=d)      # noqa: E731
     lines = [ln("11102", 160, 72.00, [("CO", "45", 70.00), ("PR", "2", 18.00)], svc=s, allowed=90.00),
@@ -61,8 +63,13 @@ def w1_rows(store, *, n: int, svc: D, paid_after: int = 13, posted_after: int | 
                                   check=f"5512{n:02d}01", payer=P["medicare"], **kw),
                  F.production_row(link=link, cpt="17000", reason="CO-45", contractual=60.00, posted=after(posted_after),
                                   check=f"5512{n:02d}01", payer=P["medicare"], **kw)]
+        if wrote_off:
+            rows += [F.production_row(link=link, cpt=c, reason="PR-2", noncontractual=amt, posted=after(posted_after),
+                                      check=f"5512{n:02d}01", payer=P["medicare"], **kw) for c, amt in (("11102", 18.00), ("17000", 12.00))]
     rows.append(later(svc, after(report_after)))
-    if second_ar:
+    if wrote_off:
+        ar = []
+    elif second_ar:
         ar = [F.ar_row(claim=F.claim_id(n, sub=2), link=link, svc=svc, cpt=c, coverage="Secondary", current=amt,
                        aging=after(report_after), primary=P["medicare"], secondary=second)
               for c, amt in (("11102", 18.00), ("17000", 12.00))]
@@ -174,6 +181,34 @@ def test_w1_controls_an_old_payment_work_on_file_a_person_and_a_crossover_decide
     store.conn.commit()
     x = state_now(store, dict(r, status="appealed"), when.isoformat())
     assert x["work_state"] == "waiting" and x["rule"] != "second_bill_wait" and x["person"], (x["rule"], x["state_basis"])
+
+
+def test_w1_a_share_ema_wrote_off_when_it_posted_the_payment_is_work_now_not_a_wait(world, tmp_path):
+    """The release review's patient-1. Medicare paid on day 13; EMA posted the payment on day 15 and, the same day, wrote
+    each line's coinsurance off (nobody's decision), so EMA's balance is $0 with nothing from the patient or Testcare
+    Health. The wait rests on posting the payment sending the second claim; here the posting closed the share instead,
+    and nothing will bill Testcare Health. Work now at once (bill it, and reverse the write-off first), never "Not due
+    yet: ... EMA has posted it" for 30 days. The control, EMA posted and still holds the share open, still waits."""
+    store, lg = world
+    rows, ar, cids = [], [], {}
+    for name, kw in (("wrote_off", dict(n=68, wrote_off=True)), ("open", dict(n=69))):
+        cids[name], r_, a_ = w1_rows(store, svc=SVC_W1, paid_after=13, posted_after=15, report_after=17, **kw)
+        rows += r_
+        ar += a_
+    load(store, lg, tmp_path, rows, ar)
+    today = (SVC_W1 + dt.timedelta(days=19)).isoformat()
+    run(store, today)
+    got = snb(store, cids["wrote_off"])
+    assert [(r["procedure_code"], r["shortfall_cents"]) for r in got] == [("11102", 1800), ("17000", 1200)], brief(got)
+    assert all(json.loads(r["evidence"]).get("ema_wrote_off_share") for r in got), brief(got)
+    assert [(r["work_state"], r["state_rule"]) for r in got] == [("work_now", "open")] * 2, brief(got)
+    nxt = drawer(store, got[0], today)["next_step"]
+    assert nxt["route"] == "bill_secondary" and nxt["action"].startswith("Bill Testcare Health"), nxt["action"]
+    assert any("reverse that write-off" in s for s in nxt["steps"]), nxt["steps"]
+    assert nxt["expected_cents"] == got[0]["shortfall_cents"] == 1800, (nxt["expected_cents"], nxt["expected_basis"])
+    held = snb(store, cids["open"])
+    assert [(r["work_state"], r["state_rule"]) for r in held] == [("waiting", "second_bill_wait")] * 2, brief(held)
+    assert "EMA has posted it" in held[0]["state_basis"], held[0]["state_basis"]
 
 
 SVC_W1L = D(2026, 4, 6)

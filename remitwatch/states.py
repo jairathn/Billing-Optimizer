@@ -8903,10 +8903,14 @@ def second_bill_wait(res: dict, fx: dict, today: str, deadline: str | None, put)
     a share the first payer left late in the second payer's window is work at once, never held past it (the review of 11
     Dec 2026, F1). A crossover is listed only after its carrier's usual time (detect), and any work on file, EMA's claim to
     the second payer and a person's status decide before this. The basis says whether EMA has posted the first payer's
-    payment yet (posting it is what sends the second claim). None when the wait has passed."""
+    payment yet (posting it is what sends the second claim). None when the wait has passed, and when EMA's posting wrote
+    the share off (detection's ema_wrote_off_share: its balance closed with nothing from the patient or a second payer):
+    the posting that sends the second claim has happened and closed the share instead, so nothing will bill the second
+    payer, and the write-off has no owner. Work now at once (reverse the write-off, bill it), as before this wait (the
+    release review's patient-1)."""
     f = fx["item"]
     ev = _ev(f)
-    if f.get("signal") != "SECONDARY_NOT_BILLED" or ev.get("crossover"):
+    if f.get("signal") != "SECONDARY_NOT_BILLED" or ev.get("crossover") or ev.get("ema_wrote_off_share"):
         return None
     paid_on = _first_share_day(fx)
     follow = margin_cap(_add(paid_on, SECOND_BILL_DAYS), paid_on, deadline) if paid_on else None
