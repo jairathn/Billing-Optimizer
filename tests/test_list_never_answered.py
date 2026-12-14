@@ -428,6 +428,50 @@ def test_m1_a_companys_medicaid_plans_of_two_states_in_one_group_are_each_priced
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["with_low", "alone", "retired_with_low"])
+def test_m1_a_claim_priced_at_the_plans_own_rate_is_sized_and_shown_at_that_rate_never_the_groups(tmp_path, kind, monkeypatch,
+                                                                                                    case):
+    """The fourth review (L2): the rule could only lower the claim's size, which was still the claim priced at the payer
+    group's rate. Medicare paid $1.00 on each service and its 837 says it left $150.00. Teststate Medicaid's own rates are
+    $29.00 and $41.00, so it owes $28.00 and $40.00, $68.00 in all, as its hint said; its four answers as a later payer
+    paid $0.00. (with_low) Lowrate Medicaid, another plan of 'Medicaid (other)', pays less on more claims, and the item
+    was $49.00, partly at the group's $20.00 for the 99212, while its evidence lines and their basis kept the group's
+    figures. Now the item is $68.00 on the list and in the drawer, its lines are the plan's own figures and each line's
+    basis says so. (alone) The control: Teststate alone in the group, $68.00 before and after. (retired_with_low)
+    Lowrate in the group, and Medicare paid $79.00 and $58.00, above Teststate's rates, and left $60.00: nothing is owed
+    and the claim is not chased. It is counted with the $60.00 share, as the guide says, never with the lower figure the
+    group's rates price the claim at."""
+    if case == "retired_with_low":
+        s, lg = m1_world(tmp_path, kind, monkeypatch, n=93, contractual=(6.00, 27.00), left="60.00", later=None)
+        m1_later(s, tmp_path, MCD, full=False, rows=M1_ALL_ZERO)
+        low_own(s, tmp_path)
+        det, listed, unseen = _run(s, lg, today=TODAY)
+        cid = F.claim_id(93)
+        assert cid not in listed, (listed[cid]["shortfall_cents"], listed[cid]["hint"])
+        assert det.retired.get(_fid("837_OPEN_CLAIM", cid)) == "open_claim_medicaid_nothing_owed", dict(det.ema_counts)
+        assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 6000, dict(det.ema_counts)
+        s.close()
+        return
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=91, first_paid=(1.00, 1.00), contractual=(34.00, 44.00), left="150.00",
+                     later=None)
+    m1_later(s, tmp_path, MCD, full=False, rows=M1_ALL_ZERO)
+    if case == "with_low":
+        low_own(s, tmp_path)
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    cid = F.claim_id(91)
+    item = listed.get(cid)
+    assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", cid)))
+    assert item["shortfall_cents"] == 6800, (item["shortfall_cents"], item["hint"])
+    ev = json.loads(item["evidence"])
+    assert ev["medicaid_rate_less_paid"]["owed_cents"] == 6800, ev["medicaid_rate_less_paid"]
+    assert [(ln[0], ln[3]) for ln in ev["lines"]] == [("17000", 2900), ("99212", 4100)], ev["lines"]
+    assert all(b.startswith("the plan's own 2026 rate for ") and "on its own remittances" in b for b in ev["line_basis"]), ev["line_basis"]
+    assert "$68.00 in all" in item["hint"], item["hint"]
+    assert _drawer_expected(s, cid) == 6800
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path, kind, monkeypatch):
     """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
     page. The Data tab's "Running on its own" panel counts the claims and the shares they carried, from the run's own count

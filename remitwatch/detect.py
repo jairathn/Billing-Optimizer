@@ -10983,6 +10983,7 @@ class Detector:
             ev["payer_no_era"] = cd["no_era"]
         if sep:
             ev["line_modifiers"] = sep
+        share = None            # what the payer before it left the patient, as the claim's 837 or EMA's postings say it
         r8 = cd.get("s837")
         if r8 is not None:
             # the 837 behind the send date: its day, frequency, payer, how many times the claim id was sent, and the store's
@@ -11002,6 +11003,8 @@ class Detector:
                 left = got["other_left_cents"] if got.get("other_left_cents") is not None else got.get("other_pr_cents")
                 ev["sent_as"] = {"place": resp or None, "other_payer": got.get("other_payer_name"),
                                  "other_paid_cents": got.get("other_paid_cents"), "left_cents": left}
+                if left is not None:
+                    share = max(0, left)
                 if left is not None and expected is not None and left < expected:
                     expected = max(0, left)
                 if left is not None and left <= 0:
@@ -11043,6 +11046,7 @@ class Detector:
                         self.ema_counts["open_claim_second_patient_paid_cents"] += left
                         self._retire(_fid(cd.get("id_signal") or "EMA_OPEN_CLAIM", pcn), "open_claim_second_patient_paid")
                         return False
+                share = owed
                 if expected is None or owed < expected:
                     expected = owed         # (with no rate to price it, what the first payer left, less the patient's, is its size)
                 if ev.get("ema_open_cents") is not None and ev["ema_open_cents"] < owed:
@@ -11067,9 +11071,9 @@ class Detector:
             # company's Kentucky and Indiana plans in its own Medicaid group (the third review of 11 Dec 2026, N1, and the
             # fourth, N2: another plan's lower rates retired this plan's claim at $0). A group that is one plan gives the
             # same figure. A service its remittances show no rate for keeps the share
-            m_owns: list = []
+            m_owns, m_bases = [], []
             m_lines = self.price_unanswered_lines(
-                grp, kind, year, billed_lines, tier=tier, own=m_owns,
+                grp, kind, year, billed_lines, tier=tier, bases=m_bases, own=m_owns,
                 where={"rendering_provider_npi": npi, "patient_control_number": pcn},
                 rate_of=lambda line, cpt: self._medicaid_own_rate(grp, plan_ids, plan_names, line, cpt))
             plan_name = next((n for n in plan_names if n), None) or grp
@@ -11087,12 +11091,22 @@ class Detector:
                 if mr["owed_cents"] <= 0:
                     # nothing of the share is Medicaid's to pay, and the member cannot be billed for it: no money to chase,
                     # counted with the share's dollars (meta ema:wiring), as a second payer never billed that is Medicaid is
+                    # (the share where the 837 or EMA says it, never the claim at the group's rate: the fourth review, L2)
                     self.ema_counts["open_claim_medicaid_nothing_owed"] += 1
-                    self.ema_counts["open_claim_medicaid_nothing_owed_cents"] += max(0, int(expected))
+                    self.ema_counts["open_claim_medicaid_nothing_owed_cents"] += max(0, int(expected if share is None else share))
                     self._retire(_fid(cd.get("id_signal") or "EMA_OPEN_CLAIM", pcn), "open_claim_medicaid_nothing_owed")
                     return False
-                if mr["owed_cents"] < expected:
-                    expected = mr["owed_cents"]
+                # the item is sized and shown at the plan's own figures, never the group's (the fourth review, L2: the claim
+                # at the group's rate still capped it, and its lines and their basis kept the group's figures while the hint
+                # gave the plan's): its lines and their basis are the plan's own, its size the rule's figure, never more than
+                # the share the payer before it left
+                for ln, src in zip(m_lines, billed_lines):
+                    comp = component_of(src[4])
+                    if comp:
+                        ln.append(comp)
+                ev["lines"], ev["line_basis"] = m_lines, m_bases
+                by_lines, unsized = sum(x[3] for x in m_lines if x[3]), _unsized_lines(m_lines)
+                expected = mr["owed_cents"] if share is None else min(share, mr["owed_cents"])
         # only another payer answered (trace finding T-C2): what it paid comes off the item's size, and the item says that the
         # primary's remittance is missing
         sec = cd.get("secondary") or []

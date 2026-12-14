@@ -210,10 +210,11 @@ are judged by that rate too, and the hint names the plan. When the plan's rate l
 every service, the claim is not chased: it is counted with the share's dollars (meta ema:wiring,
 open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel counts those claims with their dollars.
 It does not list them one by one, and no page or Ask figure names them yet. The member cannot be billed: when the plan's
-$0 answer comes (the answer names its claim), adjust the share off in EMA. When part is owed, the item is that part, and
-its hint shows each service's figures and how many of the plan's answers paid so. A plan whose answers do not show the
-rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for, or a payment before it that no
-source shows, keeps the share as the size.
+$0 answer comes (the answer names its claim), adjust the share off in EMA. When part is owed, the item is that part, the
+same on the list and in the drawer, never the claim at the group's rate: its lines and their basis are the plan's own
+figures, and its hint shows each service's figures and how many of the plan's answers paid so. A plan whose answers do
+not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for, or a payment
+before it that no source shows, keeps the share as the size.
 
 A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
 the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks
