@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 10:06:58 +0000
+Subject: [PATCH 132/136] The other-year amounts test reads the basis that says
+ the year's own lines disagree
+
+The other-year basis of _yardstick said "none of its own for 2026" for a payer
+whose two 2026 lines of the code disagree (the test's own docstring says so). It
+now says "its 2 lines of 2026 agree on no amount" (the commit before); the
+expected words of that case follow, with the lines of the other year it names.
+
+The merge review of 14 Dec 2026, M2's residual.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ tests/test_expected_amounts.py | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/tests/test_expected_amounts.py b/tests/test_expected_amounts.py
+index 1cdb800423f24bcb7e8096c2e5d9f571b75fcefb..8f489f1d61de139396066e27f3da5f591d118864 100644
+--- a/tests/test_expected_amounts.py
++++ b/tests/test_expected_amounts.py
+@@ -942,7 +942,8 @@ AETNA = {"payer": "AETNA", "payer_id": "AETTEST"}
+     (("20240229",) * 3, 34782, "Aetna's own 2024 amount for 13121"),             # its own lines of a leap day, two years back
+     (("20250310",) * 2 + ("20240310",) * 3, 34782, "Aetna's own 2025 amount"),  # the nearest year first
+     (("20271231",) * 3, 34782, "Aetna's own 2027 amount"),                      # a later year's, where no earlier one agrees
+-    (("20240310", "20240310", "20240310"), 34782, "none of its own for 2026"),
++    # the year's own two lines disagree: said so, never "none of its own for 2026" (the review of 14 Dec 2026, M2's residual)
++    (("20240310", "20240310", "20240310"), 34782, "3 of its 3 lines; its 2 lines of 2026 agree on no amount"),
+     ((), 44400, "typical 2026 allowed for 13121 among commercial plans"),        # control: nothing of its own, other plans'
+     (("20240310",), 44400, "typical 2026 allowed"),                              # one line of its own is no amount of its own
+ ])
+-- 
+2.43.0
+

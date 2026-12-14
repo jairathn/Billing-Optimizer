@@ -1,0 +1,202 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 01:36:58 +0000
+Subject: [PATCH 100/136] A Medicaid plan's own answer that paid more than its
+ rate less the payment keeps the share
+
+The third review of 11 Dec 2026 (N1) also found that the Medicaid rule's check
+of the plan's own answers as a later payer stopped only on an answer that paid
+the whole share. An answer that paid more than the plan's rate less the
+payment before it, but less than the share, counted as "other" and did not
+stop it. Such an answer shows the plan does not pay as the rule says, so the
+rule's figure for a claim (often $0, which takes the claim off every list) may
+hide money the plan owes.
+
+Now such an answer (more than the figure by more than a dollar) is counted
+apart ("more") and stops the rule as a whole-share answer does: the claim keeps
+the share the payer before it left as its size, and the run counts the rule as
+not proven. An answer that paid less than the figure still does not stop it:
+the figure is then no less than what the plan pays. The hint says none of the
+plan's answers paid more; docs/OPERATIONS.md says so.
+
+Tests (tests/test_list_never_answered.py, file store and compact image):
+three of Teststate Medicaid's answers paid its rate less Medicare's payment,
+and the fourth paid $14.00 where its $41.00 less Medicare's $31.00 is $10.00:
+the claim is listed at the $43.00 share, where it was retired at $0. The
+control, the fourth paying $0.00: retired as before. Break check: the gate
+without "more" fails the case on both hosts; restored.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                | 40 +++++++++++++++----------------
+ remitwatch/detect.py              | 23 ++++++++++--------
+ tests/test_list_never_answered.py | 30 +++++++++++++++++++++++
+ 3 files changed, 63 insertions(+), 30 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 84fa212b6028e70e43fdd5c4ad888e5daaa1fdbf..1a6206272fb7947ef081363d25b49a45c10933f5 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -188,26 +188,26 @@ patient's account, at $0 from the payer (rule patient_side_credit). Its step say
+ another balance, then mark it Done; never to ask the payer. The dashboard's copy keeps no patient keys, so it shows the
+ state the analysis saved.
+ 
+-A claim sent to a Medicaid plan after another payer answered (Dec 11, 2026). A Medicaid plan as the second or later payer
+-usually pays up to its own rate less what the payers before it paid, service by service, and its member cannot be billed
+-for the rest. A state's plan may instead pay the whole Medicare coinsurance of its dual-eligible members, so the rule is
+-used only where the plan's own answers as a later payer on file show it: at least three of them paid its rate less the
+-payment before it (often $0), and none paid the whole share where its rate said less. An answer is the plan's own when its
+-remittance gives the payer id the claim was sent under or the exact name it was sent to, or when the practice's 837 sent
+-that bill to the plan as a later payer. Another plan's answers never count, even when RemitWatch files both plans in one
+-payer group (another state's program, or another plan in "Medicaid (other)"). Then such a claim nobody answered is
+-worth, for each service, the plan's own rate (from its remittances, or its allowed amounts in EMA's postings) less what was
+-paid before it (from the bill's remittances, else EMA's insurance payments on the visit), never below $0 and never more
+-than the share left. In a payer group that holds many plans ("Medicaid (other)"), the group's rate mixes the plans' rates,
+-so the plan's rate is read only on the plan's own remittances (known by its payer id or name, as its answers are), its
+-answers are judged by that rate too, and the hint names the plan. When the plan's rate less what was paid before it is
+-$0 for every service, the claim is not chased: it is counted with the share's dollars
+-(meta ema:wiring, open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel counts those claims
+-with their dollars. It does not list them one by one, and no page or Ask figure names them yet. The member cannot be
+-billed: when the plan's $0 answer comes (the answer names its claim), adjust the share off in EMA. When part is owed,
+-the item is that part, and its hint shows each service's figures and how many of the plan's answers paid so. A plan
+-whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for,
+-or a payment before it that no source shows, keeps the share as the size.
++A claim sent to a Medicaid plan after another payer answered (Dec 11, 2026). A Medicaid plan as the second or later
++payer usually pays up to its own rate less what the payers before it paid, service by service, and its member cannot be
++billed for the rest. A state's plan may instead pay the whole Medicare coinsurance of its dual-eligible members, so the
++rule is used only where the plan's own answers as a later payer on file show it: at least three of them paid its rate
++less the payment before it (often $0), and none paid more than that (by more than a dollar), or the whole share. An
++answer is the plan's own when its remittance gives the payer id the claim was sent under or the exact name it was sent
++to, or when the practice's 837 sent that bill to the plan as a later payer. Another plan's answers never count, even
++when RemitWatch files both plans in one payer group (another state's program, or another plan in "Medicaid (other)").
++Then such a claim nobody answered is worth, for each service, the plan's own rate (from its remittances, or its allowed
++amounts in EMA's postings) less what was paid before it (from the bill's remittances, else EMA's insurance payments on
++the visit), never below $0 and never more than the share left. In a payer group that holds many plans ("Medicaid
++(other)"), the group's rate mixes the plans' rates, so the plan's rate is read only on the plan's own remittances (known
++by its payer id or name, as its answers are), its answers are judged by that rate too, and the hint names the plan. When
++the plan's rate less what was paid before it is $0 for every service, the claim is not chased: it is counted with the
++share's dollars (meta ema:wiring, open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel
++counts those claims with their dollars. It does not list them one by one, and no page or Ask figure names them yet. The
++member cannot be billed: when the plan's $0 answer comes (the answer names its claim), adjust the share off in EMA. When
++part is owed, the item is that part, and its hint shows each service's figures and how many of the plan's answers paid
++so. A plan whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its
++own for, or a payment before it that no source shows, keeps the share as the size.
+ 
+ A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
+ the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 1978002edac087f1929bc4a853781b9b37393986..b51b57abf8f7a2d65af47d3765862eba5e624554 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -10433,7 +10433,8 @@ class Detector:
+                 f"ranked after {unpriced}: nothing prices it at this payer, and its worth is not known")
+ 
+     # the Medicaid plan's own answers as a later payer that must show it pays its rate less the payment before it, and none
+-    # that paid the whole share instead, before a claim to it is sized so (the review of 11 Dec 2026, F5)
++    # that paid the whole share instead (the review of 11 Dec 2026, F5) or more than that figure (the third review, N1),
++    # before a claim to it is sized so
+     MEDICAID_LATER_MIN = 3
+     # the clean full-rate lines of a code a Medicaid plan's own rate is read on, in a payer group of many plans, as a payer
+     # group's own rate is (_build_yardsticks: five, with a clear majority at one amount, FULL_SHARE)
+@@ -10505,11 +10506,13 @@ class Detector:
+         payer (claim status 2, 3, 20 or 21) of a service whose payers before it (their answers as first payer on the same
+         bill, code and date, reversals netted) left the patient a share larger, by more than a dollar, than the plan's own
+         rate less what they paid: 'less' when it paid that rate less their payment (to a dollar; $0 where they paid more
+-        than its rate), 'full' when it paid the whole share, 'other' otherwise. Its rate: its usual rate for the code where
++        than its rate), 'full' when it paid the whole share, 'more' when it paid more than that figure by more than a dollar
++        but less than the share (the plan does not pay as the rule says: the rule's figure may hide money, the third review
++        of 11 Dec 2026, N1), 'other' otherwise (it paid less than the figure). Its rate: its usual rate for the code where
+         that is its own (usual_rate; in a payer group of many plans, its own rate on its own remittances, _medicaid_own_rate,
+         never the group's: the third review of 11 Dec 2026, N1), else the answer's own allowed amount; an answer with
+-        neither is not read. Built once a run per plan: {'less', 'full', 'other'}; none read where the claim names no payer
+-        id or name."""
++        neither is not read. Built once a run per plan: {'less', 'full', 'more', 'other'}; none read where the claim names no
++        payer id or name."""
+         pid_, name_ = self._plan_key_id, self._plan_key_name
+         ids = frozenset(i for i in map(pid_, ids) if i)
+         names = frozenset(n for n in map(name_, names) if n)
+@@ -10518,7 +10521,7 @@ class Detector:
+         if key in memo:
+             return memo[key]
+         from . import ema_checks as ec
+-        got = {"less": 0, "full": 0, "other": 0}
++        got = {"less": 0, "full": 0, "more": 0, "other": 0}
+         memo[key] = got
+         if not grp or not (ids or names):
+             return got
+@@ -10562,7 +10565,7 @@ class Detector:
+             if share - due <= 100:
+                 continue                # its rate less their payment covers the share: the answer says nothing either way
+             paid = int(x.get("paid_cents") or 0)
+-            got["less" if abs(paid - due) <= 100 else "full" if paid >= share - 100 else "other"] += 1
++            got["less" if abs(paid - due) <= 100 else "full" if paid >= share - 100 else "more" if paid > due else "other"] += 1
+         return got
+ 
+     def _medicaid_after_paid(self, pcn: str | None, grp: str | None, ema_link, lines: list, owns: list | None = None) -> dict | None:
+@@ -11009,9 +11012,9 @@ class Detector:
+                 plan_name = next((n for n in plan_names if n), None) or grp
+             mr = self._medicaid_after_paid(pcn, grp, cd.get("ema_link"), m_lines, m_owns)
+             how = self._medicaid_later_answers(grp, ids=plan_ids, names=plan_names) if mr is not None else None
+-            if how is not None and (how["full"] or how["less"] < self.MEDICAID_LATER_MIN):
+-                # the plan's own answers as a later payer do not show that it pays so (or show it pays the whole share):
+-                # the size stays the share, as before, counted for the maintainers
++            if how is not None and (how["full"] or how["more"] or how["less"] < self.MEDICAID_LATER_MIN):
++                # the plan's own answers as a later payer do not show that it pays so (or show it pays the whole share, or
++                # more than its rate less the payment: N1): the size stays the share, as before, counted for the maintainers
+                 self.ema_counts["open_claim_medicaid_rule_unproven"] += 1
+                 mr = None
+             if mr is not None:
+@@ -11214,7 +11217,7 @@ class Detector:
+                          + ("; ..." if len(mr["lines"]) > 6 else "")
+                          + f"; paid amounts from {'the remittances' if mr['source'] == '835' else 'EMA'}): ${mr['owed_cents'] / 100:,.2f} in all"
+                          + (f"; its rate read on its own remittances, never another plan's of {grp}" if mr.get("plan") else "")
+-                         + (f"; {seen} of its own answers as a later payer on file paid so, none the whole share" if seen else ""))
++                         + (f"; {seen} of its own answers as a later payer on file paid so, and none paid more" if seen else ""))
+         if k["amb_paid"]:
+             hints.append(f"EMA shows ${k['amb_paid']/100:,.2f} paid on this claim by a payment row that names {ema_payer} but is "
+                          "not marked insurance or patient: if it is the insurer's, the claim was answered")
+diff --git a/tests/test_list_never_answered.py b/tests/test_list_never_answered.py
+index 1095e39a6c1d7691356b7e3468c9709c5520b328..ed01a735525b08eeb2b499e57a13f7faca6a2bfc 100644
+--- a/tests/test_list_never_answered.py
++++ b/tests/test_list_never_answered.py
+@@ -321,6 +321,36 @@ def test_m1_in_a_group_of_many_plans_a_service_the_plans_own_remittances_do_not_
+     s.close()
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", ["paid_more", "paid_less"])
++def test_m1_an_own_answer_that_paid_more_than_its_rate_less_the_payment_keeps_the_share(tmp_path, kind, monkeypatch, case):
++    """The third review of 11 Dec 2026 (N1): only an answer that paid the whole share stopped the rule. Teststate Medicaid's
++    four answers as a later payer: three paid its rate less Medicare's payment, and on the fourth (a 99212 Medicare paid
++    $31.00 of, leaving $15.50), where its $41.00 less $31.00 is $10.00:
++    (paid_more) it paid $14.00. The plan paid more than the rule says it pays, so the rule's $0 for this claim (its rates
++    are below what Medicare paid on each service) may hide money: the claim is chased at the $43.00 share, never retired,
++    and the run counts the rule as not proven.
++    (paid_less) The control: it paid $0.00, less than the rule says. The rule's figure is then no less than what the plan
++    pays: the claim is retired at $0 as before, counted with its $43.00."""
++    s, lg = m1_world(tmp_path, kind, monkeypatch, n=90, later=None)
++    m1_later(s, tmp_path, MCD, full=False, paid_as=("0.00", "0.00", "14.00" if case == "paid_more" else "0.00", "0.00"))
++    det, listed, unseen = _run(s, lg, today=TODAY)
++    cid = F.claim_id(90)
++    item = listed.get(cid)
++    if case == "paid_less":
++        assert item is None, (item["shortfall_cents"], item["hint"])
++        assert det.retired.get(_fid("837_OPEN_CLAIM", cid)) == "open_claim_medicaid_nothing_owed", dict(det.ema_counts)
++        assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 4300, dict(det.ema_counts)
++        s.close()
++        return
++    assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", cid)))
++    assert item["shortfall_cents"] == 4300, item["shortfall_cents"]
++    assert "medicaid_rate_less_paid" not in json.loads(item["evidence"]), item["evidence"]
++    assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
++    assert det.ema_counts.get("open_claim_medicaid_rule_unproven") == 1, dict(det.ema_counts)
++    s.close()
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path, kind, monkeypatch):
+     """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
+-- 
+2.43.0
+

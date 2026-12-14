@@ -1,0 +1,483 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 04:05:20 +0000
+Subject: [PATCH 108/136] A Medicaid plan is priced at its own rate in every
+ payer group, and a line of another state's plan is never its own
+
+What the biller saw: a claim sent to Anthem's Kentucky Medicaid plan after Medicare paid was taken off every list at $0
+when Anthem's Indiana plan, filed in the same payer group ('Anthem / BCBS Medicaid'), paid less on more claims. The
+Medicaid rule read the plan's own rate only in the groups a list of fax numbers names as holding many insurers, which
+among Medicaid groups is only 'Medicaid (other)'. A company's own Medicaid group holds its Kentucky and Indiana plans,
+so the claim was priced at the group's rate, which mixes both states', and its answers were judged by it too (the
+fourth review, N2; the rule came in with part 1).
+
+What the rule now does: every Medicaid claim sent as a later payer is priced at the plan's own rate, read only on its
+own remittances, whatever its group (a group that is one plan gives the same figure), and its answers are judged by that
+rate. The group is never asked whether it holds many plans: the remittances decide which lines are the plan's. A line is
+the plan's when it gives the payer id the claim was sent under or the exact name it was sent to, and names no other
+state than the plan's. One company's two states can share one payer name and id, told apart only by the plan the
+remittance names (REF*CE), so where the claim's name gives its state (Anthem Kentucky Medicaid), a line or an answer
+that names another state's plan is never its own, and one that names no state is its own only where no line under its
+id or name names another state. Where the claim's name gives no state and its lines name two states, nothing is read
+and the claim keeps the share it had. The hint names the plan in every group.
+
+Tests (tests/test_list_never_answered.py, both hosts): Anthem's Kentucky plan with its Indiana plan in the group, under
+its own name and id or under one shared name and id, is listed at $6.00 on the list and in the drawer, where it was
+retired at $0; Indiana's answer that paid the whole share does not stop Kentucky's rule; Kentucky alone is $6.00 as
+before; with no state in the claim's name and two in the lines, the claim keeps the $16.25 share. The guide says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                |  34 +++++---
+ remitwatch/detect.py              | 136 ++++++++++++++++++++----------
+ tests/test_list_never_answered.py | 106 +++++++++++++++++++----
+ 3 files changed, 201 insertions(+), 75 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 604abcf8f008c44e49c62e134b39cbd1d5111948..479e074e05f944471c27c8cdebfe14d5db122fc3 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -194,20 +194,26 @@ billed for the rest. A state's plan may instead pay the whole Medicare coinsuran
+ rule is used only where the plan's own answers as a later payer on file show it: at least three of them paid its rate
+ less the payment before it (often $0), and none paid more than that (by more than a dollar), or the whole share. An
+ answer is the plan's own when its remittance gives the payer id the claim was sent under or the exact name it was sent
+-to, or when the practice's 837 sent that bill to the plan as a later payer. Another plan's answers never count, even
+-when RemitWatch files both plans in one payer group (another state's program, or another plan in "Medicaid (other)").
+-Then such a claim nobody answered is worth, for each service, the plan's own rate (from its remittances, or its allowed
+-amounts in EMA's postings) less what was paid before it (from the bill's remittances, else EMA's insurance payments on
+-the visit), never below $0 and never more than the share left. In a payer group that holds many plans ("Medicaid
+-(other)"), the group's rate mixes the plans' rates, so the plan's rate is read only on the plan's own remittances (known
+-by its payer id or name, as its answers are), its answers are judged by that rate too, and the hint names the plan. When
+-the plan's rate less what was paid before it is $0 for every service, the claim is not chased: it is counted with the
+-share's dollars (meta ema:wiring, open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel
+-counts those claims with their dollars. It does not list them one by one, and no page or Ask figure names them yet. The
+-member cannot be billed: when the plan's $0 answer comes (the answer names its claim), adjust the share off in EMA. When
+-part is owed, the item is that part, and its hint shows each service's figures and how many of the plan's answers paid
+-so. A plan whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its
+-own for, or a payment before it that no source shows, keeps the share as the size.
++to, or when the practice's 837 sent that bill to the plan as a later payer, and it names no other state's plan (below).
++Another plan's answers never count, even when RemitWatch files both plans in one payer group (another state's program,
++or another plan in "Medicaid (other)"). Then such a claim nobody answered is worth, for each service, the plan's own
++rate less what was paid before it (from the bill's remittances, else EMA's insurance payments on the visit), never below
++$0 and never more than the share left. The plan's rate is read only on the plan's own remittances, never on its payer
++group's. A group can hold several plans and their rates differ: "Medicaid (other)" holds other states' programs and
++companies' plans, and a company's Medicaid group holds its Kentucky and its Indiana plans. The plan's remittances are
++known by the payer id the claim was sent under or the exact name it was sent to, as its answers are. Where the name the
++claim was sent to gives the plan's state (Anthem Kentucky Medicaid), a remittance that names another state's plan, in
++its plan or its payer's name, is never this plan's, even under the same payer id, and one that names no state is the
++plan's only where none under its id or name names another state. Where the name gives no state and the plan's
++remittances name two states, nothing tells which are its own: no rate is read and the claim keeps the share. Its answers
++are judged by that rate too, and the hint names the plan. When the plan's rate less what was paid before it is $0 for
++every service, the claim is not chased: it is counted with the share's dollars (meta ema:wiring,
++open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel counts those claims with their dollars.
++It does not list them one by one, and no page or Ask figure names them yet. The member cannot be billed: when the plan's
++$0 answer comes (the answer names its claim), adjust the share off in EMA. When part is owed, the item is that part, and
++its hint shows each service's figures and how many of the plan's answers paid so. A plan whose answers do not show the
++rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for, or a payment before it that no
++source shows, keeps the share as the size.
+ 
+ A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
+ the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index ef98ba69b40195dffc3a41f1841cbad9ab941dab..be924b6800e4fcf3f04a7f01458b830e4f3351c5 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -10334,8 +10334,8 @@ class Detector:
+         the proof says which, and why. `own`: filled, in the order returned, with whether each line's figure is the payer's
+         own (its rate or amounts on its remittances, or its allowed amounts in EMA's postings), never a stand-in (its product
+         class's typical amount, Medicare's fee, a share of the charge). `rate_of`: (line, code) -> (cents per unit or None,
+-        basis), the one rate each line is priced at, in place of the payer's yardstick and the 837's plan (the Medicaid rule
+-        in a group of many plans: the plan's own rate on its own remittances, _medicaid_own_rate); a line it gives no rate
++        basis), the one rate each line is priced at, in place of the payer's yardstick and the 837's plan (the Medicaid rule:
++        the plan's own rate on its own remittances, _medicaid_own_rate); a line it gives no rate
+         for is sized as one with no rate of the payer's own (no_rate_size), and `own` says its figure is not the payer's."""
+         priced = []
+         claim_id = (where or {}).get("patient_control_number")
+@@ -10436,8 +10436,8 @@ class Detector:
+     # that paid the whole share instead (the review of 11 Dec 2026, F5) or more than that figure (the third review, N1),
+     # before a claim to it is sized so
+     MEDICAID_LATER_MIN = 3
+-    # the clean full-rate lines of a code a Medicaid plan's own rate is read on, in a payer group of many plans, as a payer
+-    # group's own rate is (_build_yardsticks: five, with a clear majority at one amount, FULL_SHARE)
++    # the clean full-rate lines of a code a Medicaid plan's own rate is read on, on its own remittances, as a payer group's
++    # own rate is (_build_yardsticks: five, with a clear majority at one amount, FULL_SHARE)
+     MEDICAID_OWN_MIN = 5
+ 
+     @staticmethod
+@@ -10450,17 +10450,64 @@ class Detector:
+         """A payer name as the Medicaid rule compares it: case and spacing aside."""
+         return " ".join(str(v or "").upper().split())
+ 
++    def _medicaid_line_state(self, x) -> str | None:
++        """The state a remittance line's plan names (codes.plan_state: its contract class, REF*CE, else its payer's name), or
++        None: a company's Medicaid plans of two states can come under one payer name and id, told apart only by the plan."""
++        memo = self.__dict__.setdefault("_medicaid_line_states", {})
++        k = ((x.get("contract_class") or "").strip(), x.get("payer_name") or "")
++        if k not in memo:
++            memo[k] = _codes.plan_state(k[0] or None, k[1] or None)
++        return memo[k]
++
++    def _medicaid_plan(self, grp: str | None, ids, names) -> dict:
++        """Which remittance lines are the Medicaid plan's own, the plan a claim was sent to: those that give one of the payer
++        ids the claim went under (`ids`: its 837's, EMA's) or the exact name it went to (`names`, case and spacing aside),
++        and that name its state, where the claim's names say one (codes.plan_state: 'Anthem Kentucky Medicaid'). A payer
++        group can hold several plans and states: 'Medicaid (other)' every plan the payer-name rules do not name, and a
++        company's Medicaid group its Kentucky and its Indiana plans, which may share one payer name and id (the fourth
++        review, N2: a list of fax numbers named only the first, and Indiana's rate retired a Kentucky plan's claim at $0).
++        So a plan is known by its own remittances, never by its group. A line under the plan's id or name that names another
++        state is another plan's; one that names none is the plan's only where its id's and names' lines name no state but
++        the plan's. Where the claim's names say no state and its id's and names' lines name two, or the claim's names say
++        two, nothing tells which plan it is: no line is its own. {'own': line, tied -> bool (`tied`: whether the line is
++        tied to the plan another way, an 837 that sent its bill there; None to read the ids and names), 'states'}."""
++        pid_, name_ = self._plan_key_id, self._plan_key_name
++        ids = frozenset(i for i in map(pid_, ids) if i)
++        names = frozenset(n for n in map(name_, names) if n)
++        memo = self.__dict__.setdefault("_medicaid_plans", {})
++        key = (grp, ids, names)
++        got = memo.get(key)
++        if got is not None:
++            return got
++
++        def tie(x) -> bool:
++            return pid_(x.get("payer_id")) in ids or name_(x.get("payer_name")) in names
++
++        said = {s for s in (_codes.plan_state(None, n) for n in names) if s}
++        shown = ({s for x, _p, _c in self._medicaid_family_rate_lines(grp) if tie(x) for s in (self._medicaid_line_state(x),) if s}
++                 if grp and (ids or names) else set())
++        states = said or shown
++
++        def own(x, tied: bool | None = None) -> bool:
++            if len(states) > 1 or not (tie(x) if tied is None else tied):
++                return False
++            st = self._medicaid_line_state(x)
++            return st in states if st else shown <= states
++
++        got = memo[key] = {"own": own, "states": frozenset(states)}
++        return got
++
+     def _medicaid_own_rate(self, grp: str | None, ids, names, line, code: str) -> tuple[int | None, str]:
+-        """In a payer group of many plans (fax.shared_group: 'Medicaid (other)', where other states' programs and companies'
+-        plans are filed together), the Medicaid plan's own rate per unit for a code, read on its own remittances only, never
+-        the group's rate, which pools every plan's (the third review of 11 Dec 2026, N1: another plan's lower rates retired
+-        this plan's claim at $0). Its own remittances give one of the payer ids the claim was sent under (`ids`) or the exact
+-        name it was sent to (`names`, case and spacing aside), as its own answers are known (_medicaid_later_answers). Read on
+-        its clean full-rate lines (_rate_line: paid as the first payer, one code unchanged, no cut) of the code, the line's
+-        setting and part (26, TC or the whole), the line's year, else the year before or after, as a payer's own rate is
+-        (_own_yard): those of the clinicians not known to be PAs or NPs, or for a PA's or NP's line theirs, at least
+-        MEDICAID_OWN_MIN of them with a clear majority at one amount (full_rate, the multiple-procedure halves left out).
+-        (cents, basis), or (None, why) where it shows none."""
++        """The Medicaid plan's own rate per unit for a code, read on its own remittances only (_medicaid_plan: by the payer
++        ids the claim was sent under, `ids`, or the exact names it was sent to, `names`, and the state they name), never its
++        payer group's rate, which pools every plan's of the group: other states' programs and companies' plans in 'Medicaid
++        (other)', a company's Kentucky and Indiana plans in its own Medicaid group (the third review of 11 Dec 2026, N1, and
++        the fourth review, N2: another plan's lower rates retired this plan's claim at $0). In a group that is one plan its
++        remittances are the group's, so the figure is the group's. Read on its clean full-rate lines (_rate_line: paid as
++        the first payer, one code unchanged, no cut) of the code, the line's setting and part (26, TC or the whole), the
++        line's year, else the year before or after, as a payer's own rate is (_own_yard): those of the clinicians not known
++        to be PAs or NPs, or for a PA's or NP's line theirs, at least MEDICAID_OWN_MIN of them with a clear majority at one
++        amount (full_rate, the multiple-procedure halves left out). (cents, basis), or (None, why) where it shows none."""
+         ids = frozenset(i for i in map(self._plan_key_id, ids) if i)
+         names = frozenset(n for n in map(self._plan_key_name, names) if n)
+         memo = self.__dict__.setdefault("_medicaid_own", {})
+@@ -10469,8 +10516,9 @@ class Detector:
+         if idx is None:
+             idx = memo[key] = defaultdict(Counter)
+             if grp and (ids or names):
++                own = self._medicaid_plan(grp, ids, names)["own"]
+                 for x, per, comp_ in self._medicaid_family_rate_lines(grp):
+-                    if self._plan_key_id(x.get("payer_id")) in ids or self._plan_key_name(x.get("payer_name")) in names:
++                    if own(x):
+                         idx[(x.get("procedure_code"), str(x.get("year") or ""), x.get("pos_class") or "office", comp_,
+                              x.get("provider_tier") == "nonphysician")][per] += 1
+         year = str(line.get("year") or "")
+@@ -10486,7 +10534,7 @@ class Detector:
+             if r is not None and r["n"] >= self.MEDICAID_OWN_MIN and r["share"] >= FULL_SHARE:
+                 return r["mode"], (f"the plan's own {y} rate for {part} on its own remittances ({r['n']} lines"
+                                    + (", its PAs' and NPs'" if np_ else "") + f"), never another plan's of {grp}")
+-        return None, f"no rate of the plan's own for {part} on its own remittances: {grp} holds other plans too"
++        return None, f"no rate of the plan's own for {part} on its own remittances, and {grp}'s rate may be another plan's"
+ 
+     def _medicaid_family_rate_lines(self, grp: str) -> list[tuple]:
+         """The clean full-rate lines (_rate_line) of a payer group's family, as (line, amount per unit, component), read once
+@@ -10520,17 +10568,19 @@ class Detector:
+         plan's claims or put them back (the second review of 11 Dec 2026, R2-1). An answer of the payer group's family is
+         the plan's own where its remittance gives one of the payer ids the claim was sent under (`ids`: its 837's, EMA's),
+         or the exact name it was sent to (`names`, case and spacing aside), or where every 837 that sent its bill to a
+-        later payer sent it to the plan (by one of those ids or names). Each such answer processed as the second or third
++        later payer sent it to the plan (by one of those ids or names), and it names no other state than the plan's
++        (_medicaid_plan: a company's Kentucky and Indiana plans may share one payer name and id, the fourth review, N2).
++        Each such answer processed as the second or third
+         payer (claim status 2, 3, 20 or 21) of a service whose payers before it (their answers as first payer on the same
+         bill, code and date, reversals netted) left the patient a share larger, by more than a dollar, than the plan's own
+         rate less what they paid: 'less' when it paid that rate less their payment (to a dollar; $0 where they paid more
+         than its rate), 'full' when it paid the whole share, 'more' when it paid more than that figure by more than a dollar
+         but less than the share (the plan does not pay as the rule says: the rule's figure may hide money, the third review
+-        of 11 Dec 2026, N1), 'other' otherwise (it paid less than the figure). Its rate: its usual rate for the code where
+-        that is its own (usual_rate; in a payer group of many plans, its own rate on its own remittances, _medicaid_own_rate,
+-        never the group's: the third review of 11 Dec 2026, N1), else the answer's own allowed amount; an answer with
+-        neither is not read. Built once a run per plan: {'less', 'full', 'more', 'other'}; none read where the claim names no
+-        payer id or name."""
++        of 11 Dec 2026, N1), 'other' otherwise (it paid less than the figure). Its rate: its own rate on its own
++        remittances (_medicaid_own_rate), never its payer group's, which may pool other plans' and other states' (the third
++        review of 11 Dec 2026, N1, and the fourth, N2), else the answer's own allowed amount; an answer with neither is not
++        read. Built once a run per plan: {'less', 'full', 'more', 'other'}; none read where the claim names no payer id or
++        name."""
+         pid_, name_ = self._plan_key_id, self._plan_key_name
+         ids = frozenset(i for i in map(pid_, ids) if i)
+         names = frozenset(n for n in map(name_, names) if n)
+@@ -10543,8 +10593,7 @@ class Detector:
+         memo[key] = got
+         if not grp or not (ids or names):
+             return got
+-        from .fax import shared_group
+-        many = shared_group(grp)
++        own = self._medicaid_plan(grp, ids, names)["own"]
+         by_bill = self._bills_index()
+         fam = self.__dict__.setdefault("_medicaid_later_family", {})
+         if grp not in fam:
+@@ -10555,9 +10604,9 @@ class Detector:
+         cand, sends = fam[grp]
+         for x in cand:
+             to = sends.get(bill_of(x["patient_control_number"])) or ()
+-            if not (pid_(x.get("payer_id")) in ids or name_(x.get("payer_name")) in names
+-                    or (to and all(pid_(i) in ids or name_(n) in names for i, n in to))):
+-                continue                # another plan's answer, or one nothing ties to this plan
++            if not own(x, pid_(x.get("payer_id")) in ids or name_(x.get("payer_name")) in names
++                       or bool(to and all(pid_(i) in ids or name_(n) in names for i, n in to))):
++                continue                # another plan's answer, another state's, or one nothing ties to this plan
+             code, dos = x.get("procedure_code"), x.get("service_date")
+             if not code or not dos:
+                 continue
+@@ -10569,12 +10618,8 @@ class Detector:
+             if not before or share <= 100:
+                 continue
+             paid_before = sum(int(self.standing.get(y["line_key"], 0) or 0) for y in before if y.get("claim_status_code") != "22")
+-            if many:
+-                # (in a group of many plans, the plan's own rate on its own remittances, never the group's: N1)
+-                own_rate, _basis = self._medicaid_own_rate(grp, ids, names, x, code)
+-            else:
+-                rate, _basis, r = self.usual_rate(x, code)
+-                own_rate = rate if (rate and r is not None) else None
++            # (the plan's own rate on its own remittances, never its group's: N1, N2)
++            own_rate, _basis = self._medicaid_own_rate(grp, ids, names, x, code)
+             units = self.paid_units_of(x)
+             allowed = (own_rate * units) if own_rate else (x.get("allowed_cents") or 0)
+             if allowed <= 0:
+@@ -11017,17 +11062,17 @@ class Detector:
+             # many plans: the second review's R2-1)
+             plan_ids = [payer_id] + ([r8[4]] if r8 is not None else [])
+             plan_names = [ema_payer] + ([r8[5]] if r8 is not None else [])
+-            from .fax import shared_group
+-            m_lines, m_owns, plan_name = lines, owns, None
+-            if shared_group(grp):
+-                # a group of many plans ('Medicaid (other)'): its rate pools every plan's, so each service is priced at the
+-                # plan's own rate on its own remittances, never the group's (the third review of 11 Dec 2026, N1: another
+-                # plan's lower rates retired this plan's claim at $0); a service they show no rate for keeps the share
+-                m_owns = []
+-                m_lines = self.price_unanswered_lines(
+-                    grp, kind, year, billed_lines, tier=tier, where={"rendering_provider_npi": npi, "patient_control_number": pcn},
+-                    own=m_owns, rate_of=lambda line, cpt: self._medicaid_own_rate(grp, plan_ids, plan_names, line, cpt))
+-                plan_name = next((n for n in plan_names if n), None) or grp
++            # each service at the plan's own rate on its own remittances (_medicaid_own_rate), never its payer group's: a
++            # group can pool other plans' rates, other states' programs and companies' plans in 'Medicaid (other)', a
++            # company's Kentucky and Indiana plans in its own Medicaid group (the third review of 11 Dec 2026, N1, and the
++            # fourth, N2: another plan's lower rates retired this plan's claim at $0). A group that is one plan gives the
++            # same figure. A service its remittances show no rate for keeps the share
++            m_owns: list = []
++            m_lines = self.price_unanswered_lines(
++                grp, kind, year, billed_lines, tier=tier, own=m_owns,
++                where={"rendering_provider_npi": npi, "patient_control_number": pcn},
++                rate_of=lambda line, cpt: self._medicaid_own_rate(grp, plan_ids, plan_names, line, cpt))
++            plan_name = next((n for n in plan_names if n), None) or grp
+             mr = self._medicaid_after_paid(pcn, grp, cd.get("ema_link"), m_lines, m_owns)
+             how = self._medicaid_later_answers(grp, ids=plan_ids, names=plan_names) if mr is not None else None
+             if how is not None and (how["full"] or how["more"] or how["less"] < self.MEDICAID_LATER_MIN):
+@@ -11037,8 +11082,7 @@ class Detector:
+                 mr = None
+             if mr is not None:
+                 mr["later_answers"] = how
+-                if plan_name:
+-                    mr["plan"] = plan_name          # the plan whose own rates priced it, apart from the group's other plans
++                mr["plan"] = plan_name              # the plan whose own rates priced it, apart from the group's other plans
+                 ev["medicaid_rate_less_paid"] = mr
+                 if mr["owed_cents"] <= 0:
+                     # nothing of the share is Medicaid's to pay, and the member cannot be billed for it: no money to chase,
+diff --git a/tests/test_list_never_answered.py b/tests/test_list_never_answered.py
+index 8e08f61e180f7a6756beb674a963724d4feedaf7..62804b97d78d2e685b6bf183590f87517365c571 100644
+--- a/tests/test_list_never_answered.py
++++ b/tests/test_list_never_answered.py
+@@ -37,7 +37,7 @@ TODAY = "2026-06-01"
+ 
+ def m1_world(tmp_path, kind, monkeypatch, *, n: int = 77, first_paid=(79.00, 58.00), contractual=(12.00, 38.00),
+              left: str = "43.00", second: tuple = MCD, second_ema: str = MCD_EMA, codes=("17000", "99212"),
+-             charges=(110.00, 120.00), later: str | None = "less"):
++             charges=(110.00, 120.00), later: str | None = "less", cc: str = "PPO", sent_to: tuple | None = None):
+     """A visit of March 5 (two services, `codes` at `charges`). Medicare Test Region is its first payer and paid
+     `first_paid` on them (posted in EMA on March 8, with `contractual` taken off; no 835 of it), leaving `left` to the
+     patient. EMA names `second_ema` as the visit's second payer. The 837s show the claim sent on March 9 to `second` as
+@@ -45,7 +45,8 @@ def m1_world(tmp_path, kind, monkeypatch, *, n: int = 77, first_paid=(79.00, 58.
+     remittances (25 claims of its own members, as their first payer) pay 99212 at $41.00 and 17000 at $29.00, and reach May
+     25. `later`: its answers as the second payer of four other members' visits after Medicare, on file (m1_later): "less"
+     (its rate less Medicare's payment), "full" (the whole share Medicare left), or None (none on file). Returns (store,
+-    ledger)."""
++    ledger). `cc`: the plan (REF*CE) on the second payer's own remittances and answers. `sent_to`: the payer (name, payer
++    id) the 837 names, where it is not `second`'s."""
+     med = F.PAYERS["medicare"]
+     both = {"primary": med, "secondary": second_ema}
+     v = {"patient": 1, "svc": VISIT}
+@@ -56,19 +57,20 @@ def m1_world(tmp_path, kind, monkeypatch, *, n: int = 77, first_paid=(79.00, 58.
+         if co:
+             rows.append(adj(F.link_no(n), "CO-45", co, cpt=code, posted=D(2026, 3, 8), contractual=True, payer=med, **v, **both))
+     s, lg = _world(tmp_path, kind, monkeypatch, rows)
+-    m1_own(s, tmp_path, second)
++    m1_own(s, tmp_path, second, cc=cc)
+     if later:
+-        m1_later(s, tmp_path, second, full=later == "full")
+-    send(s, tmp_path, [clm837_second(F.claim_id(n), [(c, f"{a:.2f}", "20260305") for c, a in zip(codes, charges)], second,
++        m1_later(s, tmp_path, second, full=later == "full", cc=cc)
++    send(s, tmp_path, [clm837_second(F.claim_id(n), [(c, f"{a:.2f}", "20260305") for c, a in zip(codes, charges)], sent_to or second,
+                                      f"MEMBER0000{n}", paid=f"{sum(first_paid):.2f}", left=left, who=F.x12_name(1))], "20260309")
+     return s, lg
+ 
+ 
+-def m1_own(s, tmp_path, plan: tuple, start: int = 500) -> None:
++def m1_own(s, tmp_path, plan: tuple, start: int = 500, cc: str = "PPO") -> None:
+     """`plan`'s own remittances (name, payer id): 25 claims of its own members (from `start`), as their first payer, paying
+-    99212 at $41.00 and 17000 at $29.00, reaching May 25."""
++    99212 at $41.00 and 17000 at $29.00, reaching May 25, under the plan (REF*CE) `cc`."""
+     own = [claim(start + i, svc("99212", "120.00", "41.00", "41.00", "CAS*CO*45*79.00~", dos="20260510")
+-                 + svc("17000", "110.00", "29.00", "29.00", "CAS*CO*45*81.00~", dos="20260510"), cfi="MC", dos="20260510")
++                 + svc("17000", "110.00", "29.00", "29.00", "CAS*CO*45*81.00~", dos="20260510"), cfi="MC", dos="20260510",
++                 plan=cc)
+            for i in range(25)]
+     _remits(s, tmp_path, own, "20260525", payer=plan[0], payer_id=plan[1])
+ 
+@@ -82,11 +84,11 @@ M1_LATER = (("99212", "130.00", "66.00", "16.50"), ("17000", "105.00", "43.00",
+ 
+ 
+ def m1_later(s, tmp_path, plan: tuple, *, full: bool, start: int = 600, rows: tuple = M1_LATER, sent: tuple | None = None,
+-             paid_as: tuple | None = None) -> None:
++             paid_as: tuple | None = None, cc: str = "PPO") -> None:
+     """Medicare's answers to `rows` (claims from `start`) and the second payer's answer to each, on its 835s under `plan`
+     (name, payer id); with `sent`, the practice sent each bill to `sent` (name, payer id) as the second payer on an 837,
+     under the bill's next claim id, and the answer is to that claim id. `paid_as`: what the second payer paid on each row,
+-    in place of its rate less Medicare's payment (or the whole share, `full`)."""
++    in place of its rate less Medicare's payment (or the whole share, `full`). `cc`: the plan (REF*CE) on its answers."""
+     first = [claim(start + i, svc(code, charge, paid, f"{float(paid) + float(share):.2f}",
+                                   f"CAS*CO*45*{float(charge) - float(paid) - float(share):.2f}~CAS*PR*2*{share}~", dos="20260414"),
+                    cfi="MB", dos="20260414") for i, (code, charge, paid, share) in enumerate(rows)]
+@@ -97,7 +99,7 @@ def m1_later(s, tmp_path, plan: tuple, *, full: bool, start: int = 600, rows: tu
+         owed = (float(paid_as[i]) if paid_as is not None else
+                 float(share) if full else max(0.0, min(float(share), rate[code] - float(paid))))
+         clp = claim(start + i, svc(code, charge, f"{owed:.2f}", None, f"CAS*OA*23*{float(charge) - owed:.2f}~", dos="20260414"),
+-                    status="2", cfi="MC", dos="20260414")
++                    status="2", cfi="MC", dos="20260414", plan=cc)
+         second.append(clp.replace(f"CLP*CB{start + i:07d}C017*", f"CLP*CB{start + i:07d}C018*", 1) if sent else clp)
+     _remits(s, tmp_path, second, "20260508", payer=plan[0], payer_id=plan[1])
+     if sent:
+@@ -254,16 +256,20 @@ M1_ALL_ZERO = (("99212", "130.00", "66.00", "16.50"), ("17000", "105.00", "43.00
+                ("99212", "130.00", "70.00", "17.50"))
+ 
+ 
+-def low_own(s, tmp_path, *, n: int = 60, start: int = 800, extra: tuple | None = None) -> None:
++def low_own(s, tmp_path, *, n: int = 60, start: int = 800, extra: tuple | None = None, plan: tuple | None = None,
++            cc: str = "PPO") -> None:
+     """LOW's own remittances: `n` claims of its own members (from `start`), as their first payer, paying 99212 at $20.00 and
+     17000 at $15.00, below Teststate Medicaid's $41.00 and $29.00, and reaching May 26. They are more lines than Teststate's
+-    25, so the payer group's rate for each code is LOW's. `extra`: (code, charge, rate) of a third service on each claim."""
++    25, so the payer group's rate for each code is LOW's. `extra`: (code, charge, rate) of a third service on each claim.
++    `plan`: another plan's (name, payer id) in LOW's place; `cc`: the plan (REF*CE) on the remittances."""
+     more = (lambda: svc(extra[0], extra[1], extra[2], extra[2], f"CAS*CO*45*{float(extra[1]) - float(extra[2]):.2f}~",
+                         dos="20260510")) if extra else (lambda: "")
+     own = [claim(start + i, svc("99212", "120.00", "20.00", "20.00", "CAS*CO*45*100.00~", dos="20260510")
+-                 + svc("17000", "110.00", "15.00", "15.00", "CAS*CO*45*95.00~", dos="20260510") + more(), cfi="MC", dos="20260510")
++                 + svc("17000", "110.00", "15.00", "15.00", "CAS*CO*45*95.00~", dos="20260510") + more(), cfi="MC", dos="20260510",
++                 plan=cc)
+            for i in range(n)]
+-    _remits(s, tmp_path, own, "20260526", payer=LOW[0], payer_id=LOW[1])
++    who = plan or LOW
++    _remits(s, tmp_path, own, "20260526", payer=who[0], payer_id=who[1])
+ 
+ 
+ @pytest.mark.parametrize("kind", KINDS)
+@@ -351,6 +357,76 @@ def test_m1_an_own_answer_that_paid_more_than_its_rate_less_the_payment_keeps_th
+     s.close()
+ 
+ 
++AKY = ("ANTHEM KENTUCKY MEDICAID", "AKM01")    # a company's Kentucky Medicaid plan: payer group 'Anthem / BCBS Medicaid' (invented ids)
++AKY_EMA = "Anthem Kentucky Medicaid"
++AIN = ("ANTHEM INDIANA MEDICAID", "AIM01")     # the same company's Indiana Medicaid plan, the same payer group (invented ids)
++# one payer name and id on both states' plans' remittances, told apart only by the plan each claim names (REF*CE); the
++# 837s name the state's plan under that payer id, as EMA and the 837s name Anthem's Medicaid plans (codes.py)
++ANM = ("ANTHEM MEDICAID TESTPLAN", "ANM01")
++ANM_KY = ("ANTHEM KENTUCKY MEDICAID", "ANM01")
++
++
++def _drawer_expected(s, cid: str) -> int:
++    """What the drawer's next step says the claim is worth."""
++    from remitwatch import story
++    s.conn.row_factory = None
++    fid = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number=? AND signal='NO_ANSWER'", (cid,)).fetchone()[0]
++    return story.explain(s.conn, fid, today=TODAY)["next_step"]["expected_cents"]
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", ["other_state", "alone", "shared_id", "shared_id_other_states_answer", "state_not_said"])
++def test_m1_a_companys_medicaid_plans_of_two_states_in_one_group_are_each_priced_at_their_own_rate(tmp_path, kind, monkeypatch,
++                                                                                                    case):
++    """The fourth review (N2): the plan's own rate was read only in the payer groups a fax list names as holding many
++    insurers ('Medicaid (other)'). 'Anthem / BCBS Medicaid' holds one company's Kentucky and Indiana Medicaid plans, and
++    so do other companies' Medicaid groups, so the claim was priced at the group's rate, which mixes both states'. The
++    claim went to Anthem's Kentucky plan after Medicare paid the 17000 $30.00 and the 99212 $35.00 and left $16.25. Its
++    own remittances pay $29.00 and $41.00, so it owes $0.00 and $6.00; its four answers as a later payer each paid $0.00
++    (Medicare paid more than its rate on each).
++    (other_state) Anthem's Indiana plan, under its own name and payer id, pays the 99212 $20.00 on more claims: the claim
++    was retired at $0, off every list with its $16.25 counted, on Indiana's rate. (alone) The control: Kentucky's plan
++    alone in the group, $6.00 before and after. (shared_id) Both states' remittances come under one payer name and id,
++    told apart only by the plan they name (KENTUCKY MEDICAID, INDIANA MEDICAID), and the 837 sent the claim to Anthem
++    Kentucky Medicaid under that payer id: a line that names Indiana's plan is never the Kentucky plan's own.
++    (shared_id_other_states_answer) The same, and the Indiana plan's one answer as a second payer paid Medicare's whole
++    share: Indiana's answer never stops Kentucky's rule. In each the claim is $6.00 on the list and in the drawer, and the
++    hint names Anthem Kentucky Medicaid. (state_not_said) Under the shared name and id, the 837 names no state: nothing
++    tells which state's lines are the plan's, so no rate is read and the claim keeps the $16.25 share."""
++    shared = case.startswith("shared_id") or case == "state_not_said"
++    plan, cc = (ANM, "KENTUCKY MEDICAID") if shared else (AKY, "PPO")
++    ema = "Anthem Medicaid Testplan" if case == "state_not_said" else AKY_EMA
++    s, lg = m1_world(tmp_path, kind, monkeypatch, n=92, first_paid=(30.00, 35.00), contractual=(72.50, 76.25), left="16.25",
++                     later=None, second=plan, second_ema=ema, cc=cc, sent_to=ANM_KY if case.startswith("shared_id") else None)
++    m1_later(s, tmp_path, plan, full=False, rows=M1_ALL_ZERO, cc=cc)
++    if case == "other_state":
++        low_own(s, tmp_path, plan=AIN)
++    elif shared:
++        low_own(s, tmp_path, plan=ANM, cc="INDIANA MEDICAID")
++    if case == "shared_id_other_states_answer":
++        m1_later(s, tmp_path, ANM, full=True, start=610, rows=M1_LATER[:1], cc="INDIANA MEDICAID")
++    det, listed, unseen = _run(s, lg, today=TODAY)
++    cid = F.claim_id(92)
++    item = listed.get(cid)
++    assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", cid)))
++    assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
++    ev = json.loads(item["evidence"])
++    if case == "state_not_said":
++        assert item["shortfall_cents"] == 1625, (item["shortfall_cents"], item["hint"])
++        assert "medicaid_rate_less_paid" not in ev, ev["medicaid_rate_less_paid"]
++        assert _drawer_expected(s, cid) == 1625
++        s.close()
++        return
++    assert item["shortfall_cents"] == 600, (item["shortfall_cents"], item["hint"])
++    mr = ev["medicaid_rate_less_paid"]
++    assert [r[2] for r in mr["lines"]] == [2900, 4100] and [r[4] for r in mr["lines"]] == [0, 600], mr["lines"]
++    assert mr["later_answers"] == {"less": 4, "full": 0, "more": 0, "other": 0}, mr["later_answers"]
++    assert "as a medicaid plan, anthem kentucky medicaid pays up to its own rate" in item["hint"].lower(), item["hint"]
++    assert "99212 $41.00 less $35.00 paid: $6.00" in item["hint"] and "$6.00 in all" in item["hint"], item["hint"]
++    assert _drawer_expected(s, cid) == 600
++    s.close()
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path, kind, monkeypatch):
+     """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
+-- 
+2.43.0
+

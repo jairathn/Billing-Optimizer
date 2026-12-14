@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 05:05:24 +0000
+Subject: [PATCH 111/136] A test holds the route of a bonus check that comes
+ within rounding
+
+The rule that takes an old "Post the payment" item off Work now on purpose
+when a payer's bonus beside a check's claims, left out, brings the check
+within rounding of what EMA holds was reached by no test. Taken away, such
+an item would lose its route and the self-check would keep it on Work now
+as vanished, unseen by the suite.
+
+The new test is the fund's remittance that pays its bonus beside a claim
+it paid $0, which EMA never posted: the rules before the bonus rule listed
+it "not posted in EMA" for the bonus. It now leaves with the rule that took
+it off (unposted_bonus). With that one line replaced by pass, the test
+fails on the file store and the compact store. No code changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ tests/test_unposted_list_fixes.py | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/tests/test_unposted_list_fixes.py b/tests/test_unposted_list_fixes.py
+index ce47de19d615f8e6ba80c546cb618101e15f3008..058143297d5d547d227cc166da5cd5fa70402776 100644
+--- a/tests/test_unposted_list_fixes.py
++++ b/tests/test_unposted_list_fixes.py
+@@ -117,6 +117,27 @@ def test_a_bonus_check_an_earlier_release_listed_leaves_work_now_on_purpose(worl
+     assert summary(store)["bonus_n"] == 1
+ 
+ 
++def test_a_bonus_beside_a_claim_paid_nothing_an_earlier_release_listed_leaves_work_now_on_purpose(world, tmp_path, monkeypatch):
++    """The fund's remittance pays its $41.10 bonus beside a claim it paid $0 (a 99213 denied), and EMA holds nothing under
++    it. The rules before the bonus rule listed it 'not posted in EMA' for $41.10. With the bonus left out, the claims'
++    money is $0, within C4's rounding of what EMA holds: the item leaves Work now with the rule that took it off (the
++    decision log's 'Why did this change?'), never kept by the self-check as vanished. A bonus taken back on a check EMA
++    posted in full reaches the same rule."""
++    store, lg = world
++    tk = remit(store, trace="BONUSCHK03", paid_on="2026-03-20", method="CHK", payer=FUND,
++               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 0, [("CO", "97", 150)])]}, bonus("QUALITYBONUS", 41.10)])
++    load(store, lg, tmp_path, [charge(F.link_no(1)), later()], pairs(1))
++    with monkeypatch.context() as m:
++        m.setattr(ec, "bonus_claim_sql", lambda c="c": "0")       # the rules before: no claim is a payer's bonus
++        run(store)
++    assert [(f["work_state"], f["shortfall_cents"]) for f in listed(store, tk)] == [("work_now", 4110)], said(store, tk)
++    det = run(store, today="2026-05-04")
++    assert listed(store, tk) == [], said(store, tk)
++    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_bonus", det.retired
++    s = summary(store)
++    assert (s["n"], s["bonus_n"], s["bonus_cents"]) == (0, 1, 4110), s
++
++
+ def test_a_payment_with_a_bonus_and_claim_money_ema_never_posted_is_listed_for_the_claims(world, tmp_path):
+     """Control: the same remittance pays the fund's bonus ($50) and a real claim ($120); EMA posted neither. The claim's
+     $120 is still a payment to post; the bonus is not part of it."""
+-- 
+2.43.0
+

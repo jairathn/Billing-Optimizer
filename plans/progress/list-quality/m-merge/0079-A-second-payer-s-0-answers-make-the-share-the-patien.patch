@@ -1,0 +1,273 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:44:45 +0000
+Subject: [PATCH 079/136] A second payer's $0 answers make the share the
+ patient's only where they put it on the patient
+
+The second review of 11 Dec 2026 (R2-2) found the second-payer rule only
+partly fixed. A second payer whose earlier answers for the patient all paid
+$0 makes the share a bill to the patient at the follow-up, with "Do not
+call" the payer. The rule read only what those answers paid. A $0 answer
+that wrote the share off as contractual (CO-45: the patient may not be
+billed for it), or one that asked for the first payer's payment (CO-16 with
+MA04: send the claim again), counted the same as one that left the share
+to the patient. The biller was told to bill the patient and not call.
+
+Now each counted bill must have been answered by putting the whole share
+the first payer left on the patient (PR on its lines and its claim, to a
+dollar), on every answer the payer gave to that bill. The evidence keeps
+how many did (second_history.left_n). One answer that did anything else
+keeps the follow-up with the payer, as before. The first payer's share no
+longer nets in the second payer's own reversal, which can come under
+another group's name when the 837 ties the answers to it. The proof row
+now says each answer paid $0.00 and put the share on the patient, which
+is what the words on the list and the drawer already said.
+docs/OPERATIONS.md says so.
+
+Tests (tests/test_list_second_payer.py, file store and compact image): the
+four earlier $0 answers writing the share off as contractual, or asking
+for Medicare's payment (CO-16, MA04): followed up with the payer, never
+"expect a $0 answer" or a bill to the patient. One of the four written
+off, or put on the patient and then reversed and answered again writing
+it off: the same. The judges' case keeps all four answers counted
+(left_n 4). Before the fix both of the review's cases were "Bill the
+patient $20.00 ... Do not call Testshare Health Plan". Break checks: the
+state rule without left_n fails all eight cases; detection counting every
+answer fails them too; adding the reprocessed bill's two answers together,
+or netting the payer's own reversal into the first payer's share, fails
+the reprocessed case.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md              | 23 ++++++++-------
+ remitwatch/detect.py            | 26 ++++++++++++++---
+ remitwatch/states.py            | 25 +++++++++-------
+ tests/test_list_second_payer.py | 51 +++++++++++++++++++++++++++++----
+ 4 files changed, 96 insertions(+), 29 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 567212aa67459f1748e7c5cc1ac2946393b4cf0f..39df7bb7df57a4e0d676a70d3ac8e092a6ebcee6 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -375,16 +375,19 @@ A sweep of every listed item found items already worked or settled that the rule
+   come first.
+ - A second payer that paid $0 on every earlier bill of the patient (Dec 11, 2026). Its answers can come under another
+   payer's name: the bill's 837 to it as the second payer ties them to it. When at least three of the patient's earlier
+-  bills, the first and the last a year or more apart, were answered by it with $0, the share is the patient's. A bill
+-  counts only where the first payer left the same kind of share as this visit's (coinsurance or copay, else the
+-  deductible): a Medigap plan pays $0 on a deductible and does pay coinsurance, and any second payer pays $0 where nothing
+-  was left. While its claim for this visit waits, the step says to expect a $0 answer, and when it posts, or at the
+-  follow-up if nothing comes, to move the share to the patient and send one statement, never to call it. At the follow-up
+-  the item is a bill to the patient (EMA's reports are read first: a balance EMA already holds on the patient's account is
+-  done). A payment on any bill it answered, fewer than three such bills, or less than a year between the first and the
+-  last (one deductible year's $0 answers say nothing of the next) keep the follow-up with the payer, as before. So does a
+-  Medigap carrier, which pays the coinsurance Medicare leaves, and a payer group of many insurers (the Medigap carriers,
+-  the self-funded plans' administrators), whose answers on the earlier bills may be another insurer's.
++  bills, the first and the last a year or more apart, were answered by it with $0 and the share put on the patient, the
++  share is the patient's. A bill counts only where the first payer left the same kind of share as this visit's
++  (coinsurance or copay, else the deductible): a Medigap plan pays $0 on a deductible and does pay coinsurance, and any
++  second payer pays $0 where nothing was left. Its answer must put that whole share on the patient (to a dollar): a $0
++  answer that wrote the share off as contractual (the patient may not be billed for it) or asked for the first payer's
++  payment (the claim is to be sent again) keeps the follow-up with the payer, as before. While its claim for this visit
++  waits, the step says to expect a $0 answer, and when it posts, or at the follow-up if nothing comes, to move the share
++  to the patient and send one statement, never to call it. At the follow-up the item is a bill to the patient (EMA's
++  reports are read first: a balance EMA already holds on the patient's account is done). A payment on any bill it
++  answered, fewer than three such bills, or less than a year between the first and the last (one deductible year's $0
++  answers say nothing of the next) keep the follow-up with the payer, as before. So does a Medigap carrier, which pays the
++  coinsurance Medicare leaves, and a payer group of many insurers (the Medigap carriers, the self-funded plans'
++  administrators), whose answers on the earlier bills may be another insurer's.
+ - A whole-claim denial whose code the practice replaced on a corrected claim that the payer paid is done, recoded, when
+   every unpaid service on it was replaced that way.
+ - An item back in Work now after its work is listed under the work due now, never under its first problem's kind (the
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index ffc2d48c6f49b065e7268a2199c0cf54512d3f3d..8c4be7f92aa24775119fe5a2cd534231b93379d8 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -15995,8 +15995,11 @@ class Detector:
+         or PR-3, for an item with either; else the deductible, PR-1): a Medigap plan pays $0 on a Part B deductible and does
+         pay coinsurance, and a second payer pays $0 where nothing was left (the review of 11 Dec 2026, F4). Kept in the
+         item's evidence (second_history: n bills, what they paid in all, the first and last dates, the years, the payer
+-        names the answers came under, the kind of share, and the bills it answered that left another kind or none, with
+-        what it paid on them), for states.second_pays_nothing. Nothing is decided here."""
++        names the answers came under, the kind of share, how many of the n bills it answered by putting the whole share the
++        payers before it left on the patient (left_n: PR, to a dollar, on each of its answers to the bill; a $0 answer that
++        wrote the share off or asked for the first payer's payment did not: the second review of 11 Dec 2026, R2-2), and the
++        bills it answered that left another kind or none, with what it paid on them), for states.second_pays_nothing.
++        Nothing is decided here."""
+         if not listed:
+             return
+         from . import ema_checks as ec
+@@ -16045,12 +16048,26 @@ class Detector:
+                 if not mine:
+                     continue
+                 paid = sum(int(x.get("paid_cents") or 0) for x in mine)
+-                # what the payers before it left the patient on the bill: their answers as the first payer (and reversals)
++                # what the payers before it left the patient on the bill: their answers as the first payer (and reversals),
++                # never a reversal of its own answer, which can come under a name of another group (the 837 ties it)
++                own_names = {x.get("payer_name") for x in mine if x.get("payer_name")}
+                 left = kind_left([a for x in rows if x.get("claim_status_code") in ("1", "19", "22")
+                                   and not (x.get("payer_group") and ec._same_payer(x["payer_group"], sgrp))
++                                  and not (x.get("claim_status_code") == "22" and x.get("payer_name") in own_names)
+                                   for a in self.adj.get(x["line_key"], [])])
+                 if left[kind] > 0:
+-                    got.append((dos, paid, {x.get("payer_name") or "" for x in mine}))
++                    # whether each of its answers on the bill put that whole share on the patient (PR, its lines' and its
++                    # claim's, to a dollar): a $0 answer that wrote the share off as contractual (CO-45: the patient may not
++                    # be billed) or asked for the first payer's payment (CO-16, MA04: send it again) left the patient
++                    # nothing (the second review of 11 Dec 2026, R2-2)
++                    on_patient: dict[str, int] = defaultdict(int)
++                    for x in mine:
++                        on_patient[x.get("claim_key") or ""] += sum(a or 0 for g, _rc, a in self.adj.get(x["line_key"], []) if g == "PR")
++                    for ck in [k for k in on_patient if k]:
++                        on_patient[ck] += sum(a or 0 for g, _rc, a in self.claim_adj.get(ck, ()) if g == "PR")
++                    whole = left["coinsurance"] + left["deductible"]
++                    got.append((dos, paid, {x.get("payer_name") or "" for x in mine},
++                                all(v >= whole - 100 for v in on_patient.values())))
+                 else:
+                     other.append(paid)          # another kind of share, or none: its $0 says nothing of this one
+             if got:
+@@ -16058,6 +16075,7 @@ class Detector:
+                 ev["second_history"] = {"n": len(got), "paid_cents": sum(g[1] for g in got), "first": min(g[0] for g in got),
+                                         "last": max(g[0] for g in got), "years": sorted({g[0][:4] for g in got}),
+                                         "under": sorted({n for g in got for n in g[2] if n})[:3], "share": kind,
++                                        "left_n": sum(1 for g in got if g[3]),
+                                         "other_n": len(other), "other_paid_cents": sum(other)}
+                 f["evidence"] = json.dumps(ev, default=str)
+                 self.ema_counts["snb_second_history"] += 1
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index ede58a61bfa1a53358b96f2379f9dc557a03f353..cb7f12f0bc5096d6985c392f942496935957c836 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -8085,18 +8085,22 @@ SECOND_NOTHING_SPAN_DAYS = 365
+ 
+ 
+ def second_pays_nothing(f: dict) -> dict | None:
+-    """The second payer's earlier answers for this patient when every one paid $0 (the evidence second_history: at least
+-    SECOND_NOTHING_MIN bills that left the patient a share of the item's kind, the first and the last at least
+-    SECOND_NOTHING_SPAN_DAYS apart, and nothing paid on the bills it answered that left another kind), else None. The judges'
+-    read of 11 Dec 2026: a second payer whose answers came under another payer's name had paid $0 on every one of the
+-    patient's earlier claims and left the share to the patient; chasing it again was no work. Never a Medigap carrier (it
+-    pays the coinsurance Medicare leaves by design: its $0 is a lapse or a misread answer for the payer to explain) nor a
+-    group of many insurers (its group's answers on the patient's earlier bills may be another insurer's): the review of 11
+-    Dec 2026, F4."""
++    """The second payer's earlier answers for this patient when every one paid $0 and put the share on the patient (the
++    evidence second_history: at least SECOND_NOTHING_MIN bills that left the patient a share of the item's kind, each
++    answered by putting that whole share on the patient, the first and the last at least SECOND_NOTHING_SPAN_DAYS apart, and
++    nothing paid on the bills it answered that left another kind), else None. The judges' read of 11 Dec 2026: a second
++    payer whose answers came under another payer's name had paid $0 on every one of the patient's earlier claims and left
++    the share to the patient; chasing it again was no work. A $0 answer that wrote the share off as contractual (the patient
++    may not be billed) or asked for the first payer's payment (the claim is to be sent again) is no such answer: the
++    follow-up stands (the second review of 11 Dec 2026, R2-2; evidence written before left_n was kept counts none). Never a
++    Medigap carrier (it pays the coinsurance Medicare leaves by design: its $0 is a lapse or a misread answer for the payer
++    to explain) nor a group of many insurers (its group's answers on the patient's earlier bills may be another insurer's):
++    the review of 11 Dec 2026, F4."""
+     e = _ev(f)
+     h = e.get("second_history")
+     if not isinstance(h, dict) or not h.get("share") or int(h.get("n") or 0) < SECOND_NOTHING_MIN \
+-            or int(h.get("paid_cents") or 0) != 0 or int(h.get("other_paid_cents") or 0) != 0:
++            or int(h.get("paid_cents") or 0) != 0 or int(h.get("other_paid_cents") or 0) != 0 \
++            or int(h.get("left_n") or 0) != int(h.get("n") or 0):
+         return None
+     span = _days(h.get("first"), h.get("last"))
+     if span is None or span < SECOND_NOTHING_SPAN_DAYS:
+@@ -8122,7 +8126,8 @@ def _second_nothing_due(res: dict, fx: dict, got: dict, put) -> dict:
+     rows = list(got.get("evidence") or []) + [{
+         "source": "835", "kind": "history", "date": h.get("last"),
+         "text": f"{second}'s answers to this patient's {h['n']} earlier bills ({day(h.get('first'))} to {day(h.get('last'))}"
+-                + (f", under the name {', '.join(h.get('under') or [])}" if h.get("under") else "") + "): each paid $0.00"}]
++                + (f", under the name {', '.join(h.get('under') or [])}" if h.get("under") else "") + "): each paid $0.00 and put "
++                "the share on the patient"}]
+     res["appeal_block"] = "bill"
+     return put("work_now", "second_pays_nothing", f"Bill the patient {usd(owed)}: nothing came from {second}"
+                + (f" by {day(follow)}" if follow else "") + f", and its answers to this patient's {h['n']} earlier bills since "
+diff --git a/tests/test_list_second_payer.py b/tests/test_list_second_payer.py
+index 4910591e4f35fda2520d605211f2a1bbff13d3ad..014d741251d2e1b9409e6d3c12ac12175780582a 100644
+--- a/tests/test_list_second_payer.py
++++ b/tests/test_list_second_payer.py
+@@ -241,11 +241,15 @@ def sent837(store, *, cid: str, day: str, svc: str, payer: tuple = SHARE_837, re
+ 
+ def s1_world(store, lg, tmp_path, *, earlier=(D(2024, 3, 11), D(2024, 9, 16), D(2025, 2, 17), D(2025, 8, 4)), paid_once: float = 0.0,
+              earlier_to: tuple | None = None, current_837: bool = True, n0: int = 40, second: tuple = (SHARE_837, SHARE_EMA),
+-             deductible_before: bool = False) -> str:
++             deductible_before: bool = False, answer: str = "share") -> str:
+     """The patient's earlier visits (`earlier`): Medicare paid each 99213 ($80.00, $20.00 coinsurance left; with
+     deductible_before, $0.00 with the whole $100.00 allowed on the deductible), the bill went to Testshare Health Plan as
+     the second payer (its 837, or to `earlier_to`), and the answer came on an 835 under Testcarrier One's name as second
+-    payer (claim status 2) paying $0 (the first one `paid_once`), the share left on the patient. This visit (Mar 2, 2026):
++    payer (claim status 2) paying $0 (the first one `paid_once`). `answer`: what each answer did with the share Medicare
++    left: put it on the patient (share, PR), wrote it off as contractual (contractual, CO-45: the patient may not be
++    billed), or asked for the first payer's payment information (info, CO-16 with remark MA04: send the claim again); or
++    only the first bill's answer wrote it off (one_contractual); or the first bill's answer put it on the patient and ten
++    days later the payer reversed that answer and answered again, writing it off (reprocessed). This visit (Mar 2, 2026):
+     Medicare paid on Mar 18 and left $20.00 of coinsurance; EMA posted it on Mar 20 and holds Testshare Health Plan as the
+     second payer; its 837 went to Testshare on Mar 23 (`current_837`), and nothing answered it. `second`: the second payer
+     as the 837s name it and as EMA does. Returns this visit's claim id."""
+@@ -259,9 +263,18 @@ def s1_world(store, lg, tmp_path, *, earlier=(D(2024, 3, 11), D(2024, 9, 16), D(
+         sent837(store, cid=cid, day=(when + dt.timedelta(days=20)).isoformat(), svc=s, payer=earlier_to or to837)
+         pay_ = paid_once if i == 0 else 0.0
+         left = (100.00 if deductible_before else 20.00) - pay_
++        how = {"one_contractual": "contractual" if i == 0 else "share", "reprocessed": "share"}.get(answer, answer)
++        kinds = {"share": ([("OA", "23", 150.00 - left - pay_), ("PR", "1", left)], ()),
++                 "contractual": ([("OA", "23", 150.00 - left - pay_), ("CO", "45", left)], ()),
++                 "info": ([("CO", "16", 150.00 - pay_)], ("MA04",))}
++        adj_, rmk_ = kinds[how]
+         remit(store, trace=f"6620{n0 + i:02d}1", paid_on=(when + dt.timedelta(days=35)).isoformat(), payer=UNDER,
+-              claims=[{"pcn": cid, "status": "2", "lines": [ln("99213", 150, pay_, [("OA", "23", 150.00 - left - pay_), ("PR", "1", left)],
+-                                                                 svc=s)]}])
++              claims=[{"pcn": cid, "status": "2", "lines": [ln("99213", 150, pay_, adj_, svc=s, rmk=rmk_)]}])
++        if answer == "reprocessed" and i == 0:
++            back = [(g, r, -a) for g, r, a in adj_]
++            remit(store, trace=f"6620{n0 + i:02d}2", paid_on=(when + dt.timedelta(days=45)).isoformat(), payer=UNDER,
++                  claims=[{"pcn": cid, "status": "22", "lines": [ln("99213", -150, -pay_, back, svc=s)]},
++                          {"pcn": cid, "status": "2", "lines": [ln("99213", 150, pay_, kinds["contractual"][0], svc=s)]}])
+     cid, link, s = F.claim_id(n0 + 9), F.link_no(n0 + 9), SVC_S1.isoformat()
+     remit(store, trace=f"6610{n0 + 9:02d}1", paid_on="2026-03-18", payer="MEDICARE TEST",
+           claims=[{"pcn": cid, "cfi": "MB", "lines": [ln("99213", 150, 80.00, [("CO", "45", 50.00), ("PR", "2", 20.00)], svc=s,
+@@ -300,7 +313,7 @@ def test_s1_a_second_payer_that_paid_nothing_on_every_earlier_bill_is_a_patient_
+     run(store, "2026-04-29")
+     r = s1_item(store, cid)
+     h = json.loads(r["evidence"]).get("second_history")
+-    assert h and (h["n"], h["paid_cents"], h["years"], h["under"]) == (4, 0, ["2024", "2025"], [UNDER]), h
++    assert h and (h["n"], h["paid_cents"], h["years"], h["under"], h.get("left_n")) == (4, 0, ["2024", "2025"], [UNDER], 4), h
+     assert r["work_state"] == "waiting" and r["follow_up_on"], brief([r])
+     nxt = drawer(store, r, "2026-04-29")["next_step"]
+     assert nxt["action"].startswith("Expect a $0 answer from Testshare Health Plan"), nxt["action"]
+@@ -369,6 +382,34 @@ def test_s1_a_zero_answer_that_says_nothing_of_this_share_keeps_the_follow_up(wo
+     assert drawer(store, r, due)["next_step"]["action"].startswith("Ask "), case
+ 
+ 
++@pytest.mark.parametrize("answer", ["contractual", "info", "one_contractual", "reprocessed"])
++def test_s1_a_zero_answer_that_did_not_leave_the_share_to_the_patient_keeps_the_follow_up(world, tmp_path, answer):
++    """The second review of 11 Dec 2026 (R2-2): the rule read only what the second payer's earlier answers paid, never what
++    they did with the share, yet its words say each "left the share to the patient". The four earlier bills over two
++    years, each answered with $0 that left nothing on the patient: the second payer wrote the $20.00 off as contractual
++    (CO-45: the patient may not be billed for it), or asked for Medicare's payment information (CO-16 with MA04: the claim
++    is to be sent again). The evidence counts no bill that left the share to the patient, and the item is followed up with
++    the payer as before, never "expect a $0 answer" or a bill to the patient with "Do not call". One such answer among the
++    four is enough to keep the follow-up: the first bill's answer wrote the share off, or put it on the patient and was
++    reversed and answered again writing it off (the two answers' shares are not added together)."""
++    store, lg = world
++    cid = s1_world(store, lg, tmp_path, answer=answer)
++    run(store, "2026-04-29")
++    r = s1_item(store, cid)
++    h = json.loads(r["evidence"]).get("second_history")
++    left_n = 3 if answer in ("one_contractual", "reprocessed") else 0
++    assert h and (h["n"], h["paid_cents"], h.get("left_n")) == (4, 0, left_n), h
++    assert r["work_state"] == "waiting", brief([r])
++    assert not drawer(store, r, "2026-04-29")["next_step"]["action"].startswith("Expect a $0 answer"), answer
++    due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
++    run(store, due)
++    r = s1_item(store, cid)
++    assert (r["work_state"], r["state_rule"]) == ("work_now", "follow_up_due"), (answer, brief([r]), r["state_basis"])
++    assert "Do not call" not in r["state_basis"], r["state_basis"]
++    nxt = drawer(store, r, due)["next_step"]
++    assert nxt["action"].startswith("Ask Testshare Health Plan") and nxt["route"] != "bill_patient", (answer, nxt["action"])
++
++
+ def test_a_second_payer_of_a_group_of_many_insurers_is_named_by_its_own_name(world, tmp_path):
+     """The review of 11 Dec 2026 (F7): the list's words named the second payer by its group, so for a group of many insurers
+     they said "leaving $18.00 for Medicare Supplement carriers". The list names it as the drawer does, by EMA's own name
+-- 
+2.43.0
+

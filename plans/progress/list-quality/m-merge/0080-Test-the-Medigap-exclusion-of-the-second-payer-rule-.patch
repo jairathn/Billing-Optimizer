@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:45:34 +0000
+Subject: [PATCH 080/136] Test the Medigap exclusion of the second-payer rule
+ with a carrier that has a group of its own
+
+The second review of 11 Dec 2026 (R2-5) found that the rule's own check
+for a Medigap carrier (the second payer's kind is supplement) had no test.
+The test's carrier, Testgap Supplement, is in the group Medicare Supplement
+carriers, a group of many insurers, which the other check already leaves
+out. With the kind check removed, every test still passed. A Medigap
+carrier with a group of its own (AARP Medicare Supplement, Cigna Medicare
+Supplement, Aetna Senior Supplemental) depends on the kind check alone.
+Without it, such a carrier's four earlier $0 answers would make this
+visit's share a bill to the patient with "Do not call" the carrier, though
+a Medigap plan pays the coinsurance Medicare leaves.
+
+The new case sends the earlier bills and this visit to AARP Medicare
+Supplement. Its evidence names that group and the kind supplement, and its
+four earlier answers all count (each paid $0 and put the share on the
+patient), so only the kind of payer keeps the follow-up. The rule is
+unchanged.
+
+Tests (tests/test_list_second_payer.py, file store and compact image):
+followed up with the carrier at the follow-up, never a bill to the
+patient. Break check: the review's own change (the kind check removed,
+the group check kept) fails the new case on both hosts; restored.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ tests/test_list_second_payer.py | 20 ++++++++++++++++----
+ 1 file changed, 16 insertions(+), 4 deletions(-)
+
+diff --git a/tests/test_list_second_payer.py b/tests/test_list_second_payer.py
+index 014d741251d2e1b9409e6d3c12ac12175780582a..d5ee9b11906848496414bab0f9324530fca7ba99 100644
+--- a/tests/test_list_second_payer.py
++++ b/tests/test_list_second_payer.py
+@@ -352,11 +352,15 @@ def test_s1_controls_a_second_payer_that_may_pay_is_followed_up_as_before(world,
+ 
+ GAP_837 = ("TESTGAP SUPPLEMENT", "TGS01")           # a Medigap carrier (codes: Medicare Supplement carriers; invented)
+ GAP_EMA = "Testgap Supplement"
++# a Medigap carrier with a payer group of its own (codes: AARP Medicare Supplement (UHC), kind supplement; payer id invented)
++OWN_GAP_837 = ("AARP MEDICARE SUPPLEMENT", "AMS01")
++OWN_GAP_EMA = "AARP Medicare Supplement"
+ TPA_837 = ("TESTSHARE BENEFIT PLAN", "TSB01")       # a self-funded plan's administrator (codes: Self-funded plan TPAs)
+ TPA_EMA = "Testshare Benefit Plan"
+ 
+ 
+-@pytest.mark.parametrize("case", ["deductible_only_before", "across_one_year_end", "supplement", "many_insurers"])
++@pytest.mark.parametrize("case", ["deductible_only_before", "across_one_year_end", "supplement", "supplement_own_group",
++                                  "many_insurers"])
+ def test_s1_a_zero_answer_that_says_nothing_of_this_share_keeps_the_follow_up(world, tmp_path, case):
+     """The review of 11 Dec 2026 (F4): a $0 answer counts only where the first payer left the same kind of share on that bill,
+     and over a year or more, and never for a Medigap carrier, which pays the coinsurance Medicare leaves by design, nor for
+@@ -364,15 +368,23 @@ def test_s1_a_zero_answer_that_says_nothing_of_this_share_keeps_the_follow_up(wo
+     bills each left only the Part B deductible (a supplement pays $0 on it, and pays coinsurance), this visit's share being
+     coinsurance; three bills six weeks apart across one year's end (two calendar years, 84 days); a Medigap carrier whose
+     answers paid $0 on the coinsurance of bills over two years (a lapsed policy or a misread answer is the payer's to
+-    explain, never the patient's to pay on a guess); and a self-funded plan's administrator, whose group's answers on the
+-    patient's earlier bills may be another plan's."""
++    explain, never the patient's to pay on a guess); the same with a Medigap carrier that has a payer group of its own
++    (AARP Medicare Supplement), which only the kind of payer leaves out (the second review of 11 Dec 2026, R2-5: the other
++    carrier's group, Medicare Supplement carriers, is also a group of many insurers); and a self-funded plan's
++    administrator, whose group's answers on the patient's earlier bills may be another plan's."""
+     store, lg = world
+     kw = {"deductible_only_before": dict(deductible_before=True),
+           "across_one_year_end": dict(earlier=(D(2024, 12, 2), D(2025, 1, 13), D(2025, 2, 24))),
+-          "supplement": dict(second=(GAP_837, GAP_EMA)), "many_insurers": dict(second=(TPA_837, TPA_EMA))}[case]
++          "supplement": dict(second=(GAP_837, GAP_EMA)), "supplement_own_group": dict(second=(OWN_GAP_837, OWN_GAP_EMA)),
++          "many_insurers": dict(second=(TPA_837, TPA_EMA))}[case]
+     cid = s1_world(store, lg, tmp_path, **kw)
+     run(store, "2026-04-29")
+     r = s1_item(store, cid)
++    if case == "supplement_own_group":
++        ev = json.loads(r["evidence"])
++        h = ev.get("second_history") or {}
++        assert (ev.get("second_payer"), ev.get("second_payer_kind")) == ("AARP Medicare Supplement (UHC)", "supplement"), ev
++        assert (h.get("n"), h.get("left_n"), h.get("paid_cents")) == (4, 4, 0), h   # only the kind of payer leaves it out
+     assert r["work_state"] == "waiting", brief([r])
+     assert not drawer(store, r, "2026-04-29")["next_step"]["action"].startswith("Expect a $0 answer"), case
+     due = (dt.date.fromisoformat(r["follow_up_on"]) + dt.timedelta(days=1)).isoformat()
+-- 
+2.43.0
+

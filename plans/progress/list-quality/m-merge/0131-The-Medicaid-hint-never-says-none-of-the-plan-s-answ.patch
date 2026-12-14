@@ -1,0 +1,180 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 10:05:14 +0000
+Subject: [PATCH 131/136] The Medicaid hint never says none of the plan's
+ answers paid more when one was not read
+
+The guard passed over, in silence, every answer of the plan's whose service has
+no answer of the payer before it on file (what that payer paid is in EMA only,
+say): it cannot be read against the plan's rate. The hint then said that the
+plan's answers paid its rate less the payment "and none paid more", even where
+the plan's own answer to an earlier submission of the same bill paid $20.00
+on a claim its rate finds $0 owed on, a payment the same hint names.
+
+Such an answer now counts as not read, and the hint says how many were not
+read and why, for each reason (no answer of the payer before it, no rate of the
+plan's own for the year and no allowed amount, no service code or date). No
+amount changes: in release 1 the rule's figure is information only. Tests on
+both store kinds, and one of the words. docs/OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                | 17 ++++++-----
+ remitwatch/detect.py              | 29 +++++++++++++-----
+ tests/test_list_never_answered.py | 51 +++++++++++++++++++++++++++++++
+ 3 files changed, 81 insertions(+), 16 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 91d3a070d48b70c02ce3f0b88b0baf6c058445f4..d9b58703a71c53ad7db038001c8afb164c9edd0b 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -231,14 +231,15 @@ the part), let the rest of the share go with that reason, or adjust it off in EM
+ paid more, or has no record of the claim, work the claim as listed. A claim rejected before it reached the plan, or
+ never sent, has no answer of the plan's to check: it gets no such words and is fixed and sent first. The hint says that
+ none of the plan's answers paid more only where every answer of the plan's on file was read against its rate; otherwise
+-it says how many were not read. Where the figure is $0, the Data tab's "Running on its own" panel counts these claims
+-with their shares' dollars, as claims kept on the list for a check (meta ema:wiring, open_claim_medicaid_nothing_owed),
+-and Ask reads the same count. A claim that a payment already on file covers (another payer's, or the plan's own on an
+-earlier submission of the bill) is not listed, and none of the rule's counts takes it in. Where the figure covers the
+-whole share, the item is the share, the same on the list and in the drawer, never the claim at the group's rates: its
+-lines and their basis are the plan's own figures, and its hint shows each service's figures. A plan whose answers do not
+-show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for, or a payment before it
+-that no source shows, keeps the claim at its amount from before this rule.
++it says how many were not read, and why. An answer whose service has no answer of the payer before it on file (what that
++payer paid is in EMA only, say) cannot be read against the rate. Where the figure is $0, the Data tab's "Running on its
++own" panel counts these claims with their shares' dollars, as claims kept on the list for a check (meta ema:wiring,
++open_claim_medicaid_nothing_owed), and Ask reads the same count. A claim that a payment already on file covers (another
++payer's, or the plan's own on an earlier submission of the bill) is not listed, and none of the rule's counts takes it
++in. Where the figure covers the whole share, the item is the share, the same on the list and in the drawer, never the
++claim at the group's rates: its lines and their basis are the plan's own figures, and its hint shows each service's
++figures. A plan whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate
++of its own for, or a payment before it that no source shows, keeps the claim at its amount from before this rule.
+ 
+ A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
+ the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 1b32e7b4f75692cccbf26b79bdeb8b5270aa873a..d4e15659b079852d862c3100e66417900e358388 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -1468,8 +1468,12 @@ def _medicaid_answers_words(how: dict | None) -> str:
+     if how.get("full") or how.get("more"):
+         return out
+     if unread:
+-        return (out + f"; {unread} more {'was' if unread == 1 else 'were'} not read against its rate (no rate of its own for "
+-                "the year and no allowed amount)")
++        before, service = int(how.get("no_payer_before") or 0), int(how.get("no_service") or 0)
++        why = [(n, w) for n, w in ((before, "no answer of the payer before it on file for the service"),
++                                   (unread - before - service, "no rate of its own for the year and no allowed amount"),
++                                   (service, "no service code or date")) if n > 0]
++        why_ = why[0][1] if len(why) == 1 else ", ".join(f"{n} with {w}" for n, w in why)
++        return out + f"; {unread} more {'was' if unread == 1 else 'were'} not read against its rate ({why_})"
+     return out + ", and none paid more"
+ 
+ 
+@@ -10677,10 +10681,11 @@ class Detector:
+         only where it paid the whole share ('full': the seventh review, N6), and is not read otherwise. An answer under the
+         plan's id or name (or sent there by an 837) that names no state, beside lines under them that name one, may be the
+         plan's or another state's plan's: it counts only as 'full' or 'more', which stop the rule (the seventh review, N5).
+-        'unread' counts the plan's answers it could not read against its rate (no service code or date, or no rate and no
+-        allowed amount, short of the whole share): the hint says none paid more only where there are none (the seventh
+-        review). Built once a run per plan: {'less', 'full', 'more', 'other', 'unread'}; none read where the claim names no
+-        payer id or name."""
++        'unread' counts the plan's answers it could not read against its rate (no service code or date, 'no_service'; no
++        answer of the payer before it on file for the service, 'no_payer_before'; or no rate and no allowed amount, short of
++        the whole share): the hint says none paid more only where there are none (the seventh review, and the lead's
++        decision of 14 Dec 2026). Built once a run per plan: {'less', 'full', 'more', 'other', 'unread'}, with 'no_service'
++        and 'no_payer_before' where there are such; none read where the claim names no payer id or name."""
+         pid_, name_ = self._plan_key_id, self._plan_key_name
+         ids = frozenset(i for i in map(pid_, ids) if i)
+         names = frozenset(n for n in map(name_, names) if n)
+@@ -10717,14 +10722,22 @@ class Detector:
+             code, dos = x.get("procedure_code"), x.get("service_date")
+             if not code or not dos:
+                 got["unread"] += 1
++                got["no_service"] = got.get("no_service", 0) + 1
+                 continue
+             before = [y for y in by_bill.get(bill_of(x["patient_control_number"]), ())
+                       if y.get("procedure_code") == code and y.get("service_date") == dos
+                       and y.get("claim_status_code") in ("1", "19", "22") and y.get("payer_group")
+                       and not ec._same_payer(y["payer_group"], grp)]
+-            share = sum(a or 0 for y in before for g, rc, a in self.adj.get(y["line_key"], []) if g == "PR" and rc in ("1", "2", "3"))
+-            if not before or share <= 100:
++            if not before:
++                # no answer of the payer before it on file for the service (what it paid is in EMA only, say): the answer
++                # cannot be read against the plan's rate, and it may have paid more, so the hint never says none did (the
++                # lead's decision of 14 Dec 2026: every clause of the proof true against the raw rows)
++                got["unread"] += 1
++                got["no_payer_before"] = got.get("no_payer_before", 0) + 1
+                 continue
++            share = sum(a or 0 for y in before for g, rc, a in self.adj.get(y["line_key"], []) if g == "PR" and rc in ("1", "2", "3"))
++            if share <= 100:
++                continue                # the payer before it left the patient a dollar or less: nothing for the rule to read
+             paid_before = sum(int(self.standing.get(y["line_key"], 0) or 0) for y in before if y.get("claim_status_code") != "22")
+             # (the plan's own rate on its own remittances, never its group's: N1, N2)
+             own_rate, _basis = self._medicaid_own_rate(grp, ids, names, x, code)
+diff --git a/tests/test_list_never_answered.py b/tests/test_list_never_answered.py
+index 05648cd8c41ba295610b6ef999dc130a2d23e444..ed338df985bf73cc10388667685c759af2598151 100644
+--- a/tests/test_list_never_answered.py
++++ b/tests/test_list_never_answered.py
+@@ -926,6 +926,57 @@ def test_m1_the_medicaid_counts_are_only_of_claims_that_stay_listed(tmp_path, ki
+     s.close()
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", ["no_payer_before", "payer_before_on_file"])
++def test_m1_an_answer_of_the_plans_with_no_answer_of_the_payer_before_it_on_file_is_not_read_as_paying_no_more(tmp_path, kind,
++                                                                                                             monkeypatch, case):
++    """The lead's decision of 14 Dec 2026: every clause of the hint's proof is true against the raw rows, and none says
++    that none of the plan's answers paid more unless the guard read every one. (no_payer_before) The judges' claim, which
++    the plan's own rate finds $0 owed on, and the plan's own answer, as the second payer, to an earlier submission of this
++    very bill, paying $20.00: the payer before it has no answer of those services on file (what it paid comes from EMA),
++    so the guard cannot read that answer against the plan's rate and passed it over in silence. The hint, which names
++    that $20.00 payment itself, said that 4 of the plan's answers paid its rate less the payment "and none paid more".
++    Now it says that 2 more (the answer's two services, as the guard counts answers) were not read, and why, and the
++    claim is listed as before (the $23.00 left once the $20.00 is
++    taken off). (payer_before_on_file) The control: the plan's 4 answers with the payer before it on file, and none
++    other: "and none paid more", as before."""
++    s, lg = m1_world(tmp_path, kind, monkeypatch)
++    if case == "no_payer_before":
++        _paid_on_an_earlier_submission(s, MCD, 77, 20.00)
++    det, listed, unseen = _run(s, lg, today=TODAY)
++    cid = F.claim_id(77)
++    item = listed.get(cid)
++    assert item is not None, dict(det.ema_counts)
++    la, hint = json.loads(item["evidence"])["medicaid_check_first"]["later_answers"], item["hint"]
++    if case == "payer_before_on_file":
++        assert item["shortfall_cents"] == 4300 and la["less"] == 4 and la["unread"] == 0, (item["shortfall_cents"], la)
++        assert "4 of its own answers as a later payer on file paid so, and none paid more" in hint, hint
++        s.close()
++        return
++    assert item["shortfall_cents"] == 2300 and la["less"] == 4 and la["unread"] == 2, (item["shortfall_cents"], la)
++    assert "none paid more" not in hint, hint
++    assert ("4 of its own answers as a later payer on file paid so; 2 more were not read against its rate (no answer of the "
++            "payer before it on file for the service)") in hint, hint
++    s.close()
++
++
++def test_m1_the_hint_names_why_each_of_the_plans_answers_was_not_read():
++    """The words of the Medicaid hint for the plan's answers the guard could not read: one reason alone, or each with its
++    count; "none paid more" only where every one was read, and nothing said of more where one paid the whole share."""
++    from remitwatch.detect import _medicaid_answers_words as words
++    base = {"less": 4, "full": 0, "more": 0, "other": 0}
++    assert words(dict(base, unread=0)) == "4 of its own answers as a later payer on file paid so, and none paid more"
++    assert words(dict(base, unread=1)) == ("4 of its own answers as a later payer on file paid so; 1 more was not read "
++                                           "against its rate (no rate of its own for the year and no allowed amount)")
++    assert words(dict(base, unread=4, no_payer_before=2, no_service=1)) == (
++        "4 of its own answers as a later payer on file paid so; 4 more were not read against its rate (2 with no answer of "
++        "the payer before it on file for the service, 1 with no rate of its own for the year and no allowed amount, 1 with "
++        "no service code or date)")
++    assert words(dict(base, unread=1, no_service=1)).endswith("; 1 more was not read against its rate (no service code or date)")
++    assert words(dict(base, unread=2, full=1)) == "4 of its own answers as a later payer on file paid so"
++    assert words(dict(base, less=0, unread=2)) == "" and words(None) == ""
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ @pytest.mark.parametrize("case", ["named_full", "unnamed_full", "unnamed_more", "unnamed_less", "no_extra"])
+ def test_m1_an_answer_under_the_plans_name_and_id_that_names_no_state_is_read_by_the_guard(tmp_path, kind, monkeypatch, case):
+-- 
+2.43.0
+

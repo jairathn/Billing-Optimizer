@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 08:52:43 +0000
+Subject: [PATCH 123/136] Ask's item says the step its facts decide, as the
+ export and the item box do
+
+ask_items._base gave what_to_do from the signal's label unless a follow-up or a
+check first was due, so a denial open only under its window to dispute read
+"resubmit as a corrected claim" beside a kind of work of Appeal with the visit
+note, while the export and the box said the dispute. It reads appeals.next_step
+before the label now, as the export does.
+
+The merge review of 14 Dec 2026, L2.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/ask_items.py                 |  8 ++++++--
+ tests/test_late_window_after_started.py | 25 +++++++++++++++++++++++++
+ 2 files changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/remitwatch/ask_items.py b/remitwatch/ask_items.py
+index a61d6d41045be94b46ba859ed5780866726e160f..d8404699ca909227f6ea3f86f443957f9a451dd2 100644
+--- a/remitwatch/ask_items.py
++++ b/remitwatch/ask_items.py
+@@ -369,11 +369,15 @@ def _base(f: dict, secrets: tuple) -> dict:
+     said = SIGNAL_LABELS.get(sig or "")
+     ws = f.get("work_state")
+     # under a follow-up or a check first, what is due now (the state's own words, as the export says it), never the first
+-    # step of the item's first problem beside a kind_of_work that names the follow-up
++    # step of the item's first problem beside a kind_of_work that names the follow-up; else the step its facts decide, as
++    # the export and the item's What to do box say it (appeals.next_step: a dispute past a corrected claim's limit, a
++    # corrected claim past the window to appeal, a Medicare route; the review of 14 Dec 2026, L2), else its signal's step
++    from .appeals import next_step
+     again = due_now(sig, f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"))
++    step = None if again else next_step(f)
+     return {
+         "id": f.get("finding_id"), "type": sig, "what_happened": said[0] if said else None,
+-        "what_to_do": _said(again, secrets) if again else (said[1] if said else None),
++        "what_to_do": _said(again or step, secrets) if (again or step) else (said[1] if said else None),
+         "kind_of_work": _work_kind(f), "category": f.get("category"), "payer": f.get("payer_group"), "payer_kind": f.get("payer_kind"),
+         "code": f.get("procedure_code"), "billed_code": f.get("billed_code"), "payer_changed_it_from": f.get("original_procedure_code"),
+         "modifiers": f.get("modifiers"), "service": SERVICE_ROW_WORDS.get(f.get("service_family") or "unlabeled"),
+diff --git a/tests/test_late_window_after_started.py b/tests/test_late_window_after_started.py
+index 0488576fc194c90dbb14b3839089dacca08b0573..9fe43f286d776c08c35aeb549e4f9ad047c0c611 100644
+--- a/tests/test_late_window_after_started.py
++++ b/tests/test_late_window_after_started.py
+@@ -256,3 +256,28 @@ def test_the_row_keeps_the_dispute_and_the_corrected_claim_a_person_started():
+     checks = json.loads(r.stdout)["checks"]
+     assert checks.get("started_dispute") and checks.get("started_fix"), checks
+ 
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("started", [False, True], ids=["open_late", "started"])
++def test_asks_item_says_the_later_windows_work_as_the_export_and_the_box_do(tmp_path, kind, started, monkeypatch):
++    """The review of 14 Dec 2026 (L2): Ask's item (ask_items._base) said the signal's step ("resubmit as a corrected claim")
++    for a denial open only under its window to dispute, beside a kind_of_work of Appeal with the visit note, while the
++    Worklist's export and the item's What to do box said the dispute. It says the export's words now (appeals.next_step)."""
++    from remitwatch import ask_items
++    # Ask's name masker reads the live store's names (api_chat): none are in these fixed words, and this test has no site
++    monkeypatch.setattr(ask_items, "mask_question", lambda t: (t, 0))
++    w = World(tmp_path, kind)
++    _surgery_day(w)
++    w.run(today=LATE)
++    f = _item(w)
++    if started:
++        f = _started(w, f, LATE)
++    try:
++        got = ask_items._base(_with_ev(f), ())
++        want = appeals.next_step(_with_ev(f))
++        assert want and want.startswith("Do not send a corrected claim"), want
++        assert got["kind_of_work"]["key"] == "note", got["kind_of_work"]
++        assert got["what_to_do"] == ask_items._said(want, ()), got["what_to_do"]
++        assert "resubmit as a corrected claim" not in got["what_to_do"], got["what_to_do"]
++    finally:
++        w.store.close()
+-- 
+2.43.0
+

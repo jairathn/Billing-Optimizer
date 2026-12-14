@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 00:23:13 +0000
+Subject: [PATCH 098/136] The panel check waits for the walk to the next item
+ instead of a fixed pause
+
+On a busy machine the site can take more than 400 ms to answer for the next item, and the check read the panel before the
+walk ended: the server variant failed on Python 3.11 under load on main as well (6 of 8 runs). The check now waits up to
+10 s for the panel to move, then reads it; a panel that never moves still fails the check. 8 of 8 runs pass under the
+same load; the file passes on the newest Python, the pinned libraries and Python 3.12.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ tests/panel_page.js | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/tests/panel_page.js b/tests/panel_page.js
+index 0c1b5c59d90f333576add6021f6402d4475a8292..ea1ad44d5b7b9df95c294604b45a979905684ad6 100644
+--- a/tests/panel_page.js
++++ b/tests/panel_page.js
+@@ -63,7 +63,10 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
+   out.letgo_empty = { said: await page.$eval('#drawer #stFormErr', e => e.innerText), posts: posts.length - n0 };
+   out.letgo_chip = await page.$eval('#drawer [data-chip="0"]', b => b.innerText);
+   await page.click('#drawer [data-chip="0"]'); await page.click('#drawer #stSave');
+-  await page.waitForSelector('.toast .t-undo', { timeout: 10000 }); await sleep(400);
++  // the walk to the next item waits for its answers, which a busy machine can take seconds to give: wait for the panel to
++  // move (up to 10 s) instead of a fixed pause, so the check reads where the walk ended, not how fast the site answered
++  await page.waitForSelector('.toast .t-undo', { timeout: 10000 });
++  await page.waitForFunction(i => document.querySelector('#drawer').dataset.fid !== i, ids[1], { timeout: 10000 }).catch(() => null); await sleep(400);
+   out.letgo = { sent: posts.slice(n0).map(p => p.body), status: await status(ids[1]), panel: await page.$eval('#drawer', d => d.dataset.fid),
+     change: (answers[answers.length - 1] || {}).change || null };
+   const n1 = posts.length;
+@@ -75,7 +78,8 @@ const sleep = ms => new Promise(ok => setTimeout(ok, ms));
+   const n2 = posts.length;
+   await page.keyboard.press('s'); await sleep(300);
+   out.sent_form = await page.evaluate(() => document.activeElement && document.activeElement.tagName);
+-  await page.keyboard.type('Portal (invented)'); await page.keyboard.press('Enter'); await sleep(1500);
++  await page.keyboard.type('Portal (invented)'); await page.keyboard.press('Enter');
++  await page.waitForFunction(i => document.querySelector('#drawer').dataset.fid !== i, cur, { timeout: 10000 }).catch(() => null); await sleep(1500);
+   out.sent = { from: cur, sent: posts.slice(n2).map(p => ({ url: p.url, status: p.body.status, seen: p.body.seen_status })), panel: await page.$eval('#drawer', d => d.dataset.fid),
+     walked: (await page.$eval('#drawer', d => d.dataset.fid)) !== cur };
+   // Enter on the panel presses its one filled button
+-- 
+2.43.0
+

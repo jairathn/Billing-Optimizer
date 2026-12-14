@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 09:06:47 +0000
+Subject: [PATCH 124/136] The page's kind of every row matches the server's
+ under every rule that keeps a later window
+
+tests/test_work_again's parity check of today.js kindFor against
+insights.work_type gave a later window only under open_late. It gives one under
+every rule of states.LATE_KIND_RULES now, so the page reading the brief's
+late_kind_rules is checked for a person's Started too (fails with today.js
+reading open_late alone).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ tests/test_work_again.py | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/tests/test_work_again.py b/tests/test_work_again.py
+index 150eda98a8dc5ad92a6f596f40e8f4ae412509b7..1cb0861c8c7a6dffbe8946eaf11af40b5a41fa0f 100644
+--- a/tests/test_work_again.py
++++ b/tests/test_work_again.py
+@@ -507,18 +507,22 @@ def test_every_rows_kind_on_the_page_is_the_servers(client, tmp_path):
+     # with each later window's kind (findings.late_kind) for an item open only under it (open_late), and none for the rest:
+     # the merge of list/states and list/story put the later window's work (insights.LATE_FIX_FROM, LATE_DISPUTE_FROM) under
+     # the state's work again in both readings, so the page and the server must still name one kind for every row
+-    lates = {"open_late": [None, "corrected", "appeal", "something_else"]}
++    # and under every other rule route_of reads the later window under (states.LATE_KIND_RULES: a person's Started keeps
++    # it, the review of 14 Dec 2026, M1): the page reads them from the brief (late_kind_rules)
++    lates = {r: [None, "corrected", "appeal", "something_else"] for r in states.LATE_KIND_RULES}
+     cases = [[sig, act, carc, rule, insights.work_type(sig, act, carc, rule, late), late]
+              for sig in sorted(insights.SIGNAL_LABELS) + ["NOT_A_KNOWN_SIGNAL", None]
+              for act in (None, "appeal", "correct_and_resubmit", "review", "bill")
+              for carc in ([None, ""] + carcs if sig in insights.CLAIM_DENIALS else [None, "50"])
+-             for rule in RULES + ["open_late"]
++             for rule in list(dict.fromkeys(RULES + list(states.LATE_KIND_RULES)))
+              for late in lates.get(rule, [None])]
+     assert {"EMA_DENIED", "CLAIM_DENIED_UNPAID"} <= set(insights.CLAIM_DENIALS)
+     # both later windows change some kinds here, so the check reads them
+     assert any(c[4] == "fix" != insights.work_type(*c[:3]) for c in cases if c[3] == "open_late" and c[5] == "corrected")
+     assert any(c[4] == insights.LATE_DISPUTE_TO and insights.work_type(*c[:3]) == "fix"
+                for c in cases if c[3] == "open_late" and c[5] == "appeal")
++    assert any(c[4] == insights.LATE_DISPUTE_TO and insights.work_type(*c[:3]) == "fix"
++               for c in cases if c[3] == "person_started" and c[5] == "appeal")
+     brief, cases_path = tmp_path / "kind_brief.json", tmp_path / "kind_cases.json"
+     brief.write_text(json.dumps(client.get("/api/brief").json()))
+     cases_path.write_text(json.dumps(cases))
+-- 
+2.43.0
+

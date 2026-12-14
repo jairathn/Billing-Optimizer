@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 12:59:50 +0000
+Subject: [PATCH 133/136] Docs: name every version 4 audit rule in the
+ AUDIT_GAPS troubleshooting entry
+
+After merging list/amounts, s5/denials_writeoffs, list/unposted and list/patient,
+the troubleshooting entry for a large AUDIT_GAPS alert after a release listed only
+the first of the weekly self-audit's version 4 rules. It now names the rest, in
+the order selfcheck.NEW_RULES_WORDS["4"] gives them: a whole claim's denial holding
+only the services it lists, an automatic write-off dated and sized by the payer that
+denied it, a Medicaid second payer's denial counted up to Medicaid's rate, a denial
+the payer priced that EMA wrote off (step 5's fix from s5/denials_writeoffs), CO-42
+or B6 alone on a line that brought nothing (also from s5/denials_writeoffs), and a
+short payment read in its setting with a later procedure held to the payer's share.
+
+No other docs change was needed:
+- docs/OPERATIONS.md already carries each merged branch's rule: list/amounts' proof
+  of a priced denial (Every day, step 4), s5/denials_writeoffs' CO-42/B6, no charge
+  row and held G2211 (Money on the table), list/unposted's "Payments EMA posted
+  short" section and payer bonus lines, and list/patient's patient-side, second payer,
+  Medicaid, Ready for Posting and pre-op rules.
+- selfcheck.NEW_RULES_WORDS["4"] already names s5/denials_writeoffs' two audit rules
+  (that branch extended it). list/unposted's audit changes only take lines out or
+  count them apart (voided, thin_rate, bonus, no_facility_rate), which the
+  AUDIT_VERSION comment says need no new version and no new words. list/amounts
+  and list/patient change no audit rule. AUDIT_VERSION stays "4".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/TROUBLESHOOTING.md | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 8e5cd728ae4a2120b74fe8382a827946efc337af..b337005841aeba00b60d7bbcbc49da892c6a7dd3 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -344,7 +344,12 @@ fees, checks EMA posted only in part, CO-209, CO-24 and CO-29 (version 2); claim
+ denial, each lesion of one code denied, money paid at the claim's level, checks paid before EMA's Production report
+ begins and checks a recoupment took to $0 (version 3); a payer's rate read from what it allowed beside the patient's
+ share, where its remittance repeats the payment as the amount allowed, and in the line of business a plan's contract
+-class names (a Medicare Advantage plan filed as commercial) (version 4). Most were there before. Read the Data tab's
++class names (a Medicare Advantage plan filed as commercial); a whole claim's denial holding only the services it lists;
++an automatic write-off dated and sized by the payer that denied it; a Medicaid second payer's denial counted up to
++Medicaid's rate; a denial the payer priced that EMA wrote off, its allowed amount the patient's only as far as EMA left
++that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing on the patient or a
++next payer, counted as the denial of the whole line; a short payment read in its setting, and a later procedure held to
++the payer's own share of its rate (version 4). Most were there before. Read the Data tab's
+ gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
+ this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+ dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
+-- 
+2.43.0
+

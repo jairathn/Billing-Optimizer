@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 09:52:05 +0000
+Subject: [PATCH 128/136] A Medicaid claim rejected before it reached the plan
+ gets no check of the plan's answer
+
+What the biller saw: a claim to a Medicaid plan as a later payer that EMA calls Rejected (it never reached the plan)
+was listed under Fix and resubmit, and its drawer said to fix it and send it again, but its hint said to check the
+plan's answer before anyone is billed, an answer that cannot exist. The Data tab also counted it among the claims kept
+on the list for that check.
+
+What the rule does now: the check's words, its evidence and its count are only for a claim that reached the plan. A
+claim rejected before the payer, or never sent, is listed as on f6f2d07, under Fix and resubmit at its amount from
+before the Medicaid rule. docs/OPERATIONS.md says so.
+
+Test (invented data, file store and compact image): the judges' claim with EMA's A/R calling it Rejected, and the same
+claim not rejected as the control.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                | 18 ++++++++-------
+ remitwatch/detect.py              |  9 ++++++--
+ tests/test_list_never_answered.py | 37 +++++++++++++++++++++++++++++++
+ 3 files changed, 54 insertions(+), 10 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 705502928ee1d3dd5da5b331cf64c9ac39581ec9..8eed92cf635c0dbb32e890f7f70b6b51c475d802 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -228,14 +228,16 @@ next step say what the plan's own rate shows for each service, on how many of th
+ was read, and how many of its answers as a later payer paid so. They say that a person checks the plan's answer before
+ anyone is billed: look the answer up on the plan's portal or call. If the plan paid its rate less the payment ($0, or
+ the part), let the rest of the share go with that reason, or adjust it off in EMA: the member cannot be billed. If it
+-paid more, or has no record of the claim, work the claim as listed. The hint says that none of the plan's answers paid
+-more only where every answer of the plan's on file was read against its rate; otherwise it says how many were not read.
+-Where the figure is $0, the Data tab's "Running on its own" panel counts these claims with their shares' dollars, as
+-claims kept on the list for a check (meta ema:wiring, open_claim_medicaid_nothing_owed), and Ask reads the same count.
+-Where the figure covers the whole share, the item is the share, the same on the list and in the drawer, never the claim
+-at the group's rates: its lines and their basis are the plan's own figures, and its hint shows each service's figures. A
+-plan whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own
+-for, or a payment before it that no source shows, keeps the claim at its amount from before this rule.
++paid more, or has no record of the claim, work the claim as listed. A claim rejected before it reached the plan, or
++never sent, has no answer of the plan's to check: it gets no such words and is fixed and sent first. The hint says that
++none of the plan's answers paid more only where every answer of the plan's on file was read against its rate; otherwise
++it says how many were not read. Where the figure is $0, the Data tab's "Running on its own" panel counts these claims
++with their shares' dollars, as claims kept on the list for a check (meta ema:wiring, open_claim_medicaid_nothing_owed),
++and Ask reads the same count. Where the figure covers the whole share, the item is the share, the same on the list and
++in the drawer, never the claim at the group's rates: its lines and their basis are the plan's own figures, and its hint
++shows each service's figures. A plan whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service
++the plan has no rate of its own for, or a payment before it that no source shows, keeps the claim at its amount from
++before this rule.
+ 
+ A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
+ the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index a62a339c2821fde90f815fee21d3551269325561..59026f050f579fda84230a93d3b862dd6b14e2de 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -11225,8 +11225,13 @@ class Detector:
+                 mr.update(later_answers=how, plan=plan_name, share_cents=share, size_cents=expected, rate_lines=rate_n,
+                           size_by=("share" if share is not None and expected == share else
+                                    "charge" if billed and expected == billed else "rate"))
+-                ev["medicaid_check_first"] = mr
+-                if mr["owed_cents"] <= 0:
++                if rejected or unsent:
++                    # rejected before it reached the plan, or never sent: the plan has no answer to check, and the claim is
++                    # fixed and sent first (the seventh review, NF2), so neither the check's words nor its count
++                    mr = None
++                else:
++                    ev["medicaid_check_first"] = mr
++                if mr is not None and mr["owed_cents"] <= 0:
+                     # counted with the share's dollars (meta ema:wiring) for the Data tab: claims on which the plan's own
+                     # rate finds nothing owed, kept on the list for that check
+                     self.ema_counts["open_claim_medicaid_nothing_owed"] += 1
+diff --git a/tests/test_list_never_answered.py b/tests/test_list_never_answered.py
+index bf5192f45cf3b54b4da866039b9ff0017ee7913d..51b2d37141313c79b439b14df7e533d83e0a1272 100644
+--- a/tests/test_list_never_answered.py
++++ b/tests/test_list_never_answered.py
+@@ -836,6 +836,43 @@ def test_m1_an_answer_of_a_year_whose_lines_show_two_rates_never_lets_the_rule_t
+     s.close()
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", ["rejected", "reached"])
++def test_m1_a_claim_rejected_before_it_reached_the_plan_has_no_answer_of_the_plans_to_check(tmp_path, kind, monkeypatch, case):
++    """The seventh review (NF2): the judges' claim (Medicare paid $79.00 and $58.00, above the plan's $29.00 and $41.00, and
++    left $43.00), and EMA's A/R of April 1 calls it Rejected: it never reached the plan. It is listed under Fix and
++    resubmit at the $43.00 share, as on f6f2d07, and its drawer says to fix and send it again. Its hint said to check the
++    plan's answer before anyone is billed, an answer that cannot exist, and the Data tab counted it among the claims kept
++    for that check. Now a claim rejected before the payer gets neither the check's words nor its evidence, and is not
++    counted. (reached) The control: no rejection, the claim kept for a check as before."""
++    s, lg = m1_world(tmp_path, kind, monkeypatch)
++    if case == "rejected":
++        s.conn.execute("""INSERT INTO ema_ar (file_id, row_no, as_of, claim_id, claim_status, cpt, svc, party, coverage, balance_cents)
++                          VALUES ('ar-nf2', 1, '2026-04-01', ?, 'Rejected', '17000', '2026-03-05', 'insurance', 'secondary', 0)""",
++                       (F.claim_id(77),))
++        s.conn.commit()
++    det, listed, unseen = _run(s, lg, today=TODAY)
++    cid = F.claim_id(77)
++    if case == "reached":
++        _kept_for_a_check(s, det, listed, cid, size=4300, share=4300, plan=MCD_EMA)
++        s.close()
++        return
++    from remitwatch import story
++    s.conn.row_factory = None
++    rows = s.conn.execute("""SELECT finding_id, signal, shortfall_cents, hint, evidence FROM findings WHERE patient_control_number=?
++                             AND COALESCE(stale,0)=0""", (cid,)).fetchall()
++    assert [(r[1], r[2]) for r in rows] == [("REJECTED_PRE_PAYER", 4300)], [(r[1], r[2]) for r in rows]
++    fid, _sig, _size, hint, ev = rows[0]
++    ev = json.loads(ev)
++    assert "medicaid_check_first" not in ev and "medicaid_rate_less_paid" not in ev, ev
++    assert "check the plan's answer" not in hint and "owes $0.00 on this claim" not in hint, hint
++    assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
++    nxt = story.explain(s.conn, fid, today=TODAY)["next_step"]
++    assert nxt["expected_cents"] == 4300 and nxt["action"].startswith("Open the claim in EMA and read the rejection message"), nxt
++    assert not any("Medicaid" in x for x in nxt["steps"]), nxt["steps"]
++    s.close()
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ @pytest.mark.parametrize("case", ["named_full", "unnamed_full", "unnamed_more", "unnamed_less", "no_extra"])
+ def test_m1_an_answer_under_the_plans_name_and_id_that_names_no_state_is_read_by_the_guard(tmp_path, kind, monkeypatch, case):
+-- 
+2.43.0
+

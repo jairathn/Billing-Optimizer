@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:48:52 +0000
+Subject: [PATCH 081/136] The drawer's basis for a patient's credit no longer
+ says the patient paid more than the charge
+
+The second review of 11 Dec 2026 (R2-4): a claim no payer answered whose
+service EMA holds only on the patient's side, where the patient's
+payments and what was taken off their balance come to more than the
+charge, is on Work now as a check of the patient's credit, at $0 from the
+payer. The list said so rightly ("A credit of $7.60 on the patient's
+side ..."), but the drawer's basis for the $0 said "the patient paid the
+claim, and more than its charge", even where the patient paid less than
+the charge and the credit came from what was taken off. A biller reading
+it could refund money the patient never paid.
+
+The basis now says what the rule checked: no payer answered the claim,
+and the patient's side holds more than its charge in payments and what
+was taken off. The rule, its size and its step are unchanged.
+
+Tests (tests/test_list_paid_by_patient.py, file store and compact image):
+the patient paid $120.00 and $90.00 and $10.00 was taken off a $212.40
+charge: Work now at $0, the list's credit $7.60, and the drawer's basis
+no longer says the patient paid the claim. Break check: the old words fail
+the new test on both hosts; restored.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/story.py                | 11 +++++++----
+ tests/test_list_paid_by_patient.py | 21 +++++++++++++++++++++
+ 2 files changed, 28 insertions(+), 4 deletions(-)
+
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 7e5719653891433963cb7da4b17510741176ee65..da1dd77533a944a758152e77d3030ba383d3b5c6 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2461,8 +2461,11 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
+               "patient_open": "what the payer put on the patient when it reprocessed the claim, at most what EMA shows still open",
+               S.PREOP_SIZE: "nothing: pre-op care inside the surgery's global package (the visit's rate only if the note shows a "
+                             "separate new problem, on a corrected claim with 25)",
+-              S.PATIENT_CREDIT_SIZE: "nothing from the payer: the patient paid the claim, and more than its charge (the credit is the "
+-                                     "patient's to refund or apply)"}
++              # (the patient's payments alone may be under the charge: what was taken off their balance can make the credit,
++              # the second review of 11 Dec 2026, R2-4)
++              S.PATIENT_CREDIT_SIZE: "nothing from the payer: no payer answered the claim, and the patient's side holds more than "
++                                     "its charge in payments and what was taken off (the credit is the patient's to refund or "
++                                     "apply)"}
+ 
+ 
+ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: dict, today: str | None) -> dict:
+@@ -3869,8 +3872,8 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+         a, s_, w = _check_first_step(f, fx, st)
+         return a, s_, w, check
+     if rule == S.PATIENT_SIDE_CREDIT_RULE:
+-        # no payer answered the claim and the patient paid more than its charge on EMA's patient side (the review of 11 Dec
+-        # 2026, F6): the patient's credit is the work, never the payer
++        # no payer answered the claim and EMA's patient side holds more than its charge in the patient's payments and what was
++        # taken off their balance (the review of 11 Dec 2026, F6): the patient's credit is the work, never the payer
+         ps = S.paid_on_patient_side(fx)
+         credit = usd(ps["credit"]) if ps else ""
+         # (the dashboard's copy keeps no patient keys, COPY_BLIND_RULES: there the words the run stored say what it found)
+diff --git a/tests/test_list_paid_by_patient.py b/tests/test_list_paid_by_patient.py
+index a293ae5948dead799147131a73e0b66c2e69aa7e..f435af3c7f39ed430a35942871e579fd2083d4a7 100644
+--- a/tests/test_list_paid_by_patient.py
++++ b/tests/test_list_paid_by_patient.py
+@@ -256,6 +256,27 @@ def test_n1_a_patient_who_paid_more_than_the_charge_is_a_credit_to_check_never_c
+     assert (got["state"]["work_state"], got["state"]["rule"]) == ("work_now", "patient_side_credit"), got["state"]
+ 
+ 
++def test_n1_a_credit_made_by_what_was_taken_off_never_says_the_patient_paid_more_than_the_charge(world, tmp_path):
++    """The second review of 11 Dec 2026 (R2-4): the patient paid $120.00 and $90.00 against the $212.40 charge, and $10.00
++    was taken off their balance: a credit of $7.60 on the patient's side, though the patient paid $2.40 less than the
++    charge. The list says the credit and what EMA holds; the drawer's basis for the $0 size said "the patient paid the
++    claim, and more than its charge", which is not so. Both now say what is true: no payer owes the claim, and the patient's
++    side holds more than the charge."""
++    from remitwatch import story
++    store, lg = world
++    cid = n1_world(store, lg, tmp_path, n=47, paid=(120.00, 90.00), adj=10.00)
++    run(store, TODAY_N1)
++    r = n1_item(store, cid)
++    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "patient_side_credit", 0), \
++        (r["state_rule"], r["state_basis"])
++    assert r["state_basis"].startswith("A credit of $7.60 on the patient's side"), r["state_basis"]
++    store.conn.row_factory = None
++    nxt = story.explain(store.conn, r["finding_id"], today=TODAY_N1)["next_step"]
++    assert nxt["expected_cents"] == 0, (nxt["expected_cents"], nxt["expected_basis"])
++    assert "paid the claim" not in nxt["expected_basis"] and "more than its charge" in nxt["expected_basis"], nxt["expected_basis"]
++    assert nxt["expected_basis"].startswith("nothing from the payer: no payer answered the claim"), nxt["expected_basis"]
++
++
+ def test_n1_the_summaries_keep_the_patients_own_postings_no_single_claim_line_takes(world, tmp_path):
+     """What the ledger's summaries keep (ema_patient_side): the patient's own postings with no claim link of a day and code
+     that none of the patient's claim lines has, when a charge is posted there (99214: kept, claim_lines 0), or that two of
+-- 
+2.43.0
+

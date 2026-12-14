@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 10:00:15 +0000
+Subject: [PATCH 130/136] The Medicaid rule's counts take in only claims that
+ stay on the list
+
+The Data tab and Ask say the claims counted by the Medicaid rule (nothing owed
+by the plan's own rate, the two-rate check, the plan's answers that do not show
+the rule) are kept on the Work now list. The rule counted a claim before the
+later steps that can still take it off: another payer's payment, or the plan's
+own payment on an earlier submission of the bill, that covers it. Such a claim
+was not listed and was counted all the same.
+
+The counts are now held until the claim is listed. A test on both store kinds
+covers a claim the plan already paid in full on an earlier submission (not
+listed, not counted), the same under the two-rate check, and a claim it paid in
+part (listed at what is left, counted with its share). The Medicaid paragraph
+in docs/OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                | 11 ++++---
+ remitwatch/detect.py              | 16 +++++++---
+ tests/test_list_never_answered.py | 53 +++++++++++++++++++++++++++++++
+ 3 files changed, 70 insertions(+), 10 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 8eed92cf635c0dbb32e890f7f70b6b51c475d802..91d3a070d48b70c02ce3f0b88b0baf6c058445f4 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -233,11 +233,12 @@ never sent, has no answer of the plan's to check: it gets no such words and is f
+ none of the plan's answers paid more only where every answer of the plan's on file was read against its rate; otherwise
+ it says how many were not read. Where the figure is $0, the Data tab's "Running on its own" panel counts these claims
+ with their shares' dollars, as claims kept on the list for a check (meta ema:wiring, open_claim_medicaid_nothing_owed),
+-and Ask reads the same count. Where the figure covers the whole share, the item is the share, the same on the list and
+-in the drawer, never the claim at the group's rates: its lines and their basis are the plan's own figures, and its hint
+-shows each service's figures. A plan whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service
+-the plan has no rate of its own for, or a payment before it that no source shows, keeps the claim at its amount from
+-before this rule.
++and Ask reads the same count. A claim that a payment already on file covers (another payer's, or the plan's own on an
++earlier submission of the bill) is not listed, and none of the rule's counts takes it in. Where the figure covers the
++whole share, the item is the share, the same on the list and in the drawer, never the claim at the group's rates: its
++lines and their basis are the plan's own figures, and its hint shows each service's figures. A plan whose answers do not
++show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for, or a payment before it
++that no source shows, keeps the claim at its amount from before this rule.
+ 
+ A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
+ the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 59026f050f579fda84230a93d3b862dd6b14e2de..1b32e7b4f75692cccbf26b79bdeb8b5270aa873a 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -11173,6 +11173,10 @@ class Detector:
+                                    f"payer left ${left / 100:,.2f}{paid_}; EMA leaves ${max(0, ev['ema_open_cents']) / 100:,.2f} open "
+                                    "(the rest was written off with no answer from this payer): check the payer's portal before "
+                                    "you send it again or let it go")
++        # the Medicaid rule's counts (meta ema:wiring), {key: the share's cents, or None for a count alone}: added only once
++        # the claim is listed, after the steps below that can still take it off (another payer's or the plan's own earlier
++        # payment covering it), as the Data tab and Ask say they are claims kept on the list (the seventh review, NF1)
++        m_counts: dict[str, int | None] = {}
+         if kind == "medicaid" and (ev.get("sent_as") or cd.get("ema_second")) and expected:
+             # a Medicaid plan as a later payer pays up to its own rate less what the payers before it paid, service by service,
+             # never the whole share they left (its secondary answers pay its allowed amount less that payment, CO-23; the
+@@ -11205,13 +11209,12 @@ class Detector:
+                 # the claim keeps the share because the plan's lines of a year show a code at two rates (the fifth review,
+                 # N4): counted with the share's dollars (meta ema:wiring), so the check's reach can be measured on real data
+                 # before the rule's figures are trusted to take claims off the list (the sixth review, N7)
+-                self.ema_counts["open_claim_medicaid_two_rates"] += 1
+-                self.ema_counts["open_claim_medicaid_two_rates_cents"] += max(0, int(expected if share is None else share))
++                m_counts["open_claim_medicaid_two_rates"] = max(0, int(expected if share is None else share))
+             how = self._medicaid_later_answers(grp, ids=plan_ids, names=plan_names) if mr is not None else None
+             if how is not None and (how["full"] or how["more"] or how["less"] < self.MEDICAID_LATER_MIN):
+                 # the plan's own answers as a later payer do not show that it pays so (or show it pays the whole share, or
+                 # more than its rate less the payment: N1): the size stays the share, as before, counted for the maintainers
+-                self.ema_counts["open_claim_medicaid_rule_unproven"] += 1
++                m_counts["open_claim_medicaid_rule_unproven"] = None
+                 mr = None
+             if mr is not None and (share is None or mr["owed_cents"] < share):
+                 # the rule's figure is below the share the payer before it left (or no share is known to set it against). In
+@@ -11234,8 +11237,7 @@ class Detector:
+                 if mr is not None and mr["owed_cents"] <= 0:
+                     # counted with the share's dollars (meta ema:wiring) for the Data tab: claims on which the plan's own
+                     # rate finds nothing owed, kept on the list for that check
+-                    self.ema_counts["open_claim_medicaid_nothing_owed"] += 1
+-                    self.ema_counts["open_claim_medicaid_nothing_owed_cents"] += max(0, int(expected if share is None else share))
++                    m_counts["open_claim_medicaid_nothing_owed"] = max(0, int(expected if share is None else share))
+                 mr = None
+             if mr is not None:
+                 mr["later_answers"] = how
+@@ -11316,6 +11318,10 @@ class Detector:
+             # sized in part: its size is its lines' own sum, which leaves these out (named with their charges). A size
+             # another figure set (what the payer before it left, the claim's charges) covers every line: nothing left out
+             ev["unsized_lines"] = unsized
++        for count, cents in m_counts.items():
++            self.ema_counts[count] += 1
++            if cents is not None:
++                self.ema_counts[count + "_cents"] += cents
+         if rejected or unsent:
+             made = f" (bill made {sent})" if cd["basis"] == SENT_BILLED else ""
+             title = (f"In EMA's print batch, never sent to {grp}{made}: {label}" if unsent else
+diff --git a/tests/test_list_never_answered.py b/tests/test_list_never_answered.py
+index 51b2d37141313c79b439b14df7e533d83e0a1272..05648cd8c41ba295610b6ef999dc130a2d23e444 100644
+--- a/tests/test_list_never_answered.py
++++ b/tests/test_list_never_answered.py
+@@ -873,6 +873,59 @@ def test_m1_a_claim_rejected_before_it_reached_the_plan_has_no_answer_of_the_pla
+     s.close()
+ 
+ 
++def _paid_on_an_earlier_submission(s, plan: tuple, n: int, paid: float) -> None:
++    """`plan`'s answer, as the second payer, to an earlier submission of claim `n`'s bill (its claim id with C000), paying
++    `paid` in all on its 17000 and 99212 of March 5."""
++    from tests.test_sweep_fix3 import ln, remit
++    half, s5 = round(paid / 2, 2), VISIT.isoformat()
++    remit(s, trace=f"88{n:03d}01", paid_on="2026-03-25", payer=plan[0], payer_id=plan[1], claims=[
++        {"pcn": F.claim_id(n)[:-4] + "C000", "cfi": "MC", "status": "2",
++         "lines": [ln("17000", 110, half, [("OA", "23", 110 - half)], svc=s5),
++                   ln("99212", 120, paid - half, [("OA", "23", 120 - paid + half)], svc=s5)]}])
++    s.conn.commit()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", ["nothing_owed_paid_all", "two_rates_paid_all", "nothing_owed_paid_part"])
++def test_m1_the_medicaid_counts_are_only_of_claims_that_stay_listed(tmp_path, kind, monkeypatch, case):
++    """The seventh review (NF1): the Data tab and Ask say the claims the Medicaid rule counts stay on the Work now list, but
++    the rule counted a claim before the later steps that can still drop it. (nothing_owed_paid_all) The judges' claim
++    (the plan's own rate finds $0 owed on the $43.00 share), and the plan paid $43.00 on an earlier submission of the same
++    bill: that payment covers the claim's size, so it is not listed (as on f6f2d07), and it was still counted among the
++    claims kept on the list for a check. (two_rates_paid_all) The same with a plan whose 2026 lines show the 99212 at two
++    rates and a $16.25 share the plan paid on an earlier submission: counted as a claim the two-rate check kept at the
++    share. Now neither is counted. (nothing_owed_paid_part) The control: the plan paid $20.00 on the earlier submission,
++    the claim is listed at the $23.00 left, as on f6f2d07, and counted with its $43.00 share."""
++    if case == "two_rates_paid_all":
++        s, lg = m1_world(tmp_path, kind, monkeypatch, n=98, second=ANM, first_paid=(30.00, 35.00), contractual=(72.50, 76.25),
++                         left="16.25", later=None, second_ema=AKY_EMA, cc="PPO", sent_to=ANM_KY)
++        m1_later(s, tmp_path, ANM, full=False, rows=M1_ALL_ZERO, cc="PPO")
++        low_own(s, tmp_path, plan=ANM, n=10, rates=("38.00", "29.00"))
++        _paid_on_an_earlier_submission(s, ANM, 98, 16.25)
++        n = 98
++    else:
++        s, lg = m1_world(tmp_path, kind, monkeypatch)
++        _paid_on_an_earlier_submission(s, MCD, 77, 43.00 if case == "nothing_owed_paid_all" else 20.00)
++        n = 77
++    det, listed, unseen = _run(s, lg, today=TODAY)
++    cid = F.claim_id(n)
++    from remitwatch import selfcheck
++    panel = selfcheck.panel(s.conn)
++    if case.endswith("paid_all"):
++        assert cid not in listed and det.ema_counts.get("open_claim_own_payer_paid_all") == 1, dict(det.ema_counts)
++        assert not any(det.ema_counts.get(k) for k in ("open_claim_medicaid_nothing_owed", "open_claim_medicaid_nothing_owed_cents",
++                                                       "open_claim_medicaid_two_rates", "open_claim_medicaid_two_rates_cents")), \
++            dict(det.ema_counts)
++        assert panel.get("medicaid_nothing_owed") is None, panel.get("medicaid_nothing_owed")
++        s.close()
++        return
++    item = listed.get(cid)
++    assert item is not None and item["shortfall_cents"] == 2300, (item and item["shortfall_cents"], dict(det.ema_counts))
++    assert panel.get("medicaid_nothing_owed") == {"n": 1, "cents": 4300}, panel.get("medicaid_nothing_owed")
++    assert det.ema_counts.get("open_claim_medicaid_nothing_owed_cents") == 4300, dict(det.ema_counts)
++    s.close()
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ @pytest.mark.parametrize("case", ["named_full", "unnamed_full", "unnamed_more", "unnamed_less", "no_extra"])
+ def test_m1_an_answer_under_the_plans_name_and_id_that_names_no_state_is_read_by_the_guard(tmp_path, kind, monkeypatch, case):
+-- 
+2.43.0
+

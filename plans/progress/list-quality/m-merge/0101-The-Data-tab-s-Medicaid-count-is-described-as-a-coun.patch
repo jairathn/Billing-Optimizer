@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 01:37:11 +0000
+Subject: [PATCH 101/136] The Data tab's Medicaid count is described as a
+ count, and the second review is dated 11 Dec
+
+The answer to the second review of 11 Dec 2026 (R2-3) left two wording slips,
+which its re-review named. The docstring of selfcheck.medicaid_nothing_owed
+still said the Data tab's panel names the claims the Medicaid rule does not
+chase; it counts them with their dollars and names none. The panel test's
+docstring dated the second review to 13 Dec, where the round's other commits
+say 11 Dec. Words only: no rule, figure or page changes.
+
+Naming each claim on a page is still not built: it needs the claims' keys kept
+where the dashboard's copy reads them (never in meta ema:wiring, which goes
+into the diagnostic bundle) and a place on a page to show them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py           | 5 +++--
+ tests/test_list_never_answered.py | 2 +-
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index dcbbe3d752c7ee7f7f653f8d974139531c450a2f..473d8ddf0ae81fd9791f423d7bdcc613eb2a9dc5 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -9246,8 +9246,9 @@ def medicaid_nothing_owed(conn: sqlite3.Connection) -> dict | None:
+     """The claims to a Medicaid plan as a later payer the newest analysis did not chase: the plan's own rate less what the
+     payers before it paid is $0 on every service, and its own answers as a later payer show it pays so (detection's
+     _emit_open_claim: meta ema:wiring counts open_claim_medicaid_nothing_owed and its _cents, the shares those claims
+-    carried). Money no list shows, retired by its rule: the Data tab's panel names it with its dollars (the review of 11
+-    Dec 2026, F5). {'n', 'cents'}, or None when there is none. Read from meta, so the dashboard's copy shows it too."""
++    carried). Money no list shows, retired by its rule: the Data tab's panel counts those claims with their dollars and
++    names none of them (the review of 11 Dec 2026, F5, and the second review's R2-3). {'n', 'cents'}, or None when there is
++    none. Read from meta, so the dashboard's copy shows it too."""
+     return _wiring_count(conn, "open_claim_medicaid_nothing_owed")
+ 
+ 
+diff --git a/tests/test_list_never_answered.py b/tests/test_list_never_answered.py
+index ed01a735525b08eeb2b499e57a13f7faca6a2bfc..8e08f61e180f7a6756beb674a963724d4feedaf7 100644
+--- a/tests/test_list_never_answered.py
++++ b/tests/test_list_never_answered.py
+@@ -356,7 +356,7 @@ def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path
+     """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
+     page. The Data tab's "Running on its own" panel counts the claims and the shares they carried, from the run's own count
+     (meta ema:wiring, so the dashboard's copy shows it too), and Ask reads the same figure. The panel names no claim, and
+-    the biller's guide says so instead of promising names it does not give (the second review of 13 Dec 2026, R2-3)."""
++    the biller's guide says so instead of promising names it does not give (the second review of 11 Dec 2026, R2-3)."""
+     from remitwatch import ask_status, selfcheck
+     s, lg = m1_world(tmp_path, kind, monkeypatch)
+     det, listed, unseen = _run(s, lg, today=TODAY)
+-- 
+2.43.0
+

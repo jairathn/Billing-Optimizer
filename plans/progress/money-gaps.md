@@ -286,6 +286,46 @@ notes-only commits. None of it is on main. The session works in a second checkou
 - 10:15 UTC: merge batch A is set (args r22/batch_a_args.json): list/amounts (647e92c7), s5/denials_writeoffs
   (62d9017b), list/unposted (995a22b2); list/patient follows in its own batch if its last review accepts it. It starts
   at the five-hour reset (11:10 UTC): at 10:08 the window was at 84 percent (seven-day 60 percent).
+- 11:09 UTC: patient's last round (wf_f8e4d072-0a7; r22/run14_*.json): five commits (4c7d46a2 the guard reads the
+  unnamed and split-year answers; a6c964bb nothing sized below the share in release 1, the rule's figure shown as a
+  check; 35354be0 no check on a claim rejected before the plan; 1887187e counts only of listed claims; 13aef42d no
+  'none paid more' when an answer was not read). Review ACCEPT at 13aef42d, nothing left out. Lows for release 2: N7
+  (measure the two-rate count), NL1 (a part-owed claim keeps main's pooled-rate figure below the plan's own; fix:
+  max(main's figure, min(share, rule's figure))), NL2 (the hint's 'its amount' names the size before another payment
+  is taken off). list/patient joins batch A, merged last.
+- 11:10 UTC: merge batch A started (wf_9ca8e46e-b50, merge_batch3.js, args r22/batch_a_args.json): list/amounts,
+  s5/denials_writeoffs, list/unposted, list/patient into merge/money-gaps at c1ac2a49, with the review of batch B's
+  fix2 (3b202706, 5401c42b, c1ac2a49) beside it; then review and fix rounds ending on a review (up to 3).
+- 11:30 UTC: an early measure of batch B's head c1ac2a49 on world3 (m_b_c1ac2a49, against m_main; cycles 1110 s): Work
+  now 2513 -> 2511 items, shortfall $276,688 -> $260,495, sort value $143,181 -> $141,953; 9 left, 7 joined, 47
+  changed. Judge's gold: R 107 kept, W 14 still listed (unposted-1 6, patient-1 3, patient-2 1, amounts-2 2, states-2
+  2; unposted and patient are in batch A) and 2 gone, S 24 kept and 2 left, A 8 now right and 3 still off, U 2. The
+  two S items that left Work now (gold_check's CHECK lines) are the ones list/states' judge-driven commits retire on
+  purpose: one (states-2, 59970fd and 4c9bb32: an answered reprocessing request is lost once its windows close) and
+  the other (states-3, c300400: the payer's reprocessing never restarts the original window). Self-audit: lines with
+  money still recoverable that have an item or a decision 50.7% -> 64.3% (1771 listed of 4031 -> 1866 of 3589; held by
+  a reason 540 -> 685), missed $103,713 -> $70,971; precision 97.62% -> 97.68%, possible waste $19,291 -> $5,537 (52
+  -> 51 lines). The copy was not kept (no KEEP_COPY): the release measure keeps it.
+- 13:05 UTC: batch A (wf_9ca8e46e-b50) mid-run. The merger merged all four: 68d5f8b4 list/amounts, 48a4143a
+  s5/denials_writeoffs, 80bcf2b2 list/unposted, 287a940e list/patient, then 0da1217d (docs: AUDIT_GAPS entry names
+  every version 4 audit rule); it is running the affected tests on two Pythons. The pre-review of batch B's fix2
+  (3b202706, 5401c42b, c1ac2a49) said FIX with a high: 5401c42b's other-year exception skips the year's middle for a
+  plan filed MC whose rate kind is Medicare-priced (Medicare Advantage), so Medicare's fee sizes it; guard `and
+  self._rate_kind(l) not in MEDICARE_PRICED`. fix:pre runs after the merger, then up to 3 reviews. Usage 13:02:
+  five-hour 18%, seven-day 64%.
+- 14:25 UTC: batch A (wf_9ca8e46e-b50) ACCEPT at 319488a3, 0 high or medium open (result: r22/run15_batch_a.json).
+  Merges 68d5f8b4 list/amounts, 48a4143a s5/denials_writeoffs (amended once by the merger before merge 3: the s5 G2211
+  test now expects one line, as selfcheck._one_service counts one service under two bills once), 80bcf2b2
+  list/unposted, 287a940e list/patient; docs 0da1217d. The pre-review of batch B's fix2 found A (high: the Medicaid
+  other-year order skipped the middle for a plan filed MC priced at Medicare Advantage rates), B (medium: the order
+  reached every Medicaid denial, not only rule 8) and C (low: File by for two rows); fix:pre answered them in 76f4be8c
+  (the order only on rule 8's own_only copy, never a MEDICARE_PRICED rate kind; a separate rank cache), 0636cc1f (C in
+  words) and 319488a3 (docs). Review 1 accepted with two lows: L1 (rule 8's CO-147 lines take the own_only copy, so
+  another year's agreeing amounts call a paid CO-147 line short; docs claim otherwise) and L2 (the merger's report
+  named clean merges as hand-resolved; reporting only). Lead's decision: answer L1 before release 1 by option (b),
+  narrowly (CO-147 keeps the year's middle first; docs say truthfully what a CO-147 line can be sized by): round
+  wf_3dcc9aab-e6b (args r22/l16_args.json, answer then up to 2 reviews). Beside it the measure of 319488a3 runs with
+  KEEP_COPY=1 into the private folder's m_a_319488a3 (log r22/measure_a_319488a3.log).
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 
