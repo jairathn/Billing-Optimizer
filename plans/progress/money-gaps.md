@@ -509,6 +509,12 @@ here, 11 Dec" hold each step with its numbers. Release 2 is everything else:
   wip/scratch/workflows/ (list_round_r22.js, release_review.js). A newer private download
   (remitwatch_private_2026-12-14.tar.gz: the one of 11 Dec, the merged word lists, the private tools with the 12 real
   figures, release 1's measure outputs) is for the owner to keep.
+- 22:28 to 23:45 UTC: the four environments on the release tree aba67fa9 (shard.sh, 3 shards): python3 3.13/SQLite
+  3.53, 14,384 passed, 40 skipped, 1 xfailed, 0 failed; the pinned libraries (fastapi 0.165.2, starlette 1.10.0) the
+  same; py312 3.12.3/SQLite 3.45.1 the same; py311 3.11.1/SQLite 3.40.0, 13,110 passed, 863 skipped, 1 xfailed, 286
+  failed and 146 errors, every one of the 432 failure sections naming serialize/deserialize. The node checks on the
+  release tree: 79 of 79 and 143 of 143. Main is still 92ec0681 (the scans compared with it). Every check of the owner's
+  rule has passed: release 1 goes to main as one commit whose tree is the branch head's without the two patch folders.
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 

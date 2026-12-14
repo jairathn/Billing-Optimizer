@@ -63,8 +63,12 @@ and its fix reviewed. One fix was left out (amounts-3, below).
   wrong, 11 are gone and 5 still listed ($76.76 in all); of 11 with the wrong amount, 10 are right now; of 26 with the
   wrong step, 23 are kept and 3 left the list on purpose (two wait for a window, one for EMA to post the first
   payment, as the judge's own step says).
-- The four environments on the release tree, the node checks (79 of 79, 143 of 143), the private-word and id scans and
-  the scan for main's real figures: see the progress file's notes of 14 Dec, 22:05 on.
+- The whole suite on the release tree: 14,384 passed, 40 skipped, 1 xfailed, 0 failed with Python 3.13 (SQLite 3.53),
+  the same with the pinned libraries and with Python 3.12 (SQLite 3.45); with Python 3.11 (SQLite 3.40) 13,110 passed
+  and all 432 failures and errors are the tests that serialize a store image (that local build has no
+  Connection.serialize; Vercel's has). The node checks: 79 of 79 and 143 of 143. The scans of the release diff: no
+  private word, no name of the store's, of its ids only the plain words unknown and champva; none of the 12 real
+  figures main held beyond what main has.
 
 **How it goes to main:** one new commit on main (git commit-tree, parent main), never the branch's history. Its tree is
 the branch head's without `plans/progress/list-quality/` and `plans/progress/money-gaps/`: those two folders hold the
