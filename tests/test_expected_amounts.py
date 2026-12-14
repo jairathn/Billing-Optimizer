@@ -934,6 +934,46 @@ def test_a_denied_procedure_its_own_answer_priced_as_a_first_is_not_cut_by_the_d
     w.store.close()
 
 
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("cas, words, absent", [
+    ("CAS*CO*45*70.00~CAS*OA*4*112.00~", ["the payer's own price on this answer, $112.00", "the charge of $182.00",
+                                          "contractual reduction (CO-45) of $70.00"], ["CO-59"]),
+    ("CAS*CO*45*70.00~CAS*CO*59*56.00~CAS*OA*4*56.00~", ["the payer's own price on this answer, $56.00", "the charge of $182.00",
+                                                         "contractual reduction (CO-45) of $70.00",
+                                                         "multiple-procedure cut (CO-59) of $56.00"], []),
+])
+def test_a_priced_denials_proof_names_every_cut_of_its_price_to_the_cent(tmp_path, kind, cas, words, absent):
+    """Merge batch C's review (L1, 14 Dec 2026): a 17111 charged $182.00 that its answer priced at $56.00 ($70.00 contractual
+    reduction, CO-45, and a $56.00 multiple-procedure cut, CO-59, the rest denied) is sized at $56.00, rightly, but its proof
+    said only "the charge less its contractual reduction (CO-45)": $182.00 less $70.00 is $112.00, so a person could not
+    check the item to the cent. The item's basis and the drawer's both name the charge and each cut with its amount. The
+    basis it is held below keeps the payer's name as written ("Anthem", never "anthem")."""
+    from remitwatch import story
+    w = World(tmp_path, kind)
+    w.remit(usual("17111", "182.00", "124.60", 100) + usual("11313", "250.00", "156.20", 150), "20260320")
+    lines = sv("11313", "250.00", "156.20", 1, "CAS*CO*45*93.80~", DOS, allowed="156.20") + sv("17111", "182.00", "0.00", 1, cas, DOS, mods="59")
+    w.remit([clm("CB0000760C017", "1", "432.00", "156.20", lines, who=who(760), payer_ctl="DN760", dos=DOS)], "20260420")
+    w.run()
+    got = w.rows("patient_control_number='CB0000760C017' AND procedure_code='17111'")
+    assert len(got) == 1
+    basis = ev(got[0])["basis"]
+    print(basis)
+    for x in words:
+        assert x in basis, (x, basis)
+    for x in absent:
+        assert x not in basis, (x, basis)
+    assert "anthem" not in basis, basis
+    nxt = story.explain(w.store.conn, got[0]["finding_id"], today="2026-09-01")["next_step"]
+    drawer = nxt.get("expected_basis") or ""
+    print(drawer)
+    assert nxt["expected_cents"] == got[0]["shortfall_cents"]
+    for x in words[1:]:
+        assert x in drawer, (x, drawer)
+    for x in absent:
+        assert x not in drawer, (x, drawer)
+    w.store.close()
+
+
 AETNA = {"payer": "AETNA", "payer_id": "AETTEST"}
 
 
