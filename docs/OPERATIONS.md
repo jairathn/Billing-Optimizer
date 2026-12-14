@@ -920,23 +920,37 @@ dropped.
   it is counted in the lines with its charge, never in the dollars ("U lines have no usual payment on file to size them
   ($C charged)"), and a denial of such a code that was part paid is counted apart, never judged.
 - **Denials.** The payer's newest answer pays nothing with a denial reason, on the line or written at the claim's
-  level for a line with none of its own (a claim denied as a whole, status 4, too). Each unit the answer denied counts
-  at the usual payment (two lesions of one code on one date are two units), and money the same answer paid on another
-  line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is no unit of its own).
+  level for a line with none of its own (a claim denied as a whole, status 4, too). CO-42 (charges above the payer's
+  fee schedule) and B6 (a cut for the type of clinician) cut a price beside what the payer allowed: paid, or put on
+  the patient or a next payer. Alone on a first payer's line that paid nothing and put nothing on either, they refused
+  the whole line, and it counts as a denial, as detection lists it. Each unit the answer denied counts at the usual
+  payment (two lesions of one code on one date are two units), and money the same answer paid on another line of the
+  code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is no unit of its own).
   Nor is a copy of a service that an answer of the same payer still allows on any claim of the bill (paid, or put on
   the patient's deductible, coinsurance or copay), unless the claim file (837) billed more lines of the code that day
   than those answers allow (a second lesion denied as the first's duplicate). What came back and what a later answer
   put on the patient (a claim sent again and allowed: part paid, the rest on the deductible) settle it together at 80%
   of the usual amount; short of that, it is worth what both leave of the usual amount, as the patient's share is never
   the payer's money. EMA's automatic write-off is read the same way: its reasons as a denial's (a line with only
-  routine reasons, CO-42 or B6, is no denial), what the payer put on the patient's share (the 835's, or what EMA's
-  allowed amount leaves beyond the insurance money) settles it with what came in, and a line whose charge EMA reversed
-  (a claim voided) is no money. An automatic write-off is dated and sized by the payer that denied it (the payer EMA
-  posted the denial's reasons under on the day of the first denial; of two, the one whose reasons hold more money),
-  never by EMA's primary payer when that is another payer group: its window, its usual payment and its own rules. Its
-  window runs from the payer's 835 when the check EMA posted on the day of the first denial, under the payer that
-  denied, is matched exactly to an 835 that answered the service (the newer of two), as detection dates its item;
-  another payer's 835 posted that day never dates it, and EMA's posting dates the line otherwise. When Medicaid, the
+  routine reasons is no denial, and CO-42 or B6 alone refused the whole line only where nothing was paid and nothing put
+  on the patient or a next payer, by the 835s or by EMA's own postings), what the payer put on the patient's share (the
+  835's, or what EMA's allowed amount leaves beyond the insurance money, as far as EMA left that money on the patient's
+  side: paid by the patient, adjusted there or still owed) settles it with what came in, and a line whose charge EMA
+  reversed (a claim voided) is no money. A visit the payer priced and denied (bundled into a procedure paid the same
+  day, say) with nothing put on the patient left the patient nothing once EMA wrote it off: its allowed amount is the
+  money denied, and the line counts, as detection lists it. A line whose charge EMA posted before its Production
+  report begins has no charge row, so what the charge left on the patient's side cannot be read. There, EMA's allowed
+  amount beyond the insurance money is the patient's only where EMA posted a patient's share (the deductible, say)
+  under the payer that denied the line; otherwise none of it is. A share the first payer put on the patient never
+  settles a second payer's denial of it. Detection's check of EMA's automatic write-offs (C5) leaves out such a line,
+  as its charge reads $0, so with no 835 on file a denial the audit counts there is a gap with no item. An automatic
+  write-off is dated and sized by the payer
+  that denied it (the payer EMA posted the denial's reasons under on the day of the first denial; of two, the one
+  whose reasons hold more money), never by EMA's primary payer when that is another payer group: its window, its usual
+  payment and its own rules. Its window runs from the payer's 835 when the check EMA posted on the day of the first
+  denial, under the payer that denied, is matched exactly to an 835 that answered the service (the newer of two), as
+  detection dates its item; another payer's 835 posted that day never dates it, and EMA's posting dates the line
+  otherwise. When Medicaid, the
   claim's second payer on file, denied the share the first payer left, the line counts only up to Medicaid's own rate,
   since Medicaid owes nothing beyond it: at Medicaid's usual payment less what came in, and not at all when the first
   payer paid that much. That share is never read as the patient's there, since a Medicaid member is never billed for it.
@@ -972,7 +986,10 @@ dropped.
   fee, and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters
   MM13473): neither is counted, as a denial or as EMA's automatic write-off. A G2211 its payer denies under its G2211
   policy, or EMA wrote off, is held by the owner's G2211 question for that payer and year, on the owner's line while
-  it is open.
+  it is open. In a group of many payers (the self-funded plans' administrators, the Medicare supplement carriers) each
+  payer has its own question, named as its 835s name it, so a G2211 EMA wrote off is held by the question of the payer
+  the service's newest 835 of that group names (EMA's payer list can spell an administrator another way). With no 835
+  of the service on file, EMA's name is all there is, and a name no question carries leaves the line a gap.
 - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate
   for the code that year (one amount on at least 60% of at least 8 lines) by more than $2 and 3%, at an amount the
   payer does not pay regularly (a tenth of its lines: another schedule) and that is not a known cut (a PA or NP's 85%,
