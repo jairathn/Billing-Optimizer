@@ -110,35 +110,46 @@ def m1_later(s, tmp_path, plan: tuple, *, full: bool, start: int = 600, rows: tu
                                          paid=paid, left=share) for i, (code, charge, paid, share) in enumerate(rows)], "20260425")
 
 
-def _kept_for_a_check(s, det, listed, cid: str, *, size: int, share: int, plan: str) -> dict:
-    """The Medicaid rule finds nothing owed on the claim (the plan's own rate less what the payers before it paid is $0 on
-    every service). Release 1 never takes the claim off the list for it (the lead's decision of 14 Dec 2026): it stays
-    listed as before the rule, at `size` (the share, or the claim at its payer group's rate where that is lower, as on
-    f6f2d07), never retired and never sized at $0, on the list and in the drawer alike. Its hint says what the plan's own
-    rate shows and that a person checks the plan's answer before anyone is billed; the drawer's next step says it first.
-    The run counts it with the `share`'s dollars (meta ema:wiring) for the Data tab. Returns the item's evidence."""
+def _kept_for_a_check(s, det, listed, cid: str, *, size: int, share: int, plan: str, owed: int = 0) -> dict:
+    """The Medicaid rule's figure is below the share the payer before it left: the plan's own rate less what the payers
+    before it paid is `owed` ($0 on every service, or a part). In release 1 the rule sizes nothing below the share (the
+    lead's decision of 14 Dec 2026): the claim stays listed as before the rule, at `size` (as on f6f2d07: the `share`, or
+    the claim at its payer group's rates where that is lower), never retired and never at the rule's figure, on the list
+    and in the drawer alike. Its hint says what the plan's own rate shows, on how many of its remittance lines, what the
+    amount is, and that a person checks the plan's answer before anyone is billed; the drawer's next step says it first.
+    Where the rule finds nothing owed, the run counts it with the `share`'s dollars (meta ema:wiring) for the Data tab.
+    Returns the item's evidence."""
     item = listed.get(cid)
     fid = _fid("837_OPEN_CLAIM", cid)
     assert item is not None, (dict(det.ema_counts), det.retired.get(fid))
     assert det.retired.get(fid) is None, det.retired.get(fid)
-    assert item["shortfall_cents"] == size, (item["shortfall_cents"], item["hint"])
+    assert item["shortfall_cents"] == size and item["work_state"] == "work_now", (item["shortfall_cents"], item["hint"])
     ev = json.loads(item["evidence"])
     assert "medicaid_rate_less_paid" not in ev, ev["medicaid_rate_less_paid"]
     mc = ev.get("medicaid_check_first")
-    assert mc and mc["owed_cents"] == 0 and str(mc["plan"]).upper() == plan.upper() and all(r[4] == 0 for r in mc["lines"]), mc
+    assert mc and mc["owed_cents"] == owed and str(mc["plan"]).upper() == plan.upper(), mc
+    assert (mc["share_cents"], mc["size_cents"], mc["size_by"]) == (share, size, "share" if size == share else "rate"), mc
+    assert owed or all(r[4] == 0 for r in mc["lines"]), mc["lines"]
     plan = mc["plan"]           # (the name the claim was sent to, as the 837 or EMA spells it)
-    assert f"By its own rate on its own remittances, {plan} owes $0.00 on this claim" in item["hint"], item["hint"]
+    assert f"By its own rate on its own remittances, {plan} owes ${owed / 100:,.2f} on this claim" in item["hint"], item["hint"]
+    assert (f"less than the ${share / 100:,.2f} share" in item["hint"]) == bool(owed), item["hint"]
+    assert "its rates read on its own remittances: " in item["hint"], item["hint"]
     assert "It stays on the list for a person to check the plan's answer before anyone is billed" in item["hint"], item["hint"]
-    assert det.ema_counts["open_claim_medicaid_nothing_owed"] == 1, dict(det.ema_counts)
-    assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == share, dict(det.ema_counts)
+    assert f"its amount, ${size / 100:,.2f}, is " in item["hint"] and "as before this rule" in item["hint"], item["hint"]
+    if owed:
+        assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
+    else:
+        assert det.ema_counts["open_claim_medicaid_nothing_owed"] == 1, dict(det.ema_counts)
+        assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == share, dict(det.ema_counts)
     from remitwatch import story
     s.conn.row_factory = None
     fid_ = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number=? AND signal='NO_ANSWER'", (cid,)).fetchone()[0]
     nxt = story.explain(s.conn, fid_, today=TODAY)["next_step"]
     assert nxt["expected_cents"] == size, (nxt["expected_cents"], nxt["expected_basis"])
-    assert mc["share_cents"] == size and nxt["expected_basis"].startswith("the share the payer before it left the patient"), \
-        (mc.get("share_cents"), nxt["expected_basis"])
-    assert nxt["action"].startswith(f"Check first: by its own rate, {plan} owes $0 on this claim"), nxt["action"]
+    assert nxt["expected_basis"].startswith("the share the payer before it left the patient" if size == share else
+                                            "the claim at "), nxt["expected_basis"]
+    owe = f"${owed / 100:,.2f}" if owed else "$0"
+    assert nxt["action"].startswith(f"Check first: by its own rate, {plan} owes {owe} on this claim"), nxt["action"]
     assert "before anyone is billed" in nxt["steps"][0] and "a Medicaid member is not billed for it" in nxt["steps"][0], nxt["steps"]
     return ev
 
@@ -162,24 +173,20 @@ def test_m1_a_medicaid_second_payer_whose_rate_is_below_the_first_payment_owes_n
 @pytest.mark.parametrize("kind", KINDS)
 def test_m1_a_service_the_first_payer_paid_nothing_on_leaves_the_medicaid_rate_owed(tmp_path, kind, monkeypatch):
     """Control that stays listed: Medicare paid $0.00 of the 17000 (its allowed amount went to the deductible) and $58.00
-    of the 99212, leaving $113.00 on the patient. The Medicaid plan owes its own rate of the 17000 ($29.00) and nothing of
-    the 99212: the item is $29.00, never the whole $113.00, and its hint shows each service's figures."""
+    of the 99212, leaving $113.00 on the patient. By the plan's own rates it owes the 17000's $29.00 and nothing of the
+    99212, and the hint shows each service's figures. The item was $29.00. In release 1 the rule sizes nothing below the
+    share (the lead's decision of 14 Dec 2026): the item is $70.00, the claim at its payer group's rates as on f6f2d07
+    (below the $113.00 share), on the list and in the drawer, and a person checks the plan's answer first."""
     s, lg = m1_world(tmp_path, kind, monkeypatch, n=78, first_paid=(0.00, 58.00), contractual=(21.00, 38.00), left="113.00")
     det, listed, unseen = _run(s, lg, today=TODAY)
     item = listed.get(F.claim_id(78))
     assert item is not None, dict(det.ema_counts)
-    assert item["shortfall_cents"] == 2900, item["shortfall_cents"]
-    ev = json.loads(item["evidence"])
-    mr = ev["medicaid_rate_less_paid"]
-    assert (mr["owed_cents"], mr["source"]) == (2900, "ema"), mr
-    assert [r[0] for r in mr["lines"]] == ["17000", "99212"] and [r[4] for r in mr["lines"]] == [2900, 0], mr["lines"]
-    assert "17000 $29.00 less $0.00 paid: $29.00" in item["hint"] and "$29.00 in all" in item["hint"], item["hint"]
-    from remitwatch import story
-    s.conn.row_factory = None
-    fid = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number=? AND signal='NO_ANSWER'",
-                         (F.claim_id(78),)).fetchone()[0]
-    nxt = story.explain(s.conn, fid, today=TODAY)["next_step"]
-    assert nxt["expected_cents"] == 2900, (nxt["expected_cents"], nxt["expected_basis"])
+    # release 1 (the lead's decision of 14 Dec 2026): the rule sizes nothing below the share; listed as on f6f2d07
+    ev = _kept_for_a_check(s, det, listed, F.claim_id(78), size=7000, share=11300, plan=MCD_EMA, owed=2900)
+    mc = ev["medicaid_check_first"]
+    assert mc["source"] == "ema", mc
+    assert [r[0] for r in mc["lines"]] == ["17000", "99212"] and [r[4] for r in mc["lines"]] == [2900, 0], mc["lines"]
+    assert "17000 $29.00 less $0.00 paid: $29.00" in item["hint"], item["hint"]
     s.close()
 
 
@@ -326,8 +333,10 @@ def test_m1_in_a_group_of_many_plans_the_claim_is_sized_at_the_plans_own_rate_ne
     group's rate was $20.00: the claim was retired at $0, off every list with its $16.25 counted, on another plan's rate.
     (answers_less) Teststate's four answers as a later payer (M1_LATER): read at the group's $20.00, its $10.00 on the
     99212 Medicare paid $31.00 of was not its rate less the payment. (answers_all_zero) its four answers all paid $0.00.
-    Now the claim is sized at Teststate's own rates: $6.00 on the list and in the drawer, and the hint names Teststate
-    Medicaid, not the group, as the plan whose rate it is. (alone) The control: Teststate alone in the group, the same."""
+    Now the claim is priced at Teststate's own rates, $6.00, and the hint names Teststate Medicaid, not the group, as the
+    plan whose rate it is. (alone) The control: Teststate alone in the group, the same. In release 1 the rule sizes
+    nothing below the share (the lead's decision of 14 Dec 2026): the $6.00 is the hint's and the drawer's check, and the
+    item stays at the $16.25 share, as on f6f2d07, on the list and in the drawer."""
     s, lg = m1_world(tmp_path, kind, monkeypatch, n=88, first_paid=(30.00, 35.00), contractual=(72.50, 76.25), left="16.25",
                      later=None)
     m1_later(s, tmp_path, MCD, full=False, rows=M1_ALL_ZERO if case == "answers_all_zero" else M1_LATER)
@@ -337,18 +346,12 @@ def test_m1_in_a_group_of_many_plans_the_claim_is_sized_at_the_plans_own_rate_ne
     cid = F.claim_id(88)
     item = listed.get(cid)
     assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", cid)))
-    assert item["shortfall_cents"] == 600, (item["shortfall_cents"], item["hint"])
-    assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
-    mr = json.loads(item["evidence"])["medicaid_rate_less_paid"]
+    # release 1 (the lead's decision of 14 Dec 2026): the rule sizes nothing below the share; listed as on f6f2d07
+    mr = _kept_for_a_check(s, det, listed, cid, size=1625, share=1625, plan=MCD_EMA, owed=600)["medicaid_check_first"]
     assert [r[2] for r in mr["lines"]] == [2900, 4100] and [r[4] for r in mr["lines"]] == [0, 600], mr["lines"]
     assert mr["later_answers"]["less"] == 4 and mr["owed_cents"] == 600, mr
-    assert "as a medicaid plan, teststate medicaid pays up to its own rate" in item["hint"].lower(), item["hint"]
-    assert "99212 $41.00 less $35.00 paid: $6.00" in item["hint"] and "$6.00 in all" in item["hint"], item["hint"]
-    assert "its rate read on its own remittances, never another plan's of Medicaid (other)" in item["hint"], item["hint"]
-    from remitwatch import story
-    s.conn.row_factory = None
-    fid = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number=? AND signal='NO_ANSWER'", (cid,)).fetchone()[0]
-    assert story.explain(s.conn, fid, today=TODAY)["next_step"]["expected_cents"] == 600
+    assert "by its own rate on its own remittances, teststate medicaid owes $6.00" in item["hint"].lower(), item["hint"]
+    assert "99212 $41.00 less $35.00 paid: $6.00" in item["hint"], item["hint"]
     s.close()
 
 
@@ -434,9 +437,11 @@ def test_m1_a_companys_medicaid_plans_of_two_states_in_one_group_are_each_priced
     told apart only by the plan they name (KENTUCKY MEDICAID, INDIANA MEDICAID), and the 837 sent the claim to Anthem
     Kentucky Medicaid under that payer id: a line that names Indiana's plan is never the Kentucky plan's own.
     (shared_id_other_states_answer) The same, and the Indiana plan's one answer as a second payer paid Medicare's whole
-    share: Indiana's answer never stops Kentucky's rule. In each the claim is $6.00 on the list and in the drawer, and the
-    hint names Anthem Kentucky Medicaid. (state_not_said) Under the shared name and id, the 837 names no state: nothing
-    tells which state's lines are the plan's, so no rate is read and the claim keeps the $16.25 share."""
+    share: Indiana's answer never stops Kentucky's rule. In each the plan's own rate shows $6.00 owed, and the hint names
+    Anthem Kentucky Medicaid. In release 1 the rule sizes nothing below the share (the lead's decision of 14 Dec 2026): the
+    item stays at the $16.25 share, as on f6f2d07, with the $6.00 as the check. (state_not_said) Under the shared name and
+    id, the 837 names no state: nothing tells which state's lines are the plan's, so no rate is read and the claim keeps
+    the $16.25 share."""
     shared = case.startswith("shared_id") or case == "state_not_said"
     plan, cc = (ANM, "KENTUCKY MEDICAID") if shared else (AKY, "PPO")
     ema = "Anthem Medicaid Testplan" if case == "state_not_said" else AKY_EMA
@@ -461,13 +466,12 @@ def test_m1_a_companys_medicaid_plans_of_two_states_in_one_group_are_each_priced
         assert _drawer_expected(s, cid) == 1625
         s.close()
         return
-    assert item["shortfall_cents"] == 600, (item["shortfall_cents"], item["hint"])
-    mr = ev["medicaid_rate_less_paid"]
+    # release 1 (the lead's decision of 14 Dec 2026): the rule sizes nothing below the share; listed as on f6f2d07
+    mr = _kept_for_a_check(s, det, listed, cid, size=1625, share=1625, plan=AKY_EMA, owed=600)["medicaid_check_first"]
     assert [r[2] for r in mr["lines"]] == [2900, 4100] and [r[4] for r in mr["lines"]] == [0, 600], mr["lines"]
-    assert mr["later_answers"] == {"less": 4, "full": 0, "more": 0, "other": 0}, mr["later_answers"]
-    assert "as a medicaid plan, anthem kentucky medicaid pays up to its own rate" in item["hint"].lower(), item["hint"]
-    assert "99212 $41.00 less $35.00 paid: $6.00" in item["hint"] and "$6.00 in all" in item["hint"], item["hint"]
-    assert _drawer_expected(s, cid) == 600
+    assert mr["later_answers"] == {"less": 4, "full": 0, "more": 0, "other": 0, "unread": 0}, mr["later_answers"]
+    assert "by its own rate on its own remittances, anthem kentucky medicaid owes $6.00" in item["hint"].lower(), item["hint"]
+    assert "99212 $41.00 less $35.00 paid: $6.00" in item["hint"], item["hint"]
     s.close()
 
 
@@ -487,15 +491,17 @@ def test_m1_a_remittance_that_names_no_state_is_the_plans_own_only_where_none_un
     and $20.00, on more claims than Kentucky's.
     (claim_ky_other_unnamed) The 837 sent the claim to Anthem Kentucky Medicaid. Kentucky's remittances name KENTUCKY
     MEDICAID, Indiana's name no state: Indiana's rate retired the claim at $0. Now a line that names no state is the plan's
-    own only where no line under its id or name names any state, so only Kentucky's own lines price it: $6.00 on the list
-    and in the drawer. (claim_unnamed_own_unnamed) The claim's names give no state, Kentucky's remittances name none and
+    own only where no line under its id or name names any state, so only Kentucky's own lines price it: $6.00 (in release
+    1 the hint's and the drawer's check, the item staying at the $16.25 share as on f6f2d07: the lead's decision of 14
+    Dec 2026). (claim_unnamed_own_unnamed) The claim's names give no state, Kentucky's remittances name none and
     Indiana's name INDIANA MEDICAID, its four answers as a later payer too (each paid $0.00): the claim was taken for
     Indiana's and retired at $0. A line that names a state beside lines that name none says two plans may share the id,
     and nothing says which is the claim's: no rate is read and the claim keeps the $16.25 share.
     (claim_unnamed_answers_unnamed) The same where every rate line under the id names
     KENTUCKY MEDICAID and two answers as a later payer under it name no state: any line under the id counts, not only the
     lines a rate is read on, so the claim keeps the share. (claim_unnamed_one_state) The control: the claim's names give
-    no state and every line under its id names KENTUCKY MEDICAID: those lines are its own, $6.00 before and after."""
+    no state and every line under its id names KENTUCKY MEDICAID: those lines are its own, $6.00 before and after (the
+    check, at the $16.25 share, in release 1)."""
     own_cc = "KENTUCKY MEDICAID" if case != "claim_unnamed_own_unnamed" else "PPO"
     named = case == "claim_ky_other_unnamed"
     s, lg = m1_world(tmp_path, kind, monkeypatch, n=95, first_paid=(30.00, 35.00), contractual=(72.50, 76.25), left="16.25",
@@ -520,12 +526,12 @@ def test_m1_a_remittance_that_names_no_state_is_the_plans_own_only_where_none_un
         assert _drawer_expected(s, cid) == 1625
         s.close()
         return
-    assert item["shortfall_cents"] == 600, (item["shortfall_cents"], item["hint"])
-    mr = ev["medicaid_rate_less_paid"]
+    # release 1 (the lead's decision of 14 Dec 2026): the rule sizes nothing below the share; listed as on f6f2d07
+    mr = _kept_for_a_check(s, det, listed, cid, size=1625, share=1625, plan=AKY_EMA if named else ANM_EMA,
+                           owed=600)["medicaid_check_first"]
     assert [r[2] for r in mr["lines"]] == [2900, 4100] and [r[4] for r in mr["lines"]] == [0, 600], mr["lines"]
-    assert mr["later_answers"] == {"less": 4, "full": 0, "more": 0, "other": 0}, mr["later_answers"]
-    assert "99212 $41.00 less $35.00 paid: $6.00" in item["hint"] and "$6.00 in all" in item["hint"], item["hint"]
-    assert _drawer_expected(s, cid) == 600
+    assert mr["later_answers"] == {"less": 4, "full": 0, "more": 0, "other": 0, "unread": 0}, mr["later_answers"]
+    assert "99212 $41.00 less $35.00 paid: $6.00" in item["hint"], item["hint"]
     s.close()
 
 
@@ -551,9 +557,10 @@ def test_m1_a_plan_whose_own_lines_show_two_rates_for_a_code_is_not_priced_by_th
     17000 shows one rate). The 99212s show the year's lines may be two plans', so no code is priced on them, the
     99213 and the 17000 too: the claim keeps the $12.50 share. (second_amount_within_a_dollar) The control: six
     other claims under the id pay the 99212 $40.50, less than a dollar from $41.00 (a rate that changed by cents,
-    say): the plan's rate is $41.00 and the claim is $6.00, as before. (second_amount_on_four_lines) The control on
-    the count: four other claims under the id pay the 99212 $20.00, fewer lines than a rate is read on, so they are
-    not a rate of their own and the plan's rate is its clear majority's, $41.00: the claim is $6.00, as before. The
+    say): the plan's rate is $41.00 and the rule's figure is $6.00, as before. (second_amount_on_four_lines) The control
+    on the count: four other claims under the id pay the 99212 $20.00, fewer lines than a rate is read on, so they are
+    not a rate of their own and the plan's rate is its clear majority's, $41.00: the rule's figure is $6.00, as before.
+    In release 1 (the lead's decision of 14 Dec 2026) that figure is the check, the item staying at the $16.25 share. The
     control of one plan alone under its id with no state named is priced at its own rate too (Teststate Medicaid,
     above)."""
     named = case != "claim_unnamed"
@@ -582,9 +589,9 @@ def test_m1_a_plan_whose_own_lines_show_two_rates_for_a_code_is_not_priced_by_th
     assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
     ev = json.loads(item["evidence"])
     if case in ("second_amount_within_a_dollar", "second_amount_on_four_lines"):
-        assert item["shortfall_cents"] == 600, (item["shortfall_cents"], item["hint"])
-        assert [r[2] for r in ev["medicaid_rate_less_paid"]["lines"]] == [2900, 4100], ev["medicaid_rate_less_paid"]
-        assert _drawer_expected(s, cid) == 600
+        # release 1 (the lead's decision of 14 Dec 2026): the rule sizes nothing below the share; listed as on f6f2d07
+        mc = _kept_for_a_check(s, det, listed, cid, size=1625, share=1625, plan=AKY_EMA, owed=600)["medicaid_check_first"]
+        assert [r[2] for r in mc["lines"]] == [2900, 4100], mc
         assert not det.ema_counts.get("open_claim_medicaid_two_rates"), dict(det.ema_counts)
         s.close()
         return
@@ -600,7 +607,7 @@ def test_m1_a_plan_whose_own_lines_show_two_rates_for_a_code_is_not_priced_by_th
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("case", ["with_low", "alone", "retired_with_low"])
+@pytest.mark.parametrize("case", ["with_low", "alone", "retired_with_low", "share_under_the_rate"])
 def test_m1_a_claim_priced_at_the_plans_own_rate_is_sized_and_shown_at_that_rate_never_the_groups(tmp_path, kind, monkeypatch,
                                                                                                     case):
     """The fourth review (L2): the rule could only lower the claim's size, which was still the claim priced at the payer
@@ -608,37 +615,48 @@ def test_m1_a_claim_priced_at_the_plans_own_rate_is_sized_and_shown_at_that_rate
     $29.00 and $41.00, so it owes $28.00 and $40.00, $68.00 in all, as its hint said; its four answers as a later payer
     paid $0.00. (with_low) Lowrate Medicaid, another plan of 'Medicaid (other)', pays less on more claims, and the item
     was $49.00, partly at the group's $20.00 for the 99212, while its evidence lines and their basis kept the group's
-    figures. Now the item is $68.00 on the list and in the drawer, its lines are the plan's own figures and each line's
-    basis says so. (alone) The control: Teststate alone in the group, $68.00 before and after. (retired_with_low)
-    Lowrate in the group, and Medicare paid $79.00 and $58.00, above Teststate's rates, and left $60.00: the rule finds
-    nothing owed. It is counted with the $60.00 share, as the guide says, never with the lower figure the group's rates
-    price the claim at ($49.00). The branch retired it at $0; release 1 keeps it listed for a person to check the plan's
-    answer, at the $60.00 share, never at the group's $49.00 (_kept_for_a_check)."""
+    figures. The branch made the item $68.00. In release 1 the rule sizes nothing below the share (the lead's decision of
+    14 Dec 2026), and $68.00 is below the $150.00 share: the item is the claim as on f6f2d07, $49.00 with Lowrate in the
+    group and $70.00 with Teststate alone (alone), and the $68.00 is the hint's and the drawer's check.
+    (share_under_the_rate) Lowrate in the group, and Medicare's 837 says it left $50.00: the plan's own rates less
+    Medicare's payment ($68.00) cover the whole share, so the item is the $50.00 share, above the group's $49.00, its
+    lines are the plan's own figures and each line's basis says so. (retired_with_low) Lowrate in the group, and Medicare
+    paid $79.00 and $58.00, above Teststate's rates, and left $60.00: the rule finds nothing owed. It is counted with the
+    $60.00 share, as the guide says, never with the lower figure the group's rates price the claim at ($49.00). The
+    branch retired it at $0; release 1 keeps it listed for a person to check the plan's answer, at $49.00 as on f6f2d07
+    (_kept_for_a_check)."""
     if case == "retired_with_low":
         s, lg = m1_world(tmp_path, kind, monkeypatch, n=93, contractual=(6.00, 27.00), left="60.00", later=None)
         m1_later(s, tmp_path, MCD, full=False, rows=M1_ALL_ZERO)
         low_own(s, tmp_path)
         det, listed, unseen = _run(s, lg, today=TODAY)
-        # release 1 (the lead's decision of 14 Dec 2026): the rule never retires a claim at $0; listed at the share for a check
-        _kept_for_a_check(s, det, listed, F.claim_id(93), size=6000, share=6000, plan=MCD_EMA)
+        # release 1 (the lead's decision of 14 Dec 2026): the rule sizes nothing below the share; listed as on f6f2d07
+        _kept_for_a_check(s, det, listed, F.claim_id(93), size=4900, share=6000, plan=MCD_EMA)
         s.close()
         return
-    s, lg = m1_world(tmp_path, kind, monkeypatch, n=91, first_paid=(1.00, 1.00), contractual=(34.00, 44.00), left="150.00",
-                     later=None)
+    share = 5000 if case == "share_under_the_rate" else 15000
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=91, first_paid=(1.00, 1.00), later=None, left=f"{share / 100:.2f}",
+                     contractual=(84.00, 94.00) if case == "share_under_the_rate" else (34.00, 44.00))
     m1_later(s, tmp_path, MCD, full=False, rows=M1_ALL_ZERO)
-    if case == "with_low":
+    if case != "alone":
         low_own(s, tmp_path)
     det, listed, unseen = _run(s, lg, today=TODAY)
     cid = F.claim_id(91)
     item = listed.get(cid)
     assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", cid)))
-    assert item["shortfall_cents"] == 6800, (item["shortfall_cents"], item["hint"])
+    if case != "share_under_the_rate":
+        # release 1 (the lead's decision of 14 Dec 2026): the rule sizes nothing below the share; listed as on f6f2d07
+        _kept_for_a_check(s, det, listed, cid, size=4900 if case == "with_low" else 7000, share=15000, plan=MCD_EMA, owed=6800)
+        s.close()
+        return
+    assert item["shortfall_cents"] == 5000, (item["shortfall_cents"], item["hint"])
     ev = json.loads(item["evidence"])
-    assert ev["medicaid_rate_less_paid"]["owed_cents"] == 6800, ev["medicaid_rate_less_paid"]
+    assert "medicaid_check_first" not in ev and ev["medicaid_rate_less_paid"]["owed_cents"] == 6800, ev
     assert [(ln[0], ln[3]) for ln in ev["lines"]] == [("17000", 2900), ("99212", 4100)], ev["lines"]
     assert all(b.startswith("the plan's own 2026 rate for ") and "on its own remittances" in b for b in ev["line_basis"]), ev["line_basis"]
-    assert "$68.00 in all" in item["hint"], item["hint"]
-    assert _drawer_expected(s, cid) == 6800
+    assert "$68.00 in all, no less than the $50.00 share, so the item is that share" in item["hint"], item["hint"]
+    assert "4 of its own answers as a later payer on file paid so, and none paid more" in item["hint"], item["hint"]
+    assert _drawer_expected(s, cid) == 5000
     s.close()
 
 
@@ -767,17 +785,19 @@ def test_m1_an_answer_of_the_plan_that_names_no_state_never_lets_the_rule_take_a
     s.close()
 
 
-def _later_in(s, tmp_path, plan: tuple, *, year: str, start: int, rows: tuple, allowed: bool = False, cc: str = "PPO") -> None:
+def _later_in(s, tmp_path, plan: tuple, *, year: str, start: int, rows: tuple, allowed: bool = False, cc: str = "PPO",
+              paid: str | None = None) -> None:
     """Medicare's answers to `rows` (claims from `start`, services of April 14 of `year`) and `plan`'s answer to each as the
-    second payer, paying the whole share Medicare left; with `allowed`, its answers give an allowed amount of $41.00."""
+    second payer, paying the whole share Medicare left, or `paid`; with `allowed`, its answers give an allowed amount of
+    $41.00."""
     dos = f"{year}0414"
     first = [claim(start + i, svc(code, charge, paid, f"{float(paid) + float(share):.2f}",
                                   f"CAS*CO*45*{float(charge) - float(paid) - float(share):.2f}~CAS*PR*2*{share}~", dos=dos),
                    cfi="MB", dos=dos) for i, (code, charge, paid, share) in enumerate(rows)]
     _remits(s, tmp_path, first, f"{year}0424", payer="MEDICARE TEST", payer_id="00888")
-    second = [claim(start + i, svc(code, charge, share, "41.00" if allowed else None,
-                                   f"CAS*OA*23*{float(charge) - float(share):.2f}~", dos=dos),
-                    status="2", cfi="MC", dos=dos, plan=cc) for i, (code, charge, paid, share) in enumerate(rows)]
+    second = [claim(start + i, svc(code, charge, paid or share, "41.00" if allowed else None,
+                                   f"CAS*OA*23*{float(charge) - float(paid or share):.2f}~", dos=dos),
+                    status="2", cfi="MC", dos=dos, plan=cc) for i, (code, charge, _p, share) in enumerate(rows)]
     _remits(s, tmp_path, second, f"{year}0508", payer=plan[0], payer_id=plan[1])
 
 
@@ -830,7 +850,9 @@ def test_m1_an_answer_under_the_plans_name_and_id_that_names_no_state_is_read_by
     plan's, so it is read: the rule is not proven and the claim keeps the $16.25 share, as on f6f2d07. (unnamed_less) An
     unnamed answer that paid its rate less the payment ($0.00 here) proves nothing either way: it is not counted among the
     plan's answers that paid so, and the rule stands on Kentucky's four. (named_full) The control: the answer names
-    KENTUCKY MEDICAID, the same as unnamed_full. (no_extra) Kentucky's answers alone: the rule stands."""
+    KENTUCKY MEDICAID, the same as unnamed_full. (no_extra) Kentucky's answers alone: the rule stands. Where it stands,
+    its $6.00 is below the share, so in release 1 (the lead's decision of 14 Dec 2026) the $6.00 is the hint's and the
+    drawer's check, and the item stays at the $16.25 share, as on f6f2d07."""
     s, lg = m1_world(tmp_path, kind, monkeypatch, n=97, later=None, second=ANM, second_ema=AKY_EMA, cc="KENTUCKY MEDICAID",
                      sent_to=ANM_KY, **M1_PART)
     m1_later(s, tmp_path, ANM, full=False, cc="KENTUCKY MEDICAID")
@@ -848,14 +870,14 @@ def test_m1_an_answer_under_the_plans_name_and_id_that_names_no_state_is_read_by
         _unproven_at(s, det, listed, cid, 1625)
         s.close()
         return
-    item = listed[cid]
-    assert item["shortfall_cents"] == 600 and _drawer_expected(s, cid) == 600, item["shortfall_cents"]
-    assert json.loads(item["evidence"])["medicaid_rate_less_paid"]["later_answers"]["less"] == 4, item["evidence"]
+    # release 1 (the lead's decision of 14 Dec 2026): the rule sizes nothing below the share; listed as on f6f2d07
+    mc = _kept_for_a_check(s, det, listed, cid, size=1625, share=1625, plan=AKY_EMA, owed=600)["medicaid_check_first"]
+    assert mc["later_answers"] == {"less": 4, "full": 0, "more": 0, "other": 0, "unread": 0}, mc["later_answers"]
     s.close()
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("case", ["full_in_split_year", "full_in_clean_year", "no_full"])
+@pytest.mark.parametrize("case", ["full_in_split_year", "full_in_clean_year", "no_full", "part_in_split_year"])
 def test_m1_an_answer_of_a_year_whose_lines_show_two_rates_that_paid_the_whole_share_is_read_by_the_guard(tmp_path, kind,
                                                                                                         monkeypatch, case):
     """The seventh review (N6, its cause): an answer of the plan as a later payer dated in a year whose own lines show a code
@@ -865,21 +887,33 @@ def test_m1_an_answer_of_a_year_whose_lines_show_two_rates_that_paid_the_whole_s
     $6.00. (full_in_split_year) Its one 2025 answer as the second payer paid Medicare's whole $16.50 share: an answer that
     paid the whole share says the plan pays so whatever its rate was, so it is read and the claim keeps the $16.25 share,
     as on f6f2d07. (full_in_clean_year) The control: the same answer of 2026, the same. (no_full) The 2026 answers alone:
-    the rule stands."""
+    the rule stands, and its $6.00, below the share, is in release 1 the hint's and the drawer's check, the item staying
+    at the $16.25 share (the lead's decision of 14 Dec 2026). (part_in_split_year) Its 2025 answer paid $5.00, short of
+    the share: with no rate and no allowed amount it cannot be read against the plan's rate, so the rule stands as in
+    no_full, and the hint says that one answer was not read, never that none paid more (the seventh review: every clause
+    of the proof must be true against the remittances)."""
     s, lg = m1_world(tmp_path, kind, monkeypatch, n=88, later=None, **M1_PART)
     m1_later(s, tmp_path, MCD, full=False)
     low_own(s, tmp_path, plan=MCD, n=10, start=1500, year="2025", rates=("39.00", "29.00"))
     low_own(s, tmp_path, plan=MCD, n=10, start=1520, year="2025", rates=("41.00", "29.00"))
     if case != "no_full":
-        _later_in(s, tmp_path, MCD, year="2026" if case == "full_in_clean_year" else "2025", start=1600, rows=M1_LATER[:1])
+        _later_in(s, tmp_path, MCD, year="2026" if case == "full_in_clean_year" else "2025", start=1600, rows=M1_LATER[:1],
+                  paid="5.00" if case == "part_in_split_year" else None)
     det, listed, unseen = _run(s, lg, today=TODAY)
     cid = F.claim_id(88)
-    if case != "no_full":
+    if case in ("full_in_split_year", "full_in_clean_year"):
         _unproven_at(s, det, listed, cid, 1625)
         s.close()
         return
-    item = listed[cid]
-    assert item["shortfall_cents"] == 600 and _drawer_expected(s, cid) == 600, item["shortfall_cents"]
+    # release 1 (the lead's decision of 14 Dec 2026): the rule sizes nothing below the share; listed as on f6f2d07
+    ev = _kept_for_a_check(s, det, listed, cid, size=1625, share=1625, plan=MCD_EMA, owed=600)
+    hint, unread = listed[cid]["hint"], ev["medicaid_check_first"]["later_answers"]["unread"]
+    if case == "no_full":
+        assert unread == 0 and "4 of its own answers as a later payer on file paid so, and none paid more" in hint, hint
+    else:
+        assert unread == 1 and "none paid more" not in hint, hint
+        assert ("4 of its own answers as a later payer on file paid so; 1 more was not read against its rate (no rate of its "
+                "own for the year and no allowed amount)") in hint, hint
     s.close()
 
 

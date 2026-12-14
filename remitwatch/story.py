@@ -2843,19 +2843,26 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
             buttons.append("mark_posted")
         mc = S._ev(f).get("medicaid_check_first") if sig == "NO_ANSWER" else None
         if isinstance(mc, dict):
-            # a claim to a Medicaid plan as a later payer whose own rate less what was paid before it is $0 on every service:
-            # release 1 keeps it listed for a person's check of the plan's answer (the lead's decision of 14 Dec 2026), and
-            # the step says so first
+            # a claim to a Medicaid plan as a later payer whose own rate less what was paid before it is below the share the
+            # payer before it left ($0, or a part): release 1 keeps it at its size before the rule for a person's check of the
+            # plan's answer (the lead's decision of 14 Dec 2026), and the step says so first
             plan = mc.get("plan") or grp
+            owed, sh = int(mc.get("owed_cents") or 0), mc.get("share_cents")
+            owe = usd(owed) if owed > 0 else "$0"
             per = "; ".join(f"{r[0]} {usd(r[2])} less {usd(r[3])} paid" for r in (mc.get("lines") or [])[:6] if len(r) >= 5)
-            action = f"Check first: by its own rate, {plan} owes $0 on this claim; read its answer before anyone is billed. " + action
+            below = f", less than the {usd(sh)} share" if owed > 0 and sh is not None else ""
+            action = f"Check first: by its own rate, {plan} owes {owe} on this claim{below}; read its answer before anyone is billed. " + action
             steps.insert(0, f"Look up {_poss(plan)} answer on its portal or call it before anyone is billed. By its own rate on its own "
-                            f"remittances it owes $0 here" + (f" ({per})" if per else "") + ". It paid $0 as its rate less the "
-                            "payment: let the share go with that reason; a Medicaid member is not billed for it. It paid more, or has "
-                            "no record of the claim: go on with the steps below.")
-            if mc.get("share_cents") is not None and expected == int(mc["share_cents"]):
-                expected_basis = (f"the share the payer before it left the patient; by its own rate {plan} owes $0 on this claim, so "
-                                  "its answer decides")
+                            f"remittances it owes {owe} here" + (f" ({per})" if per else "") + f". It paid {owe} as its rate less the "
+                            "payment: let the " + ("rest of the " if owed > 0 else "") + "share go with that reason; a Medicaid member "
+                            "is not billed for it. It paid more, or has no record of the claim: go on with the steps below.")
+            size = mc.get("size_cents")
+            if size is not None and expected == int(size):
+                # (the item's amount is its size before the rule, never the rule's figure: said as what it is)
+                head = {"share": "the share the payer before it left the patient", "charge": "the claim's charge"}.get(
+                    str(mc.get("size_by")), f"the claim at {_poss(grp)} rates" + (
+                        f", below the {usd(sh)} share the payer before it left the patient" if sh is not None else ""))
+                expected_basis = f"{head}, as before the Medicaid rule; by its own rate {plan} owes {owe} on this claim, so its answer decides"
         if o.get("outcome") in WRITE_OFFS and route in ("appeal", "corrected", "call", "decide") and f.get("category") in ("denial", "bundling") \
                 and (o.get("written_off") or o.get("contractual_routine")):
             # a decision may end in a request to the payer (an authorization found, a reprocess): the same reversal, said as a condition

@@ -198,40 +198,44 @@ to, or when the practice's 837 sent that bill to the plan as a later payer, and 
 An answer under the plan's id or name that names no state, where others under them name a state, may be the plan's or
 another state's plan's: it stops the rule when it paid more than that or the whole share, and is not counted otherwise.
 Another plan's answers never count, even when RemitWatch files both plans in one payer group (another state's program,
-or another plan in "Medicaid (other)"). Then such a claim nobody answered is worth, for each service, the plan's own
-rate less what was paid before it (from the bill's remittances, else EMA's insurance payments on the visit), never below
-$0 and never more than the share left. The plan's rate is read only on the plan's own remittances, never on its payer
-group's. A group can hold several plans and their rates differ: "Medicaid (other)" holds other states' programs and
-companies' plans, and a company's Medicaid group holds its Kentucky and its Indiana plans. The plan's remittances are
-known by the payer id the claim was sent under or the exact name it was sent to, as its answers are. Where the name the
-claim was sent to gives the plan's state (Anthem Kentucky Medicaid), a remittance that names another state's plan, in
-its plan or its payer's name, is never this plan's, even under the same payer id. A remittance that names no state is
-the plan's only where none under its id or name names any state: one state's plan may name its state while the other
-state's plan, under the same id, names none. Where the name gives no state, and the plan's remittances name two states,
-or name one while others name none, nothing tells which are its own: no rate is read and the claim keeps the share. A
-plan pays one rate for a code. Where the plan's remittances of a year pay a code a second amount, more than a dollar
-from the most common one, on five lines or more, they may be two plans' (one payer id can carry two states' plans whose
-remittances name neither state): no rate is read on that year's remittances for any code, nor on another year's in their
-place, and the claim keeps the share. Each claim kept at the share for this is counted with its dollars (meta
-ema:wiring, open_claim_medicaid_two_rates), so how often it happens can be measured: a fee change during the year, or a
-lower rate for some clinicians, can stop the rule for a whole year. A second amount on fewer lines does not stop the
-rate. Its answers are judged by
-that rate too, else by the answer's own allowed amount. An answer with neither (one of a year whose lines show two rates,
-say) stops the rule when it paid the whole share, and is not read otherwise. The hint names the plan. When the plan's
-rate less what was paid before it is $0 for every service,
-the claim stays on the list in this release (the decision of 14 Dec 2026). The plan's own remittances and answers cannot
-always be told apart from another plan's under the same payer id, and a claim taken off the list wrongly is money owed
-that no page shows. So the claim stays listed as it was before this rule, at the share (never at its payer group's
-rate). Its hint and its next step say that by the plan's own rate it owes $0, and that a person checks the plan's
-answer before anyone is billed: look the answer up on the plan's portal or call. If the plan paid $0 as its rate less
-the payment, let the share go with that reason, or adjust it off in EMA: the member cannot be billed. If it paid more,
-or has no record of the claim, work the claim as listed. The Data tab's "Running on its own" panel counts these claims
-with their shares' dollars, as claims kept on the list for a check (meta ema:wiring, open_claim_medicaid_nothing_owed),
-and Ask reads the same count. When part is owed, the item is that part, the
-same on the list and in the drawer, never the claim at the group's rate: its lines and their basis are the plan's own
-figures, and its hint shows each service's figures and how many of the plan's answers paid so. A plan whose answers do
-not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for, or a payment
-before it that no source shows, keeps the share as the size.
+or another plan in "Medicaid (other)"). Then the rule's figure for such a claim nobody answered is, for each service,
+the plan's own rate less what was paid before it (from the bill's remittances, else EMA's insurance payments on the
+visit), never below $0 and never more than the share left. The plan's rate is read only on the plan's own remittances,
+never on its payer group's. A group can hold several plans and their rates differ: "Medicaid (other)" holds other
+states' programs and companies' plans, and a company's Medicaid group holds its Kentucky and its Indiana plans. The
+plan's remittances are known by the payer id the claim was sent under or the exact name it was sent to, as its answers
+are. Where the name the claim was sent to gives the plan's state (Anthem Kentucky Medicaid), a remittance that names
+another state's plan, in its plan or its payer's name, is never this plan's, even under the same payer id. A remittance
+that names no state is the plan's only where none under its id or name names any state: one state's plan may name its
+state while the other state's plan, under the same id, names none. Where the name gives no state, and the plan's
+remittances name two states, or name one while others name none, nothing tells which are its own: no rate is read and
+the claim keeps its amount from before this rule. A plan pays one rate for a code. Where the plan's remittances of a
+year pay a code a second amount, more than a dollar from the most common one, on five lines or more, they may be two
+plans' (one payer id can carry two states' plans whose remittances name neither state): no rate is read on that year's
+remittances for any code, nor on another year's in their place, and the claim keeps its amount from before this rule.
+Each claim kept so for this is counted with its share's dollars (meta ema:wiring, open_claim_medicaid_two_rates), so how
+often it happens can be measured: a fee change during the year, or a lower rate for some clinicians, can stop the rule
+for a whole year. A second amount on fewer lines does not stop the rate. Its answers are judged by that rate too, else
+by the answer's own allowed amount. An answer with neither (one of a year whose lines show two rates, say) stops the
+rule when it paid the whole share, and is not read otherwise. The hint names the plan.
+
+In this release the rule's figure is shown and never lowers the amount (the decision of 14 Dec 2026). The plan's own
+remittances and answers cannot always be told apart from another plan's under the same payer id, and a claim listed
+below what is owed, or taken off the list, hides money that no page shows. So where the figure is below the share, $0 or
+a part of it, the claim stays listed at its amount from before this rule: the share, or the claim at its payer group's
+rates where that is lower, never more than its charge. The list and the drawer show the same amount. Its hint and its
+next step say what the plan's own rate shows for each service, on how many of the plan's own remittance lines each rate
+was read, and how many of its answers as a later payer paid so. They say that a person checks the plan's answer before
+anyone is billed: look the answer up on the plan's portal or call. If the plan paid its rate less the payment ($0, or
+the part), let the rest of the share go with that reason, or adjust it off in EMA: the member cannot be billed. If it
+paid more, or has no record of the claim, work the claim as listed. The hint says that none of the plan's answers paid
+more only where every answer of the plan's on file was read against its rate; otherwise it says how many were not read.
+Where the figure is $0, the Data tab's "Running on its own" panel counts these claims with their shares' dollars, as
+claims kept on the list for a check (meta ema:wiring, open_claim_medicaid_nothing_owed), and Ask reads the same count.
+Where the figure covers the whole share, the item is the share, the same on the list and in the drawer, never the claim
+at the group's rates: its lines and their basis are the plan's own figures, and its hint shows each service's figures. A
+plan whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own
+for, or a payment before it that no source shows, keeps the claim at its amount from before this rule.
 
 A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
 the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks
