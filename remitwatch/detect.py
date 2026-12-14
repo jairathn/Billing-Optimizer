@@ -10639,8 +10639,11 @@ class Detector:
         but less than the share (the plan does not pay as the rule says: the rule's figure may hide money, the third review
         of 11 Dec 2026, N1), 'other' otherwise (it paid less than the figure). Its rate: its own rate on its own
         remittances (_medicaid_own_rate), never its payer group's, which may pool other plans' and other states' (the third
-        review of 11 Dec 2026, N1, and the fourth, N2), else the answer's own allowed amount; an answer with neither is not
-        read. Built once a run per plan: {'less', 'full', 'more', 'other'}; none read where the claim names no payer id or
+        review of 11 Dec 2026, N1, and the fourth, N2), else the answer's own allowed amount; an answer with neither counts
+        only where it paid the whole share ('full': the seventh review, N6), and is not read otherwise. An answer under the
+        plan's id or name (or sent there by an 837) that names no state, beside lines under them that name one, may be the
+        plan's or another state's plan's: it counts only as 'full' or 'more', which stop the rule (the seventh review, N5).
+        Built once a run per plan: {'less', 'full', 'more', 'other'}; none read where the claim names no payer id or
         name."""
         pid_, name_ = self._plan_key_id, self._plan_key_name
         ids = frozenset(i for i in map(pid_, ids) if i)
@@ -10665,9 +10668,16 @@ class Detector:
         cand, sends = fam[grp]
         for x in cand:
             to = sends.get(bill_of(x["patient_control_number"])) or ()
-            if not own(x, pid_(x.get("payer_id")) in ids or name_(x.get("payer_name")) in names
-                       or bool(to and all(pid_(i) in ids or name_(n) in names for i, n in to))):
-                continue                # another plan's answer, another state's, or one nothing ties to this plan
+            tied_ = (pid_(x.get("payer_id")) in ids or name_(x.get("payer_name")) in names
+                     or bool(to and all(pid_(i) in ids or name_(n) in names for i, n in to)))
+            maybe = False
+            if not own(x, tied_):
+                if not (tied_ and self._medicaid_line_state(x) is None):
+                    continue                # another plan's answer, another state's, or one nothing ties to this plan
+                # under the plan's own id or name and naming no state, beside lines that name one: it may be the plan's
+                # own answer or another state's plan's (the seventh review, N5). Where it paid more than the rule says, or
+                # the whole share, it may be the plan's, so it stops the rule; an answer that paid so or less proves nothing
+                maybe = True
             code, dos = x.get("procedure_code"), x.get("service_date")
             if not code or not dos:
                 continue
@@ -10684,12 +10694,20 @@ class Detector:
             units = self.paid_units_of(x)
             allowed = (own_rate * units) if own_rate else (x.get("allowed_cents") or 0)
             if allowed <= 0:
+                # no rate of the plan's own for the answer's year (one whose lines show two rates, say) and no allowed amount
+                # of its own: an answer that paid the whole share says the plan pays so, whatever its rate was then (the
+                # seventh review, N6); any other is not read
+                if int(x.get("paid_cents") or 0) >= share - 100:
+                    got["full"] += 1
                 continue
             due = max(0, min(share, int(allowed) - paid_before))
             if share - due <= 100:
                 continue                # its rate less their payment covers the share: the answer says nothing either way
             paid = int(x.get("paid_cents") or 0)
-            got["less" if abs(paid - due) <= 100 else "full" if paid >= share - 100 else "more" if paid > due else "other"] += 1
+            cat = "less" if abs(paid - due) <= 100 else "full" if paid >= share - 100 else "more" if paid > due else "other"
+            if maybe and cat not in ("full", "more"):
+                continue
+            got[cat] += 1
         return got
 
     def _medicaid_after_paid(self, pcn: str | None, grp: str | None, ema_link, lines: list, owns: list | None = None) -> dict | None:

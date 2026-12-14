@@ -195,6 +195,8 @@ rule is used only where the plan's own answers as a later payer on file show it:
 less the payment before it (often $0), and none paid more than that (by more than a dollar), or the whole share. An
 answer is the plan's own when its remittance gives the payer id the claim was sent under or the exact name it was sent
 to, or when the practice's 837 sent that bill to the plan as a later payer, and it names no other state's plan (below).
+An answer under the plan's id or name that names no state, where others under them name a state, may be the plan's or
+another state's plan's: it stops the rule when it paid more than that or the whole share, and is not counted otherwise.
 Another plan's answers never count, even when RemitWatch files both plans in one payer group (another state's program,
 or another plan in "Medicaid (other)"). Then such a claim nobody answered is worth, for each service, the plan's own
 rate less what was paid before it (from the bill's remittances, else EMA's insurance payments on the visit), never below
@@ -214,7 +216,9 @@ place, and the claim keeps the share. Each claim kept at the share for this is c
 ema:wiring, open_claim_medicaid_two_rates), so how often it happens can be measured: a fee change during the year, or a
 lower rate for some clinicians, can stop the rule for a whole year. A second amount on fewer lines does not stop the
 rate. Its answers are judged by
-that rate too, and the hint names the plan. When the plan's rate less what was paid before it is $0 for every service,
+that rate too, else by the answer's own allowed amount. An answer with neither (one of a year whose lines show two rates,
+say) stops the rule when it paid the whole share, and is not read otherwise. The hint names the plan. When the plan's
+rate less what was paid before it is $0 for every service,
 the claim stays on the list in this release (the decision of 14 Dec 2026). The plan's own remittances and answers cannot
 always be told apart from another plan's under the same payer id, and a claim taken off the list wrongly is money owed
 that no page shows. So the claim stays listed as it was before this rule, at the share (never at its payer group's
