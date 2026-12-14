@@ -1265,18 +1265,18 @@ dropped.
   number on each claim, wherever EMA files the payer on the claim (a supplement's 835 can say it paid first while EMA
   files it second), and the item names only the claims EMA lacks. Any payment's own payer, as EMA names it under the
   payment's number, is read the same way.
-  Detection's list also sets a payer's check EMA over-posted against a payment of the same payer within 60 days that EMA
-  never posted or posted short, but only when the two touch: a bill both pay, or the money EMA holds under the over-posted
-  check beyond what that check paid sits on the other payment's claims or on its patient (the payment posted under the
-  wrong number, or on the patient's other visit). An over-posting on another patient's claim never makes a payment's
-  item smaller: that payment is listed for all EMA lacks, and the over-posting is counted on its own. Nor does a
-  reversal of another payment that EMA did not post under the reversal's own number (it reads as EMA holding more than
-  that remittance paid): when it undid a payment no 835 carries (set aside above), what EMA did not post of it there is
-  never set against an earlier payment of the payer it did not undo. Only that: what else EMA holds under that
-  remittance's number (the earlier payment's own money, filed there by mistake, whether or not EMA posted the reversal
-  there) can still be set against that payment. A payment the payer made again after it, which EMA never posted, can
-  still be set against it: EMA's posting of the payment it reversed stands for the new one. The audit sets no check
-  against another.
+  Detection's list also sets a payer's check EMA over-posted against a payment of the same payer within 60 days (the
+  same day included) that EMA never posted or posted short, but only when the two touch: a bill both pay, or the money
+  EMA holds under the over-posted check beyond what that check paid sits on the other payment's claims or on its patient
+  (the payment posted under the wrong number, or on the patient's other visit). An over-posting on another patient's
+  claim never makes a payment's item smaller: that payment is listed for all EMA lacks, and the over-posting is counted
+  on its own. Nor does a reversal of another payment that EMA did not post under the reversal's own number (it reads as
+  EMA holding more than that remittance paid): when it undid a payment no 835 carries (set aside above), what EMA did
+  not post of it there is never set against an earlier payment of the payer it did not undo. Only that: what else EMA
+  holds under that remittance's number (the earlier payment's own money, filed there by mistake, whether or not EMA
+  posted the reversal there) can still be set against that payment. A payment the payer made again after it, which EMA
+  never posted, can still be set against it: EMA's posting of the payment it reversed stands for the new one. The audit
+  sets no check against another.
 - **The four denial codes it left out.** 246 (a code reported for information) stays out. 209 (the patient cannot be
   billed; it may go to a next payer) is counted as a second payer never billed when a second payer that is not Medicaid
   is on file and nobody else answered, even when EMA wrote the balance off. 24 (capitation) is a denial like any other,

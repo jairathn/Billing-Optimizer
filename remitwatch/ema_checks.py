@@ -209,6 +209,13 @@ def _days(a: Any, b: Any) -> int | None:
     return (db - da).days if da and db else None
 
 
+def _within(a: Any, b: Any, days: int) -> bool:
+    """a and b at most `days` apart, the same day included; never when either date is missing (a gap of 0 days is a day's
+    gap, never a missing one: the release review of 14 Dec 2026, two checks of one payer paid the same day never offset)."""
+    n = _days(a, b)
+    return n is not None and abs(n) <= days
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -1273,7 +1280,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
             # only a payment whose story this one shares (_offset_touches): a stranger's shortfall is never what EMA
             # over-posted here (the judge read of 11 Dec 2026)
             near = sorted((s for s in shorts if s["left"] > 0 and s["tk"] in mine
-                           and abs(_days(s["paid_on"], o["paid_on"]) or 999) <= OFFSET_DAYS),
+                           and _within(s["paid_on"], o["paid_on"], OFFSET_DAYS)),
                           key=lambda s: (abs(_days(s["paid_on"], o["paid_on"]) or 0), s["paid_on"], s["tk"]))
             for s in near:
                 if room <= 0:

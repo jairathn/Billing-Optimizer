@@ -951,6 +951,44 @@ def test_an_over_posting_on_the_same_patients_other_visit_is_offset(world, tmp_p
     assert summary(store)["offset_cents"] == 4126
 
 
+def _two_checks(store, b_on, under_b):
+    """The release review of 14 Dec 2026. The payer's check A pays claim 1 $100 on 2026-03-20; its check B pays claim 2
+    $80 on `b_on`. EMA posts claim 2's $80 and `under_b` dollars of claim 1's money on claim 1, both under B's number,
+    and nothing under A's. Returns A's key, EMA's rows and the A/R pairs."""
+    tk = remit(store, trace=F.check_no(2), paid_on="2026-03-20",
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}])
+    remit(store, trace=F.check_no(9), paid_on=b_on,
+          claims=[{"pcn": F.claim_id(2), "lines": [ln("99213", 150, 80, [("CO", "45", 70)])]}])
+    rows = [charge(F.link_no(1)), charge(F.link_no(2)), pay(F.link_no(1), F.check_no(9), under_b),
+            pay(F.link_no(2), F.check_no(9), 80), later()]
+    return tk, rows, pairs(1, 2)
+
+
+@pytest.mark.parametrize("b_on", ["2026-03-20", "2026-03-21", "2026-03-19"], ids=["same_day", "day_after", "day_before"])
+@pytest.mark.parametrize("under_b, want", [(100, []), (60, [("post_payment", 4000)])], ids=["all", "part"])
+def test_a_payment_posted_under_the_payers_other_check_of_the_same_day_is_offset(world, tmp_path, b_on, under_b, want):
+    """Two checks of one payer paid on the same day are the likeliest pair to have their numbers mixed up. A day's gap of
+    0 was read as no date at all, so the pair was never set against each other: A was listed 'not posted in EMA' for all
+    $100 while EMA held it on A's own claim under B's number, and B was reported over-posted. The same day offsets as a
+    day apart does: nothing is listed, or only the $40 EMA does not hold."""
+    store, lg = world
+    tk, rows, ar = _two_checks(store, b_on, under_b)
+    load(store, lg, tmp_path, rows, ar)
+    run(store)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk)] == want, said(store, tk)
+    s = summary(store)
+    assert (s["offset_n"], s["offset_cents"], s["over_n"], s["over_cents"]) == (1, under_b * 100, 1, under_b * 100), s
+    assert s["cents"] == 10000 - under_b * 100, s
+
+
+def test_a_payment_with_no_date_is_never_offset():
+    """Control for the same-day fix: a day's gap is tested for being known, never for being more than 0 days. A missing
+    date still offsets nothing."""
+    assert ec._within("2026-03-20", "2026-03-20", ec.OFFSET_DAYS)
+    assert ec._within("2026-03-20", "2026-05-19", ec.OFFSET_DAYS) and not ec._within("2026-03-20", "2026-05-20", ec.OFFSET_DAYS)
+    assert not ec._within(None, "2026-03-20", ec.OFFSET_DAYS) and not ec._within("2026-03-20", "", ec.OFFSET_DAYS)
+
+
 # ------------------------------------------- 5. a reversal of a payment no 835 carries is never taken from this payment
 SUPP = "SUPPLEMENT TEST CO"
 SUPP_WHO = {"primary": P["medicare"], "secondary": "Supplement Test Co"}
