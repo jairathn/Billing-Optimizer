@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 03:30:03 +0000
+Subject: [PATCH 47/47] Merged list fixes: the two rules of list/prows the
+ operations guide did not name yet
+
+After the merges of list/amounts, list/prows and list/panelwait, docs/OPERATIONS.md names
+every merged rule. list/amounts's rules were all in it already (a denial worth at most the
+price the payer's own answer put on it, the plan's own amounts of the year, the same
+patient's same visit, the split claim's second procedure, a PA's or NP's own level, a
+one-off beside a claim's lower-schedule review, EMA's posting of an answer on file, a
+contractual adjustment dated by its own day). Two rules of list/prows were not:
+- An item the trace put back as "Check first": a person who finds nothing settled it
+  presses Started, and the item's own step follows at once with its buttons; a second
+  payer's bill stays the bill (Mark billed), never an appeal of the first payer (96fc9526,
+  b5a5a192).
+- An item's row names the same kind of work as its list and count: a denial only EMA
+  shows is sorted as a whole claim's denial is (58275cf8).
+list/panelwait changes a test only. No merged branch adds or changes an audit rule, so
+AUDIT_VERSION stays 4 and selfcheck.NEW_RULES_WORDS is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 93ac0db5fffb760db2dac618c301ff8a98e45b7f..60ccc18585509c04408d312b14478bf0aff0bd05 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -337,7 +337,10 @@ A sweep of every listed item found items already worked or settled that the rule
+   practice is "Check first". So is an item the trace put back on Work now (something happened on its claim since it was
+   listed, and its wait passed or a payer answered since). Its next step says what happened, never the appeal of its first
+   denial: "Check it before working it" while no payer has answered since; once one has, "Worked since ...", the payer's
+-  new answer and what that answer asks for next. Its steps start with reading in EMA what was done on the claim. Every
++  new answer and what that answer asks for next. Its steps start with reading in EMA what was done on the claim. A
++  person who finds nothing settled it presses Started, and the item's own step follows at once, before the next analysis,
++  with its buttons: the appeal packet and Mark sent, or, for a second payer's bill, the bill and Mark billed (never an
++  appeal of the first payer, which paid). Every
+   list, count, Today's plan, the export and Ask use that kind. The export's "What to
+   do" column and Ask give what happened and what is due now, in the state's own words, as the item's panel does, never
+   the first step of its first problem ("Send the claim to the second payer" for one billed weeks ago). The item's row says
+@@ -1273,7 +1276,7 @@ Every day (whoever works the claims):
+    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+-4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
++4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. An item's row names the same kind of work as its list and count: a denial only EMA shows (no remittance on file) is sorted as a whole claim's denial is, by what it needs (a corrected claim, or the kind of work its reason names). About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+    A denial's amount is what the payer would pay if it changed its answer, the same in the list and in the item. Where the payer's own answer put a price on the line (the charge less its contractual reduction, CO-45, and the rest denied), that price is the most it is worth, whatever the payer usually pays for the code: a biopsy the payer priced at $95.40 and denied for authorization is worth $95.40. Any other denial is worth the payer's usual rate for the code and the units billed. Where the payer has no usual rate for the code in the year of the service, its own amounts of that year come first: a few that agree, else the middle of three or more of its lines that year, before another year's amounts or Medicare's fee. Those are the lines of the same plan: an employer plan or product the payer pays on a schedule of its own never sizes another plan's denial. Where the payer's usual rate rests on too few lines (fewer than 20), what it allowed the same patient for the same service (the same code and modifiers, the same plan and clinician, the same setting) on another visit within 60 days that year is the plan's price for that member then, and sizes the denial: a visit denied as bundled, allowed $58.35 on the patient's visit a week later, is worth $58.35. A visit in another setting is never that price (an office visit is not sized by a visit billed from a hospital department, which is paid less), and where the payer pays PAs and NPs by the office's state, neither is a visit at an office in the other state. A procedure denied beside one worth more that the payer paid the same day is the day's second procedure: worth the payer's share for a later procedure (Medicare's is half). That holds when Medicare split the claim in two (remark MA15) and paid the other procedure on the other part, as with a lesion billed twice, one line denied as the other's duplicate: reopened, the denied lesion is paid at half.
+ 5. Follow-ups appear on Today as their own step once something sent more than 30 days ago is still unpaid, counted from the day it was sent to today. While the remittances are behind they still appear, with a line saying so: check EMA or the payer's portal before asking the payer again.
+ 6. To look up one claim, type its claim ID (as EMA shows it; the start of it is enough) or the payer's claim number in "Find a claim" at the top. It opens every remittance the payers sent for that bill, oldest first, line by line with every adjustment and remark in words, whatever its status, plus the EMA rows; "Export every line" saves it as a spreadsheet. From an item, "See the whole claim" does the same.
+-- 
+2.43.0
+

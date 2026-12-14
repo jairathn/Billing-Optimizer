@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 19:10:26 +0000
+Subject: [PATCH 41/47] After the check, an item the trace put back says what
+ its own work is, not "work it"
+
+An item the trace put back on Work now says to read in EMA what happened on the claim since it was listed, and if that
+did not settle it, to do the item's own work. The words for that work knew five kinds (an appeal, a corrected claim, a
+reprocessing, a call, the plan that pays first). Every other read "if not, work it": a second payer never billed, a
+denial for want of an authorization, a service the plan does not cover. An item whose billing note RemitWatch cannot
+read had the same table ("otherwise work it").
+
+Both now take their words from one place, for every kind of work an item can take. A second payer's bill names the
+payer ("bill Testcare Health for the share the first payer left"). Where the work is a decision, the step says to work
+it as below, and the decision's own words follow as the next step. The check stays first: no appeal, bill or send is
+offered beside it. Tested on the server's store and the serverless copy.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/story.py     | 39 ++++++++++++++++++++++++--------
+ tests/test_story.py     | 19 ++++++++++++++++
+ tests/test_trace_net.py | 50 +++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 99 insertions(+), 9 deletions(-)
+
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 1609d8d14f4c10d054cf0b40c1a4302c8798f2ca..50f3b312e073537bfbeac7017c7e077e8e5fb6d1 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -3724,6 +3724,31 @@ def _no_appeal_words(text: str) -> str:
+     return text
+ 
+ 
++# The item's own work once a person's check found nothing settled it (a billing note RemitWatch cannot read, the trace's
++# put-back item): its route as if nobody had worked it, in words that end the step's sentence. Every route states.route_of
++# gives a work-now item has its words (the review of 13 Dec 2026: the table knew five, and the rest read "work it"); a second
++# payer's bill names the payer and a decision is said in its own words (_own_work)
++OWN_WORK = {"appeal": "appeal it", "corrected": "send the corrected claim", "rate": "ask the payer to reprocess it",
++            "call": "ask the payer where it stands", "cob": "find the plan that pays first",
++            "post": "post the payer's payment in EMA", "eob_first": "get the EOB from the payer's portal and work the denial",
++            "repricing": "ask the payer to reprocess it at its new rates", "contract": "bring it to the owner's contract review",
++            "policy": "bring the pattern to the owner", "fees": "take the fee or the takeback up with the payer",
++            "refund": "settle the credit (the owner signs any refund)", "bill_patient": "bill the patient for the share on them"}
++
++
++def _own_work(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str | None) -> tuple[str, list[str]]:
++    """(words that end a check's step with the item's own work, steps of that work's own). The route is the item's as if
++    nobody had worked it (states.route_of on the open item). A second payer's bill names that payer; a decision says to work
++    it as below, and its own words (the decision _decide_step gives the open item) are the step after."""
++    base = dict(st, rule="open", route=None)
++    route = S.route_of(fx, base, conn)
++    if route == "bill_secondary":
++        return f"bill {_second_name(fx)} for the share the first payer left", []
++    if route == "decide":
++        return "work it as below", [_decide_step(conn, f, fx, base, today)[0]]
++    return OWN_WORK.get(route, "work it"), []
++
++
+ def _decide_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str | None = None) -> tuple[str, list[str], str, list[str]]:
+     """A decision before any work: what to check, and the choices it leads to. Returns (action, steps, who, buttons). A
+     payer that takes no appeal of an ordinary claim denial is never offered one: its choices are a corrected or new claim or
+@@ -3776,26 +3801,22 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+         return (f"{S.NOTE_PAID_WORDS}. If the payer's payment is there, post it and the item closes on it; if it is not, ask the "
+                 "payer when and how it paid (check or EFT number, date, amount), or work the denial.", [], "Biller", check)
+     if rule == "note_unread":
+-        base = dict(st, rule="open", route=None)
+-        nxt = S.route_of(fx, base, conn)
+-        what = {"appeal": "appeal it", "corrected": "send the corrected claim", "rate": "ask the payer to reprocess it",
+-                "call": "ask the payer where it stands", "cob": "find the plan that pays first"}.get(nxt, "work it")
++        what, own = _own_work(conn, f, fx, st, today)
+         return (f"Read EMA's billing note on this claim first ({_lower(st.get('state_basis') or '')}): if it records an appeal, a call or a "
+                 "resubmission, Log what happened > The payer is working on it, with what the note says; if it records a decision not to appeal, "
+-                f"Let go with that reason; otherwise {what}.", [], "Biller", ["open_in_ema", "log_outcome", "let_go", "copy_instructions"])
++                f"Let go with that reason; otherwise {what}.", own, "Biller", ["open_in_ema", "log_outcome", "let_go", "copy_instructions"])
+     if rule in ("touched_unsettled", "touched_answered"):
+         # remitwatch.hindsight's two Work now rules: something happened on the claim since it was listed, and its words say
+         # what and what came of it ("Check it before working it"). A person checks that first (states.route_of: decide,
+         # never a bulk appeal); the work after it is the item's own, as if nobody had worked it, or the payer's new answer
++        own: list[str] = []
+         if rule == "touched_answered":
+             then = "work the payer's new answer as the step says"
+         else:
+-            nxt = S.route_of(fx, dict(st, rule="open", route=None), conn)
+-            then = {"appeal": "appeal it", "corrected": "send the corrected claim", "rate": "ask the payer to reprocess it",
+-                    "call": "ask the payer where it stands", "cob": "find the plan that pays first"}.get(nxt, "work it")
++            then, own = _own_work(conn, f, fx, st, today)
+         return ((st.get("state_basis") or "Something happened on this claim since it was listed. Check it before working it.").strip(),
+                 ["Open the claim in EMA (and the payer's portal): read what was done on it since it was listed, and any answer since.",
+-                 f"If that settled it, close it with what settled it (Log what happened); if not, {then}."],
++                 f"If that settled it, close it with what settled it (Log what happened); if not, {then}."] + own,
+                 "Biller", ["open_in_ema", "copy_instructions", "log_outcome", "let_go"])
+     late = st.get("late_window") if rule in LATE_RULES else None
+     if late and late.get("process") == "reopening":
+diff --git a/tests/test_story.py b/tests/test_story.py
+index bc77650caf5e50a834de089f341b2fff0063d77e..4b2678d9864d195c01c24932e9a380d9be9b2061 100644
+--- a/tests/test_story.py
++++ b/tests/test_story.py
+@@ -1199,6 +1199,25 @@ def test_an_ar_note_the_reader_could_not_classify_is_read_first_never_appealed_b
+     assert "nobody has worked it" not in out["verdict"]["sentence"]
+ 
+ 
++def test_an_unread_billing_note_on_a_denial_whose_work_is_a_decision_says_that_decision(store, ledger, tmp_path):
++    """The review of 13 Dec 2026: an item whose billing note RemitWatch cannot read says to read the note first, then do the
++    item's own work. The words for that work knew five kinds, and a denial whose work is a decision (here, no authorization)
++    read "otherwise work it". It says to work it as below now, and the decision's own words are its step."""
++    tk = denied(store, reason=("CO", "197"))
++    item(store, signal="DENIED_AUTH", carc="197", line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk)
++    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=SVC, cpt="99213", current=150, denial=150, status="Denied",
++                   note="see attached", aging=D(2026, 4, 28))]
++    load(store, ledger, tmp_path, [charge(F.link_no(1), status="Denied"), pay(F.link_no(1), F.check_no(1), 0, status="Denied"), later()], ar_rows=ar)
++    store.conn.execute("UPDATE ema_ar SET note_kind=NULL")
++    store.conn.commit()
++    out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
++    n = out["next_step"]
++    assert (out["state"]["rule"], n["route"], n["appeal_ok"]) == ("note_unread", "decide", False), (out["state"]["rule"], n["route"])
++    assert n["action"].startswith("Read EMA's billing note on this claim first") and n["action"].endswith("otherwise work it as below."), n["action"]
++    assert len(n["steps"]) == 1 and " denied it because no authorization (" in n["steps"][0] and n["steps"][0].endswith(
++        ": find the authorization or referral for Mar 2, 2026, or get one after the fact."), n["steps"]
++
++
+ def test_an_ar_note_that_records_a_decision_not_to_appeal_is_not_appealed(store, ledger, tmp_path):
+     """Practice-manager M8: the note says the practice decided not to appeal; the item is never appealed, singly or in
+     bulk, and the step asks to Let go with that reason or appeal if the decision does not stand."""
+diff --git a/tests/test_trace_net.py b/tests/test_trace_net.py
+index 9c8e025d79f8ff45da68b00c569ce2252d13d16c..7ea074f39bb7d5f072201f12b651fc3bd6d63403 100644
+--- a/tests/test_trace_net.py
++++ b/tests/test_trace_net.py
+@@ -227,6 +227,56 @@ def test_an_item_the_trace_put_back_is_checked_first_and_never_appealed_in_bulk(
+     assert insights.work_type(it["signal"], it["actionable"], it["carc"], it["state_rule"]) == "check"
+ 
+ 
++def put_back(store, lg, tmp_path, case):
++    """An item the trace put back on Work now after its wait (touched_unsettled), and the day it is: a second payer never
++    billed whose line EMA adjusted after it was listed ("second"), or Blue Cross's denial of claim 1 that EMA adjusted
++    since, for want of an authorization ("auth", CO-197), as a service the plan does not cover ("noncovered", CO-96) or for
++    medical necessity ("appeal", CO-50: its own work an appeal with the visit note)."""
++    if case == "second":
++        fid = snb_world(store, lg, tmp_path)["finding_id"]
++        kw = dict(patient=2, secondary=F.PAYERS["commercial"])
++        load(store, lg, tmp_path, [adj(F.link_no(8), "CO-45", 10, posted=D(2026, 5, 10), contractual=True, **kw),
++                                   charge(F.link_no(98), cpt="99212", svc=D(2026, 5, 1), posted=D(2026, 5, 11))])
++        run(store, today="2026-05-12")
++        today = "2026-06-12"
++    else:
++        open_denial(store, lg, tmp_path, [worked()], reason={"auth": "197", "noncovered": "96", "appeal": "50"}[case])
++        run(store, today="2026-05-03")
++        fid = the_item(store)["finding_id"]
++        today = "2026-06-03"
++    run(store, today=today)
++    row = items(store, "finding_id = ?", fid)[0]
++    assert (row["work_state"], row["state_rule"], row["appeal_block"]) == ("work_now", hindsight.RULE_BACK, "check_first"), (
++        row["state_rule"], row["state_basis"])
++    return fid, today
++
++
++@pytest.mark.parametrize("case", ["second", "auth", "noncovered"])
++def test_after_the_check_an_item_the_trace_put_back_says_what_its_own_work_is(world, tmp_path, case):
++    """The review of 13 Dec 2026: an item the trace put back on Work now says to read in EMA what happened since it was
++    listed, then do its own work. The words for that work knew five kinds (an appeal, a corrected claim, a reprocessing, a
++    call, the plan that pays first), and every other read "if not, work it": a second payer never billed whose line EMA
++    adjusted since, a denial for want of an authorization, a service the plan does not cover. Each says its own work now:
++    the bill to the second payer by name, or, where the work is a decision, the decision's own words as the step after."""
++    store, lg = world
++    fid, today = put_back(store, lg, tmp_path, case)
++    nxt = story.next_step(store.conn, fid, today=today)
++    check = "If that settled it, close it with what settled it (Log what happened); if not, "
++    if case == "second":
++        assert nxt["steps"][1:] == [check + "bill Testcare Health for the share the first payer left."], nxt["steps"]
++    else:
++        assert nxt["steps"][1] == check + "work it as below.", nxt["steps"]
++        own = nxt["steps"][2:]
++        if case == "auth":
++            assert len(own) == 1 and own[0].startswith("Anthem / BCBS denied it because no authorization (CO-197") and own[0].endswith(
++                ": find the authorization or referral for Mar 2, 2026, or get one after the fact."), own
++        else:
++            assert own == ["Check benefits: send it to the right payer, bill the patient only where allowed, or let it go with the "
++                           "reason."], own
++    # still a check first: no appeal, bill or send is one click away beside "Check it before working it"
++    assert nxt["route"] == "decide" and not {"build_packet", "fax_payer", "mark_sent", "mark_billed"} & set(nxt["buttons"]), nxt
++
++
+ REST_CHECK = "555002016"         # the check of Blue Cross's answer of Apr 20 (denied_again's trace for CO-16)
+ 
+ 
+-- 
+2.43.0
+

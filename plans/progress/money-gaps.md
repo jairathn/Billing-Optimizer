@@ -171,6 +171,35 @@ notes-only commits. None of it is on main. The session works in a second checkou
   known fault in docs/OPERATIONS.md (a newer own-bill denial nobody decided, beside a decision holding EMA's write-off
   of the older one, is not counted as a gap by the weekly self-audit). Release 2 takes the chain on from review 5's
   findings (journal of wf_69e1d899-d60, review5:r20).
+- 03:30, on the owner's "run a few agents": states' review of its answer runs in its own run (wf_bf0eb63c-139, args
+  r22/l4_args.json), beside run 3 (wf_3b88b888-ea8). Run 3 would reach review1:states after the step-5 reviews and
+  unposted's second answer: it is stopped when that agent starts, and what is left of it goes on in new runs. Four
+  agents at once (with batch C and run 1) use the five-hour window about as fast as it refills.
+- 03:30: list run 1 ended. story accepted at fb4d8d3e (no commit left out; one old low and two new lows open: an M144
+  line with no surgery on file read as a same-day bundle, and 78 sized at the full rate). patient's fourth review said
+  fix: N1 partly fixed, a new medium N2 (the own-rate pricing is gated on fax.shared_group, so multi-state Medicaid
+  groups are still priced at the pooled rate), a new low L2; 1f8cb554 cannot be left out alone (its revert conflicts in
+  five files). Patient gets one more run (wf_bb088382-d0e, args r22/l5_args.json): answer, then up to two reviews. If
+  it still has a medium at its gate, release 1 leaves list/patient out entirely. Run 1's results are in r22/run1_*.json.
+  Patient's whole suite at 9e512d16 on python3: 12,677 passed; 2 failed, the panel test's race (fixed in list/panelwait).
+- Story's whole suite at fb4d8d3e on python3: 12,794 passed, none failed (the panel test passed this time).
+- 03:54: batch C merged list/amounts (cdf37da2), list/prows (dc81befd), list/panelwait (f887fd73) and a docs commit
+  (71fdf959); one conflict (the priced-denial test, both sides' invented figures); its review runs. Whole suite on
+  71fdf959 started.
+- 04:04: s5/short_payments' review of its answer said fix: short_payments-1 (high) and -2 (medium) fixed; two new
+  mediums: Y1 (the audit reads a plan only on 2025-and-later lines, detection on every year) and N3 (the audit holds a
+  PA's or NP's line to the payer's full rate, detection to 85 percent); two lows. 03c09b54 (the folded part 1) cannot be
+  left out alone. Its answer comes in run 3's queue after states' review (which is stopped there and carried on in new
+  runs). Usage at 04:03: five-hour 59% (about 24% an hour with four agents), seven-day 39%.
+- 04:20: list/states accepted at 5d26d126 (no commit left out; one new low R3-1: report-dated work reads its own denial
+  posted late as an answer again, as main does, with three cases the next fix can tell apart). Its whole suite queued.
+  s5/short_payments' answer to Y1 and N3 runs on its own (wf_0e7b7f34-ab9, args r22/l6_args.json). Run 3 now holds
+  s5_dw's review, unposted's second answer, then states' review (stop run 3 when that starts; never needed now).
+- 04:46: batch C's review: accept. One low (L1, list/amounts's own code): a priced denial's basis leaves out the CO-59
+  cut its price subtracts, and prints the payer group's first letter lowercase, so its proof cannot be checked to the
+  cent. To fix before release 1 (small, test first). 04:50: merge batch B started (wf_5cd55e2a-6bd, args
+  r22/batch_b_args.json): list/states then list/story into merge/money-gaps at 71fdf959.
+- Whole suite on python3 at 71fdf959 (after batch C): 13,096 passed, none failed.
 - 02:30: merge batch C started (wf_2363ae4b-8a4, args scratch r22/batch_c_args.json): list/amounts, list/prows and
   list/panelwait into merge/money-gaps at 65a7a11e, then an independent review of every resolution.
 - 02:06: patient's second answer (5 commits, head 9e512d16; the two Medicaid mediums and three lows). 02:17: unposted's

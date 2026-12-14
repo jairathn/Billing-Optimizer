@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 04:06:51 +0000
+Subject: [PATCH 15/15] A Medicaid claim priced at the plan's own rate is sized
+ and shown at it, and a claim not chased counts its share
+
+What the biller saw: a claim to a Medicaid plan in a group of many plans was listed at less than the plan's own figure.
+Its hint said the plan owed $68.00 at its own rates, while the list and the drawer's next step said $49.00: the claim
+priced at the payer group's rate, partly another plan's, still capped it, because the rule could only lower that
+figure. The item's evidence lines and their basis kept the group's figures too (the fourth review, L2). A claim the
+rule takes off the list was counted with that same capped figure, not with the share the guide says.
+
+What the rule now does: where the rule prices the claim at the plan's own rates, the item's size is the rule's figure,
+never more than the share the payer before it left (its 837's AMT*EAF, or EMA's postings less what the patient paid).
+The item's lines and each line's basis are the plan's own figures, so the list, the drawer and the hint agree. A claim
+the rule does not chase is counted with the share where the 837 or EMA says it. A claim the rule does not price is
+sized as before.
+
+Tests (tests/test_list_never_answered.py, both hosts): with Lowrate Medicaid in the group the claim is $68.00 on the list
+and in the drawer, its lines are $29.00 and $41.00 and each basis names the plan's own rate, where it was $49.00 on the
+group's figures; the plan alone is $68.00 as before, its basis now the plan's own; a claim not chased with Lowrate in
+the group is counted with its $60.00 share, where it was counted at $49.00. The guide says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                |  9 ++++---
+ remitwatch/detect.py              | 24 +++++++++++++----
+ tests/test_list_never_answered.py | 44 +++++++++++++++++++++++++++++++
+ 3 files changed, 68 insertions(+), 9 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 479e074e05f944471c27c8cdebfe14d5db122fc3..d48ac4884ce6b16326c1369ef2caf88b1992fb9c 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -210,10 +210,11 @@ are judged by that rate too, and the hint names the plan. When the plan's rate l
+ every service, the claim is not chased: it is counted with the share's dollars (meta ema:wiring,
+ open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel counts those claims with their dollars.
+ It does not list them one by one, and no page or Ask figure names them yet. The member cannot be billed: when the plan's
+-$0 answer comes (the answer names its claim), adjust the share off in EMA. When part is owed, the item is that part, and
+-its hint shows each service's figures and how many of the plan's answers paid so. A plan whose answers do not show the
+-rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for, or a payment before it that no
+-source shows, keeps the share as the size.
++$0 answer comes (the answer names its claim), adjust the share off in EMA. When part is owed, the item is that part, the
++same on the list and in the drawer, never the claim at the group's rate: its lines and their basis are the plan's own
++figures, and its hint shows each service's figures and how many of the plan's answers paid so. A plan whose answers do
++not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for, or a payment
++before it that no source shows, keeps the share as the size.
+ 
+ A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
+ the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index be924b6800e4fcf3f04a7f01458b830e4f3351c5..7a4f090c0641251cf33d840764b36cf0be1cb98a 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -10983,6 +10983,7 @@ class Detector:
+             ev["payer_no_era"] = cd["no_era"]
+         if sep:
+             ev["line_modifiers"] = sep
++        share = None            # what the payer before it left the patient, as the claim's 837 or EMA's postings say it
+         r8 = cd.get("s837")
+         if r8 is not None:
+             # the 837 behind the send date: its day, frequency, payer, how many times the claim id was sent, and the store's
+@@ -11002,6 +11003,8 @@ class Detector:
+                 left = got["other_left_cents"] if got.get("other_left_cents") is not None else got.get("other_pr_cents")
+                 ev["sent_as"] = {"place": resp or None, "other_payer": got.get("other_payer_name"),
+                                  "other_paid_cents": got.get("other_paid_cents"), "left_cents": left}
++                if left is not None:
++                    share = max(0, left)
+                 if left is not None and expected is not None and left < expected:
+                     expected = max(0, left)
+                 if left is not None and left <= 0:
+@@ -11043,6 +11046,7 @@ class Detector:
+                         self.ema_counts["open_claim_second_patient_paid_cents"] += left
+                         self._retire(_fid(cd.get("id_signal") or "EMA_OPEN_CLAIM", pcn), "open_claim_second_patient_paid")
+                         return False
++                share = owed
+                 if expected is None or owed < expected:
+                     expected = owed         # (with no rate to price it, what the first payer left, less the patient's, is its size)
+                 if ev.get("ema_open_cents") is not None and ev["ema_open_cents"] < owed:
+@@ -11067,9 +11071,9 @@ class Detector:
+             # company's Kentucky and Indiana plans in its own Medicaid group (the third review of 11 Dec 2026, N1, and the
+             # fourth, N2: another plan's lower rates retired this plan's claim at $0). A group that is one plan gives the
+             # same figure. A service its remittances show no rate for keeps the share
+-            m_owns: list = []
++            m_owns, m_bases = [], []
+             m_lines = self.price_unanswered_lines(
+-                grp, kind, year, billed_lines, tier=tier, own=m_owns,
++                grp, kind, year, billed_lines, tier=tier, bases=m_bases, own=m_owns,
+                 where={"rendering_provider_npi": npi, "patient_control_number": pcn},
+                 rate_of=lambda line, cpt: self._medicaid_own_rate(grp, plan_ids, plan_names, line, cpt))
+             plan_name = next((n for n in plan_names if n), None) or grp
+@@ -11087,12 +11091,22 @@ class Detector:
+                 if mr["owed_cents"] <= 0:
+                     # nothing of the share is Medicaid's to pay, and the member cannot be billed for it: no money to chase,
+                     # counted with the share's dollars (meta ema:wiring), as a second payer never billed that is Medicaid is
++                    # (the share where the 837 or EMA says it, never the claim at the group's rate: the fourth review, L2)
+                     self.ema_counts["open_claim_medicaid_nothing_owed"] += 1
+-                    self.ema_counts["open_claim_medicaid_nothing_owed_cents"] += max(0, int(expected))
++                    self.ema_counts["open_claim_medicaid_nothing_owed_cents"] += max(0, int(expected if share is None else share))
+                     self._retire(_fid(cd.get("id_signal") or "EMA_OPEN_CLAIM", pcn), "open_claim_medicaid_nothing_owed")
+                     return False
+-                if mr["owed_cents"] < expected:
+-                    expected = mr["owed_cents"]
++                # the item is sized and shown at the plan's own figures, never the group's (the fourth review, L2: the claim
++                # at the group's rate still capped it, and its lines and their basis kept the group's figures while the hint
++                # gave the plan's): its lines and their basis are the plan's own, its size the rule's figure, never more than
++                # the share the payer before it left
++                for ln, src in zip(m_lines, billed_lines):
++                    comp = component_of(src[4])
++                    if comp:
++                        ln.append(comp)
++                ev["lines"], ev["line_basis"] = m_lines, m_bases
++                by_lines, unsized = sum(x[3] for x in m_lines if x[3]), _unsized_lines(m_lines)
++                expected = mr["owed_cents"] if share is None else min(share, mr["owed_cents"])
+         # only another payer answered (trace finding T-C2): what it paid comes off the item's size, and the item says that the
+         # primary's remittance is missing
+         sec = cd.get("secondary") or []
+diff --git a/tests/test_list_never_answered.py b/tests/test_list_never_answered.py
+index 62804b97d78d2e685b6bf183590f87517365c571..186e4c1f23aee9b89ece2a4a5090e7a6bd0ce1d2 100644
+--- a/tests/test_list_never_answered.py
++++ b/tests/test_list_never_answered.py
+@@ -427,6 +427,50 @@ def test_m1_a_companys_medicaid_plans_of_two_states_in_one_group_are_each_priced
+     s.close()
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", ["with_low", "alone", "retired_with_low"])
++def test_m1_a_claim_priced_at_the_plans_own_rate_is_sized_and_shown_at_that_rate_never_the_groups(tmp_path, kind, monkeypatch,
++                                                                                                    case):
++    """The fourth review (L2): the rule could only lower the claim's size, which was still the claim priced at the payer
++    group's rate. Medicare paid $1.00 on each service and its 837 says it left $150.00. Teststate Medicaid's own rates are
++    $29.00 and $41.00, so it owes $28.00 and $40.00, $68.00 in all, as its hint said; its four answers as a later payer
++    paid $0.00. (with_low) Lowrate Medicaid, another plan of 'Medicaid (other)', pays less on more claims, and the item
++    was $49.00, partly at the group's $20.00 for the 99212, while its evidence lines and their basis kept the group's
++    figures. Now the item is $68.00 on the list and in the drawer, its lines are the plan's own figures and each line's
++    basis says so. (alone) The control: Teststate alone in the group, $68.00 before and after. (retired_with_low)
++    Lowrate in the group, and Medicare paid $79.00 and $58.00, above Teststate's rates, and left $60.00: nothing is owed
++    and the claim is not chased. It is counted with the $60.00 share, as the guide says, never with the lower figure the
++    group's rates price the claim at."""
++    if case == "retired_with_low":
++        s, lg = m1_world(tmp_path, kind, monkeypatch, n=93, contractual=(6.00, 27.00), left="60.00", later=None)
++        m1_later(s, tmp_path, MCD, full=False, rows=M1_ALL_ZERO)
++        low_own(s, tmp_path)
++        det, listed, unseen = _run(s, lg, today=TODAY)
++        cid = F.claim_id(93)
++        assert cid not in listed, (listed[cid]["shortfall_cents"], listed[cid]["hint"])
++        assert det.retired.get(_fid("837_OPEN_CLAIM", cid)) == "open_claim_medicaid_nothing_owed", dict(det.ema_counts)
++        assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 6000, dict(det.ema_counts)
++        s.close()
++        return
++    s, lg = m1_world(tmp_path, kind, monkeypatch, n=91, first_paid=(1.00, 1.00), contractual=(34.00, 44.00), left="150.00",
++                     later=None)
++    m1_later(s, tmp_path, MCD, full=False, rows=M1_ALL_ZERO)
++    if case == "with_low":
++        low_own(s, tmp_path)
++    det, listed, unseen = _run(s, lg, today=TODAY)
++    cid = F.claim_id(91)
++    item = listed.get(cid)
++    assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", cid)))
++    assert item["shortfall_cents"] == 6800, (item["shortfall_cents"], item["hint"])
++    ev = json.loads(item["evidence"])
++    assert ev["medicaid_rate_less_paid"]["owed_cents"] == 6800, ev["medicaid_rate_less_paid"]
++    assert [(ln[0], ln[3]) for ln in ev["lines"]] == [("17000", 2900), ("99212", 4100)], ev["lines"]
++    assert all(b.startswith("the plan's own 2026 rate for ") and "on its own remittances" in b for b in ev["line_basis"]), ev["line_basis"]
++    assert "$68.00 in all" in item["hint"], item["hint"]
++    assert _drawer_expected(s, cid) == 6800
++    s.close()
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path, kind, monkeypatch):
+     """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
+-- 
+2.43.0
+

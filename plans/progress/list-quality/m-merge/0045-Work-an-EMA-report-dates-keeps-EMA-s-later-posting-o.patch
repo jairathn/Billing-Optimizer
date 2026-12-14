@@ -1,0 +1,277 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 02:43:22 +0000
+Subject: [PATCH 45/47] Work an EMA report dates keeps EMA's later posting of
+ an earlier 835 as its answer
+
+The review of 13 Dec 2026 (G1) found the late-posting rule of 11 Dec (L1) too wide. That rule reads EMA's posting, after
+the work, of a check of an 835 dated on or before the work's day as that earlier answer posted late, never an answer to
+the work. It is right when the work has a day of its own. A claim action, a follow-up date or a billing note with no date
+of its own is dated by the EMA report that first showed it, which is only the latest day it could have been done. An 835
+dated before that report may be the payer's answer to the work, and EMA's posting of it after the report, with its
+reason, was the only answer the rules could see. The rule dropped it. The biller saw a corrected claim the payer had
+already denied go to Waiting, then come back as "no answer from the payer by <day>: follow up". A decision not to appeal
+already on the first A/R was accepted off every list while Medicare's new denial was on file. A corrected claim action
+on the first Production report was closed as lost to the deadline though Medicare had answered again. An unread billing
+note first on a later A/R held the item a month.
+
+Now _payer_answers_after takes `exact`: the late-posting rule applies only when the date is the work's own day. Every
+caller whose date an EMA report gives (_follow and _decided for such a work row, _note_or_follow for a follow-up date
+or a note with no date, correction_lost for an action on the first report) passes exact=False, and EMA's posting after
+the report answers that work again, as before 11 Dec. Work with a day of its own (a claim file, the payer's received
+date, a person's mark, a note's stated date) keeps the rule. The drawer's step follows the state ("answered the
+corrected claim ... (CO-16): work that answer"). Tests on the file store and the compact image; OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                            |   7 +-
+ remitwatch/states.py                          |  36 +++--
+ .../test_late_posting_of_an_earlier_answer.py | 123 ++++++++++++++++++
+ 3 files changed, 156 insertions(+), 10 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index d14406ded1b82d7e22d7f8111d452952a2eecbf9..589e5f5f119a674698b074cdc4395089589bc84c 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -380,7 +380,12 @@ A sweep of every listed item found items already worked or settled that the rule
+   number, exactly or loosely), and a reason EMA posted with it that day, are that earlier answer, posted late (the review
+   of 11 Dec 2026: a claim sent again read "the payer answered: work its answer" on the day EMA posted the denial it
+   followed). The work waits for its own answer, then comes back as a follow-up. A check no remittance on file carries,
+-  and a remittance that answers the work, still answer it.
++  and a remittance that answers the work, still answer it. This holds only for work with a day of its own (a claim file,
++  the day the payer received a claim, a person's mark, a date the note states). A claim action, a follow-up date or a
++  billing note with no date is dated by the EMA report that first showed it, and may be older than a remittance dated
++  before that report, which may be the payer's answer to it: EMA's posting of that remittance after the report still
++  answers such work (the review of 13 Dec 2026: a corrected claim the payer had denied waited, then read "no answer from
++  the payer").
+ - A follow-up date set in EMA that has passed is a follow-up, except on a Medicare claim returned as unprocessable (MA130),
+   which only a new claim through the clearinghouse fixes (the judge's reads of 11 Dec 2026). When the 837 files on file
+   run from before Medicare's answer past the follow-up date, carry the claim Medicare answered, and show no claim of the
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 321af17ee477328dfcd1cf74a4ee50b55e90cc64..5fd46c1613a30a9b3a49267534c09609eb5d4e8e 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -2768,11 +2768,25 @@ def _code_once_rule(conn: sqlite3.Connection, fallback: Any = None):
+     return once
+ 
+ 
+-def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = (), only: bool = False) -> list[dict]:
++# how a work row is dated when an EMA report dates it (the report that first showed it): its own day is unknown, and that
++# report's day is only the latest it could have been (_evidence)
++REPORT_DATED = frozenset({"first_seen", "first_report"})
++
++
++def _report_dated(e: dict | None) -> bool:
++    """Whether a work row's date is only the day of the EMA report that first showed it (REPORT_DATED)."""
++    return e is not None and e.get("dated_by") in REPORT_DATED
++
++
++def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = (), only: bool = False, *,
++                         exact: bool = True) -> list[dict]:
+     """The payer's answers on the item's services after a date: 835 adjudications (a reversal included) and EMA's
+     insurance postings ($0 answers included) and the payer's reasons. Only the item's payer's, and the payers named in
+     `payers` (a payer the claim was rebilled to): a second payer's processing is not an answer to the work. only: the
+-    payers named alone (a claim billed to the second payer waits on that payer, never on the first one)."""
++    payers named alone (a claim billed to the second payer waits on that payer, never on the first one). exact: `since`
++    is the work's own day. False when only an EMA report dates the work (REPORT_DATED): the work may be older than an 835
++    dated before that report, so EMA's later posting of that 835 may be the payer's answer to it (the review of 13 Dec
++    2026, G1)."""
+     if not since:
+         return []
+     f = fx["item"]
+@@ -2798,7 +2812,8 @@ def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = ()
+     # EMA's posting, after `since`, of a check the check match pairs with an 835 of the bill dated on or before `since`
+     # ('trace_835': by its number, exactly or loosely) is that earlier answer posted late, never an answer after `since`,
+     # and a reason EMA posted with it that day is that answer's (the review of 11 Dec 2026, L1: EMA's late posting of the
+-    # remittance a claim sent again followed read as the payer's answer to the claim sent again)
++    # remittance a claim sent again followed read as the payer's answer to the claim sent again). Only when `since` is the
++    # work's own day: work a report dates may be older than that 835, which may answer it (exact, G1)
+     tk_day = {x["tk"]: str(x["date"] or "")[:10] for x in fx["r835"]["rows"] if x.get("tk")}
+     late_days: set = set()
+     other_days: set = set()
+@@ -2807,7 +2822,7 @@ def _payer_answers_after(fx: dict, since: str | None, payers: Sequence[str] = ()
+             remit_days.add(p["posted"])
+         if (p["posted"] or "") > since and (p["cents"] or p["check"]):
+             t835 = p.get("trace_835") or p.get("trace_key")
+-            if t835 in tk_day and tk_day[t835] <= str(since)[:10]:
++            if exact and t835 in tk_day and tk_day[t835] <= str(since)[:10]:
+                 late_days.add(p["posted"])
+                 continue
+             other_days.add(p["posted"])
+@@ -5972,7 +5987,7 @@ def correction_lost(fx: dict, work: list[dict], lastw: str | None, lastw_basis:
+     if not lo or not hi or lo > answer or hi < lastw:
+         return None
+     anchor = max(str(e.get("date") or "")[:10] for e in work) or answer
+-    if _payer_answers_after(fx, anchor):
++    if _payer_answers_after(fx, anchor, exact=False):
+         return None             # the payer answered since the report that first showed the action: that answer is worked
+     if any(e["kind"] == "manual" and e.get("to") == "open" and _pday(e.get("at")) >= anchor for e in fx["rw"]["events"]):
+         return None             # a person set it To do since: their decision
+@@ -7493,7 +7508,7 @@ def _decided(res: dict, fx: dict, d: dict, ev: list, today: str, deadline: str |
+     action shows none at the payer. A note read before the mark existed carries none: a person reads it first."""
+     f = fx["item"]
+     dday = str(d.get("date") or "")[:10]
+-    answers = _payer_answers_after(fx, dday) if dday else []
++    answers = _payer_answers_after(fx, dday, exact=not _report_dated(d)) if dday else []
+     if answers:
+         return _follow(res, fx, ev, dday, "call", d["text"], today, deadline, confirmed=False, conflict="", person=False, put=put,
+                        ev_row=d)
+@@ -7726,7 +7741,9 @@ def _note_or_follow(res: dict, fx: dict, work_ev: list, today: str, put, expired
+ 
+     def told(words: str) -> str:
+         return _fit(f"{words}. {then}", words) if then else words
+-    answers = _payer_answers_after(fx, anchor) if anchor else []
++    # a follow-up date is dated by the A/R that showed it, and so is a note that states no date of its own (G1)
++    exact = not any(_report_dated(e) for e in (note, fu) if e and (e.get("date") or "") == anchor)
++    answers = _payer_answers_after(fx, anchor, exact=exact) if anchor else []
+     if answers:
+         a = answers[-1]
+         res["answered"] = a
+@@ -8002,9 +8019,10 @@ def _follow(res: dict, fx: dict, ev: list, anchor: str | None, work: str, text:
+         # dated after it when the ERA came before the payment date, never answers it (P4 of the sweep)
+         to = ev_row["payer_group"]
+         grps = [to] + sorted({row_group(x)[0] for x in fx["r835"]["rows"] if G.same_company(row_group(x)[0], to)} - {to})
+-        answers = _payer_answers_after(fx, anchor, grps, only=True)
++        answers = _payer_answers_after(fx, anchor, grps, only=True, exact=not _report_dated(ev_row))
+     else:
+-        answers = _payer_answers_after(fx, anchor, [ev_row["payer_group"]] if ev_row and ev_row.get("payer_group") else []) if anchor else []
++        answers = _payer_answers_after(fx, anchor, [ev_row["payer_group"]] if ev_row and ev_row.get("payer_group") else [],
++                                       exact=not _report_dated(ev_row)) if anchor else []
+     if anchor and ev_row and ev_row.get("before_answer") and ev_row.get("source") == "837" and not ev_row.get("other_payer"):
+         # C-3: a send to the payer dated before the item's own answer (the ERA came before its payment date). That answer,
+         # and any answer of a claim the payer had received by the send, answers the earlier claim, never the send: an
+diff --git a/tests/test_late_posting_of_an_earlier_answer.py b/tests/test_late_posting_of_an_earlier_answer.py
+index 6c91dadc1554b4f3186bd6f3204ba11a87fa6134..6907af7179e52398f521f4371d06d788e10a2568 100644
+--- a/tests/test_late_posting_of_an_earlier_answer.py
++++ b/tests/test_late_posting_of_an_earlier_answer.py
+@@ -104,3 +104,126 @@ def test_the_payers_answer_to_the_claim_sent_again_is_still_its_answer(store, le
+     assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (answer, x["rule"], x["state_basis"])
+     assert x["answered"]["date"] >= dd(day) and "work its answer" in x["state_basis"], (x["answered"], x["state_basis"])
+     assert "(answered CO-4)" in x["state_basis"], x["state_basis"]       # the reason EMA posted with the answer is its own
++
++
++# ------------------------------------------------------------------- work dated only by the report that first showed it
++# The review of 13 Dec 2026 (G1): the rule above read the work's day as exact. Work an EMA report dates (a claim action or
++# a billing note, dated by the report that first showed it) has only a latest day: it may have gone out weeks before that
++# report, and an 835 dated in between may be the payer's answer to it. EMA's posting of that 835 after the report, with
++# its reason, was the only answer the rules could see, and the rule above dropped it: the item waited off Work now, then
++# read "no answer from the payer: follow up" while the payer's denial of the work was on file. For such work, EMA's posting
++# after the report still answers it, as before the rule.
++
++def _report_world(s, ledger, tmp_path, *, with_837: bool = True) -> None:
++    """Blue Cross denied 11200 CO-4 on its 835 of day 20 (EMA posted it on day 22). A corrected claim with modifier 59 went
++    out on day 24 (its 837 on file when `with_837`). The payer denied the corrected claim CO-16 on an 835 of day 35 (claim
++    received on day 25), which EMA posted under its own number on day 45. Production pulls: day 30 (no claim action), day
++    40 (EMA's claim action 'Corrected Claim Sent', first seen) and day 50."""
++    svc = VISIT.isoformat()
++    _send(s, day=dd(1), freq="1", mods=None)
++    if with_837:
++        _send(s, day=dd(24), freq="7", mods="59")
++    tk = remit(s, trace=F.check_no(1), paid_on=dd(20), claims=[
++        {"pcn": F.claim_id(1), "status": "1", "received": dd(1), "pccn": "PCN-L1",
++         "lines": [ln("11200", 95, 0, [("CO", "4", 95)], svc=svc, lcn="1")]}])
++    item(s, signal="DENIED_MISSING_MODIFIER", category="denial", carc="4", actionable="correct_and_resubmit", procedure_code="11200",
++         billed_code="11200", charge_cents=9500, expected_cents=6100, shortfall_cents=6100, payment_date=dd(20), service_date=svc,
++         appeal_deadline=dd(385), deadline_basis="Anthem: a year from the date of service for a corrected claim",
++         line_key=f"{tk}-0-0", claim_key=f"{tk}-0", transaction_key=tk)
++    remit(s, trace=F.check_no(7), paid_on=dd(35), claims=[
++        {"pcn": F.claim_id(1), "status": "4", "received": dd(25), "pccn": "PCN-L1", "freq": "7",
++         "lines": [ln("11200", 95, 0, [("CO", "16", 95)], svc=svc, lcn="1", mods="59")]}])
++    act = "Corrected Claim Sent"
++
++    def first(action=None) -> list:
++        return [charge(F.link_no(1), cpt="11200", amount=95, svc=VISIT, status="Denied", action=action),
++                pay(F.link_no(1), F.check_no(1), 0, cpt="11200", svc=VISIT, posted=VISIT + dt.timedelta(days=22), reason="CO-4",
++                    action=action),
++                adj(F.link_no(1), "CO-4", 95, cpt="11200", svc=VISIT, posted=VISIT + dt.timedelta(days=22), check=F.check_no(1))]
++    load(s, ledger, tmp_path, first() + [later(posted=VISIT + dt.timedelta(days=30))])
++    load(s, ledger, tmp_path, first(act) + [later(posted=VISIT + dt.timedelta(days=40))])
++    load(s, ledger, tmp_path, first(act) + [
++        pay(F.link_no(1), F.check_no(7), 0, cpt="11200", svc=VISIT, posted=VISIT + dt.timedelta(days=45), reason="CO-16", action=act),
++        later(posted=VISIT + dt.timedelta(days=50))])
++
++
++@pytest.mark.parametrize("with_837", [True, False])
++def test_the_answer_to_work_a_report_dates_on_an_835_before_that_report_is_still_its_answer(store, ledger, tmp_path, with_837):
++    """The work is dated by the report of day 40 that first showed EMA's claim action; the payer's answer to it is an 835
++    of day 35, which EMA posted on day 45. That posting, with its CO-16, is the payer's answer to the work: work its answer,
++    at once, never Waiting until a follow-up day and then 'no answer from the payer'."""
++    _report_world(store, ledger, tmp_path, with_837=with_837)
++    for today in (dd(55), dd(100)):
++        x = _state(store, today)
++        assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (with_837, today, x["rule"], x["state_basis"])
++        assert x["answered"]["date"] == dd(45) and "(answered CO-16)" in x["state_basis"], (x["answered"], x["state_basis"])
++        assert "work its answer" in x["state_basis"] and "no answer from the payer" not in x["state_basis"], x["state_basis"]
++    from remitwatch import story
++    out = story.explain(store.conn, "F1", ledger=None, today=dd(55))
++    assert "(CO-16): work that answer" in out["next_step"]["action"], out["next_step"]     # the drawer's step says the same
++
++
++def test_a_decision_a_report_dates_keeps_the_payers_answer_on_an_835_before_that_report(store, ledger, tmp_path):
++    """A decision not to appeal in a billing note already on the first A/R (Apr 28: its own date unknown), and Medicare's
++    new answer (CO-16 N382) on an 835 of Apr 20 that EMA posted on May 5. The note may be older than that answer: the answer
++    is worked, never accepted off every list as the person's decision."""
++    from tests.test_sweep_fix import MEDICARE, P, d, p2_world
++    p2_world(store, ledger, tmp_path, note="per payer rules no appeal, adjust")
++    remit(store, trace=F.check_no(2), paid_on="2026-04-20", payer=MEDICARE, claims=[
++        {"pcn": F.claim_id(1), "cfi": "MB", "received": d(5),
++         "lines": [ln("99212", 120, 0, [("CO", "16", 120)], rmk=("N382",), lcn="1", mods="57")]}])
++    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="99212", amount=120, status="Denied", payer=P["medicare"], primary=P["medicare"]),
++                                   pay(F.link_no(1), F.check_no(1), 0, cpt="99212", posted=D(2026, 4, 1), payer=P["medicare"],
++                                       primary=P["medicare"]),
++                                   pay(F.link_no(1), F.check_no(2), 0, cpt="99212", posted=D(2026, 5, 5), payer=P["medicare"],
++                                       primary=P["medicare"], reason="CO-16"),
++                                   later(posted=D(2026, 5, 8))])
++    x = _state(store, "2026-05-10")
++    assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (x["rule"], x["state_basis"])
++    assert x["answered"]["date"] == "2026-05-05" and "CO-16" in x["state_basis"], (x["answered"], x["state_basis"])
++
++
++def test_a_corrected_claim_action_on_the_first_report_is_answered_by_emas_posting_of_an_835_before_it(store, ledger, tmp_path):
++    """EMA's claim action 'corrected claim sent' is already on the first Production report (day 415): its own date is
++    unknown. Medicare answered the claim again (CO-50) on an 835 of day 410, which EMA posted on day 418. That answer is
++    worked (work_answered), never lost to the deadline as a corrected claim that never went."""
++    from tests.test_sweep_fix import B1, MEDICARE, P, b, dd as sdd, p1_world, S1
++    p1_world(store, ledger, tmp_path)
++    remit(store, trace=F.check_no(2), paid_on=b(410), payer=MEDICARE, claims=[
++        {"pcn": F.claim_id(1), "cfi": "MB", "received": b(24), "lines": [ln("88331", 90.44, 0, [("CO", "50", 90.44)], lcn="1", svc=S1)]}])
++    load(store, ledger, tmp_path, [charge(F.link_no(1), cpt="88331", amount=90.44, action="Corrected Claim Submission Electronic",
++                                          status="Denied", svc=B1, payer=P["medicare"], primary=P["medicare"]),
++                                   pay(F.link_no(1), F.check_no(1), 0, cpt="88331", svc=B1, posted=sdd(31, B1), payer=P["medicare"],
++                                       primary=P["medicare"]),
++                                   pay(F.link_no(1), F.check_no(2), 0, cpt="88331", svc=B1, posted=sdd(418, B1), payer=P["medicare"],
++                                       primary=P["medicare"], reason="CO-50"),
++                                   later(posted=sdd(420, B1))])
++    x = _state(store, b(425))
++    assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (x["rule"], x["state_basis"])
++    assert x["answered"]["date"] == b(418) and x["answered"]["codes"] == ["CO-50"], (x["answered"], x["state_basis"])
++
++
++def test_a_note_a_later_ar_dates_keeps_the_payers_answer_on_an_835_before_that_ar(store, ledger, tmp_path):
++    """A billing note nobody can read, first on the A/R of May 4 (the A/R of Apr 10 did not list the line): its own date is
++    only on or before May 4. Blue Cross answered the line again (CO-16) on an 835 of Apr 28, which EMA posted on May 8. That
++    answer is worked (read the note, then work its answer), never held a month from the A/R that first showed the note."""
++    from tests.test_states import P, denied
++    from tests.test_706_worked_rules import other_row
++    tk = denied(store)
++    item(store, signal="DENIED_NONCOVERED", category="denial", carc="197", procedure_code="99213", billed_code="99213",
++         charge_cents=15000, expected_cents=9000, shortfall_cents=9000, payment_date="2026-03-28", appeal_deadline="2026-09-24",
++         line_key=f"{tk}-0-0", claim_key=f"{tk}-0", transaction_key=tk)
++    first = [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 0, posted=D(2026, 3, 31), reason="CO-197")]
++    load(store, ledger, tmp_path, first + [later(posted=D(2026, 4, 10))], ar_rows=[other_row(D(2026, 4, 10))])
++    load(store, ledger, tmp_path, [later(posted=D(2026, 5, 4))], ar_rows=[
++        F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=D(2026, 3, 2), cpt="99213", current=150, denial=150, status="Denied",
++                 note="see attached", aging=D(2026, 5, 4), primary=P["bcbs"]), other_row(D(2026, 5, 4))])
++    store.conn.execute("UPDATE ema_ar SET note_kind=NULL, note_date=NULL WHERE note_kind IS NOT NULL OR note_date IS NOT NULL")
++    store.conn.commit()
++    remit(store, trace=F.check_no(2), paid_on="2026-04-28", claims=[
++        {"pcn": F.claim_id(1), "received": "2026-03-05", "lines": [ln("99213", 150, 0, [("CO", "16", 150)], lcn="1")]}])
++    load(store, ledger, tmp_path, first + [pay(F.link_no(1), F.check_no(2), 0, posted=D(2026, 5, 8), reason="CO-16"),
++                                           later(posted=D(2026, 5, 10))])
++    x = _state(store, "2026-05-12")
++    assert (x["work_state"], x["rule"]) == ("work_now", "work_answered"), (x["rule"], x["state_basis"])
++    assert x["answered"]["date"] == "2026-05-08" and "read the note, then work its answer" in x["state_basis"], x["state_basis"]
+-- 
+2.43.0
+

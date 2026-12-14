@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 20:49:51 +0000
-Subject: [PATCH 4/9] Audit: a product type or named product is read apart only
- on the lines no employer group read apart holds
+Subject: [PATCH 04/14] Audit: a product type or named product is read apart
+ only on the lines no employer group read apart holds
 
 What the owner saw: an employer group paying a schedule of its own sat inside a
 product type (an HMO) or a named product. The weekly self-audit read the type or

@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 04:51:01 +0000
+Subject: [PATCH 14/14] Audit: the short-payment rule's description reads in
+ its order again
+
+The description of the rule put the sentence on a PA's or NP's rate between "inside the window" and what happens to a
+line past its window. The words are put back in order; the rule is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py | 24 ++++++++++++------------
+ 1 file changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 83f0491df1becc32f712839a51e4ed2effcd68f5..c2b757fb8d6eb64476a4f74fe42b7fbb253cf860 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -8287,18 +8287,18 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     """Short payments (answer key R8, simplified): a 2025+ one-unit CPT line its payer paid, with no modifier, below the
+     payer's own consistent rate for the code that year (the most frequent allowed amount, at least 60% of at least 8 lines;
+     of a clinician's own service, read on the lines of the clinicians not typed as PAs or NPs where those show one, as
+-    detection reads its full rate, else on every line) by more than max($2, 3%), where the amount paid is not one the payer pays regularly (10% of its lines: another
+-    schedule) and not a known cut (the non-physician 85%; a multiple-procedure 50%, 75% or 25% of a reducible procedure
+-    first on its claim, whose day's larger procedure can be on another claim), inside the window. A PA's or NP's visit
+-    (the clinician typed as detection types one: _clinician_types) of a clinician's own service is held to the payer's
+-    PA/NP rate, as detection holds it (_np_rate): the payer's own PA/NP amount for the code that year in that setting
+-    (five of its PA/NP clean first procedures or more, their commonest amount 83 to 87 percent of the rate, or the rate
+-    itself), else its PA/NP rule over every code that year (_np_rules: ten of them or more, 60 percent at 85 percent of
+-    their rates or at them), else Medicare's 85 percent for Medicare, else the rate; in a plan read apart, of the plan's
+-    own amount, by the plan's own PA/NP amount for the code, else the payer's rule. A rate that is already a PA's or
+-    NP's takes no second 85 percent as a known cut (a line past it is
+-    counted past its window). A claim's reducible procedures (codes.MPPR_CODES, never an add-on) are ranked as detection
+-    ranks them, highest allowed first (temp.sc_mppr): the rates are read on first procedures only, as detection reads
++    detection reads its full rate, else on every line) by more than max($2, 3%), where the amount paid is not one the
++    payer pays regularly (10% of its lines: another schedule) and not a known cut (the non-physician 85%; a
++    multiple-procedure 50%, 75% or 25% of a reducible procedure first on its claim, whose day's larger procedure can be on
++    another claim), inside the window (a line past it is counted past its window). A PA's or NP's visit (the clinician
++    typed as detection types one: _clinician_types) of a clinician's own service is held to the payer's PA/NP rate, as
++    detection holds it (_np_rate): the payer's own PA/NP amount for the code that year in that setting (five of its
++    PA/NP clean first procedures or more, their commonest amount 83 to 87 percent of the rate, or the rate itself), else
++    its PA/NP rule over every code that year (_np_rules: ten of them or more, 60 percent at 85 percent of their rates or
++    at them), else Medicare's 85 percent for Medicare, else the rate; in a plan read apart, of the plan's own amount, by
++    the plan's own PA/NP amount for the code, else the payer's rule. A rate that is already a PA's or NP's takes no
++    second 85 percent as a known cut. A claim's reducible procedures (codes.MPPR_CODES, never an add-on) are ranked as
++    detection ranks them, highest allowed first (temp.sc_mppr): the rates are read on first procedures only, as detection reads
+     them on full-rate lines, and a second or later procedure, or one the payer cut under its multiple-procedure reason
+     (CARC 59), is owed the payer's share of its rate for its year and rank, learned from the payer's own later procedures
+     as detection learns it (_mppr_shares: the year's, else its other years', else the usual half). Allowed that share
+-- 
+2.43.0
+

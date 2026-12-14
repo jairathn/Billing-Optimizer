@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 20:58:09 +0000
-Subject: [PATCH 5/9] Audit: the routine-rate question counts only the payer's
- own lines, never a plan read apart
+Subject: [PATCH 05/14] Audit: the routine-rate question counts only the
+ payer's own lines, never a plan read apart
 
 What the owner saw: an employer group read apart (a schedule of its own) had four
 99213 visits at $108. A visit of no group in the same state was allowed $108 too.

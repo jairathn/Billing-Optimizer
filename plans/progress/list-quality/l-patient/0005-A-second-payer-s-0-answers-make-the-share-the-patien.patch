@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 17:44:45 +0000
-Subject: [PATCH 05/13] A second payer's $0 answers make the share the
+Subject: [PATCH 05/15] A second payer's $0 answers make the share the
  patient's only where they put it on the patient
 
 The second review of 11 Dec 2026 (R2-2) found the second-payer rule only

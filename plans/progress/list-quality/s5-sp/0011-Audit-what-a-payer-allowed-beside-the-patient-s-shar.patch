@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 04:31:42 +0000
+Subject: [PATCH 11/14] Audit: what a payer allowed beside the patient's share
+ is read on every year's lines
+
+Where a remittance repeats the payment as the amount allowed beside a patient share, detection reads the allowed
+amount as the charge less the payer's own adjustments on every line it loads. The audit did so on lines of 2025 and
+later only. Now that a plan is read on its lines of every year, an employer group whose 2024 visits were paid the
+payer's rates in part by the patient read at the payments ($92 and $132 for $115 and $165): the audit took the group
+for a schedule of its own and counted nowhere the $348 that detection lists as the owner's routine-rate question. The
+same reading typed a clinician from a pre-2025 visit at the payment.
+
+The correction now covers every year's lines.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                            |  2 +-
+ remitwatch/selfcheck.py                       | 14 +++++++-----
+ .../test_audit_review_fixes_short_payments.py | 22 +++++++++++++++++++
+ 3 files changed, 31 insertions(+), 7 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 03ca76ea5a198a00f1fd63a6a812725a94b9b37b..d924fa0d00fbad7cb47b4adedbf2810bd6f448b5 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -818,7 +818,7 @@ dropped.
+   to the higher amount. It is taken from the line's year, else the year before, else the year after. The amount allowed
+   is read as detection reads it: where the remittance's
+   allowed amount only repeats the payment beside a patient share, it is the charge less the payer's own adjustments
+-  (CO, OA, PI), for the payer's rate and for the line. The rate is capped at the line's charge (a payer allows the
++  (CO, OA, PI), for the payer's rate and for the line, on every year's lines. The rate is capped at the line's charge (a payer allows the
+   lesser of the two). Each line is read in its own plan, as detection reads it: in the payer's base for the line of
+   business its contract class names (a Medicare Advantage plan filed as commercial is held to the payer's Medicare
+   Advantage rate). A plan pays a schedule of its own only where detection reads it apart: an employer group, a product
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 532bd3b840bba6ebadf07116e8ef4825a8a1d5b6..4e7736295d413b361c8455739a2861f4da34397c 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7827,7 +7827,7 @@ class _Plans:
+ # a clinician's type, as detection types one (Detector._type_clinicians, the insurer map 4.4): the usual amounts of these
+ # visit codes, each year, against the top clinician's; a middle ratio under TIER_RATIO is a PA's or NP's (Medicare pays them
+ # 85 percent). The visits are read on every year's clean answers, as detection reads them (the allowed amount beside
+-# temp.sc_b6, so a line before SERVICE_FROM is read as its AMT*B6 stands)
++# temp.sc_b6, which corrects every year's lines)
+ TIER_CODES, TIER_RATIO = ("99213", "99214", "99203"), 0.92
+ TIER_SQL = f"""SELECT l.rendering_provider_npi,
+                       COALESCE(l.service_date,
+@@ -7973,18 +7973,20 @@ def _a_cut(allowed: int, rates: tuple, code: str, mppr: frozenset) -> bool:
+ 
+ 
+ def _b6_table(conn: sqlite3.Connection) -> None:
+-    """temp.sc_b6: the payer's own adjustments (CO, OA, PI) of each 2025+ line whose AMT*B6 only repeats the payment beside
+-    a patient share (allowed equal to paid, PR above zero): what ALLOWED_SQL reads for them. Built in two scans of the
+-    adjustments and indexed, since a compact store keeps no index on them; dropped by its caller."""
++    """temp.sc_b6: the payer's own adjustments (CO, OA, PI) of each line whose AMT*B6 only repeats the payment beside a
++    patient share (allowed equal to paid, PR above zero): what ALLOWED_SQL reads for them. Every year's lines, as
++    detection's load corrects them: a plan is read on its lines of every year, and a clinician typed on every year's
++    visits (TIER_SQL). Built in two scans of the adjustments and indexed, since a compact store keeps no index on them;
++    dropped by its caller."""
+     conn.execute("DROP TABLE IF EXISTS temp.sc_b6")
+     conn.execute("""CREATE TEMP TABLE sc_b6 AS SELECT a.line_key AS line_key,
+                            SUM(CASE WHEN a.group_code IN ('CO','OA','PI') THEN a.amount_cents ELSE 0 END) AS payer_adj
+                     FROM adjustments a
+                     WHERE a.line_key IN (SELECT p.line_key FROM adjustments p JOIN lines l ON l.line_key = p.line_key
+-                                         WHERE p.group_code = 'PR' AND p.amount_cents > 0 AND l.service_date >= ?
++                                         WHERE p.group_code = 'PR' AND p.amount_cents > 0
+                                            AND COALESCE(l.allowed_cents, 0) <> 0 AND l.allowed_cents = COALESCE(l.paid_cents, 0)
+                                            AND COALESCE(l.charge_cents, 0) <> 0)
+-                    GROUP BY a.line_key""", (SERVICE_FROM,))
++                    GROUP BY a.line_key""")
+     conn.execute("CREATE INDEX temp.ix_sc_b6 ON sc_b6(line_key)")
+ 
+ 
+diff --git a/tests/test_audit_review_fixes_short_payments.py b/tests/test_audit_review_fixes_short_payments.py
+index d4550220ee6a17723b0501bd88a79dfe584d8db0..43b31573ee4c7b17e9d191aad194582f1f873732 100644
+--- a/tests/test_audit_review_fixes_short_payments.py
++++ b/tests/test_audit_review_fixes_short_payments.py
+@@ -926,3 +926,25 @@ def test_a_group_that_paid_the_payers_rates_before_2025_is_no_schedule_of_its_ow
+     after = _row(kind)
+     assert (after["listed_owner_n"], after["listed_owner_cents"], after["gap_n"]) == want + (0,), (old, after)
+ 
++def test_a_groups_visits_before_2025_are_read_at_what_the_payer_allowed_beside_the_patients_share(kind):
++    """L2. The world of the test above, with the group's three 2024 visits of each code paid the payer's 2024 rates in
++    part by the patient: their remittance repeats the payment as the amount allowed ($92 and $132) beside a coinsurance
++    ($23 and $33). Detection reads what the payer allowed on every year's lines as the charge less the payer's own
++    adjustments ($115 and $165): the group agrees with the payer on its 2024 visits, is no schedule of its own, and its
++    twenty-four 2026 visits are the owner's routine-rate question ($348). The audit read that correction on 2025 and
++    later lines only: the group's 2024 visits read at $92 and $132 differed from the payer's rates, it read the group
++    apart and counted the $348 nowhere."""
++    c = kind.conn
++    n = _two_years(c, 120, 30)
++    for code, full, prev, share in (("99213", 120, 115, 23), ("99214", 170, 165, 33)):
++        for _ in range(3):
++            _seen(c, n, code, prev - share, allowed=prev - share, adj=[("PR", "2", share), ("CO", "45", 250 - prev)],
++                  group="BIG321", svc="2024-03-01", paid_on="2024-03-10"); n += 1
++        for _ in range(12):
++            _seen(c, n, code, round(full * 0.9, 2), group="BIG321"); n += 1
++    before = _row(kind)
++    assert (before["gap_n"], before["gap_cents"]) == (24, 34800), before
++    _detect(kind)
++    assert _work_now(kind.conn) == [("SECOND_RATE", None, 14400), ("SECOND_RATE", None, 20400)]
++    after = _row(kind)
++    assert (after["listed_owner_n"], after["listed_owner_cents"], after["gap_n"]) == (24, 34800, 0), after
+-- 
+2.43.0
+

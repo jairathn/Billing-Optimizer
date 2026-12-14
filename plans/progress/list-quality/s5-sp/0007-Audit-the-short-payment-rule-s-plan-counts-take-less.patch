@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 21:22:28 +0000
-Subject: [PATCH 7/9] Audit: the short-payment rule's plan counts take less
+Subject: [PATCH 07/14] Audit: the short-payment rule's plan counts take less
  memory
 
 What changed for the owner: nothing on the page. The three fixes before this one
