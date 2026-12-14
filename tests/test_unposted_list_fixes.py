@@ -434,6 +434,108 @@ def test_a_bonus_ema_posted_on_its_checks_claim_never_offsets_another_payments_s
     assert (s["bonus_n"], s["over_n"], s["over_cents"]) == (0, 1, 3000), s
 
 
+@pytest.mark.parametrize("with_bonus", [False, True], ids=["no_bonus", "bonus_beside"])
+@pytest.mark.parametrize("b_under_2", [50, 30], ids=["more_than_the_bonus", "less_than_the_bonus"])
+def test_another_payments_money_on_the_mixed_checks_own_claim_is_never_its_bonus(world, tmp_path, with_bonus, b_under_2):
+    """The review of 11 Dec 2026, its fourth pass: check 1 (payment B) pays claim 1's 99214 $220. Check 2, 13 days later
+    (payment A), pays the same claim's 99213 $100 and, beside it, the fund's $40 bonus, which EMA never posts. EMA holds
+    $170 of the 99214 under check 1 and, under check 2, the 99213's $100 and the 99214's other $50: B's money, filed on
+    the claim check 2 paid. EMA holds all of B's money and nothing is owed. Check 2's claim holds $50 beyond what it paid,
+    at least the bonus, and check 2's claims lack nothing: read as the bonus EMA holds, check 2 was judged whole, over by
+    $10 alone, and B was listed 'EMA posted $170.00, $40.00 short', a step that posts $40 twice. The claims holding more
+    beyond what they paid than the bonus and what the check's own claims lack hold another payment's money: the bonus is
+    left out, as with no bonus, and check 2's over-posting offsets B. With $30 of B's money under check 2 (less than the
+    bonus) nothing was listed before either."""
+    store, lg = world
+    tk_b = remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer=FUND,
+                 claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 300, 220, [("CO", "45", 80)])]}])
+    claims_a = [{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}]
+    if with_bonus:
+        claims_a.append(bonus("QUALITYBONUS", 40))
+    tk_a = remit(store, trace=F.check_no(2), paid_on="2026-04-02", payer=FUND, claims=claims_a)
+    rows = [charge(F.link_no(1), cpt="99214", amount=300, status="Payment Pending"),
+            charge(F.link_no(1), cpt="99213", amount=150, status="Payment Pending"),
+            pay(F.link_no(1), F.check_no(1), 220 - b_under_2, cpt="99214", posted=D(2026, 3, 23)),
+            pay(F.link_no(1), F.check_no(2), 100, cpt="99213", posted=D(2026, 4, 4)),
+            pay(F.link_no(1), F.check_no(2), b_under_2, cpt="99214", posted=D(2026, 4, 4)), later()]
+    load(store, lg, tmp_path, rows, pairs(1))
+    run(store)
+    assert listed(store, tk_b) == [], said(store, tk_b)
+    assert listed(store, tk_a) == [], said(store, tk_a)
+    assert not any(_bonus_cents_said(store)), _bonus_cents_said(store)
+    s = summary(store)
+    assert (s["bonus_n"], s["bonus_cents"]) == ((1, 4000) if with_bonus else (0, 0)), s
+    assert (s["offset_n"], s["offset_cents"]) == (1, b_under_2 * 100), s
+
+
+@pytest.mark.parametrize("bonus_posted, claim2, want", [(False, 0, 5000), (True, 0, 5000), (True, 30, 8000)],
+                         ids=["bonus_not_posted", "bonus_on_its_line", "bonus_on_its_line_claim_2_short"])
+def test_a_bonus_ema_posted_on_its_own_line_beside_another_payments_money_stays_in_the_checks_sum(world, tmp_path, bonus_posted,
+                                                                                                  claim2, want):
+    """Check 1 (payment B) pays claim 1's 99214 $220; EMA holds $120 of it under check 1 and $50 under check 2, and lacks the
+    other $50. Check 2 (payment A) pays the same claim's 99213 $100 and the fund's $40 bonus (and, `claim2`, claim 2's $60,
+    of which EMA holds $30). B's $50 that EMA holds nowhere is to post. With the bonus not posted, claim 1 holds $50 beyond
+    what A paid there, all on B's line: B's money. Read as the bonus, check 2 offset B by $10 alone and B was listed for
+    $90. Where EMA posted the bonus too, on the 99213 A paid (it holds $140 there), the bonus is on A's own line, exactly:
+    it stays in check 2's sum, and check 2's over-posting is B's $50 alone. Left out, it offset $40 more of B, the $10
+    left was below the $25 a check must lack, and B's $50 went unlisted. With claim 2 short too, the rules cannot tell
+    which payment lacks which part: what is listed comes to the $80 EMA lacks."""
+    store, lg = world
+    tk_b = remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer=FUND,
+                 claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 300, 220, [("CO", "45", 80)])]}])
+    claims_a = [{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}, bonus("QUALITYBONUS", 40)]
+    if claim2:
+        claims_a.append({"pcn": F.claim_id(2), "lines": [ln("99212", 120, 60, [("CO", "45", 60)])]})
+    tk_a = remit(store, trace=F.check_no(2), paid_on="2026-04-02", payer=FUND, claims=claims_a)
+    rows = [charge(F.link_no(1), cpt="99214", amount=300, status="Payment Pending"),
+            charge(F.link_no(1), cpt="99213", amount=150, status="Payment Pending"),
+            pay(F.link_no(1), F.check_no(1), 120, cpt="99214", posted=D(2026, 3, 23)),
+            pay(F.link_no(1), F.check_no(2), 140 if bonus_posted else 100, cpt="99213", posted=D(2026, 4, 4)),
+            pay(F.link_no(1), F.check_no(2), 50, cpt="99214", posted=D(2026, 4, 4)), later()]
+    if claim2:
+        rows += [charge(F.link_no(2), cpt="99212", amount=120, status="Payment Pending"),
+                 pay(F.link_no(2), F.check_no(2), claim2, cpt="99212", posted=D(2026, 4, 4))]
+    load(store, lg, tmp_path, rows, pairs(1, 2) if claim2 else pairs(1))
+    run(store)
+    got = listed(store, tk_a) + listed(store, tk_b)
+    assert sum(f["shortfall_cents"] for f in got) == want, (said(store, tk_a), said(store, tk_b))
+    if not claim2:
+        assert [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk_b)] == [("post_payment", 5000)], said(store, tk_b)
+        d = _drawer(store, listed(store, tk_b)[0], "2026-05-03")
+        assert d["expected"] == 5000 and "$50.00" in d["text"], d["text"]
+    s = summary(store)
+    assert (s["bonus_n"], s["bonus_cents"]) == ((0, 0) if bonus_posted else (1, 4000)), s
+
+
+@pytest.mark.parametrize("bonus_posted", [False, True], ids=["bonus_not_posted", "bonus_on_its_line"])
+def test_the_audits_whole_check_reads_the_bonus_on_the_checks_own_line_as_detection_does(world, tmp_path, bonus_posted):
+    """The weekly self-audit's whole-check reading (selfcheck._whole_checks) holds a bonus where detection does. Check 2
+    pays claim 1's 99213 $100, claim 2's 99212 $60 and the fund's $40 bonus. EMA posted claim 2's $60 under a paper number
+    (no money to post: K8's 'elsewhere'), and under check 2 the 99213's $100 (and the bonus too, $140) and $50 on the
+    claim's 99214, money of a payment no 835 on file carries. With the bonus in, check 2 reads short; without it, over.
+    Where EMA posted the bonus on the 99213 the check paid, both read it as held: the check's sum is $200. Where it did
+    not, the $50 is another payment's money, never the bonus: $160."""
+    from remitwatch import selfcheck as sc
+    store, lg = world
+    tk = remit(store, trace=F.check_no(2), paid_on="2026-04-02", payer=FUND,
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]},
+                       {"pcn": F.claim_id(2), "lines": [ln("99212", 120, 60, [("CO", "45", 60)])]}, bonus("QUALITYBONUS", 40)])
+    rows = [charge(F.link_no(1), cpt="99214", amount=300, status="Payment Pending"),
+            charge(F.link_no(1), cpt="99213", amount=150, status="Payment Pending"),
+            charge(F.link_no(2), cpt="99212", amount=120, status="Payment Pending"),
+            pay(F.link_no(1), F.check_no(2), 140 if bonus_posted else 100, cpt="99213", posted=D(2026, 4, 4)),
+            pay(F.link_no(1), F.check_no(2), 50, cpt="99214", posted=D(2026, 4, 4)),
+            pay(F.link_no(2), "PAPER00077", 60, cpt="99212", posted=D(2026, 4, 6)), later()]
+    load(store, lg, tmp_path, rows, pairs(1, 2))
+    run(store)
+    assert listed(store, tk) == [], said(store, tk)
+    s = summary(store)
+    assert (s["bonus_n"], s["bonus_cents"]) == ((0, 0) if bonus_posted else (1, 4000)), s
+    of, checks = sc._whole_checks(store.conn, [tk])
+    c = checks[of[tk]]
+    assert (c["paid"], c["posted"], c["cap"]) == ((20000 if bonus_posted else 16000), (19000 if bonus_posted else 15000), 0), c
+
+
 def test_a_bonus_taken_back_beside_a_claim_ema_never_posted_never_hides_the_claims_money(world, tmp_path):
     """The fund's remittance pays a claim $82 that EMA never posted and takes $24 of an earlier bonus back (a bonus
     'claim' paid -$24): it was listed at the net $58, hiding $24 of the claim's money. The claim's $82 is to post; the

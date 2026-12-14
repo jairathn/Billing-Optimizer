@@ -7153,10 +7153,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
     """The checks the 835 payments `tks` came on, each judged whole, as detection's own check of unposted payments (ema_checks
     C4) judges a payment: what the 835's claims under the check's number paid (CLP04, every remittance of that number not
     superseded; a payer's bonus paid as a claim of its own, which EMA does not post to a claim, only where EMA holds it too:
-    a claim over by the bonus, or, where EMA holds more under the check than its claims paid, its claims over by at least
-    the bonus, ema_checks.bonus_on_claims) against EMA's
-    insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1
-    matched or paired to one of its payments). A check EMA posted within max($1, 0.5%) of it (C4's DIFF_MIN, DIFF_SHARE)
+    a claim over by the bonus, or the lines the check paid on it, or, where EMA holds more under the check than its claims
+    paid, its claims over by the bonus and at most what its own claims lack besides, ema_checks.bonus_on_claims) against
+    EMA's insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1 matched or paired to
+    one of its payments). A check EMA posted within max($1, 0.5%) of it (C4's DIFF_MIN, DIFF_SHARE)
     holds no money to post: EMA posted it, to other lines or claims where the bill-by-bill comparison sees a line short
     ('full'). One posted short, or not at all, holds at most what it is short by, less what its payments' claims explain
     (C4's own claim-by-claim reading, ema_checks.payment_shortfalls: taken back since, the payer's newer word, a recoupment
@@ -7230,11 +7230,13 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
         po = posted.get(k, 0)
         if bonus > 0 and po != 0 and p + bonus - po > max(DIFF_MIN, DIFF_SHARE * abs(p + bonus)):
             # EMA may hold the bonus too (the review of 11 Dec 2026: a bonus EMA posted on a claim, left out of the check's
-            # sum, hid what another claim lacked): it does when a claim holds the bonus beyond what it paid, or, where EMA
-            # holds more under the check than its claims paid, the claims together hold at least the bonus beyond what they
-            # paid (C4's reading: ema_checks.bonus_on_claims, below). Never on EMA's money under the check alone: it may sit
-            # on another claim, another payment's or a claim's posted on the wrong claim (the review's third pass). Then
-            # the check is judged whole, the bonus in its sum
+            # sum, hid what another claim lacked): it does when a claim (or the lines the check paid on it) holds the bonus
+            # beyond what it paid, or, where EMA holds more under the check than its claims paid, the claims together hold
+            # the bonus beyond what they paid and at most what the check's own claims lack besides (C4's reading:
+            # ema_checks.bonus_on_claims, below). Never on EMA's money under the check alone: it may sit on another claim,
+            # another payment's or a claim's posted on the wrong claim (the review's third pass), nor on claims holding
+            # more than that (another payment's money, the review's fourth pass). Then the check is judged whole, the bonus
+            # in its sum
             maybe[k] = (bonus, po - p if po - p > max(DIFF_MIN, DIFF_SHARE * abs(p)) else 0)
         checks[k] = judged(p, po)
     short_ones = {tk: day for k, ms in members.items() if not checks[k]["full"] or k in maybe for tk, day in ms}
@@ -7253,14 +7255,17 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
         linked = {tk for tk in short_ones if bills_of.get(tk) and all(b and b in have for b in bills_of[tk])}
     missing: dict[str, int] = {}
     overs: dict[str, list] = {}
+    own: dict[str, list] = {}
     if linked:
         try:
-            missing = payment_shortfalls(conn, [{"tk": tk, "paid_on": short_ones[tk]} for tk in sorted(linked)], overs=overs)
+            missing = payment_shortfalls(conn, [{"tk": tk, "paid_on": short_ones[tk]} for tk in sorted(linked)], overs=overs,
+                                         own=own)
         except sqlite3.Error as exc:
             _caught(exc, "whole_check")
-            missing, overs = {}, {}
+            missing, overs, own = {}, {}, {}
     for k, (bonus, more) in maybe.items():
-        if bonus_on_claims([x for tk, _d in members[k] for x in overs.get(tk, ())], bonus, more):
+        if bonus_on_claims([x for tk, _d in members[k] for x in overs.get(tk, ())], bonus, more,
+                           sum(missing.get(tk, 0) for tk, _d in members[k]), [x for tk, _d in members[k] for x in own.get(tk, ())]):
             checks[k] = judged(checks[k]["paid"] + bonus, checks[k]["posted"])
     for k, ms in members.items():
         c = checks[k]

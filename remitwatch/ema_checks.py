@@ -951,21 +951,30 @@ def _bonus_payments(conn: sqlite3.Connection) -> dict[str, dict]:
     return out
 
 
-def bonus_on_claims(overs: Iterable[Any], cents: int, extra: int = 0) -> bool:
+def bonus_on_claims(overs: Iterable[Any], cents: int, extra: int = 0, lacks: int = 0, own: Iterable[Any] = ()) -> bool:
     """Whether EMA holds a payer's bonus paid beside a payment's claims (bonus_claim_sql; `cents`, above $0) on those claims:
     one claim, or the claims together, holding more under the payment's checks than the payment left there (K8's
     'over_claims', their cents in `overs`) by the bonus, within max($1, 0.5%). The review of 11 Dec 2026: EMA posted a
     fund's bonus on a claim, and the bonus left out of the check's sum hid what another claim of the check lacked. A claim
     over by another amount is money posted on the wrong claim, never the bonus; unless EMA holds more under the checks
-    than the claims paid (`extra`, given only above C4's rounding) and the claims together hold at least the bonus beyond
-    what they paid (the bonus, and a claim's money posted on the wrong claim beside it). Never on the extra alone: money
-    EMA holds under the check on another claim is another payment's, filed under this number (the same payer's offset
-    reads it), or a claim's posted on the wrong claim (the review's third pass), and the claims holding less than the
-    bonus beyond what they paid hold a claim's money, not the bonus."""
+    than the claims paid (`extra`, given only above C4's rounding) and the claims together hold the bonus beyond what
+    they paid and at most what the check's own claims lack besides (`lacks`, K8's 'missing'): the bonus, and a claim's
+    money posted on the wrong claim beside it, which that claim then lacks. Never on the extra alone: money EMA holds
+    under the check on another claim is another payment's, filed under this number (the same payer's offset reads it),
+    or a claim's posted on the wrong claim (the review's third pass); the claims holding less than the bonus beyond what
+    they paid hold a claim's money, not the bonus; and claims holding more than the bonus and their own check's lacks
+    hold another payment's money (the review's fourth pass: a payment's money EMA filed on a claim the bonus's check also
+    paid was read as the bonus, and that payment was listed for it). EMA does not post a bonus to a claim, so there the
+    bonus is read as not posted; unless what of the claims' excess sits on the lines the payment paid there (K8's
+    'own_overs', in `own`: a bonus EMA posts on a claim goes on its line, another payment's money on the line that payment
+    paid) is the bonus, on one claim or the claims together. Left out there, the bonus EMA holds would offset that much
+    more of the other payment, and hide what it lacks."""
     xs = [int(x or 0) for x in overs if int(x or 0) > 0]
+    mine = [int(x or 0) for x in own if int(x or 0) > 0]
     tol = max(DIFF_MIN, DIFF_SHARE * abs(cents))
-    return cents > 0 and bool(xs) and (any(abs(x - cents) <= tol for x in xs) or abs(sum(xs) - cents) <= tol
-                                       or (extra > 0 and sum(xs) >= cents - tol))
+    return cents > 0 and bool(xs) and (any(abs(x - cents) <= tol for x in xs + mine) or abs(sum(xs) - cents) <= tol
+                                       or (bool(mine) and abs(sum(mine) - cents) <= tol)
+                                       or (extra > 0 and cents - tol <= sum(xs) <= cents + max(0, int(lacks or 0)) + tol))
 
 
 def _bonus_places(overs: Iterable[dict], cents: int) -> tuple[list[dict], list[dict]]:
@@ -1035,11 +1044,12 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
     never money to post: a payment of such claims alone is a bonus check, counted apart (bonus_n, bonus_cents) and never
     offset against the payer's other payments; a payment that also pays real claims is judged on those claims alone (what
     they paid, the bonus left out, against what EMA holds under it), its bonus counted apart beside them. Unless EMA holds
-    the bonus too: a claim holds the bonus beyond what it paid, or, where EMA holds more under the check than the claims
-    paid, the claims together hold at least the bonus beyond what they paid (bonus_on_claims, on K8's reading; never
-    money on another claim, which may be another payment's); then the payment is judged whole, and its evidence names
-    where EMA holds the bonus ('bonus_held_cents', 'bonus_on'). A payment whose claims EMA holds once its bonus is left
-    out leaves on purpose.
+    the bonus too: a claim holds the bonus beyond what it paid (or the lines the payment paid on it do), or, where EMA
+    holds more under the check than the claims paid, the claims together hold the bonus beyond what they paid and at most
+    what the check's own claims lack besides (bonus_on_claims, on K8's reading; never money on another claim, nor more
+    than that on its claims: another payment's money); then the payment is judged whole, and its evidence names where EMA
+    holds the bonus ('bonus_held_cents', 'bonus_on'). A payment whose claims EMA holds once its bonus is left out leaves
+    on purpose.
     Differences of one payer that offset within 60 days (EMA posted one payment's money under another of its checks, or
     left out both a takeback and the payment that replaced it) are reported, never itemized. An over-posting first meets
     what the claims explained of a payment it touches (_offset_touches: the same story told from both sides), and only
@@ -1188,17 +1198,20 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
     # claims, bonus_on_claims)
     judged = _claims_unposted(conn, [d for d in diffs if d["diff"] > 0 or d.get("bonus_maybe")], taken, fees)
     # a payer's bonus EMA may hold on a claim ('maybe'): a claim, or the claims together, holding the bonus beyond what the
-    # payment left on them under its check (bonus_on_claims; when EMA holds more under the check than its claims paid,
-    # the claims together holding at least the bonus) holds it, and the check stays judged whole. Else the bonus is left
-    # out, as EMA does not post one, and counted apart; a check that then holds its claims' money leaves on purpose, and
-    # one over-posted is an over-posting of the payer (the same payer's offset)
+    # payment left on them under its check, or on the lines it paid there (bonus_on_claims; when EMA holds more under the
+    # check than its claims paid, the claims together holding the bonus and at most what the check's own claims lack
+    # besides, K8's 'missing') holds it, and the check stays judged whole. Else the bonus is left out, as EMA does not
+    # post one, and counted apart; a check that then holds its claims' money leaves on purpose, and one over-posted is an
+    # over-posting of the payer (the same payer's offset)
     for d in diffs:
         cents = int(d.get("bonus_maybe") or 0)
         if not cents:
             continue
         extra = d["posted"] - (d["paid"] - cents)          # what EMA holds under the check beyond what its claims paid
-        if bonus_on_claims([o.get("cents") for o in (judged.get(d["tk"]) or {}).get("over_claims") or ()], cents,
-                           extra if extra > max(DIFF_MIN, DIFF_SHARE * abs(d["paid"] - cents)) else 0):
+        j = judged.get(d["tk"]) or {}
+        if bonus_on_claims([o.get("cents") for o in j.get("over_claims") or ()], cents,
+                           extra if extra > max(DIFF_MIN, DIFF_SHARE * abs(d["paid"] - cents)) else 0, int(j.get("missing") or 0),
+                           j.get("own_overs") or ()):
             d["bonus_held"] = cents
             continue
         d["bonus"] = cents
@@ -2187,19 +2200,24 @@ def _own_offsets(conn: sqlite3.Connection, tks: Iterable[str], own: dict, lines_
 
 
 def payment_shortfalls(conn: sqlite3.Connection, payments: Sequence[dict], taken: dict | None = None,
-                       overs: dict | None = None) -> dict[str, int]:
+                       overs: dict | None = None, own: dict | None = None) -> dict[str, int]:
     """C4's own claim-by-claim reading (K8, _claims_unposted) of what is still missing from 835 payments EMA holds less of
     than they paid, for the weekly self-audit (selfcheck._by_whole_check), so its money to post agrees with C4's in kind:
     {transaction key: cents}. `payments`: [{'tk', 'paid_on'}]. What the payments' claims explain (taken back since, the
     payer's newer word, a recoupment of another claim, money posted under another number, a payment made twice, the
     payment's own fee) is not missing. A payment with no claims on file is left out: nothing explains it. `overs`, when
     given, receives {transaction key: [cents]}: what each claim EMA holds more of under the payment's checks than the
-    payment left there holds beyond it (where a payer's bonus may sit: bonus_on_claims)."""
+    payment left there holds beyond it (where a payer's bonus may sit: bonus_on_claims); `own`, when given, {transaction
+    key: [cents]}: what of that sits on the lines the payment paid there."""
     judged = _claims_unposted(conn, [dict(p, diff=1) for p in payments if p.get("tk")], taken)
     if overs is not None:
         for tk, j in judged.items():
             if j.get("over_claims"):
                 overs[tk] = [int(o.get("cents") or 0) for o in j["over_claims"]]
+    if own is not None:
+        for tk, j in judged.items():
+            if j.get("own_overs"):
+                own[tk] = [int(x or 0) for x in j["own_overs"]]
     return {tk: max(0, int(j.get("missing") or 0)) for tk, j in judged.items()}
 
 
@@ -2231,7 +2249,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
     against it).
     Returns {transaction key: {'missing', 'kept', 'paid', 'taken_back', 'under_check', 'elsewhere', 'twice', 'fee', 'copy',
     'bonus', 'credited', 'claims', 'claims_missing', 'unfiled' and 'unfiled_tks' where any, 'missing_claims' and
-    'over_claims' where any (_missing_claim)}}, in cents; nothing for a payment with no claims on file."""
+    'over_claims' where any (_missing_claim), 'own_overs' where any (what of the over claims' excess sits on the lines
+    the payment paid there: bonus_on_claims)}}, in cents; nothing for a payment with no claims on file."""
     out: dict[str, dict] = {}
     tks = sorted({d["tk"] for d in diffs if d.get("tk")})
     if not tks:
@@ -2470,6 +2489,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
         by_bill: dict[str, dict] = {}
         named: list = []                    # the claims whose money EMA lacks, as the item names them (_missing_claim)
         overs: list = []                    # the claims EMA holds more of under the payment's checks than it left there
+        own_overs: list = []                # of that, what sits on the lines the payment paid there
         for ck, pcn, st, paid in own[tk]:
             b = _bill(pcn) or ck
             x = by_bill.setdefault(b, {"paid": 0, "kept": 0, "statuses": set(), "lines": [], "pcns": set(), "word": False,
@@ -2540,6 +2560,11 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
                     # a claim named short may sit, on this same check (the review of 11 Dec 2026: the step said it was under
                     # another check of the payer, and to post the named claim in full, over-posting the check)
                     overs.append(_missing_claim(x, -short, "over"))
+                    # and what of it sits on the lines this payment paid there (their code and date): a bonus EMA posts on a
+                    # claim goes on the claim's line, while another payment's money filed under this check sits on the line
+                    # that payment paid (bonus_on_claims; the review of 11 Dec 2026, its fourth pass)
+                    mine_lines = sum(r[6] for r in rows if (r[2], r[3]) in mine and (str(r[1] or ""), str(r[0] or "")) in x["items"])
+                    own_overs.append(max(0, min(-short, mine_lines - kept)))
                 continue
             later_payer = bool(x["statuses"] & LATER_PAYER_STATUSES)
             first_payer = bool(x["statuses"] & FIRST_PAYER_STATUSES)
@@ -2614,6 +2639,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | 
         if overs:
             # also where no claim is missing: a claim holding the payer's bonus is read from them (bonus_on_claims)
             res["over_claims"] = sorted(overs, key=lambda m: (-m["cents"], m.get("claim") or ""))
+            if any(own_overs):
+                res["own_overs"] = sorted((c for c in own_overs if c > 0), reverse=True)
         if res["offset_self"] > 0 and off:
             res["offset_self_facts"] = {"plb": off["plb"], "cas": [list(r[:4]) for r in off["cas"]], "ema": sorted(set(ema_seen)),
                                         "claims_paid": res["paid"], "by": off.get("by") or "cas"}
