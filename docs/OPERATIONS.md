@@ -748,8 +748,8 @@ when the question has less time left, and one value it builds is held to 5 MB. A
 all as a PDF, 5,000 as a Word document and 20,000 as a workbook or CSV.
 
 What it reads is what the person asking may see on the pages: patients' names and ids only where the site shows names
-(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, an 837's authorization and referral numbers and an item's evidence
-included, which can copy a Medicare takeback's reference, and a typed name or id is masked before the model sees it:
+(REMITWATCH_SHOW_PHI; elsewhere they cannot be read, a sent claim's authorization and referral numbers and an item's
+evidence included, which can copy a Medicare takeback's reference, and a typed name or id is masked before the model sees it:
 a patient's name the store holds however it is typed (in any case, with or without its accents, with its own letters such as Đ, Ł or Ø, with a phone's apostrophe, part
 of a double surname, a name made only of everyday words, held as its pairs of words, or a word of everyday English
 beside a name the store holds, which goes with the name), anything shaped like a claim or member id (typed in groups
