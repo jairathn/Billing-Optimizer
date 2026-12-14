@@ -596,10 +596,12 @@ A sweep of every listed item found items already worked or settled that the rule
 
 A payment EMA posted short (its check holds less than the 835 paid) names the claims EMA lacks, largest first, each with
 its own step, so nobody reconciles a whole check to find one claim. When the claims named come to more than the item,
-the step says where EMA holds the rest: more than the 835 paid on another claim of the same check (move it to the
-claims named), or under another check of the payer near this one. Only what is left is to post: each claim's own step
-then says what it lacks, never to post all of it (a claim a person reversed too: its step points to the one that says
-what to move and what is left). Two cases are a check first ("Check first"), never "Post the payment":
+the step says where EMA holds the rest: more than the 835 paid on another claim of the same check (move it to the claims
+named), or under another check of the payer near this one. Only what is left is to post: each claim's own step then says
+what it lacks, never to post all of it (a claim a person reversed too: its step points to the one that says what to move
+and what is left). Where the payment carries the payer's bonus beside its claims, the item says what the 835 paid in all
+and its two parts: the claims' money and the bonus, which EMA does not post to a claim. What is short is the claims'
+money less what EMA holds. Two cases are a check first ("Check first"), never "Post the payment":
 
 - A person reversed it. EMA posted the payment in full under its own check, and a person later took part of it back under
   that same check, while no 835 of the payer took that money back and the claim is still open. It may have been a refund

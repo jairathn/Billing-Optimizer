@@ -3934,13 +3934,28 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
     return steps
 
 
+def _short_paid(ev: dict) -> tuple[int, str]:
+    """What the 835 paid under a payment EMA posted short, as its remittance shows it: (cents, the parts in words). The
+    claims' money (ema_checks 'claim_paid_cents'); when the rules left the payer's bonus beside them out of it
+    ('bonus_cents': EMA does not post a bonus to a claim), the 835's total, with the claims' money and the bonus named
+    apart (the release review of 14 Dec 2026: the claims' sum alone matched nothing the biller could open). Empty words
+    with no bonus."""
+    paid = int(ev.get("claim_paid_cents") or 0)
+    bonus = int(ev.get("bonus_cents") or 0)
+    if not bonus:
+        return paid, ""
+    part = f" and the payer's {usd(bonus)} bonus" if bonus > 0 else f", less {usd(-bonus)} of an earlier bonus the payer took back"
+    return paid + bonus, f"{usd(paid)} on its claims{part}, which EMA does not post to a claim"
+
+
 def _posted_short_step(f: dict, ev: dict):
     """A payment EMA posted short: the claims it lacks, each named with its own step (the judge read of 11 Dec 2026)."""
     payer = _payer_words(f)
     trace = ev.get("trace_tail")
-    action = (f"Post the rest of {_poss(payer)} payment in EMA: it paid {usd(ev.get('claim_paid_cents'))} on {day(f.get('payment_date'))}"
-              + (f" (trace ending {trace})" if trace else "") + f", and EMA holds {usd(ev.get('ema_posted_cents'))} under it, "
-              f"{usd(f.get('shortfall_cents'))} short.")
+    paid, parts = _short_paid(ev)
+    action = (f"Post the rest of {_poss(payer)} payment in EMA: it paid {usd(paid)} on {day(f.get('payment_date'))}"
+              + (f" (trace ending {trace})" if trace else "") + (f", {parts}. EMA holds " if parts else ", and EMA holds ")
+              + f"{usd(ev.get('ema_posted_cents'))} under it, {usd(f.get('shortfall_cents'))} short.")
     return action, _named_claims_steps(f, ev, payer), "Payment poster", None, "Post it now: the money came, and EMA does not hold it"
 
 
@@ -3977,9 +3992,10 @@ def _voided_choice(f: dict) -> tuple[str, list[str], str, list[str]]:
 def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
     """The drawer's sentence for a payment EMA posted short whose missing claims the rules name."""
     trace = ev.get("trace_tail")
-    head = (f"The 835 paid {usd(ev.get('claim_paid_cents'))}" + (f" under the trace ending {trace}" if trace else "")
-            + (f" {_refs(ns)}" if ns else "") + f", and EMA holds {usd(ev.get('ema_posted_cents'))} under it: "
-            f"{usd(f.get('shortfall_cents'))} short.")
+    paid, parts = _short_paid(ev)
+    head = (f"The 835 paid {usd(paid)}" + (f" under the trace ending {trace}" if trace else "")
+            + (f" {_refs(ns)}" if ns else "") + (f": {parts}. EMA holds " if parts else ", and EMA holds ")
+            + f"{usd(ev.get('ema_posted_cents'))} under it: {usd(f.get('shortfall_cents'))} short.")
     ms = [m for m in ev.get("missing_claims") or [] if isinstance(m, dict)]
     bits = []
     for m in ms[:3]:

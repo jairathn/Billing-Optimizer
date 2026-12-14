@@ -1700,3 +1700,27 @@ def test_a_claim_with_no_ema_claim_and_a_charge_still_standing_stays_a_payment_t
     assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 28936)], said(store, tk)
     d = _drawer(store, got[0], "2026-06-05")
     assert d["route"] == "post" and F.claim_id(3) in d["text"] and "voided" not in d["text"], d["text"]
+
+
+# --------------------------------------- the release review of 14 Dec 2026: the figures of a payment EMA posted short
+@pytest.mark.parametrize("dollars, total", [(35, "$240.00"), (-35, "$170.00")], ids=["bonus", "bonus_taken_back"])
+def test_a_check_posted_short_beside_a_bonus_names_the_bonus_in_what_the_835_paid(world, tmp_path, dollars, total):
+    """The fund's check pays claim 1 $140 and claim 2 $65, and its $35 bonus beside them (or takes $35 of an earlier bonus
+    back). EMA posted claim 1's $140 under it. The item is claim 2's $65, rightly. But the drawer and the step said 'The
+    835 paid $205.00', the claims' money alone, and never named the bonus: the biller opening the remittance sees its
+    total and cannot reconcile the two. They now give the 835's total and its parts: the claims' $205 and the bonus, which
+    EMA does not post to a claim; $205 less EMA's $140 is the $65 short."""
+    store, lg = world
+    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", payer=FUND,
+               claims=[{"pcn": F.claim_id(1), "lines": [ln("99214", 220, 140, [("CO", "45", 80)])]},
+                       {"pcn": F.claim_id(2), "lines": [ln("99213", 150, 65, [("CO", "45", 85)])]}, bonus("QUALITYBONUS", dollars)])
+    rows = [charge(F.link_no(1), cpt="99214", amount=220), charge(F.link_no(2), status="Payment Pending"),
+            pay(F.link_no(1), F.check_no(1), 140, cpt="99214"), later()]
+    load(store, lg, tmp_path, rows, pairs(1, 2))
+    run(store)
+    got = listed(store, tk)
+    assert [(f["state_rule"], f["shortfall_cents"]) for f in got] == [("post_payment", 6500)], said(store, tk)
+    d = _drawer(store, got[0], "2026-05-03")
+    for said_ in (d["sentence"], d["text"]):
+        for words in (total, "$205.00 on its claims", "bonus", "$35.00", "does not post to a claim", "$140.00", "$65.00 short"):
+            assert words in said_, (words, said_)
