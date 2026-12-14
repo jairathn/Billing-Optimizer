@@ -188,26 +188,26 @@ patient's account, at $0 from the payer (rule patient_side_credit). Its step say
 another balance, then mark it Done; never to ask the payer. The dashboard's copy keeps no patient keys, so it shows the
 state the analysis saved.
 
-A claim sent to a Medicaid plan after another payer answered (Dec 11, 2026). A Medicaid plan as the second or later payer
-usually pays up to its own rate less what the payers before it paid, service by service, and its member cannot be billed
-for the rest. A state's plan may instead pay the whole Medicare coinsurance of its dual-eligible members, so the rule is
-used only where the plan's own answers as a later payer on file show it: at least three of them paid its rate less the
-payment before it (often $0), and none paid the whole share where its rate said less. An answer is the plan's own when its
-remittance gives the payer id the claim was sent under or the exact name it was sent to, or when the practice's 837 sent
-that bill to the plan as a later payer. Another plan's answers never count, even when RemitWatch files both plans in one
-payer group (another state's program, or another plan in "Medicaid (other)"). Then such a claim nobody answered is
-worth, for each service, the plan's own rate (from its remittances, or its allowed amounts in EMA's postings) less what was
-paid before it (from the bill's remittances, else EMA's insurance payments on the visit), never below $0 and never more
-than the share left. In a payer group that holds many plans ("Medicaid (other)"), the group's rate mixes the plans' rates,
-so the plan's rate is read only on the plan's own remittances (known by its payer id or name, as its answers are), its
-answers are judged by that rate too, and the hint names the plan. When the plan's rate less what was paid before it is
-$0 for every service, the claim is not chased: it is counted with the share's dollars
-(meta ema:wiring, open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel counts those claims
-with their dollars. It does not list them one by one, and no page or Ask figure names them yet. The member cannot be
-billed: when the plan's $0 answer comes (the answer names its claim), adjust the share off in EMA. When part is owed,
-the item is that part, and its hint shows each service's figures and how many of the plan's answers paid so. A plan
-whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its own for,
-or a payment before it that no source shows, keeps the share as the size.
+A claim sent to a Medicaid plan after another payer answered (Dec 11, 2026). A Medicaid plan as the second or later
+payer usually pays up to its own rate less what the payers before it paid, service by service, and its member cannot be
+billed for the rest. A state's plan may instead pay the whole Medicare coinsurance of its dual-eligible members, so the
+rule is used only where the plan's own answers as a later payer on file show it: at least three of them paid its rate
+less the payment before it (often $0), and none paid more than that (by more than a dollar), or the whole share. An
+answer is the plan's own when its remittance gives the payer id the claim was sent under or the exact name it was sent
+to, or when the practice's 837 sent that bill to the plan as a later payer. Another plan's answers never count, even
+when RemitWatch files both plans in one payer group (another state's program, or another plan in "Medicaid (other)").
+Then such a claim nobody answered is worth, for each service, the plan's own rate (from its remittances, or its allowed
+amounts in EMA's postings) less what was paid before it (from the bill's remittances, else EMA's insurance payments on
+the visit), never below $0 and never more than the share left. In a payer group that holds many plans ("Medicaid
+(other)"), the group's rate mixes the plans' rates, so the plan's rate is read only on the plan's own remittances (known
+by its payer id or name, as its answers are), its answers are judged by that rate too, and the hint names the plan. When
+the plan's rate less what was paid before it is $0 for every service, the claim is not chased: it is counted with the
+share's dollars (meta ema:wiring, open_claim_medicaid_nothing_owed), and the Data tab's "Running on its own" panel
+counts those claims with their dollars. It does not list them one by one, and no page or Ask figure names them yet. The
+member cannot be billed: when the plan's $0 answer comes (the answer names its claim), adjust the share off in EMA. When
+part is owed, the item is that part, and its hint shows each service's figures and how many of the plan's answers paid
+so. A plan whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate of its
+own for, or a payment before it that no source shows, keeps the share as the size.
 
 A claim the payer answered in EMA (Dec 11, 2026). EMA's status Ready for Posting on a claim nobody answered, dated after
 the send, says the payer answered and EMA holds its remittance. The item waits for EMA's usual time to post it, then asks

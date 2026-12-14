@@ -322,6 +322,36 @@ def test_m1_in_a_group_of_many_plans_a_service_the_plans_own_remittances_do_not_
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["paid_more", "paid_less"])
+def test_m1_an_own_answer_that_paid_more_than_its_rate_less_the_payment_keeps_the_share(tmp_path, kind, monkeypatch, case):
+    """The third review of 11 Dec 2026 (N1): only an answer that paid the whole share stopped the rule. Teststate Medicaid's
+    four answers as a later payer: three paid its rate less Medicare's payment, and on the fourth (a 99212 Medicare paid
+    $31.00 of, leaving $15.50), where its $41.00 less $31.00 is $10.00:
+    (paid_more) it paid $14.00. The plan paid more than the rule says it pays, so the rule's $0 for this claim (its rates
+    are below what Medicare paid on each service) may hide money: the claim is chased at the $43.00 share, never retired,
+    and the run counts the rule as not proven.
+    (paid_less) The control: it paid $0.00, less than the rule says. The rule's figure is then no less than what the plan
+    pays: the claim is retired at $0 as before, counted with its $43.00."""
+    s, lg = m1_world(tmp_path, kind, monkeypatch, n=90, later=None)
+    m1_later(s, tmp_path, MCD, full=False, paid_as=("0.00", "0.00", "14.00" if case == "paid_more" else "0.00", "0.00"))
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    cid = F.claim_id(90)
+    item = listed.get(cid)
+    if case == "paid_less":
+        assert item is None, (item["shortfall_cents"], item["hint"])
+        assert det.retired.get(_fid("837_OPEN_CLAIM", cid)) == "open_claim_medicaid_nothing_owed", dict(det.ema_counts)
+        assert det.ema_counts["open_claim_medicaid_nothing_owed_cents"] == 4300, dict(det.ema_counts)
+        s.close()
+        return
+    assert item is not None, (dict(det.ema_counts), det.retired.get(_fid("837_OPEN_CLAIM", cid)))
+    assert item["shortfall_cents"] == 4300, item["shortfall_cents"]
+    assert "medicaid_rate_less_paid" not in json.loads(item["evidence"]), item["evidence"]
+    assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
+    assert det.ema_counts.get("open_claim_medicaid_rule_unproven") == 1, dict(det.ema_counts)
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path, kind, monkeypatch):
     """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
     page. The Data tab's "Running on its own" panel counts the claims and the shares they carried, from the run's own count

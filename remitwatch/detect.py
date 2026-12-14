@@ -10433,7 +10433,8 @@ class Detector:
                 f"ranked after {unpriced}: nothing prices it at this payer, and its worth is not known")
 
     # the Medicaid plan's own answers as a later payer that must show it pays its rate less the payment before it, and none
-    # that paid the whole share instead, before a claim to it is sized so (the review of 11 Dec 2026, F5)
+    # that paid the whole share instead (the review of 11 Dec 2026, F5) or more than that figure (the third review, N1),
+    # before a claim to it is sized so
     MEDICAID_LATER_MIN = 3
     # the clean full-rate lines of a code a Medicaid plan's own rate is read on, in a payer group of many plans, as a payer
     # group's own rate is (_build_yardsticks: five, with a clear majority at one amount, FULL_SHARE)
@@ -10505,11 +10506,13 @@ class Detector:
         payer (claim status 2, 3, 20 or 21) of a service whose payers before it (their answers as first payer on the same
         bill, code and date, reversals netted) left the patient a share larger, by more than a dollar, than the plan's own
         rate less what they paid: 'less' when it paid that rate less their payment (to a dollar; $0 where they paid more
-        than its rate), 'full' when it paid the whole share, 'other' otherwise. Its rate: its usual rate for the code where
+        than its rate), 'full' when it paid the whole share, 'more' when it paid more than that figure by more than a dollar
+        but less than the share (the plan does not pay as the rule says: the rule's figure may hide money, the third review
+        of 11 Dec 2026, N1), 'other' otherwise (it paid less than the figure). Its rate: its usual rate for the code where
         that is its own (usual_rate; in a payer group of many plans, its own rate on its own remittances, _medicaid_own_rate,
         never the group's: the third review of 11 Dec 2026, N1), else the answer's own allowed amount; an answer with
-        neither is not read. Built once a run per plan: {'less', 'full', 'other'}; none read where the claim names no payer
-        id or name."""
+        neither is not read. Built once a run per plan: {'less', 'full', 'more', 'other'}; none read where the claim names no
+        payer id or name."""
         pid_, name_ = self._plan_key_id, self._plan_key_name
         ids = frozenset(i for i in map(pid_, ids) if i)
         names = frozenset(n for n in map(name_, names) if n)
@@ -10518,7 +10521,7 @@ class Detector:
         if key in memo:
             return memo[key]
         from . import ema_checks as ec
-        got = {"less": 0, "full": 0, "other": 0}
+        got = {"less": 0, "full": 0, "more": 0, "other": 0}
         memo[key] = got
         if not grp or not (ids or names):
             return got
@@ -10562,7 +10565,7 @@ class Detector:
             if share - due <= 100:
                 continue                # its rate less their payment covers the share: the answer says nothing either way
             paid = int(x.get("paid_cents") or 0)
-            got["less" if abs(paid - due) <= 100 else "full" if paid >= share - 100 else "other"] += 1
+            got["less" if abs(paid - due) <= 100 else "full" if paid >= share - 100 else "more" if paid > due else "other"] += 1
         return got
 
     def _medicaid_after_paid(self, pcn: str | None, grp: str | None, ema_link, lines: list, owns: list | None = None) -> dict | None:
@@ -11009,9 +11012,9 @@ class Detector:
                 plan_name = next((n for n in plan_names if n), None) or grp
             mr = self._medicaid_after_paid(pcn, grp, cd.get("ema_link"), m_lines, m_owns)
             how = self._medicaid_later_answers(grp, ids=plan_ids, names=plan_names) if mr is not None else None
-            if how is not None and (how["full"] or how["less"] < self.MEDICAID_LATER_MIN):
-                # the plan's own answers as a later payer do not show that it pays so (or show it pays the whole share):
-                # the size stays the share, as before, counted for the maintainers
+            if how is not None and (how["full"] or how["more"] or how["less"] < self.MEDICAID_LATER_MIN):
+                # the plan's own answers as a later payer do not show that it pays so (or show it pays the whole share, or
+                # more than its rate less the payment: N1): the size stays the share, as before, counted for the maintainers
                 self.ema_counts["open_claim_medicaid_rule_unproven"] += 1
                 mr = None
             if mr is not None:
@@ -11214,7 +11217,7 @@ class Detector:
                          + ("; ..." if len(mr["lines"]) > 6 else "")
                          + f"; paid amounts from {'the remittances' if mr['source'] == '835' else 'EMA'}): ${mr['owed_cents'] / 100:,.2f} in all"
                          + (f"; its rate read on its own remittances, never another plan's of {grp}" if mr.get("plan") else "")
-                         + (f"; {seen} of its own answers as a later payer on file paid so, none the whole share" if seen else ""))
+                         + (f"; {seen} of its own answers as a later payer on file paid so, and none paid more" if seen else ""))
         if k["amb_paid"]:
             hints.append(f"EMA shows ${k['amb_paid']/100:,.2f} paid on this claim by a payment row that names {ema_payer} but is "
                          "not marked insurance or patient: if it is the insurer's, the claim was answered")
