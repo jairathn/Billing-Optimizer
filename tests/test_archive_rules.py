@@ -1160,6 +1160,34 @@ def test_rule8_a_medicaid_plan_is_sized_from_its_own_rates_only():
     assert ar._det_rate(_RateDet(line, own=5032)).by_line("C1", "NOPE", "99214") is None
 
 
+class _BrokenRateDet(_RateDet):
+    """A Detector whose rate lookup fails, with a message that holds a value read from a file (an invented name)."""
+    def usual_rate(self, l, code):
+        raise ValueError("could not read the row of Testpatient, Alpha")
+
+
+def test_rule8_a_rate_lookup_that_fails_is_in_the_runs_error_log_never_its_message(tmp_path):
+    """The release review's amounts-7: _det_rate caught every exception of the rate lookup without runlog.caught, so a bug
+    in it left no event line, no stack and nothing in the diagnostic bundle, and the hook's summary kept the exception's
+    message, which can hold a value read from a file. Each failure is now in the run's error log under its step, and the
+    summary names only its kind."""
+    from remitwatch import runlog
+    line = {"claim_key": "C1", "line_key": "L1", "payer_group": "Bigco Health Medicaid", "payer_kind": "medicaid", "year": "2026",
+            "provider_tier": "physician", "pos_class": "office"}
+    rl = runlog.start_run("cycle", logs_dir=str(tmp_path / "logs"), host="server")
+    try:
+        rate = ar._det_rate(_BrokenRateDet(line))
+        got = rate.by_line("C1", "L1", "99214")
+        office = rate("Bigco Health Medicaid", "99214", "2026")
+    finally:
+        rl.finish(out={})
+    assert got == (None, "no size: the rate lookup failed (ValueError)", 1) and office is None, (got, office)
+    assert rate.errors == ["expected_allowed ValueError", "usual_rate ValueError"], rate.errors
+    errs = [e for e in rl.events if e.get("event") == "error"]
+    assert [e.get("step") for e in errs] == ["archive_rules.det_rate", "archive_rules.det_rate"], errs
+    assert "Testpatient" not in repr(rl.events) and "Testpatient" not in repr(rate.errors)
+
+
 @pytest.mark.parametrize("kind", ["file", "compact"])
 def test_wired_rule8_raises_one_listing_of_the_service(tmp_path, monkeypatch, kind):
     """Through the real Detector: the CO-16 item folds into the raised referral item, which lists it."""

@@ -33,11 +33,12 @@ THREE = ["61.40", "58.10", "60.00"]         # the year's own lines of the code: 
 OTHER = ["90.00", "90.00"]                  # the year before's, agreeing
 
 
-def _store(tmp_path, compact: bool, year: list[str], old: list[str]) -> tuple:
+def _store(tmp_path, compact: bool, year: list[str], old: list[str], whole: bool = False) -> tuple:
     """The plan (filed MC, BIGCO HEALTH): 25 clean visits of another code, its new-patient visits of the year allowed at
     `year` and of the year before at `old`, and three answers of the code in the same store: a line paid 40.00 on its
     $210.00 charge with CO-147 for the rest (priced without the clinician's contract), and a missing referral (PR-288) and
-    a service the plan does not cover (PR-204), each with the $210.00 charge put on the member. (store, {signal: the item})."""
+    a service the plan does not cover (PR-204), each with the $210.00 charge put on the member; with `whole`, a line it
+    denied in full CO-147 too, nothing paid or priced. (store, {signal: the item})."""
     book = clean_visits(1, 25, "99214", "223.65", "117.60", cfi="MC", plan="", dos=DOS)
     paid = [claim(100 + i, svc("99203", "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=DOS), cfi="MC", plan="", dos=DOS)
             for i, a in enumerate(year)]
@@ -46,6 +47,8 @@ def _store(tmp_path, compact: bool, year: list[str], old: list[str]) -> tuple:
     answers = [claim(300, svc("99203", "210.00", "40.00", "40.00", "CAS*CO*147*170.00~", dos=DOS), cfi="MC", plan="", dos=DOS),
                claim(301, svc("99203", "210.00", "0.00", None, "CAS*PR*288*210.00~", dos=DOS, mods="25"), cfi="MC", plan="", dos=DOS),
                claim(302, svc("99203", "210.00", "0.00", None, "CAS*PR*204*210.00~", dos=DOS), cfi="MC", plan="", dos=DOS)]
+    if whole:
+        answers.append(claim(303, svc("99203", "210.00", "0.00", None, "CAS*CO*147*210.00~", dos=DOS), cfi="MC", plan="", dos=DOS))
     got = _run(tmp_path, compact, book + paid + answers, PAY, "BIGCO HEALTH", "BIG01", today=TODAY)
     store = got.pop("_store")
     return store, {k: v for k, v in got.items() if v.get("procedure_code") == "99203"}
@@ -126,5 +129,24 @@ def test_a_co147_line_with_one_or_two_lines_of_the_year_keeps_the_older_path(tmp
         else:
             assert (f["expected_cents"], f["shortfall_cents"]) == (None, None), (f["expected_cents"], f["shortfall_cents"], _basis(f))
             assert not nx.get("expected_cents")
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+def test_a_co147_line_the_plan_denied_in_full_is_a_credentialing_denial_sized_by_the_years_middle(tmp_path, compact):
+    """The merge review's L3 (docs/OPERATIONS.md, 'Every day' step 3): the CO-147 sentences hold for the line the plan paid
+    or priced (archive rule 8's DENIED_CONTRACT_RATE, whose size is not known with three of the year's lines that do not
+    agree). A CO-147 line the plan denied in full is detection's credentialing denial (DENIED_PROVIDER), sized like the
+    plan's other denials by the middle of the year's own lines ($60.00), in the list and the drawer alike."""
+    from remitwatch import story
+    store, got = _store(tmp_path, compact, THREE, OTHER, whole=True)
+    try:
+        f = got["DENIED_PROVIDER"]
+        assert f["payer_kind"] == "medicaid" and f["carc"] == "147", (f["payer_kind"], f["carc"])
+        assert (f["expected_cents"], f["shortfall_cents"]) == (6000, 6000), (f["expected_cents"], f["shortfall_cents"], _basis(f))
+        assert "own 2026 median" in _basis(f), _basis(f)
+        assert story.next_step(store.conn, f["finding_id"], today=TODAY)["expected_cents"] == 6000
+        assert got["DENIED_CONTRACT_RATE"]["shortfall_cents"] is None       # the paid line beside it: its size not known
     finally:
         store.close()

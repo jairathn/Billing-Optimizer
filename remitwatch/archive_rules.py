@@ -72,6 +72,7 @@ from functools import lru_cache
 from statistics import median
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from . import runlog
 from .codes import DRUG_RE, SKIN_SUBSTITUTE_RE, carc_text, code_category, component_of, is_unlisted, payer_group_kind, rarc_text
 
 CHUNK = 500
@@ -3286,7 +3287,8 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
     priced without the contract, and another year's amounts would call it short where the year's own lines show the plan
     pays less (the merge review of 14 Dec 2026, L1). With one or two of the year's lines (no middle) own_amounts still
     takes the nearest other year's agreeing amounts for it, an older path left as it is. A lookup that fails says so in
-    the basis and is counted in rate.errors (the hook's summary shows them)."""
+    the basis, is logged with its stack in the run's error log and is counted in rate.errors by its kind only (the hook's
+    summary shows them)."""
     errors: list[str] = []
 
     def rate(group: str, code: str, year: str) -> tuple[int, str] | None:
@@ -3294,7 +3296,10 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
             cents, basis, _r = det.usual_rate({"payer_group": group, "year": year or "", "provider_tier": "unknown",
                                                "pos_class": "office"}, code)
         except Exception as e:                  # counted and shown, never silent
-            errors.append(f"usual_rate {type(e).__name__}: {e}"[:200])
+            # in the run's error log with its stack; the summary names its kind only, never its message (which can hold a
+            # value read from a file: the release review's amounts-7)
+            runlog.caught(e, "archive_rules.det_rate")
+            errors.append(f"usual_rate {type(e).__name__}")
             return None
         return (cents, basis) if cents else None
 
@@ -3323,7 +3328,8 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
             exp, basis = det.expected_allowed(line, code)
             return exp, basis, units
         except Exception as e:                  # counted and shown, never silent
-            errors.append(f"expected_allowed {type(e).__name__}: {e}"[:200])
+            runlog.caught(e, "archive_rules.det_rate")
+            errors.append(f"expected_allowed {type(e).__name__}")
             return None, f"no size: the rate lookup failed ({type(e).__name__})", 1
     rate.by_line = by_line
     rate.errors = errors

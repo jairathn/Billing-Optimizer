@@ -548,6 +548,29 @@ def test_a_medicaid_second_payers_denial_with_no_medicaid_rate_on_file_is_counte
             "fee schedule. Not counted.") in words
 
 
+def test_a_medicaid_second_payer_owes_its_rate_less_the_first_payers_money_whatever_share_of_it_that_was(kind):
+    """The release review's audit-1: Blue Cross (first) allowed $90 of a 99213 and paid $25, $30, $45 or $50 of it (bills
+    684 to 687); Kentucky Medicaid, the second payer on file, denied the share left CO-16 and EMA wrote it off the day the
+    answer posted. Medicaid's usual amount is $50, so it still owes $25, $20 and $5 on the first three: each is counted at
+    Medicaid's rate less what came in (a gap: C5 lists none of these). The money in is the first payer's, never a payment
+    of Medicaid's, so the half-paid test of the denying payer's own payment never settles the line: only the first
+    payer's paying all of Medicaid's rate does (bill 687). With no Medicaid rate on file for the code (a 99212), what
+    Medicaid owes is not known, however much the first payer paid ($0 on bill 688, $50 of $90 on bill 689): each is
+    counted apart with its charge, never dropped."""
+    c = kind.conn
+    usual(c, code="99213", **BC, start=400)
+    usual(c, code="99213", paid=50, start=420, **KYM)
+    for n, code, paid in ((684, "99213", 2500), (685, "99213", 3000), (686, "99213", 4500), (687, "99213", 5000),
+                          (688, "99212", 0), (689, "99212", 5000)):
+        written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000 - paid, ins_paid=paid, allowed=9000,
+                    secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000 - paid, POSTED),))
+    got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
+    assert got == [("ZZ00T0684|2026-03-02|99213", 2500, "Medicaid KY"), ("ZZ00T0685|2026-03-02|99213", 2000, "Medicaid KY"),
+                   ("ZZ00T0686|2026-03-02|99213", 500, "Medicaid KY")]
+    d = audit(kind.conn, TODAY)["rows"]["denials"]
+    assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (2, 13000)
+
+
 # ============================================================================== AW9a: the bill of the 835 EMA posted on the line
 def posted(c, link: int, trace_key: str | None, *, svc: str = "2026-03-02", code: str = "11102", day: str = POSTED,
            patient: str = "Testpatient, Alpha", check: str = "880000001", payer: str = BC_EMA) -> None:

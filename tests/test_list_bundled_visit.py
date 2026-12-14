@@ -167,3 +167,28 @@ def test_p1_a_persons_work_decides_before_the_check_of_the_note(world):
     r = visit_item(store, pcn)
     assert r["state_rule"] != "preop_visit" and r["work_state"] == "waiting", brief([r])
     assert (r["shortfall_cents"] or 0) > 0, brief([r])
+
+
+def test_p1_the_check_of_the_note_is_worth_nothing_in_the_ranking_never_the_visits_rate(world, monkeypatch):
+    """The release review's critic-1: the check of the note is sized $0 and keeps the visit's rate ($110.00) as its expected
+    amount, yet the ranking fell back to that rate (expected less paid) for an item with nothing at stake, so a $0 check
+    sat above real money on the Worklist ('Worth about $110.00 of $0.00'), and Ask's likely worth said $110. The ranking
+    now gives it $0 and says why, so the lists, Ask and the drawer rank it as the check it is, below a denial with money."""
+    from remitwatch import ask_items, selfcheck
+    store, _lg = world
+    pcn = p1_world(store, n=21)
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    assert (r["state_rule"], r["shortfall_cents"], r["expected_cents"]) == ("preop_visit", 0, 11000), brief([r])
+    assert (r["expected_value_cents"], r["recovery_rate"]) == (0, None), (r["expected_value_cents"], r["recovery_basis"])
+    assert r["recovery_basis"].startswith("A check at $0"), r["recovery_basis"]
+    # Ask's likely worth reads the same figure (its words pass Ask's check for names, which needs a live store: not here)
+    monkeypatch.setattr(ask_items, "_said", lambda text, secrets=(), cap=0: text)
+    assert ask_items._ranked(r, {}, ())["likely_worth"] == 0, ask_items._ranked(r, {}, ())
+    assert selfcheck.ZERO_CHECK_RULES == {states.PREOP_RULE, states.PATIENT_SIDE_CREDIT_RULE}       # selfcheck's copy of the rules
+    # the Worklist's order (api._value_sql): the same denial with money ranks above the check at $0
+    money = dict(r, state_rule="open", shortfall_cents=11000)
+    assert selfcheck.expected_value_cases(money, {})[0] > 0
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
+    assert nxt["expected_cents"] == 0 and not nxt["ranked_cents"], (nxt["expected_cents"], nxt["ranked_cents"])

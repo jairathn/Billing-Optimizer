@@ -135,6 +135,10 @@ RATE_MIN_CASES = 10                 # a recovery-rate pattern needs this many ca
 POSTING_ONLY_RULES = frozenset({"credit_unposted_takeback", "credit_posting_gap"})   # (remitwatch.once C03)
 # the item states whose work is money paid too much (states.overpaid_state, C04): a refund to decide, worth 0 to recover
 OWED_BACK_RULES = frozenset({"overpaid_wait", "overpaid_refund"})
+# the item states that are a check a person makes first, sized at $0 on purpose while the payer's rate stays the item's
+# expected amount (states.PREOP_RULE, states.PATIENT_SIDE_CREDIT_RULE: their sizes are in states.RATE_KEPT_SIZES): worth 0
+# to recover until a person decides them, never the rate they keep (the release review's critic-1)
+ZERO_CHECK_RULES = frozenset({"preop_visit", "patient_side_credit"})
 RATE_MATURE_DAYS = 90               # a denial younger than this (from the newest answer its source shows) has not had time to be paid
 RATE_BASIS_CHARS = 300              # the basis words kept on an item: a long payer name and a fallback still fit
 LATER_PAID_SHARE = 0.95             # a later payment of at least this share of the shortfall covers it (precision guard)
@@ -4607,11 +4611,16 @@ def expected_value_cases(item: dict, rates: dict) -> tuple[int, float | None, st
     record for the code, then all denials, the words saying EMA shows no reason. A whole claim the payer denied has no
     code of its own: each of its unpaid codes takes this order on its own, and the item is worth each code's share of its
     dollars at its code's rate (_claim_value).
-    Each level needs RATE_MIN_CASES cases. Money owed back and items with nothing at stake are worth 0 to recover; kinds
+    Each level needs RATE_MIN_CASES cases. Money owed back and items with nothing at stake (a check its state sized at $0
+    on purpose too, whatever rate it keeps as its expected amount: ZERO_CHECK_RULES) are worth 0 to recover; kinds
     of item no denial history speaks for (short payments, unanswered claims, contract questions) keep their full
     dollars, and say so. The cases: the level's own count (its denials, or the run's facts' answers), None where no rate
     on record speaks (a rate a rule sets, money owed back or a posting, rests on no cases)."""
     dollars = int(item.get("shortfall_cents") or 0)
+    if dollars <= 0 and item.get("state_rule") in ZERO_CHECK_RULES:
+        # a check its state sized at $0 on purpose (a pre-op visit's note, a patient's credit): the payer's rate it keeps as
+        # its expected amount is no money at stake, so it never ranks above money to recover (critic-1)
+        return 0, None, "A check at $0: nothing to recover until a person decides it, so it ranks below money to recover", None
     if dollars <= 0 and item.get("expected_cents"):
         dollars = max(0, int(item.get("expected_cents") or 0) - int(item.get("paid_cents") or 0))
     cat, sig = item.get("category"), item.get("signal")
@@ -6854,8 +6863,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
     denial's reasons under (_Facts.denier), never EMA's primary payer when that is another payer group: its window, its
     usual payment and its rules size and date the line. When that payer is Medicaid as the second payer on file, it owes
     nothing beyond its own rate (the answer key's R3): the line counts, at Medicaid's usual payment less what came in,
-    only where that usual payment is above what came in, and the share the first payer left is never read as the
-    patient's there (a Medicaid member is never billed for it); with no Medicaid rate on file for the code what it owes
+    only where that usual payment is above what came in, whatever share of it that was (the money in is the first
+    payer's, never Medicaid's own payment, so no half-paid test settles it), and the share the first payer left is never
+    read as the patient's there (a Medicaid member is never billed for it); with no Medicaid rate on file for the code what it owes
     is not known, so the line is counted apart with its charge (medicaid_second: inside its window, when no item holds
     it), never sized by a guess and never dropped. Detection's C5 leaves out every such denial, whatever Medicaid's rate
     (second_payer_medicaid), so a line counted at Medicaid's rate is a gap with no item unless an 835's item holds it:
@@ -6931,8 +6941,12 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
         no_charge_row = int(e["charges"]) == 0 and not e["first_charge"]
         moved = max(facts.patient_share(key, grp), 0 if second_medicaid else _allowed_to_patient(
             e, share_posted=no_charge_row and facts.share_posted(key, e, grp)))
-        if (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp
-                or (e["last_paid"] and e["last_paid"] > e["den_first"])):
+        # what came in on a Medicaid second payer's line is the first payer's money, never a payment of Medicaid's: the
+        # half-paid test of the denying payer's own payment never settles it (the release review's audit-1: a first payer
+        # paying $30 of Medicaid's $50 dropped the $20 Medicaid owes). It owes its rate less what came in (sized below),
+        # settled only by the first payer's paying all of it (above); with no Medicaid rate on file it is counted apart
+        settled = not second_medicaid and (got >= SETTLED_SHARE * exp or got + moved >= 0.8 * exp)
+        if settled or (e["last_paid"] and e["last_paid"] > e["den_first"]):
             continue
         top = sorted(codes)
         # the payer's window runs from its remittance, as detection dates the 835's item, never from the day EMA posted it:
