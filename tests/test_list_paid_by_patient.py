@@ -256,6 +256,135 @@ def test_n1_a_patient_who_paid_more_than_the_charge_is_a_credit_to_check_never_c
     assert (got["state"]["work_state"], got["state"]["rule"]) == ("work_now", "patient_side_credit"), got["state"]
 
 
+def test_n1_a_persons_started_on_the_credit_keeps_the_patients_credit_as_the_work(world, tmp_path, monkeypatch):
+    """The release review's critic-3. A person presses Started on the patient's credit (working the refund). The next run
+    kept the Started but dropped the check: "Look the claim up on the payer's portal or call ... send it again now as a new
+    claim", at $105.00 from the payer, and the patient's credit gone from the step, which is what the docs say never to
+    do. A person's Started keeps the credit as the work: $0 from the payer in the list and the drawer, refund or apply the
+    credit, then Done, the Started named on top. The dashboard's copy, which keeps no patient keys, shows the same."""
+    import sqlite3
+
+    from remitwatch import insights, story
+    from tests.test_ema_checks import serving_copy
+    store, lg = world
+    cid = n1_world(store, lg, tmp_path, n=47, paid=(120.00, 110.00))
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert r["state_rule"] == "patient_side_credit", (r["state_rule"], r["state_basis"])
+    store.conn.row_factory = None
+    before = story.explain(store.conn, r["finding_id"], today=TODAY_N1)["next_step"]
+    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "refunding the credit", None, "Biller One",
+                                at=f"{TODAY_N1}T15:00:00+00:00")
+    store.conn.commit()
+    nxt_day = (dt.date.fromisoformat(TODAY_N1) + dt.timedelta(days=1)).isoformat()
+    run(store, nxt_day)
+    r = n1_item(store, cid)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "patient_side_credit", 0), \
+        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    assert r["state_basis"].startswith("Started by Biller One on Nov 3, 2025. A credit of $22.00 on the patient's side"), r["state_basis"]
+    assert insights.work_type(r["signal"], r["actionable"], r["carc"], r["state_rule"]) == "check"
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=nxt_day)["next_step"]
+    assert (nxt["route"], nxt["expected_cents"]) == ("decide", 0), (nxt["route"], nxt["action"])
+    assert (nxt["action"], nxt["steps"], nxt["buttons"]) == (before["action"], before["steps"], before["buttons"]), nxt["action"]
+    path = tmp_path / "serving.sqlite"
+    serving_copy(store, path, monkeypatch)
+    copy = sqlite3.connect(str(path))
+    try:
+        got = story.explain(copy, r["finding_id"], today=nxt_day)
+    finally:
+        copy.close()
+    assert (got["state"]["work_state"], got["state"]["rule"], got["next_step"]["route"], got["next_step"]["expected_cents"]) == \
+        ("work_now", "patient_side_credit", "decide", 0), (got["state"], got["next_step"]["action"])
+
+
+def test_n1_a_persons_started_after_their_sent_works_the_claim_they_sent(world, tmp_path):
+    """The review of 14 Dec 2026 (N1). A person sent the claim again and marked it Sent (the next run waits on it, at the
+    payer's $105.00), then pressed Started to work the payer's answer. The next run threw the Sent away: the patient's
+    credit again at $0 from the payer, as if nobody had sent anything. A person's Sent ends the check: the Started works
+    the claim they sent, at the payer's dollars, in the list and the drawer alike."""
+    from remitwatch import story
+    store, lg = world
+    cid = n1_world(store, lg, tmp_path, n=48, paid=(120.00, 110.00))
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert r["state_rule"] == "patient_side_credit", (r["state_rule"], r["state_basis"])
+    assert actions.apply_status(store.conn, r["finding_id"], "appealed", "sent the claim again", None, "Biller One",
+                                at=f"{TODAY_N1}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert (r["status"], r["work_state"], r["shortfall_cents"]) == ("appealed", "waiting", 10500), (r["state_rule"], r["state_basis"])
+    nxt_day = (dt.date.fromisoformat(TODAY_N1) + dt.timedelta(days=1)).isoformat()
+    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "working the answer", None, "Biller One",
+                                at=f"{nxt_day}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, nxt_day)
+    r = n1_item(store, cid)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "person_started", 10500), \
+        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    assert r["state_basis"] == "Started by Biller One on Nov 4, 2025", r["state_basis"]
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=nxt_day)["next_step"]
+    assert nxt["route"] != "decide" and nxt["expected_cents"] == r["shortfall_cents"], (nxt["route"], nxt["expected_cents"], nxt["action"])
+
+
+def test_n1_a_persons_started_after_their_sent_and_to_do_keeps_the_patients_credit(world, tmp_path, monkeypatch):
+    """The second review of 14 Dec 2026 (N3). A person marked the credit Sent by mistake (the next run waits at the payer's
+    $105.00), set it back to To do the next day (the patient's credit again, at $0 from the payer: the Sent is set aside
+    once the person reopened it) and pressed Started the day after to work the refund. The next run dropped the credit:
+    "Look the claim up on the payer's portal or call ...", at $105.00 from the payer, the step the docs say never to give,
+    with nothing new since the To do. A Sent before the person's newest To do ends nothing: the Started keeps the credit
+    the To do showed, at $0 from the payer, in the list and the drawer alike, and on the dashboard's copy."""
+    import sqlite3
+
+    from remitwatch import insights, story
+    from tests.test_ema_checks import serving_copy
+    store, lg = world
+    cid = n1_world(store, lg, tmp_path, n=49, paid=(120.00, 110.00))
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert r["state_rule"] == "patient_side_credit", (r["state_rule"], r["state_basis"])
+    fid = r["finding_id"]
+    assert actions.apply_status(store.conn, fid, "appealed", "sent by mistake", None, "Biller One", at=f"{TODAY_N1}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, TODAY_N1)
+    r = n1_item(store, cid)
+    assert (r["status"], r["work_state"], r["shortfall_cents"]) == ("appealed", "waiting", 10500), (r["state_rule"], r["state_basis"])
+    day1, day2 = ((dt.date.fromisoformat(TODAY_N1) + dt.timedelta(days=k)).isoformat() for k in (1, 2))
+    assert actions.apply_status(store.conn, fid, "open", "not sent after all", None, "Biller One", at=f"{day1}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, day1)
+    r = n1_item(store, cid)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("open", "work_now", "patient_side_credit", 0), \
+        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    store.conn.row_factory = None
+    at_todo = story.explain(store.conn, fid, today=day1)["next_step"]
+    assert (at_todo["route"], at_todo["expected_cents"]) == ("decide", 0), (at_todo["route"], at_todo["action"])
+    assert actions.apply_status(store.conn, fid, "in_progress", "refunding the credit", None, "Biller One", at=f"{day2}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, day2)
+    r = n1_item(store, cid)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "patient_side_credit", 0), \
+        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    assert r["state_basis"].startswith("Started by Biller One on Nov 5, 2025. A credit of $22.00 on the patient's side"), r["state_basis"]
+    assert insights.work_type(r["signal"], r["actionable"], r["carc"], r["state_rule"]) == "check"
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, fid, today=day2)["next_step"]
+    assert (nxt["route"], nxt["expected_cents"]) == ("decide", 0), (nxt["route"], nxt["action"])
+    assert (nxt["action"], nxt["steps"], nxt["buttons"]) == (at_todo["action"], at_todo["steps"], at_todo["buttons"]), nxt["action"]
+    assert "payer's portal" not in nxt["action"], nxt["action"]
+    path = tmp_path / "serving.sqlite"
+    serving_copy(store, path, monkeypatch)
+    copy = sqlite3.connect(str(path))
+    try:
+        got = story.explain(copy, fid, today=day2)
+    finally:
+        copy.close()
+    assert (got["state"]["work_state"], got["state"]["rule"], got["next_step"]["route"], got["next_step"]["expected_cents"]) == \
+        ("work_now", "patient_side_credit", "decide", 0), (got["state"], got["next_step"]["action"])
+
+
 def test_n1_a_credit_made_by_what_was_taken_off_never_says_the_patient_paid_more_than_the_charge(world, tmp_path):
     """The second review of 11 Dec 2026 (R2-4): the patient paid $120.00 and $90.00 against the $212.40 charge, and $10.00
     was taken off their balance: a credit of $7.60 on the patient's side, though the patient paid $2.40 less than the
@@ -340,7 +469,7 @@ SVC_A1 = D(2025, 3, 10)
 
 
 def a1_world(store, lg, tmp_path, *, n, notice=True, paper_after=True, pat=(30.00, 20.80, 23.30),
-             paper_off=(("CO-45", 61.20),)):
+             paper_off=(("CO-45", 61.20),), paper_check=None):
     """One patient's 88342 of a day on two bills (EMA claims n and n + 1, $84.50 each). Bill n + 1 billed the reading
     (modifier 26): the payer allowed $50.80, all of it the patient's deductible (PR-1), and took $33.70 off (CO-45). Bill n
     billed the reading too and was denied as a copy of the other (OA-18, whole claim); the practice's corrected claim
@@ -349,7 +478,8 @@ def a1_world(store, lg, tmp_path, *, n, notice=True, paper_after=True, pat=(30.0
     day 25, before the note, when not paper_after) under the payer's EOB number, a $0 answer and $61.20 off as contractual
     (`paper_off`: the reasons EMA posted it with, as contractual, and their dollars), so EMA holds $23.30 open on bill n's
     line and $50.80 on the other's. The patient paid `pat` with no claim link (the day-22, day-40 and day-57 payments).
-    Returns bill n's EMA claim number."""
+    `paper_check`: the number EMA posted that answer under, when not the payer's EOB number. Returns bill n's EMA claim
+    number."""
     b1, b1c, b2 = F.claim_id(n), F.claim_id(n, sub=2), F.claim_id(n + 1)
     l1, l2 = F.link_no(n), F.link_no(n + 1)
     day = SVC_A1.isoformat()
@@ -371,14 +501,15 @@ def a1_world(store, lg, tmp_path, *, n, notice=True, paper_after=True, pat=(30.0
          "claim_adj": [("CO", "129", 84.50)], "crmk": rmk,
          "lines": [ln("88342", 84.50, 0, [("CO", "129", 84.50)], svc=day, mods=mods("TC"), rmk=rmk)]}])
     paper = after(39 if paper_after else 25)
+    paper_check = paper_check or f"EOB{n:05d}"
     rows = [charge(l1, "88342", 84.50, svc=SVC_A1, posted=after(2)), charge(l2, "88342", 84.50, svc=SVC_A1, posted=after(2)),
             pay(l2, f"7743{n:02d}101", 0, "88342", svc=SVC_A1, posted=after(18)),
             F.production_row(link=l2, cpt="88342", svc=SVC_A1, posted=after(18), reason="CO-45", contractual=33.70,
                              check=f"7743{n:02d}101"),
             pay(l1, f"7743{n:02d}102", 0, "88342", svc=SVC_A1, posted=after(20)),
             pay(l1, f"7743{n:02d}103", 0, "88342", svc=SVC_A1, posted=after(34)),
-            pay(l1, f"EOB{n:05d}", 0, "88342", svc=SVC_A1, posted=paper)]
-    rows += [F.production_row(link=l1, cpt="88342", svc=SVC_A1, posted=paper, reason=why, contractual=off, check=f"EOB{n:05d}")
+            pay(l1, paper_check, 0, "88342", svc=SVC_A1, posted=paper)]
+    rows += [F.production_row(link=l1, cpt="88342", svc=SVC_A1, posted=paper, reason=why, contractual=off, check=paper_check)
              for why, off in paper_off]
     for d, cents in zip((22, 40, 57), pat):
         rows.append(F.production_row(payer="Patient", link=None, cpt="88342", svc=SVC_A1, posted=after(d), pat_paid=cents))
@@ -446,6 +577,22 @@ def test_a1_controls_stay_as_before(world, tmp_path, variant):
     run(store, TODAY_A1)
     r = a1_item(store)
     assert r["state_rule"] != "paper_answer" and r["work_state"] == "work_now", (r["state_rule"], r["state_basis"])
+
+
+@pytest.mark.parametrize("keyed", ["exact", "loose"])
+def test_a1_a_posting_after_the_note_of_an_835s_check_keyed_loosely_is_no_paper_answer(world, tmp_path, keyed):
+    """The release review's states-1 (the critic's note): after the payer's N770 note, only a posting no 835 on file carries
+    is the payer's answer on paper. EMA's posting under the check of the payer's own 835 of day 18 (the copy denial, its
+    trace 7743nn102) repeats that 835, whether EMA keyed the number exactly or with dashes ('7743-nn-102', which the check
+    match pairs with that 835 loosely): it is never the processing the note names. Work now, as with the exact number."""
+    store, lg = world
+    trace = f"7743{48:02d}102"
+    a1_world(store, lg, tmp_path, n=48, paper_check=trace if keyed == "exact" else "-".join([trace[:4], trace[4:6], trace[6:]]))
+    if keyed == "loose":
+        assert {r[0] for r in store.conn.execute("SELECT match FROM ema_checks WHERE check_no LIKE '7743-%'")} == {"loose"}
+    run(store, TODAY_A1)
+    r = a1_item(store)
+    assert r["state_rule"] != "paper_answer" and r["work_state"] == "work_now", (keyed, r["state_rule"], r["state_basis"])
 
 
 @pytest.mark.parametrize("variant", ["denial_as_contractual", "nothing_allowed", "a_denial_beside_the_reduction"])

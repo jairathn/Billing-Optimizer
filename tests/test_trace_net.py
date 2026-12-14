@@ -534,6 +534,24 @@ def test_a_second_payers_bill_a_person_started_says_to_bill_the_second_payer_nev
         assert "mark_billed" in nxt["buttons"] and not {"build_packet", "fax_payer"} & set(nxt["buttons"]), nxt["buttons"]
 
 
+def test_a_second_payers_bill_a_person_reopened_says_to_bill_the_second_payer_never_to_appeal_the_first(world, tmp_path):
+    """The release review's states-2. RemitWatch closed a second payer never billed on a payment, and a person reopened it:
+    that payment does not pay this line (person_reopened). Its work is still the bill to the second payer, never an appeal
+    of the first payer's answer, which paid."""
+    store, lg = world
+    f = dict(snb_world(store, lg, tmp_path))
+    fid = f["finding_id"]
+    store.conn.execute("INSERT INTO finding_events (finding_id, at, kind, from_status, to_status, actor, note) VALUES (?,?,?,?,?,?,?)",
+                       (fid, "2026-05-04T09:00:00", "manual", "resolved", "open", "Biller One", "not this line"))
+    store.conn.commit()
+    oc = {fid: {"outcome": "open", "person_reopened": True, "paid_after_same": 0, "paid_after_other": 0,
+                "rejected_payment": {"date": "2026-04-20", "payer": "Testcare Health", "cents": 3000, "check_tail": "0007"}}}
+    st = states.states_of(store.conn, [f], outcomes=oc, today="2026-05-04")[fid]
+    assert (st["work_state"], st["rule"]) == ("work_now", "person_reopened"), (st["rule"], st["state_basis"])
+    assert st["state_basis"].startswith("Reopened by Biller One on May 4, 2026"), st["state_basis"]
+    assert st["route"] == "bill_secondary", (st["route"], st["state_basis"])
+
+
 def test_the_claim_sent_back_to_the_first_payer_never_holds_an_item_whose_work_is_the_next_payers_bill(world, tmp_path):
     store, lg = world
     fid = snb_world(store, lg, tmp_path)["finding_id"]

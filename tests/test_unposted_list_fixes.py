@@ -1823,3 +1823,63 @@ def test_a_payment_ema_never_posted_for_a_voided_charge_never_says_post_it(world
     ex = story.explain(store.conn, got[0]["finding_id"], today="2026-06-05")
     hint = [r["text"] for r in ex["story"]["rows"] if "hint" in (r.get("tags") or [])]
     assert hint and "Post the payment" not in hint[0] and "voided" in hint[0], hint
+@pytest.mark.parametrize("case", ["backed_out", "voided"])
+def test_a_persons_started_on_the_check_keeps_the_check_and_its_words(world, tmp_path, case):
+    """The release review's critic-3. A person presses Started on a payment a person reversed in EMA (check for a refund
+    first) or on one whose EMA charge was voided (decide: reinstate and post, or refund). The next run kept the Started
+    but dropped the check: "Post the rest of the payment", or "post it", as if the check were done. The check's outcome is
+    not the signal's own step (a refund to the payer, or a voided charge, leaves nothing to post), so a person's Started
+    keeps the check: Check first, its words and amount, the Started named on top. A put-back item's check (hindsight),
+    whose way to its own work is a Started, is tests/test_trace_net.py's."""
+    from remitwatch import actions
+    store, lg = world
+    tk, rows, ar = _harbor(store) if case == "backed_out" else _voided(store)
+    rule, today, cents = (("post_backed_out", "2026-11-10", 4280) if case == "backed_out" else ("post_charge_voided", "2026-06-05", 28936))
+    load(store, lg, tmp_path, rows, ar)
+    run(store, today=today)
+    (f,) = listed(store, tk)
+    assert (f["state_rule"], f["shortfall_cents"]) == (rule, cents), said(store, tk)
+    before = _drawer(store, f, today)
+    assert actions.apply_status(store.conn, f["finding_id"], "in_progress", "checking it", None, "Biller One", at=f"{today}T15:00:00+00:00")
+    store.conn.commit()
+    nxt = (dt.date.fromisoformat(today) + dt.timedelta(days=1)).isoformat()
+    run(store, today=nxt)
+    (f,) = listed(store, tk)
+    assert (f["status"], f["work_state"], f["state_rule"], f["shortfall_cents"]) == ("in_progress", "work_now", rule, cents), said(store, tk)
+    assert f["state_basis"].startswith("Started by Biller One on "), f["state_basis"]
+    d = _drawer(store, f, nxt)
+    assert (d["route"], d["expected"], d["kind"]) == ("decide", cents, "check"), d
+    assert d["text"] == before["text"] and d["buttons"] == before["buttons"], (d["text"], before["text"])
+    assert d["sentence"].strip() == before["sentence"].strip(), (d["sentence"], before["sentence"])
+
+
+@pytest.mark.parametrize("case", ["backed_out", "voided"])
+def test_a_persons_started_after_their_sent_on_the_check_works_their_own_line(world, tmp_path, case):
+    """The review of 14 Dec 2026 (N1). A person marked the check Sent (the next run waits on it, at the payment's dollars),
+    then pressed Started the next day. The next run threw the Sent away: the check again, as if nobody had acted. A
+    person's Sent ends the check: the Started works the person's own line at the payment's dollars, as before the check
+    kept a Started, in the list and the drawer alike."""
+    from remitwatch import actions
+    store, lg = world
+    tk, rows, ar = _harbor(store) if case == "backed_out" else _voided(store)
+    rule, today, cents = (("post_backed_out", "2026-11-10", 4280) if case == "backed_out" else ("post_charge_voided", "2026-06-05", 28936))
+    load(store, lg, tmp_path, rows, ar)
+    run(store, today=today)
+    (f,) = listed(store, tk)
+    assert (f["state_rule"], f["shortfall_cents"]) == (rule, cents), said(store, tk)
+    fid = f["finding_id"]
+    assert actions.apply_status(store.conn, fid, "appealed", "asked the payer", None, "Biller One", at=f"{today}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, today=today)
+    (f,) = [x for x in unposted(store, tk) if x["finding_id"] == fid]
+    assert (f["status"], f["work_state"], f["shortfall_cents"]) == ("appealed", "waiting", cents), said(store, tk)
+    nxt = (dt.date.fromisoformat(today) + dt.timedelta(days=1)).isoformat()
+    assert actions.apply_status(store.conn, fid, "in_progress", "working it", None, "Biller One", at=f"{nxt}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, today=nxt)
+    (f,) = listed(store, tk)
+    assert (f["status"], f["work_state"], f["state_rule"], f["shortfall_cents"]) == ("in_progress", "work_now", "person_started", cents), \
+        said(store, tk)
+    assert f["state_basis"].startswith("Started by Biller One on ") and len(f["state_basis"]) < 40, f["state_basis"]
+    d = _drawer(store, f, nxt)
+    assert d["route"] != "decide" and d["expected"] == cents, d

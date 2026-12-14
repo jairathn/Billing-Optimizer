@@ -192,3 +192,153 @@ def test_p1_the_check_of_the_note_is_worth_nothing_in_the_ranking_never_the_visi
     store.conn.row_factory = None
     nxt = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
     assert nxt["expected_cents"] == 0 and not nxt["ranked_cents"], (nxt["expected_cents"], nxt["ranked_cents"])
+def test_p1_a_persons_started_keeps_the_check_of_the_note(world):
+    """The release review's critic-3. A person presses Started on the check of the note (starting to read it). The next run
+    kept the Started but dropped the check: the visit's $110.00 at stake again, "Appeal to ...: Modifier 57: the decision
+    ... was made at this visit", the packet and Mark sent, which is what the check found unlikely. A person's Started
+    keeps the check: $0 in the list and the drawer, its words and its choices (Let go, or a corrected claim with 25, or the
+    appeal with the note), the Started named on top. A person's Sent still decides (the test above)."""
+    store, _lg = world
+    pcn = p1_world(store, n=25)
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    store.conn.row_factory = None
+    before = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
+    assert r["state_rule"] == "preop_visit" and before["route"] == "decide", brief([r])
+    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "reading the note", None, "Biller One",
+                                at=f"{TODAY}T15:00:00+00:00")
+    store.conn.commit()
+    # at once, before the next run, the drawer keeps the check
+    store.conn.row_factory = None
+    now = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
+    assert (now["route"], now["action"], now["expected_cents"]) == ("decide", before["action"], 0), now["action"]
+    nxt_day = (dt.date.fromisoformat(TODAY) + dt.timedelta(days=1)).isoformat()
+    run(store, nxt_day)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "preop_visit", 0), brief([r])
+    # the person and the day do not fit on top of this check's words whole (N2 below): the person does
+    assert r["state_basis"].startswith("Started by Biller One. Check the note first"), r["state_basis"]
+    assert r["state_basis"].endswith("unless the note shows a separate new problem"), r["state_basis"]
+    assert insights.work_type(r["signal"], r["actionable"], r["carc"], r["state_rule"]) == "check"
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=nxt_day)["next_step"]
+    assert (nxt["route"], nxt["expected_cents"]) == ("decide", 0), (nxt["route"], nxt["action"])
+    assert (nxt["action"], nxt["steps"], nxt["buttons"]) == (before["action"], before["steps"], before["buttons"]), nxt["action"]
+    assert "build_packet" not in nxt["buttons"] and not nxt["appeal_ok"], nxt["buttons"]
+
+
+def test_p1_a_persons_started_after_their_sent_works_the_appeal_they_sent(world):
+    """The review of 14 Dec 2026 (N1). Biller One read the note, found a separate new problem, appealed on the payer's portal
+    and marked it Sent: the next run waits on that appeal at the visit's $110.00. Weeks later she presses Started to work
+    the payer's answer or the next level. The next run threw her appeal away: the check of the note again at $0, "Let it go
+    with that reason unless the note shows a separate new problem", which her Sent had already answered. A person's Sent
+    ends the check: her Started works the appeal she sent, at the visit's rate, in the list and the drawer alike."""
+    store, _lg = world
+    pcn = p1_world(store, n=26)
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    assert r["state_rule"] == "preop_visit", brief([r])
+    assert actions.apply_status(store.conn, r["finding_id"], "appealed", "Appealed on the portal with the note", None, "Biller One",
+                                at=f"{TODAY}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["work_state"], r["shortfall_cents"]) == ("appealed", "waiting", 11000), brief([r])
+    later = "2026-09-12"
+    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "working the answer", None, "Biller One",
+                                at=f"{later}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, later)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "person_started", 11000), \
+        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    assert r["state_basis"] == "Started by Biller One on Sep 12, 2026", r["state_basis"]
+    assert "Check the note first" not in r["state_basis"] and "Let it go" not in r["state_basis"], r["state_basis"]
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, r["finding_id"], today=later)["next_step"]
+    assert (nxt["route"], nxt["expected_cents"]) == ("appeal", r["shortfall_cents"]), (nxt["route"], nxt["action"])
+    assert not nxt["action"].startswith("Check the note first"), nxt["action"]
+
+
+@pytest.mark.parametrize("case", ["sent", "fax", "sent_again"])
+def test_p1_a_persons_started_after_their_sent_and_to_do_keeps_the_check_the_to_do_shows(world, case):
+    """The second review of 14 Dec 2026 (N3). Biller One marked the check Sent by mistake on Aug 3 (the next run waits at the
+    visit's $110.00), set it back to To do on Aug 10 (the check of the note again, at $0: her Sent is set aside once she
+    reopened it) and pressed Started on Aug 12 to read the note. The next run dropped the check: the payer's appeal at
+    $110.00, "Appeal to ...: Modifier 57", with nothing new since the To do. A Sent before the person's newest To do ends
+    nothing: the Started keeps the check the To do showed, at $0, in the list and the drawer alike. "fax": the Sent of Aug
+    3 is a fax sent through the app (the fax and the Sent it marks), set aside the same way. "sent_again": she sent it
+    once more after the To do, an hour later on the same day, so the Started works what she sent (N1), at $110.00."""
+    store, _lg = world
+    pcn = p1_world(store, n=28)
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    assert r["state_rule"] == "preop_visit", brief([r])
+    fid = r["finding_id"]
+    if case == "fax":
+        actions.ensure_fax_tables(store.conn)
+        store.conn.execute("""INSERT INTO faxes (fax_key, direction, finding_id, payer_group, number, purpose, level, provider, status,
+                              created_at, sent_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           ("out:fake:p1n3:appeal:1:1", "out", fid, "Testcare Health", "8005550142", "appeal", 1, "fake", "sent",
+                            f"{TODAY}T14:00:00+00:00", f"{TODAY}T14:05:00+00:00", f"{TODAY}T14:05:00+00:00"))
+    assert actions.apply_status(store.conn, fid, "appealed", "sent by mistake", None, "Biller One", at=f"{TODAY}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["work_state"], r["shortfall_cents"]) == ("appealed", "waiting", 11000), brief([r])
+    todo = "2026-08-10"
+    assert actions.apply_status(store.conn, fid, "open", "not sent after all", None, "Biller One", at=f"{todo}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, todo)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("open", "work_now", "preop_visit", 0), brief([r])
+    store.conn.row_factory = None
+    at_todo = story.explain(store.conn, fid, today=todo)["next_step"]
+    assert (at_todo["route"], at_todo["expected_cents"]) == ("decide", 0), (at_todo["route"], at_todo["action"])
+    if case == "sent_again":
+        assert actions.apply_status(store.conn, fid, "appealed", "appealed with the note", None, "Biller One",
+                                    at=f"{todo}T16:00:00+00:00")
+        store.conn.commit()
+    started = "2026-08-12"
+    assert actions.apply_status(store.conn, fid, "in_progress", "reading the note", None, "Biller One", at=f"{started}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, started)
+    r = visit_item(store, pcn)
+    store.conn.row_factory = None
+    nxt = story.explain(store.conn, fid, today=started)["next_step"]
+    if case == "sent_again":
+        assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "person_started", 11000), \
+            (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+        assert (nxt["route"], nxt["expected_cents"]) == ("appeal", 11000), (nxt["route"], nxt["action"])
+        return
+    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "preop_visit", 0), \
+        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
+    assert r["state_basis"].startswith("Started by Biller One") and "Check the note first" in r["state_basis"], r["state_basis"]
+    assert insights.work_type(r["signal"], r["actionable"], r["carc"], r["state_rule"]) == "check"
+    assert (nxt["route"], nxt["expected_cents"]) == ("decide", 0), (nxt["route"], nxt["action"])
+    assert (nxt["action"], nxt["steps"], nxt["buttons"]) == (at_todo["action"], at_todo["steps"], at_todo["buttons"]), nxt["action"]
+    assert "build_packet" not in nxt["buttons"] and not nxt["appeal_ok"], nxt["buttons"]
+
+
+@pytest.mark.parametrize("who,lead", [("Biller One", "Started by Biller One. "),
+                                      ("Biller Two of the Invented Front Desk Team", "Started. ")])
+def test_p1_a_persons_started_on_the_check_keeps_its_words_whole(world, who, lead):
+    """The review of 14 Dec 2026 (N2). The Started went on top of the check's words, which already filled most of the 300
+    characters an item's state keeps, and the whole was cut at 300: the list's hover and the stored state ended "Let it go
+    with that reason unless the note shows a separate", the words "new problem" gone. The Started is named on top in as
+    few words as leave the check's own words whole: the person and the day, else the person, else the word alone (a long
+    invented name). The drawer has the person and the day in the item's history either way."""
+    store, _lg = world
+    pcn = p1_world(store, n=27)
+    run(store, TODAY)
+    r = visit_item(store, pcn)
+    todo = r["state_basis"]
+    assert r["state_rule"] == "preop_visit" and todo.endswith("unless the note shows a separate new problem"), todo
+    later = "2026-09-12"
+    assert actions.apply_status(store.conn, r["finding_id"], "in_progress", "reading the note", None, who,
+                                at=f"{later}T15:00:00+00:00")
+    store.conn.commit()
+    run(store, later)
+    r = visit_item(store, pcn)
+    assert (r["status"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "preop_visit", 0), brief([r])
+    assert r["state_basis"] == lead + todo and len(r["state_basis"]) <= 300, (len(r["state_basis"]), r["state_basis"])

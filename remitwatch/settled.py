@@ -810,9 +810,11 @@ def paper_answer(fx: dict, put) -> dict | None:
         # after the note, the processing it names (any day for a claim no 835 answered)
         return not notice or str(d or "")[:10] > since
     # the payer's posting: a check or EOB row of its own, or the contract's routine reduction it set (CO-45 and the like).
-    # After a note, only a posting no 835 on file carries is the paper answer (EMA's posting of an 835 repeats that 835)
+    # After a note, only a posting no 835 on file carries is the paper answer (EMA's posting of an 835 repeats that 835), an
+    # 835's as the check match reads it (states.posting_of_835), not only by its exact number: EMA keys a number with dashes
+    # (the release review's states-1)
     posts = [(p["posted"], p.get("payer")) for p in fx["ema"]["pays"] if p.get("posted") and (p.get("check") or p.get("cents"))
-             and theirs(p.get("payer"), p.get("group")) and after(p["posted"]) and not (notice and p.get("in_835"))]
+             and theirs(p.get("payer"), p.get("group")) and after(p["posted"]) and not (notice and S.posting_of_835(p))]
     if notice and not posts:
         return None
     posts += [(z["first"], z.get("payer")) for z in fx["ema"]["reasons"] if z.get("first") and z.get("grp") == "CO"
