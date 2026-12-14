@@ -837,6 +837,43 @@ def test_m1_an_answer_of_a_year_whose_lines_show_two_rates_never_lets_the_rule_t
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("case", ["rejected", "reached"])
+def test_m1_a_claim_rejected_before_it_reached_the_plan_has_no_answer_of_the_plans_to_check(tmp_path, kind, monkeypatch, case):
+    """The seventh review (NF2): the judges' claim (Medicare paid $79.00 and $58.00, above the plan's $29.00 and $41.00, and
+    left $43.00), and EMA's A/R of April 1 calls it Rejected: it never reached the plan. It is listed under Fix and
+    resubmit at the $43.00 share, as on f6f2d07, and its drawer says to fix and send it again. Its hint said to check the
+    plan's answer before anyone is billed, an answer that cannot exist, and the Data tab counted it among the claims kept
+    for that check. Now a claim rejected before the payer gets neither the check's words nor its evidence, and is not
+    counted. (reached) The control: no rejection, the claim kept for a check as before."""
+    s, lg = m1_world(tmp_path, kind, monkeypatch)
+    if case == "rejected":
+        s.conn.execute("""INSERT INTO ema_ar (file_id, row_no, as_of, claim_id, claim_status, cpt, svc, party, coverage, balance_cents)
+                          VALUES ('ar-nf2', 1, '2026-04-01', ?, 'Rejected', '17000', '2026-03-05', 'insurance', 'secondary', 0)""",
+                       (F.claim_id(77),))
+        s.conn.commit()
+    det, listed, unseen = _run(s, lg, today=TODAY)
+    cid = F.claim_id(77)
+    if case == "reached":
+        _kept_for_a_check(s, det, listed, cid, size=4300, share=4300, plan=MCD_EMA)
+        s.close()
+        return
+    from remitwatch import story
+    s.conn.row_factory = None
+    rows = s.conn.execute("""SELECT finding_id, signal, shortfall_cents, hint, evidence FROM findings WHERE patient_control_number=?
+                             AND COALESCE(stale,0)=0""", (cid,)).fetchall()
+    assert [(r[1], r[2]) for r in rows] == [("REJECTED_PRE_PAYER", 4300)], [(r[1], r[2]) for r in rows]
+    fid, _sig, _size, hint, ev = rows[0]
+    ev = json.loads(ev)
+    assert "medicaid_check_first" not in ev and "medicaid_rate_less_paid" not in ev, ev
+    assert "check the plan's answer" not in hint and "owes $0.00 on this claim" not in hint, hint
+    assert not det.ema_counts.get("open_claim_medicaid_nothing_owed"), dict(det.ema_counts)
+    nxt = story.explain(s.conn, fid, today=TODAY)["next_step"]
+    assert nxt["expected_cents"] == 4300 and nxt["action"].startswith("Open the claim in EMA and read the rejection message"), nxt
+    assert not any("Medicaid" in x for x in nxt["steps"]), nxt["steps"]
+    s.close()
+
+
+@pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("case", ["named_full", "unnamed_full", "unnamed_more", "unnamed_less", "no_extra"])
 def test_m1_an_answer_under_the_plans_name_and_id_that_names_no_state_is_read_by_the_guard(tmp_path, kind, monkeypatch, case):
     """The seventh review (N5, its cause): an answer as a later payer under the plan's own name and payer id that names no

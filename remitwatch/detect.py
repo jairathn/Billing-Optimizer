@@ -11225,8 +11225,13 @@ class Detector:
                 mr.update(later_answers=how, plan=plan_name, share_cents=share, size_cents=expected, rate_lines=rate_n,
                           size_by=("share" if share is not None and expected == share else
                                    "charge" if billed and expected == billed else "rate"))
-                ev["medicaid_check_first"] = mr
-                if mr["owed_cents"] <= 0:
+                if rejected or unsent:
+                    # rejected before it reached the plan, or never sent: the plan has no answer to check, and the claim is
+                    # fixed and sent first (the seventh review, NF2), so neither the check's words nor its count
+                    mr = None
+                else:
+                    ev["medicaid_check_first"] = mr
+                if mr is not None and mr["owed_cents"] <= 0:
                     # counted with the share's dollars (meta ema:wiring) for the Data tab: claims on which the plan's own
                     # rate finds nothing owed, kept on the list for that check
                     self.ema_counts["open_claim_medicaid_nothing_owed"] += 1
