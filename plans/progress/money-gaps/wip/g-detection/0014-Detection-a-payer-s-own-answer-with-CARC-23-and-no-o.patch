@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 16:57:59 +0000
-Subject: [PATCH 14/17] Detection: a payer's own answer with CARC 23 and no
+Subject: [PATCH 14/21] Detection: a payer's own answer with CARC 23 and no
  other payer's answer of the service is still rated (DN2 fourth review)
 
 8b7b169 stopped rating any answer processed after another payer's (CARC 22 or 23). Payers also put CARC 23 on their own

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 12:15:34 +0000
-Subject: [PATCH 19/20] Money on the table: the never-answered rule's comments
+Subject: [PATCH 19/22] Money on the table: the never-answered rule's comments
  name their items, and its status read keeps a temp table of its own (NA2,
  NA3, NA6)
 

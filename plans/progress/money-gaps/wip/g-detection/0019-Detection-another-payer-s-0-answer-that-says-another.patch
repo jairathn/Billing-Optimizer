@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 03:41:00 +0000
+Subject: [PATCH 19/21] Detection: another payer's $0 answer that says another
+ payer pays first makes no later answer a second payer's share (gate N2)
+
+What the biller saw: OTHERPLAN HEALTH denied a visit CO-22 ($0: another payer pays first), then TESTCARE HEALTH
+answered it with claim status 1 and OA-23, $45 allowed of its usual $90. b9fc2704 counted OTHERPLAN's $0 answer as the
+other payer's answer that makes TESTCARE's a second payer's share, so no item rated it. The same answer closed
+OTHERPLAN's denial as a payment made as the payer that pays first, and the weekly self-audit counted the $45 short of
+TESTCARE's rate as money no item held. The base listed it.
+
+The rule now: another payer's $0 answer with CARC 22 on its line or its claim settled nothing before the answer after
+it, so it does not count as the other payer's answer of the service. TESTCARE's answer is its own: $45 short, listed,
+and the self-audit finds it held. Every other answer counts as before: a paid answer of another payer, and a $0 answer
+for any other reason (Medicare's CO-16 denial, then the supplement's status 1 share, stays unrated). docs/OPERATIONS.md
+says so.
+
+Test: the CO-22 world on the file store, the compact store and the image. 3 cases fail without the fix.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                   |  2 +-
+ remitwatch/detect.py                 | 14 +++++++++++---
+ tests/test_detect_more_money_gaps.py | 21 +++++++++++++++++++++
+ 3 files changed, 33 insertions(+), 4 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 495956724fecc4291ca10d987d6af321510e94cf..3982e0a31e195dbbf8d8de2abb80f3ad13df76e5 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1186,7 +1186,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+ 6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
+    share paid back by payer, and the downcoding rate per payer over time.
+ 
+-Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. An answer the payer made after another payer's (reason 22 or 23 on it, as a supplement paying its share with claim status 1 sends), where another payer answered the same service, is a second payer's share and is never called short, as an answer sent as secondary is not. A payer's own answer with reason 23 and no other payer's answer of the service on file is rated as any. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. A claim already past its due date when it is found is not added, as no one-off finding of it would be made. The finding's note says how many lines it leaves out this way. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers. When the payer pays more on every claim of a review you marked Started or Sent, the review closes as paid by itself, with what the payer added recorded as recovered and the newest of those payments (its claim and trace) as its proof; what is still short on a claim is listed on that payment's own item. When the payer instead takes back the payment of every claim of the review and pays no more on any of them than it first did, nothing was recovered and the review is not closed: it stays as you marked it, with a note saying so, and each takeback is worked on the claim's own item.
++Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. An answer the payer made after another payer's (reason 22 or 23 on it, as a supplement paying its share with claim status 1 sends), where another payer answered the same service, is a second payer's share and is never called short, as an answer sent as secondary is not. A payer's own answer with reason 23 and no other payer's answer of the service on file is rated as any. So is one where the other payer's only answer paid nothing and said another payer pays first (reason 22): that payer settled nothing before it. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. A claim already past its due date when it is found is not added, as no one-off finding of it would be made. The finding's note says how many lines it leaves out this way. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers. When the payer pays more on every claim of a review you marked Started or Sent, the review closes as paid by itself, with what the payer added recorded as recovered and the newest of those payments (its claim and trace) as its proof; what is still short on a claim is listed on that payment's own item. When the payer instead takes back the payment of every claim of the review and pays no more on any of them than it first did, nothing was recovered and the review is not closed: it stays as you marked it, with a note saying so, and each takeback is worked on the claim's own item.
+ 
+ Contract findings (Anthem commercial visits at 59 to 72 percent of Medicare, Medicare Advantage below Medicare) and payment fees go to the practice administrator, not the billers.
+ 
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index b594c2153627780f370dce3ee5286b607d0789e8..9226639b28c492b1ee7e3cb1da39eaad98fe0ca2 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -5044,19 +5044,27 @@ class Detector:
+         payer's answer (CARC 22 or 23 on its line or its claim: _after_other_payer, fx-ledger-r1-3), where another payer
+         (_who_answered: another payer group, or another name in a group of many payers) answered the same service (bill,
+         code, date) on any claim, paid or not. A payer's own answer with CARC 23 and no other payer's answer of the service
+-        on file (its reprocessing naming its own earlier adjudication) is its own answer, rated as any. The index is built
+-        once a run, for the services of such answers only, and let go when the line rules end."""
++        on file (its reprocessing naming its own earlier adjudication) is its own answer, rated as any. Another payer's $0
++        answer with CARC 22 (another payer pays first) adjudicated nothing before it, so it does not count: the answer
++        after it is the primary's own, as the denial rules read it when they close that $0 answer on it (gate N2). The index
++        is built once a run, for the services of such answers only, and let go when the line rules end."""
+         if not (l.get("paid_cents") or 0) > 0 or not self._after_other_payer(l):
+             return False
+         idx = self.__dict__.get("_svc_answerers")
+         if idx is None:
+             def key(x: dict) -> tuple:
+                 return bill_of(x.get("patient_control_number")), x.get("procedure_code"), x.get("service_date")
++
++            def defers(x: dict) -> bool:
++                """A $0 answer that names another payer as the one to pay first (CARC 22 on its line or its claim)."""
++                return not (x.get("paid_cents") or 0) > 0 and (
++                    any(rc == "22" and g != "PR" for g, rc, _a in self.adj.get(x["line_key"], []))
++                    or any(rc == "22" and g != "PR" for g, rc, _a in self.claim_adj.get(x.get("claim_key"), [])))
+             want = {key(x) for x in self.lines if (x.get("paid_cents") or 0) > 0 and self._after_other_payer(x)}
+             idx = self._svc_answerers = defaultdict(set)
+             for x in self.lines:
+                 k = key(x)
+-                if k in want and x.get("claim_status_code") != "22":
++                if k in want and x.get("claim_status_code") != "22" and not defers(x):
+                     idx[k].add(self._who_answered(x))
+             del want
+         who = idx.get((bill_of(l.get("patient_control_number")), l.get("procedure_code"), l.get("service_date")), set())
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index fe61f2d21b5e5a2a998e0e47906b14189d0f231f..753b830b189d64cca6e5eea7d09a9d30bcec3b80 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -1232,6 +1232,27 @@ def test_a_payers_own_answer_with_carc_23_and_no_other_payer_is_still_rated(kind
+     assert failing_checks(det) == []
+ 
+ 
++def test_another_payers_zero_answer_that_names_another_payer_first_is_no_prior_payers_answer(kind):
++    """N2 of the gate: OTHERPLAN HEALTH denied the visit CO-22 ($0: another payer pays first), then TESTCARE HEALTH answered
++    it with claim status 1 and OA-23: $45 allowed of its usual $90, $36 paid. b9fc2704 counted OTHERPLAN's $0 answer as
++    the other payer's answer that makes TESTCARE's a second payer's share, so no item rated it, while the same answer
++    closed OTHERPLAN's denial as a payment made as the payer that pays first, and the self-audit counted the $45 short of
++    TESTCARE's rate as money no item held. A $0 answer that says another payer pays first adjudicated nothing before
++    that payer's answer: TESTCARE's answer is its own, $45 short, listed as on the base, and the self-audit finds it held."""
++    c = kind.conn
++    _visits(c, 90, 24, 800)
++    remit(c, "2026-09-25", "ZZ00T0143C001", [("99213", 150, 0, [("CO", "22", 150)], SVC)], **OTHER)
++    remit(c, "2026-10-20", "ZZ00T0143C002", [("99213", 150, 36, [("PR", "2", 9), ("CO", "45", 65), ("OA", "23", 40)], SVC,
++                                             {"allowed": 45})], **TC)
++    det = _run(kind)
++    assert failing_checks(det) == []
++    c = kind.conn
++    got = [(i["pcn"], i["signal"], i["work_state"], i["shortfall_cents"], i["recovered_cents"]) for i in items(c, "ZZ00T0143")]
++    assert sorted(got) == [("ZZ00T0143C001", "DENIED_OTHER", "done", 3600, 3600),
++                           ("ZZ00T0143C002", "UNDERPAID_VS_OWN_RATE", "work_now", 4500, None)], got
++    assert audit_line(c, "ZZ00T0143|2026-09-10|99213", "short_vs_payer_rate") == [("listed", 4500)]
++
++
+ # ================================================================== TB7: taken back, then answered again with $0 and no reason
+ # The payer's remittances as 835 text (the ledger pairs a reversal with the payment it takes back by the payer, the claim's
+ # payer number and the amount; the claims carry a patient, as every real remittance does)
+-- 
+2.43.0
+

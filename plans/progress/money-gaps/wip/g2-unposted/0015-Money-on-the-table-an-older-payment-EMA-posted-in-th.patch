@@ -1,0 +1,260 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 02:33:50 +0000
+Subject: [PATCH 15/17] Money on the table: an older payment EMA posted in the
+ span stays in its check (NP7, second review R)
+
+The second review found the other way NP7 still hid money. A payer paid a
+claim on a paper number three days before Production's first posting, and EMA
+posted it inside the span. The payer used the number again weeks later for
+another claim, which EMA posted $40 short. EMA's two postings under the number
+and payer are one check of EMA's, matched to the newer 835. The audit left the
+older 835 out of the check (paid before Production's first posting, named by
+no EMA check), but EMA's money for it stayed: the check read $60 over, and
+the $40 went to the "posted to other lines" row instead of money to post. C4
+reads that check as over too, so no list showed it.
+
+Now, when EMA's money for a check was first posted more than 3 days before
+its first 835 that stays was paid (C4's window for a payment's postings opens
+3 days before it), that posting is an older payment's, made in the span: the
+835s left out that it can be, those paid in the 45 days before it (C1's window
+for a payment and its posting), stay in the check. The posting is read from
+the EMA checks whose money goes to that check, as the money itself is: another
+payer's early posting under the same number keeps none of this payer's 835s.
+
+Narrower than the review's candidate, which kept every older 835 of the number
+once any EMA check of it was posted early. Two guards show why: a year-old use
+of the number, posted long before Production's span, and another payer's early
+posting under the number, each turned a $40 posting to move into money to post
+under that candidate. The older 835 stays counted unchecked, as before.
+
+Tests: tests/test_audit_unposted_more.py, the review's case and the year-old
+guard on the file store, the compact store and its image; hand-built cases for
+3 and 4 days before, the 45-day window and another payer's early posting.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py           |  40 +++++++++---
+ tests/test_audit_unposted_more.py | 104 ++++++++++++++++++++++++++++--
+ 2 files changed, 132 insertions(+), 12 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index b64617a223460b5fa40e4ce141da1912a6aaa055..54bc5a21739840d2219dbff77a9ca2942803fba1 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7186,12 +7186,14 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     chose between their 835s by date alone, so whose check EMA posted cannot be told. An 835 paid before
+     Production's first posting (`lo`) that no EMA check names is left out (the audit counts it unchecked: it may be an old
+     payment under a number the payer used again), unless an 835 of the check that stays was paid the same day (one check
+-    split over two 835s). A remittance that moved no money (`info`, NP8 (3)) is no part of any check: what it reports paid
++    split over two 835s), or EMA's money for the check was first posted more than 3 days before its first 835 that stays
++    was paid: that posting is an older payment's, made in the span, and the 835s left out that it can be (paid in the 45
++    days before it) stay. A remittance that moved no money (`info`, NP8 (3)) is no part of any check: what it reports paid
+     never came, so it would make the check look short. Returns ({payment: its check's key}, {check's key (number, payer group): {'paid', 'posted',
+     'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment with no check number has no
+     check."""
+     from . import ema_reports as er
+-    from .ema_checks import DIFF_MIN, _family, _trace_fees, payment_shortfalls
++    from .ema_checks import DIFF_MIN, MISNUMBER_BEFORE, UNPOSTED_POSTED, _family, _trace_fees, payment_shortfalls
+     from .ema_ledger import check_key
+     want = {str(t) for t in tks if t}
+     out_tk: dict[str, tuple] = {}
+@@ -7220,9 +7222,9 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     pair = "pair_trace" if "pair_trace" in ema_cols else "NULL"
+     grp = "payer_group" if "payer_group" in ema_cols else "NULL"
+     # EMA's checks (one row a check and payer: a small table): its number, payer, payer group, money and the 835 it names
+-    ema_rows = conn.execute(f"SELECT check_no, payer, {grp}, COALESCE(ins_paid, 0), trace_key, {pair} FROM ema_checks"
+-                            ).fetchall() if has_ema else []
+-    named = {str(t) for r in ema_rows for t in r[4:] if t}      # the 835s an EMA check names (the ledger's match, or C1's pair)
++    ema_rows = conn.execute(f"SELECT check_no, payer, {grp}, COALESCE(ins_paid, 0), trace_key, {pair}, first_posted "
++                            "FROM ema_checks").fetchall() if has_ema else []
++    named = {str(t) for r in ema_rows for t in r[4:6] if t}     # the 835s an EMA check names (the ledger's match, or C1's pair)
+     numbers = {k for k, _f in keys}
+     members: dict[tuple, list] = defaultdict(list)      # every check of those numbers -> [(payment, its day)]
+     for tk, k, f, day in rows:
+@@ -7232,9 +7234,31 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     if lo:
+         # an 835 paid before Production's first posting that no EMA check names is counted unchecked, never part of a check
+         # EMA posted in the span: an old payment under a number its payer used again would make that check look short.
+-        # One paid the same day as an 835 that stays is the same check split in two, which EMA posted as one
++        # One paid the same day as an 835 that stays is the same check split in two, which EMA posted as one. And EMA's
++        # money for the check first posted more than 3 days before its first 835 that stays was paid (C4's window opens 3
++        # days before a payment) is an older payment's, posted in the span: the 835s left out that it can be (paid in the
++        # 45 days before it, C1's window for a payment and its posting) stay in the check, or that money would make the
++        # check look posted over and a line it left short a posting to move (NP7, the second review's R)
++        key_of = {tk: k for k, ms in members.items() for tk, _d in ms}
++        of_number: dict[str, list] = defaultdict(list)
++        for k in members:
++            of_number[k[0]].append(k)
++        early: dict[tuple, str] = {}        # each check -> the first day EMA posted money that goes to it (as `posted` below)
++        for chk, name, group, _ins, trace_key, pair_trace, first in ema_rows:
++            first = str(first or "")[:10]
++            if not first:
++                continue
++            t = next((x for x in (str(trace_key or ""), str(pair_trace or "")) if x in key_of), None)
++            own = (check_key(chk), family(name, group))
++            for k in [key_of[t]] if t else [own] if own in members else of_number.get(own[0], []):
++                if first < early.get(k, "9999"):
++                    early[k] = first
+         for k, ms in members.items():
+             days = {day for tk, day in ms if day >= lo or tk in named or tk in want}
++            p = early.get(k)
++            if days and p and p < (_add(min(days), UNPOSTED_POSTED[0]) or ""):
++                floor = _add(p, -MISNUMBER_BEFORE) or ""
++                days |= {day for _tk, day in ms if day >= floor}
+             members[k] = [(tk, day) for tk, day in ms if day in days]
+     # a number two payer groups' 835s carry, under which an EMA check names a group neither has (say the company's Medicare
+     # Advantage plan in EMA, the company on the 835), or that the ledger matched to an 835 of a group other than the one
+@@ -7250,7 +7274,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+             for tk, _d in ms:
+                 num_of[tk], fam_of[tk] = n, f
+     merged = set()
+-    for chk, name, group, _ins, trace_key, pair_trace in ema_rows:
++    for chk, name, group, _ins, trace_key, pair_trace, _first in ema_rows:
+         t = next((x for x in (str(trace_key or ""), str(pair_trace or "")) if x in num_of), None)
+         n = num_of[t] if t else check_key(chk)
+         f = family(name, group)
+@@ -7285,7 +7309,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     finally:
+         conn.execute("DROP TABLE IF EXISTS temp.sc_wc")
+     posted: dict[tuple, int] = defaultdict(int)
+-    for chk, name, group, ins, trace_key, pair_trace in ema_rows:
++    for chk, name, group, ins, trace_key, pair_trace, _first in ema_rows:
+         # the 835 the ledger matched it to (or C1 paired it with) decides its check; else its own payer's check of the
+         # number, else the number's only check (a payer group the two vocabularies spell apart, or a number judged as one)
+         k = check_of.get(str(trace_key or "")) or check_of.get(str(pair_trace or ""))
+diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
+index ce8eeeca453b4251e1460cafb3e0925f908c34bb..c40cfd0482c8b191925f73f6b2e5e63269e67728 100644
+--- a/tests/test_audit_unposted_more.py
++++ b/tests/test_audit_unposted_more.py
+@@ -5,7 +5,9 @@ each fixed in the audit's own rule (never detection's code):
+ 
+ - NP7: a check is one payer's. Its 835s and EMA's money under its number are keyed by the number and the payer group, so a
+   number another payer used is another check; an 835 paid before Production's first posting that no EMA check names is
+-  left out (the audit counts it unchecked), unless another 835 of the check was paid the same day (one check split in two).
++  left out (the audit counts it unchecked), unless another 835 of the check was paid the same day (one check split in two),
++  or EMA posted money of the check more than 3 days before the first 835 that stays was paid (an older payment's posting,
++  made in the span: the 835s left out that were paid in the 45 days before it stay in the check).
+   A number two payer groups used, whose EMA check names a group neither has or was matched by the ledger to the other
+   group's 835 (by date alone: it takes an 835 of EMA's own group first), is one check: whose check EMA posted cannot be
+   told.
+@@ -310,11 +312,12 @@ def test_np7_an_over_posting_of_one_payers_check_never_pays_another_payers_check
+ 
+ 
+ # The checks of one number, read straight (hand-built stores: the `kind` fixture's file store, compact store and image)
+-def ema_row(c, check: str, payer: str, cents: int, *, group=None, trace_key=None, pair=None) -> None:
++def ema_row(c, check: str, payer: str, cents: int, *, group=None, trace_key=None, pair=None, first: str = "2026-09-05") -> None:
+     """One check EMA posted (ema_checks): its number, its payer as EMA names it (and the payer group the ledger gave it), the
+-    insurance money under it, and the 835 the ledger matched it to (trace_key) or C1 paired it with (pair)."""
++    insurance money under it, the 835 the ledger matched it to (trace_key) or C1 paired it with (pair), and the day EMA
++    first posted under it (`first`; the last posting 5 Sep 2026, or `first` when later)."""
+     c.execute("""INSERT INTO ema_checks (check_no, payer, payer_group, first_posted, last_posted, trace_key, pair_trace, ins_paid)
+-                 VALUES (?,?,?,?,?,?,?,?)""", (check, payer, group, "2026-09-05", "2026-09-05", trace_key, pair, cents))
++                 VALUES (?,?,?,?,?,?,?,?)""", (check, payer, group, first, max(first, "2026-09-05"), trace_key, pair, cents))
+     c.commit()
+ 
+ 
+@@ -499,6 +502,99 @@ def test_np7_a_number_one_payer_used_keeps_its_payer_group_whatever_group_emas_c
+     assert [(v["paid"], v["posted"], v["full"]) for v in checks.values()] == [(9000, 9000, True)]
+ 
+ 
++def reused_within_weeks(s, rows, pcns, *, on_702: float = 30, on_703: float = 0, year_before: bool = False):
++    """BLUE CROSS TEST paid claim 701 $100 on paper number PAPER0881 on 5 Mar 2026, three days before Production's first
++    posting (8 Mar); EMA posted it on 9 Mar, inside the span. The payer used PAPER0881 again on 1 Apr for claim 702, $70,
++    of which EMA posted `on_702` on claim 702 (and `on_703` on claim 703, which no 835 paid). EMA's postings under the
++    number and payer are one check of EMA's, which the ledger gives the newest 835. With `year_before`, the payer used the
++    number a year before too (claim 700, $80, paid 3 Jan 2025, posted long before Production's span)."""
++    out = {}
++    if year_before:
++        out["year_before"] = G.remit(s, trace="PAPER0881", paid_on="2025-01-03", method="CHK",
++                                     claims=[{"pcn": F.claim_id(700), "lines": [G.ln("99213", 150, 80, [("CO", "45", 70)],
++                                                                                     svc="2024-12-20")]}])
++    out["old"] = G.remit(s, trace="PAPER0881", paid_on="2026-03-05", method="CHK",
++                         claims=[{"pcn": F.claim_id(701), "lines": [G.ln("99213", 150, 100, [("CO", "45", 50)])]}])
++    out["new"] = G.remit(s, trace="PAPER0881", paid_on="2026-04-01", method="CHK",
++                         claims=[{"pcn": F.claim_id(702), "lines": [G.ln("99213", 150, 70, [("CO", "45", 80)])]}])
++    rows += [G.charge(F.link_no(701)), G.charge(F.link_no(702)), G.charge(F.link_no(703)),
++             G.pay(F.link_no(701), "PAPER0881", 100, posted=D(2026, 3, 9)),
++             G.pay(F.link_no(702), "PAPER0881", on_702, posted=D(2026, 4, 3))]
++    if on_703:
++        rows.append(G.pay(F.link_no(703), "PAPER0881", on_703, posted=D(2026, 4, 3)))
++    pcns += [701, 702, 703]
++    return out
++
++
++def test_np7_an_older_payment_ema_posted_in_the_span_under_a_number_its_payer_used_again_stays_in_the_check(world, monkeypatch):
++    """(Second review, R.) The 5 Mar 835 is before Production's first posting and the ledger names the newer one, yet EMA
++    posted it in the span (9 Mar, more than 3 days before the newer 835 was paid): EMA's $130 under the check holds it.
++    Before, the 835 was left out while its $100 of EMA's money stayed: the check read $60 over, and claim 702's $40 went
++    to the posted-elsewhere row (C4 reads it over too). Now it stays in the check, and the $40 is money to post. The old
++    835 is still counted unchecked: no EMA check names it."""
++    o = one_run(world, monkeypatch, reused_within_weeks)
++    r = world.s.conn.execute("SELECT trace_key, ins_paid, first_posted FROM ema_checks WHERE check_no = 'PAPER0881'").fetchall()
++    assert [(tk == o["tks"]["new"], cents, first) for tk, cents, first in r] == [(True, 13000, "2026-03-09")]
++    assert o["gaps"] == [gap(702, 4000, "posted_short")] and not moved(o)[0], (o["gaps"], o["elsewhere"])
++    assert o["row"].get("unchecked_cents") == 10000
++
++
++def test_np7_guard_a_year_old_use_of_the_number_stays_out_of_the_check(world, monkeypatch):
++    """A guard: the payer used the number a year before too, and EMA posted all of the 1 Apr payment, $40 of it on claim
++    703 (a posting to move). Only the 835s EMA's 9 Mar posting can be (paid in the 45 days before it) join the check: the
++    year-old one, posted long before Production's span, stays out, so the check reads posted in full and the $40 is a
++    posting to move, never money to post."""
++    o = one_run(world, monkeypatch, lambda s, r, p: reused_within_weeks(s, r, p, on_703=40, year_before=True))
++    assert o["gaps"] == [] and o["lines"] == [] and moved(o) == (1, 4000), (o["gaps"], o["elsewhere"])
++    assert o["row"].get("unchecked_cents") == 18000
++
++
++@pytest.mark.parametrize("first,kept", [("2026-08-29", False), ("2026-08-28", True)], ids=["3_days_before", "4_days_before"])
++def test_np7_emas_first_posting_more_than_3_days_before_the_835s_that_stay_keeps_the_older_835(kind, first, kept):
++    """EMA's money for the check first posted 3 days before the 835 that stays was paid can be that payment's (C4's window
++    opens 3 days before a payment): the 835 paid before Production's first posting stays out. Posted 4 days before, it is
++    an older payment's: that 835 joins the check."""
++    c = kind.conn
++    old = paid_on_check(c, "PAPER0965", 965, 50, on="2026-07-28")
++    new = paid_on_check(c, "PAPER0965", 966, 90)
++    ema_row(c, "PAPER0965", "Testcare Health", 14000, trace_key=new, first=first)
++    kind.reopen()
++    of, checks = sc._whole_checks(kind.conn, [new], "2026-08-01")
++    assert (old in of) is kept
++    assert [(v["paid"], v["posted"], v["full"]) for v in checks.values()] == [(14000 if kept else 9000, 14000, True)]
++
++
++def test_np7_only_the_835s_emas_early_posting_can_be_join_the_check(kind):
++    """Of the 835s left out, only those paid in the 45 days before EMA's early posting (C1's window for a payment and its
++    posting) join the check: one paid two months before it stays out."""
++    c = kind.conn
++    long_ago = paid_on_check(c, "PAPER0967", 967, 30, on="2026-06-01")
++    old = paid_on_check(c, "PAPER0967", 968, 50, on="2026-07-28")
++    new = paid_on_check(c, "PAPER0967", 969, 90)
++    ema_row(c, "PAPER0967", "Testcare Health", 14000, trace_key=new, first="2026-08-02")
++    kind.reopen()
++    of, checks = sc._whole_checks(kind.conn, [new], "2026-08-01")
++    assert old in of and long_ago not in of
++    assert [(v["paid"], v["posted"], v["full"]) for v in checks.values()] == [(14000, 14000, True)]
++
++
++def test_np7_guard_another_payers_early_posting_under_the_number_keeps_no_835_of_this_payer(kind):
++    """A guard: the early posting under the number is another payer's check (the ledger matched it to OTHERPLAN's 835 of
++    1 Aug). This payer's own EMA money was first posted after its 835 that stays, so its 835 of 28 Jul stays out and its
++    check reads posted in full: never short by a payment EMA posted before Production's span."""
++    c = kind.conn
++    old = paid_on_check(c, "PAPER0971", 971, 50, on="2026-07-28")
++    new = paid_on_check(c, "PAPER0971", 972, 90)
++    theirs = paid_on_check(c, "PAPER0971", 973, 60, on="2026-08-01", payer=OTHER)
++    ema_row(c, "PAPER0971", "Testcare Health", 9000, trace_key=new, first="2026-09-03")
++    ema_row(c, "PAPER0971", "Otherplan Health", 6000, trace_key=theirs, first="2026-08-03")
++    kind.reopen()
++    of, checks = sc._whole_checks(kind.conn, [new], "2026-08-01")
++    assert old not in of
++    assert {k: (v["paid"], v["posted"], v["full"]) for k, v in checks.items()} == {
++        ("PAPER0971", "=testcare health"): (9000, 9000, True)}
++
++
+ # ================================================ NP12: a check C4 lets pass within 0.5% keeps what it is short by
+ def big_check(s, rows, pcns, *, on_200: float = 460, on_201: float = 500, fee: float = 0):
+     """A $10,000 check of 20 claims, $500 each (bills 200 to 219, 99214). EMA posted it under its number: claim 200 at
+-- 
+2.43.0
+

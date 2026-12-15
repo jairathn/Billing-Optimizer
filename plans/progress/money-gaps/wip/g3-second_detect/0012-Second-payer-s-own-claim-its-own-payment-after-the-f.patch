@@ -1,0 +1,150 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 01:53:25 +0000
+Subject: [PATCH 12/14] Second payer's own claim: its own payment after the
+ first payer's answer settles it whatever EMA's status day (NEW1, P9)
+
+What the biller saw: the second payer's own 835 had paid its share (after
+the first payer's answer) and EMA never posted it, while EMA's A/R still
+showed the claim to that payer in the print batch. Since the earlier NEW1
+change dated such a claim from EMA's status day, the item stayed Work now
+with "send it, or fix what holds it" and no word of the payment: a
+duplicate claim waiting to happen (before that change it closed, though
+on the first payer's payment).
+
+What the rule does now: for a claim to a next payer dated only by EMA's
+status, the next payer's own payment after the first payer's answer
+counts as its answer. It settles the claim once it reaches half the
+share the first payer left, with that payer's payment as the proof;
+under half, the item stays listed. A payment from before the first
+payer's answer, and the first payer's own money, still never count. The
+commit's test that asserted the silent Work now asserts the closure
+now, with an under-half case and a guard for an earlier payment. Tests
+on the file store, the compact store and its image. docs/OPERATIONS.md
+says so beside the rule.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                     |  2 +-
+ remitwatch/states.py                   | 17 ++++++++++---
+ tests/test_detect_second_payer_more.py | 34 +++++++++++++++++++++-----
+ 3 files changed, 43 insertions(+), 10 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 2d02d54491e4a9bf3ffa5a07967e3d1baf5170b7..9179473f1e2468b5c0b4b0218bd5f8d896783036 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -175,7 +175,7 @@ payer's portal or call; not on file, send it again within the first-filing limit
+ rejected, correct and resend; denied or paid, get the remittance or EOB and work it here. A claim EMA calls rejected is
+ listed at once, under "Fix and resubmit". A claim still in EMA's print batch ("Batched for Printing") with no submission
+ date was never sent: it is listed under "Fix and resubmit" too ("In EMA's print batch, never sent"), once 30 days have
+-passed since the bill was made, dated by the first-filing limit: print and mail it, or send it electronically. A claim to the second payer (EMA's A/R shows it on the Secondary coverage, or another payer answered the claim first) is settled only by the second payer's own payment: the first payer's payment, on its remittance or only in EMA, never shows it paid, whatever its date. The second payer's payment settles it once it reaches half of the share the first payer left (half of what EMA's A/R shows on the claim, when the first payer's answer is only in EMA). A claim whose EMA status says closed or written off though no payer answered is
++passed since the bill was made, dated by the first-filing limit: print and mail it, or send it electronically. A claim to the second payer (EMA's A/R shows it on the Secondary coverage, or another payer answered the claim first) is settled only by the second payer's own payment: the first payer's payment, on its remittance or only in EMA, never shows it paid, whatever its date. The second payer's payment settles it once it reaches half of the share the first payer left (half of what EMA's A/R shows on the claim, when the first payer's answer is only in EMA). Its payment after the first payer's answer counts even when EMA still showed the claim waiting and never posted the payment: the claim reached that payer, and sending it again would be a duplicate. A claim whose EMA status says closed or written off though no payer answered is
+ listed all the same, marked written off in EMA (no more than its charge, and not when the patient paid it; it is also
+ under "Work what EMA wrote off"); none of the statuses in the practice's exports so far says that. A claim known only
+ from the Claim & Claim Status report is listed too. With names shown, each shows the patient and the member ID from
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index 8e0e5abb2deab1b4326104a67cb5263346306c99..ab9971c290699a8f3a5ea48f0f8ba0eac71a6dc2 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -3183,7 +3183,8 @@ def paid_proof(fx: dict) -> dict | None:
+     date of its own is dated from the day EMA's report read its status. The claim to a next payer (another payer answered
+     the claim first by the item's own day, or EMA's A/R shows the claim on its payer's Secondary coverage) is settled only
+     by its own payer's payment, of at least half the share the first payer's answer left (else of what the A/R shows on
+-    the claim): never by the first payer's payment, on an 835 or in EMA, whatever its date."""
++    the claim): never by the first payer's payment, on an 835 or in EMA, whatever its date. Dated only by EMA's status,
++    its own payer's payment after the first payer's answer counts too."""
+     f = fx["item"]
+     o = fx.get("outcome") or {}
+     sig, cat = f.get("signal"), f.get("category")
+@@ -3264,10 +3265,12 @@ def paid_proof(fx: dict) -> dict | None:
+     # every service it bills must be paid (a resend that added a service is not paid by the first send's payment: answers-5)
+     whole_claim = sig in CLAIM_SIGNALS and not f.get("line_key")
+     after = max(mine, str(_ev(f).get("sent") or "")[:10]) if whole_claim else mine
+-    if whole_claim and not after:
++    dated_by_status = whole_claim and not after
++    if dated_by_status:
+         # a claim item with no date of its own (no remittance, no send on file) is dated from the day EMA's report read its
+         # status: the claim was still rejected, or still in EMA's batch, that day, so a payment before it answered an
+-        # earlier send, never this one (NEW1 of the money-gaps catalog; detect reads a Rejected status so: _protos_answered)
++        # earlier send, never this one (NEW1 of the money-gaps catalog; detect reads a Rejected status so: _protos_answered),
++        # unless it is a next payer's own payment after the first payer's answer (below)
+         after = str(_ev(f).get("status_as_of") or "")[:10]
+     later_paid = [] if short_units else [x for x in stand if (x["date"] or "") > after and (x["paid"] or 0) > 0 and same_line(x)]
+     denier = f.get("payer_group") or _grp_kind(f.get("payer_name"))[0]
+@@ -3291,6 +3294,14 @@ def paid_proof(fx: dict) -> dict | None:
+                 and ((x["paid"] or 0) > 0 or any(g == "PR" and a > 0 for g, _c, a in x["adj"])))
+     first_answers = ([x for x in stand if first_answer(x)] or [x for x in rows if first_answer(x)]) if whole_claim and after else []
+     next_payer = bool(first_answers) or second_cov
++    if dated_by_status and first_answers and not short_units:
++        # the claim to a next payer dated only by EMA's status: its own payer's payment after the first payer's answer is
++        # its answer all the same (the claim reached that payer, by a crossover or an earlier send, and EMA never posted the
++        # payment): sending it again would be a duplicate claim. The first payer's money still never counts (below), and a
++        # payment from before the first payer's answer answered no share of it (P9 of round 3's review)
++        since = min(x["date"] or "" for x in first_answers)
++        later_paid = [x for x in stand if (x["paid"] or 0) > 0 and same_line(x) and (
++            (x["date"] or "") > after or ((x["date"] or "") > since and _same_payer(row_group(x)[0], denier)))]
+     if later_paid and cat in MONEY:
+         paid = sum(x["paid"] or 0 for x in later_paid)
+         # the payer that denied the claim sent to it as primary later paid the same line as the second payer, after the
+diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_payer_more.py
+index a057d3b9f9cb5a5c60e332e0b8ee65e837b4a5ad..7291cc0a0ec27a63f79cd1f4650a7b4e7754ad84 100644
+--- a/tests/test_detect_second_payer_more.py
++++ b/tests/test_detect_second_payer_more.py
+@@ -8,7 +8,8 @@ test's name), each turned into the behaviour the rules have now:
+   report read its status. An answer the first payer reversed since still makes the claim a next payer's: the first
+   payer's new answer is its own money again (the review of the earlier builders' work). EMA's A/R showing the claim on
+   the second payer's own coverage makes it a next payer's too, so the first payer's answer on an 835 dated after the
+-  report, or its payment only in EMA, never settles it (round 3's review).
++  report, or its payment only in EMA, never settles it, while the second payer's own payment after the first payer's
++  answer does, whatever EMA's status day (round 3's review).
+ - SB10: a 'Patient' row EMA posted on the claim's own link flags EMA's line (flag 16), and the rule no longer drops it:
+   only a product line (flag 1) has no second payer. The patient's payment there is in the line's patient money already.
+ - SB12 and OB4: another patient of the same keyed name, seen the same day for the same code and paid by another payer,
+@@ -419,16 +420,37 @@ def test_NEW1_emas_posting_of_the_second_payers_own_payment_still_shows_its_clai
+     assert "paid by cigna" in (f["state_basis"] or "").lower() and "BLUE CROSS" not in (f["state_basis"] or "").upper(), f["state_basis"]
+ 
+ 
+-def test_NEW1_a_payment_before_the_day_emas_report_read_the_status_is_not_this_claims(w):
++@pytest.mark.parametrize("paid,state", [(30, ("done", "paid_later_835")), (10, ("work_now", "open"))])
++def test_NEW1_the_second_payers_own_payment_after_the_first_payers_answer_settles_its_claim_whatever_emas_status_day(w, paid, state):
+     """A claim item with no date of its own (no remittance, no send on file) is dated from the day EMA's report read its
+-    status: on May 8 the claim to Cigna was still in EMA's print batch, so a payment of Apr 20 answered an earlier send,
+-    never this one. The item stays listed (a person checks it), never closed on a payment the report's status contradicts."""
++    status (May 8, the claim to Cigna still in EMA's print batch). Cigna's own 835 had paid the claim as second payer on Apr
++    20, after Blue Cross's answer of Apr 1 (the claim reached Cigna, by a crossover or an earlier send; EMA never posted
++    Cigna's payment). That payment is the claim's answer all the same: $30, the whole share Blue Cross left, settles it
++    with Cigna's proof (the item said 'send it, or fix what holds it' with no word of Cigna's payment: a duplicate claim
++    waiting to happen). $10, under half the share, does not: the item stays listed. Blue Cross's own payment never counts
++    (test_NEW1_the_first_payers_earlier_payment_never_closes_the_second_payers_claim)."""
+     first_payer(w, 8)
+-    second_paid(w, 8, 30, on="2026-04-20")
++    second_paid(w, 8, paid, on="2026-04-20")
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], second_ar(8, "Batched for Printing"))
++    w.run("2026-05-10")
++    got = [x for x in claim_items(w) if x[0] == "NOT_SENT"]
++    assert [x[:4] + (x[4],) for x in got] == [("NOT_SENT", "99213") + state + ("Cigna",)], claim_items(w)
++    basis = w.items("signal = 'NOT_SENT'")[0]["state_basis"] or ""
++    assert "BLUE CROSS" not in basis.upper(), basis
++    if state[0] == "done":
++        assert "$30.00 by CIGNA TEST on Apr 20, 2026" in basis, basis
++
++
++def test_NEW1_the_second_payers_payment_before_the_first_payers_answer_is_not_this_claims(w):
++    """The guard: Cigna's 835 paid on Mar 25, before Blue Cross answered the claim (Apr 1), so it answered no claim to
++    Cigna for the share Blue Cross left (that share did not exist yet). The claim to Cigna in the print batch on May 8
++    stays listed."""
++    first_payer(w, 8)
++    second_paid(w, 8, 30, on="2026-03-25")
+     w.load(ema_claim(8) + [late(D(2026, 5, 8))], second_ar(8, "Batched for Printing"))
+     w.run("2026-05-10")
+     got = [x for x in claim_items(w) if x[0] == "NOT_SENT"]
+-    assert [x[:3] + (x[4],) for x in got] == [("NOT_SENT", "99213", "work_now", "Cigna")], claim_items(w)
++    assert [x[:4] + (x[4],) for x in got] == [("NOT_SENT", "99213", "work_now", "open", "Cigna")], claim_items(w)
+ 
+ 
+ @pytest.mark.parametrize("status", ["Rejected", "Batched for Printing"])
+-- 
+2.43.0
+

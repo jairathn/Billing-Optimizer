@@ -33,9 +33,39 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (14 Dec 2026, 23:55 UTC, session on `claude/serene-rubin-kr4sui`): release 1 is on main (09a34ee1) and both sites run it; release 2 is next
+### Now (15 Dec 2026, 04:40 UTC, session on `claude/serene-rubin-kr4sui`): release 1 is live; release 2 stopped at a clean point for the usage limit
 
-**Start here.** Release 1 (the billers' list) passed every check of the owner's rule ("Release when all checks pass")
+**Start here.** Release 1 is on main (09a34ee1, the block below) and both sites run it (the server's /api/health
+showed 09a34ee; GitHub showed Vercel's deployment a success; the owner checks the Vercel site's /api/health). Release 2
+started at 00:05 UTC on 15 Dec and was stopped at 04:24 UTC on the owner's word: "At 93% usage, you need to get to a
+good stopping point, and prep your handoff for the next Claude to take over. Any judges verdicts and machine state
+needs to be output for download." The seven-day usage window was at 90% at 04:10 UTC and resets on 20 Dec at 11:00
+UTC; two agents at a time used about 1 point every 25 to 30 minutes.
+
+The next session reads, in order: this block, the 14 Dec block below (release 1, what it measured, the owner's
+questions), then `plans/progress/money-gaps.md` "Resume here, 15 Dec" (each group's state and the next command) and
+"Resume here, 14 Dec" (every later step). It needs the private download of 15 Dec
+(`remitwatch_private_2026-12-15.tar.gz`, sent to the owner at the stop): the judge's 162 verdicts and their packs, the
+private world's tools and word lists, every measure's outputs (main's and release 1's), every workflow's journal and
+script, the test runs' summaries and the machine's state (main, the branch head, each worktree's head). Ask the owner to
+upload it.
+
+**Where release 2 stands** (seven groups on 0a348cbd, each saved in `plans/progress/money-gaps/wip/<group>/`; round A's
+results by label in `wip/results/r2a_round.json`):
+- At their gate (a review said accept, lows only): second_audit (9b05948a) and takebacks (a48a5ac6; merge its four
+  other-payer commits as one unit, each alone fails tests).
+- Answered, not reviewed yet: detection (35bc9d20: review1's N1, a medium base main has too, and base problem 1),
+  denials (57b7d7a6), second_detect (31310b4c), round 2's unposted (247bcf69) and unanswered (90ac7d9a).
+- Not started: round 2's two detection groups, round 3's audit part B, the critic's five, release 1's leftovers
+  (story_export-1 and -2, amounts-3 with N1 and N2, amounts-1 once the owner chooses, the lows).
+- Next command: `scratch/workflows/r2_round.js` with `scratch/workflows/r2b_args.json` (a fresh run: resumeFromRunId
+  works only inside the session that started a run). Then the merge into release 1 (merge/money-gaps, 5a4e0ae9; each
+  group conflicts in selfcheck.py, detection also in detect.py and docs/OPERATIONS.md), the release review, the checks
+  and main, as for release 1.
+
+### Earlier on 14 Dec (23:55 UTC, session on `claude/serene-rubin-kr4sui`): release 1 is on main (09a34ee1) and both sites run it; release 2 is next
+
+Release 1 (the billers' list) passed every check of the owner's rule ("Release when all checks pass")
 and went to main at 23:51 UTC as one commit, 09a34ee1 (below). At 23:55 the server's /api/health showed 09a34ee and
 GitHub showed Vercel's deployment of it as a success; the owner checks the Vercel site's /api/health (its host is not
 reachable from the cloud session). Release 2 is what is

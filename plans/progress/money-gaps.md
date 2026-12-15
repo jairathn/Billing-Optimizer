@@ -58,6 +58,39 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
+## Resume here, 15 Dec (release 2, stopped at 04:24 UTC on the owner's word): where each group stands, the next command
+
+The owner: "At 93% usage, you need to get to a good stopping point, and prep your handoff for the next Claude to take
+over. Any judges verdicts and machine state needs to be output for download." Round A of release 2 (wf_eb115dbe-6fc,
+`scratch/workflows/r2_round.js` with `r2a_args.json`) was stopped once every group's answer was committed; its full
+results are in `wip/results/r2a_round.json` (by label). Every worktree was clean at the stop and is saved in its
+`wip/<group>/` folder (`save.sh`). The private download of 15 Dec (`remitwatch_private_2026-12-15.tar.gz`, with the
+owner) holds the judge's verdicts and the machine's state (README.txt inside).
+
+Where each group stands (all still on 0a348cbd; heads of 15 Dec 04:24):
+- **second_audit** (g3-second_audit, 9b05948a): ACCEPT at review1 (lows only). At its gate.
+- **takebacks** (g-takebacks, a48a5ac6): answer (5 commits: TB15-company-reversal, the other-payer low) then review1
+  ACCEPT (lows L1 to L7). At its gate. L7: its four other-payer commits fail tests one by one: merge them together.
+- **detection** (g-detection, 35bc9d20): review1 said fix (a base problem partly fixed; N1, a medium already on the
+  base: a worked routine-rate review whose every claim was taken back still closes with no proof, so closure_proof
+  fails and safe mode stays on); answer2 made 4 commits. Not reviewed yet.
+- **denials** (g-denials, 57b7d7a6): answer made 5 commits (2 of them from 13 Dec, checked and kept). review1 was
+  stopped part way. Not reviewed yet.
+- **second_detect** (g3-second_detect, 31310b4c), **r2_unposted** (g2-unposted, 247bcf69), **unanswered**
+  (g2-unanswered, 90ac7d9a): answers made 4, 4 and 2 commits. Not reviewed yet.
+
+Next, in order:
+1. Set up (a new container): the 14 Dec section's step 1, with the 15 Dec download. Make the worktrees again from the
+   saved patches (`wip/apply.sh`); check each head's commit count against the list above.
+2. Round B, the reviews left: `scratch/workflows/r2_round.js` with `scratch/workflows/r2b_args.json` (release 2, two
+   agents at a time; every stream answerFirst false, each naming its unreviewed commits and its answer's entry in
+   r2a_round.json). Each review that says fix gets one answer and a second review, as the script does.
+3. Then the 14 Dec section's steps 3 to 7: the rest of the list (round 3's audit part B, round 2's detection groups,
+   the critic's five, release 1's leftovers), the merge into release 1 (each group conflicts in selfcheck.py only;
+   detection also in detect.py and docs/OPERATIONS.md), the release review, the checks, main.
+4. On main: `git commit-tree -S` (main's commits are signed; release 1's first try without -S made an unsigned
+   commit, rebuilt as 09a34ee1), push the commit to main, then `plans/tools/poll_health.py` until both sites run it.
+
 ## Resume here, 14 Dec (release 2): what is left, and how each step ran on 14 Dec
 
 Release 1 went to main on 14 Dec as one commit (plans/HANDOFF.md, the Now block of 14 Dec); the notes above "Resume
@@ -530,6 +563,29 @@ here, 11 Dec" hold each step with its numbers. Release 2 is everything else:
   time): detection and second_audit reviewed first (their answers are made), then takebacks (TB15), denials (finish
   the stopped answer), second_detect, round 2's unposted and unanswered, each answer then up to two reviews. The
   groups stay on 0a348cbd and merge into release 1 after their gates, with a review of every resolution.
+- 15 Dec 00:50 UTC: the container restarted at about 00:40 and stopped round A (wf_eb115dbe-6fc); disk, worktrees,
+  scratch and private files survived. Before the stop: review1:second_audit ACCEPT at 9b05948a (no high or medium
+  open; lows P3, P5, G1, G2 and others); review1:detection FIX at 018b01d1 (base problem 1 partly fixed, medium: a
+  worked routine-rate review answered again; new N1 medium: a worked routine-rate review whose every claim was taken
+  back with nothing repaid still closes with no proof, closure_proof fails each run and safe mode stays on; on base
+  0a348cbd too; lows N2 to N4). answer:takebacks and answer:denials had committed nothing. Resumed with
+  resumeFromRunId at 00:47 (weekly use 83%).
+- 15 Dec 02:19 UTC: round A: answer:takebacks 5 commits (head a48a5ac6; TB15-company-reversal fixed; the low on
+  another payer's $0 first answer onto the deductible fixed in four commits; AUDIT_VERSION left as is, release 1's '4'
+  entry already covers it); answer:denials 5 commits (head 57b7d7a6). answer:second_detect and answer:r2_unposted run;
+  detection's answer2 and every review queue behind them.
+- 15 Dec 02:55 UTC: answer:r2_unposted 4 commits (head 247bcf69; NP7 parts fixed; P9/P9b and two open points
+  not_done). answer:unanswered started; answer:second_detect runs.
+- 15 Dec 03:20 UTC: answer:unanswered 2 commits (head 90ac7d9a); 03:22 answer:second_detect 4 commits (head 31310b4c).
+  Every group's answer is done; answer2:detection and review1:takebacks run. Plan (owner: stop at 93%): stop the round
+  when both finish, then save, hand off, pack.
+- 15 Dec 03:51 UTC: review1:takebacks ACCEPT (g-takebacks at its gate). review1:denials started beside
+  answer2:detection.
+- 15 Dec 04:24 UTC: answer2:detection 4 commits (head 35bc9d20). The round was stopped here on the owner's word
+  (weekly use 90% at 04:10, "At 93% usage, you need to get to a good stopping point"); review1:denials was cut part
+  way and left nothing. Results saved in wip/results/r2a_round.json; every worktree saved (save.sh) and clean; round
+  B's arguments in scratch/workflows/r2b_args.json (the reviews left). The 15 Dec resume section above says what comes
+  next.
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 

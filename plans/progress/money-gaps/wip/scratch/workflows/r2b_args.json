@@ -1,0 +1,85 @@
+{
+ "slots": 2,
+ "release": 2,
+ "streams": [
+  {
+   "name": "detection",
+   "kind": "detection",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g-detection",
+   "branch": "g-detection",
+   "base": "0a348cbd",
+   "answerFirst": false,
+   "open": "review1 of round A (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2a_round.json, entry label review1:detection) said fix: 'fourth-fix base problem 1' (a worked routine-rate review answered again) partly fixed, and a new medium N1 (a worked routine-rate review whose every claim the payer took back, with nothing repaid since, still closes with no proof: closure_proof fails on every run and the practice stays in safe mode; already so on the base), lows N2 to N4. Its earlier open list: the fourth review (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/detection_denials_round4.json, entry fourth-review:detection): the commit 'Detection: another payer's share sent with claim status 1 alone reads as the same share sent with claim status 2' is fix_needed (read its reasons in full: how a lone status 1 share of 40 to 50 percent of the full amount should read, and K14's 'Medicare paid again' check reading the payer id where it should read the payer group). Also the fourth fix's not_done list (entry fourth-fix:detection) and its notes, including the two problems the reviewer found already on the base (fix them if they are real and narrow, each with its own test). Earlier probes: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv4_detection/, /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv3det_k2/, /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/k2fix/.",
+   "unreviewed": [
+    "Docs: how another payer's larger payment reads beside a Medicare denial, without the contradiction (gate N4)",
+    "Self-audit: a supplement's share beside Medicare's own part payment counts as detection counts it (gate N3)",
+    "Detection: another payer's $0 answer that says another payer pays first makes no later answer a second payer's share (gate N2)",
+    "Detection: a worked rate review whose every claim was taken back, with nothing more paid, is not closed as paid (gate N1)"
+   ],
+   "notes": "This round's answer is in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2a_round.json, entry label answer2:detection (it answers review1:detection, same file): its commits, an outcome per finding and its notes; review every commit named here. RELEASE 1 IS ON MAIN since 14 Dec (main 09a34ee1; its code is merge/money-gaps 5a4e0ae9). This branch is still built on 0a348cbd and merges into release 1 after its gate, with a review of every resolution."
+  },
+  {
+   "name": "denials",
+   "kind": "audit2",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g-denials",
+   "branch": "g-denials",
+   "base": "0a348cbd",
+   "answerFirst": false,
+   "open": "the fourth review (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/detection_denials_round4.json, entry fourth-review:denials): DN9's commit 'States: the denial an item carries is the one detection folds into it (DN9)' is fix_needed (read its reasons in full); TB12 was accepted. Also the fourth fix's not_done list (entry fourth-fix:denials) and its notes: a line the payer paid carrying no later whole-claim denial of its service; states.answered_again (DN3's window) still reading the payer by payer group; the builder's DN9 follow-ups (the audit reads no claim-level-only answer; a bare resend item stays in Work now beside a line's item). The owner's CO-18 question (does a copy denial of a resend open a new window?) needs the owner: leave it as it is and say so. Earlier probes: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv4_denials/, /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv3_denials/.",
+   "unreviewed": [
+    "States: a short-paid line's item carries the claim sent again and denied as a whole (DN9)",
+    "States: a resend denied with no service lines reads the charge taken off its own claim (DN9)",
+    "States: a resend denied under the same payer id as another of its products dates the item by that product's window (DN3)",
+    "States: a line's denial reversed under another payer id of the group still carries the resend's denial (DN9)",
+    "States: a bundled line's item carries the same payer's duplicate denial of the resend (DN9)"
+   ],
+   "notes": "This round's answer is in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2a_round.json, entry label answer:denials (two of its five commits were made on 13 Dec by a stopped answer that it checked and kept): its commits, an outcome per finding and its notes; review every commit named here. RELEASE 1 IS ON MAIN since 14 Dec (main 09a34ee1; its code is merge/money-gaps 5a4e0ae9). This branch is still built on 0a348cbd and merges into release 1 after its gate, with a review of every resolution."
+  },
+  {
+   "name": "second_detect",
+   "kind": "detection",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g3-second_detect",
+   "branch": "g3-second_detect",
+   "base": "0a348cbd",
+   "answerFirst": false,
+   "open": "round 3's review (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/round3b.json, entry review:second_detect): two commits are fix_needed, 'Second payer's own claim: never closed by the first payer's payment (NEW1)' and 'Second payer never billed: a line the first payer recoded is read on EMA's line of the code billed (SB13)' (read those verdicts' reasons and the entry's notes in full); the rest were accepted. The answer was stopped before it committed anything. Earlier probes: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/g3sd/.",
+   "unreviewed": [
+    "Second payer's own claim: the first payer's payment only in EMA dates its answer too (NEW1, P9)",
+    "Second payer never billed: EMA's void of the code billed leaves its line of the code paid to read (SB13)",
+    "Second payer's own claim: its own payment after the first payer's answer settles it whatever EMA's status day (NEW1, P9)",
+    "Second payer's own claim: EMA's A/R naming it the second payer's keeps the first payer's money from closing it (NEW1)"
+   ],
+   "notes": "This round's answer is in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2a_round.json, entry label answer:second_detect: its commits, an outcome per finding and its notes; review every commit named here. RELEASE 1 IS ON MAIN since 14 Dec (main 09a34ee1; its code is merge/money-gaps 5a4e0ae9). This branch is still built on 0a348cbd and merges into release 1 after its gate, with a review of every resolution."
+  },
+  {
+   "name": "r2_unposted",
+   "kind": "audit2",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g2-unposted",
+   "branch": "g2-unposted",
+   "base": "0a348cbd",
+   "answerFirst": false,
+   "open": "round 2's re-review (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/round2a.json, entry re-review:unposted): two commits are fix_needed, 'Money on the table: a check is one payer's when the audit judges it whole (NP7)' and 'Money on the table: a number two payers used, whose EMA check names neither, is one check (NP7, review)' (read those verdicts' reasons and the entry's notes in full); the others were accepted. Release 1's list/unposted branch changes the billers' never-posted items (ema_checks C4 and K8) on its own; this branch is the audit's side. Earlier probes: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv2_np_u8/, /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/rv_np_u7/.",
+   "unreviewed": [
+    "Money on the table: _whole_checks' docstring wraps its last sentence (NP7, second review nit)",
+    "Docs: Money on the table says a check is one payer's, and when a number is one check (NP7)",
+    "Money on the table: an older payment EMA posted in the span stays in its check (NP7, second review R)",
+    "Money on the table: a check the ledger matched to another group's 835 makes its number one check (NP7, second review Q1)"
+   ],
+   "notes": "This round's answer is in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2a_round.json, entry label answer:r2_unposted: its commits, an outcome per finding and its notes; review every commit named here. RELEASE 1 IS ON MAIN since 14 Dec (main 09a34ee1; its code is merge/money-gaps 5a4e0ae9). This branch is still built on 0a348cbd and merges into release 1 after its gate, with a review of every resolution."
+  },
+  {
+   "name": "unanswered",
+   "kind": "audit2",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g2-unanswered",
+   "branch": "g2-unanswered",
+   "base": "0a348cbd",
+   "answerFirst": false,
+   "open": "round 2's re-review (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/round2a.json, entry re-review:unanswered): two commits are fix_needed, 'Money on the table: a line never answered is dated by its claims' newest status, as detection routes them (NA2)' and 'Money on the table: a copy needs a claim its payer paid in EMA or answered in an 835 (NA6)' (read those verdicts' reasons and the entry's notes in full); every other commit was accepted. Detection's side of never answered is a later group (not this branch). Earlier probes: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/na_review/.",
+   "unreviewed": [
+    "Money on the table: a copy needs a payment of its claim's own payer, or a line EMA shows settled (NA6)",
+    "Money on the table: a rejection older than the bill's newest send no longer dates a line never answered (NA2)"
+   ],
+   "notes": "This round's answer is in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2a_round.json, entry label answer:unanswered: its commits, an outcome per finding and its notes; review every commit named here. RELEASE 1 IS ON MAIN since 14 Dec (main 09a34ee1; its code is merge/money-gaps 5a4e0ae9). This branch is still built on 0a348cbd and merges into release 1 after its gate, with a review of every resolution."
+  }
+ ]
+}

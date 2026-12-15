@@ -1,0 +1,219 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 03:01:15 +0000
+Subject: [PATCH 21/22] Money on the table: a rejection older than the bill's
+ newest send no longer dates a line never answered (NA2)
+
+The review of the newest-status change found that the audit counted a claim's Rejected or "not sent" status even
+when the bill went out again after it. Detection reads a claim's status only when it is newer than the claim's
+newest send (P2), and P1 drops a rejection the 837s show sent again after it. So a claim EMA called rejected in
+January and sent again in February, which P2 lists as never answered to 2028, was counted past its window on the
+first-filing limit: the owner saw that money as lost while a biller worked its item. A claim sent again recently
+was counted lost instead of waiting for its answer.
+
+The audit now reads each claim's status with its day (the report's as_of, or the line's own as_of for Production's
+class), and where the bill has a send on file, a rejection or "not sent" no newer than the newest send counts as a
+claim that went out: it reached the payer, waits by the newest send's clock, and runs the appeal window past the
+limit as P2 dates its item. A status newer than the newest send still counts, and a claim EMA alone knows (no send
+on file) is read as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py             | 39 ++++++++-----
+ tests/test_audit_unanswered_more.py | 87 +++++++++++++++++++++++++++++
+ 2 files changed, 113 insertions(+), 13 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 47de77ecfb922d8420494a81874ff7ebdfb3e093..41311883740151d316410f024aece8274b670f3f 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6101,29 +6101,32 @@ class _Facts:
+                     self._copies.add((lk, svc, cpt))
+         return self._copies
+ 
+-    def claim_classes(self, lines: Iterable[tuple]) -> dict[tuple, str]:
+-        """{(EMA claim number, date of service, code): the class of its claim's status} for these EMA claim lines, as
+-        detection routes a claim by it (G8 and C3f read ema_checks.claim_statuses: each claim's newest status across the
+-        A/R and Production, the A/R first on a tie), else the line's own class (Production's status as the store keeps it)
+-        where nothing names its claim's status. One read for the lines asked, through the claims' own key."""
++    def claim_classes(self, lines: Iterable[tuple]) -> dict[tuple, tuple]:
++        """{(EMA claim number, date of service, code): (the class of its claim's status, the day of that status)} for these
++        EMA claim lines, as detection routes a claim by it (G8 and C3f read ema_checks.claim_statuses: each claim's newest
++        status across the A/R and Production, the A/R first on a tie, its day the report's as_of), else the line's own class
++        (Production's status as the store keeps it, its day the line's as_of) where nothing names its claim's status. The
++        day tells a status from a send after it (_cov_unanswered). One read for the lines asked, through the claims' own
++        key."""
+         want = {(int(lk), str(svc)[:10], cpt or "") for lk, svc, cpt in lines if lk is not None}
+         if not want:
+             return {}
+         from .ema_checks import claim_statuses
+         links = sorted({k[0] for k in want})
+         newest = claim_statuses(self.conn, links=links)
+-        out: dict[tuple, str] = {}
++        out: dict[tuple, tuple] = {}
+         c = self.conn
+         c.execute("DROP TABLE IF EXISTS temp.sc_nastat")
+         c.execute("CREATE TEMP TABLE sc_nastat (link INTEGER PRIMARY KEY)")
+         try:
+             c.executemany("INSERT INTO temp.sc_nastat VALUES (?)", [(x,) for x in links])
+             # the claim numbers on the outside (CROSS JOIN keeps that order): each probes EMA's lines by their key
+-            for lk, svc, cpt, cls in c.execute("""SELECT l.link, l.svc, l.cpt, l.status_class FROM temp.sc_nastat x
+-                                                  CROSS JOIN ema_lines l WHERE l.link = x.link"""):
++            for lk, svc, cpt, cls, as_of in c.execute("""SELECT l.link, l.svc, l.cpt, l.status_class, l.as_of FROM temp.sc_nastat x
++                                                         CROSS JOIN ema_lines l WHERE l.link = x.link"""):
+                 k = (int(lk), str(svc)[:10], cpt or "")
+                 if k in want:
+-                    out[k] = (newest.get(int(lk)) or {}).get("class") or cls or "none"
++                    st = newest.get(int(lk)) or {}
++                    out[k] = (st["class"], st.get("as_of")) if st.get("class") else (cls or "none", as_of)
+         finally:
+             c.execute("DROP TABLE IF EXISTS temp.sc_nastat")
+         return out
+@@ -6599,7 +6602,8 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     first charge, as G8 does; the limits of its plan as well as its payer's. Medicare's year from the date of service is
+     firm; a claim first sent or charged after the first-filing limit, or every one of whose EMA claims EMA shows rejected
+     before the payer or never sent (by each claim's newest status, the A/R's or Production's, as detection routes the
+-    claim: _Facts.claim_classes), ends with the limit; one sent on time runs the payer's appeal window past it; NA2). A
++    claim: _Facts.claim_classes; a status no newer than the bill's newest send is a claim that went out again since, as
++    P2 reads it), ends with the limit; one sent on time runs the payer's appeal window past it; NA2). A
+     line past that day is counted past its window. Worth the payer's usual payment, up to EMA's amount (said beside it:
+     the owner's choice 2); with no usual payment on file it is counted with EMA's amount as its charge (in the lines, not
+     in the dollars). Counted apart, never a line: a line not yet due that no item lists (waiting; never one every one of
+@@ -6643,8 +6647,18 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+         # no status, or a status its dictionary does not know, as one the payer has, and runs the appeal window past the limit.
+         # Each claim by its newest status, as G8 and C3f route it (the A/R's word where it is as new as Production's or newer),
+         # else Production's: before, Production's alone, so a claim the A/R shows pending was counted lost while G8 worked
+-        # its item, and one the A/R shows rejected stayed on the table after C3f's item had expired
+-        mine = {classes.get((int(lk), key[1], key[2])) or "none" for lk in e["links"]}
++        # its item, and one the A/R shows rejected stayed on the table after C3f's item had expired. A rejection or a 'not
++        # sent' no newer than the bill's newest send is the word for a claim that went out again since: it reached the
++        # payer, as P2 reads a status only when it is newer than the claim's newest send (and P1 drops a rejection the 837s
++        # show sent again after it). Before, such a line was dated by the limit and counted lost while P2 worked the claim
++        # sent again
++        sent = facts.sends().get(key[0])
++        mine = set()
++        for lk in e["links"]:
++            cls, day = classes.get((int(lk), key[1], key[2])) or ("none", None)
++            if sent and cls in ("rejected", "not_sent") and str(day or "")[:10] <= sent[1]:
++                cls = "sent_since"
++            mine.add(cls)
+         reached = not mine <= {"rejected", "not_sent"}
+         # every one of its claims rejected before the payer: no answer is awaited, so the line never waits on detection's
+         # clock (P1 and C3f list a rejected claim at once, and G8 leaves it to them: NA3). A claim never sent keeps
+@@ -6655,7 +6669,6 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+         # submission date) is due its newest send's answer NO_ANSWER_DAYS after that send, or the payer's 95th percentile
+         # from service to answer if later, judged against the day its answers are known through (P1, P2); a claim EMA alone
+         # knows is due G8's wait after its first charge, judged against Production's as_of (today where none is on file)
+-        sent = facts.sends().get(key[0])
+         if sent:
+             due = sent_due(groups, grp, key[1], sent[1]) or ""
+             known_to = facts.through(grp)
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index ca9fe06a4c3461598e6c4f0f8cb26b61df332c58..306c0f9f92d207c3ca12ece299d4348b993cb379 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -194,6 +194,38 @@ def test_NA2_each_claim_of_a_line_counts_by_its_newest_status_else_by_production
+     assert where(kind.conn, never) == ("past_window", "2026-04-05", 9000)
+ 
+ 
++def test_NA2_a_rejection_or_unsent_status_older_than_the_bills_newest_send_counts_as_a_claim_that_went_out(kind):
++    """A status counts only where it is newer than the bill's newest send, as P2 reads a claim's status (detection reads it
++    only when its day is after the claim's newest send, and P1 drops a rejection the 837s show sent again after it). Each
++    claim of these Blue Cross lines (service Jan 5, 2026, charged Jan 6) went out on Jan 8: bill ZZ00T0751, which
++    Production calls rejected as of Jan 20, went out again on Feb 1; so did bill ZZ00T0752, which the A/R calls Rejected as
++    of Jan 25, and bill ZZ00T0753, which Production calls not sent as of Jan 20; bill ZZ00T0754, rejected as of Feb 1, went
++    out again that same day. Each reached the payer: a gap to Apr 5, 2028 (before: past its window on Apr 5, 2026, while P2
++    works the claim sent again). Bill ZZ00T0755, rejected as of Jan 20 and sent again on May 28, waits for that send's
++    answer (due Jun 27), counted apart, never a gap. Bill ZZ00T0756, rejected as of Feb 10, after its newest send of Feb 1,
++    never reached the payer: past its window on Apr 5, 2026."""
++    c = kind.conn
++    older = open_line(c, 751, "2026-01-05", "2026-01-06", BCT, status_class="rejected", as_of="2026-01-20", start=5760)
++    by_ar = open_line(c, 752, "2026-01-05", "2026-01-06", BCT, as_of="2026-01-20", start=5770)
++    ar_status(c, 1, 752, "Rejected", as_of="2026-01-25")
++    unsent = open_line(c, 753, "2026-01-05", "2026-01-06", BCT, status_class="not_sent", as_of="2026-01-20", start=5780)
++    same_day = open_line(c, 754, "2026-01-05", "2026-01-06", BCT, status_class="rejected", as_of="2026-02-01", start=5790)
++    recent = open_line(c, 755, "2026-01-05", "2026-01-06", BCT, status_class="rejected", as_of="2026-01-20", start=5800)
++    newer = open_line(c, 756, "2026-01-05", "2026-01-06", BCT, status_class="rejected", as_of="2026-02-10", start=5810)
++    for n, again in ((751, "2026-02-01"), (752, "2026-02-01"), (753, "2026-02-01"), (754, "2026-02-01"), (755, "2026-05-28"),
++                     (756, "2026-02-01")):
++        sent(c, f"ZZ00T0{n}C001", "2026-01-08", payer="BLUE CROSS TEST")
++        sent(c, f"ZZ00T0{n}C002", again, payer="BLUE CROSS TEST", freq="7")
++    newer_835(c)
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert [where(kind.conn, k) for k in (older, by_ar, unsent, same_day)] == [("gap", "2028-04-05", 9000)] * 4
++    assert where(kind.conn, recent) is None
++    assert where(kind.conn, newer) == ("past_window", "2026-04-05", 9000)
++    r = a["rows"]["never_answered"]
++    assert (r["gap_n"], r["waiting_n"], r["waiting_cents"]) == (4, 1, 9000)
++
++
+ def test_NA2_a_bill_that_went_out_is_on_time_by_its_first_send_not_its_first_charge(kind):
+     """EMA posted the charge on Jan 6, 2026, a day after the service, but the claim first went to Blue Cross on May 20, past
+     its limit of Apr 5. Detection's open-claim passes judge a claim that went out by its sends (P1, P2): nothing proves a
+@@ -1086,6 +1118,61 @@ def test_side_by_side_NA2_a_line_is_dated_by_its_claims_newest_status_as_detecti
+     assert ln["list"] == "past_window" or ln["finding_id"] == it[0]["finding_id"]
+ 
+ 
++def _rejected_then_sent(w: World, second: str | None) -> int:
++    """Anthem claim ZZ00T0395C001 (99213 $150, service Jan 5, 2026, charged Jan 6) went out on Jan 8. Production (as of Jan
++    20) and the A/R (as of Jan 25) call it Rejected. Its replacement C002 (frequency 7) went out on `second` (or never), and
++    no payer answered. A later Production holds only other claims. Returns EMA's claim number."""
++    from tests.test_837_sends import clm837, send
++    s, lk = w.s, F.link_no(395)
++    usual_835(s, "99213", 80, 150, base=870)
++    send(s, w.d, [clm837(F.claim_id(395), [("99213", "150.00", "20260105")], who=F.x12_name(0))], "20260108")
++    if second:
++        send(s, w.d, [clm837(F.claim_id(395, sub=2), [("99213", "150.00", "20260105")], freq="7", who=F.x12_name(0))], second)
++    wiring.remit(s, trace=F.check_no(975), paid_on="2026-06-01",
++                 claims=[{"pcn": F.claim_id(975), "lines": [("2026-05-01", "99213", 150, 80, [("CO", "45", 70)])]}])
++    rows = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 1, 5), posted=D(2026, 1, 6), payer="Anthem", primary="Anthem",
++                          status="Rejected")]
++    rows += other_activity(D(2026, 1, 20), base=1540, svc=D(2025, 12, 1))
++    ar = [F.ar_row(claim=F.claim_id(395), link=lk, status="Rejected", current=150, aging=D(2026, 1, 25), svc=D(2026, 1, 5),
++                   primary="Anthem")]
++    w.load(rows, ar)
++    w.load(other_activity(D(2026, 6, 1), base=1550))
++    got = ec.claim_statuses(s.conn, links=[lk])[lk]
++    assert (got["class"], got["as_of"][:10]) == ("rejected", "2026-01-25"), got
++    return lk
++
++
++@pytest.mark.parametrize("second,signal,state,want", [
++    ("20260201", "NO_ANSWER", "work_now", ("listed", "2028-04-05")),
++    (None, "REJECTED_PRE_PAYER", "expired", ("past_window", "2026-04-05"))])
++def test_side_by_side_NA2_a_rejection_older_than_the_claims_newest_send_does_not_date_its_line(w, second, signal, state, want):
++    """The claim EMA called Rejected in January (_rejected_then_sent). Detection reads a claim's status only where it is
++    newer than the claim's newest send (P2): sent again on Feb 1, after the rejection, P2 lists C002 as never answered, its
++    date running the appeal window past the limit, and the audit's line is listed by that item to Apr 5, 2028 (before: past
++    its window on Apr 5, 2026, the money counted lost while its item was worked). With no send after the rejection, C3f's
++    item for the rejected claim ended with the limit, and the line is past its window that day."""
++    lk = _rejected_then_sent(w, second)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    it = [x for x in claim_items(o) if x["ema_link"] == lk or (x["pcn"] or "").startswith("ZZ00T0395")]
++    assert [(x["signal"], x["work_state"], last_day(x)) for x in it] == [(signal, state, want[1])], it
++    ln = line(o, "ZZ00T0395|2026-01-05|99213")
++    assert (ln["list"], ln["deadline"], ln["cents"]) == (want[0], want[1], 8000), ln
++    assert ln["list"] == "past_window" or ln["finding_id"] == it[0]["finding_id"]
++
++
++def test_side_by_side_NA2_a_claim_sent_again_after_its_rejection_waits_with_detection(w):
++    """The claim EMA called Rejected in January, sent again on May 28 (_rejected_then_sent): P2 holds the claim sent again
++    on its waiting view, due Jun 27. On Jun 10 the audit counts the line apart as not yet due: no item and no gap (before:
++    past its window on Apr 5, 2026)."""
++    _rejected_then_sent(w, "20260528")
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    assert o["waiting"][F.claim_id(395, sub=2)][2:4] == ["2026-05-28", "2026-06-27"]
++    assert claim_items(o) == [] and line(o, "ZZ00T0395|2026-01-05|99213") is None
++    assert (o["row"]["gap_n"], o["row"]["waiting_n"], o["row"]["waiting_cents"]) == (0, 1, 8000)
++
++
+ def _sent_again(w: World, n: int, second: str | None, *, first: str = "20260108") -> None:
+     """Anthem claim ZZ00T0<n>C001 (service Jan 5, 2026, charged Jan 6) sent on `first`, and its replacement C002 (frequency 7)
+     sent on `second`; never answered. EMA's claim n; the A/R lists the newest claim id."""
+-- 
+2.43.0
+

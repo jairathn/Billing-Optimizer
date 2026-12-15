@@ -1,0 +1,220 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 01:12:54 +0000
+Subject: [PATCH 20/20] States: a short-paid line's item carries the claim sent
+ again and denied as a whole (DN9)
+
+What the biller saw: the payer paid a visit short, the practice sent the claim
+again and it was denied as a whole claim, then a person took the charge off in
+EMA. The short payment's item closed as "billed again, its money is followed on
+that bill", pointing at the claim sent before the denial, and the write-off was
+on no report: detection makes no item of that denial (the standing payment
+settles it), so nothing followed that bill.
+
+What the rule now does: a line the payer paid as primary, its payment still
+standing (not reversed since, not all taken back), carries a later whole-claim
+denial of its service by any payer, as detection folds it. The claim sent before
+that denial is the submission it answered, never a new bill, so the item closes
+as a charge a person removed and is on the owner's report of staff write-offs
+once. A payment reversed or taken back in full carries nothing later: the
+resend's denial is its own item, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/settled.py            | 35 +++++++++----
+ tests/test_audit_more_denials.py | 85 ++++++++++++++++++++++++++++++--
+ 2 files changed, 106 insertions(+), 14 deletions(-)
+
+diff --git a/remitwatch/settled.py b/remitwatch/settled.py
+index 821b911b6c0cfae23da663cf9b5d792cf1b6bc1f..f1cd9e0f4821b2d5aab8bfe38be7fea2a0c51bdc 100644
+--- a/remitwatch/settled.py
++++ b/remitwatch/settled.py
+@@ -368,6 +368,15 @@ def _dup_of_processed(me: dict, x: dict, fx: dict) -> bool:
+     return bool(carcs) and top_of(carcs)[0] in S.DUP_CARCS
+ 
+ 
++def _paid_standing(x: dict, rows: list) -> bool:
++    """The payer paid this 835 line as primary (claim status 1 or 19) and the payment still stands: not reversed since
++    (_reversed_since) and not all taken back by a recoupment (the ledger's 'taken'). Detection's paid_cover counts such a
++    payment for the service, so a later whole-claim denial of it, by any payer, is settled there for the units this line
++    paid (run_claim_rules lists no item of them)."""
++    paid = x.get("paid") or 0
++    return x.get("status") in ("1", "19") and paid > 0 and paid > (x.get("taken") or 0) and not _reversed_since(x, rows)
++
++
+ def _carried_answer(fx: dict) -> str:
+     """The day of the newest answer of the item's services that the item carries (DN9): its own answer, or a later denial
+     of the whole claim sent again (claim status 4) that detection lists on this item instead of an item of its own
+@@ -376,13 +385,15 @@ def _carried_answer(fx: dict) -> str:
+     (CO-22, CO-27) and denied there as a whole claim is that line denied again. A line the payer allowed or put on the
+     patient and paid nothing for, as primary and not reversed since, carries only the same payer's (its id, else its
+     name) later whole-claim denial whose top reason is a duplicate's (CO-18, B13): detection reads that one as the
+-    service processed to the patient on this line and lists it nowhere else (_dup_of_processed). A line paid, answered
+-    as secondary or reversed since carries none, nor does an allowed line carry any other later denial: detection never
+-    reads it as that line denied again, and lists it apart (or a payment of the line settles it). A whole claim's item carries the same
+-    payer's repeated denials as detection groups a bill's whole-claim denials: by the remittance's payer id, else its
+-    name, as its own claim's answers give them (one payer id's answer as another of its products too, never another
+-    payer id of its group). Where none of the item's own answers is on file, it carries its payer group's. A reversal
+-    and a claim processed since carry nothing (a line the payer denied there is an item of its own), nor does a denial
++    service processed to the patient on this line and lists it nowhere else (_dup_of_processed). A line the payer paid as
++    primary, its payment standing (_paid_standing), carries a later whole-claim denial of its service by any payer:
++    detection's paid_cover settles that denial for the units the line paid (more units denied are an item of their own,
++    worth those units only). A line answered as secondary, or paid and reversed or taken back in full since, carries none,
++    nor does an allowed line carry any other later denial: detection never reads it as that line denied again, and lists
++    it apart. A whole claim's item carries the same payer's repeated denials as detection groups a bill's whole-claim
++    denials: by the remittance's payer id, else its name, as its own claim's answers give them (one payer id's answer as
++    another of its products too, never another payer id of its group). Where none of the item's own answers is on file,
++    it carries its payer group's. A reversal and a claim processed since carry nothing (a line the payer denied there is an item of its own), nor does a denial
+     dated after a person's last change of the status of a whole claim's item they worked (a note or an appeal date on
+     it): detection lists that one on an item of its own too. states.answered_again reads the payer's own answers only:
+     another payer's never opens the payer's window. A person's own status (Started, Sent, Lost, Let go, Paid) decides
+@@ -393,6 +404,11 @@ def _carried_answer(fx: dict) -> str:
+     rows = (fx.get("r835") or {}).get("rows") or []
+     who = lambda x: x.get("payer_id") or x.get("payer")      # noqa: E731  (run_claim_rules' payer: its id, else its name)
+     me = next((x for x in rows if line and x.get("line_key") == f["line_key"]), None)
++    if me is not None and _paid_standing(me, rows):
++        # a line paid and still paid: detection's paid_cover settles the claim sent again and denied as a whole, whoever
++        # denied it, so that answer has no item of its own and this line's item carries it (a short payment's item)
++        return max((str(x.get("date") or "")[:10] for x in rows if x.get("status") == "4" and x.get("line_key")
++                    and str(x.get("date") or "")[:10] > day), default=day)
+     if me is not None and not _denied_as_line(me, rows):
+         # a line the payer allowed or put on the patient's share and paid nothing for carries only that payer's later denial
+         # of the claim sent again as a duplicate (detection's settled(): 'processed to the patient')
+@@ -415,8 +431,9 @@ def _carried_answer(fx: dict) -> str:
+ def _rebill(fx: dict, conn: sqlite3.Connection | None, lines: list[dict]) -> dict | None:
+     """A new bill of a service EMA took off this claim: the same patient's line of the same day and code on another EMA
+     claim, or an 837 of the bill under another claim id carrying it, sent on or after the newest answer the item carries
+-    (_carried_answer: its own, or the payer's denial of the claim sent again that detection folds into it). One sent before
+-    that answer is an earlier submission of the claim, the resend that answer denied among them: never a new bill."""
++    (_carried_answer: its own, or a later whole-claim denial of the claim sent again that detection folds into it, the
++    same payer's or, for a line denied outright or paid, any payer's). One sent before that answer is an earlier
++    submission of the claim, the resend that answer denied among them: never a new bill."""
+     f = fx["item"]
+     if conn is not None and S._table(conn, "ema_lines"):
+         for ln in lines:
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index 75964c6ecc1161c361878240fc32e0e77814d642..a1d72252627e677f039f573804f3944fc8bacd5e 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -1800,8 +1800,9 @@ def test_a_line_the_payer_reversed_or_allowed_carries_no_whole_claim_denial_sinc
+ def test_the_answer_an_item_carries_is_the_one_detection_folds_into_it():
+     """settled._carried_answer, answer by answer (dates of Mar 20, the item's own answer, and Oct 15). A line's item whose own
+     line the payer denied outright as primary (claim status 1 or 19, nothing paid or allowed, nothing on the patient, not
+-    reversed since) carries a whole-claim denial of its service since by any payer; a line paid (no allowed amount on
+-    file), allowed, put on the patient, answered as secondary or reversed carries none. A whole claim's item carries the
++    reversed since) carries a whole-claim denial of its service since by any payer, and so does a line the payer paid as
++    primary whose payment still stands (detection's paid_cover settles that denial); a line paid and reversed since or
++    taken back in full, allowed, put on the patient, answered as secondary or reversed carries none. A whole claim's item carries the
+     same payer's denials as detection groups them: by the payer id (its answer as another of the payer's products too),
+     else the payer's name, never another payer id of the group nor another payer. An item none of whose own answers is on
+     file carries its payer group's. A claim processed since, a reversal, an answer before the item's own and a
+@@ -1825,8 +1826,17 @@ def test_the_answer_an_item_carries_is_the_one_detection_folds_into_it():
+     assert carried(line, [dict(mine, status="19"), other]) == "2026-10-15"
+     for no in (row("2026-10-15", line=None), row("2026-10-15", "1"), row("2026-10-15", "22"), row("2026-02-01")):
+         assert carried(line, [mine, no]) == "2026-03-20", no
+-    for kw in (dict(paid=4000), dict(allowed=9000), dict(adj=[("CO", "16", 13000), ("PR", "3", 2000)]), dict(status="2")):
++    for kw in (dict(allowed=9000), dict(adj=[("CO", "16", 13000), ("PR", "3", 2000)]), dict(status="2"),
++               dict(status="2", paid=4000), dict(paid=4000, taken=4000), dict(paid=4000, taken=6000)):
+         assert carried(line, [dict(mine, **kw), other, row("2026-10-15")]) == "2026-03-20", kw
++    # a line paid as primary, its payment standing (in part taken back too): paid_cover settles the claim sent again and
++    # denied as a whole, by any payer, so the line's item (a short payment's) carries that answer; nothing else
++    for kw in (dict(paid=4000), dict(paid=4000, taken=1000), dict(paid=4000, allowed=9000), dict(status="19", paid=4000)):
++        paid = dict(mine, **kw)
++        for yes in (other, row("2026-10-15"), dict(other, adj=[("CO", "18", 15000)])):
++            assert carried(line, [paid, yes]) == "2026-10-15", (kw, yes)
++        for no in (row("2026-10-15", line=None), row("2026-10-15", "1"), row("2026-10-15", "22"), row("2026-02-01")):
++            assert carried(line, [paid, no]) == "2026-03-20", (kw, no)
+     # reversed since: a status-22 row of the same claim id, code and date by the same payer id (else name), after the line,
+     # as detection's reversed_at reads it; one under another payer id of the group leaves the line denied there
+     mine2 = dict(mine, pcn="P1", code="99213", svc="2026-03-02")
+@@ -1837,6 +1847,11 @@ def test_the_answer_an_item_carries_is_the_one_detection_folds_into_it():
+     for still in (dict(rev, payer_id="TC002"), dict(rev, pcn="P2"), dict(rev, code="99214"), dict(rev, svc="2026-03-03"),
+                   dict(rev, date="2026-03-19")):
+         assert carried(line, [mine2, still, other]) == "2026-10-15", still
++    # a payment reversed since stands no more: the line's item carries no later denial; one reversed under another payer id
++    # of the group, or before the payment, still stands
++    assert carried(line, [dict(mine2, paid=4000), rev, other, row("2026-10-15")]) == "2026-03-20"
++    for still in (dict(rev, payer_id="TC002"), dict(rev, date="2026-03-19")):
++        assert carried(line, [dict(mine2, paid=4000), still, other]) == "2026-10-15", still
+     # a line allowed (or put on the patient) and not paid carries the same payer's duplicate denial of the resend only
+     dup = row("2026-10-15", adj=[("CO", "18", 15000)])
+     for kw in (dict(allowed=9000), dict(adj=[("CO", "16", 13000), ("PR", "3", 2000)])):
+@@ -1845,8 +1860,7 @@ def test_the_answer_an_item_carries_is_the_one_detection_folds_into_it():
+         for no in (dict(dup, payer="OTHERPLAN HEALTH", payer_id="OP001"), dict(dup, payer_id="TC002"),
+                    dict(dup, adj=[("CO", "18", 5000), ("CO", "16", 10000), ("CO", "16", 1)]), dict(dup, status="1")):
+             assert carried(line, [dict(mine, **kw), no]) == "2026-03-20", (kw, no)
+-        for not_mine in (dict(paid=4000), dict(status="2")):
+-            assert carried(line, [dict(mine, **kw, **not_mine), dup]) == "2026-03-20", (kw, not_mine)
++        assert carried(line, [dict(mine, **kw, status="2"), dup]) == "2026-03-20", kw
+         assert carried(line, [dict(mine2, **kw), rev, dup]) == "2026-03-20", kw
+         assert carried(line, [dict(mine2, **kw), dict(rev, payer_id="TC002"), dup]) == "2026-10-15", kw
+     assert carried(line, [other, row("2026-10-15")]) == "2026-10-15"
+@@ -1954,3 +1968,64 @@ def test_a_reversal_under_another_payer_id_of_the_group_is_read_as_detection_rea
+     got, r, staff = _reversed_then_resent(kind, dict(payer="TESTCARE HEALTH", payer_id="TC002"), again)
+     assert got == [("C001", "DENIED_OTHER", "done", "charge_removed")], got
+     assert staff == (1, 9000), (got, staff)
++
++
++# ====== DN9, a paid line: detection's paid_cover settles a later whole-claim denial of a service whose payment still stands
++def _short_paid_then_resent(kind, again: str) -> tuple:
++    """TESTCARE HEALTH (TC001), whose usual $90 for 99213 is on 25 lines, paid the visit (C001, its claim file sent Mar 5)
++    $60 on Mar 20, $30 short, and a first analysis lists the short payment on Apr 1. The visit was sent again (C002, Oct 1)
++    and denied as a whole claim on Oct 15: `again` 'a_copy', by TC001 as a copy (CO-18); 'same_payer', by TC001 with
++    CO-16; 'another_payer', by OTHERPLAN HEALTH with CO-16; 'reversed', by TC001 with CO-16 after it reversed its payment
++    on May 1 with nothing in its place; 'two_units', by TC001 for two units with CO-16. Then a person took the charge off
++    in EMA (newest posting Oct 20). Returns, after a second analysis on Nov 22, the bill's items as (claim id's last part,
++    signal, work state, state rule) and the owner's report of staff write-offs as (items, cents)."""
++    from remitwatch import settled
++    c = kind.conn
++    usual(c, n=25)
++    send(c, "K1", RA + "C001", "2026-03-05", "1", svc=TB_SVC)
++    remit(c, "2026-03-20", RA + "C001", [("99213", 150, 60, [("CO", "45", 90)], TB_SVC)], status="1", **TC)
++    Detector(kind.store, "d1", today="2026-04-01").run()
++    kind.reopen()
++    c = kind.conn
++    if again == "reversed":
++        remit(c, "2026-05-01", RA + "C001", [("99213", -150, -60, [("CO", "45", -90)], TB_SVC)], status="22", **TC)
++    send(c, "K2", RA + "C002", "2026-10-01", "1", svc=TB_SVC)
++    line = ("99213", 150, 0, [("CO", "18" if again == "a_copy" else "16", 150)], TB_SVC, {"units": 2} if again == "two_units" else {})
++    remit(c, "2026-10-15", RA + "C002", [line], status="4", **(OP if again == "another_payer" else TC))
++    _ema(c, link=986, bill=RA, svc=TB_SVC, claim_id=RA + "C002", first_charge_posted="2026-03-05", last_posted="2026-10-20",
++         as_of="2026-11-20", person=986001)
++    c.execute("INSERT INTO ema_link_map (link, bill, claim_id, method, conflict, facility) VALUES (986, ?, ?, 'test', 0, 0)",
++              (RA, RA + "C002"))
++    c.commit()
++    Detector(kind.store, "d2", today=TODAY).run()
++    kind.reopen()
++    got = [tuple(x) for x in kind.conn.execute("""SELECT substr(patient_control_number, 10), signal, work_state, state_rule FROM findings
++                                                   WHERE patient_control_number LIKE ? AND COALESCE(stale, 0) = 0 ORDER BY 1""",
++                                               (RA + "%",))]
++    staff = settled.staff_figure(kind.conn, TODAY)
++    return got, (staff["items"], staff["cents"])
++
++
++@pytest.mark.parametrize("again", ["a_copy", "same_payer", "another_payer", "two_units"])
++def test_a_short_paid_line_sent_again_and_denied_as_a_whole_claim_then_removed_is_on_the_report_once(kind, again):
++    """The payer paid the visit $30 short; the claim sent again was denied as a whole claim (a copy, or another reason, by
++    the same payer or another). Detection reads the visit as paid (paid_cover: a payment still standing) and makes no item
++    of that denial, so the short payment's item carries it: the resend's claim file (Oct 1) is the submission that denial
++    answered, never a new bill. The charge a person then took off is done as charge_removed, on the owner's report of
++    staff write-offs once ($30). Before, it was done as charge_moved ('its money is followed on that bill') while nothing
++    followed that bill, and the write-off was on no report. Denied for two units, the unit the payment does not cover is
++    C002's own item, which the states close as paid before by the same payer: the short payment's item still carries the
++    denial, and the write-off is on the report once."""
++    got, staff = _short_paid_then_resent(kind, again)
++    rest = [("C002", "CLAIM_DENIED_UNPAID", "done", "paid_before_same_payer")] if again == "two_units" else []
++    assert got == [("C001", "UNDERPAID_VS_OWN_RATE", "done", "charge_removed")] + rest, got
++    assert staff == (1, 3000)
++
++
++def test_a_paid_line_reversed_since_carries_no_later_denial_and_the_resend_is_its_own_item(kind):
++    """Guard: the payer reversed its payment on May 1 with nothing in its place, so no payment stands: detection lists the
++    resend's denial on an item of its own (C002's). The short payment's item carries nothing later: done as charge_moved,
++    its money followed on C002's item, done as charge_removed. On the owner's report once."""
++    got, staff = _short_paid_then_resent(kind, "reversed")
++    assert got == [("C001", "UNDERPAID_VS_OWN_RATE", "done", "charge_moved"), ("C002", "CLAIM_DENIED_UNPAID", "done", "charge_removed")], got
++    assert staff == (1, 9000)
+-- 
+2.43.0
+

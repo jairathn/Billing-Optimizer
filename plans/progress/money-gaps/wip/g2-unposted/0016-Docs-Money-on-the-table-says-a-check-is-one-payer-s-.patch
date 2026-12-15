@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 02:35:39 +0000
+Subject: [PATCH 16/17] Docs: Money on the table says a check is one payer's,
+ and when a number is one check (NP7)
+
+OPERATIONS.md's "Each check judged whole" still said a check is everything
+under its number. Since NP7 a number two payers used is two checks, EMA's
+money going to the 835 the ledger matched it to, else to its own payer's
+check. It now says so, and says when the number is judged as one check (EMA
+names a payer neither 835 has, or the ledger matched EMA's check to the other
+payer's 835 by date alone), and when an 835 paid before Production's first
+posting is left out of its check and when it stays (the same day as the
+check's other 835, or an older payment EMA posted in the span).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 96a477ea771682a75b0bae55329b5363439ef71f..c9e25f2d8f7ef97ecdd6c7c7af0b0a9bea597e8d 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -836,7 +836,13 @@ dropped.
+   not checked line by line.
+ - **Each check judged whole.** Then each check is judged whole, as detection's own check of unposted payments (C4) judges
+   a payment: what the 835's claims under the check's number paid against EMA's insurance postings under that number. A
+-  line's money is money to post only as far as the checks that paid it are short, after what their claims explain (C4's
++  check is one payer's: a number two payers used is two checks, and EMA's money under it goes to the 835 the ledger
++  matched it to, else to its own payer's check. When EMA's check names a payer neither 835 has, or the ledger matched it
++  to the other payer's 835 by date alone, whose check EMA posted cannot be told, and the number is one check. An 835 paid
++  before Production's first posting that no EMA check names is left out of its check (it is counted as one RemitWatch
++  cannot check), unless it was paid the same day as the check's other 835 (one check sent in two parts), or EMA posted
++  money of the check more than 3 days before the check's other 835s were paid: that posting is an older payment's, so
++  the 835s paid in the 45 days before it stay in the check. A line's money is money to post only as far as the checks that paid it are short, after what their claims explain (C4's
+   own claim-by-claim reading, where the bill has an EMA claim on file: taken back since, the payer's newer word, a
+   recoupment of another claim, money posted under another number, a payment made twice, the payment's own fee). A check
+   EMA posted in full (within C4's rounding) to other lines or claims holds no money to post: its lines are counted on
+-- 
+2.43.0
+
