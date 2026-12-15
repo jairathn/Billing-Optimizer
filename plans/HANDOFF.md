@@ -33,10 +33,12 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (14 Dec 2026, 22:05 UTC, session on `claude/serene-rubin-kr4sui`): release 1 is checked and goes to main; release 2 is next
+### Now (14 Dec 2026, 23:55 UTC, session on `claude/serene-rubin-kr4sui`): release 1 is on main (09a34ee1) and both sites run it; release 2 is next
 
 **Start here.** Release 1 (the billers' list) passed every check of the owner's rule ("Release when all checks pass")
-and goes to main as one commit (below); whether both sites run it is in the progress file's newest notes. Release 2 is what is
+and went to main at 23:51 UTC as one commit, 09a34ee1 (below). At 23:55 the server's /api/health showed 09a34ee and
+GitHub showed Vercel's deployment of it as a success; the owner checks the Vercel site's /api/health (its host is not
+reachable from the cloud session). Release 2 is what is
 left. The next session reads, in order: this block, then `plans/progress/money-gaps.md` ("Resume here, 14 Dec", for
 release 2; the notes of 13 and 14 Dec above "Resume here, 11 Dec" hold every step with its numbers). It runs on the
 personal environment `Billing-Optimizer`. The seven-day usage window was at 81% at 22:00 UTC and resets on 20 Dec at

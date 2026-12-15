@@ -515,6 +515,11 @@ here, 11 Dec" hold each step with its numbers. Release 2 is everything else:
   failed and 146 errors, every one of the 432 failure sections naming serialize/deserialize. The node checks on the
   release tree: 79 of 79 and 143 of 143. Main is still 92ec0681 (the scans compared with it). Every check of the owner's
   rule has passed: release 1 goes to main as one commit whose tree is the branch head's without the two patch folders.
+- 23:51 UTC: RELEASED. main fast-forwarded from 92ec0681 to 09a34ee1, one signed commit made with git commit-tree -S:
+  its tree b606e421 is b47d4595's without plans/progress/list-quality/ and plans/progress/money-gaps/, and differs from
+  the tree the four environments ran on (aba67fa9) only in plans/HANDOFF.md and plans/progress/money-gaps.md (132
+  files against main, +31,818 -821). 23:55: plans/tools/poll_health.py: Vercel's deployment of it a success (GitHub's
+  commit status), the server's /api/health runs 09a34ee, ok true. The owner checks the Vercel site's /api/health.
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 
