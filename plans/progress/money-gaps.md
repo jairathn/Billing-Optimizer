@@ -520,6 +520,16 @@ here, 11 Dec" hold each step with its numbers. Release 2 is everything else:
   the tree the four environments ran on (aba67fa9) only in plans/HANDOFF.md and plans/progress/money-gaps.md (132
   files against main, +31,818 -821). 23:55: plans/tools/poll_health.py: Vercel's deployment of it a success (GitHub's
   commit status), the server's /api/health runs 09a34ee, ok true. The owner checks the Vercel site's /api/health.
+- 15 Dec 00:05 UTC: release 2 starts. The second session's branch claude/serene-rubin-r2 (7bf864f) brought
+  in: its round's result (wip/results/r2_round.json: review1:takebacks said fix, one new medium TB15-company-reversal;
+  answer:detection, seven commits; answer:denials stopped after two commits; answer:unanswered stopped before any) and
+  its saved patches of g-detection (17) and g-denials (17), applied to the local worktrees with git am (new hashes:
+  g-detection 018b01d1, g-denials 3780ea99). Trial merges into release 1 (5a4e0ae9) with git merge-tree: each group
+  conflicts in remitwatch/selfcheck.py only (detection: detect.py and docs/OPERATIONS.md; second_detect merges
+  cleanly). Round A (wf_eb115dbe-6fc, scratch/workflows/r2_round.js with r2a_args.json, release 2, two agents at a
+  time): detection and second_audit reviewed first (their answers are made), then takebacks (TB15), denials (finish
+  the stopped answer), second_detect, round 2's unposted and unanswered, each answer then up to two reviews. The
+  groups stay on 0a348cbd and merge into release 1 after their gates, with a review of every resolution.
 
 ## Resume here, 11 Dec (after the pause, every agent stopped at 16:30 UTC): what is done, and the next steps
 

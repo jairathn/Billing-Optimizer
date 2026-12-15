@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:02:32 +0000
+Subject: [PATCH 17/17] Detection: Medicare's own answer sent with claim status
+ 2 under another of its payer ids is no other payer's coinsurance (DN2 fourth
+ review, base problem)
+
+K14 read a payment sent with claim status 2, 3, 20 or 21 as another payer's coinsurance by its payer id alone. When
+Medicare answered the corrected claim itself as second payer (claim status 2, OA-23, $3.50) under another of its payer
+ids, its denial was sized at Medicare's 80 percent ($72) where Medicare's own payer id keeps the $90; the biller saw
+the closed item and its recovery at $72. Named by the fourth review on the base; rare (Medicare as second payer).
+
+The status 2 branch now reads whose answer it is by the payer group (_who_answered), as the status 1 branch and
+later_payment do: the denial keeps its $90 under either id.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+---
+ remitwatch/detect.py                 |  8 +++++---
+ tests/test_detect_more_money_gaps.py | 19 +++++++++++++++++++
+ 2 files changed, 24 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index f8b27e60b8432e35b721cb38761f6f3ca2621190..38846cd32de70c540b4cc1fe54812ac80803fc42 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -4749,10 +4749,12 @@ class Detector:
+             # another payer's payment as second payer: by its claim status, or a status 1 or 19 answer of another payer
+             # processed after another payer's (a supplement's share, fx-ledger-r1-3), as later_payment reads that share: the
+             # same share sent with claim status 2 (DN2 third review). Whose answer it is by its payer group, as later_payment
+-            # reads it: Medicare's own answer under another payer id is never another payer's share
++            # reads it: Medicare's own answer under another payer id is never another payer's share, with any claim status
++            # (its own answer as second payer, claim status 2, too: DN2 fourth review)
+             denier = self._who_answered(l)
+-            other = [e for e in events if e[6] != payer and (e[3] in ("2", "3", "20", "21")
+-                                                             or (e[3] in ("1", "19") and self._another_payers_share(e, denier)))]
++            other = [e for e in events if e[6] != payer and (
++                (e[3] in ("2", "3", "20", "21") and self._who_answered(self._line_of(e[8]) or {}) != denier)
++                or (e[3] in ("1", "19") and self._another_payers_share(e, denier)))]
+             # Medicare paid the service again since (its own payment stands): the item is closed by that payment, and what came
+             # back after the denial is both shares, its own and the coinsurance the other payer paid on it: the whole worth.
+             # Its own payment under any of its payer ids (its payer group, as `other` reads whose answer it is: DN2 fourth review)
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index 7f373f6104d529beb0d98aa6d1d31d620fd98c03..de37a4e72456cfb7995bdecdd7bd0e26a1be797c 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -1037,6 +1037,25 @@ def test_medicares_part_payment_beside_the_supplements_share_stays_listed_with_e
+     assert failing_checks(det) == []
+ 
+ 
++@pytest.mark.parametrize("medicare_id", ["MCRKY", "MCRKY2"], ids=["its_own_payer_id", "another_of_its_payer_ids"])
++def test_medicares_own_status_2_answer_under_another_payer_id_is_no_other_payers_coinsurance(kind, medicare_id):
++    """DN2 fourth review (already on the base): K14 read a payment sent with claim status 2 as another payer's coinsurance
++    by its payer id alone. Medicare denied the visit, then answered the corrected claim itself with claim status 2 (as
++    second payer) and OA-23, paying $3.50, under another of its payer ids: that is Medicare's own answer, never another
++    payer's coinsurance, so the denial keeps its $90 worth, as under Medicare's own payer id (the states read the answer
++    as Medicare paying as second payer, which it then only owed: done, C64, under either id). Before: sized at $72."""
++    c = kind.conn
++    usual(c, payer=KYM)
++    remit(c, "2026-09-25", "ZZ00T0141C001", [("99213", 150, 0, [("CO", "16", 150)], SVC)], **KYM)
++    remit(c, "2026-10-20", "ZZ00T0141C002", [("99213", 150, 3.50, [("OA", "23", 146.50)], SVC)], status="2",
++          **dict(KYM, payer_id=medicare_id))
++    det = _run(kind)
++    got = items(kind.conn, "ZZ00T0141")
++    assert [(i["work_state"], i["shortfall_cents"], i["expected_cents"]) for i in got] == [("done", 9000, 9000)], got
++    assert "80 percent" not in got[0]["evidence"]["basis"], got[0]
++    assert failing_checks(det) == []
++
++
+ @pytest.mark.parametrize("person", ["appealed", "lost"], ids=["sent", "lost"])
+ def test_a_persons_decision_on_the_share_alone_item_stands(kind, person):
+     """A person works the status 1 share-alone item (Sent, or Lost): the next day's run keeps the person's status on it, sized
+-- 
+2.43.0
+

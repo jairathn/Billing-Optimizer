@@ -1,0 +1,172 @@
+{
+ "script": "r2_round.js (scratch/workflows/r2_round.js) with r2_args.json, slots 2: release 2's seven streams (takebacks, detection, denials, unanswered, r2_unposted, second_audit, second_detect)",
+ "run": "wf_7f6361a9-501",
+ "note": "Stopped on 13 Dec at about 17:10 UTC at the main session's request (the shared five-hour usage window; release 1 goes first). Finished: review1:takebacks (verdict fix) and answer:detection. Stopped before finishing: answer:denials (it had committed two commits in g-denials, now 17 commits) and answer:unanswered (nothing committed). Resume with resumeFromRunId and the same args after 20:10 UTC.",
+ "agents_finished": 2,
+ "stopped_before_finishing": [
+  "answer:denials",
+  "answer:unanswered"
+ ],
+ "result": [
+  {
+   "label": "review1:takebacks",
+   "result": {
+    "verdict": "fix",
+    "head": "d667ba672b25e7086bf57058aa7da71e7b0d42f2",
+    "answered": [
+     {
+      "id": "takebacks-2 (fifth review, cc684b7 residual 1: TB9 recode read by Wausau's key alone)",
+      "severity": "high",
+      "status": "fixed",
+      "why": "61ced94 builds d['takers'] (the newest takeback's payer key plus the payers of payments the taking payer's own takebacks took by claim number) in the TB9 pass and passes them to _replaced_payments, which reads both the claim that paid the code and the new claim's payer with _of_payers. Break check: passing [taker] alone to _replaced_payments fails exactly 10 tests (beside and whole_again on file, compact and image, and the World detection-vs-audit tests on file and compact); restored, cmp identical. The fifth review's own asserting cases (rv5 test_r5_fix_cases.py) pass 23 of 23 at head. The move of _ema_paid_back before _rebilled_payments is safe: _rebilled_payments does not change d['first'] or d['rows']."
+     },
+     {
+      "id": "takebacks-2 (fifth review, cc684b7 residual 2: the price set by UMR's repayment that Wausau took again by claim number)",
+      "severity": "high",
+      "status": "fixed",
+      "why": "7755a64 adds every by_number pair to the takebacks a payment is tested against (gone = taken_by + [(payer of the payment taken, reversal day)]). Break check: gone = d['taken_by'] alone fails exactly 11 tests (two orders on three stores, the newer-takeback-of-another-payer case on three stores, World taken_again on file and compact); restored, cmp identical. Consistent with _what_stands, which only pairs a reversal with a payment before it, so a repayment on the reversal's own day is never wrongly taken."
+     },
+     {
+      "id": "same-day tie (fifth review note 3: two takebacks on the newest day name and date the line by store order)",
+      "severity": "low",
+      "status": "fixed",
+      "why": "d667ba6 breaks the tie by line key (the store's own key from the file hash). Break check: back to paid_on > d['day'] fails the 3 plan_first cases on file, compact and image; restored."
+     },
+     {
+      "id": "fourth-review not-done 1 (another payer's $0 first answer onto the deductible after the newest takeback: audit counts $117.60, detection lists nothing)",
+      "severity": "low",
+      "status": "not_fixed",
+      "why": "The fifth review found it the same at the group's base 0a348cb, so it was there before this branch. It needs its own entry in the catalog. Not something this round was asked to fix."
+     },
+     {
+      "id": "AUDIT_VERSION / NEW_RULES_WORDS unchanged although the price fix can count a line the branch did not count before",
+      "severity": "low",
+      "status": "not_fixed",
+      "why": "The group's policy is to leave them unchanged; the builder names the effect (a line settled between half the old worth and half the new now counts). Wording or versioning only."
+     }
+    ],
+    "new_findings": [
+     {
+      "id": "TB15-company-reversal (the sixth fix's own not_done, confirmed)",
+      "commit": "0ae7fd4 (made it reappear after 0b321c0 had fixed it); the reading belongs in _second_shares_owed_nothing",
+      "severity": "medium",
+      "summary": "TB15 (_second_shares_owed_nothing) runs before _what_stands and matches a takeback with its payer's payments only by payer id, else name. When a reversal under another name of the payer's company takes a second payer's share by the claim number it names (Wausau reversing UMR's share), the share is never set aside. The audit counts the share as a takeback and never counts the primary's denial: it gets the money on the table wrong, and the category.",
+      "scenario": "Invented, run with the sixth round's probe (copied to /tmp/claude-0/s/685854062750/scratchpad/gate_takebacks_1/t/test_tkb6_tb15.py). Remit form, file store: Testcare denies 99213 with CO-50 ($150 charge, usual $90). UMR pays a $20 second-payer share (status 2, claim number PC300B). Wausau reverses it with status 22, naming PC300B. Audit at head: one gap, taken_back_in_window $20. When UMR reverses its own share: one gap, denial_in_window $90. World, file store: detection has DENIED_MEDICAL_NECESSITY in Work now at $117.60 and the TAKEBACK done. The audit lists only taken_back_in_window $20, so $97.60 of recoverable denial money is left out of the money on the table (with UMR reversing itself, the audit lists the $117.60 denial). History: at the base 0a348cb both readings gave $20. At 0ae7fd4~1, after 0b321c0's TB15 fix, both gave the denial ($90 / $117.60). From 0ae7fd4 on, the Wausau case went back to $20. So release 2 is no worse than the base, but the branch leaves this case wrong. Fix: give TB15 the same claim-number pairing (_what_stands' by_number, or _ledger_company plus CLP07 plus amount) when it decides which share a reversal undid. Leaving out 0ae7fd4 is no remedy: git revert of it on head does not apply cleanly (conflicts), and it would bring back the third review's larger miss, where Wausau's reversal of UMR's payment was counted nowhere."
+     }
+    ],
+    "leave_out": [],
+    "tests_run": "Head d667ba6 (worktree /home/user/Billing-Optimizer/.claude/worktrees/wf_7f6361a9-501-1, clean at the end). Every run used the task's command (variables unset, -p no:cacheprovider, tmp_path_retention_policy=failed), each group with its own --basetemp under /tmp/claude-0/s/685854062750/scratchpad/gate_takebacks_1/.\nThe groups: G1 = test_audit_more_takebacks. G2 = test_audit_money_rules, test_audit_holdings, test_audit_holdings_ema. G3 = test_selfcheck, test_skin_subs, test_money_review_fixes2, test_money_review_fixes, test_fx_ema, test_money_table, test_docs. G4 = test_ask_status, test_flags, test_hook_review, test_hooks, test_medicare_window_review, test_money_review_fixes2_hosts, test_money_review_fixes2_words, test_money_review_fixes_hosts, test_money_review_fixes_privacy, test_recovered_review2, test_runlog. Together these are the 21 files that name self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION, plus test_docs.py; they include both files the branch changed.\n- python3 (3.13, SQLite 3.53): G1 881 passed; G2 717 passed; G3 760 passed, 1 skipped (test_docs' private-words scan, which needs REMITWATCH_PRIVATE_WORDS); G4 516 passed.\n- /root/rw-envs/py312 (3.12, SQLite 3.45): the same four groups, the same counts (881; 717; 760 + 1 skipped; 516).\n- /root/rw-envs/py311 (3.11, SQLite 3.40): G1 610 passed, 271 skipped (image kind). G2 486 passed, 230 skipped, 1 failed. G3 and G4 rerun together: 991 passed, 137 skipped, 61 failed, 88 errors. Every failure and error is AttributeError: Connection has no serialize, the exception CLAUDE.md allows for that build. No other error appears.\nBreak checks, each restored and checked with cmp against a saved copy:\n- Fix 1, recode read by [taker] alone: 10 fail.\n- Fix 2, gone = taken_by alone: 11 fail.\n- Fix 3, the old tie order: 3 fail.\nProbes:\n- The fifth review's asserting cases (rv5/t/test_r5_fix_cases.py): 23 passed at head.\n- The sixth round's TB15 probe at head, at 5fabe6b, at 0ae7fd4~1 and at the base 0a348cb (remitwatch/ checked out from each commit, then restored to HEAD).\n- git revert of 0ae7fd4 on head: conflicts. Aborted, then reset --hard to d667ba6.\nNo em dashes are added anywhere in the branch's diff. A fresh pinned virtual environment and the node checks were not run (static/ is untouched). Counts on real data were not possible: the practice's private data is not available to this review, so the session should measure the merged head on the private copy."
+   }
+  },
+  {
+   "label": "answer:detection",
+   "result": {
+    "commits": [
+     {
+      "sha": "df023b3",
+      "subject": "Detection: Medicare's own payment under another of its payer ids keeps its denial's whole worth beside a supplement's share (DN2 fourth review)",
+      "answers": [
+       "fourth-review:detection (K14 'again' by payer group)",
+       "fourth-review:detection (commit message corrections)",
+       "fourth-fix:detection not_done 'K14 again check by payer group'",
+       "fourth-fix:detection not_done 'Editing docs'"
+      ]
+     },
+     {
+      "sha": "98b1020",
+      "subject": "Detection: another payer's payment of half Medicare's 80 percent or more is no coinsurance; Medicare's denial keeps its whole worth (DN2 fourth review)",
+      "answers": [
+       "fourth-review:detection (lone share of 40 to 50 percent; recovery capped at $72; 'Unchanged' list)",
+       "fourth-fix:detection not_done 'how a lone status 1 share of 40 to 50 percent should read'"
+      ]
+     },
+     {
+      "sha": "8b7b169",
+      "subject": "Detection: a supplement's share sent with claim status 1 is never rated as an underpayment of its own (DN2 fourth review, base problem)",
+      "answers": [
+       "fourth-fix:detection notes base problem 2 (supplement's status 1 share line rated as UNDERPAID_VS_OWN_RATE)"
+      ]
+     },
+     {
+      "sha": "db328b4",
+      "subject": "Detection: a payer's own answer with CARC 23 and no other payer's answer of the service is still rated (DN2 fourth review)",
+      "answers": [
+       "self-found: narrows 8b7b169 so a payer's own reprocessing with CARC 23 is not dropped (silent drop found by the 86f0320 test)"
+      ]
+     },
+     {
+      "sha": "86f0320",
+      "subject": "Detection: a worked rate review closed because the payer paid more on all its claims carries its proof (DN2 fourth review, base problem)",
+      "answers": [
+       "fourth-fix:detection notes base problem 1 (worked review + later payment: closure_proof fail, $95 listed for $45)"
+      ]
+     },
+     {
+      "sha": "b37eefc",
+      "subject": "States: a supplement's share sent with claim status 1 never settles the denial it came after (DN2 fourth review, base problem)",
+      "answers": [
+       "fourth-review:detection notes 'states.paid_proof denial branch counts status 1 share'"
+      ]
+     },
+     {
+      "sha": "2faf755",
+      "subject": "Detection: Medicare's own answer sent with claim status 2 under another of its payer ids is no other payer's coinsurance (DN2 fourth review, base problem)",
+      "answers": [
+       "fourth-review:detection notes 'K14 other status 2 branch compares payer ids'"
+      ]
+     }
+    ],
+    "outcomes": [
+     {
+      "id": "fourth-review:detection / fa73754 fix_needed: K14 'again' reads payer id",
+      "status": "fixed",
+      "how": "df023b3: `again` now matches Medicare's own payment by payer id OR by payer group (_who_answered == denier). The reviewer's 15 proposed cases were adapted, plus a part-payment world with a status 2 share, all on the file store, compact store and image: 18 cases that fail before the fix and pass after. Results: $85.62 left (not $67.62); $90 recovered (not $72); the part-payment world is listed 'Partly paid' at $40 (not closed). Break check: 18 fail, restored with cmp. The docstring now says 'under any of its payer ids'. docs/OPERATIONS.md now describes the 80 percent rule."
+     },
+     {
+      "id": "fourth-review:detection / fa73754 commit message corrections ('Unchanged' list, Medicare's own answer under another id)",
+      "status": "fixed",
+      "how": "Commits cannot be amended, so df023b3's message corrects fa73754's statements. It says Medicare's own answer held only when it came alone, and that a share of half or more was sized at $72 with its recovery capped. 98b1020 then changes that behaviour."
+     },
+     {
+      "id": "fourth-review:detection notes item 1/2 and fourth-fix not_done: lone share of $36-$44.99 (40-50% of full) and shares above the coinsurance",
+      "status": "fixed",
+      "how": "98b1020: K14 now resizes only while the other payers' payments stay under half of Medicare's 80 percent (2*coins < share). That is the same line later_payment and paid_cover use to read a payment as a second payer's share. Before, a $36 or $44.99 share alone closed Medicare's $90 denial as paid; now it stays in Work now at $90, 'Check first', with the hint, and the self-audit finds the line listed. Both statuses read alike. A $90 payment alone, or a plan paying Medicare's PR-1 deductible, closes with $90 recovered (not $72). Shares of $0.88 and $18 are still $72. This differs from the reviewer's guard (coins <= exp - share): that one flips a real supplement's share to $90 as soon as Medicare's allowed amount this year is slightly above the usual amount on file, so a $19 share of $95 allowed would list $18 too much. fa73754's forty_status_1/2 cases now expect the item listed at $90. 27 new or changed cases fail without the guard. Docs updated."
+     },
+     {
+      "id": "fourth-fix:detection notes base problem 2: supplement's status 1 OA-23 share line rated UNDERPAID_VS_OWN_RATE (two items $85.62 + $89.12)",
+      "status": "fixed",
+      "how": "8b7b169 and db328b4: the underpayment rule skips an answer that is a second payer's share by the evidence. That means CARC 22 or 23 on the answer (_after_other_payer) and another payer group (or another name in a group of many payers) answered the same service (_second_payers_answer). One item now holds the money (Medicare's $85.62). Items an earlier build listed leave by the route after_other_payer_not_rated, and a person's own rate item stays. Guards: the supplement's status 1 answer with no CARC 22 or 23 is still rated, and so is a payer's own reprocessing with CARC 23 and no other payer on file. db328b4 adds that second guard because 8b7b169 had dropped it silently. Break checks: 6 fail and 3 fail. Docs updated."
+     },
+     {
+      "id": "fourth-fix:detection notes base problem 1: worked routine-rate review + later payment (closure_proof fails, safe mode, $95 listed for $45)",
+      "status": "fixed",
+      "how": "86f0320: _emit_pattern_settled's paid_later now names the newest payment that answered a claim of the review again (its claim and trace), so selfcheck.has_proof passes. The closure was always meant to happen; safe mode was holding it. With the proof, a review marked Started or Sent closes as paid with $5 recovered, and the remaining $45 is on C003's own item alone, the same as when the review is marked Lost. 12 cases fail before the fix. Docs updated."
+     },
+     {
+      "id": "fourth-review:detection notes: states.paid_proof denial branch counts another payer's status 1 share as paying the denial",
+      "status": "fixed",
+      "how": "b37eefc: the denial branch's `prim` also leaves out another payer's answer processed after another payer's (_after_other_payer), as it already did for claim status 2. Medicare's $40 of $50 allowed plus the supplement's $10 now stays in Work now, 'Partly paid', at $40 with either status and under either Medicare payer id. Before, status 1 went to Done (paid_later_835) with $40 left. 6 cases fail without the fix. Docs updated. Not fixed: the weekly self-audit still counts this line as settled with either status. That was already so for status 2 on the base; fixing it means changing selfcheck._cov_denials and is not narrow."
+     },
+     {
+      "id": "fourth-review:detection notes: K14 `other` status 2 branch compares payer ids",
+      "status": "fixed",
+      "how": "2faf755: the status 2/3/20/21 branch now also requires another payer group (_who_answered != denier). When Medicare answers as second payer under another of its ids, the denial keeps its $90 worth (not $72). 3 cases fail without the fix."
+     },
+     {
+      "id": "fourth-fix:detection not_done: counts on the real copy (share alone, share before the denial, the $36-$45 band, shares above $72, Medicare payments under a second payer id; plus the new rate-rule exclusion)",
+      "status": "not_done",
+      "how": "The practice's private data is not available here. The session has to measure the merged head on the private copy. Worth counting: lines newly kept off the underpayment list by after_other_payer_not_rated, Medicare denials whose size moves between $72 and $90 under the 2*coins < share guard, and SECOND_RATE reviews that now close as paid with proof instead of tripping safe mode."
+     },
+     {
+      "id": "fourth-review:detection notes item 3 (Medicare CO-22 denial resized to $72 after a plan's $30 OA-23)",
+      "status": "not_done",
+      "how": "No change was asked for. The reviewer said status 2 gives the same result. Under the new guard, $30 is still under half of $72, so this world still reads $72 with the hint."
+     }
+    ],
+    "tests_run": "The environment variables were unset as instructed throughout.\n\npython3 (3.13, SQLite 3.53):\n- tests/test_detect_more_money_gaps.py: 534 passed at head. Each new test failed first for the reason named. Break checks were done for all 6 fixes, each restored and checked with cmp.\n- Broad run over 124 files in 4 sequential groups: 2563 passed, 1 skipped, 1 xfailed / 1790 passed / 1042 passed / 1678 passed, 1 skipped. Total 7073 passed, 0 failed.\n  - The files: the builder's 50, plus test_states, plus every tests/*.py and tests/*/*.py that names UNDERPAID_VS_OWN_RATE, SECOND_RATE, paid_proof, paid_later_835, _emit_pattern_settled, _still_short, answered_worth, _after_other_payer, second_payer_share or _who_answered. test_docs, test_story, test_selfcheck, test_cloud and test_runlog are included.\n  - The skips are test_docs' private-word scan (REMITWATCH_PRIVATE_WORDS is unset).\n  - An earlier run of the rate and states files after 8b7b169 also passed (1909 passed).\n\n/root/rw-envs/py311 (3.11.1, SQLite 3.40.0), on 14 files (test_detect_more_money_gaps, test_archive_rules, test_rvneed_status_1_supplement_not_primary, test_secondary_share_recovered, test_expected_amounts, test_rvneed_second_payer_share_step, test_states, test_story, test_selfcheck, test_docs, test_fx_ledger, test_guard_jlm, test_runlog, test_cloud):\n- 1530 passed, 193 skipped, 21 failed, 12 errors.\n- All 33 failures and errors are \"'sqlite3.Connection' object has no attribute 'serialize'\" in test_cloud and test_runlog. They are the same 33 the earlier reviews listed.\n- The detection, states and docs files pass; their image cases are skipped.\n\nNot run: the whole suite (the machine is shared), a fresh pinned venv, Python 3.12. No count on real data (the private data is not available).",
+    "head": "2faf755c2205e279291bd57b7ac0f894decdf878",
+    "notes": "The worktree is /home/user/Billing-Optimizer/.claude/worktrees/g-detection, branch g-detection. Seven new commits on fa73754. Nothing was pushed, rebased or amended. The worktree is clean; the scratch test files were removed.\n\nWhat the session should know before merging:\n- The 98b1020 guard differs from the reviewer's prototype on purpose. The reviewer's version resizes only while the payments are at most the coinsurance ($90 less $72). Mine resizes while twice the payments are under Medicare's 80 percent, the line later_payment and paid_cover already use. Both fix the $36 to $44.99 band and the recovery capped at $72. They differ for shares of $18.01 to $35.99: the reviewer's lists $90, mine lists $72 with the hint. The reason: real supplement shares sit just above 20 percent of the usual amount whenever Medicare's allowed amount is higher this year.\n- db328b4 narrows 8b7b169. A payer's own reprocessing that carries CARC 23, with no other payer's answer of the service on file, is still rated as an underpayment. Without db328b4 it would have dropped off silently.\n- 86f0320: a worked SECOND_RATE review that is fully paid more since now closes as paid automatically. It always should have; the missing proof put the run in safe mode, which held the closure. This is the existing design (a Sent item closes when the payer pays), but it means a Started or Sent review moves to resolved.\n- Still open: the weekly self-audit counts Medicare's part payment plus the supplement's share as settled with either claim status, while detection lists $40 'Partly paid' (selfcheck._cov_denials). It was already so for status 2 on the base. Its own test and fix belong in the audit group.\n- The real-data counts in the outcomes need the private copy."
+   }
+  }
+ ]
+}
