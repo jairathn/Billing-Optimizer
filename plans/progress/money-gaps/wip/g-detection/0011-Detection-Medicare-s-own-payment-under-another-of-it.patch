@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 16:46:18 +0000
-Subject: [PATCH 11/21] Detection: Medicare's own payment under another of its
+Subject: [PATCH 11/23] Detection: Medicare's own payment under another of its
  payer ids keeps its denial's whole worth beside a supplement's share (DN2
  fourth review)
 

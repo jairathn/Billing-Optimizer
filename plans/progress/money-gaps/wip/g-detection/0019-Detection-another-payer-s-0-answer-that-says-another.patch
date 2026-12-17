@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 15 Dec 2026 03:41:00 +0000
-Subject: [PATCH 19/21] Detection: another payer's $0 answer that says another
+Subject: [PATCH 19/23] Detection: another payer's $0 answer that says another
  payer pays first makes no later answer a second payer's share (gate N2)
 
 What the biller saw: OTHERPLAN HEALTH denied a visit CO-22 ($0: another payer pays first), then TESTCARE HEALTH

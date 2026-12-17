@@ -1,0 +1,434 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 17:45:20 +0000
+Subject: [PATCH] A claim EMA last called Rejected or unsent weeks ago is
+ listed as never answered
+
+What the biller saw: a claim EMA's report called Rejected (or left in its print batch) was listed by the rejected or
+not-sent check only while that status was at most 14 days old. Production's never-answered check skipped those statuses
+at any age, so once the status was older and no report showed the claim again, the claim was on no list at all, its
+money on no list (NA7).
+
+What the rule now does: Production's check skips a Rejected or not-sent status only while one of those checks reads it
+(one shared test of the status's age, ema_checks.status_listed). An older one is listed as never answered the next day,
+with no wait for the payer's usual answer time, since as far as EMA shows the claim never reached the payer. The item is
+dated by the first-filing limit, never by the appeal window past it; its hint, its title and its next step say what EMA
+last called it and when, to read why in EMA, to check the payer's portal, and to send it as a new claim if it is not on
+file. Both items carry the claim's id, so a person's work on the rejected item stays on the never-answered one. A
+payment or reason posted on the claim keeps it off, as before. docs/OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   |  10 +-
+ remitwatch/ema_checks.py             |  63 ++++++--
+ remitwatch/story.py                  |  12 ++
+ tests/test_detect_unanswered_more.py | 227 +++++++++++++++++++++++++++
+ 4 files changed, 300 insertions(+), 12 deletions(-)
+ create mode 100644 tests/test_detect_unanswered_more.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index b30599cbf1833b87c02c12735e01a6388a3fba73..adcaf8e98d9d04506716b7b3780f7470d1bc3ef8 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -295,7 +295,15 @@ payer's portal or call; not on file, send it again within the first-filing limit
+ rejected, correct and resend; denied or paid, get the remittance or EOB and work it here. A claim EMA calls rejected is
+ listed at once, under "Fix and resubmit". A claim still in EMA's print batch ("Batched for Printing") with no submission
+ date was never sent: it is listed under "Fix and resubmit" too ("In EMA's print batch, never sent"), once 30 days have
+-passed since the bill was made, dated by the first-filing limit: print and mail it, or send it electronically. A claim whose EMA status says closed or written off though no payer answered is
++passed since the bill was made, dated by the first-filing limit: print and mail it, or send it electronically. EMA's
++reports show a claim's status only while they show the claim. A claim EMA's newest report called Rejected, or left
++unsent, is listed under "Fix and resubmit" while that status is at most 14 days old. Once it is older and no report since
++shows the claim, it is listed as never answered the next day (Dec 17, 2026), with no wait for the payer's usual answer
++time: as far as EMA shows it never reached the payer. Its hint and its next step say what EMA last called it and when:
++read why in EMA, look it up on the payer's portal (a claim sent again since may be on file there), and if it is not on
++file, fix it and send it as a new claim. It is dated by the first-filing limit, never by the appeal window past it, and a
++payment or reason EMA posts on it takes it off the list by itself. Both items carry the claim's id, so the work people
++recorded on the first stays on the second. A claim whose EMA status says closed or written off though no payer answered is
+ listed all the same, marked written off in EMA (no more than its charge, and not when the patient paid it; it is also
+ under "Work what EMA wrote off"); none of the statuses in the practice's exports so far says that. A claim known only
+ from the Claim & Claim Status report is listed too. With names shown, each shows the patient and the member ID from
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..1966163c2c64f5e6ffa731595f47ecb72f3c4d2f 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -3003,6 +3003,14 @@ def _paid_elsewhere_other(lines: Iterable[tuple], paid_other: dict[tuple, dict])
+     return {"cents": cents, "payers": sorted(payers)} if cents > 0 else None
+ 
+ 
++def status_listed(st: dict, today: str) -> bool:
++    """Whether a claim's newest status (claim_statuses) is young enough for the not-sent check (C3b) and the rejected check
++    (C3f) to list the claim on it: at most PRODUCTION_FRESH_DAYS old (a status with no date reads as today's). Production's
++    never-answered check (G8) reads the same test: an older Rejected or not-sent status is no longer either check's, and G8
++    lists the claim as never answered with what EMA last called it (NA7), so the claim is never between the checks."""
++    return (_days(st.get("as_of") or today, today) or 0) <= PRODUCTION_FRESH_DAYS
++
++
+ def not_sent(conn: sqlite3.Connection, *, today: str | None = None, rate: Callable | None = None,
+              skip_claim_ids: Iterable[str] = (), parts: Callable | None = None) -> list[dict]:
+     """C3b: claims that never left EMA. A claim (A/R rows or Production lines) whose newest status, across the reports,
+@@ -3036,7 +3044,7 @@ def not_sent(conn: sqlite3.Connection, *, today: str | None = None, rate: Callab
+         if st is None or st["class"] != "not_sent":
+             continue                    # a newer report shows the claim moved on
+         as_of = st["as_of"] or t
+-        if (_days(as_of, t) or 0) > PRODUCTION_FRESH_DAYS:
++        if not status_listed(st, t):
+             continue                    # too old to say the claim is still waiting in EMA
+         days_ = sorted({svc for (_c, svc) in k["lines"] if svc})
+         if not days_:
+@@ -3116,7 +3124,7 @@ def rejected_claims(conn: sqlite3.Connection, *, today: str | None = None, rate:
+         if st is None:
+             st = max((statuses[lk] for lk in k["links"] if lk in statuses), key=lambda s: _status_order(s["source"], s["as_of"]),
+                      default=None)
+-        if st is None or st["class"] != "rejected" or (_days(st["as_of"] or t, t) or 0) > PRODUCTION_FRESH_DAYS:
++        if st is None or st["class"] != "rejected" or not status_listed(st, t):
+             continue
+         days_ = sorted({svc for (_c, svc) in k["lines"] if svc})
+         if not days_:
+@@ -3679,7 +3687,7 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+             continue
+         p95 = int(_by_group(tat, grp, {}).get("charge_p95") or DEFAULT_TURNAROUND) if tat else DEFAULT_TURNAROUND
+         due = _add(fc, max(NO_ANSWER_DAYS, p95))
+-        if not due or due > prod:
++        if not due:
+             continue
+         lp = _by_group(last, grp, None)
+         if not lp or lp < (_add(prod, -30) or ""):
+@@ -3689,7 +3697,24 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+     if not cands:
+         return []
+     statuses = claim_statuses(conn, links=[c["link"] for c in cands])
+-    cands = [c for c in cands if (statuses.get(c["link"]) or {}).get("class") not in ("not_sent", "rejected", "void")]
++    kept = []
++    for c in cands:
++        st = statuses.get(c["link"]) or {}
++        cls = st.get("class")
++        if cls == "void":
++            continue
++        if cls in ("not_sent", "rejected"):
++            if status_listed(st, t):
++                continue                # the not-sent or the rejected check lists it on that status (C3b, C3f)
++            # NA7: EMA last called it Rejected, or never sent, longer ago than either check reads a status: no report since
++            # shows it again. As far as EMA shows it never reached the payer, so there is no answer to wait for: listed as
++            # never answered from the day those checks let it go, with what EMA last called it
++            c["old_status"] = st
++            c["due"] = min(c["due"], _add(st.get("as_of"), PRODUCTION_FRESH_DAYS + 1) or c["due"])
++        elif c["due"] > prod:
++            continue
++        kept.append(c)
++    cands = kept
+     # the claim's lines, and whether an 835 answered its bill or its patient-day-codes
+     lines: dict[int, list] = defaultdict(list)
+     for part in _chunks([c["link"] for c in cands]):
+@@ -3739,7 +3764,15 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+         legal = _legal_deadline(c["svc"], rule_f)
+         legal = legal if legal and file_by and legal > file_by else None
+         deadline, basis = file_by, f"If the payer has no record of the claim, it must reach the payer by this date: {limit}"
+-        if kind != "medicare" and file_by and c["fc"] and c["fc"] <= (early or file_by):
++        old = c.get("old_status")
++        word = str((old or {}).get("status") or "").strip() or ("Rejected" if (old or {}).get("class") == "rejected" else "not sent")
++        on = str((old or {}).get("as_of") or "")[:10]
++        if old:
++            # NA7: as far as EMA shows, it never reached the payer (the rejected check dates such a claim the same way): the
++            # first-filing limit is its date, never the payer's appeal window run past it
++            basis = (f"EMA last called it {word} on {on}: as far as EMA shows it never reached the payer, so it must reach the "
++                     f"payer by this date: {limit}")
++        elif kind != "medicare" and file_by and c["fc"] and c["fc"] <= (early or file_by):
+             ap = appeal_rule(grp, kind, payer_name=c["payer"])     # the plan's state by its name, as the 837 pass reads it (fx-windows r2-1)
+             start = max(file_by, c["due"] or file_by)
+             deadline = _add(start, ap["days"])
+@@ -3750,9 +3783,20 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+                      f"acceptance report). The date shown runs the payer's appeal window past that limit ({ap['label']}), not "
+                      "confirmed for a claim the payer never answered")
+         soon = bool(file_by) and file_by <= (_add(t, 30) or "")
+-        title = f"Charged {c['fc']}, no answer from {grp} in {waited} days: {label}"
++        title = (f"Charged {c['fc']}, EMA last called it {word} on {on}, no answer from {grp} in {waited} days: {label}" if old else
++                 f"Charged {c['fc']}, no answer from {grp} in {waited} days: {label}")
+         if c["facility"]:
+             title = "ASC facility claim: " + title
++        note = (_paid_elsewhere_note(_paid_elsewhere_other([(lk, ln[0], ln[1]) for ln in ls], paid_other)) or bare_zero_note(bare.get(lk)))
++        if old:
++            hint = (f"EMA last called this claim {word} on {on}, and no report since shows it sent again or answered: read why in "
++                    f"EMA (the claim's history, or the clearinghouse report), look it up on the payer's portal, and if it is not on "
++                    f"file fix it and send it as a new claim" + (f". {note}" if note else ""))
++        else:
++            hint = note or ("No payment, $0 answer or reason code is posted in EMA for this claim: look it up on the payer's portal "
++                            "before sending it again")
++        more = ({"ema_status": word, "status_as_of": on or None, "status_source": old.get("source"), "status_class": old.get("class"),
++                 "never_reached": True} if old else {})
+         out.append(_proto(
+             "NO_ANSWER", "denial", "high" if soon else "medium", "review", title, id_signal="EMA_OPEN_CLAIM",
+             key_parts=(cid or f"link:{lk}",),
+@@ -3764,11 +3808,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+                       "days_waiting": waited, "production_as_of": prod, "turnaround_days": c["p95"],
+                       "turnaround": turnaround_text(grp, c["p95"]) + " of the charge being posted",
+                       "balance_cents": c["balance"], "source": "production", "ema_link": lk,
+-                      **({"ema_bare_zero": bare[lk]} if lk in bare else {})},
+-            hint=(_paid_elsewhere_note(_paid_elsewhere_other([(lk, ln[0], ln[1]) for ln in ls], paid_other)) or bare_zero_note(bare.get(lk))
+-                  or "No payment, $0 answer or reason code is posted in EMA for this claim: look it up on the payer's portal "
+-                  "before sending it again"),
+-            link=lk, heir_keys=[("EMA_OPEN_CLAIM", f"link:{lk}")] if cid else []))
++                      **({"ema_bare_zero": bare[lk]} if lk in bare else {}), **more},
++            hint=hint, link=lk, heir_keys=[("EMA_OPEN_CLAIM", f"link:{lk}")] if cid else []))
+         if held:
+             out[-1]["held"] = True      # another pass lists this claim: never emitted, it only carries an older charge
+     return out
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..d84e2b4af3c4a8d41ad76593e9178a835657f4be 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -4566,6 +4566,18 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
+                 [f"Change the payer on the patient's insurance in EMA to payer ID {use}, so this patient's other claims go there too.",
+                  "Keep the clearinghouse acceptance report as proof of timely filing.", facts,
+                  "Paid or denied: get the EOB and post or work it here."], "A/R follow-up biller")
++    if f.get("signal") == "NO_ANSWER" and ev.get("never_reached") and ev.get("ema_status"):
++        # NA7: EMA last called the claim Rejected, or never sent, longer ago than the rejected and not-sent checks read a status
++        # (ema_checks.unanswered_claims): what EMA said is the place to start, then whether a send since reached the payer
++        word, on = str(ev["ema_status"]), day(ev.get("status_as_of"))
++        steps = [f"Open the claim in EMA and read why it is {word} (the claim's history, or the clearinghouse report).",
++                 f"Look it up on {_poss(grp)} portal (or call): a claim sent again since may be on file there, and then it is only "
++                 "waiting for its answer.", facts,
++                 "Not on file: fix what held it and send it as a new claim (frequency 1); keep the clearinghouse acceptance report.",
++                 "Pending: ask what is missing and send it. Denied or paid: get the EOB and post or work it here."]
++        return (f"EMA last called this claim {word} on {on}, and no report since shows it sent again or answered: check {_poss(grp)} "
++                "portal for it, and if it is not on file, fix it and send it as a new claim." + _send_by_words(ev, grp, filing, today),
++                steps, "A/R follow-up biller")
+     steps = ["First check the clearinghouse (TriZetto) for the claim: was it accepted (999) and acknowledged by the payer (277CA), or "
+              "rejected? A rejection there means it never reached the payer.",
+              f"Ask {grp}: \"Do you have a claim for {codes}, billed {usd(billed)}, date of service {day(f.get('service_date'))}? "
+diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered_more.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a46e48013fd3444c05d6a1b15442768044af98d3
+--- /dev/null
++++ b/tests/test_detect_unanswered_more.py
+@@ -0,0 +1,227 @@
++"""
++Claims no payer answered that detection's never-answered checks left on no list (the money-gaps catalog, never answered:
++NA7), each on the server's file store and on the compact in-memory image the serverless site builds.
++
++  NA7  A claim whose newest EMA status is Rejected, or one that never left EMA, is listed by the rejected check (C3f) and
++       the not-sent check (C3b) only while that status is at most 14 days old. Production's check (G8) skipped those
++       classes at any age, so once the status was older the claim was on no list. It is now listed as never answered, with
++       what EMA last called it and when, dated by the first-filing limit (it never reached the payer, as far as EMA shows).
++
++Every patient, claim, EMA claim number, check, date and amount here is invented (tests/ema_fixtures.py, the builders of
++tests/test_ema_wiring.py and tests/test_837_sends.py).
++"""
++from __future__ import annotations
++
++import datetime as dt
++import json
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import ema_checks as ec, ema_ledger as el, ema_reports as er  # noqa: E402
++from remitwatch.detect import UNSEEN_KEY, Detector, _fid  # noqa: E402
++from remitwatch.store import Store  # noqa: E402
++from tests import ema_fixtures as F  # noqa: E402
++from tests.test_ema_wiring import adj, charge, load, pay  # noqa: E402
++
++KINDS = ["file", "compact"]
++D = dt.date
++BCP = F.PAYERS["bcbs"]              # Blue Cross as EMA names it (payer group Anthem / BCBS)
++BCBS = "Anthem / BCBS"
++TODAY = "2026-06-10"
++
++
++def _world(tmp_path, kind, monkeypatch):
++    monkeypatch.setattr(er, "CLAIM_HOST_SUFFIX", F.HOST_SUFFIX)
++    monkeypatch.setenv("REMITWATCH_MODE", "server")
++    monkeypatch.setenv("REMITWATCH_EMA_STRICT", "1")
++    for k in ("VERCEL", "REMITWATCH_EMA_REPORTS", "REMITWATCH_EMA_CLAIM_URL", "REMITWATCH_EMA_PAYER_ALIASES", "REMITWATCH_EMA_LEDGER",
++              "REMITWATCH_EMA_REPORT_KEEP", "REMITWATCH_EMA_CLOSES"):
++        monkeypatch.delenv(k, raising=False)
++    ec._LAST_POST.clear()
++    s = Store(str(tmp_path / "s.sqlite")) if kind == "file" else Store(":memory:", compact=True)
++    er.ensure_schema(s.conn)
++    s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('ema:key_salt', ?)", ("ab" * 32,))
++    s.conn.commit()
++    return s, el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
++
++
++def _name(n: int) -> str:
++    """An invented patient for claim n (each claim its own patient)."""
++    return f"Naworld, Pat{chr(65 + n % 26)}{chr(65 + n // 26 % 26)}"
++
++
++def activity(day: dt.date, base: int, payer: str = BCP, lag: int = 30) -> list[dict]:
++    """Another patient's visit (EMA claim `base`) charged `lag` days before `day` and paid by `payer` on `day`: the payer's
++    answers in EMA reach that day, and Production's file runs from that charge to it."""
++    lk = F.link_no(base)
++    svc = day - dt.timedelta(days=lag)
++    return [charge(lk, cpt="99212", amount=100, patient=_name(base), svc=svc, posted=svc, payer=payer, primary=payer),
++            pay(lk, f"PAPER-{base}", 70, cpt="99212", patient=_name(base), svc=svc, posted=day, payer=payer, primary=payer),
++            adj(lk, "CO-45", 30, cpt="99212", patient=_name(base), svc=svc, posted=day, contractual=True, payer=payer, primary=payer)]
++
++
++def run(s, lg, today: str = TODAY) -> Detector:
++    det = Detector(s, run_id=f"r{today}", today=today)
++    det.run()
++    assert det.ema_errors == [], det.ema_errors
++    return det
++
++
++def chases(s) -> dict:
++    """The open chases (never answered, rejected, not sent), by claim id, else by EMA claim number."""
++    s.conn.row_factory = None
++    cols = [r[1] for r in s.conn.execute("PRAGMA table_info(findings)")]
++    rows = [dict(zip(cols, r)) for r in s.conn.execute(
++        "SELECT * FROM findings WHERE signal IN ('NO_ANSWER','REJECTED_PRE_PAYER','NOT_SENT') AND COALESCE(stale,0)=0")]
++    return {(r["patient_control_number"] or f"link:{r['ema_link']}"): r for r in rows}
++
++
++def unseen(s) -> dict:
++    row = s.conn.execute("SELECT value FROM meta WHERE key=?", (UNSEEN_KEY,)).fetchone()
++    return json.loads(row[0]) if row else {}
++
++
++# ---------------------------------------------------------------------------------------- NA7: an old Rejected status
++def _rejected_world(s, lg, tmp_path, *, n: int, svc: dt.date, status: str = "Rejected", ar_status: str | None = None,
++                    ar_day: dt.date = D(2026, 6, 1), seen: dt.date = D(2026, 4, 20)):
++    """EMA claim n: a 99213 of `svc` at $150 to Blue Cross, charged two days later with the status `status`, in a Production
++    file whose postings end on `seen` (April 20). June's Production (May 15 to June 5) holds only other claims, so the
++    claim's newest status is the one of `seen`: 51 days old on June 10. With `ar_status`, an A/R of `ar_day` lists the claim
++    with that status."""
++    lk = F.link_no(n)
++    april = [charge(lk, cpt="99213", amount=150, patient=_name(n), svc=svc, posted=svc + dt.timedelta(days=2), status=status)]
++    april += activity(seen, n + 50)
++    load(s, lg, tmp_path, april)
++    ar = ([F.ar_row(claim=F.claim_id(n), link=lk, status=ar_status, current=150, aging=ar_day, svc=svc, patient=_name(n))]
++          if ar_status else None)
++    load(s, lg, tmp_path, activity(D(2026, 6, 5), n + 60, lag=10) + activity(D(2026, 5, 20), n + 70, lag=5), ar)
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("status,word", [("Rejected", "Rejected"), ("Batched for Printing", "Batched for Printing")])
++def test_NA7_an_old_rejected_or_unsent_status_is_listed_as_never_answered(tmp_path, kind, monkeypatch, status, word):
++    """EMA claim 312: Blue Cross's 99213 of April 6 ($150), charged April 8, which EMA called Rejected (or left in its print
++    batch) in April's Production. No report since shows the claim, no 835 answers it and nothing is posted on it. On June
++    10 the status is 51 days old: the rejected and not-sent checks list a status only while it is 14 days old or less, and
++    Production's check skipped those classes at any age, so the claim was on no list. It is listed as never answered, with
++    what EMA last called it and when, and dated by the first-filing limit: as far as EMA shows it never reached the payer,
++    so the payer's appeal window does not run past that limit. The drawer's step says to read why EMA held it, check the
++    payer's portal and send it as a new claim."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _rejected_world(s, lg, tmp_path, n=312, svc=D(2026, 4, 6), status=status)
++    run(s, lg)
++    got = chases(s)
++    key = f"link:{F.link_no(312)}"
++    assert key in got, f"no list holds EMA claim 312 (an old {status} status): {sorted(got)}"
++    f = got[key]
++    assert f["signal"] == "NO_ANSWER" and f["work_state"] == "work_now", (f["signal"], f["work_state"], f["state_rule"])
++    assert f["finding_id"] == _fid("EMA_OPEN_CLAIM", key)
++    ev = json.loads(f["evidence"])
++    assert ev["ema_status"] == word and ev["status_as_of"] == "2026-04-20" and ev["never_reached"] is True, ev
++    file_by, _limit = ec._filing(BCBS, "commercial", "2026-04-06", BCP)
++    assert f["appeal_deadline"] == file_by, (f["appeal_deadline"], file_by)
++    assert f"EMA last called this claim {word} on 2026-04-20" in (f["hint"] or ""), f["hint"]
++    assert f["expected_cents"] is None or f["expected_cents"] <= 15000
++    from remitwatch import story
++    s.conn.row_factory = None
++    nxt = story.explain(s.conn, f["finding_id"], today=TODAY)["next_step"]
++    assert nxt["action"].startswith(f"EMA last called this claim {word} on Apr 20, 2026"), nxt["action"]
++    assert any("new claim (frequency 1)" in x for x in nxt["steps"]), nxt["steps"]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("status,signal", [("Rejected", "REJECTED_PRE_PAYER"), ("Batched for Printing", "NOT_SENT")])
++def test_NA7_control_a_fresh_status_stays_with_its_own_check_and_is_listed_once(tmp_path, kind, monkeypatch, status, signal):
++    """Control: the same claim, and an A/R of June 1 that still calls it Rejected (or in the print batch). The status is 9
++    days old: the rejected check (or the not-sent check) lists it, once, and Production's check leaves it to that check."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _rejected_world(s, lg, tmp_path, n=313, svc=D(2026, 4, 6), status=status, ar_status=status)
++    run(s, lg)
++    mine = [r for r in chases(s).values() if r["ema_link"] == F.link_no(313) or r["patient_control_number"] == F.claim_id(313)]
++    assert [(r["signal"], r["work_state"]) for r in mine] == [(signal, "work_now")], [(r["signal"], r["work_state"]) for r in mine]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA7_an_old_rejected_status_past_the_filing_limit_is_listed_as_expired(tmp_path, kind, monkeypatch):
++    """EMA claim 314: Blue Cross's 99213 of March 2, which EMA called Rejected on April 20 (charged March 4). Its first-filing
++    limit passed before June 10. It never reached the payer as far as EMA shows, so nothing runs past that limit: the item
++    is on record, dated by the limit and past it (lost to the deadline, on the scoreboard), never on Work now and never on no
++    list at all."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _rejected_world(s, lg, tmp_path, n=314, svc=D(2026, 3, 2))
++    run(s, lg)
++    file_by, _limit = ec._filing(BCBS, "commercial", "2026-03-02", BCP)
++    assert file_by < TODAY, file_by
++    f = chases(s).get(f"link:{F.link_no(314)}")
++    assert f is not None and f["signal"] == "NO_ANSWER", sorted(chases(s))
++    assert f["appeal_deadline"] == file_by and f["work_state"] == "expired", (f["appeal_deadline"], f["work_state"], f["state_rule"])
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA7_an_old_rejected_claim_sent_again_and_paid_is_on_no_list(tmp_path, kind, monkeypatch):
++    """Guard: claim 315 was called Rejected on April 20, sent again, and Blue Cross paid it: EMA posted the payment on May 28.
++    The claim is answered: no item."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    lk = F.link_no(315)
++    svc = D(2026, 4, 6)
++    _rejected_world(s, lg, tmp_path, n=315, svc=svc)
++    load(s, lg, tmp_path, [pay(lk, "PAPER-315", 80, patient=_name(315), svc=svc, posted=D(2026, 5, 28)),
++                           adj(lk, "CO-45", 70, patient=_name(315), svc=svc, posted=D(2026, 5, 28), contractual=True)]
++         + activity(D(2026, 6, 6), 380))
++    run(s, lg)
++    assert not [r for r in chases(s).values() if r["ema_link"] == lk], sorted(chases(s))
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA7_the_rejected_item_becomes_the_never_answered_item_and_keeps_the_persons_work(tmp_path, kind, monkeypatch):
++    """EMA claim 316, called Rejected on April 20. On April 25 the rejected check lists it (the status is 5 days old) and a
++    biller marks it Started. On June 10 the status is 51 days old: Production's check lists it under the same id (the work
++    follows the claim between the checks), the person's Started stays, and the step names what EMA last called it."""
++    from remitwatch import actions
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    lk = F.link_no(316)
++    svc = D(2026, 4, 6)
++    load(s, lg, tmp_path, [charge(lk, cpt="99213", amount=150, patient=_name(316), svc=svc, posted=D(2026, 4, 8), status="Rejected")]
++         + activity(D(2026, 4, 20), 366))
++    run(s, lg, "2026-04-25")
++    first = chases(s).get(f"link:{lk}")
++    assert first is not None and first["signal"] == "REJECTED_PRE_PAYER", sorted(chases(s))
++    assert actions.apply_status(s.conn, first["finding_id"], "in_progress", "Reading the rejection", actor="Biller One")
++    s.conn.commit()
++    load(s, lg, tmp_path, activity(D(2026, 6, 5), 376) + activity(D(2026, 5, 20), 386))
++    run(s, lg)
++    now = chases(s).get(f"link:{lk}")
++    assert now is not None and now["finding_id"] == first["finding_id"], sorted(chases(s))
++    assert now["signal"] == "NO_ANSWER" and now["status"] == "in_progress", (now["signal"], now["status"])
++    assert json.loads(now["evidence"])["ema_status"] == "Rejected"
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA7_an_old_rejected_status_never_waits_for_the_payers_usual_answer_time(tmp_path, kind, monkeypatch):
++    """EMA claim 317: Blue Cross's 99213 of May 6, charged May 8 and called Rejected in the Production of May 10. On June 10
++    that status is 31 days old, so the rejected check no longer lists it, while a claim the payer has waits 45 days from
++    its charge (June 22) before Production's check calls it unanswered. A claim that never reached the payer has no answer
++    to wait for: it is listed now, never left on no list until June 22."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _rejected_world(s, lg, tmp_path, n=317, svc=D(2026, 5, 6), seen=D(2026, 5, 10))
++    run(s, lg)
++    f = chases(s).get(f"link:{F.link_no(317)}")
++    assert f is not None and (f["signal"], f["work_state"]) == ("NO_ANSWER", "work_now"), sorted(chases(s))
++    ev = json.loads(f["evidence"])
++    assert ev["status_as_of"] == "2026-05-10" and ev["answer_due"] == "2026-05-25", ev
++    lg.close()
++    s.close()
+-- 
+2.43.0
+

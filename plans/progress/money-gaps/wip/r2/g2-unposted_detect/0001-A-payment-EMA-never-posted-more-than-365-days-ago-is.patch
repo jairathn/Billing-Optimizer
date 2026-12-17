@@ -1,0 +1,196 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 17:36:11 +0000
+Subject: [PATCH] A payment EMA never posted more than 365 days ago is listed
+ while Production covers it
+
+The billers saw no "Post the payment" item for a payment older than 365 days, even when EMA's Production report
+reached back past it and showed EMA never posted it; the weekly self-audit counted that money as a gap. C4 now
+judges every payment from Production's first posting when that is older than 365 days, never before Jan 1, 2025
+(the audit's population). A payment paid before Production's first posting is still not judged (NP1).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |  8 +++
+ remitwatch/ema_checks.py           | 22 ++++++-
+ tests/test_detect_unposted_more.py | 98 ++++++++++++++++++++++++++++++
+ 3 files changed, 125 insertions(+), 3 deletions(-)
+ create mode 100644 tests/test_detect_unposted_more.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index b30599cbf1833b87c02c12735e01a6388a3fba73..b04c5b749c41c10a629c7fa68523550c659a377d 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -630,6 +630,14 @@ is under way, and its answer may be a refund instead of a posting. A person's Se
+ works what the person sent. A Sent the person then set back to To do ends nothing: To do shows the check again, and a
+ Started after that keeps it. Only a Sent after the To do (or a fax sent through the app after it) ends the check again.
+ 
++### Which payments the "Post the payment" check judges (Dec 17, 2026)
++
++Detection judges an 835 payment for "Post the payment" only where EMA's Production report can show whether EMA posted it:
++
++- Every payment inside the span Production covers. That is the last 365 days, or from Production's first posting when
++  the report reaches back further, never before Jan 1, 2025 (the same population the weekly self-audit measures). A
++  payment paid before Production's first posting is not judged: EMA may have posted it before the report starts.
++
+ ### Skin substitutes (the label, and the owner's policy)
+ 
+ Every item that involves a skin substitute carries a quiet "Skin substitute" label beside its code: first on the Work row's
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..978c189f7fd3319f8d023f7dbec68b63a6ac5c47 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -116,6 +116,7 @@ ALERT_FEED_GAP_CENTS, ALERT_FEED_GAP_CHECKS = 200_000, 2
+ # C4
+ UNPOSTED_MIN_CENTS = 100
+ UNPOSTED_DAYS = 365
++UNPOSTED_FROM = "2025-01-01"        # C4 never judges a payment before the population the owner's gates measure (selfcheck.SERVICE_FROM)
+ UNPOSTED_SERVICE_LAG = 21
+ UNPOSTED_POSTED = (-3, 21)
+ UNPOSTED_HIGH = 100_000
+@@ -1027,11 +1028,26 @@ def _proto(signal: str, category: str, severity: str, actionable: str, title: st
+     return out
+ 
+ 
++def _unposted_since(conn: sqlite3.Connection, t: str) -> str:
++    """The first payment day C4 judges: 365 days back, or Production's first posting when that is older (the earliest day
++    any EMA check was first posted: from then on its silence on a payment proves EMA never posted it, as the weekly
++    self-audit reads it), never before UNPOSTED_FROM (the money-gaps catalog's NP1: a payment older than 365 days inside
++    Production's span was on no list while the audit counted it)."""
++    since = _add(t, -UNPOSTED_DAYS) or t
++    first = conn.execute("SELECT MIN(first_posted) FROM ema_checks WHERE COALESCE(first_posted, '') <> ''").fetchone()[0] \
++        if _table(conn, "ema_checks") else None
++    first = str(first or "")[:10]
++    if first and first < since:
++        since = max(first, UNPOSTED_FROM)
++    return since
++
++
+ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save: bool = True,
+                     taken: dict | None = None, gone: dict | None = None) -> list[dict]:
+     """C4: the 835 payments EMA did not post. One REMIT_NOT_POSTED item per 835 payment (not superseded) dated within 365
+-    days that Production covers (a current service-date box holding every claim's service date with an as_of at least
+-    21 days after the payment, or posted-date boxes covering 3 days before to 21 days after it), when either:
++    days, or since Production's first posting when that is older (never before 2025: _unposted_since), that Production
++    covers (a current service-date box holding every claim's service date with an as_of at least 21 days after the
++    payment, or posted-date boxes covering 3 days before to 21 days after it), when either:
+       - its trace matches no EMA check exactly or loosely, its claims paid over $1, and C1 did not pair it with a
+         misnumbered EMA check ("not posted in EMA"); or
+       - EMA posted less under it than its claims paid (CLP04, never the deposit) by $25 or more ("posted short").
+@@ -1091,7 +1107,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             conn.commit()
+         return []
+     boxes = fr["boxes"]
+-    since = _add(t, -UNPOSTED_DAYS)
++    since = _unposted_since(conn, t)
+     _unmatched_traces(conn)
+     bonus = _bonus_payments(conn)
+     bonus_tks: list[str] = []           # the bonus checks this run judged: an item an earlier release listed leaves on purpose
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3fd89db2be4a0c973603a4bee4457eb92ae10d42
+--- /dev/null
++++ b/tests/test_detect_unposted_more.py
+@@ -0,0 +1,98 @@
++"""
++Round 2 of the money-gaps work on payments EMA never posted, detection's side (C4, ema_checks.unposted_remits, with its
++claim-by-claim reading K8, ema_checks._claims_unposted, and the self-check's vanished check for its items). Each case is
++a way an 835 payment EMA never posted, in whole or in part, landed on no list while the weekly self-audit counted it
++(plans/progress/money-gaps.md, the NP findings):
++
++  NP1   C4 judged only the last 365 days, while the audit judges every payment in the span Production covers. C4 now
++        judges from Production's first posting when that is older, never before 2025 (the audit's population).
++
++Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
++(the server's file store and the serverless compact image) run the same detection.
++"""
++from __future__ import annotations
++
++import datetime as dt
++
++from remitwatch import ema_checks as ec
++from remitwatch import selfcheck as sc
++from tests import ema_fixtures as F
++from tests.test_guard_unposted_claims import (_env, charge, kind, later, ln, load, pairs, pay, remit, run,  # noqa: F401
++                                              summary, unposted, world)
++from tests.test_unposted_list_fixes import listed, said
++
++D = dt.date
++
++
++def got(store, tk):
++    """What the lists show of this payment's item: (state rule, amount)."""
++    return [(f["state_rule"], f["shortfall_cents"]) for f in listed(store, tk)]
++
++
++# ------------------------------------------------------------------------- NP1: every payment in Production's span
++def _old_world(store, *, first_posted=D(2025, 3, 7), paid_on="2025-03-20", svc=D(2025, 3, 3)):
++    """Production's first posting is `first_posted` (a check EMA posted for claim 1); EMA never posted claim 2's $90 paid
++    on `paid_on` for a visit of `svc`. Production reaches 2026-05-01. Returns the unposted payment's key and EMA's rows."""
++    s = svc.isoformat()
++    remit(store, trace=F.check_no(1), paid_on=(first_posted - dt.timedelta(days=2)).isoformat(),
++          claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 80, [("CO", "45", 70)], svc=s)]}])
++    tk = remit(store, trace=F.check_no(2), paid_on=paid_on,
++               claims=[{"pcn": F.claim_id(2), "last": F.x12_name(1)[0], "first": F.x12_name(1)[1],
++                        "lines": [ln("99213", 150, 90, [("CO", "45", 60)], svc=s)]}])
++    rows = [charge(F.link_no(1), svc=svc), pay(F.link_no(1), F.check_no(1), 80, svc=svc, posted=first_posted),
++            charge(F.link_no(2), svc=svc, patient=1), later()]
++    return tk, rows, pairs(1) + [F.ar_row(claim=F.claim_id(2), link=F.link_no(2), patient=1, svc=svc, current=0,
++                                          aging=D(2026, 4, 25))]
++
++
++def test_a_payment_older_than_365_days_inside_productions_span_is_listed(world, tmp_path):
++    """Production's first posting is 2025-03-07 and today is 2026-05-03. EMA never posted claim 2's $90, paid 2025-03-20:
++    C4 looked back only 365 days and made no item, while the audit counted the $90 as a gap. Production holds EMA's
++    postings from 2025-03-07 on, so its silence on this payment proves EMA never posted it: listed, post the payment."""
++    store, lg = world
++    tk, rows, ar = _old_world(store)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert got(store, tk) == [("post_payment", 9000)], said(store, tk)
++    assert summary(store)["cents"] == 9000
++
++
++def test_a_recent_payment_ema_never_posted_is_listed_as_before(world, tmp_path):
++    """Control: the same payment paid 2026-03-20 (inside 365 days) is listed, as it always was."""
++    store, lg = world
++    tk, rows, ar = _old_world(store, paid_on="2026-03-20", svc=D(2026, 3, 2))
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert got(store, tk) == [("post_payment", 9000)], said(store, tk)
++
++
++def test_a_payment_paid_before_productions_first_posting_is_not_judged(world, tmp_path):
++    """A payment paid before the first posting Production holds (2025-03-05, before 2025-03-07) and older than 365 days:
++    EMA may have posted it before the report starts, so its silence proves nothing. No item (the audit counts it as money
++    it cannot check)."""
++    store, lg = world
++    tk, rows, ar = _old_world(store, paid_on="2025-03-05")
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert unposted(store, tk) == [], said(store, tk)
++
++
++def test_productions_span_never_reaches_before_2025(world, tmp_path):
++    """Production's first posting is 2024-11-10. EMA never posted a payment of 2024-12-01: before the population the
++    owner's gates measure (services from 2025 on), never judged. One of 2025-01-15 is."""
++    store, lg = world
++    tk, rows, ar = _old_world(store, first_posted=D(2024, 11, 10), paid_on="2024-12-01", svc=D(2024, 11, 20))
++    tk2 = remit(store, trace="880000777", paid_on="2025-01-15",
++                claims=[{"pcn": F.claim_id(3), "last": F.x12_name(2)[0], "first": F.x12_name(2)[1],
++                         "lines": [ln("99213", 150, 70, [("CO", "45", 80)], svc="2025-01-06")]}])
++    rows += [charge(F.link_no(3), svc=D(2025, 1, 6), patient=2)]
++    ar += [F.ar_row(claim=F.claim_id(3), link=F.link_no(3), patient=2, svc=D(2025, 1, 6), current=0, aging=D(2026, 4, 25))]
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert unposted(store, tk) == [], said(store, tk)
++    assert got(store, tk2) == [("post_payment", 7000)], said(store, tk2)
++
++
++def test_c4s_floor_is_the_population_the_audit_measures():
++    """C4's floor is the audit's: services from 2025 on (selfcheck.SERVICE_FROM)."""
++    assert ec.UNPOSTED_FROM == sc.SERVICE_FROM
+-- 
+2.43.0
+

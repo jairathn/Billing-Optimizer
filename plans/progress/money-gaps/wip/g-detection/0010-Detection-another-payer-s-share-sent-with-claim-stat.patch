@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 14:15:14 +0000
-Subject: [PATCH 10/21] Detection: another payer's share sent with claim status
+Subject: [PATCH 10/23] Detection: another payer's share sent with claim status
  1 alone reads as the same share sent with claim status 2 (DN2 third review)
 
 684a1d1 left a supplement's share sent with claim status 1 after the denying payer's answer out of what the denial is

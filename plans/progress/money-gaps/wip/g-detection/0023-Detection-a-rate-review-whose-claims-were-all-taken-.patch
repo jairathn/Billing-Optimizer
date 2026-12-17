@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 17:44:03 +0000
+Subject: [PATCH 23/23] Detection: a rate review whose claims were all taken
+ back says it was not closed as paid, true when a person marked it Lost or Let
+ go (gate L1)
+
+What the biller saw: a worked routine-rate review whose every claim the payer took back, paying no more on any of them
+since, stays as the person left it with a note. The note said 'Nothing was recovered, so it was not closed.' On a review
+the person had marked Lost or Let go that is untrue: the person closed it. The note now says 'Nothing was recovered, so it
+was not closed as paid', which holds for a review left Started, Sent, Lost or Let go. The rule is unchanged: nothing closes
+such a review as paid, and each takeback is worked on the claim's own item. The docstring and docs/OPERATIONS.md say the
+same.
+
+Test: the hint's words pinned for all four statuses, nothing paid since or paid again for less, and the six-claim review,
+on the file store, the compact store and the image. 27 cases fail with the old words.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   |  2 +-
+ remitwatch/detect.py                 | 10 +++++-----
+ tests/test_detect_more_money_gaps.py |  6 ++++--
+ 3 files changed, 10 insertions(+), 8 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index bbea4180f3160449f987701bd5c76140a08a512e..c0331c0528e5c2e507f7ce46d382cc2e378ee3ef 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1189,7 +1189,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+ 6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
+    share paid back by payer, and the downcoding rate per payer over time.
+ 
+-Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. An answer the payer made after another payer's (reason 22 or 23 on it, as a supplement paying its share with claim status 1 sends), where another payer answered the same service, is a second payer's share and is never called short, as an answer sent as secondary is not. A payer's own answer with reason 23 and no other payer's answer of the service on file is rated as any. So is one where the other payer's only answer paid nothing and said another payer pays first (reason 22), when that $0 answer's denial closes on this payment: the payment came after it and is half of what the denial is worth or more, or the denial has no amount to measure it by. Where that denial stays listed instead (the payment is under half of it, or came before it), the payment is a second payer's share and is not rated: the denial alone is listed, with its 'Check first' step where the payment came after it, so one service is never on two items that contradict each other. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. A claim already past its due date when it is found is not added, as no one-off finding of it would be made. The finding's note says how many lines it leaves out this way. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers. When the payer pays more on every claim of a review you marked Started or Sent, the review closes as paid by itself, with what the payer added recorded as recovered and the newest of those payments (its claim and trace) as its proof; what is still short on a claim is listed on that payment's own item. When the payer instead takes back the payment of every claim of the review and pays no more on any of them than it first did, nothing was recovered and the review is not closed: it stays as you marked it, with a note saying so, and each takeback is worked on the claim's own item.
++Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. An answer the payer made after another payer's (reason 22 or 23 on it, as a supplement paying its share with claim status 1 sends), where another payer answered the same service, is a second payer's share and is never called short, as an answer sent as secondary is not. A payer's own answer with reason 23 and no other payer's answer of the service on file is rated as any. So is one where the other payer's only answer paid nothing and said another payer pays first (reason 22), when that $0 answer's denial closes on this payment: the payment came after it and is half of what the denial is worth or more, or the denial has no amount to measure it by. Where that denial stays listed instead (the payment is under half of it, or came before it), the payment is a second payer's share and is not rated: the denial alone is listed, with its 'Check first' step where the payment came after it, so one service is never on two items that contradict each other. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. A claim already past its due date when it is found is not added, as no one-off finding of it would be made. The finding's note says how many lines it leaves out this way. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers. When the payer pays more on every claim of a review you marked Started or Sent, the review closes as paid by itself, with what the payer added recorded as recovered and the newest of those payments (its claim and trace) as its proof; what is still short on a claim is listed on that payment's own item. When the payer instead takes back the payment of every claim of the review and pays no more on any of them than it first did, nothing was recovered and the review is not closed as paid: it stays as you marked it (Started, Sent, Lost or Let go), with a note saying so, and each takeback is worked on the claim's own item.
+ 
+ Contract findings (Anthem commercial visits at 59 to 72 percent of Medicare, Medicare Advantage below Medicare) and payment fees go to the practice administrator, not the billers.
+ 
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index a896bfa4bfc053ba35acde552fc8114b7ec2f383..f62bd0085e0514ea9cec67f761843de3ae70464f 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -5933,8 +5933,8 @@ class Detector:
+         """A worked routine-rate review every claim of which the payer took back or paid more since: listed closed, the
+         claims named (evidence left), its recovery what the payer's money on them rose by, as a repricing request whose
+         every claim was repriced is (emit_old_schedules). Where that money did not rise (every claim taken back, none paid
+-        more than it first was) nothing was recovered: the review is not closed and keeps the person's status, its hint
+-        saying so."""
++        more than it first was) nothing was recovered: the review is not closed as paid and keeps the person's status
++        (Started, Sent, Lost or Let go), its hint saying so in words true of each (gate L1)."""
+         self._emit_pattern(kp, lines, w.get("usual_cents"), w.get("note") or "", w.get("continues"), left=left)
+         f = self.findings.get(_fid("SECOND_RATE", *kp))
+         if f is None:
+@@ -5943,13 +5943,13 @@ class Detector:
+         back = sum(max(int(x[4] or 0) - paid.get(x[3], 0), 0) for x in left)
+         if back <= 0:
+             # every claim was taken back (in full or in part) and none pays more than it first did: nothing was recovered,
+-            # so nothing closes it (a closure would name no payment: selfcheck.has_proof failed on it every run and held
++            # so nothing closes it as paid (a closure would name no payment: selfcheck.has_proof failed on it every run and held
+             # every automatic closure of the practice, gate N1). It stays as the person left it, its claims named as taken
+             # back (evidence left); each takeback is worked on its own item (the denial it answered, a TAKEBACK item, or the
+             # payer's new answer)
+             words = ("Every claim of this review was taken back since, and the payer pays no more on any of them than it first "
+-                     "did. Nothing was recovered, so it was not closed. Each claim's own item shows what the payer did: check "
+-                     "there before asking the payer about this review")
++                     "did. Nothing was recovered, so it was not closed as paid. Each claim's own item shows what the payer did: "
++                     "check there before asking the payer about this review")
+             f["hint"] = words + (f". {f['hint']}" if f.get("hint") else "")
+             return
+         when = max((e[0] for l in lines for e in self._events_of((bill_of(l.get("patient_control_number")), l.get("procedure_code"),
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index d4f13d3dade7a83f04ecbdc1156ae91b926ed7ce..7d0b6240c3ce862c22406394289d88138619c513 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -678,9 +678,11 @@ def test_a_worked_review_whose_claims_were_all_paid_more_since_closes_with_its_p
+     assert open_ == [("UNDERPAID_VS_OWN_RATE", rest)], open_
+ 
+ 
++# the words hold for every status a person may have left: a review marked Lost or Let go is closed, by that person, never as
++# paid (gate L1: 'so it was not closed' was untrue of those)
+ TAKEN_BACK_HINT = ("Every claim of this review was taken back since, and the payer pays no more on any of them than it first did. "
+-                   "Nothing was recovered, so it was not closed. Each claim's own item shows what the payer did: check there before "
+-                   "asking the payer about this review")
++                   "Nothing was recovered, so it was not closed as paid. Each claim's own item shows what the payer did: check there "
++                   "before asking the payer about this review")
+ 
+ 
+ @pytest.mark.parametrize("status, state", [("in_progress", "work_now"), ("appealed", "waiting"), ("lost", "accepted"),
+-- 
+2.43.0
+
