@@ -58,6 +58,31 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
+## Resume here, 17 Dec (release 2's redo, session on `claude/epic-davinci-imb6tj`): save first, every time
+
+**The rule (after a loss):** the session of 16 and 17 Dec restored the 15 Dec save, ran round B, the rest of the list and
+the first merge, pushed nothing, and lost all of it when the session moved to a new container on 17 Dec (only what was
+pushed survives a new container; two earlier restarts had kept the disk, which is no guarantee). The owner: "That work
+loss is unacceptable." So, from the first hour of any session that builds in worktrees:
+- Start `wip/autosave.sh` (its header gives the settings): at once and every 15 minutes it saves every worktree with
+  save.sh and save_r2.sh (commits, and work in hand as uncommitted.diff), copies the named runs' journals to
+  results/journals/, runs the push checks on the lines the save adds, and pushes to the work branch only when all are
+  clean. A blocked save writes its reason to the FLAG file: read it at every notification.
+- Add each new workflow's run id to RUNS (restart the loop) so its journal is kept; never the 837 fetch runs (their
+  prompts carry the private namespace id).
+- In a new container: `git fetch origin claude/epic-davinci-imb6tj && git checkout -B wip/money-gaps FETCH_HEAD`, then
+  `bash plans/progress/money-gaps/wip/apply.sh .claude/worktrees` and `bash plans/progress/money-gaps/wip/apply_r2.sh
+  .claude/worktrees` (the worktrees made at release 1's code: the two detection groups, critic5, release 1's leftovers,
+  and merge/r2 from its bundle). Workflow journals in results/journals/ say which agents finished and what they returned.
+
+**Where the redo stands** (started 17:30 UTC on 17 Dec; what survived of the lost runs: wip/results/lost_17dec.md; the
+scripts and args: wip/scratch/workflows/r2_round_1217.js, merge_r2.js, r2b2_args.json, r2rest2_args.json, r2a2_args.json):
+round B's redo (detection answers M1, L1, L2; denials and unanswered reviewed afresh; second_detect and r2_unposted kept
+at their gates: their reviews of 16 Dec accepted the same content), the rest of the list built again (unposted_detect,
+unanswered_detect, second_audit_b, critic5, r1_leftovers), and the takebacks merge into merge/r2 again. The private copy is
+rebuilt from the 15 Dec download (the five files match store_image.sha256), and the 837s are fetched again (5,970 claim
+files listed on 17 Dec).
+
 ## Resume here, 15 Dec (release 2, stopped at 04:24 UTC on the owner's word): where each group stands, the next command
 
 The owner: "At 93% usage, you need to get to a good stopping point, and prep your handoff for the next Claude to take

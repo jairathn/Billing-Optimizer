@@ -33,6 +33,16 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
+### Now (17 Dec 2026, 18:00 UTC, session on `claude/epic-davinci-imb6tj`): release 2 is being redone after a loss; save first
+
+**Start here.** Release 1 is still what main and both sites run (09a34ee1). The session of 16 and 17 Dec worked on
+release 2 for two days without pushing and lost all of it when the session moved to a new container. The owner: "That work
+loss is unacceptable." The owner chose to redo it from the 15 Dec save, which is under way on `claude/epic-davinci-imb6tj`.
+**Rule for every session that builds in worktrees: start plans/progress/money-gaps/wip/autosave.sh in the first hour.** It
+saves every worktree and the runs' journals every 15 minutes and pushes after the privacy checks. How to start it, how to
+restore in a new container, and where the redo stands: plans/progress/money-gaps.md, "Resume here, 17 Dec". The block
+below (15 Dec) still holds for everything else.
+
 ### Now (15 Dec 2026, 04:40 UTC, session on `claude/serene-rubin-kr4sui`): release 1 is live; release 2 stopped at a clean point for the usage limit
 
 **Start here.** Release 1 is on main (09a34ee1, the block below) and both sites run it (the server's /api/health
