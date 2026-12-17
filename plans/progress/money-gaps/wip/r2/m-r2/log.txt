@@ -1,3 +1,33 @@
+b588ab50ab2082e582de51c6816f6c8ce6c3f208 92e8a68ad312fbfb8f6e90882924806797a283a8
+Docs: the takeback rules merged from g-takebacks, in OPERATIONS and the audit's new-rules words
+
+The first merge of release 2 brought in the takebacks review's audit rules. The branch documented only two of them
+(another payer's first answer onto the patient, and a second payer's share that stays counted). This commit adds the
+rest, in plain words, where each rule is described.
+
+- docs/OPERATIONS.md, the weekly audit's "Money on the table", Takebacks bullet: a usual amount is one unit's and a
+  payment is worth every unit it paid; a repayment taken back again is no repayment; an answer after another payer's
+  (CARC 22 or 23) never sets the price (takebacks-1, takebacks-3, TB9). A service paid again under the code that
+  replaced it, or billed again on another bill, is paid again (TB9). One service filed under two codes is one
+  takeback, and two services of one day are never merged (TB14). Money paid again off the 835 feed settles a line only
+  at 95% of its worth (takebacks-5). A takeback of a payment no 835 on file carries is counted; a payer is told by its
+  payer id, else its name, never the filing indicator; two ids under two names are two payers unless the reversal
+  names the payment's claim number within one company (takebacks-2). A missing filing indicator or payer name never
+  stops the audit (takebacks-6). A second payer's share owed nothing after the first payer's denial is the denial's
+  money (TB15). A takeback answered again with a standing $0 denial is the denial's money when the denial rule sizes
+  it, CO-42 or B6 alone included; PR-204 or PR-96 is the patient's (TB10, with the merge's fix). The sentence "Dated
+  by the window of the payer that took it back" is replaced by what the code does since takebacks-2: dated by the
+  window of the whole payment the newest takeback took, the later line key breaking a tie on one day. The holdings by
+  the other keys are named.
+- remitwatch/selfcheck.py: NEW_RULES_WORDS["4"] names the takeback rules that can count a line the earlier rules did
+  not, and the comment above AUDIT_VERSION lists them. AUDIT_VERSION stays "4", as the task asks. Version 4 is
+  already on main, so live audits will not announce these words: raising it is the release's decision.
+- docs/TROUBLESHOOTING.md, "A large AUDIT_GAPS alert after a release": the same clauses, so that
+  tests/test_docs.py finds every rule the alert names. Break check: removing one clause makes that test fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 92e8a68ad312fbfb8f6e90882924806797a283a8 5a4e0ae9d89814f2c7e0f776f2405add15153654 e16a5f42e98058bd8ccac9972b0363df7e1da5e9
 Merge g-takebacks: the weekly audit's takeback rules (release 2, first merge)
 

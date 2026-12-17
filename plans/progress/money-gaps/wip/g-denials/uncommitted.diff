@@ -1,0 +1,185 @@
+diff --git a/remitwatch/ask_query.py b/remitwatch/ask_query.py
+index 327018e530bf68df4399baf00d0f369ae10d8eb3..26efec15d6bb2c4e9de3c7c0d0931a52ede95cdc 100644
+--- a/remitwatch/ask_query.py
++++ b/remitwatch/ask_query.py
+@@ -88,6 +88,7 @@ TABLES = {
+     "line_handling": "How each 835 line was handled by the rules.",
+     "line_links": "835 lines linked to each other (reversals, corrected claims).",
+     "ledger_taken": "Takebacks the ledger matched.",
++    "ledger_reversed": "Reversals the ledger matched to the payments they took back (cents and day, by 835 line).",
+     "swing_moves": "Items moved by a release's re-check (the big-change banner).",
+     "payer_fax": "Payers' confirmed fax numbers and who confirmed them.",
+     "note_lessons": "What visit-note reviews found missing, by code.",
+diff --git a/remitwatch/cloud.py b/remitwatch/cloud.py
+index 30b85dfb825116c9b1ebd2a9f07d8ec66d797615..2f4a9f30bf98aa8e8122aea1ad97f4ea018efd79 100644
+--- a/remitwatch/cloud.py
++++ b/remitwatch/cloud.py
+@@ -1699,6 +1699,10 @@ SERVING_TABLES: list[tuple[str, str | None, str | None]] = [
+     # own lines (detect._save_taken): the drawer's proof on the copy counts what a takeback left of a payment, as the
+     # server's does (fx-ledger-r2-4). s is the copy build_serving attaches; lines is copied before this table.
+     ("ledger_taken", None, "line_key IN (SELECT line_key FROM s.lines)"),
++    # and what the payers' reversals took from them (detect._save_taken's ledger_reversed): the drawer's state on the copy
++    # reads a payment the ledger cancelled as the server's does (settled._paid_standing). No build bump: the store holds
++    # it only once a detection run of this build has made it, and that run makes the copy again
++    ("ledger_reversed", None, "line_key IN (SELECT line_key FROM s.lines)"),
+     ("ema_rows", None, "claim_id IN (SELECT patient_control_number FROM main.findings WHERE patient_control_number IS NOT NULL)"),
+     # the 837 sends of the items' bills (F3a): the story's sends and the resends that make an item's state
+     ("claims_837", CLAIMS_837_COLUMNS, BILLS_837), ("lines_837", LINES_837_COLUMNS, BILLS_837),
+@@ -1779,8 +1783,9 @@ def serving_tables(conn: sqlite3.Connection) -> list[tuple[str, str | None, str
+ 
+ 
+ # Tables the detection run makes for itself, with no schema function the empty copy could call (detect._save_taken's
+-# ledger_taken). The copy makes each as the store holds it, so a column added to one later reaches the copy too.
+-RUN_MADE = ("ledger_taken",)
++# ledger_taken and ledger_reversed). The copy makes each as the store holds it, so a column added to one later reaches the
++# copy too.
++RUN_MADE = ("ledger_taken", "ledger_reversed")
+ 
+ 
+ def build_serving(conn: sqlite3.Connection, path: str) -> int:
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index cf49a60408dbcbec59a13856544f7756ddc92d51..325a2f6fe52d10bfdef6130f931c364b7242e6cf 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -4381,8 +4381,9 @@ class Detector:
+         claim it took from only in part; 2 when the payer's own denial of the service, which the payment had answered, carries
+         it; _mark_taken_listed). A listed takeback is worked on that item, so the payment still answers the other items of the
+         service (the same money never worked twice); an unlisted one is on no item but the service's own answer, which the
+-        payment then no longer pays. Rebuilt on every run, on either kind of store (the dashboard's copy does not carry it:
+-        its states are the stored ones)."""
++        payment then no longer pays. ledger_reversed holds, the same way, what the payer's reversals took from each payment
++        (rev_took), so the states read a payment's standing as paid_cover does. Both are rebuilt on every run, on either kind
++        of store; the dashboard's copy carries their rows of its own lines (cloud.SERVING_TABLES)."""
+         per: dict[str, list] = {}
+         for p, day, cents, _entry in getattr(self, "plb_took", None) or []:
+             r = per.setdefault(p["line_key"], [0, ""])
+@@ -4394,6 +4395,20 @@ class Detector:
+                   "listed INTEGER NOT NULL DEFAULT 0)")
+         c.executemany("INSERT INTO ledger_taken (line_key, taken_cents, taken_on, standing_cents) VALUES (?,?,?,?)",
+                       [(lk, v[0], v[1] or None, max(0, left.get(lk, 0))) for lk, v in sorted(per.items())])
++        # what the payer's reversals took from each payment (self.rev_took: a line reversal, or one sent without service
++        # lines), as this ledger paired them: by the payer's ids and names seen together on the claim, of the reversal's own
++        # amount. The states read it beside each 835 answer (states._r835 'rev_taken'), so a payment the ledger cancelled
++        # is read as cancelled there too, and one it left standing as standing (settled._paid_standing: a payer that
++        # reversed under another of its payer ids, gate review GD1-N1)
++        rev: dict[str, list] = {}
++        for p, day, cents, _entry in getattr(self, "rev_took", None) or []:
++            r = rev.setdefault(p["line_key"], [0, ""])
++            r[0] += cents
++            r[1] = max(r[1], day or "")
++        c.execute("DROP TABLE IF EXISTS ledger_reversed")
++        c.execute("CREATE TABLE ledger_reversed (line_key TEXT PRIMARY KEY, reversed_cents INTEGER, reversed_on TEXT)")
++        c.executemany("INSERT INTO ledger_reversed (line_key, reversed_cents, reversed_on) VALUES (?,?,?)",
++                      [(lk, v[0], v[1] or None) for lk, v in sorted(rev.items())])
+ 
+     def _mark_taken_listed(self) -> None:
+         """ledger_taken's 'listed' mark (_save_taken) for the payments whose takeback is now on an item: 1, an item of its own
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index b9c9316d7d5b159f5335e35031f392cf2a218385..a539f32f8b137f0c070279f9e3f5e986fc638349 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -858,6 +858,16 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
+         for part in _chunks(lkeys):
+             taken_l.update((r[0], (r[1] or 0, int(r[2] or 0))) for r in conn.execute(
+                 f"SELECT line_key, taken_cents, {listed} FROM ledger_taken WHERE line_key IN ({','.join('?' * len(part))})", part))
++    # and what the payer's reversals took from each payment, as the same ledger paired them (detect._save_taken's
++    # ledger_reversed: by the payer's ids and names seen together on the claim, of the reversal's own amount), so a
++    # payment's standing is read as detection's paid_cover reads it (settled._paid_standing). None where no detection run
++    # of this build made the table: the states' own pairing reads it then
++    rev_l: dict[str, int] | None = None
++    if _table(conn, "ledger_reversed"):
++        rev_l = {}
++        for part in _chunks(lkeys):
++            rev_l.update((r[0], int(r[1] or 0)) for r in conn.execute(
++                f"SELECT line_key, reversed_cents FROM ledger_reversed WHERE line_key IN ({','.join('?' * len(part))})", part))
+     if has_adj and (lkeys or ckeys):
+         _temp(conn, "st_lk", ["k TEXT PRIMARY KEY"], [(k,) for k in lkeys])
+         _temp(conn, "st_ck", ["k TEXT PRIMARY KEY"], [(k,) for k in ckeys])
+@@ -919,6 +929,7 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
+                          "payer_id": r[31],
+                          "taken": (taken_l.get(r[15]) or (0, False))[0] if r[15] else 0,
+                          "taken_listed": (taken_l.get(r[15]) or (0, 0))[1] if r[15] else 0,
++                         "rev_taken": None if rev_l is None else rev_l.get(r[15], 0) if r[15] else 0,
+                          "adj": adj_l.get(r[15], []) if r[15] else [], "rmk": rmk_l.get(r[15], []) if r[15] else [],
+                          "cadj": adj_c.get(r[1], []), "crmk": rmk_c.get(r[1], [])})
+         _pair_reversals(recs)
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index a1d72252627e677f039f573804f3944fc8bacd5e..cb80fb2af1e8882952c23ad60c4cd8d8e4d54526 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -2029,3 +2029,75 @@ def test_a_paid_line_reversed_since_carries_no_later_denial_and_the_resend_is_it
+     got, staff = _short_paid_then_resent(kind, "reversed")
+     assert got == [("C001", "UNDERPAID_VS_OWN_RATE", "done", "charge_moved"), ("C002", "CLAIM_DENIED_UNPAID", "done", "charge_removed")], got
+     assert staff == (1, 9000)
++
++
++# ====== DN9, a paid line's payment reversed: the states read it as detection's ledger reads it (gate review GD1-N1)
++AB = dict(payer="ANTHEM BLUE CROSS", payer_id="AB001")
++
++
++def _paid_reversed_then_resent(kind, rev: dict, rev_paid: float = -60, pay: dict = TC, repay: bool = False) -> tuple:
++    """`pay` paid the visit (C001, its claim file sent Mar 5) $60 on Mar 20 against its usual $90 on 25 lines, and a first
++    analysis lists the short payment on Apr 1. On May 1 `rev` reversed $`-rev_paid` of it on C001 (with a new payment of
++    $60 by `pay` the same day when `repay`). The visit was sent again (C002, Oct 1) and `pay` denied that claim as a whole
++    (CO-16) on Oct 15. Then a person took the charge off in EMA (newest posting Oct 20). Returns, after a second analysis
++    on Nov 22, the bill's items as (claim id's last part, signal, work state, state rule), the owner's report of staff
++    write-offs as (items, cents) and the audit's denials row."""
++    from remitwatch import settled
++    c = kind.conn
++    usual(c, payer=pay["payer"], payer_id=pay["payer_id"], n=25)
++    send(c, "K1", RA + "C001", "2026-03-05", "1", svc=TB_SVC, payer=pay["payer"])
++    remit(c, "2026-03-20", RA + "C001", [("99213", 150, 60, [("CO", "45", 90)], TB_SVC)], status="1", **pay)
++    Detector(kind.store, "d1", today="2026-04-01").run()
++    kind.reopen()
++    c = kind.conn
++    remit(c, "2026-05-01", RA + "C001", [("99213", -150, rev_paid, [("CO", "45", -150 - rev_paid)], TB_SVC)], status="22", **rev)
++    if repay:
++        remit(c, "2026-05-01", RA + "C001", [("99213", 150, 60, [("CO", "45", 90)], TB_SVC)], status="1", **pay)
++    send(c, "K2", RA + "C002", "2026-10-01", "1", svc=TB_SVC, payer=pay["payer"])
++    remit(c, "2026-10-15", RA + "C002", [("99213", 150, 0, [("CO", "16", 150)], TB_SVC)], status="4", **pay)
++    _ema(c, link=986, bill=RA, svc=TB_SVC, claim_id=RA + "C002", first_charge_posted="2026-03-05", last_posted="2026-10-20",
++         as_of="2026-11-20", person=986001)
++    c.execute("INSERT INTO ema_link_map (link, bill, claim_id, method, conflict, facility) VALUES (986, ?, ?, 'test', 0, 0)",
++              (RA, RA + "C002"))
++    c.commit()
++    Detector(kind.store, "d2", today=TODAY).run()
++    kind.reopen()
++    got = [tuple(x) for x in kind.conn.execute("""SELECT substr(patient_control_number, 10), signal, work_state, state_rule FROM findings
++                                                   WHERE patient_control_number LIKE ? AND COALESCE(stale, 0) = 0 ORDER BY 1""",
++                                               (RA + "%",))]
++    staff = settled.staff_figure(kind.conn, TODAY)
++    return got, (staff["items"], staff["cents"]), audit(kind.conn, TODAY)["rows"]["denials"]
++
++
++def test_a_paid_line_reversed_under_another_payer_id_of_the_same_payer_is_on_the_report_once(kind):
++    """GD1-N1: TESTCARE HEALTH paid the visit $60 under TC001 (a short payment, listed) and reversed it on May 1 under
++    TC002, its other payer id, by the same name. Detection's ledger joins a payer's ids and names seen together on the
++    claim, so no payment stands: the resend's whole-claim denial is C002's own item. The states read the reversal by payer
++    id only, so the short payment's item carried that denial too: both items were done as charge_removed and the owner's
++    report of staff write-offs showed two removals, $180, for one $90 charge taken off. Now the short payment's item reads
++    the payment as the ledger does (reversed): it is done as charge_moved, its money followed on C002's item, and the
++    removal is on the report once."""
++    got, staff, r = _paid_reversed_then_resent(kind, dict(payer="TESTCARE HEALTH", payer_id="TC002"))
++    assert got == [("C001", "UNDERPAID_VS_OWN_RATE", "done", "charge_moved"),
++                   ("C002", "CLAIM_DENIED_UNPAID", "done", "charge_removed")], (got, staff)
++    assert staff == (1, 9000), (got, staff)
++    assert (r["gap_n"], r["gap_cents"]) == (0, 0), r
++
++
++@pytest.mark.parametrize("shape", ["another_name_of_the_group", "another_amount"])
++def test_a_reversal_the_ledger_never_pairs_with_the_payment_leaves_it_standing_and_the_report_once(kind, shape):
++    """Guards, both the ledger's: a payment stands where detection's ledger cancels nothing, so detection settles the
++    resend's whole-claim denial by it (no item of its own) and the short payment's item carries that denial: done as
++    charge_removed, on the owner's report once ($30). 'another_name_of_the_group': the reversal came under another payer id
++    and another name of the same payer group (ANTHEM HEALTHKEEPERS for ANTHEM BLUE CROSS's payment), with no payer claim
++    number: the ledger never joins them, while the states' own pairing (by group) would read the payment reversed and lose
++    the write-off. 'another_amount': the reversal was of $50, an amount no payment on file has (trace finding T-I5): the
++    ledger cancels nothing, as another version's payment (gate review L2, its second shape). The report shows the item's
++    own amount: detection sized the Anthem item at the whole $90 once the reversal came (its rate rule reads the reversal
++    by the payer group, its ledger does not), the other at the $30 short."""
++    rev, rev_paid, pay, cents = {"another_name_of_the_group": (dict(payer="ANTHEM HEALTHKEEPERS", payer_id="AH002"), -60, AB, 9000),
++                                 "another_amount": (TC, -50, TC, 3000)}[shape]
++    got, staff, r = _paid_reversed_then_resent(kind, rev, rev_paid, pay)
++    assert got == [("C001", "UNDERPAID_VS_OWN_RATE", "done", "charge_removed")], (got, staff)
++    assert staff == (1, cents), (got, staff)
++    assert (r["gap_n"], r["gap_cents"]) == (0, 0), r
