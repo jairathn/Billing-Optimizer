@@ -1,0 +1,138 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index c7effcdfc9dd542f587c403b5a88be0b28d21bcd..0ae55b61f5751a344f65d137e610278928636613 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1168,28 +1168,50 @@ dropped.
+   the claim row beside it when a remittance delivered again gave the line a new key), on the owner's line while it is
+   open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
+ - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again:
+-  what was taken, up to what the payments left short of what the service is worth; nothing when the payments left
+-  reach half of it (paid again, or a duplicate payment returned). It is worth the usual amount of the payer that has
+-  paid it as primary since the takeback, when that is below the largest payment (paid again at the payer's own rate
+-  after an overpayment, or the right primary paid after a coordination of benefits), else the largest payment, and
+-  never more than one payment, however many times it was taken back. What a repayment leaves short of a higher usual
+-  amount is a short payment's to count, and a service both rules find is counted once, as a takeback. EMA's postings
+-  from a payer after the takeback, on a check no 835 on file carries (a paper check), count as paid again, the proof
+-  the takeback's own item closes on; a posting of an 835's check never counts twice. A check is an 835's as the check
+-  match reads its number: one EMA keyed with dashes or without its leading zeros is still that 835's, and goes by that
+-  835's date. The item closes as paid again when
+-  those payments, less what was taken from the line since, reach 95% of what was taken: a recoupment on an 835 dated
+-  after the takeback counts whatever day EMA posted it, the takeback's own recoupment posted late never does, and any
+-  other negative posting counts once posted after the first repayment (or after the takeback, when the takeback's own
+-  835 posting is on file). What the taking payer's new
+-  answer put on the patient (a deductible, a coinsurance or a copay) is the patient's to pay, and so is what another
+-  payer put there when it answered as the first payer after a first payer's payment that was taken back (the right
+-  payer was billed, and its answer is the work): a line it brings to half of its worth is counted apart in the row's
+-  note, never on the table. So is a takeback of G2211 or of a post-op visit (99024): RemitWatch does not chase these
+-  codes' takebacks. A second payer's share taken back stays counted when the first payer put the service on the
+-  patient: that is what the share pays. Dated by the window of the payer that took it back, from the day it did.
+-  Recoupments taken from whole payments (the 835's PLB WO, FB, J1) are counted in the payments' account below, not
+-  judged claim by claim, and the row says so.
++  what was taken, up to what the payments left short of what the service is worth; nothing when the payments left reach
++  half of it (paid again, or a duplicate payment returned). It is worth the usual amount of the payer that has paid it
++  as primary since the takeback, when that is below the largest payment (paid again at the payer's own rate after an
++  overpayment, or the right primary paid after a coordination of benefits), else the largest payment, and never more
++  than one payment, however many times it was taken back. A usual amount is one unit's, and a payment is worth every
++  unit it paid: a repayment for fewer units than the payment taken back leaves the other units short. A repayment its
++  payer took back again is no repayment, and its amount never sets the price. Nor does an answer processed after another
++  payer's (CARC 22 or 23): that is a second payer's share. What a repayment leaves short of a higher usual amount is a
++  short payment's to count, and a service both rules find is counted once, as a takeback. A service paid again under
++  another key is paid again too: by the one code that replaced it on the claim when the taking payer recoded it, or by
++  the same code and date on another bill of the patient since its first payment (billed again). One service a payer
++  filed under two codes (the billed code in SVC06 on some answers and not on others) is one takeback, and its
++  reprocessing written without SVC06 pays it again; two services of one day are never merged. EMA's postings from a
++  payer after the takeback, on a check no 835 on file carries (a paper check), count as paid again, the proof the
++  takeback's own item closes on; a posting of an 835's check never counts twice. A check is an 835's as the check match
++  reads its number: one EMA keyed with dashes or without its leading zeros is still that 835's, and goes by that 835's
++  date. The item closes as paid again when those payments, less what was taken from the line since, reach 95% of what
++  was taken: a recoupment on an 835 dated after the takeback counts whatever day EMA posted it, the takeback's own
++  recoupment posted late never does, and any other negative posting counts once posted after the first repayment (or
++  after the takeback, when the takeback's own 835 posting is on file). The audit settles a line paid again off the 835
++  feed at the same bar: only when all that came back reaches 95% of what the service is worth. Below it the line stays
++  counted. A takeback of a payment no 835 on file carries takes that payment as if it were on file: it is counted, never
++  dropped. In every part of the rule a payer is told from another by its payer id, else its name, never by the filing
++  indicator: a reversal that names no filing indicator, or another one, is still its payer's. Two ids under two names
++  are two payers, unless the reversal names the payment's own claim number within one payer company: then it takes that
++  payment, and the payer of that payment answers the service as the taking payer. A remittance with no filing indicator
++  or no payer name never stops the audit. What the taking payer's new answer put on the patient (a deductible, a
++  coinsurance or a copay) is the patient's to pay, and so is what another payer put there when it answered as the first
++  payer after a first payer's payment that was taken back (the right payer was billed, and its answer is the work): a
++  line it brings to half of its worth is counted apart in the row's note, never on the table. So is a takeback of G2211
++  or of a post-op visit (99024): RemitWatch does not chase these codes' takebacks. A second payer's share taken back
++  stays counted when the first payer put the service on the patient: that is what the share pays. A second payer's share
++  taken back after the first payer's standing answer denied the service, with nothing on the patient, was owed nothing:
++  the money is the first payer's denial, counted in the denials row. That holds too for a share a reversal of its
++  payer's company took by claim number. A takeback its payer answered again since with a $0 denial that stands is the
++  denial's money, counted in the denials row, when the denial rule sizes it by a usual amount (CO-42 or B6 alone counts
++  as the denial rule reads it). One answered again onto the patient (PR-204 or PR-96) is the patient's, counted apart.
++  Dated from the newest takeback, by the window of the whole payment it took (that payment's payer, its filing indicator
++  as filed and its plan), and named by that payment's payer group: a Medicare Advantage payment reversed with no filing
++  indicator is worked inside the plan's window. Dated by the takeback's own payer only when it took no payment on file.
++  Of two takebacks on the newest day, the one whose line key comes last names and dates the line. It is held by the
++  items of its own key and of the keys it was paid again, billed again or filed under. Recoupments taken from whole
++  payments (the 835's PLB WO, FB, J1) are counted in the payments' account below, not judged claim by claim, and the row
++  says so.
+ - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
+   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
+   owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 554f7f8aec3ec72575fffc76b596eb5c9b04d086..b5cd6760ae495e71107410e18293c0583a56e758 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -351,10 +351,17 @@ write-off pattern read with the modifier the line was billed with, a Medicaid se
+ Medicaid's rate, and a denial the payer priced that EMA wrote off counted, its allowed amount the patient's share only
+ as far as EMA left that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing
+ on the patient or a next payer counted as the denial of the whole line; a short payment read in its setting, and a
+-later procedure held to the payer's own share of its rate (version 4). Most were there before. Read the Data tab's
+-gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
+-this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+-dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
++later procedure held to the payer's own share of its rate; a takeback paid again under another code or on another
++bill, one service a payer filed under two codes counted as one takeback, a repayment worth every unit it paid and none
++once taken back again, an answer after another payer's never a takeback's price, a takeback of a payment no 835 on
++file carries, a takeback's payer told by its payer id or name (never by its filing indicator), a takeback dated by the
++window of the payment it took, money paid again off the 835 feed settling a takeback only at 95% of its worth, a
++second payer's share taken back after the first payer's denial counted as that denial, and a takeback its payer
++answered again with a denial counted as that denial (onto the patient, the patient's) (version 4). Most were there
++before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit
++counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with
++their charge, not in the dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on
++the table.
+ 
+ **The weekly email did not come this week, or came twice.** It goes out once per ISO week (Monday to Sunday where the
+ practice is), in the first run of the week that may send it, after that week's self-audit (`report.report_due`; meta
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index e4c221cfb7f71cb6c930cb7f868b6c6a8da55e4c..0c15635866e16f3ea98d3e6978b9161ae82b598e 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5610,9 +5610,10 @@ ON_TABLE_KINDS = ("collect", "post")
+ # Medicaid second payer's denial counted up to Medicaid's rate (AW9b, AW2, AW6c, AW8 (ii)), and a denial the payer priced
+ # that EMA wrote off counted, its allowed amount the patient's only as far as EMA left it on the patient's side; CO-42 or
+ # B6 alone on a line that brought nothing counted as the whole line's denial (step 5's denials and write-offs); a short
+-# payment read in its setting and a later procedure held to the payer's own share of the rate (SP3, SP8). A rule that
+-# only takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once;
+-# a G2211 EMA wrote off held by the question of the payer its 835 names) needs no new version.
++# payment read in its setting and a later procedure held to the payer's own share of the rate (SP3, SP8); the takebacks
++# review's rules (TB9, TB14, takebacks-1, -2, -3 and -5; TB10 and TB15 move a takeback's money to the denials row). A
++# rule that only takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills
++# counted once; a G2211 EMA wrote off held by the question of the payer its 835 names; takebacks-6) needs no new version.
+ # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
+ AUDIT_VERSION = "4"
+ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
+@@ -5632,7 +5633,15 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "where EMA posted a patient's share under the payer that denied); CO-42 or B6 alone on a line that "
+                         "brought nothing and put nothing on the patient or a next payer counted as the denial of the whole "
+                         "line; a short payment read in its setting (a facility line held to the payer's facility rate), and a "
+-                        "later procedure held to the payer's own share of its rate"}
++                        "later procedure held to the payer's own share of its rate; a takeback paid again under another "
++                        "code or on another bill, one service a payer filed under two codes counted as one takeback, a "
++                        "repayment worth every unit it paid and none once taken back again, an answer after another "
++                        "payer's never a takeback's price, a takeback of a payment no 835 on file carries, a takeback's "
++                        "payer told by its payer id or name (never by its filing indicator), a takeback dated by the "
++                        "window of the payment it took, money paid again off the 835 feed settling a takeback only at 95% "
++                        "of its worth, a second payer's share taken back after the first payer's denial counted as that "
++                        "denial, and a takeback its payer answered again with a denial counted as that denial (onto the "
++                        "patient, the patient's)"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",

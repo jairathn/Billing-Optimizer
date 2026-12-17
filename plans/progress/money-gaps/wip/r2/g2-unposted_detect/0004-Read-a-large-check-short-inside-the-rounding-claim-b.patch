@@ -1,0 +1,253 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 18:22:33 +0000
+Subject: [PATCH 4/4] Read a large check short inside the rounding claim by
+ claim (NP12)
+
+A check EMA posted short by no more than max($1, 0.5%) of it was taken as
+posted in full: $40 of one claim on a $10,000 check was on no list. A
+check short by at least $25 inside that margin is now read claim by claim
+(K8) and listed as posted short only for what its claims lack, never for
+more than the check lacks. Pennies spread over its claims and the
+vendor's fee stay rounding; a claim paid twice is an overpayment to wait
+on, as on any other check. Nothing of such a check is counted apart.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |   6 ++
+ remitwatch/ema_checks.py           |  18 ++++-
+ tests/test_detect_unposted_more.py | 118 +++++++++++++++++++++++++++++
+ 3 files changed, 139 insertions(+), 3 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 30bca8bbf532fb793b15c31dfc31e48ff17dbda0..b37522a35dd92ae4b4f14411931a9cfb16d9fe4b 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -653,6 +653,12 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+   its dollars (no_trace_n, no_trace_cents in meta ema:unposted), and the step names it. One that moved no money is counted the same way, never
+   listed as a payment that never arrived. A copy of another 835 (the same payer, date, amounts and claims) is counted
+   apart (no_trace_copy_n, no_trace_copy_cents) and never judged twice.
++- A large check EMA posted short by a little. A difference of up to $1, or 0.5% of the check, is rounding. On a
++  $10,000 check that is up to $50, which can be one claim EMA never posted. So a check short by $25 or more inside that
++  margin is now read claim by claim. It is listed as posted short only when its claims lack at least $25, and never for
++  more than the check lacks. A few cents short on many claims (none short by more than $1) stays rounding, and so does
++  the payment vendor's fee. A claim the payer paid twice, with EMA holding the other payment, is an "Overpaid" item to
++  wait on, as on any other check.
+ 
+ ### Skin substitutes (the label, and the owner's policy)
+ 
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index d1faf03f0729b5cc5da55ae4099e33bdeae2e25a..5ab7e658ccc43c19bd63d386a28679edd3d7a73e 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1171,7 +1171,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+     check) is never offset: it stays listed for what EMA lacks. A difference counts only
+     above max($1, 0.5%). An 835 EMA may have posted under a check number a spreadsheet damaged (scientific notation) is
+     not listed: it is counted apart (H7 holds a file with many of them). Needs Production at most 14 days old: an absence
+-    proves nothing otherwise. With `save`, the summary (counts and dollars) and the CSV's rows (no patient data) go to
++    proves nothing otherwise. A check EMA holds under its number short by at least SHORT_MIN but within that tolerance (a
++    large check: NP12) is read claim by claim all the same, and listed as posted short only for what its claims lack, when
++    that is at least SHORT_MIN; nothing of it is counted apart otherwise. With `save`, the summary (counts and dollars) and the CSV's rows (no patient data) go to
+     meta ema:unposted, which the dashboard's copy reads."""
+     _prepare(conn)
+     fr = freshness(conn, today)
+@@ -1297,7 +1299,13 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             summary["damaged_cents"] += paid
+             continue                    # EMA may have posted it under a number a spreadsheet changed: never itemized
+         diff = paid - posted
+-        if abs(diff) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)):
++        # a large check EMA posted short by no more than max($1, 0.5%) of it (NP12: $40 of a $10,000 check, all of it one
++        # claim's) is rounding only when its claims say so: one EMA holds under it, short by at least what an item lists,
++        # is read claim by claim (K8) and listed only for what claims lack ('inside'); pennies spread over its claims stay
++        # no item (K8's $1 floor for a claim)
++        inside = (not unmatched and not informational and diff >= SHORT_MIN and not (bonus.get(tk) or {}).get("all")
++                  and abs(diff) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)))
++        if abs(diff) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)) and not inside:
+             if beside:
+                 # the bonus left out was all the difference: EMA holds the claims' money under the check. An item an earlier
+                 # release listed for it leaves on purpose (the review of 11 Dec 2026: with no route, the self-check kept it
+@@ -1325,7 +1333,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                       "trace": trace, "posted": posted, "diff": diff, "unmatched": bool(unmatched), "left": diff, "bonus": beside,
+                       "bonus_held": 0, "bonus_maybe": maybe, "zero_only": bool(zero_only) and not unmatched,
+                       "informational": bool(informational) and diff > 0, "split": sh.get("split") if sh else None,
+-                      "own": sh["checks"] if sh else None, "blank": tk in blank})
++                      "own": sh["checks"] if sh else None, "blank": tk in blank, "inside": inside})
+     dates = _claim_dates_of(conn, [d["tk"] for d in diffs])
+     for d in diffs:
+         info = dates.get(d["tk"]) or {"svcs": [], "pcns": []}
+@@ -1402,6 +1410,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+         if j["missing"] < d["left"]:
+             d["accounted"] = d["left"] - j["missing"]
+             d["left"] = j["missing"]
++            if d.get("inside"):
++                continue                # inside the rounding: only what its claims lack is read, nothing counted apart
+             summary["accounted_n"] += 1
+             summary["accounted_cents"] += d["accounted"]
+             if j["twice"] > 0:
+@@ -1493,6 +1503,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             summary["over_n"] += 1
+             summary["over_cents"] += -d["diff"]
+             continue
++        if d.get("inside") and d.get("judged") is None:
++            continue                    # inside the rounding, and no claim on file to read: rounding, as before
+         accounted = int(d.get("accounted") or 0)        # what the payment's claims explain (K8), counted apart
+         moved = int(d.get("moved") or 0)                # a split check's money on another remittance's claims of it
+         unlinked = int(d.get("no_trace") or 0)        # an 835 with no trace: what no EMA claim on file shows missing
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index e935b9f4a94d14b4b4bcabaa2b83c2d2f9231fc2..252c13997c259de96b47ae9857fbbb0568875cad 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -13,6 +13,9 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+   NP10  An 835 with no trace number: C4 never read it. It is now judged by its claims: listed when a claim EMA has a
+         claim for lacks the money, counted (never listed) where no EMA claim is on file; copies of one such remittance
+         are one payment.
++  NP12  A large check EMA posted short by no more than max($1, 0.5%) of it was taken as posted in full, though a claim
++        lacked $40 of a $10,000 check. Such a check is now read claim by claim (K8) and listed when claims lack at
++        least $25, never for more than the check lacks; rounding pennies spread over its claims stay no item.
+ 
+ Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
+ (the server's file store and the serverless compact image) run the same detection.
+@@ -345,6 +348,8 @@ def test_an_835_with_no_trace_ema_posted_under_a_paper_number_is_posted(world, t
+     load(store, lg, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), "PAPER00090", 90), later()], pairs(1))
+     run(store)
+     assert said(store, tk) == [], said(store, tk)
++    s = summary(store)
++    assert (s["accounted_n"], s["short_n"], s["n"]) == (0, 0, 0), s
+     assert summary(store)["elsewhere_n"] == 1
+ 
+ 
+@@ -357,6 +362,8 @@ def test_an_835_with_no_trace_on_a_bill_with_no_ema_claim_is_counted_never_liste
+     run(store)
+     assert said(store, tk) == [], said(store, tk)
+     s = summary(store)
++    assert (s["accounted_n"], s["short_n"], s["n"]) == (0, 0, 0), s
++    s = summary(store)
+     assert (s["no_trace_n"], s["no_trace_cents"], s["n"]) == (1, 9000, 0), s
+ 
+ 
+@@ -369,6 +376,8 @@ def test_an_informational_835_with_no_trace_is_counted_never_listed(world, tmp_p
+     run(store)
+     assert said(store, tk) == [], said(store, tk)
+     s = summary(store)
++    assert (s["accounted_n"], s["short_n"], s["n"]) == (0, 0, 0), s
++    s = summary(store)
+     assert (s["no_trace_n"], s["no_trace_cents"], s["unfunded_n"]) == (1, 9000, 0), s
+ 
+ 
+@@ -434,3 +443,112 @@ def test_an_835_with_no_trace_that_copies_one_ema_posted_is_no_item(world, tmp_p
+     assert said(store, tk) == [] and said(store, tk2) == [], (said(store, tk), said(store, tk2))
+     s = summary(store)
+     assert (s["no_trace_copy_n"], s["no_trace_copy_cents"], s["twice_n"], s["n"]) == (1, 9000, 0, 0), s
++
++
++# -------------------------------------------------------------------- NP12: a check short by no more than its rounding
++def _big(store, tmp_path, lg, posted, *, n=20, each=500, claim_paid=None):
++    """One check of `n` claims each paid `each` dollars (claim_paid: {claim: dollars} where a claim paid other), and EMA's
++    postings under it: posted {claim: dollars} where EMA holds other than what the claim paid. Returns the payment."""
++    claim_paid = claim_paid or {}
++    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
++               claims=[{"pcn": F.claim_id(k), "lines": [ln("99213", 800, claim_paid.get(k, each),
++                                                          [("CO", "45", 800 - claim_paid.get(k, each))])]}
++                       for k in range(1, n + 1)])
++    rows = [charge(F.link_no(k), amount=800) for k in range(1, n + 1)]
++    rows += [pay(F.link_no(k), F.check_no(1), posted.get(k, claim_paid.get(k, each))) for k in range(1, n + 1)
++             if posted.get(k, claim_paid.get(k, each))]
++    load(store, lg, tmp_path, rows + [later()], pairs(*range(1, n + 1)))
++    run(store)
++    return tk
++
++
++def test_a_large_check_whose_claim_lacks_40_dollars_inside_the_rounding_is_listed(world, tmp_path):
++    """A $10,000 check of 20 claims; EMA posted all of it but $40 of claim 3 (0.4% of the check, inside max($1, 0.5%)). C4
++    took the check as posted in full, and the $40 was on no list. Read claim by claim, claim 3 lacks $40: listed as
++    posted short, naming claim 3. List and drawer show the same $40."""
++    store, lg = world
++    tk = _big(store, tmp_path, lg, {3: 460})
++    assert [a for _r, a in got(store, tk)] == [4000], said(store, tk)
++    f = listed(store, tk)[0]
++    ev = json.loads(f["evidence"])
++    assert ev.get("short") and [(m["claim"], m["cents"]) for m in ev["missing_claims"]] == [(F.claim_id(3), 4000)], ev
++    assert _drawer(store, f, "2026-05-03")["expected"] == 4000
++    s = summary(store)
++    assert (s["short_n"], s["short_cents"]) == (1, 4000), s
++
++
++def test_a_large_check_inside_the_rounding_is_never_listed_for_more_than_it_lacks(world, tmp_path):
++    """The same check, but EMA put $20 more than claim 5 paid on claim 5 and $60 less on claim 3: the check lacks $40.
++    Listed for the $40 the check lacks, never the $60 claim 3 lacks (the other $20 is on claim 5, a posting to move)."""
++    store, lg = world
++    tk = _big(store, tmp_path, lg, {3: 440, 5: 520})
++    assert [a for _r, a in got(store, tk)] == [4000], said(store, tk)
++
++
++def test_a_10000_dollar_check_short_by_80_cents_is_no_item(world, tmp_path):
++    """Guard: a $10,000 check EMA posted short by $0.80 is rounding, no item, as before."""
++    store, lg = world
++    tk = _big(store, tmp_path, lg, {3: 499.20})
++    assert said(store, tk) == [], said(store, tk)
++
++
++def test_pennies_short_on_many_claims_of_a_large_check_are_no_item(world, tmp_path):
++    """Guard: a $20,000 check of 40 claims, each posted 75 cents short ($30 in all, inside the rounding). No claim lacks
++    more than $1 (K8's floor for a claim), so it is rounding spread over the claims: no item."""
++    store, lg = world
++    tk = _big(store, tmp_path, lg, {k: 499.25 for k in range(1, 41)}, n=40)
++    assert said(store, tk) == [], said(store, tk)
++
++
++def test_a_large_check_short_by_its_fee_inside_the_rounding_is_no_item(world, tmp_path):
++    """Guard: the check is $40 short on claim 3, and the $40 is the payment vendor's fee (a PLB CS naming no claim) taken
++    from the deposit, which EMA posted. K8 reads it as the fee: no item, and nothing counted apart."""
++    store, lg = world
++    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", plb=[("CS", "VENDOR FEE", 40)],
++               claims=[{"pcn": F.claim_id(k), "lines": [ln("99213", 800, 500, [("CO", "45", 300)])]} for k in range(1, 21)])
++    rows = [charge(F.link_no(k), amount=800) for k in range(1, 21)]
++    rows += [pay(F.link_no(k), F.check_no(1), 460 if k == 3 else 500) for k in range(1, 21)]
++    load(store, lg, tmp_path, rows + [later()], pairs(*range(1, 21)))
++    run(store)
++    assert said(store, tk) == [], said(store, tk)
++    s = summary(store)
++    assert (s["accounted_n"], s["short_n"], s["n"]) == (0, 0, 0), s
++
++
++def test_a_large_check_inside_the_rounding_with_no_claims_on_file_is_no_item(world, tmp_path, monkeypatch):
++    """Guard: the same check $40 short, but its claims are not on file (nothing to read claim by claim). With no claim
++    showing money missing, a difference inside the rounding stays rounding: no item, as before. (Production is taken as
++    covering the payment: a payment with no claims is covered only by an export by posted date.)"""
++    monkeypatch.setattr(ec, "_remit_covered", lambda boxes, paid_on, svcs: "posted")
++    store, lg = world
++    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
++               claims=[{"pcn": F.claim_id(k), "lines": [ln("99213", 800, 500, [("CO", "45", 300)])]} for k in range(1, 21)])
++    for table in ("adjustments", "lines", "claims"):
++        store.conn.execute(f"DELETE FROM {table} WHERE transaction_key = ?", (tk,))
++    store.conn.commit()
++    rows = [charge(F.link_no(k), amount=800) for k in range(1, 21)]
++    rows += [pay(F.link_no(k), F.check_no(1), 460 if k == 3 else 500) for k in range(1, 21)]
++    load(store, lg, tmp_path, rows + [later()], pairs(*range(1, 21)))
++    run(store)
++    assert said(store, tk) == [], said(store, tk)
++
++
++def test_a_large_check_inside_the_rounding_whose_claim_the_payer_paid_twice_is_an_overpayment(world, tmp_path):
++    """The $9,540 check paid claim 3's $40 a second time: an earlier 835 of the payer paid the same line, and EMA holds
++    that payment, so it posted nothing of claim 3 under this check ($40 short, inside the rounding). Read claim by claim
++    it is no money to post but an overpayment to wait on, as on any other check: an 'Overpaid' item, never "post it"."""
++    store, lg = world
++    three = {"pcn": F.claim_id(3), "lines": [ln("99213", 800, 40, [("CO", "45", 760)])]}
++    remit(store, trace=F.check_no(2), paid_on="2026-03-10", claims=[three])
++    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
++               claims=[three if k == 3 else {"pcn": F.claim_id(k), "lines": [ln("99213", 800, 500, [("CO", "45", 300)])]}
++                       for k in range(1, 21)])
++    rows = [charge(F.link_no(k), amount=800) for k in range(1, 21)]
++    rows += [pay(F.link_no(3), F.check_no(2), 40, posted=D(2026, 3, 12))]
++    rows += [pay(F.link_no(k), F.check_no(1), 500) for k in range(1, 21) if k != 3]
++    load(store, lg, tmp_path, rows + [later()], pairs(*range(1, 21)))
++    run(store)
++    assert [(f["state_rule"], f["shortfall_cents"], f["title"].split(" by ")[0]) for f in unposted(store, tk)] == \
++        [("overpaid_wait", 4000, "Overpaid $40.00")], said(store, tk)
++    s = summary(store)
++    assert (s["overpaid_n"], s["overpaid_cents"], s["short_n"], s["accounted_n"]) == (1, 4000, 0, 0), s
+-- 
+2.43.0
+
