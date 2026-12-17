@@ -1,0 +1,65 @@
+#!/bin/bash
+# save_r2.sh (17 Dec): save.sh for release 2's worktrees made at release 1's code 5a4e0ae9 (the two detection groups,
+# critic5, release 1's leftovers and the merge worktree m-r2 on merge/r2), into r2/ beside this script. m-r2 is saved as a
+# git bundle (merges cannot be patches) beside its diff and messages as text.
+# Save the build agents' worktrees beside this script, a checkpoint that apply.sh makes them again from: for each
+# worktree below that exists in <folder of the worktrees>, its commits since 0a348cbd as `git format-patch` files (zero
+# commit ids and full blob ids, so a save of the same work gives the same files in any clone), and its work in hand
+# (changed files and new files, a rename as a deletion and a new file, as apply.sh counts it; new scratch files,
+# tests/test_scratch_* and *.keep, left out, though a change to a tracked file of that name is kept) as
+# uncommitted.diff, in a folder of its name here. A worktree with nothing to save keeps its folder as it was. The old
+# folder is moved aside as .old.<name> until the new one is in place: a run stopped midway puts it back, and one killed
+# outright leaves it there, so the next run stops and says what to do (and `git checkout --
+# plans/progress/money-gaps/wip` restores the last commit's).
+# usage, from the checkout of claude/serene-rubin-kr4sui: bash plans/progress/money-gaps/wip/save.sh <folder of the worktrees>
+# Then: update README.md here and the counts in the progress file's step 2 (what this prints; apply.sh prints the same),
+# `git add plans/progress/money-gaps/wip` (by name, never -A), the checks of the progress file's step 2a, commit, push.
+set -euo pipefail
+WT=${1:?usage: save.sh <folder of the worktrees>}
+BASE=5a4e0ae9d89814f2c7e0f776f2405add15153654
+HERE=$(cd "$(dirname "$0")" && pwd)/r2; mkdir -p "$HERE"
+for o in "$HERE"/.old.*; do
+  [ -e "$o" ] || continue
+  n=${o##*/.old.}
+  echo "save.sh: $o is left from a run that was killed: if $HERE/$n is missing, \`mv $o $HERE/$n\`; else remove $o. Then run again."
+  exit 1
+done
+tmp=; old=; d=
+restore() {
+  rm -rf "${tmp:-}"
+  if [ -n "${old:-}" ] && [ -e "$old" ]; then
+    if [ -e "$d" ]; then rm -rf "$old"; else mv "$old" "$d"; fi
+  fi
+}
+trap restore EXIT
+trap 'exit 1' INT TERM HUP
+SCRATCH=(':(exclude)tests/test_scratch_*' ':(exclude)*.keep')
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left m-r2; do
+  w="$WT/$name"; d="$HERE/$name"
+  if [ ! -d "$w" ]; then echo "$name: no worktree, left as it is"; continue; fi
+  n=$(git -C "$w" rev-list --count "$BASE"..HEAD)
+  tmp=$(mktemp -d "$HERE/.save.XXXXXX")
+  if [ "$name" = m-r2 ]; then
+    # merge commits do not survive format-patch: keep the branch as a bundle, with its whole diff and its messages as text
+    # (what the privacy checks read; the merged branches' own commits are saved in their own folders)
+    if [ "$n" != 0 ]; then
+      git -C "$w" bundle create -q "$tmp/m-r2.bundle" "$BASE"..merge/r2
+      git -C "$w" diff --full-index "$BASE" HEAD > "$tmp/tree.diff"
+      git -C "$w" log --format='%H %P%n%B' "$BASE"..HEAD > "$tmp/log.txt"
+    fi
+  elif [ "$n" != 0 ]; then git -C "$w" format-patch -q --zero-commit --full-index "$BASE"..HEAD -o "$tmp"; fi
+  {
+    git -C "$w" diff --binary --full-index --no-renames HEAD -- . "${SCRATCH[@]}"
+    git -C "$w" diff --binary --full-index --no-renames --diff-filter=a HEAD -- 'tests/test_scratch_*' '*.keep'
+    git -C "$w" ls-files -z --others --exclude-standard -- . "${SCRATCH[@]}" |
+      while IFS= read -r -d '' f; do (cd "$w" && git diff --binary --full-index --no-index -- /dev/null "$f") || true; done
+  } > "$tmp/uncommitted.diff"
+  [ -s "$tmp/uncommitted.diff" ] || rm "$tmp/uncommitted.diff"
+  if [ -z "$(ls -A "$tmp")" ]; then rmdir "$tmp"; tmp=; echo "$name: nothing to save, its folder left as it was"; continue; fi
+  old="$HERE/.old.$name"
+  if [ -e "$d" ]; then mv "$d" "$old"; fi
+  mv "$tmp" "$d"; tmp=
+  rm -rf "${old:?}"; old=
+  h=0; [ -f "$d/uncommitted.diff" ] && h=$(grep -c '^diff --git' "$d/uncommitted.diff")
+  echo "$name: $n commits, $h files in hand"
+done

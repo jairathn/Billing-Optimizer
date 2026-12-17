@@ -32,7 +32,7 @@ trap restore EXIT
 trap 'exit 1' INT TERM HUP
 SCRATCH=(':(exclude)tests/test_scratch_*' ':(exclude)*.keep')
 for name in g-writeoffs g-short_payments g-takebacks g-holdings g-states g-detection g-denials \
-            g2-unanswered g2-unposted g2-unposted_detect g2-unanswered_detect g3-second_audit g3-second_detect; do
+            g2-unanswered g2-unposted g3-second_audit g3-second_detect; do  # the two detection groups: save_r2.sh, apply_r2.sh
   w="$WT/$name"; d="$HERE/$name"
   if [ ! -d "$w" ]; then echo "$name: no worktree, left as it is"; continue; fi
   n=$(git -C "$w" rev-list --count "$BASE"..HEAD)

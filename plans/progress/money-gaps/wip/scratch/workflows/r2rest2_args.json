@@ -1,0 +1,61 @@
+{
+ "release": 2,
+ "slots": 2,
+ "streams": [
+  {
+   "name": "unposted_detect",
+   "kind": "detection",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g2-unposted_detect",
+   "branch": "g2-unposted_detect",
+   "base": "5a4e0ae9d89814f2c7e0f776f2405add15153654",
+   "answerFirst": true,
+   "open": "NOTHING IS BUILT YET: build round 2's never-posted DETECTION group (the billers' items, not the audit), from release 1's head 5a4e0ae9 (release 1's code, which main holds as 09a34ee1). The full spec is the GROUPS entry named 'unposted_detect' in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/workflows/round2.js (its items, scope and extra: read them in full), with each item's 'fix' and 'fix_risk' in /home/user/Billing-Optimizer/plans/progress/money-gaps/readers/reproduce_era_payment_not_posted.json. Items: NP1, NP2, NP10, NP12 (detection part), NP6, NP5 with NP11 (the self-check part), NP4 (a) (count what the floors drop; leave the floor values: the owner sets them). Skip NP3: release 1's list/unposted fix did it (its A9). Release 1's list fixes changed ema_checks C4 and K8: for every item, first check whether release 1's code already does it, and say so (with the test that shows it) instead of building it again. Test file: tests/test_detect_unposted_more.py (new). Each item: a failing test on invented data first (server file store and serverless compact image where detection runs on both), the fix, a break check.",
+   "unreviewed": [],
+   "notes": "This branch is built on release 1's head 5a4e0ae9 (merge/money-gaps, release 1's code) and merges into merge/money-gaps after its gate, with a review of every resolution. The audit's side of never posted is another branch (g2-unposted): do not change selfcheck.py's audit rules here. A LOST EARLIER ROUND: this same step was done on 16 and 17 Dec and lost with its container before anything was saved (no commit hash it names exists). What survives of its report is in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/lost_17dec.md ('The rest of the list' and 'Verdicts and outcomes the session noted'). Use it as a guide to the cases and the fixes it found, but check everything again yourself: nothing in it was kept."
+  },
+  {
+   "name": "unanswered_detect",
+   "kind": "detection",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g2-unanswered_detect",
+   "branch": "g2-unanswered_detect",
+   "base": "5a4e0ae9d89814f2c7e0f776f2405add15153654",
+   "answerFirst": true,
+   "open": "NOTHING IS BUILT YET: build round 2's never-answered DETECTION group (the billers' items, not the audit), from release 1's head 5a4e0ae9 (release 1's code, which main holds as 09a34ee1). The full spec is the GROUPS entry named 'unanswered_detect' in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/workflows/round2.js (its items, scope and extra: read them in full), with each item's 'fix' and 'fix_risk' in /home/user/Billing-Optimizer/plans/progress/money-gaps/readers/reproduce_unanswered_in_filing_limit.json. Items: NA7, NA9, NA4 (counted and visible; whether 'unseen' counts as held is the owner's question: do not decide it), NA1 (design first; build it only as an extension of G8 or P2 with their existing signal and the fix_risk guards tested; otherwise return the precise design). For every item, first check whether release 1's code already does it and say so instead of building it again. Test file: tests/test_detect_unanswered_more.py (new). Each item: a failing test on invented data first (both hosts where detection runs on both), the fix, a break check.",
+   "unreviewed": [],
+   "notes": "This branch is built on release 1's head 5a4e0ae9 (merge/money-gaps, release 1's code) and merges into merge/money-gaps after its gate, with a review of every resolution. The audit's side of never answered is another branch (g2-unanswered): do not change selfcheck.py's audit rules here. A LOST EARLIER ROUND: this same step was done on 16 and 17 Dec and lost with its container before anything was saved (no commit hash it names exists). What survives of its report is in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/lost_17dec.md ('The rest of the list' and 'Verdicts and outcomes the session noted'). Use it as a guide to the cases and the fixes it found, but check everything again yourself: nothing in it was kept."
+  },
+  {
+   "name": "second_audit_b",
+   "kind": "audit2",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g3-second_audit",
+   "branch": "g3-second_audit",
+   "base": "0a348cbde803af6ba5895dfbc38ae27afd7ca387",
+   "answerFirst": true,
+   "open": "BUILD PART B of the second payer audit, on top of part A, which this worktree holds (git log --oneline 0a348cbd..HEAD) and which its review accepted (results /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2a_round.json, entry review1:second_audit): do not change part A's behaviour without a test that shows why. The full spec is the AUDIT_B entry in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/workflows/round3b.js (items, scope, extra, before: read them in full), with each item's 'fix' in /home/user/Billing-Optimizer/plans/progress/money-gaps/readers/reproduce_second_payer.json. Items: SB5 with OB3, SB11 with OB4 and SB20, other finding 2, SB19, SB8 (the owner's G2211 question is open: use the interim rule the spec gives), other finding 5, SB2 with OB2 (count a second payer's $0 denials apart as a named figure, never drop them), SB21. SB19 depends on detection's NEW1 fix on branch g3-second_detect (being reviewed now): hold a line by a next payer's claim item only while that item is open, so a wrong closure never hides the line. Test file: tests/test_audit_second_payer_more.py. Each item: a failing test first, the fix, a break check. Review only part B's new commits.",
+   "unreviewed": [],
+   "notes": "Part A of this branch is at its gate; part B's commits are reviewed by this stream. The branch is built on 0a348cbd and merges into merge/money-gaps (release 1's code) after its gate, with a review of every resolution. A LOST EARLIER ROUND: this same step was done on 16 and 17 Dec and lost with its container before anything was saved (no commit hash it names exists). What survives of its report is in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/lost_17dec.md ('The rest of the list' and 'Verdicts and outcomes the session noted'). Use it as a guide to the cases and the fixes it found, but check everything again yourself: nothing in it was kept."
+  },
+  {
+   "name": "critic5",
+   "kind": "audit2",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g4-critic5",
+   "branch": "g4-critic5",
+   "base": "5a4e0ae9d89814f2c7e0f776f2405add15153654",
+   "answerFirst": true,
+   "open": "VERIFY, THEN FIX, the five findings the critic of verify_unread.js raised on 11 Dec, none verified yet, all about the weekly audit's figure (not the billers' lists): critic-1, the G2211 rule leaves out only two cases where detection lists a G2211 denial only on an information reason at a payer that usually pays it; critic-2, SHORT_PAY_SQL reads a payment the payer later reversed, and a re-adjudication onto the patient's share is not seen as made up; critic-3, b0a0812's second lesion exception is reached only in the wrong cases; critic-4, _second_denials files a second payer's denial as the first payer's turn, so _one_per_kind drops one payer's dollars; critic-5, ARCHITECTURE.md lists audit versions 2 and 3 only. Their full text: the critic agent's result in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/verify_unread.json and the entry 'verify_unread.js finished at 13:45' in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/README.md. Work on release 1's head 5a4e0ae9. For each: write an invented-data test of the claimed case; if it fails for the claimed reason the finding is real: fix it narrowly with that test and a break check; if it passes, report it refuted with the reason. A branch in flight may already fix one (short payments g-short_payments, write-offs g-writeoffs, second payer audit g3-second_audit: read their commit subjects with git log 0a348cbd..&lt;branch&gt;): say so where it does, and do not build the same fix twice.",
+   "unreviewed": [],
+   "notes": "This branch is built on release 1's head 5a4e0ae9 (merge/money-gaps, release 1's code) and merges into merge/money-gaps after its gate, with a review of every resolution. A LOST EARLIER ROUND: this same step was done on 16 and 17 Dec and lost with its container before anything was saved (no commit hash it names exists). What survives of its report is in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/lost_17dec.md ('The rest of the list' and 'Verdicts and outcomes the session noted'). Use it as a guide to the cases and the fixes it found, but check everything again yourself: nothing in it was kept."
+  },
+  {
+   "name": "r1_leftovers",
+   "kind": "list",
+   "wt": "/home/user/Billing-Optimizer/.claude/worktrees/g4-r1left",
+   "branch": "g4-r1left",
+   "base": "5a4e0ae9d89814f2c7e0f776f2405add15153654",
+   "answerFirst": true,
+   "open": "RELEASE 1'S LEFTOVERS (release 1 is on main since 14 Dec; its release review and fix round left these open). (a) story_export-1 and story_export-2: the story and export area's findings with those ids in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/release1_review.json. (b) amounts-3 with its review's N1 and N2: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/release1_fix_round.json, entry review1:r1_amounts; an unfinished answer to it is in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/scratch/amounts3_wip/ (a start, not a fix: read it and keep only what holds up). (c) The lows: G1 (/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/release1_states_n3.json), the bonus check's room (release1_fix_round.json, entry review1:r1_unposted), story_export-3 and -4, patient-2 and -3, audit-2, critic-4 and critic-5, amounts-4 to amounts-6 (release1_review*.json in the same folder). Not amounts-1: it waits on the owner's choice (a Medicaid missing referral whose own lines disagree: 'size not known' or the year's middle amount instead of the full charge): leave it and say so. Work on release 1's head 5a4e0ae9. Each finding: read it in full, a failing invented-data test first, the fix, a break check; a finding that no longer holds on release 1's head is reported refuted with the test that shows it.",
+   "unreviewed": [],
+   "notes": "This branch is built on release 1's head 5a4e0ae9 (merge/money-gaps, release 1's code) and merges into merge/money-gaps after its gate, with a review of every resolution. A LOST EARLIER ROUND: this same step was done on 16 and 17 Dec and lost with its container before anything was saved (no commit hash it names exists). What survives of its report is in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/lost_17dec.md ('The rest of the list' and 'Verdicts and outcomes the session noted'). Use it as a guide to the cases and the fixes it found, but check everything again yourself: nothing in it was kept."
+  }
+ ]
+}

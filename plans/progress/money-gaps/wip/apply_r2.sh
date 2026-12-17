@@ -1,0 +1,43 @@
+#!/bin/bash
+# apply_r2.sh (17 Dec): apply.sh for the worktrees save_r2.sh saves (made at 5a4e0ae9, patches in r2/; m-r2 is on
+# branch merge/r2). Run it after apply.sh.
+# Recreate the build agents' worktrees from the patches saved beside this script (the checkpoint README.md here
+# describes): one worktree per folder, on a branch of the folder's name made at the branch head the builders started
+# from, with the folder's commits applied (git am) and its uncommitted work applied but not committed. Folders with no
+# patch yet get a clean worktree: their builders start there. It prints each worktree's commits and files changed (new
+# files counted one by one, as save.sh counts them); the progress file's step 2 gives the counts of the last checkpoint.
+# If a patch does not apply, the script removes that worktree and its branch and stops: find the cause, then run it
+# again. A worktree or branch that already exists is left as it is and not checked by the run ("left as it is").
+# usage, from the checkout of claude/serene-rubin-kr4sui: bash plans/progress/money-gaps/wip/apply.sh <folder for the worktrees>
+set -euo pipefail
+WT=${1:?usage: apply.sh <folder for the worktrees>}
+BASE=5a4e0ae9d89814f2c7e0f776f2405add15153654
+HERE=$(cd "$(dirname "$0")" && pwd)/r2
+git cat-file -e "$BASE^{commit}" 2>/dev/null || { echo "commit $BASE is missing: fetch the branch first"; exit 1; }
+mkdir -p "$WT"
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left m-r2; do
+  d="$WT/$name"
+  if [ -e "$d" ]; then echo "$name: $d exists, left as it is"; continue; fi
+  if git show-ref --verify --quiet "refs/heads/$name" || { [ "$name" = m-r2 ] && git show-ref --verify --quiet refs/heads/merge/r2; }; then echo "$name: a branch of that name exists, left as it is"; continue; fi
+  br=$name; [ "$name" = m-r2 ] && br=merge/r2
+  if [ "$name" = m-r2 ] && [ -f "$HERE/m-r2/m-r2.bundle" ]; then
+    git fetch -q "$HERE/m-r2/m-r2.bundle" "refs/heads/merge/r2:refs/heads/merge/r2" && git worktree add -q "$d" merge/r2
+  else
+    git worktree add -q -b "$br" "$d" "$BASE"
+  fi
+  ok=1
+  if compgen -G "$HERE/$name/*.patch" >/dev/null; then
+    git -C "$d" am -q -3 "$HERE/$name"/*.patch || { ok=0; git -C "$d" am --abort >/dev/null 2>&1 || true; }
+  fi
+  if [ "$ok" = 1 ] && [ -s "$HERE/$name/uncommitted.diff" ]; then
+    git -C "$d" apply "$HERE/$name/uncommitted.diff" || ok=0
+  fi
+  if [ "$ok" = 0 ]; then
+    git worktree remove --force "$d"; git branch -q -D "$br"
+    echo "$name: a patch did not apply; its worktree and branch were removed."
+    echo "Stopped: find the cause, then run apply.sh again"
+    exit 1
+  fi
+  changed=$(git -C "$d" status --porcelain --untracked-files=all | wc -l)
+  echo "$name: $(git -C "$d" rev-list --count "$BASE"..HEAD) commits, $changed files changed"
+done

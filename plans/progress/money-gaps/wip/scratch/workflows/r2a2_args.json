@@ -1,0 +1,16 @@
+{
+ "tag": "r2a",
+ "maxReviews": 3,
+ "branches": [
+  {
+   "branch": "g-takebacks",
+   "group": "takebacks (the weekly audit's takeback rules: a payment taken back and not paid again, counted once, dated by the taking payer's window; the company's reversal by claim number; another payer's first answer after a takeback)",
+   "base": "0a348cbd",
+   "results": "/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2a_round.json",
+   "key": "review1:takebacks (and answer:takebacks before it; earlier rounds: takebacks round 5 and 6 in the same folder)",
+   "detection": false
+  }
+ ],
+ "holds": "Release 1 (the merge branch's base, 5a4e0ae9) holds the write-offs, short payments, holdings and states groups and the list fixes. Since takebacks was built on 0a348cbd, release 1 split selfcheck's _line_entries into _taken, _whole_entries, LINE_WORKS, _matter, _live and _more_entries (a person's decision on a stale item, whole-claim denials since the payment taken back); takebacks changed the old _line_entries (a takeback of a service paid again or billed again under another key: its 'also' keys are held by that key's items too) and _cov_takebacks. Both behaviours must hold after the merge.",
+ "notes": "This is the first of release 2's merges into merge/r2; later batches will merge the other groups on top. Takebacks' review L7: its four other-payer commits fail tests one at a time, so they only ever go in together (merging the whole branch does that). Return the conflicts with care: the release review reads them. A merge of this same branch into merge/r2 was made on 17 Dec and lost with its container before it was saved. Its report (each conflict and how it was resolved, the two silent clashes it found: two helpers named _one_service and the line field 'also' with two meanings, TB10's row against release 1's holdings tests) and the start of its first review's finding M1 (TB10's _redenied against release 1's CO-42 or B6 alone counted as a sized denial) are in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/lost_17dec.md, 'The first merge (r2a)'. Use it as a guide; check every resolution again yourself."
+}
