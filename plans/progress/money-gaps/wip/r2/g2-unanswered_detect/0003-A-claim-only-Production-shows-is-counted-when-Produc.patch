@@ -1,3 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 19:31:43 +0000
+Subject: [PATCH 3/3] A claim only Production shows is counted when Production
+ cannot judge it
+
+What the biller saw: a claim that only EMA's Production report shows, never answered, was on no list
+and in no count while the newest Production report was more than 14 days old, or while its payer had
+posted nothing in EMA in the 30 days before that report. Its dollars were invisible.
+
+What the rule does now: Production's never-answered check still lists none of those claims (EMA may
+have posted the answer since, or the payer's postings may have stopped). The detection run counts each
+one due by then, with its dollars, among the claims the site cannot check yet, under its own reason
+(production_stale or payer_quiet), with plain words on the Data tab. A claim EMA's postings show
+answered, one the weekly exports list, and one on the waiting view are not counted. An item already
+listed stays listed as it was. Other callers of the check get what they got before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   |   9 +++
+ remitwatch/detect.py                 |  31 +++++++-
+ remitwatch/ema_checks.py             |  31 +++++---
+ remitwatch/insights.py               |   3 +
+ tests/test_detect_unanswered_more.py | 114 ++++++++++++++++++++++++++-
+ 5 files changed, 176 insertions(+), 12 deletions(-)
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index f6048230662071ad7cd6e8c1c076ab35ac1123c1..eb74b20fb9ace8190cdc3efff90c41082ca90494 100644
 --- a/docs/OPERATIONS.md
@@ -316,3 +343,6 @@ index 980975eb03c48d6513e982baf33f57283a9f09e2..7c7257fdc5f959037dccaecc85fe48f5
 +    assert _unseen_claim(s, f"link:{lk}") is None, unseen(s).get("claims")
 +    lg.close()
 +    s.close()
+-- 
+2.43.0
+

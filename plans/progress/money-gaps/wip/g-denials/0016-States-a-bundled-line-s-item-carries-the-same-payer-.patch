@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 17:03:16 +0000
-Subject: [PATCH 16/20] States: a bundled line's item carries the same payer's
+Subject: [PATCH 16/24] States: a bundled line's item carries the same payer's
  duplicate denial of the resend (DN9)
 
 The payer allowed a visit beside a biopsy it paid and paid nothing for the visit (bundled). The visit was sent again

@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 19:24:37 +0000
+Subject: [PATCH 22/24] States: a resend denied with no service lines reads
+ only the services its own claim file sent (GD1-N2)
+
+What the biller saw: the payer denied a visit beside a paid biopsy, the visit was sent again
+alone (C002) and denied as a whole claim with no service lines, and a person took the visit's
+charge off in EMA. A resend keeps EMA's claim and its link, and that link holds every service of
+the bill, the paid biopsy too. C002's item read every line of the link, found the biopsy's charge
+standing, and stayed in Work now asking for money a person had taken off. The write-off was on no
+report.
+
+What the rule now does: a whole claim denied with no service lines reads, of EMA's lines of its
+own claim id, only the lines of the services its own claim files (837) sent, and every line when
+none of its files is on file. C002's item now reads the visit's charge taken off and is done as
+"charge removed", on the owner's report of staff write-offs once. Where the resend also sent the
+biopsy and the biopsy's charge still stands, the denial still answers money on the bill, so the
+item stays in Work now.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/settled.py            | 11 +++++++++--
+ tests/test_audit_more_denials.py | 30 ++++++++++++++++++++++++++++--
+ 2 files changed, 37 insertions(+), 4 deletions(-)
+
+diff --git a/remitwatch/settled.py b/remitwatch/settled.py
+index 51b691293157cda79f3f4ce05c9e42223b17854e..e0cb20b7e4a1d183c73fa4dfeb287812ff5837ca 100644
+--- a/remitwatch/settled.py
++++ b/remitwatch/settled.py
+@@ -486,9 +486,16 @@ def charge_reversed(fx: dict, put) -> dict | None:
+     (charge_removed). A whole claim the payer denied with no service lines (a claim the practice sent again, denied with a
+     claim-level reason only) is read by EMA's lines of its own claim id (states._ema's 'bare_lines'): it names no service
+     to match them by, so without them the charge a person took off was never read, the item stayed in Work now and the
+-    write-off was on no report."""
+-    lines = fx["ema"]["lines"] or fx["ema"].get("bare_lines") or []
++    write-off was on no report. Of those, only the lines of the services the claim id's own claim files (837) sent are
++    read, every line where none of its files is on file: a resend keeps EMA's claim and its link, which holds every
++    service of the bill, so a biopsy paid on the first submission beside the visit sent again alone kept the item in Work
++    now after the visit's charge was taken off (gate review GD1-N2)."""
+     f = fx["item"]
++    lines = fx["ema"]["lines"]
++    if not lines and fx["ema"].get("bare_lines"):
++        sent = {(str(a)[:10], b) for s in fx.get("s837") or [] if s.get("claim_id") == f.get("patient_control_number")
++                for a, b in s.get("services") or ()}
++        lines = [ln for ln in fx["ema"]["bare_lines"] if not sent or (str(ln.get("svc") or "")[:10], ln.get("cpt")) in sent]
+     if not lines or (f.get("charge_cents") or 0) <= 0:
+         return None
+     # a line that never carried the charge on this claim (only the payer's $0 posting is on it) shows a move only when the
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index 9f85fb0889215d00efa2a59cc16acbfe4aecf93e..4de12a2217635512dad1eae16af44b49510ca389 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -1468,7 +1468,7 @@ def _bare_denial(c, day: str, pcn: str, svc: str, who: dict = TC) -> None:
+ 
+ def _carried_then_removed(kind, form: str = "whole_claim", runs: tuple = ("2026-04-01", TODAY), work: str | None = None,
+                           work_at: str = "2026-05-01T15:00:00+00:00", again: dict = TC, status: str = "4", beside: bool = False,
+-                          bare: bool = False, svc: str = "2026-03-02", kept: bool = False,
++                          bare: bool = False, svc: str = "2026-03-02", kept: bool = False, biopsy_in_ema: bool = False,
+                           days: tuple = ("2026-03-05", "2026-03-20", "2026-10-01", "2026-10-15", "2026-10-20", "2026-11-20")) -> tuple:
+     """TESTCARE HEALTH denied the visit's first submission (C001, its claim file sent days[0]) on days[1]: the whole claim
+     (`form` 'whole_claim') or the visit's line beside a biopsy it paid ('line'), and a first analysis lists it (none when
+@@ -1479,7 +1479,8 @@ def _carried_then_removed(kind, form: str = "whole_claim", runs: tuple = ("2026-
+     (claim status `status`: 4 the whole claim denied, 1 the visit's line denied; `bare`: a whole-claim denial with no
+     service lines). Then a person took the charge off in EMA (no charge, no units and no money left on the line, which
+     carried the charge first; its newest posting days[4], the report's day days[5]; `kept`: the charge still stands on the
+-    line, $150 open), and a second analysis (runs[1]) reads
++    line, $150 open; `biopsy_in_ema`: EMA's claim, which keeps one link for every submission of the bill, also holds the
++    biopsy, charged and paid), and a second analysis (runs[1]) reads
+     it all; the serverless host's image is saved and loaded again after each step. Returns the bill's items that list the
+     visit, as (claim id's last part, work state, state rule), the audit's denials row and the owner's report of staff
+     write-offs, as (items, cents), all on runs[1]."""
+@@ -1517,6 +1518,10 @@ def _carried_then_removed(kind, form: str = "whole_claim", runs: tuple = ("2026-
+         remit(c, days[3], RA + "C002", again_lines, status=status, **again)
+     _ema(c, link=986, bill=RA, svc=svc, claim_id=RA + "C002", first_charge_posted=days[0], last_posted=days[4], as_of=days[5],
+          person=986001, **(dict(charges=15000, ins_charges=15000, units=1, balance=15000) if kept else {}))
++    if biopsy_in_ema:
++        ema_line(c, 986, svc=svc, cpt="11102", bill=RA, claim_id=RA + "C002", charges=18000, ins_charges=18000, units=1,
++                 ins_paid=10000, contractual=8000, balance=0, first_charge_posted=days[0], last_posted="2026-03-25",
++                 as_of=days[5], person=986001, status="Paid", status_class="paid")
+     c.execute("INSERT INTO ema_link_map (link, bill, claim_id, method, conflict, facility) VALUES (986, ?, ?, 'test', 0, 0)",
+               (RA, RA + "C002"))
+     c.commit()
+@@ -1634,6 +1639,27 @@ def test_another_payers_denial_of_the_resend_with_no_service_lines_reads_the_cha
+     assert staff == (1, 0)
+ 
+ 
++def test_a_resend_denied_with_no_service_lines_reads_only_the_services_it_sent_on_emas_claim(kind):
++    """Gate review GD1-N2: the same, with EMA's claim also holding the biopsy, charged and paid on the first submission. A
++    resend keeps EMA's claim and its link, so the link holds every service of the bill. C002's item read every line of
++    it: the biopsy's charge stood, so the visit's removal was never read, C002 stayed in Work now asking for money a person
++    had taken off, and the write-off was on no report. It now reads the lines of the services its own claim file (837)
++    sent, the visit alone: done as charge_removed, on the owner's report once."""
++    got, r, staff = _carried_then_removed(kind, "line", bare=True, biopsy_in_ema=True)
++    assert got == [("C001", "done", "charge_moved"), ("C002", "done", "charge_removed")], got
++    assert r["gap_n"] == 0
++    assert staff == (1, 0)
++
++
++def test_a_resend_denied_with_no_service_lines_stays_in_work_now_while_a_service_it_sent_holds_its_charge(kind):
++    """Guard: the resend's claim file sent the biopsy beside the visit, and EMA's line of the biopsy still holds its charge.
++    The visit's charge was taken off, but the denial still answers a service whose charge stands: C002's item stays in
++    Work now, and nothing is on the report."""
++    got, r, staff = _carried_then_removed(kind, "line", bare=True, beside=True, biopsy_in_ema=True)
++    assert got[-1] == ("C002", "work_now", "open"), got
++    assert staff == (0, 0)
++
++
+ @pytest.mark.parametrize("form", ["line", "whole_claim_another_payer"])
+ def test_a_resend_denied_with_no_service_lines_stays_in_work_now_while_its_charge_stands(kind, form):
+     """Guard: the same, but EMA's line of the claim sent again still carries the charge ($150 open). Nothing was taken off:
+-- 
+2.43.0
+

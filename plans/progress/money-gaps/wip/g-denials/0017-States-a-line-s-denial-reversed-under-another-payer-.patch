@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 17:04:58 +0000
-Subject: [PATCH 17/20] States: a line's denial reversed under another payer id
+Subject: [PATCH 17/24] States: a line's denial reversed under another payer id
  of the group still carries the resend's denial (DN9)
 
 The payer denied a line, then filed a reversal of that answer under another payer id of its group; the visit was sent

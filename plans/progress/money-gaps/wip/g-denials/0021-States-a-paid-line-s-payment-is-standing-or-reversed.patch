@@ -1,3 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 19:19:59 +0000
+Subject: [PATCH 21/24] States: a paid line's payment is standing or reversed
+ as detection's ledger reads it (GD1-N1)
+
+What the biller saw: the payer paid a visit short (listed), then reversed that payment under
+another of its payer ids, by the same name. The visit was sent again and denied as a whole claim,
+and a person took the charge off in EMA. Detection's ledger joins a payer's ids and names seen
+together on the claim, so for it no payment stood and the resend's denial was an item of its own.
+The states read the reversal by payer id only, so the short payment's item carried that denial
+too. Both items were done as "charge removed", and the owner's report of staff write-offs showed
+two removals ($180) for one $90 charge taken off.
+
+What the rule now does: detection saves what each reversal took from each payment, as its ledger
+paired them (ledger_reversed, beside ledger_taken), and the states read a payment as standing
+while anything is left of it once its reversals and recoupments are taken off. That is how
+detection's paid_cover reads it. The short payment's item is now done as "charge moved", its
+money followed on the resend's item, and the removal is on the report once. A reversal the ledger
+never pairs with the payment (another name of the payer group with no payer claim number, or an
+amount no payment on file has) leaves it standing, so the item carries the resend's denial and
+the removal is on the report once; the states' own pairing by group would have lost it. The
+dashboard's copy carries the new table for its own lines, so the drawer says the same on both
+hosts. Where no detection run of this build made the table, the states' own pairing reads it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/ask_query.py          |   1 +
+ remitwatch/cloud.py              |   9 ++-
+ remitwatch/detect.py             |  19 +++++-
+ remitwatch/settled.py            |  19 ++++--
+ remitwatch/states.py             |  11 +++
+ tests/test_audit_more_denials.py | 111 +++++++++++++++++++++++++++++++
+ 6 files changed, 161 insertions(+), 9 deletions(-)
+
 diff --git a/remitwatch/ask_query.py b/remitwatch/ask_query.py
 index 327018e530bf68df4399baf00d0f369ae10d8eb3..26efec15d6bb2c4e9de3c7c0d0931a52ede95cdc 100644
 --- a/remitwatch/ask_query.py
@@ -74,6 +110,37 @@ index cf49a60408dbcbec59a13856544f7756ddc92d51..325a2f6fe52d10bfdef6130f931c364b
  
      def _mark_taken_listed(self) -> None:
          """ledger_taken's 'listed' mark (_save_taken) for the payments whose takeback is now on an item: 1, an item of its own
+diff --git a/remitwatch/settled.py b/remitwatch/settled.py
+index f1cd9e0f4821b2d5aab8bfe38be7fea2a0c51bdc..51b691293157cda79f3f4ce05c9e42223b17854e 100644
+--- a/remitwatch/settled.py
++++ b/remitwatch/settled.py
+@@ -369,12 +369,21 @@ def _dup_of_processed(me: dict, x: dict, fx: dict) -> bool:
+ 
+ 
+ def _paid_standing(x: dict, rows: list) -> bool:
+-    """The payer paid this 835 line as primary (claim status 1 or 19) and the payment still stands: not reversed since
+-    (_reversed_since) and not all taken back by a recoupment (the ledger's 'taken'). Detection's paid_cover counts such a
+-    payment for the service, so a later whole-claim denial of it, by any payer, is settled there for the units this line
+-    paid (run_claim_rules lists no item of them)."""
++    """The payer paid this 835 line as primary (claim status 1 or 19) and the payment still stands, as detection's ledger
++    reads it: something is left once its reversals ('rev_taken', ledger_reversed) and recoupments ('taken', ledger_taken)
++    are taken off. Detection's paid_cover counts such a payment for the service, so a later whole-claim denial of it, by
++    any payer, is settled there for the units this line paid (run_claim_rules lists no item of them). The ledger pairs a
++    reversal by the payer's ids and names seen together on the claim, of the reversal's own amount: a payer that reversed
++    under another of its payer ids, by the same name, cancelled the payment (gate review GD1-N1: read by payer id only,
++    the item carried the resend's denial beside that denial's own item, and one removal was on the owner's report twice);
++    one of another amount cancels nothing (T-I5). Where no detection run of this build made the ledger's table, the states'
++    own pairing (reversed_by) and detection's reversed_at (_reversed_since) read it."""
+     paid = x.get("paid") or 0
+-    return x.get("status") in ("1", "19") and paid > 0 and paid > (x.get("taken") or 0) and not _reversed_since(x, rows)
++    if x.get("status") not in ("1", "19") or paid <= 0:
++        return False
++    if x.get("rev_taken") is None:
++        return paid > (x.get("taken") or 0) and not x.get("reversed_by") and not _reversed_since(x, rows)
++    return paid > (x.get("taken") or 0) + x["rev_taken"]
+ 
+ 
+ def _carried_answer(fx: dict) -> str:
 diff --git a/remitwatch/states.py b/remitwatch/states.py
 index b9c9316d7d5b159f5335e35031f392cf2a218385..a539f32f8b137f0c070279f9e3f5e986fc638349 100644
 --- a/remitwatch/states.py
@@ -104,10 +171,27 @@ index b9c9316d7d5b159f5335e35031f392cf2a218385..a539f32f8b137f0c070279f9e3f5e986
                           "cadj": adj_c.get(r[1], []), "crmk": rmk_c.get(r[1], [])})
          _pair_reversals(recs)
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
-index a1d72252627e677f039f573804f3944fc8bacd5e..cb80fb2af1e8882952c23ad60c4cd8d8e4d54526 100644
+index a1d72252627e677f039f573804f3944fc8bacd5e..9f85fb0889215d00efa2a59cc16acbfe4aecf93e 100644
 --- a/tests/test_audit_more_denials.py
 +++ b/tests/test_audit_more_denials.py
-@@ -2029,3 +2029,75 @@ def test_a_paid_line_reversed_since_carries_no_later_denial_and_the_resend_is_it
+@@ -1852,6 +1852,16 @@ def test_the_answer_an_item_carries_is_the_one_detection_folds_into_it():
+     assert carried(line, [dict(mine2, paid=4000), rev, other, row("2026-10-15")]) == "2026-03-20"
+     for still in (dict(rev, payer_id="TC002"), dict(rev, date="2026-03-19")):
+         assert carried(line, [dict(mine2, paid=4000), still, other]) == "2026-10-15", still
++    # (with no ledger of this build on the store) the states' own pairing reads it reversed too
++    assert carried(line, [dict(mine2, paid=4000, reversed_by="L9"), other]) == "2026-03-20"
++    # with detection's ledger on file (ledger_reversed: 'rev_taken'), a payment stands while anything is left of it once
++    # its reversals and recoupments are taken off, as paid_cover reads it, whatever reversal rows are beside it: a payer
++    # that reversed under another of its ids cancelled it, one of another amount cancelled nothing (GD1-N1, T-I5)
++    for kw, stands in ((dict(rev_taken=0), True), (dict(rev_taken=1000), True), (dict(rev_taken=4000), False),
++                       (dict(rev_taken=1000, taken=3000), False), (dict(rev_taken=0, reversed_by="L9"), True)):
++        for beside in ([], [rev], [dict(rev, payer_id="TC002")]):
++            assert carried(line, [dict(mine2, paid=4000, **kw), *beside, other]) == ("2026-10-15" if stands else "2026-03-20"), \
++                (kw, beside)
+     # a line allowed (or put on the patient) and not paid carries the same payer's duplicate denial of the resend only
+     dup = row("2026-10-15", adj=[("CO", "18", 15000)])
+     for kw in (dict(allowed=9000), dict(adj=[("CO", "16", 13000), ("PR", "3", 2000)])):
+@@ -2029,3 +2039,104 @@ def test_a_paid_line_reversed_since_carries_no_later_denial_and_the_resend_is_it
      got, staff = _short_paid_then_resent(kind, "reversed")
      assert got == [("C001", "UNDERPAID_VS_OWN_RATE", "done", "charge_moved"), ("C002", "CLAIM_DENIED_UNPAID", "done", "charge_removed")], got
      assert staff == (1, 9000)
@@ -183,3 +267,35 @@ index a1d72252627e677f039f573804f3944fc8bacd5e..cb80fb2af1e8882952c23ad60c4cd8d8
 +    assert got == [("C001", "UNDERPAID_VS_OWN_RATE", "done", "charge_removed")], (got, staff)
 +    assert staff == (1, cents), (got, staff)
 +    assert (r["gap_n"], r["gap_cents"]) == (0, 0), r
++
++
++def test_the_dashboards_copy_reads_a_payments_standing_as_the_server_does(tmp_path):
++    """The serverless host: the dashboard's copy carries ledger_reversed's rows of its own lines (cloud.SERVING_TABLES),
++    so the drawer's state there reads a payment's standing as the server does. ANTHEM BLUE CROSS's payment, with a
++    reversal under ANTHEM HEALTHKEEPERS that the ledger never pairs with it, stands: the short payment's item carries the
++    resend's denial and is done as charge_removed on both. Without the table, the copy's states would read the payment by
++    their own pairing (by payer group: reversed) and the drawer would say charge_moved."""
++    from remitwatch import cloud, story
++    from remitwatch.store import Store
++    from tests.test_selfcheck import Kind
++    k = Kind("file", tmp_path)
++    try:
++        got, _staff, _r = _paid_reversed_then_resent(k, dict(payer="ANTHEM HEALTHKEEPERS", payer_id="AH002"), pay=AB)
++        assert got == [("C001", "UNDERPAID_VS_OWN_RATE", "done", "charge_removed")], got
++        (fid,) = k.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number = ? AND COALESCE(stale, 0) = 0",
++                                (RA + "C001",)).fetchone()
++        copy = str(tmp_path / "serving.sqlite")
++        cloud.build_serving(k.conn, copy)
++        served = Store(copy)
++        try:
++            here = story.explain(k.conn, fid, today=TODAY)["state"]
++            there = story.explain(served.conn, fid, today=TODAY)["state"]
++            assert (here["work_state"], here["rule"]) == ("done", "charge_removed"), here
++            assert (there["work_state"], there["rule"]) == (here["work_state"], here["rule"]), there
++        finally:
++            served.close()
++    finally:
++        k.store.close()
+-- 
+2.43.0
+

@@ -1,0 +1,277 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 19:32:15 +0000
+Subject: [PATCH 23/24] States: a line's item carries a resend's denial with no
+ service lines that detection settles (GD1-N3)
+
+What the biller saw: the payer denied a visit's line beside a paid biopsy, the visit was sent
+again alone (C002), and the payer denied that claim as a whole with no service lines as a
+duplicate (claim-level CO-18). Detection makes no item of that answer: a duplicate's denial
+while a primary payment of the bill stands. The line's item carried no claim without lines, so
+the resend's claim file read as a new bill: the item was done as "charge moved, its money is
+followed on that bill" while nothing followed that bill. A charge a person then took off was on
+no report, and the audit showed no gap, so the miss was silent.
+
+What the rule now does: a line's item also carries a later whole-claim denial sent with no
+service lines, where that claim id's claim file carried the line's service and detection settles
+the answer with no item of its own: its top reason a duplicate's while a primary payment of the
+bill stands, another payer's payment standing on that claim id, or a primary payment of the bill
+standing dated after it. The resend's claim file is then the submission that answer denied, never
+a new bill, and the item is done as "charge removed", on the owner's report of staff write-offs
+once. A denial without lines that detection lists on its own item (another reason, no payment
+since) is still followed on that item, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/settled.py            | 64 ++++++++++++++++++++++---
+ tests/test_audit_more_denials.py | 82 +++++++++++++++++++++++++++++---
+ 2 files changed, 132 insertions(+), 14 deletions(-)
+
+diff --git a/remitwatch/settled.py b/remitwatch/settled.py
+index e0cb20b7e4a1d183c73fa4dfeb287812ff5837ca..0e3f832cfcd73f36955fdb681d7fe0355786843b 100644
+--- a/remitwatch/settled.py
++++ b/remitwatch/settled.py
+@@ -378,14 +378,59 @@ def _paid_standing(x: dict, rows: list) -> bool:
+     the item carried the resend's denial beside that denial's own item, and one removal was on the owner's report twice);
+     one of another amount cancels nothing (T-I5). Where no detection run of this build made the ledger's table, the states'
+     own pairing (reversed_by) and detection's reversed_at (_reversed_since) read it."""
++    return x.get("status") in ("1", "19") and _stands(x, rows)
++
++
++def _stands(x: dict, rows: list) -> bool:
++    """Detection's ledger (self.standing) still holds money of this 835 payment line, whatever its claim status: paid, not
++    a reversal, and something left once its reversals and recoupments are taken off (_paid_standing's reading)."""
+     paid = x.get("paid") or 0
+-    if x.get("status") not in ("1", "19") or paid <= 0:
++    if paid <= 0 or not x.get("line_key") or x.get("status") == "22":
+         return False
+     if x.get("rev_taken") is None:
+         return paid > (x.get("taken") or 0) and not x.get("reversed_by") and not _reversed_since(x, rows)
+     return paid > (x.get("taken") or 0) + x["rev_taken"]
+ 
+ 
++def _bare_settled(fx: dict, day: str) -> str:
++    """The day of the newest whole-claim denial sent with no service lines (claim status 4, no line of its own) of the
++    item's bill, dated after `day`, whose claim id's own claim file (837) carried the item's service, that detection
++    settles with no item of its own (run_claim_rules, a claim with no service lines): another payer's payment still
++    standing on that claim id, a primary payment of the bill still standing dated after it, or its top reason a
++    duplicate's (CO-18, B13) while a primary payment of the bill stands. '' when none. A line's item carries it: nothing
++    else follows the resend that answer denied (gate review GD1-N3: the resend's claim file read as a new bill, the item
++    was done as charge_moved and a charge a person took off was on no report). Read from the 835 answers of the item's
++    services and the bill's other lines of its dates (a payment of another date of the bill is not read)."""
++    from collections import Counter
++    from .detect import IGNORE_CARCS, top_of
++    f = fx["item"]
++    keys = _keys(f)
++    r835 = fx.get("r835") or {}
++    rows = r835.get("rows") or []
++    every = rows + (r835.get("day_rows") or [])
++    who = lambda x: x.get("payer_id") or x.get("payer")      # noqa: E731  (run_claim_rules' payer: its id, else its name)
++    primary = [str(x.get("date") or "")[:10] for x in every if x.get("status") in ("1", "19") and _stands(x, every)]
++    # a payment sent without service lines, as primary, not reversed since by its payer (detection's bill_primary)
++    primary += [str(x.get("date") or "")[:10] for x in rows if not x.get("line_key") and x.get("status") in ("1", "19")
++                and (x.get("claim_paid") or 0) > 0
++                and not any(r.get("status") == "22" and not r.get("line_key") and r.get("pcn") == x.get("pcn")
++                            and who(r) == who(x) and str(r.get("date") or "") > str(x.get("date") or "") for r in rows)]
++    out = ""
++    for x in rows:
++        d = str(x.get("date") or "")[:10]
++        if x.get("status") != "4" or x.get("line_key") or d <= max(day, out):
++            continue
++        if not keys or not any(keys & {(str(a)[:10], b) for a, b in s.get("services") or ()}
++                               for s in fx.get("s837") or [] if s.get("claim_id") == x.get("pcn")):
++            continue
++        crossed = any(y.get("pcn") == x.get("pcn") and who(y) != who(x) and _stands(y, every) for y in every)
++        carcs = Counter(rc for _g, rc, _a in x.get("cadj") or [] if rc not in IGNORE_CARCS)
++        dup = bool(carcs) and top_of(carcs)[0] in S.DUP_CARCS and bool(primary)
++        if crossed or dup or any(p > d for p in primary):
++            out = d
++    return out
++
++
+ def _carried_answer(fx: dict) -> str:
+     """The day of the newest answer of the item's services that the item carries (DN9): its own answer, or a later denial
+     of the whole claim sent again (claim status 4) that detection lists on this item instead of an item of its own
+@@ -399,7 +444,9 @@ def _carried_answer(fx: dict) -> str:
+     detection's paid_cover settles that denial for the units the line paid (more units denied are an item of their own,
+     worth those units only). A line answered as secondary, or paid and reversed or taken back in full since, carries none,
+     nor does an allowed line carry any other later denial: detection never reads it as that line denied again, and lists
+-    it apart. A whole claim's item carries the same payer's repeated denials as detection groups a bill's whole-claim
++    it apart. Any line's item also carries a later whole-claim denial sent with no service lines that detection settles
++    with no item of its own (_bare_settled: a duplicate's while a primary payment of the bill stands, or one a payment
++    since settles), where the claim file of that claim id carried the line's service. A whole claim's item carries the same payer's repeated denials as detection groups a bill's whole-claim
+     denials: by the remittance's payer id, else its name, as its own claim's answers give them (one payer id's answer as
+     another of its products too, never another payer id of its group). Where none of the item's own answers is on file,
+     it carries its payer group's. A reversal and a claim processed since carry nothing (a line the payer denied there is an item of its own), nor does a denial
+@@ -413,16 +460,19 @@ def _carried_answer(fx: dict) -> str:
+     rows = (fx.get("r835") or {}).get("rows") or []
+     who = lambda x: x.get("payer_id") or x.get("payer")      # noqa: E731  (run_claim_rules' payer: its id, else its name)
+     me = next((x for x in rows if line and x.get("line_key") == f["line_key"]), None)
++    # a line's item also carries a whole-claim denial sent with no service lines that detection settles with no item of
++    # its own (_bare_settled): nothing else follows the resend it denied
++    bare = _bare_settled(fx, day) if line else ""
+     if me is not None and _paid_standing(me, rows):
+         # a line paid and still paid: detection's paid_cover settles the claim sent again and denied as a whole, whoever
+         # denied it, so that answer has no item of its own and this line's item carries it (a short payment's item)
+-        return max((str(x.get("date") or "")[:10] for x in rows if x.get("status") == "4" and x.get("line_key")
+-                    and str(x.get("date") or "")[:10] > day), default=day)
++        return max(bare, max((str(x.get("date") or "")[:10] for x in rows if x.get("status") == "4" and x.get("line_key")
++                              and str(x.get("date") or "")[:10] > day), default=day))
+     if me is not None and not _denied_as_line(me, rows):
+         # a line the payer allowed or put on the patient's share and paid nothing for carries only that payer's later denial
+         # of the claim sent again as a duplicate (detection's settled(): 'processed to the patient')
+-        return max((str(x.get("date") or "")[:10] for x in rows if x.get("status") == "4" and x.get("line_key")
+-                    and str(x.get("date") or "")[:10] > day and _dup_of_processed(me, x, fx)), default=day)
++        return max(bare, max((str(x.get("date") or "")[:10] for x in rows if x.get("status") == "4" and x.get("line_key")
++                              and str(x.get("date") or "")[:10] > day and _dup_of_processed(me, x, fx)), default=day))
+     own = {who(x) for x in rows if not line and f.get("claim_key") and x.get("claim_key") == f["claim_key"] and who(x)}
+     apart = ""
+     if not line and (f.get("notes") or f.get("appealed_at")):
+@@ -434,7 +484,7 @@ def _carried_answer(fx: dict) -> str:
+         if x.get("status") == "4" and d > day and (x.get("line_key") or not line) and not (apart and d > apart) \
+                 and (me is not None or (who(x) in own if own else S._same_payer(S.row_group(x)[0], f.get("payer_group")))):
+             day = d
+-    return day
++    return max(day, bare)
+ 
+ 
+ def _rebill(fx: dict, conn: sqlite3.Connection | None, lines: list[dict]) -> dict | None:
+diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
+index 4de12a2217635512dad1eae16af44b49510ca389..a1e557c5771cf02607d13bfb1343ddebba059f90 100644
+--- a/tests/test_audit_more_denials.py
++++ b/tests/test_audit_more_denials.py
+@@ -1459,17 +1459,17 @@ def test_the_same_payer_id_as_another_product_dates_a_denial_from_its_answer_by_
+ 
+ 
+ # ============================= DN9 on the states' side: a charge removed after the resend the first submission's item carries
+-def _bare_denial(c, day: str, pcn: str, svc: str, who: dict = TC) -> None:
+-    """`who`'s denial of the whole claim with no service lines: a claim-level CO-16 only."""
++def _bare_denial(c, day: str, pcn: str, svc: str, who: dict = TC, carc: str = "16") -> None:
++    """`who`'s denial of the whole claim with no service lines: a claim-level CO-`carc` only (CO-16 by default)."""
+     lk = remit(c, day, pcn, [("99213", 150, 0, [], svc)], status="4", **who)[0]
+     c.execute("DELETE FROM lines WHERE line_key = ?", (lk,))
+-    _claim_reason(c, pcn, "16", 150)
++    _claim_reason(c, pcn, carc, 150)
+ 
+ 
+ def _carried_then_removed(kind, form: str = "whole_claim", runs: tuple = ("2026-04-01", TODAY), work: str | None = None,
+                           work_at: str = "2026-05-01T15:00:00+00:00", again: dict = TC, status: str = "4", beside: bool = False,
+                           bare: bool = False, svc: str = "2026-03-02", kept: bool = False, biopsy_in_ema: bool = False,
+-                          days: tuple = ("2026-03-05", "2026-03-20", "2026-10-01", "2026-10-15", "2026-10-20", "2026-11-20")) -> tuple:
++                          bare_carc: str = "16", first_carc: str = "16", days: tuple = ("2026-03-05", "2026-03-20", "2026-10-01", "2026-10-15", "2026-10-20", "2026-11-20")) -> tuple:
+     """TESTCARE HEALTH denied the visit's first submission (C001, its claim file sent days[0]) on days[1]: the whole claim
+     (`form` 'whole_claim') or the visit's line beside a biopsy it paid ('line'), and a first analysis lists it (none when
+     runs[0] is None). A person may have worked that item (`work`: 'note', a note on it at `work_at`; 'sent_then_to_do',
+@@ -1477,7 +1477,8 @@ def _carried_then_removed(kind, form: str = "whole_claim", runs: tuple = ("2026-
+     17). The visit was sent again under the bill's next claim id (C002,
+     its claim file sent days[2] to `again`, with a biopsy beside it when `beside`), and `again` answered it on days[3]
+     (claim status `status`: 4 the whole claim denied, 1 the visit's line denied; `bare`: a whole-claim denial with no
+-    service lines). Then a person took the charge off in EMA (no charge, no units and no money left on the line, which
++    service lines, its claim-level reason CO-`bare_carc`). `first_carc`: the reason of the first answer's visit line (97, a
++    bundled line, allowed $90 and paid nothing). Then a person took the charge off in EMA (no charge, no units and no money left on the line, which
+     carried the charge first; its newest posting days[4], the report's day days[5]; `kept`: the charge still stands on the
+     line, $150 open; `biopsy_in_ema`: EMA's claim, which keeps one link for every submission of the bill, also holds the
+     biopsy, charged and paid), and a second analysis (runs[1]) reads
+@@ -1487,7 +1488,7 @@ def _carried_then_removed(kind, form: str = "whole_claim", runs: tuple = ("2026-
+     from remitwatch import actions, settled
+     c = kind.conn
+     usual(c)
+-    first = [("99213", 150, 0, [("CO", "16", 150)], svc)]
++    first = [("99213", 150, 0, [("CO", first_carc, 150)], svc) + (({"allowed": 90},) if first_carc == "97" else ())]
+     if form == "line" or beside:
+         usual(c, code="11102", paid=100, charge=180, start=620)
+     if form == "line":
+@@ -1513,7 +1514,7 @@ def _carried_then_removed(kind, form: str = "whole_claim", runs: tuple = ("2026-
+     again_lines = [("99213", 150, 0, [("CO", "16", 150)], svc)] + ([("11102", 180, 0, [("CO", "16", 180)], svc)] if beside else [])
+     send(c, "K2", RA + "C002", days[2], "1", codes=tuple(x[0] for x in again_lines), payer=again["payer"], svc=svc)
+     if bare:
+-        _bare_denial(c, days[3], RA + "C002", svc, again)
++        _bare_denial(c, days[3], RA + "C002", svc, again, bare_carc)
+     else:
+         remit(c, days[3], RA + "C002", again_lines, status=status, **again)
+     _ema(c, link=986, bill=RA, svc=svc, claim_id=RA + "C002", first_charge_posted=days[0], last_posted=days[4], as_of=days[5],
+@@ -1639,6 +1640,21 @@ def test_another_payers_denial_of_the_resend_with_no_service_lines_reads_the_cha
+     assert staff == (1, 0)
+ 
+ 
++@pytest.mark.parametrize("first_carc", ["16", "97"], ids=["denied_outright", "bundled"])
++def test_a_resend_denied_as_a_duplicate_with_no_service_lines_is_carried_by_the_lines_item(kind, first_carc):
++    """Gate review GD1-N3: the visit's line was denied beside a paid biopsy (outright, or bundled: allowed $90, paid
++    nothing), the visit was sent again alone (C002) and the payer denied that claim as a whole with no service lines, as a
++    duplicate (claim-level CO-18). Detection makes no item of it: a duplicate's denial while a primary payment of the bill
++    (the biopsy's) stands. The line's item carried no claim without lines, so the resend's claim file (Oct 1) read as a new
++    bill: the item was done as charge_moved, nothing followed that bill, and the charge a person took off was on no report,
++    while the audit showed no gap. The line's item now carries that answer: the claim file is the submission it answered,
++    so the item is done as charge_removed, on the owner's report of staff write-offs once."""
++    got, r, staff = _carried_then_removed(kind, "line", bare=True, bare_carc="18", first_carc=first_carc)
++    assert got == [("C001", "done", "charge_removed")], got
++    assert r["gap_n"] == 0
++    assert staff == (1, 9000), (got, staff)
++
++
+ def test_a_resend_denied_with_no_service_lines_reads_only_the_services_it_sent_on_emas_claim(kind):
+     """Gate review GD1-N2: the same, with EMA's claim also holding the biopsy, charged and paid on the first submission. A
+     resend keeps EMA's claim and its link, so the link holds every service of the bill. C002's item read every line of
+@@ -1913,6 +1929,58 @@ def test_the_answer_an_item_carries_is_the_one_detection_folds_into_it():
+     assert carried(whole, [other]) == "2026-03-20"
+ 
+ 
++
++def test_a_lines_item_carries_a_whole_claim_denial_without_lines_that_detection_settles_with_no_item():
++    """settled._carried_answer and _bare_settled, answer by answer (GD1-N3). The visit's line (99213, Mar 2) was denied on
++    Mar 20; the visit was sent again (C002, its claim file carrying it) and denied as a whole claim with no service lines on
++    Oct 15. A line's item carries that answer only where detection makes no item of it (run_claim_rules): its top reason a
++    duplicate's (CO-18, B13) while a primary payment of the bill stands (the biopsy's, on the first submission), another
++    payer's payment standing on C002's claim id, or a primary payment of the bill standing dated after it. Not carried:
++    another reason with no later payment (its own item), a duplicate's with no payment of the bill standing (or one
++    reversed, taken back, or paid as secondary), a payment before it for the later-payment reading, a claim file of C002
++    that did not carry the visit or none on file, an answer before the item's own, a whole claim's item."""
++    from remitwatch import settled
++
++    def row(day: str, status: str, pcn: str, line: str | None, **kw) -> dict:
++        return dict({"date": day, "status": status, "payer": "TESTCARE HEALTH", "payer_id": "TC001", "pcn": pcn, "line_key": line,
++                     "claim_key": "K" + pcn, "svc": "2026-03-02", "code": "99213" if line else None, "paid": 0, "allowed": None,
++                     "adj": [], "cadj": [], "rev_taken": 0}, **kw)
++
++    visit = row("2026-03-20", "1", "C001", "L1", adj=[("CO", "16", 15000)])
++    biopsy = row("2026-03-20", "1", "C001", "L2", code="11102", paid=10000)
++    sends = [{"claim_id": "C002", "date": "2026-10-01", "services": {("2026-03-02", "99213")}}]
++
++    def carried(rows: list, day_rows: list = (), s837: list = sends, item: dict | None = None) -> str:
++        it = dict(item or {"line_key": "L1", "claim_key": "KC001"}, payment_date="2026-03-20", service_date="2026-03-02",
++                  procedure_code="99213", payer_group="Testcare Health")
++        return settled._carried_answer({"item": it, "r835": {"rows": [visit, *rows], "day_rows": list(day_rows)}, "s837": s837})
++
++    def bare(carc: str = "18", day: str = "2026-10-15", **kw) -> dict:
++        return row(day, "4", "C002", None, cadj=[("CO", carc, 15000)], **kw)
++
++    assert carried([bare()], [biopsy]) == "2026-10-15"
++    assert carried([bare("B13")], [biopsy]) == "2026-10-15"
++    assert carried([bare("16")], [biopsy]) == "2026-03-20"                       # its own item
++    for gone in (dict(rev_taken=10000), dict(taken=10000), dict(status="2"), dict(paid=0)):
++        assert carried([bare()], [dict(biopsy, **gone)]) == "2026-03-20", gone
++    # another payer's payment standing on C002's claim id, or a primary payment of the bill after it: settled, any reason
++    other = row("2026-10-20", "2", "C002", "L3", payer="OTHERPLAN HEALTH", payer_id="OP001", paid=2000)
++    assert carried([bare("16"), other]) == "2026-10-15"
++    assert carried([bare("16"), dict(other, payer="TESTCARE HEALTH", payer_id="TC001")]) == "2026-03-20"
++    later = dict(biopsy, date="2026-10-20", pcn="C003", line_key="L4")
++    assert carried([bare("16")], [later]) == "2026-10-15"
++    assert carried([bare("16")], [biopsy]) == "2026-03-20"
++    # C002's claim file must have carried the visit
++    for s837 in ([], [dict(sends[0], services={("2026-03-02", "11102")})], [dict(sends[0], claim_id="C003")]):
++        assert carried([bare()], [biopsy], s837=s837) == "2026-03-20", s837
++    assert carried([bare(day="2026-03-19")], [biopsy]) == "2026-03-20"
++    assert carried([bare(), bare(day="2026-10-25")], [biopsy]) == "2026-10-25"
++    # another payer's duplicate denial without lines is carried by the line's item; a whole claim's item reads only its own
++    # payer's whole-claim answers, as before
++    theirs = bare(payer="OTHERPLAN HEALTH", payer_id="OP001")
++    assert carried([theirs], [biopsy]) == "2026-10-15"
++    assert carried([theirs], [biopsy], item={"line_key": None, "claim_key": "KC001"}) == "2026-03-20"
++
+ def _rv4_items(kind) -> list:
+     return [tuple(x) for x in kind.conn.execute("""SELECT substr(patient_control_number, 10), signal, work_state, state_rule
+                                                     FROM findings WHERE patient_control_number LIKE ? AND COALESCE(stale, 0) = 0
+-- 
+2.43.0
+
