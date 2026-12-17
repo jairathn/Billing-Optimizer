@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 15 Dec 2026 03:52:18 +0000
-Subject: [PATCH 20/23] Self-audit: a supplement's share beside Medicare's own
+Subject: [PATCH 20/24] Self-audit: a supplement's share beside Medicare's own
  part payment counts as detection counts it (gate N3)
 
 What the owner saw: Medicare denied a visit (CO-16), then paid part of it ($40 of the $50 it allowed, PR-2 $10) and

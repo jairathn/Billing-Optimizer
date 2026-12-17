@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 17:44:03 +0000
-Subject: [PATCH 23/23] Detection: a rate review whose claims were all taken
+Subject: [PATCH 23/24] Detection: a rate review whose claims were all taken
  back says it was not closed as paid, true when a person marked it Lost or Let
  go (gate L1)
 

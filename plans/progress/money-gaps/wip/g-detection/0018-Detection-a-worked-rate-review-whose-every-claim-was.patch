@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 15 Dec 2026 03:34:07 +0000
-Subject: [PATCH 18/23] Detection: a worked rate review whose every claim was
+Subject: [PATCH 18/24] Detection: a worked rate review whose every claim was
  taken back, with nothing more paid, is not closed as paid (gate N1)
 
 What the biller saw: a person marked a routine-rate review Started or Sent, then the payer took back the payment of

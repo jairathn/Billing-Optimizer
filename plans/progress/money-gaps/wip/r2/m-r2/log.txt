@@ -1,0 +1,679 @@
+92e8a68ad312fbfb8f6e90882924806797a283a8 5a4e0ae9d89814f2c7e0f776f2405add15153654 e16a5f42e98058bd8ccac9972b0363df7e1da5e9
+Merge g-takebacks: the weekly audit's takeback rules (release 2, first merge)
+
+The takebacks group's reviewed series (built at 0a348cbd, accepted by review1:takebacks):
+a payment taken back and not paid again, counted once and dated by the window of the
+whole payment the newest takeback took (TB9, TB14, TB15, TB10 and the review's
+takebacks-1 to takebacks-6); the payer company's reversal by claim number (Wausau for
+UMR); another payer's first answer after a takeback. Its four other-payer commits go in
+together, as review L7 asks (each fails tests alone).
+
+Conflicts, each resolved by what both sides' tests and reviews require:
+
+- remitwatch/selfcheck.py, _line_entries. Release 1 split the old function into _taken,
+  _whole_entries, LINE_WORKS, _matter, _live, _more_entries and _alt_entries; takebacks
+  changed the old function so a takeback's other keys (paid again, billed again, filed
+  under another code) hold it too. Kept release 1's split and added the other keys'
+  items to the service's own before _live runs: a stale decision on them counts only
+  as one on the service would, and a gap still names the service's own items first.
+- remitwatch/selfcheck.py, _cov_takebacks, the loop over the 835 rows. Took takebacks'
+  loop (every code of the bill's date, TB14's join, TB15's drop); release 1's 'pays'
+  list is not needed any more (paid_on below reads the loop's rows).
+- remitwatch/selfcheck.py, _cov_takebacks, building the line. Kept both: release 1's
+  taken_on and paid_on, and takebacks' other keys. paid_on is now the day of the payment
+  on file the newest takeback took (_what_stands, by its payer), which release 1 meant
+  and approximated as the newest payment before the takeback, any payer's; it falls
+  back to that only when the takeback took no payment on file. Another payer's share
+  paid between a whole claim's denial and the takeback no longer makes the denial look
+  too early to hold it (new test).
+- docs/OPERATIONS.md, Money on the table, Takebacks. Kept both texts: release 1's check
+  number match and 95% closing bar, takebacks' other payer's first answer onto the
+  patient and a second payer's share that stays counted.
+
+Silent clashes (no conflict marker), fixed here:
+
+- Two helpers named _one_service: release 1's (one service under two bills) and
+  takebacks' (TB14, one service under two codes). The later one replaced the first for
+  every caller, so every audit failed in _one_per_kind. Takebacks' is now
+  _one_service_two_codes.
+- The line field 'also' with two meanings: release 1's other bill of one service under
+  two bills (_idents matches a gap under either bill), takebacks' keys whose items hold
+  a takeback (_line_entries). Takebacks' is now 'also_keys' (new test).
+- TB10 against release 1's denials_writeoffs-2 (the lost r2a merge's first review, M1):
+  release 1's denial rule counts CO-42 or B6 alone on a first payer's $0 line with
+  nothing on the patient or a next payer as a refusal of the whole line; TB10 read that
+  answer as no denial, so the takeback stayed the line (its row and window) beside the
+  denial rule's line. TB10 now reads it as the denial rule does (_refused_by_cut: the
+  line's own reasons only, never beside a copy CO-18 or B13); new tests on the three
+  store kinds and with detection on both store kinds.
+
+Intents that contradict, the reviewed behaviour of both kept where their cases differ:
+
+- tests/test_audit_review_holdings.py: six of release 1's tests (27 cases) counted the
+  money of a takeback whose payer then denied the service since the payment in the
+  takebacks row, held by the denial's item. TB10 counts the same dollars in the denials
+  row, held by the same item (takebacks moved its own copy in test_audit_holdings.py
+  the same way). TB10 decides the row in its cases (the taking payer's denial after the
+  payment); the takebacks row stays in the others (another payer's denial, one on the
+  day of the payment or before it). Every holding assertion is kept; no test dropped.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e16a5f42e98058bd8ccac9972b0363df7e1da5e9 a916d624771311b255a8b174309a6894412769d7
+Money on the table: a test that another payer's first answer onto the deductible is the patient's, beside a second payer's
+
+The three commits before this one read another payer's first answer since a first payer's payment
+taken back as the right payer billed, as detection does. tests/test_audit_money_rules.py still held
+the older reading: Testcare paid $90 and took it back, Otherplan answered as the first payer onto the
+deductible that day, and the test wanted the $90 counted as a takeback. Detection lists nothing for
+that service (Otherplan's answer is the work), so the audit counted $90 the patient owes. Its
+other_payer case now wants the $90 counted apart as the patient's, and a new other_payer_as_second
+case keeps the old guard: another payer's answer as the second payer (claim status 2) leaves the
+takeback standing. These three cases failed on the three commits before this one.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+a916d624771311b255a8b174309a6894412769d7 3da1a4348f637982c43cc66263bf92701df16b68
+Money on the table: another payer's first answer onto the patient settles only a first payer's payment taken back
+
+What the owner would have seen: Testcare denied a service and then answered it onto the deductible
+after Otherplan had paid a $40 share as the second payer; Otherplan took its share back. The two
+commits before this one read Testcare's deductible as the patient's and set Otherplan's takeback
+apart, so the $40 Otherplan still owes on that deductible left the money on the table. Six TB15 tests
+caught it (the first payer's answer onto the deductible leaves the second payer a share).
+
+What the rule now does: another payer's first answer onto the patient answers only a first payer's
+payment that the newest takeback took. A second payer's share taken back (claim status 2 or 3) stays
+counted: what the first payer put on the patient is what that share pays, as TB15 reads it. A
+takeback of a payment no 835 on file carries, whose kind is not known, stays counted as before,
+never set apart on a guess. docs/OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+3da1a4348f637982c43cc66263bf92701df16b68 c67ff8a289d4b4ce7e5145b1c9e34499a98accb0
+Money on the table: another payer's first answer counts as the patient's share only after the payment that was taken back
+
+What the owner would have seen: Testcare paid a visit, took it back, paid it again and took that back
+too. UMR had answered as the first payer, onto the deductible, between the first takeback and the
+repayment. Detection lists the repayment's TAKEBACK in Work now: UMR's answer came before that
+payment, so it is no answer to it. The audit, reading another payer's answer from the first takeback
+on (the commit before this one), set the $90 apart as the patient's and counted nothing. And an
+answer between the payment and its takeback, which detection reads as the work, was still counted
+as a $117.60 takeback no item holds.
+
+What the rule now does: another payer's first answer onto the patient counts only when it came after
+the payment the newest takeback took, as detection reads an answer since the payment taken back.
+With no such payment on file (a takeback of a payment no 835 carries) it counts from the first
+takeback, as before. docs/OPERATIONS.md says "after the payment that was taken back".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+c67ff8a289d4b4ce7e5145b1c9e34499a98accb0 9769934283b99f7c943478fe33e1809b3ebd84a6
+Money on the table: another payer's first answer since a takeback that put the service on the patient is the patient's
+
+What the owner saw: Testcare paid a visit and took the payment back; then UMR answered the service as
+the first payer (claim status 1), $0 with all of it on the deductible. Detection reads UMR's answer as
+the work (the right payer was billed) and lists nothing. The weekly self-audit counted the whole
+$117.60 as a takeback no item holds, money the patient owes and Testcare does not. This was so on the
+group's base too (the fourth review's first note).
+
+What the rule now does: the share another payer's answer as the first payer since the first takeback
+put on the patient (PR 1-3) is the patient's, as the taking payer's own new answer onto the patient
+already is: a line it settles is counted apart in the row's note, never on the table, and a part of it
+lowers the line. Only an answer that stands counts (one its payer reversed since does not), and never
+one processed after another payer's (CARC 22 or 23: a second payer's share), nor a second payer's
+answer (claim status 2): Testcare's takeback then stands, as before and as detection lists it. The
+rule only takes lines out, so the audit's version is unchanged. docs/OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+9769934283b99f7c943478fe33e1809b3ebd84a6 0cef833f744e1e250850a58062ab3e2cd036c15e
+Money on the table: a second payer's share its company's reversal took by claim number is the first payer's denial (TB15)
+
+What the owner saw: Testcare denied a service (CO-50, nothing on the patient), UMR paid a $20 share as
+the second payer, and Wausau, the name UMR's administrator reverses under, took that share back naming
+UMR's claim number. Detection closes that TAKEBACK as taken back correctly and lists Testcare's denial
+in Work now ($117.60). The weekly self-audit counted the $20 as a takeback and never counted the
+denial, so $97.60 of recoverable money was missing from money on the table. When UMR took its share
+back itself, the audit already counted the denial.
+
+What the rule now does: TB15 (_second_shares_owed_nothing) reads the payments each takeback took by
+the claim number it names within its company (_what_stands, as detection's ledger pairs them). The
+payer of such a payment answers as the taking payer: its share and the reversal are set aside
+together, and the money is the first payer's denial. The first payer's answer that stands is read
+with the reversal undoing the payment it took, never its payer's own denial beside it, as the states
+pair a reversal and as TB10 already reads it. A reversal naming another claim number, or of another
+company, pairs nothing, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+0cef833f744e1e250850a58062ab3e2cd036c15e 87939628c1b0316554e37c989c47f0b8cdb28658
+Money on the table: of two takebacks on a service's newest day, the one whose line key comes last names and dates the line (takebacks-2)
+
+The newest takeback names the taking payer and dates the line by the payment it took. Of two takebacks on the same
+newest day, the rule kept the one the store held first, and a store holds its rows in the order the remittances
+arrived: two hosts that read the same files in another order could name and date one line two ways. Testcare's
+Medicare Advantage plan and Otherplan each took their $90 back on May 1: with the plan's remittance stored first, the
+line took the plan's window (Jul 5); with Otherplan's first, Otherplan's (Oct 28). The fifth review noted it.
+
+Now, of the newest day's takebacks, the one whose line key comes last is the newest, as the first payer's newest answer
+is read elsewhere in the rule. The keys are the store's own, made from the remittance file, the same on both hosts. A
+takeback alone on its newest day reads as before.
+
+Tests on the three stores, with the two lines' keys set apart from the order the store holds them in.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+87939628c1b0316554e37c989c47f0b8cdb28658 107292bbd56f78b4d33386b20e4442672815b460
+Money on the table: a repayment its company's reversal took again by claim number never sets a takeback's price (takebacks-2)
+
+A payment its own payer took back after it is no payment again: nothing of that payer stands, and its own payments say
+the price (takebacks-1). The rule read each takeback as its own payer's only, so when Wausau's second reversal took UMR's
+repayment by the claim number it names, the repayment still stood, and UMR's usual amount set the price. UMR (its usual
+$60 for 99213) paid $90, Wausau reversed it naming that claim number, UMR paid $90 again and Wausau reversed that: the
+audit counted a $60 gap, where the same money reversed by UMR itself is $90. In the World test detection lists both
+TAKEBACKs in Work now ($117.60 each), and the audit listed $80, UMR's usual for the visit.
+
+Now a payment a reversal took by claim number within its company counts as taken back by its own payer on the
+reversal's day, for every such pair, as the takebacks of every payer count there: UMR's repayment no longer stands, and
+the line is worth the $90 ($117.60) its payments say. A reversal naming another claim number takes no payment of UMR's,
+and a repayment not taken again settles the line, as before.
+
+Tests on the three stores, and World tests that run detection on the file and compact stores.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+107292bbd56f78b4d33386b20e4442672815b460 9fa4841f369b9aeb322850c5e49b48823bcf68eb
+Money on the table: the paying payer's recode after its company's reversal by claim number pays the service again (takebacks-2)
+
+Once Wausau's reversal took UMR's payment by the claim number it names, UMR answers the service as the taking payer in
+the share moved and in TB10 (the fourth review). The recode (TB9) still looked for the claim that paid the code by
+Wausau's payer key alone, so UMR's claim was never the one recoded. Wausau's remittance paying the claim again under
+another code beside its reversal, or UMR answering the claim again whole after it, left what was taken as a gap. In the
+World tests detection reads the service as paid again (its TAKEBACK done: part of a correction), and the audit counted a
+gap of $117.60 (99214 paid again as 99213 at $80 beside the reversal) or $90 (11102 answered again as 11104 beside the
+visit). When UMR reverses and recodes the claim itself, there was no line.
+
+Now the TB9 pass builds the taking payer's takers as the rest of the rule reads them: the newest takeback's payer key,
+and the payers of payments the taking payer's own takebacks took by claim number. The recode reads both the claim that
+paid the code and the new claim's payer by any of them. Another payer's takeback never makes it so: when Testcare's later
+takeback is the newest, UMR's recode is no answer of Testcare's, and the $90 Testcare took stays, as detection keeps
+Testcare's TAKEBACK in Work now. A new code denied beside the reversal still pays nothing.
+
+What stands of each service's payments is now read once, before the recode, and the rest of the rule takes it and the
+takers from there (it was read twice in the fifth review's sketch).
+
+Tests on the three stores, and World tests that run detection on the file and compact stores.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+9fa4841f369b9aeb322850c5e49b48823bcf68eb 88dc14c594c4581448ba14ca83db3b6450b0a821
+Money on the table: two services joined from one code at one charge are paid again by the payment of their own amount (TB14)
+
+The third review's commit named a residual: when 11103 and 11104 were both answered as 11102 at the same charge ($100
+each), and the payer reversed both under 11102 and paid them again written without SVC06, the charge could not tell
+which service each payment again was. Every payment again joined the service of the takeback read first: both paid
+again, one service was settled twice and the other's $40 or $50 was counted taken back; one paid again, the wrong
+service could be read as paid. In World, both paid again, the audit listed $40 where detection lists no TAKEBACK.
+
+Now an answer since that two joined takebacks of one charge could both claim joins the service whose takeback was of
+its own amount, else the first one read, as before. A takeback's own join stands, and a payment again of neither
+amount (repriced) still cannot be told apart; the docstring names it. Two services of other charges, and one joined
+service, are read as before.
+
+Tests on the three stores in both orders of the reversals, and a World test that runs detection on the file and
+compact stores.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+88dc14c594c4581448ba14ca83db3b6450b0a821 3aed2ab1721e77e43e88f0a0ad55396de03a9ca5
+Money on the table: a takeback is dated and named by the whole payment the newest takeback took (takebacks-2)
+
+The line took only the filing indicator of the payment the newest takeback took, kept the takeback's payer name, plan
+and payer id, and fell back to the takeback's own filing indicator when the payment named none. Detection's TAKEBACK
+is the paying line's own claim: the states date it by that line's payer group and kind, and by its name, id, filing
+indicator and plan. The mix disagreed with the item, and left workable money out of the money on the table while the
+biller sees it in Work now:
+- UnitedHealthcare's Medicaid plan (CLP06 MC) reversed by the same payer id under its community plan's name: 90 days,
+  past on Jul 30, where the item has UnitedHealthcare Medicaid's 365.
+- Aetna's Medicare Advantage payment (16) reversed by the same payer id naming no payer and no CLP06: dated as an
+  unknown payer's Medicare Advantage plan, past on Jul 5, where the item has Aetna Medicare Advantage's 180 days (a
+  regression of the third review's commit).
+- Anthem's Kentucky Medicaid plan named only on the payment (REF*CE): the 60 days of an Anthem Medicaid plan of no
+  known state, past on Jun 30, where the item has Kentucky's 90 days and the 125 its law allows.
+- Wausau's reversal of UMR's payment named the line after Wausau, where the item names UMR (the same window).
+
+Now the line is dated and named by that whole payment: its payer's name and id, its filing indicator as filed (none
+included) and its plan. The takeback's own dates it only when it took no payment on file. The taking payer is still
+read by the takeback's own payer key.
+
+The third review's pinned case, a payment naming no filing indicator reversed under 16, moves from past its window
+(Jul 5) to a gap inside Testcare's own 180 days (Oct 28), because the money says so: detection's TAKEBACK sits on the
+paying line, which names no plan, so the states date it by Testcare's own window and keep it in Work now (the World
+test: in Work now on Sep 20, to Dec 7, the day the audit's line now names). Counted past its window, the audit left
+out $90 a biller is asked to work.
+
+Tests on the three stores, and World tests that run detection on the file and compact stores and compare the item's
+payer group and last day with the line's. The test module's summary names the fourth review's two answers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+3aed2ab1721e77e43e88f0a0ad55396de03a9ca5 150fce416246f15986a07889968be4fe8a25f580
+Money on the table: a reversal that took a payment by claim number undoes that payment, never its own new answer beside it (takebacks-2)
+
+TB10 reads which of the taking payer's answers still stand by pairing each reversal with one answer of its own payer.
+A reversal under another id and name of the payer's company that took the payment by the claim number it names
+(Wausau for UMR) has no answer of its own payer to pair with but the new answer its own remittance carries beside it.
+That answer was read as undone, so no new answer stood: a $0 CO-50 beside the reversal left a takeback line where the
+denial rule's line belongs, and a PR-204 beside it a $90 gap ($117.60 in the World test, where detection lists the
+plan's exclusion on the patient as can't check). The review's prototype left both so.
+
+Now the payment that what stands of the service paired with the reversal by claim number is weighed beside its own
+payer's answers, as the states pair a reversal (the reasons it negates, the payment it takes back, an answer dated
+before it): the reversal undoes UMR's payment, and Wausau's new answer stands for TB10. A denial no usual amount of
+Wausau's sizes keeps what was taken as the line, listed by the denial's item, as TB10 does for any unsized denial.
+The deductible beside the reversal stays the patient's, as before.
+
+Tests on the three stores, and World tests that run detection on the file and compact stores.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+150fce416246f15986a07889968be4fe8a25f580 bd00a82979c43b75bb93d054d6fab06bd2973485
+Money on the table: the payer of a payment its company's reversal took by claim number answers as the taking payer (takebacks-2)
+
+Once Wausau's reversal took UMR's payment by the claim number it names (the third review), the rule still read the
+taking payer's later answers by Wausau's payer key alone. UMR's own new answer in a later remittance was nobody's: the
+share it moved to the patient and its new denial were not read. A $0 answer onto the deductible after the reversal
+became a $90 gap ($117.60 in the World test, where detection lists nothing), $40 paid with $50 of coinsurance a $50
+gap ($60 in World), a PR-204 a gap instead of the patient's, and a CO-50 a taken-back line instead of the denial
+rule's (in World, listed as taken back beside detection's denial in Work now).
+
+Now what stands of a service's payments also returns each payment a takeback took by claim number from another payer
+of its company. The payer of such a payment, taken by one of the taking payer's own takebacks, is read as the taking
+payer in the share moved and in TB10, as detection reads UMR's new answer as the work. Another payer's takeback never
+makes it so: when Testcare's later takeback is the newest, UMR's answer as the second payer leaves Testcare's $90 owed,
+as detection keeps Testcare's TAKEBACK in Work now (the review's prototype counted it as the patient's).
+
+Tests on the three stores, and World tests that run detection on the file and compact stores.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+bd00a82979c43b75bb93d054d6fab06bd2973485 7232aeb9beb4e2f729450e5e5ac95b56aceb4f7a
+Money on the table: the takeback rule's docstring rewrapped, its words unchanged (takebacks-2)
+
+The takebacks-2 commits left short, broken lines in _cov_takebacks's docstring. The words are the same; only the line
+breaks move, so it reads in whole lines of at most 120 characters. No rule changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+7232aeb9beb4e2f729450e5e5ac95b56aceb4f7a 76c30edc53fdafb14fe5d78131aa626b406f8fdd
+Money on the table: a test that the other service taken back is never settled by the joined one's payment again (TB14)
+
+With the whole claim reversed (11102's own $90 and 11103 answered as 11102, $50, both with no SVC06) and only $50 paid
+again at 11103's charge, the $50 now joins 11103's service. 11102's own $90 was taken back and never paid again: it is
+$90 on the table under 11102, where before the $50 under 11102 settled it and 11103's $50 was counted instead. The test
+runs on the file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+76c30edc53fdafb14fe5d78131aa626b406f8fdd 107aded1673a1d5ce045210ae611ba47f5269045
+Money on the table: a takeback is dated by the filing indicator of the payment it took back (takebacks-2)
+
+The line's window and the group it names came from the newest takeback's filing indicator (CLP06). A Medicare Advantage
+payment (16) reversed with no CLP06 was dated by the commercial plan's window: on Aug 1 a $90 gap with a deadline of Oct
+28, while detection's TAKEBACK, which sits on the paying line, and the states, which date it by that line's plan, had
+it past its window since Jul 5.
+
+Now what stands of a service's payments also says which payment each takeback took first, the newest first, its own
+payer's before its company's by claim number. The line takes the filing indicator of the payment the newest takeback
+took, whatever the takeback names or none, as the item on the paying line is dated. The takeback's own dates it only
+when that payment names none, or when it took no payment on file. The same across a year end.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+107aded1673a1d5ce045210ae611ba47f5269045 a7befafad62b117ebae51eacc43b93fbcd100813
+Money on the table: a reversal under another id and name of the payer's company takes the payment whose claim number it names (takebacks-2)
+
+A reversal under another payer id and another name than the payment it takes back was read as cancelling a payment no
+835 on file carries, so the payment on file stood and settled the line with no trace. Detection's ledger pairs such a
+reversal by the payer's own claim number (CLP07) within one payer company: UMR's payment reversed under Wausau, its
+administrator's former name (tests/test_fx_ledger.py), or Anthem Blue Cross's reversed under Anthem. Detection lists a
+TAKEBACK in Work now; the audit counted the money nowhere.
+
+Now, once a takeback has taken what its own payer's payments stand at, it takes a payment made before it of its
+payer's company (detect.payer_company of the payer group, with LEDGER_COMPANIES) that paid its own amount and carries
+the claim number it names. The rule reads the claim number in its one query, joining claims on its own key. Two ids
+under two names stay two payers otherwise: another claim number, another company, another amount, or no claim number
+pairs nothing, as detection reads it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+a7befafad62b117ebae51eacc43b93fbcd100813 845626e0ab2d86cb46e8879ea772c18a3819d3d1
+Money on the table: a takeback filed under another code is paid again by its reprocessing written without SVC06 (TB14)
+
+A payer that reprocesses a service it had filed under another code (11103 answered as 11102, SVC06 11103) writes the
+reversal and the payment again without SVC06, under 11102, beside the other service it paid under 11102 itself. The
+reversal joined 11103's service alone, but the payment again stayed under 11102, so the service paid again was counted
+as taken back: a $50 or $100 line where detection lists no takeback.
+
+Now the taking payer's answers of the takeback's own code dated on or after it, at its billed charge, that match no
+payment of the other service before it (its charge and amount), join the service with the reversal. Paid again in the
+same remittance, later, at a lower amount, or with the whole claim, the service is paid; taken back again, it is not.
+The other service's own reprocessing, a repriced payment of it under its own charge, its answers before the takeback
+and another payer's answers stay where they were filed. When the two services' charges are equal, a repriced payment of
+the other service cannot be told from the joined one's; the docstring names it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+845626e0ab2d86cb46e8879ea772c18a3819d3d1 d4a4fb8096b747cf1776ea64a891a82a4298544b
+Money on the table: a takeback filed under another code never merges two services of a day (TB14)
+
+A takeback that matched a payment under another code of the same SVC01 joined the two codes' rows, and that could merge
+two services of one day. 11102 paid $90 beside 11103 answered as 11102 and paid $50: the $50 taken back under 11102 was
+read as one service still paid $90, and nothing was counted while detection listed the takeback.
+
+Now, when the taking payer paid the takeback's own code before it (a service of its own), only that takeback joins the
+other code's service: the $50 is a line under 11103, and an item under 11102 holds it. When one answer, any payer's,
+holds two payments of the other code before it (two services coded alike: two Mohs stages both answered as 17311), the
+takeback is not joined: it stays under its own code, what it took counted, and the other code's items hold it too. Two
+payments of the other code on two answers are one service paid twice, as detection reads a duplicate returned: they are
+joined as before, so a duplicate returned is never counted as money.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+d4a4fb8096b747cf1776ea64a891a82a4298544b 84deee08bd8b760ba48075c820602fb1cd312a99
+Money on the table: a takeback's payer is told from another by payer id, else name, in every part of the rule (takebacks-2)
+
+Two payer ids under one payer name (its letters and digits, upper case) are now one payer, as detection's ledger joins
+the ids a name carries. A reversal under another of the payer's ids takes its payment, and the takeback is counted: it
+was read as cancelling a payment no 835 on file carries, and the payment on file settled the line with no trace.
+
+The rest of the takeback rule now tells the taking payer's rows from another payer's by the same key, never by the
+filing indicator (CLP06): the share its new answers moved onto the patient, the recode that paid the service again
+(TB9), the answer a reversal undid, its new denial (TB10), the second payer's rows (TB15) and the payment a takeback
+filed under another code matches (TB14). So a reversal with its filing indicator missing, beside a new answer onto the
+deductible, is the patient's money; a second payer's share reversed so is the first payer's denial; and a recode beside
+such a reversal paid the service again. One payer answering first and second under one id and name cannot be told
+apart, as detection cannot: its takeback stays a line. The remittances a recode came with are read whatever the payer: a
+remittance is one payer's, and the new claim's own payer check keeps the recode to the taking payer. The filing
+indicator's payer group still sets the usual amount, the window and the group the line names.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+84deee08bd8b760ba48075c820602fb1cd312a99 90968ff1a2ce989d48a6e2c3c4a2c93ebd9fb6b6
+Money on the table: a takeback takes its own payer's payment by payer id, else name, never by filing indicator (takebacks-2)
+
+A reversal whose filing indicator (CLP06) or payer name differs from the payment's, or is missing, was read as taking
+back a payment no 835 on file carries, so the payment on file stood and the line dropped with no trace. A takeback now
+takes from its payer's payments by payer id, else by the payer's group by name alone, as detection's ledger pairs a
+reversal; one naming no payer takes any payment before it, and two different payer ids are never one payer. A
+repayment taken back again is judged by the same key, so it is no repayment whatever filing indicator the second
+reversal names.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+90968ff1a2ce989d48a6e2c3c4a2c93ebd9fb6b6 3cd62553202db3bf162f2a445379466d1f7e3f51
+Money on the table: a second payer's share owed nothing, and a takeback answered again with a denial, are the denial's (TB15, TB10)
+
+TB15: a second payer (claim status 2 or 3) that took its share back after the first
+payer's newest standing answer denied the service with nothing on the patient (CO, OA
+or PI, no PR; on the line, or at the claim's level for a line with none) owed no share.
+Its rows are left out of the takeback rule, so the money is the first payer's denial,
+which the denial rule counts. A first payer that paid, put a share on the patient,
+answered only after the takeback, or whose denial its own reversal undid, leaves the
+takeback standing, as detection's once.second_share_correct does.
+
+TB10: when the payer that took a payment back answered the service again since, and
+that $0 answer stands with a denial reason the denial rule counts, the money is the
+denial rule's line (its window, its reading of EMA, the denial's items), as detection
+lists the new answer and no TAKEBACK beside it. Only when that rule counted the
+service sized by a usual amount; otherwise the takeback stays as it was. An answer
+that put the service on the patient (PR-204, PR-96) is the patient's, counted apart.
+
+Which answer a reversal undid is read as the states pair them: same payer group and
+charge, the reasons it negates, an answer before it, then the newest.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+3cd62553202db3bf162f2a445379466d1f7e3f51 86817d2fa14df190dd5fdf658cd3a2024199e61e
+Money on the table: tests that only a first answer paid again sets a takeback's price (TB9)
+
+Two more parts of TB9 no test caught when broken on purpose, each now tested on the file
+store, the compact store and its image:
+
+- A first answer (claim status 1) on the bill the service was billed again on is the
+  payer's answer again: the takeback is judged by that payer's usual amount ($40 of a usual
+  $60 settles it; $20 leaves $40 short).
+- A code that replaced the one taken back, paid by the payer as second payer (claim status
+  2), is money that came back but never the service's price: $80 left of the $90.
+
+No code changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+86817d2fa14df190dd5fdf658cd3a2024199e61e abc7307678cbf3a045743ba1867f0ea720a4de83
+Money on the table: tests for two parts of TB9 no test caught (TB9)
+
+The review of TB9's commit broke each part of the rule on purpose. Two breaks passed every
+test, so two cases are added, each on the file store, the compact store and its image:
+
+- A second payer's share on the bill the service was billed again on (claim status 2) is
+  money that came back, but never the service's price: with Otherplan's usual $20 standing
+  in, the $90 takeback settled on $20. It stays worth $90, $70 left.
+- A recode is read against an answer that paid the code before the takeback. A claim that
+  answered the code again after it (17311 again beside 11102) is no first answer: a later
+  claim with 11102 and 17312 is a service of its own, never 17311 paid again.
+
+No code changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+abc7307678cbf3a045743ba1867f0ea720a4de83 4549650ea40445734245625a800458e0c345cd43
+Money on the table: a test that a paper repayment taken back again on an 835 is no money (takebacks-5)
+
+The review of takebacks-5's commit found one part of the fix no test caught: in
+_what_stands, a reversal on an 835 after a paper check takes that check's money back when
+nothing of the payer's 835 payments still stands. With that line broken, every test still
+passed, and a $90 paper check the payer then took back on an 835 settled the line.
+
+The new test pays $90, takes it back, posts a $90 paper check, then reverses $90 (or $40)
+again on an 835: $90 (or $40) is still owed. It fails on the file store, the compact store
+and its image when the pool is not taken from. No code changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+4549650ea40445734245625a800458e0c345cd43 17285d377209cefda3dd1cd21b1379c9dfcee43f
+Money on the table: a takeback paid again on paper settles only at the bar its item closes on (takebacks-5)
+
+The takeback rule settled a line once what came back reached half of the service's worth,
+counting what EMA posted from payers on checks no 835 on file carries (a paper check). The
+takeback's own item closes on that money only once it reaches 95% of what was taken (the
+item state's repaid_after_takeback). Between the two bars the item stayed in Work now while
+the audit counted the line nowhere, and no other rule saw what was still owed: the short
+payment rule reads the 835s alone. $90 taken back and a $50 paper check left $40 owed on
+no list.
+
+Money posted off the 835 feed now settles the line only once all that came back reaches 95%
+of the service's worth, the item's own bar; below it the line is worth what is still owed
+($40 after the $50 check, listed by the item that stays in Work now). The 835s' own money,
+on the service or under another key, settles it at half, as before: a payment on an 835 is
+the payer's answer, and what it leaves short is a short payment's. A share the payer's new
+answer put on the patient settles the line with what came back by the same bars.
+
+Tests on the file store, the compact store and its image: at the bar and around it, two
+checks, a check taken back again in part, a $0 posting, another payer's check, money on an
+835 beside a check, the patient's share, and the year's end. Each part broken on purpose
+and seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+17285d377209cefda3dd1cd21b1379c9dfcee43f a7e817ad0d386a5266ed1bf9aa71d1dd5363261f
+Money on the table: a supplement's answer after a takeback is never the service's price (takebacks-3)
+
+Once a payer has paid a service again since its takeback, the takeback rule judges it by
+that payer's usual amount for the code. A supplement that answers after the first payer
+with claim status 1 and CARC 22 or 23 was read as that payer: its usual amount, the size of
+a coinsurance, became the service's worth, and its own small payment then settled the line.
+A first payer's $80 taken back and never paid again read as $0 on the table once the
+supplement paid its $20, and the supplement's later $8 replaced the first payer's own
+repayment as the price.
+
+An answer processed after another payer's (CARC 22 or 23 by the payer, on its line or at
+its claim's level, whatever its claim status), as detection and the item states read it, is
+now a second payer's share: it never sets the price, on the service itself, on the code that
+replaced it on the claim, or on the patient's other bill it was billed again on. What it
+paid still counts as what came back. The adjustments of the answers that can set the price
+are read in one pass, their keys in a temp table, since a compact store keeps no index on
+the adjustments.
+
+Tests on the file store, the compact store and its image; each part broken on purpose and
+seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+a7e817ad0d386a5266ed1bf9aa71d1dd5363261f 842eb76023c6378b442e6d323b3e4efc794f9ae2
+Money on the table: a takeback of a payment no 835 on file carries is counted, never dropped (takebacks-2)
+
+A payer that reverses a payment whose own 835 is not on file (the archive starts after it,
+or the file is missing) took back money the audit could not see. The takeback rule read the
+service as worth nothing, so the takeback dropped out with no line and no note, though
+detection lists none of these reversals either: the money was off the table with no trace.
+
+The rule now reads such a takeback as taking back a payment of its own payer as if that
+payment were on file. What came back is what stands of the service's payments once its
+takebacks are applied in date order: each takeback takes first from its own payer group's
+payments on file before it, then from the money EMA posted off the feed before it, and the
+rest from the payment that is not on file. Another payer's payment is never taken, nor one
+made after the takeback (a payment beside a reversal on the same day is its repayment). The
+service is worth at least the largest takeback, since a takeback is never more than the
+payment it takes back.
+
+So a reversal with nothing paid since is on the table at what it took; a second reversal of
+the same payment adds nothing; a repayment on an 835, in the reversal's own remittance or on
+a paper check EMA posted settles it, as it would beside the payment on file; and another
+payer's payment that stands settles it as a coordination of benefits does.
+
+Four TB14 cases change with it: a takeback under the other code that no payment matches
+exactly is now counted at what it took, under its own code, instead of dropped. A TB14 case
+of a same-day repayment taken back again keeps the join's own check tested.
+
+Tests on the file store, the compact store and its image; each part broken on purpose and
+seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+842eb76023c6378b442e6d323b3e4efc794f9ae2 d5b071cfa97f04923afcabc7fcb3f63b2a2c0de5
+Money on the table: a takeback paid again is worth every unit it paid, and a repayment taken back again is none (takebacks-1)
+
+A takeback the payer paid again is judged by that payer's usual amount for the code, read
+from its one-unit lines. Two cases hid money:
+
+- A payment of several units (11103 for three lesions) paid again for one, CO-151 on the
+  other two, was judged against one unit's usual amount and settled. The usual amount is now
+  the price of every unit a payment of the service paid, so the units not paid again are
+  short. A payment with no unit count is one unit's.
+- A repayment the same payer group took back again still stood in as the payer's price, so
+  the takeback was worth the usual amount though the payer's own payments said more and none
+  stands. A payment its payer group took back after it is now no payment again; another
+  payer's later takeback of its own share leaves it standing.
+
+Not changed: the usual amount is still the payer group's, not the plan's (a plan that pays
+above its group's median, the review's third case); that waits for the usual amount by
+product, as DN2 does.
+
+Tests on the file store, the compact store and its image; each part broken on purpose and
+seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+d5b071cfa97f04923afcabc7fcb3f63b2a2c0de5 ba1983b2f265b0d323ed78f5b211b099d87ef43c
+Money on the table: a line with no code is no recode of a takeback, and never stops the audit (TB9)
+
+The takeback rule reads a claim answered again with exactly one new code as the payer's
+recode of the code it took back (TB9). A new line with no code (an SVC01 with none, a
+malformed 835) was read as that new code, and naming the line's other key then raised a
+TypeError that stopped the whole weekly self-audit. A line with no code is now no recode:
+the takeback stands, as with two new codes.
+
+Tests on the file store, the compact store and its image; the fix broken on purpose and
+seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+ba1983b2f265b0d323ed78f5b211b099d87ef43c d2fb164ca6dfbc614d575007654795fe0f330238
+Money on the table: an 835 with no filing indicator or payer name never stops the takeback audit (takebacks-6)
+
+The takeback rule finds the newest answer of a service since its takeback by comparing the
+answers. Two answers of the same day, one with no filing indicator (CLP06) or no payer name,
+made that comparison raise a TypeError, and the whole weekly self-audit failed every week
+while the data stood. The answers are now compared with a missing value read as empty, so
+the rule judges such a takeback as any other.
+
+Tests on the file store, the compact store and its image; the fix broken on purpose and
+seen to fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+d2fb164ca6dfbc614d575007654795fe0f330238 c7c25a25ebfaaa7c7bc826694ccf1257a7df7b25
+Money on the table: one service a payer filed under two codes is one takeback (TB14)
+
+A payer that writes the billed code in SVC06 on some processings of a service and not on
+others files its payment under one code and the reversal, or the payment again, under the
+other. The takeback audit now reads such a takeback as part of the payment's service: a
+takeback with no payment of its own amount under its own code, that matches exactly one
+payment of the same payer group under one other code of the same SVC01, joins it, under the
+SVC01's code. An item under either code holds the line, and the patient's share is read from
+the joined rows. A service repaid under the other code is no longer counted as taken back,
+and a reversal filed under the other code is counted once, on the service it took back.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+c7c25a25ebfaaa7c7bc826694ccf1257a7df7b25 0a348cbde803af6ba5895dfbc38ae27afd7ca387
+Money on the table: a takeback paid again under another code or bill counts what came back (TB9)
+
+The audit's takeback rule now counts what came back for a service across the
+keys it was paid again under. When the payer that took a payment back recoded
+the service on the claim (one code gone, exactly one new, in the takeback's
+remittance or a whole new answer of the claim), the new code's payment came
+back, judged by the payer's usual amount for that code. When the service was
+billed again on another bill of the same patient (the member id and the name,
+as detection reads the patient), that bill's payments of the code and date
+since the first payment came back, each counted whole, so a rebill paid and
+taken back again is one line. The items of those keys hold the line: a listed
+denial of the bill billed again is the work on it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+

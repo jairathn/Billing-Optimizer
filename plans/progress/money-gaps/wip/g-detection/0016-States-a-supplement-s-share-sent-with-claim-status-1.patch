@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 17:01:09 +0000
-Subject: [PATCH 16/23] States: a supplement's share sent with claim status 1
+Subject: [PATCH 16/24] States: a supplement's share sent with claim status 1
  never settles the denial it came after (DN2 fourth review, base problem)
 
 Medicare denied the visit, then paid $40 of the $50 it allowed (PR-2 $10), and the supplement paid the $10 with OA-23.
