@@ -1,3 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 18:32:09 +0000
+Subject: [PATCH 5/7] Judge a payment on the claims Production covers (NP6)
+
+A payment one of whose claims is for a service before Production's
+service box was dropped whole, so its other claim, which EMA never
+posted, was on no list. Coverage is now read claim by claim: a payment is
+judged on the claims the report covers, listed only for what those
+claims lack, and never read as short because of the others. What it paid
+on the others is counted apart (outside_box_n, outside_box_cents), and
+the step and the drawer name that money to the cent.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |   6 ++
+ remitwatch/ema_checks.py           |  57 ++++++++++++----
+ remitwatch/story.py                |  23 ++++++-
+ tests/test_detect_unposted_more.py | 104 +++++++++++++++++++++++++++++
+ 4 files changed, 177 insertions(+), 13 deletions(-)
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index b37522a35dd92ae4b4f14411931a9cfb16d9fe4b..052e0fe00f7e71b7ddc3358be3fd68c109553ac1 100644
 --- a/docs/OPERATIONS.md
@@ -332,3 +354,6 @@ index 252c13997c259de96b47ae9857fbbb0568875cad..291ba581045cecd4f821e97ed147922c
 +    assert said(store, tk) == [], said(store, tk)
 +    s = summary(store)
 +    assert (s["accounted_n"], s["accounted_cents"], s["outside_box_cents"]) == (1, 7000, 9000), s
+-- 
+2.43.0
+

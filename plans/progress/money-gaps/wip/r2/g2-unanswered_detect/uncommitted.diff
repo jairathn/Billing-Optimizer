@@ -1,5 +1,25 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index f6048230662071ad7cd6e8c1c076ab35ac1123c1..eb74b20fb9ace8190cdc3efff90c41082ca90494 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -226,6 +226,15 @@ the claim is paid above its charge (the whole check was likely posted on one lin
+ When the check for a line left unpaid after the payer answered (EMA_DENIED) lists the same line, that item carries it and
+ the never-answered item waits under it.
+ 
++Claims only EMA's Production report shows (Dec 17, 2026). A claim no 837 and no weekly export shows is listed from EMA's
++Production report once its answer is due. That check lists nothing while the newest Production report is more than 14
++days old, and nothing for a payer that has posted nothing in EMA in the 30 days before that report's date: EMA may have
++posted the answer since, or the payer's postings may have stopped, and listing those claims would fill Work now with
++claims that only need the feed fixed. Before, those claims were on no list and counted nowhere. Now each one due by then
++is counted, with its dollars, among the claims the site cannot check yet (the Data tab: "EMA's newest Production report
++is more than 14 days old", or "the payer has posted nothing in EMA in the 30 days before the newest Production report").
++A claim already listed stays listed.
++
+ A claim the patient paid on EMA's patient side (Dec 11, 2026). Sometimes EMA holds no claim for the visit at all: the
+ charge sits on the patient's side, with no claim link, and the patient pays it there. When every service of a claim no
+ payer answered is held that way, nothing is open there, and the patient paid at least what the payer would pay for it,
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 6d72d37347e3d79d64e6adfdaf4f0bc930076151..be1338e62ac84b9607fb98279a012f46e70c410d 100644
+index 6d72d37347e3d79d64e6adfdaf4f0bc930076151..ed8bc2889547a1d6197d29feabf169778a96b52f 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -433,8 +433,8 @@ UNSEEN_KEY = "ema:unanswered_unseen"
@@ -13,7 +33,15 @@ index 6d72d37347e3d79d64e6adfdaf4f0bc930076151..be1338e62ac84b9607fb98279a012f46
  PAYER_POLICY_KEY = "ema:payer_policy"       # meta: codes a payer never pays, folded out of the work (835 and EMA-only items)
  POLICY_SUMMARY_KEY = "ema:policy_summary"   # meta: the write-off pattern table for the owner's policy (O11), from the run
  PAYMENT_OUTCOMES = ("paid_after", "paid_after_other")   # the line outcomes an EMA closure (C6, rebilled) rests on
-@@ -16252,6 +16252,13 @@ class Detector:
+@@ -16239,6 +16239,7 @@ class Detector:
+             more = {"parts": self._line_parts} if name in ("not_sent", "unanswered_claims") else {}
+             if name == "unanswered_claims":
+                 more["keep_skipped"] = True     # the claims another pass lists come back marked held: they carry a service
++                more["unseen"] = True           # NA4: and the claims it cannot judge, marked unseen: counted below
+             protos = self._ema_step(name, fn, self.conn, today=self.today, rate=self._rate, skip_claim_ids=skip, **more) or []
+             if name == "rejected_claims":
+                 stakes.retire_answered_rejections(self)     # guard JLM (C14): a claim its payer answered on an 835 all the same
+@@ -16252,6 +16253,13 @@ class Detector:
                  if waiting:
                      self.ema_counts[name + "_in_part_waits"] += len(waiting)
                      protos = [p for p in protos if not any(p is q for q in waiting)]
@@ -27,7 +55,7 @@ index 6d72d37347e3d79d64e6adfdaf4f0bc930076151..be1338e62ac84b9607fb98279a012f46
              if name != "not_sent" and protos:
                  # the one answered rule every never-answered claim meets; should it fail, every claim stays listed
                  kept = self._ema_step(name + "_answered", self._protos_answered, name, protos)
-@@ -16302,6 +16309,25 @@ class Detector:
+@@ -16302,6 +16310,25 @@ class Detector:
          # the waiting view again, with what the report checks and the hand-off added to it
          self._finish_waiting(self.__dict__.get("_wait_since") or "")
  
@@ -54,10 +82,20 @@ index 6d72d37347e3d79d64e6adfdaf4f0bc930076151..be1338e62ac84b9607fb98279a012f46
          """Whether a report check's Rejected status for a claim on the waiting view (pcn) is dated after the claim's newest
          send there: the report knew of that send and still calls the claim rejected, so the send never reached the payer
 diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
-index 9bca329b77276d7dc9d8bbceeccc0c22ce0fb697..57bfce83708ef9b13eab7b5f5161cfeafe93c753 100644
+index 9bca329b77276d7dc9d8bbceeccc0c22ce0fb697..190f959bbc62e28944a72a1f0ff302bcde3d93fe 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -3728,7 +3728,11 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3717,7 +3717,8 @@ def answered_in_part_words(ip: dict, grp: str, label: str) -> str:
+ 
+ 
+ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, skip_claim_ids: Iterable[str] = (),
+-                      rate: Callable | None = None, parts: Callable | None = None, keep_skipped: bool = False) -> list[dict]:
++                      rate: Callable | None = None, parts: Callable | None = None, keep_skipped: bool = False,
++                      unseen: bool = False) -> list[dict]:
+     """G8: claims no payer answered, found in Production (the A/R lists only 30 days of activity). One NO_ANSWER item per
+     EMA claim when all hold: it has insurance charge rows (no product or patient-only rows); no insurance payment, $0
+     answer or reason code was ever posted on it (line_answered_sql: a bare $0 row under a check, with no reason, allowed
+@@ -3728,7 +3729,12 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
      of the not-sent, rejected or voided classes; its bill has no 835 claim (by the map, or by an 835 line for its patient,
      date, code and part of the service); it is due (first charge posting + the longer of NO_ANSWER_DAYS and the group's p95
      from charge to first answer) by Production's as_of; Production is at most 14 days old and the payer group has an EMA
@@ -65,36 +103,44 @@ index 9bca329b77276d7dc9d8bbceeccc0c22ce0fb697..57bfce83708ef9b13eab7b5f5161cfea
 +    insurance posting in the 30 days before that as_of. A claim that fails only those last two tests is not listed: EMA may
 +    have posted its answer since, or its payer's postings may have stopped. It comes back marked 'unseen' with the reason
 +    (production_stale: Production is older, and then every claim due by today; payer_quiet: the group posted nothing in
-+    those 30 days), so that the caller counts it with its dollars (meta ema:unanswered_unseen) unless its item is on
-+    record (NA4: before, such a claim was skipped and counted nowhere). Keyed EMA_OPEN_CLAIM by the claim id when the A/R knows it, else
++    those 30 days), when the caller asks for them (unseen=True: the detection run), so that it counts each with its
++    dollars (meta ema:unanswered_unseen) unless its item is on record (NA4: before, such a claim was skipped and counted
++    nowhere); without unseen they are left out, as before. Keyed EMA_OPEN_CLAIM by the claim id when the A/R knows it, else
      'link:<n>'; a claim id the weekly exports already listed is skipped (that path wins). The ASC's facility claims are
      listed and titled as such. An answer counts only for its own part of the service (part_fits; parts(keys) gives the
      parts EMA claim lines bill, default line_parts): the TC paid never answers a claim for the reading (26).
-@@ -3738,8 +3742,10 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3738,8 +3744,12 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
      fr = freshness(conn, today)
      t = fr["today"]
      prod = fr["production_as_of"]
 -    if not prod or not fr["production_fresh"]:
 +    if not prod:
-         return []
++        return []
 +    stale = not fr["production_fresh"]      # NA4: nothing is listed, and each claim due by today comes back unseen
++    if stale and not unseen:
+         return []
 +    upto = t if stale else prod
      skip = {x for x in skip_claim_ids if x}
      last = _group_last_posting(conn)
      tat = _turnaround(conn).get("groups") or {}
-@@ -3760,9 +3766,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3760,11 +3770,12 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
          if not due:
              continue
          lp = _by_group(last, grp, None)
 -        if not lp or lp < (_add(prod, -30) or ""):
--            continue
--        cands.append({"link": lk, "svc": svc0, "fc": fc, "charges": charges, "balance": bal, "group": grp or "Unknown",
 +        quiet = not lp or lp < (_add(prod, -30) or "")
-+        cands.append({"unseen": "production_stale" if stale else "payer_quiet" if quiet else None, "link": lk, "svc": svc0, "fc": fc, "charges": charges, "balance": bal, "group": grp or "Unknown",
-                       "kind": kind or "other", "payer": payer, "facility": fac, "bill": bill, "p95": p95, "due": due,
-                       "answered": bool(answered)})
++        if quiet and not unseen:
+             continue
+-        cands.append({"link": lk, "svc": svc0, "fc": fc, "charges": charges, "balance": bal, "group": grp or "Unknown",
+-                      "kind": kind or "other", "payer": payer, "facility": fac, "bill": bill, "p95": p95, "due": due,
+-                      "answered": bool(answered)})
++        cands.append({"unseen": "production_stale" if stale else "payer_quiet" if quiet else None, "link": lk, "svc": svc0,
++                      "fc": fc, "charges": charges, "balance": bal, "group": grp or "Unknown", "kind": kind or "other",
++                      "payer": payer, "facility": fac, "bill": bill, "p95": p95, "due": due, "answered": bool(answered)})
      if not cands:
-@@ -3775,7 +3780,7 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+         return []
+     statuses = claim_statuses(conn, links=[c["link"] for c in cands])
+@@ -3775,7 +3786,7 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
          if cls == "void":
              continue
          if cls in ("not_sent", "rejected") and (c["answered"] or status_listed(st, t)):
@@ -103,7 +149,7 @@ index 9bca329b77276d7dc9d8bbceeccc0c22ce0fb697..57bfce83708ef9b13eab7b5f5161cfea
                  # the not-sent or the rejected check lists it on that status (C3b, C3f); one a payer answered in part
                  # reached the payer, so it waits as any claim the payer has
                  continue
-@@ -3785,7 +3790,7 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3785,7 +3796,7 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
              # never answered from the day those checks let it go, with what EMA last called it
              c["old_status"] = st
              c["due"] = min(c["due"], _add(st.get("as_of"), PRODUCTION_FRESH_DAYS + 1) or c["due"])
@@ -112,7 +158,7 @@ index 9bca329b77276d7dc9d8bbceeccc0c22ce0fb697..57bfce83708ef9b13eab7b5f5161cfea
              continue
          kept.append(c)
      # NA9: a claim with an answered line is kept only for the lines its payer left unanswered (answered_in_part)
-@@ -3912,6 +3917,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3912,6 +3923,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
              out[-1]["held"] = True      # another pass lists this claim: never emitted, it only carries an older charge
          if c.get("in_part_waits"):
              out[-1]["in_part_waits"] = c["in_part_waits"]
@@ -136,10 +182,30 @@ index 0935104eb793ea927488a461a26c5905c47880ff..8517fa698f3083ef29f2fe6950ef3189
      "before_ema_reports": "the service is older than every EMA report in the store",
      "second_payer_not_matched": "the claim went to the visit's second payer, and EMA files the visit under its first payer",
 diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered_more.py
-index 980975eb03c48d6513e982baf33f57283a9f09e2..f212e169f64fb765fc3c98bebd672b75e3259568 100644
+index 980975eb03c48d6513e982baf33f57283a9f09e2..7c7257fdc5f959037dccaecc85fe48f5954bdefb 100644
 --- a/tests/test_detect_unanswered_more.py
 +++ b/tests/test_detect_unanswered_more.py
-@@ -527,3 +527,104 @@ def test_NA9_c_a_weekly_exports_claim_answered_in_ema_on_one_line_keeps_the_line
+@@ -1,6 +1,6 @@
+ """
+ Claims no payer answered that detection's never-answered checks left on no list (the money-gaps catalog, never answered:
+-NA7, NA9), each on the server's file store and on the compact in-memory image the serverless site builds.
++NA7, NA9, NA4), each on the server's file store and on the compact in-memory image the serverless site builds.
+ 
+   NA7  A claim whose newest EMA status is Rejected, or one that never left EMA, is listed by the rejected check (C3f) and
+        the not-sent check (C3b) only while that status is at most 14 days old. Production's check (G8) skipped those
+@@ -16,6 +16,11 @@ NA7, NA9), each on the server's file store and on the compact in-memory image th
+        guards: a line written down to $0, given a reason, a $0 row under the check that paid the visit, paid later, paid
+        in part by the patient, or a code payers fold into the visit; and a claim with a line paid above its charge.
+ 
++  NA4  Production's check (G8) lists nothing while Production is more than 14 days old, and nothing for a payer group with
++       no EMA posting in the 30 days before Production's date. It skipped those claims and counted them nowhere. Each is
++       now counted unseen (production_stale, payer_quiet) with its dollars, never listed; a claim listed before stays
++       listed. Whether 'unseen, shown in dollars' counts as held for the 95% figure is the owner's question.
++
+ Every patient, claim, EMA claim number, check, date and amount here is invented (tests/ema_fixtures.py, the builders of
+ tests/test_ema_wiring.py and tests/test_837_sends.py).
+ """
+@@ -527,3 +532,110 @@ def test_NA9_c_a_weekly_exports_claim_answered_in_ema_on_one_line_keeps_the_line
      assert "answered 99214 on 2026-03-25" in (got[0]["hint"] or ""), got[0]["hint"]
      lg.close()
      s.close()
@@ -186,6 +252,7 @@ index 980975eb03c48d6513e982baf33f57283a9f09e2..f212e169f64fb765fc3c98bebd672b75
 +    row = _unseen_claim(s, key)
 +    assert row is not None and row[2] == "payer_quiet", u.get("claims")
 +    assert det.ema_counts.get("unanswered_claims_unseen_payer_quiet") == 1, dict(det.ema_counts)
++    assert [p["key_parts"] for p in ec.unanswered_claims(s.conn, today=TODAY) if p["key_parts"] == (key,)] == []
 +    from remitwatch import insights
 +    s.conn.row_factory = None
 +    words = {r["reason"]: r["words"] for r in insights.unseen_summary(s.conn)["reasons"]}
@@ -219,6 +286,11 @@ index 980975eb03c48d6513e982baf33f57283a9f09e2..f212e169f64fb765fc3c98bebd672b75
 +                                  status="Payment Pending")] + activity(D(2026, 5, 20), 382) + activity(D(2026, 5, 5), 383))
 +    run(s, lg)
 +    assert f"link:{lk}" not in chases(s)
++    # Production's check gives the claim, marked unseen, only to a caller that asks (the detection run); any other caller
++    # gets nothing while Production is stale, as before
++    assert ec.unanswered_claims(s.conn, today=TODAY) == []
++    assert [(p["key_parts"], p.get("unseen")) for p in ec.unanswered_claims(s.conn, today=TODAY, unseen=True)] == [
++        ((f"link:{lk}",), "production_stale")]
 +    u = unseen(s)
 +    assert (u.get("by_reason") or {}).get("production_stale", {}).get("cents") == 15000, u.get("by_reason")
 +    row = _unseen_claim(s, f"link:{lk}")
