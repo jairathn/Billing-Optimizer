@@ -1,0 +1,278 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 19:43:05 +0000
+Subject: [PATCH 12/15] Audit: a second payer's payment of the whole claim on
+ another line settles the share, as the item closes (SB5, OB3)
+
+The biller saw detection's second payer item closed done (the second payer paid both lines' coinsurance in one
+posting on the claim's other line), while the self-audit counted the same share as a gap held as done. The audit now
+reads the claim as the state does (states._second_paid_on_claim): the second payer's payments on the claim's other
+lines, posted on or after the first payer's payment, come to what the line shows open, the lines they were posted on
+carry a credit at least that large, and the claim has nothing open. A credit the second payer did not make (the first
+payer's duplicate, a patient's overpayment, another payer's money) settles nothing: the share stays counted.
+docs/OPERATIONS.md gains a bullet for the second payer's lines.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                    |   8 ++
+ remitwatch/selfcheck.py               |  45 +++++++-
+ tests/test_audit_second_payer_more.py | 149 +++++++++++++++++++++++++-
+ 3 files changed, 200 insertions(+), 2 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 96a477ea771682a75b0bae55329b5363439ef71f..2d101b36af5e7ae0b3d09f626aaf9508e6b6e52a 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -797,6 +797,14 @@ dropped.
+   (99024): RemitWatch does not chase these codes' takebacks. Dated by the window of the payer that took it back, from
+   the day it did. Recoupments taken from whole payments (the 835's PLB WO, FB, J1) are counted in the payments'
+   account below, not judged claim by claim, and the row says so.
++- **A second payer never billed, and an open balance.** The first payer paid more than 30 days ago and left a share,
++  a second payer is on file (not Medicaid, not the patient, not the first payer itself), and no other payer answered.
++  Where the first payer sent the claim on to the next payer itself, it waits 45 days and is an open balance to chase.
++  The line is worth the share the first payer's remittance left (the deductible, coinsurance and copay, less what the
++  patient's spending account and the patient paid), never more than EMA's balance, and is dated as detection dates its
++  item. The second payer's payment of the whole claim's share in one posting on another line of the claim settles the
++  line, as the item closes: that line's credit covers what this line shows open, and the claim has nothing open. A
++  credit the second payer did not make (the first payer's duplicate payment, the patient's overpayment) settles nothing.
+ - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
+   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
+   owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 2d20ec381f6e191ffff66bc57fe357757d277b8c..34fbed6902c3b4f93d243a0f9b3c5d341acf1a88 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7149,6 +7149,43 @@ def _first_paid_on(ans: list, own_group: Any, own_kind: Any) -> str | None:
+     return max(shares) if shares else max(d for d, _sh in paid)
+ 
+ 
++def _paid_on_claims_other_line(conn: sqlite3.Connection, links: list, key: tuple, second_group: Any, since: str) -> bool:
++    """Whether the second payer paid a line's share on another line of its EMA claim, as the state reads it when it closes
++    detection's item done (states._second_paid_on_claim; SB5 and OB3: a supplement paid a whole claim's coinsurance in one
++    posting on one line): its payments EMA posted on the claim's other lines on or after the first payer's payment
++    (`since`) come to at least what the line shows open, the lines they were posted on carry a credit at least that large,
++    and the claim as a whole has nothing open. A credit on a line the second payer never paid (the first payer's own
++    duplicate, the patient's overpayment), another payer's money, or a posting before the first payer's payment is no
++    such proof: the share stays counted. Read only for a line every other rule counts (a few), by the tables' own keys."""
++    from .ema_checks import _same_payer
++    from .ema_reports import payer_group_of
++    own = {(int(lk), key[1], key[2]) for lk in links}
++    bal: dict[tuple, int] = {}
++    paid_on: set[tuple] = set()
++    cents = 0
++    groups: dict[str, Any] = {}
++    for lk in sorted({int(x) for x in links}):
++        for svc, cpt, b in conn.execute("SELECT svc, cpt, COALESCE(balance, 0) FROM ema_lines WHERE link = ?", (lk,)):
++            bal[(lk, str(svc)[:10], cpt)] = bal.get((lk, str(svc)[:10], cpt), 0) + int(b or 0)
++        for svc, cpt, payer, grp, c, posted in conn.execute(
++                """SELECT svc, cpt, payer, payer_group, COALESCE(ins_paid, 0), posted FROM ema_line_payments
++                   WHERE link = ? AND COALESCE(ins_paid, 0) > 0""", (lk,)):
++            at = (lk, str(svc)[:10], cpt)
++            if at in own or str(posted or "")[:10] < str(since or "")[:10]:
++                continue
++            if not grp and payer:
++                # EMA's name read by EMA's own name rules, where the posting carries no group
++                if payer not in groups:
++                    groups[payer] = payer_group_of(conn, payer)[0]
++                grp = groups[payer]
++            if _same_payer(grp, second_group):
++                paid_on.add(at)
++                cents += int(c)
++    mine = sum(max(0, v) for k, v in bal.items() if k in own)
++    credit = -sum(min(0, v) for k, v in bal.items() if k in paid_on)
++    return bool(paid_on) and mine > 0 and credit >= mine and sum(bal.values()) <= 0 and cents >= mine
++
++
+ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     """Second payer never billed (answer key R5, simplified): a 2025+ EMA line whose primary paid more than 30 days ago
+     (by its newest own 835 payment that left the share and still stands, a check EMA never posted included, as detection
+@@ -7166,7 +7203,9 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     (CO/OA-209), never more than EMA's balance (a payment EMA never posted, or money it adjusted off, is no second
+     payer's money); EMA's balance where no 835 answered it (basis 'ema'). The money a payer put on CO/OA-209 (the
+     patient cannot be billed for it; it may go to a next payer) counts even when EMA's balance is $0 (written off):
+-    reason 209_to_second_payer, worth the 209 money (hole 3)."""
++    reason 209_to_second_payer, worth the 209 money (hole 3). A share the second payer paid with the whole claim's in
++    one posting on another line of the claim is settled, as the state closes detection's item done
++    (_paid_on_claims_other_line: SB5, OB3)."""
+     conn = facts.conn
+     if not _has_table(conn, "ema_line_payments"):
+         return []
+@@ -7234,6 +7273,10 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         if _same_payer(sgrp, own_group) or any(p > 0 and st in ("1", "19") and _same_payer(sgrp, _group_kind(py, cfi)[0])
+                                                for _d, p, st, py, cfi, _pr, _lk in ans):
+             continue
++        if e["balance"] > 0 and _paid_on_claims_other_line(conn, e["links"], key, sgrp, paid_on):
++            # the second payer paid the whole claim's share in one posting on another line of the claim (SB5, OB3): settled,
++            # as the state closes detection's item done (states._second_paid_on_claim)
++            continue
+         # a crossover: the first payer sent the claim on to the next payer itself, as detection reads one: a status 19 on
+         # the service, or a payment on a remittance that names the carrier it went to (NM1*TT) whatever its status (any
+         # payment left on the line here is the first payer's own). It waits the carrier's usual 45 days, as detection does
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index dc0c8fece871ac599eec09670df3a9a57ad10175..8d6f1e11d58665d40f7e0cc13e564ed457a01592 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -2,7 +2,9 @@
+ The weekly self-audit's second payer and open balance (selfcheck._cov_secondary, _second_end and _Facts), made to agree
+ with detection (detect.Detector.run_secondary_not_billed) for the same money: the catalog's SB14, SB6, SB15, SB16 with its
+ other findings 4 and 12, SB7 with other finding 3, SB1 with OB1, and SB17 with OB7 (plans/progress/money-gaps.md, "A
+-second payer never billed and an open balance"; readers/reproduce_second_payer.json).
++second payer never billed and an open balance"; readers/reproduce_second_payer.json). Part B, how the audit holds and
++counts these lines: SB5 with OB3, SB11 with OB4 and SB20, other finding 2, SB19, SB8, other finding 5, SB2 with OB2 and
++SB21.
+ 
+ Two kinds of tests. The audit's own rule on rows written straight into the store (tests/test_selfcheck.py's builders), on
+ the server's file store, the compact store and its image (the kind fixture). And the readers' scenarios, each turned into
+@@ -1292,3 +1294,148 @@ def test_OB7_the_45_days_count_from_a_reprocessing_ema_never_posted(w):
+     got, _ = w.audit("2026-06-30")
+     assert got == {**EMPTY, "listed": [("2026-03-02|99213", "open_balance_in_window", "crossover_no_answer", 1800,
+                                         ("work_now", "open", "SECONDARY_NOT_BILLED"))]}, got
++
++
++# ====================================================================================== part B
++# How the audit holds and counts the next payer's lines (part B of plans/progress/money-gaps.md's second payer group):
++# SB5 with OB3, SB11 with OB4 and SB20, other finding 2, SB19, SB8, other finding 5, SB2 with OB2 and SB21.
++
++# ----------------------------------------------------------------------------- SB5 and OB3: paid on the claim's other line
++TWO = [("99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], SVC), ("11102", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], SVC)]
++
++
++def two_line_claim(c, n: int, *, other_balance: int = -3000, other_paid: int = 15000, more: list | None = None) -> None:
++    """The first payer's 835 for bill n with two lines (99213 and 11102, each $90 paid and $30 coinsurance), and EMA's two
++    lines of its claim: the 99213 with its $30 open, the 11102 with `other_balance` (by default the -$30 credit the second
++    payer's $60 for both shares left on it) and `other_paid` insurance money. `more`: EMA's other lines of the claim, as
++    (code, balance)."""
++    remit(c, "2026-04-01", f"ZZ00T{n:04d}C001", TWO)
++    ema(c, n)
++    ema(c, n, code="11102", ins_paid=other_paid, balance=other_balance)
++    for code, bal in more or []:
++        ema(c, n, code=code, ins_paid=0, balance=bal)
++
++
++def posting(c, n: int, cents: int, *, code: str = "11102", posted: str = "2026-04-20", payer: str = CIGNA,
++            group: str | None = None, role: str = "secondary") -> None:
++    """A payment EMA posted on bill n's EMA claim (500 + n) by `payer` (EMA's payer group `group`, else read from the
++    name), on the line of `code`."""
++    payment(c, 500 + n, posted, cents, cpt=code, check=f"PAPER{n}{code}", role=role, payer=payer)
++    if group is not None:
++        c.execute("UPDATE ema_line_payments SET payer_group = ? WHERE link = ? AND cpt = ? AND posted = ?",
++                  (group, 500 + n, code, posted))
++        c.commit()
++
++
++def test_SB5_the_second_payers_payment_of_the_whole_claim_on_its_other_line_settles_the_share(kind):
++    """Cigna paid both lines' coinsurance, $60, in one posting on the 11102 line: that line's -$30 credit covers the
++    99213's $30 and the claim nets to $0. The state closes detection's item done (states._second_paid_on_claim); the
++    audit reads the claim the same way and counts no line (before: a $30 gap held as done)."""
++    c = kind.conn
++    two_line_claim(c, 16)
++    posting(c, 16, 6000)
++    kind.reopen()
++    assert lines(kind.conn) == EMPTY
++
++
++def test_OB3_a_supplements_lump_on_the_claims_other_line_after_a_crossover(kind):
++    """OB3: Medicare crossed the claim over (status 19) with $18 coinsurance on each line; the supplement's $36 for both
++    is posted on the 11102 line. After the crossover's 45 days, no open balance is counted."""
++    c = kind.conn
++    remit(c, "2026-04-01", "ZZ00T0017C001", [(code, 150, 72, [("CO", "45", 60), ("PR", "2", 18)], SVC) for code in ("99213", "11102")],
++          payer="MEDICARE TEST REGION", payer_id="MR001", status="19", cfi="MB")
++    ema_med(c, 17)
++    ema(c, 17, code="11102", second=SUP, group="Medicare (other)", kind_="medicare", primary="MEDICARE TEST REGION",
++        ins_paid=10800, balance=-1800)
++    posting(c, 17, 3600, payer=SUP)
++    kind.reopen()
++    assert lines(kind.conn, "2026-05-25") == EMPTY
++
++
++@pytest.mark.parametrize("case", ["first_payers_duplicate", "before_the_first_payment", "claim_still_open", "credit_too_small",
++                                  "credit_on_a_line_it_never_paid", "another_payer", "posting_too_small"])
++def test_SB5_a_credit_that_is_not_the_second_payers_payment_of_the_share_settles_nothing(kind, case):
++    """The guards (the fix's risk: a claim that nets to $0 through a credit unrelated to the second payer would hide a
++    real unpaid share). The share stays counted when the credit on the other line is the first payer's own duplicate
++    payment, when the second payer's posting came before the first payer's payment, when the claim still has money open,
++    when the second payer's credit covers less than the line shows open (another line's credit making the claim net to
++    $0 is no payment by it), when a payer other than the second payer on file posted it, or when the posting is smaller
++    than the line's balance. The state keeps detection's item open in each (states._second_paid_on_claim)."""
++    c = kind.conn
++    if case == "first_payers_duplicate":
++        two_line_claim(c, 16, other_paid=18000, other_balance=-3000)
++        posting(c, 16, 9000, payer="TESTCARE HEALTH", group="Testcare Health", role="primary")
++    elif case == "before_the_first_payment":
++        two_line_claim(c, 16)
++        posting(c, 16, 6000, posted="2026-03-25")
++    elif case == "claim_still_open":
++        two_line_claim(c, 16, more=[("17000", 5000)])
++        posting(c, 16, 6000)
++    elif case == "credit_too_small":
++        two_line_claim(c, 16, other_balance=-1000, other_paid=13000)
++        posting(c, 16, 4000)
++    elif case == "credit_on_a_line_it_never_paid":
++        two_line_claim(c, 16, other_balance=-1000, other_paid=13000, more=[("17000", -2000)])
++        posting(c, 16, 4000)
++    elif case == "another_payer":
++        two_line_claim(c, 16)
++        posting(c, 16, 6000, payer="AETNA TEST PLAN")
++    else:
++        two_line_claim(c, 16, other_balance=-3000, other_paid=14900)
++        posting(c, 16, 2900)
++    kind.reopen()
++    got = lines(kind.conn)
++    assert [x[:4] for x in got["gap"]] == [("ZZ00T0016|2026-03-02|99213", "secondary_not_billed", "second_payer", 3000)], got
++
++
++TWO_E2E = [(S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000}),
++           (S, "11102", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000})]
++
++
++def test_SB5_the_second_payers_lump_on_the_other_line_is_done_on_both_sides(w):
++    """The reader's SB5 end to end: Cigna's $60 for both lines' coinsurance is posted on the 11102 line, the claim nets to
++    $0. Detection lists the 99213 and the state closes it done (second_payer_paid); the audit counts no line (before: a
++    $30 gap held as done)."""
++    first_payer(w, 16, lines_=TWO_E2E)
++    kk = dict(patient=2, secondary=CIGNA, primary=P["bcbs"])
++    rows = ema_claim(16) + ema_claim(16, cpt="11102") + [
++        WR.pay(F.link_no(16), "PAPER-C16", 60, cpt="11102", posted=D(2026, 4, 20), payer=CIGNA, **kk)]
++    w.load(rows + [late(D(2026, 5, 8))], [ar(16, current=0)])
++    w.run(TODAY)
++    snb = [(f["procedure_code"], f["work_state"], f["state_rule"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
++    assert snb == [("99213", "done", "second_payer_paid")], snb
++    got, summ = w.audit(TODAY)
++    assert got == EMPTY, got
++
++
++def test_SB5_the_first_payers_duplicate_on_the_other_line_is_listed_on_both_sides(w):
++    """The guard end to end: the credit on the 11102 line is the first payer's own second $90 (a duplicate), never the
++    second payer's money. Detection's item stays in Work now and the audit counts the $30 listed with it."""
++    first_payer(w, 16, lines_=TWO_E2E)
++    kk = dict(patient=2, secondary=CIGNA, primary=P["bcbs"])
++    rows = ema_claim(16) + ema_claim(16, cpt="11102") + [
++        WR.pay(F.link_no(16), "PAPER-C16", 90, cpt="11102", posted=D(2026, 4, 20), payer=P["bcbs"], **kk)]
++    w.load(rows + [late(D(2026, 5, 8))], [ar(16, current=0)])
++    w.run(TODAY)
++    snb = [(f["procedure_code"], f["work_state"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED' AND procedure_code = '99213'")]
++    assert snb == [("99213", "work_now")], snb
++    got, _ = w.audit(TODAY)
++    mine = {lst: [x[:4] for x in v if x[0].endswith("99213")] for lst, v in got.items()}
++    assert mine == {**EMPTY, "listed": [("2026-03-02|99213", "secondary_not_billed", "second_payer", 3000)]}, got
++
++
++def test_OB3_the_supplements_lump_on_the_other_line_is_done_on_both_sides(w):
++    """The reader's OB3 end to end: Medicare crossed the claim over; the supplement's $36 for both lines is posted on the
++    11102 line. After the crossover's 45 days the state closes detection's 99213 item done and the audit counts no open
++    balance (before: an $18 gap held as done)."""
++    two = [(S, code, 150, 72, [("CO", "45", 60), ("PR", "2", 18)], {"allowed_cents": 9000}) for code in ("99213", "11102")]
++    medicare_crossed(w, 17, lines_=two)
++    kk = dict(patient=2, secondary=SUP, primary=P["medicare"])
++    rows = ema_medicare(17) + ema_medicare(17, cpt="11102") + [
++        WR.pay(F.link_no(17), "PAPER-C17", 36, cpt="11102", posted=D(2026, 4, 20), payer=SUP, **kk)]
++    w.load(rows + [late(D(2026, 5, 23))], [ar(17, second=SUP, current=0, primary=P["medicare"])])
++    w.run("2026-05-25")
++    snb = [(f["procedure_code"], f["work_state"], f["state_rule"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
++    assert snb == [("99213", "done", "second_payer_paid")], snb
++    got, _ = w.audit("2026-05-25")
++    assert got == EMPTY, got
+-- 
+2.43.0
+

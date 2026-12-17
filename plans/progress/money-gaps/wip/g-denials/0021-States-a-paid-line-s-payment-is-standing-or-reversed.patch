@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 19:19:59 +0000
-Subject: [PATCH 21/24] States: a paid line's payment is standing or reversed
+Subject: [PATCH 21/25] States: a paid line's payment is standing or reversed
  as detection's ledger reads it (GD1-N1)
 
 What the biller saw: the payer paid a visit short (listed), then reversed that payment under

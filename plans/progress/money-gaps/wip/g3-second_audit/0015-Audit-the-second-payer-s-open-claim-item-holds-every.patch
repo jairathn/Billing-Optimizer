@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 19:55:28 +0000
+Subject: [PATCH 15/15] Audit: the second payer's open claim item holds every
+ line it lists (SB19)
+
+EMA's A/R showed the claim to Cigna not sent, rejected or never answered, and detection made one claim item for Cigna
+that names the largest line and lists the claim's other lines (a G2211 beside the visit). The self-audit held only
+the named line, so the G2211's share was a gap with no item while the biller's item covered it. A next payer's claim
+item (NOT_SENT, REJECTED_PRE_PAYER, NO_ANSWER of the second payer on file) now holds every line it lists, but only
+while it is in Work now or Waiting or a person decided it. A closure the rules made (NEW1's wrong one on the first
+payer's own payment included) holds none of the other lines, and the first payer's own claim item holds none of the
+next payer's lines.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                    |   4 +-
+ remitwatch/selfcheck.py               |  31 +++++--
+ tests/test_audit_second_payer_more.py | 120 ++++++++++++++++++++++++++
+ 3 files changed, 149 insertions(+), 6 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 5572ae3fd76c303f22749af7cc8b553d657430e0..541b0ad15ac4aac9725ea73c90afe62fcc50f879 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -811,7 +811,9 @@ dropped.
+   someone to bill or chase the next payer holds the line: the second payer item, the item that expects the carrier's
+   payment, or an item of the second payer on file itself (its denial, its claim). A first payer's item on the same
+   service (a downcode, its denial) does not, and a person's decision on such an item is no decision about the next
+-  payer's money.
++  payer's money. The second payer's claim item (a claim to it never sent, rejected, or never answered) names one code
++  and holds every line of the claim it lists, but only while it is open or a person decided it: once the rules close
++  it, it holds nothing but its own code's line, so a wrong closure never hides the claim's other lines.
+ - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
+   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
+   owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index eaade849ed5244db578845fbe520dd48a7ae9d08..780a1acbda6b454c3e474aea177b84ea27439749 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -4822,7 +4822,8 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+     its EMA claim (LISTED_LINES_SIGNALS) holds each of them, not only the one code it names. The items for many claims
+     (RATE_LINES_SIGNALS: a routine-rate review, a clinician's rate gap, a repricing request) hold the short payments of the
+     lines their evidence lists ('rate': _rate_index), and nothing else on those services. And each item's payer group
+-    ('groups'), so a next payer's line is held only by that payer's own items (_line_entries)."""
++    ('groups'), so a next payer's line is held only by that payer's own items (_line_entries), and the lines each claim
++    item lists while it is listed or decided ('claim_lines': a next payer's lines only, SB19)."""
+     from .stakes import WHOLE_CLAIM_SIGNALS
+     link_bill = _link_bills(conn)
+     cols = set(_cols(conn, "findings"))
+@@ -4881,6 +4882,24 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+                 for index, key in ((by_service, (b, svc, code)), (by_link, (int(lk), svc, code) if lk is not None else None)):
+                     if key is not None and entry not in index[key]:
+                         index[key].append(entry)
++    # a claim item (CLAIM_SIGNALS: a claim never sent, rejected before the payer or never answered) names one code (the
++    # claim's largest line) and lists every line of its claim in its evidence: for a next payer's line it holds each of
++    # them (SB19), only while it is listed or a person decided it, so a closure the rules made (a wrong one included: the
++    # first payer's own payment read as the next payer's) never holds a line it does not name. Whose claim it is decides
++    # whether it holds a next payer's line at all (_next_payers_entries); the first payer's lines never read these
++    by_claim_lines: dict[tuple, list] = defaultdict(list)
++    if "evidence" in cols:
++        for fid, pcn, wk, st, sig, is_auto, lk, ev, stale in conn.execute(
++                f"""SELECT finding_id, patient_control_number, {ws}, status, signal, {auto}, {link}, evidence, COALESCE(stale, 0)
++                    FROM findings WHERE signal IN ({','.join('?' * len(CLAIM_SIGNALS))}) AND evidence IS NOT NULL""",
++                CLAIM_SIGNALS):
++            b = bill_of(pcn) or ((link_bill.get(int(lk)) or _link_key(lk)) if lk is not None else None)
++            entry = (fid, wk, st, sig, bool(is_auto))
++            if not b or (stale and not _decided(entry)) or _covered([entry]) is None:
++                continue
++            for code, svc in _listed_lines(ev):
++                if entry not in by_claim_lines[(b, svc, code)]:
++                    by_claim_lines[(b, svc, code)].append(entry)
+     # the owner's G2211 question (one per payer and service year: detect's _g2211_counts) holds that payer's G2211 lines of
+     # the year; a whole group's question an earlier release raised, kept for a person's work, holds every payer's of it
+     by_g2211: dict[tuple, list] = defaultdict(list)
+@@ -4899,7 +4918,7 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+             by_g2211[(who[0], who[1], str(year)[:4])].append(entry)
+     return {"service": by_service, "link": by_link, "bill": by_bill, "whole": by_whole, "payment": by_payment,
+             "credit_link": by_credit, "fee": by_fee, "g2211": by_g2211, "rate": _rate_index(conn, cols, ws, auto),
+-            "groups": groups}
++            "groups": groups, "claim_lines": by_claim_lines}
+ 
+ 
+ def _listed_lines(evidence: Any) -> list[tuple[str, str]]:
+@@ -5036,7 +5055,7 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
+     line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the items of the 835 payments a
+     line of money to post was paid by (its 'tks'). A next payer's line (NEXT_PAYER) has only the items that work that next
+-    payer (_next_payers_entries)."""
++    payer (_next_payers_entries), with the next payer's claim items that list it while they are open or decided."""
+     own = _key_entries(idx, ln["key"])
+     if own is not None:
+         return own
+@@ -5044,8 +5063,10 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     ents = idx["service"].get(parts) or []
+     cat = ln.get("category")
+     if cat in NEXT_PAYER:
+-        # a next payer's line: only the items that work that next payer (_next_payers_entries; its group: 'second_group')
+-        return _next_payers_entries(idx, ents, ln.get("second_group"))
++        # a next payer's line: only the items that work that next payer (_next_payers_entries; its group: 'second_group'),
++        # the claim items that list it among them (SB19)
++        more = [e for e in (idx.get("claim_lines") or {}).get(parts) or () if e not in ents]
++        return _next_payers_entries(idx, list(ents) + more, ln.get("second_group"))
+     if _covered(ents) is not None:
+         return ents
+     if cat == "unanswered_in_filing_limit":
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index 43942a1f36ab2bfb47b505f657953154f7211116..a03b3a8988d5481569dbedd7c06e65462cc9572a 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -1660,3 +1660,123 @@ def test_other2_the_second_payers_own_denial_holds_its_line(w):
+     assert got["gap"] == [] and [x[:4] for x in got["listed"]] == [("2026-03-02|99213", "open_balance_in_window",
+                                                                     "crossover_no_answer", 3000)], got
+     assert got["listed"][0][4][2] == "DENIED_OTHER", got
++
++
++# ----------------------------------------------------------------------------- SB19: the second payer's claim item
++K8G = f"ZZ00T0008|{SVC}|G2211"
++CLAIM_LINES = {"lines": [["99213", SVC, 3000], ["G2211", SVC, 300]]}
++
++
++def claim_and_g2211(c) -> None:
++    """The first payer's 835 for bill 8 with a 99213 ($30 coinsurance left) and a G2211 ($3 left) on one claim, and EMA's two
++    lines with those balances, Cigna on file."""
++    remit(c, "2026-04-01", "ZZ00T0008C001", [("99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], SVC),
++                                            ("G2211", 30, 12, [("CO", "45", 15), ("PR", "2", 3)], SVC)])
++    ema(c, 8)
++    ema(c, 8, code="G2211", ins_paid=1200, balance=300, charges=3000, ins_charges=3000)
++
++
++@pytest.mark.parametrize("signal", ["NOT_SENT", "REJECTED_PRE_PAYER", "NO_ANSWER"])
++def test_SB19_the_second_payers_open_claim_item_holds_every_line_it_lists(kind, signal):
++    """EMA's A/R shows the claim to Cigna not sent, rejected or never answered: detection makes one claim item for Cigna
++    that names the largest line (99213) and lists both lines in its evidence. While it is open it holds both: the G2211
++    is listed by it too (before: a $3 gap with no item)."""
++    c = kind.conn
++    claim_and_g2211(c)
++    item_on(c, 8, "d" * 24, signal, "Cigna", evidence=json.dumps(CLAIM_LINES))
++    kind.reopen()
++    assert holding(kind.conn) == [("listed", K8, "secondary_not_billed", 3000, "d" * 24),
++                                  ("listed", K8G, "secondary_not_billed", 300, "d" * 24)]
++
++
++@pytest.mark.parametrize("status,work_state,want", [
++    ("open", "done", "gap"),            # closed by RemitWatch (NEW1's wrong closure on the first payer's payment): holds nothing
++    ("open", "expired", "gap"),
++    ("resolved", "done", "gap"),        # closed by RemitWatch with its note
++    ("dismissed", "done", "held"),      # a person let the claim to Cigna go: the money has its owner
++    ("lost", "accepted", "held"),
++])
++def test_SB19_a_closed_claim_item_never_holds_the_lines_it_lists(kind, status, work_state, want):
++    """Only while the claim item is open does it hold the other lines it lists, so a closure the rules made (a wrong one,
++    NEW1: the first payer's own earlier payment read as the second payer's) never hides the G2211; a person's decision on
++    the claim to Cigna holds them, as it holds the line it names."""
++    c = kind.conn
++    claim_and_g2211(c)
++    auto = "Closed by RemitWatch: invented" if status == "resolved" else None
++    item_on(c, 8, "d" * 24, "REJECTED_PRE_PAYER", "Cigna", status=status, work_state=work_state, evidence=json.dumps(CLAIM_LINES),
++            auto_note=auto)
++    kind.reopen()
++    got = dict(((x[1], (x[0], x[4])) for x in holding(kind.conn)))
++    assert got[K8G] == ((want, "d" * 24) if want == "held" else ("gap", None)), got
++
++
++def test_SB19_the_first_payers_claim_item_holds_none_of_the_next_payers_lines(kind):
++    """The guard (the fix's risk, SB13's masking): the claim item of the Primary coverage, the first payer's own, holds
++    none of the next payer's lines, the one it names nor the ones it lists."""
++    c = kind.conn
++    claim_and_g2211(c)
++    item_on(c, 8, "e" * 24, "NO_ANSWER", "Testcare Health", evidence=json.dumps(CLAIM_LINES))
++    kind.reopen()
++    assert holding(kind.conn) == [("gap", K8, "secondary_not_billed", 3000, None), ("gap", K8G, "secondary_not_billed", 300, None)]
++
++
++def test_SB19_a_claim_item_holds_only_the_next_payers_lines(kind):
++    """The second payer's claim item holds the lines it lists for the next payer's money only: the first payer's own
++    lines on those services are judged by the first payer's items, as before (the index of the first payer's lines is
++    unchanged)."""
++    c = kind.conn
++    item_on(c, 8, "d" * 24, "NOT_SENT", "Cigna", evidence=json.dumps(CLAIM_LINES))
++    kind.reopen()
++    idx = sc._item_index(kind.conn)
++    assert sc._line_entries(idx, {"key": K8G, "category": "denial_in_window"}) == []
++    assert [e[0] for e in sc._line_entries(idx, {"key": K8G, "category": "secondary_not_billed", "second_group": "Cigna"})] == ["d" * 24]
++
++
++@pytest.mark.parametrize("status", ["Batched for Printing", "Rejected"])
++def test_SB19_the_second_payers_claim_item_holds_both_lines_end_to_end(w, status):
++    """The reader's SB19 end to end: the first payer paid by paper check (no 835, as SB3), so nothing closes the claim item
++    detection makes for Cigna (NOT_SENT or REJECTED_PRE_PAYER): it names the 99213 and lists both lines. The audit holds
++    the G2211 by it too (before: a $3 gap with no item)."""
++    rows = (ema_claim(8, check="PAPER-8") + ema_claim(8, cpt="G2211", amount=30, paid=12, co45=15, check="PAPER-8")
++            + [late(D(2026, 5, 8))])
++    a = [F.ar_row(claim=F.claim_id(8), link=F.link_no(8), coverage="Secondary", status=status, current=c, aging=D(2026, 5, 8),
++                  patient=2, svc=D(2026, 3, 2), cpt=cpt, primary=P["bcbs"], secondary=CIGNA) for cpt, c in (("99213", 30.0), ("G2211", 3.0))]
++    w.load(rows, a)
++    w.run(TODAY)
++    sig = "NOT_SENT" if status.startswith("Batched") else "REJECTED_PRE_PAYER"
++    made = w.items("COALESCE(stale,0)=0")
++    assert [(f["signal"], f["procedure_code"], f["work_state"]) for f in made] == [(sig, "99213", "work_now")], made
++    got, _ = w.audit(TODAY)
++    assert got["gap"] == [] and [x[:4] for x in got["listed"]] == [
++        ("2026-03-02|99213", "secondary_not_billed", "second_payer", 3000),
++        ("2026-03-02|G2211", "secondary_not_billed", "second_payer", 300)], got
++    assert {x[4][2] for x in got["listed"]} == {sig}, got
++
++
++@pytest.mark.parametrize("status", ["Batched for Printing", "Rejected"])
++def test_SB19_with_the_first_payers_835_the_lines_follow_the_claim_items_state(w, status):
++    """NEW1's world end to end: with the first payer's 835 on file and EMA's lines flagged (no second payer item), the
++    claim item for Cigna is the only item. At this branch's base the state closes it done on the first payer's own payment
++    (NEW1, the detection group's fix): the audit then counts both lines as gaps, never held by that closure; once the
++    detection group's fix keeps it open, both are listed by it. Either way the lines follow the item's own state."""
++    lines_ = [(S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000}),
++              (S, "G2211", 30, 12, [("CO", "45", 15), ("PR", "2", 3)], {"allowed_cents": 1500})]
++    first_payer(w, 8, lines_=lines_)
++    kk = dict(primary=P["bcbs"], secondary=CIGNA)
++    rows = (ema_claim(8) + ema_claim(8, cpt="G2211", amount=30, paid=12, co45=15) + [late(D(2026, 5, 8))]
++            + [patient_paid(8, 0, on_link=True, cpt=c, **kk) for c in ("99213", "G2211")])
++    a = [F.ar_row(claim=F.claim_id(8), link=F.link_no(8), coverage="Secondary", status=status, current=c, aging=D(2026, 5, 8),
++                  patient=2, svc=D(2026, 3, 2), cpt=cpt, primary=P["bcbs"], secondary=CIGNA) for cpt, c in (("99213", 30.0), ("G2211", 3.0))]
++    w.load(rows, a)
++    w.run(TODAY)
++    sig = "NOT_SENT" if status.startswith("Batched") else "REJECTED_PRE_PAYER"
++    made = w.items("COALESCE(stale,0)=0")
++    assert [(f["signal"], f["procedure_code"]) for f in made] == [(sig, "99213")], made
++    open_ = made[0]["work_state"] in ("work_now", "waiting")
++    got, _ = w.audit(TODAY)
++    keys = ["2026-03-02|99213", "2026-03-02|G2211"]
++    if open_:
++        assert got["gap"] == [] and [x[0] for x in got["listed"]] == keys, got
++    else:
++        assert got["listed"] == [] and [x[0] for x in got["gap"]] == keys, got
++        assert got["gap"][1][4] == "no_item", got          # the G2211: the closed item never names it
+-- 
+2.43.0
+

@@ -1,0 +1,489 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 19:57:21 +0000
+Subject: [PATCH] Money on the table: a G2211 denial detection never lists is
+ counted apart, never a gap (critic-1)
+
+What the biller saw: the weekly self-audit listed as a gap (money nobody is working) a G2211 denial that RemitWatch
+would never put on a list: denied for a bundling or policy reason, or at a payer that seldom pays G2211, or with no
+office visit that day, or beside a visit billed with modifier 25 on the patient's other claim. Only two such cases were
+left out before (a G2211 the payer's G2211 question holds, and a visit with modifier 25 on the same bill). No work
+could clear those gaps, so they made the audit's figure wrong and sent people to look at claims with nothing to do.
+
+What the rule does now: the audit reads detection's own test for a G2211 it lists as a claim to correct (an
+information reason, at a payer that paid G2211 on more than half of at least 10 answers that year, beside an office
+visit that payer answered that day with no modifier 25, the patient's other claims included), in one pass over the
+store. A G2211 denial, or EMA's write-off of one, that fails it and that no question, item or decision holds is counted
+apart in the denials row with its usual payment (its charge when none sizes it) and named under the row, never a gap.
+One that passes and has no item is still a gap. It only counts lines apart, so the audit's version stays 4.
+docs/OPERATIONS.md says the same.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                            |   8 +-
+ remitwatch/selfcheck.py                       | 142 ++++++++++++++++--
+ tests/test_audit_holdings.py                  | 113 +++++++++++---
+ ...st_audit_review_fixes_denials_writeoffs.py |  11 +-
+ 4 files changed, 241 insertions(+), 33 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index b30599cbf1833b87c02c12735e01a6388a3fba73..6c889a4f63c536abface8b3623b2440bc12b66f4 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1131,7 +1131,13 @@ dropped.
+   it is open. In a group of many payers (the self-funded plans' administrators, the Medicare supplement carriers) each
+   payer has its own question, named as its 835s name it, so a G2211 EMA wrote off is held by the question of the payer
+   the service's newest 835 of that group names (EMA's payer list can spell an administrator another way). With no 835
+-  of the service on file, EMA's name is all there is, and a name no question carries leaves the line a gap.
++  of the service on file, EMA's name is all there is, and a name no question carries never holds the line. A G2211
++  denial is money on the table only where detection lists it as a claim to correct: denied for missing or wrong
++  information, at a payer that paid G2211 on more than half of at least 10 answers that year, beside an office visit
++  the payer answered for the patient that day, with no modifier 25 on that visit. Any other G2211 denial, or EMA's
++  write-off of one (detection never lists a G2211 only EMA shows), is the payer's G2211 policy. When no question,
++  item or decision holds it, it is counted apart in the denials row with its usual payment (its charge when none
++  sizes it), never a gap.
+ - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate
+   for the code that year (one amount on at least 60% of at least 8 lines) by more than $2 and 3%, at an amount the
+   payer does not pay regularly (a tenth of its lines: another schedule) and that is not a known cut (a PA or NP's 85%,
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..d699fb78a9438e9fd70805196c4fa004a5aca6c5 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5604,7 +5604,8 @@ ON_TABLE_KINDS = ("collect", "post")
+ # B6 alone on a line that brought nothing counted as the whole line's denial (step 5's denials and write-offs); a short
+ # payment read in its setting and a later procedure held to the payer's own share of the rate (SP3, SP8). A rule that
+ # only takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once;
+-# a G2211 EMA wrote off held by the question of the payer its 835 names) needs no new version.
++# a G2211 EMA wrote off held by the question of the payer its 835 names; a G2211 detection would not list counted apart)
++# needs no new version.
+ # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
+ AUDIT_VERSION = "4"
+ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
+@@ -5638,13 +5639,15 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+ # file for the code and no item that holds it (medicaid_second: its charge), a line in a facility setting whose payer has
+ # no facility rate of its own to judge it by (no_facility_rate), a line short of a rate too few of the payer's lines show
+ # to prove it (thin_rate), a payer's bonus paid as a claim of its own on a check EMA never posted (bonus: money outside any
+-# claim, never posted to one)
++# claim, never posted to one), a G2211 denied under its payer's G2211 policy that detection never lists and no item or
++# decision holds (g2211_policy: its usual payment, and the charge of one no usual payment sizes)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+                 "not_chased_n", "not_chased_cents", "voided_n", "voided_cents", "voided_charge_cents",
+                 "medicaid_second_n", "medicaid_second_charge_cents", "no_facility_rate_n", "no_facility_rate_cents",
+-                "thin_rate_n", "thin_rate_cents", "bonus_n", "bonus_cents")
++                "thin_rate_n", "thin_rate_cents", "bonus_n", "bonus_cents", "g2211_policy_n", "g2211_policy_cents",
++                "g2211_policy_charge_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+@@ -6143,6 +6146,7 @@ class _Facts:
+         self._reason_cols: set[str] | None = None
+         self._c209: dict[tuple, int] | None = None
+         self._v25: set[tuple] | None = None
++        self._g2c: set[str] | None = None           # the G2211 lines detection lists to correct (g2211_listed)
+         self._billed: dict[str, dict] = {}          # bill: {(code, date): lines its claim file billed} (billed_lines)
+         self._has_837: bool | None = None
+         # an EMA claim number's bill: from the map (835 claims) and from the A/R's claim ids (claims no 835 answered)
+@@ -6492,6 +6496,13 @@ class _Facts:
+             self._v25 = _visits_with_25(self.conn) if self.has_835 else set()
+         return self._v25
+ 
++    def g2211_listed(self, line_keys: Iterable[str]) -> bool:
++        """Whether detection's line rule lists any of these 835 G2211 lines as a claim to correct (_g2211_correctable), read
++        once per audit, when first asked."""
++        if self._g2c is None:
++            self._g2c = _g2211_correctable(self.conn) if self.has_835 else set()
++        return any(lk in self._g2c for lk in line_keys)
++
+     def billed_lines(self, key: tuple) -> int:
+         """The lines of a service's code and date its bill's claim file (837) billed, in the send that billed the most (a
+         second lesion is a line of its own; a resend repeats the visit, so sends are never added; a $0.00 line bills
+@@ -6620,8 +6631,10 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     deletes such an item). A post-op visit (99024) has no fee,
+     and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters MM13473):
+     neither is money. A G2211 its payer denies under its G2211 policy is held by the owner's question for that payer and
+-    year (G2211_DENIED: _line_entries). Dated by the payer's window from that answer: a line past it is counted past its
+-    window (_Facts.dated). A second payer's denial of the share the first payer left it is a denial too (_second_denials)."""
++    year (G2211_DENIED: _line_entries); detection lists a G2211 denial only as a claim to correct (_g2211_correctable),
++    so any other that nothing holds is counted apart inside its window (g2211_policy), never a line. Dated by the payer's
++    window from that answer: a line past it is counted past its window (_Facts.dated). A second payer's denial of the
++    share the first payer left it is a denial too (_second_denials)."""
+     if not facts.has_835:
+         return []
+     conn = facts.conn
+@@ -6661,10 +6674,11 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     # (service, answer day, claim): every reason of the lines that answer denied (the line's own, else its claim's), as the
+     # owner's payer-policy decision reads a line: every one must be among those its evidence named (_Facts.policy_holds)
+     said: dict[tuple, set] = defaultdict(set)
++    denied_lks: dict[tuple, list] = defaultdict(list)     # (service, answer day, claim): the 835 lines that answer denied
+     try:
+-        for b, svc, code, paid_on, payer, cfi, carc, charge, pcn, plan, pid, timely, mods, st, ck, carcs in conn.execute(
++        for b, svc, code, paid_on, payer, cfi, carc, charge, pcn, plan, pid, timely, mods, st, ck, carcs, lk in conn.execute(
+                 f"""SELECT s.bill, s.svc, s.code, s.paid_on, s.payer, s.cfi, COALESCE(d.carc, cd.carc), s.charge, s.pcn, s.plan,
+-                           s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck, COALESCE(d.carcs, cd.carcs)
++                           s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck, COALESCE(d.carcs, cd.carcs), s.line_key
+                     FROM temp.sc_svc s LEFT JOIN temp.sc_den d ON d.line_key = s.line_key
+                     LEFT JOIN temp.sc_cden cd ON cd.claim_key = s.ck AND d.line_key IS NULL
+                     WHERE s.st IN ({','.join("'" + x + "'" for x in FIRST_ANSWER + LATER_ANSWER)}) AND s.paid = 0 AND s.charge > 0
+@@ -6679,6 +6693,7 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+                     later[key] = row
+                 continue
+             units[(key, str(paid_on), ck)].append((int(charge), str(carc or "")))
++            denied_lks[(key, str(paid_on), ck)].append(lk)
+             if key not in latest or str(paid_on) > str(latest[key][0]):
+                 latest[key] = row
+     finally:
+@@ -6755,6 +6770,16 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+         if ln["held"] is None and (facts.accepted(grp, key[2], _first_mod(mods), carc)
+                                    or facts.policy_holds(grp, key[2], key[1], said.get((key, str(paid_on), ck)) or (carc,))):
+             ln["held"] = "reason"               # a pattern the owner's write-off or payer policy accepts: the owner decided
++        if (key[2] == "G2211" and ln["held"] is None and deadline >= facts.today
++                and not facts.g2211_listed(denied_lks.get((key, str(paid_on), ck)) or ())):
++            # detection lists a G2211 denial only as a claim to correct (missing or invalid information, at a payer that
++            # usually pays G2211, beside the visit it answered that day: _g2211_correctable); any other is the payer's G2211
++            # policy, never a line: counted apart in its row (its usual payment, the charge of one none sizes), never a gap
++            # and never dropped, unless an item or a decision holds it (the owner's G2211 question, a person's work); past
++            # its window it is counted past its window, as any line is
++            facts.note("denial_in_window", g2211_policy_n=1, g2211_policy_cents=cents,
++                       g2211_policy_charge_cents=0 if exp else int(charge))
++            continue
+         if timely and deadline >= facts.today:
+             facts.timely.append({"line": ln, "bill": key[0], "group": grp, "kind": kind, "svc": key[1],
+                                  "facts": _rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi)})
+@@ -6778,6 +6803,87 @@ def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
+     return out
+ 
+ 
++def _g2211_correctable(conn: sqlite3.Connection) -> set[str]:
++    """The 835 G2211 lines of 2025+ service that detection's line rule lists as a claim to correct (detect._g2211_correctable):
++    a first payer's answer that paid nothing and put nothing on the patient, its largest denial reason one of missing or
++    invalid information (detect.INFO_CARCS: CO-16 and its kin), at a payer that paid G2211 on more than half of at least 10
++    answers in the line's year (counted as detection counts them: stakes.g2211_answer, each payer of a group of many payers
++    on its own, stakes.g2211_who), beside an office visit the payer answered for that patient and day (on the G2211's own
++    answer, another claim of its bill, or the patient's other claims), none of them billed with modifier 25. Any other G2211
++    denial is the payer's G2211 policy, which detection never lists as a line. One scan of the adjustments, for the G2211
++    lines alone."""
++    from .codes import EM_CODES
++    from .detect import IGNORE_CARCS, INFO_CARCS
++    from .stakes import g2211_answer, g2211_who, patient_claims
++    rows = conn.execute("""SELECT s.line_key, COALESCE(l.paid_cents, 0), COALESCE(l.allowed_cents, 0), l.payer_name, l.payer_id,
++                                  s.cfi, substr(COALESCE(l.service_date, l.payment_date), 1, 4), s.bill, s.svc, s.ck
++                           FROM temp.sc_svc s JOIN lines l ON l.line_key = s.line_key
++                           WHERE l.procedure_code = 'G2211' AND s.st IN ('1', '19')""").fetchall()
++    if not rows:
++        return set()
++    conn.execute("DROP TABLE IF EXISTS temp.sc_g2")
++    conn.execute("CREATE TEMP TABLE sc_g2 (line_key TEXT PRIMARY KEY)")
++    adj: dict[str, list] = defaultdict(list)
++    try:
++        conn.executemany("INSERT OR IGNORE INTO temp.sc_g2 VALUES (?)", [(r[0],) for r in rows])
++        for lk, g, rc, a in conn.execute("""SELECT a.line_key, a.group_code, a.reason_code, COALESCE(a.amount_cents, 0)
++                                            FROM adjustments a JOIN temp.sc_g2 g ON g.line_key = a.line_key ORDER BY a.id"""):
++            adj[lk].append((g, rc, a))
++    finally:
++        conn.execute("DROP TABLE IF EXISTS temp.sc_g2")
++
++    def who_of(payer: Any, pid: Any, cfi: Any) -> tuple:
++        return g2211_who({"payer_group": _group_kind(payer, cfi)[0], "payer_name": payer, "payer_id": pid})
++
++    counts: dict[tuple, list] = defaultdict(lambda: [0, 0])      # (payer, year): [paid, denied], as detect._g2211_counts
++    cands = []
++    for lk, paid, allowed, payer, pid, cfi, year, b, svc, ck in rows:
++        a = adj.get(lk, [])
++        how = g2211_answer({"paid_cents": paid, "allowed_cents": allowed}, a)
++        who = who_of(payer, pid, cfi)
++        if how == "skip":
++            continue
++        if paid > 0 or how == "covered":
++            counts[(who, year)][0] += 1
++            continue
++        counts[(who, year)][1] += 1
++        # the line's own largest denial reason, as detection's line rule reads it (Detector._line_carcs)
++        top, best = None, -1
++        for g, rc, amt in a:
++            if g in ("CO", "PI", "OA") and rc not in IGNORE_CARCS and amt > best:
++                best, top = amt, rc
++        if top in INFO_CARCS and not any(g == "PR" and amt for g, _rc, amt in a):
++            cands.append((lk, who, year, b, str(svc or "")[:10], ck))
++    # the payer paid G2211 on more than half of at least 10 answers that year: else its G2211 is its policy
++    cands = [x for x in cands if sum(counts[(x[1], x[2])]) >= 10 and counts[(x[1], x[2])][0] * 2 > sum(counts[(x[1], x[2])])]
++    if not cands:
++        return set()
++    # the patient's other claims (the same member id and first name), as detection's _g2211_day reads them
++    from types import SimpleNamespace
++    others = patient_claims(SimpleNamespace(conn=conn), sorted({x[5] for x in cands}), "sc_g2pp")
++    out = set()
++    for lk, who, _year, b, day, ck in cands:
++        if not day:
++            continue
++        seen = [(code, mods) for code, mods, payer, pid, cfi, ock, olk in conn.execute(
++                    "SELECT code, mods, payer, payer_id, cfi, ck, line_key FROM temp.sc_svc WHERE bill = ? AND svc = ?", (b, day))
++                if olk != lk and (ock == ck or who_of(payer, pid, cfi) == who)]
++        more = others.get(ck) or []
++        for i in range(0, len(more), 500):
++            part = more[i:i + 500]
++            seen += [(code, mods) for code, mods, payer, pid, cfi, d in conn.execute(
++                         f"""SELECT l.procedure_code, l.modifiers, l.payer_name, l.payer_id, c.claim_filing_indicator,
++                                    COALESCE(l.service_date, c.statement_from)
++                             FROM lines l JOIN claims c ON c.claim_key = l.claim_key
++                             JOIN transactions t ON t.transaction_key = l.transaction_key
++                             WHERE COALESCE(t.superseded, 0) = 0 AND l.claim_key IN ({','.join('?' * len(part))})""", part)
++                     if str(d or "")[:10] == day and who_of(payer, pid, cfi) == who]
++        visits = [mods for code, mods in seen if code in EM_CODES]
++        if visits and not any("25" in (m.upper() for m in _MOD.findall(str(mods or ""))) for mods in visits):
++            out.add(lk)
++    return out
++
++
+ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, said: dict | None = None) -> list[dict]:
+     """A second payer's denial of the share the first payer left it (its newest answer pays nothing with a denial reason:
+     CO-16, information missing, for one): money to collect from that payer, worth the patient's share the first payer's
+@@ -6856,8 +6962,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     G2211 and the post-op visit are read as the denial rule reads them (no money beside a visit with modifier 25, or for
+     99024; the owner's G2211 question holds its payer's G2211: in a group of many payers, the payer the service's newest
+     835 answer of that group names, under the line's bill or the bill of the 835 EMA posted on it, EMA's name only with
+-    none on file). Dated by the payer's window from its remittance, as detection dates the 835's item: the 835's payment
+-    date when the check EMA posted on that day under the payer that denied is matched exactly to an 835 that answered the
++    none on file; one the denying payer's 835 answer does not make a claim to correct, or with no 835 answer on file, is
++    the payer's G2211 policy, counted apart inside its window when nothing holds it: _g2211_correctable). Dated by the
++    payer's window from its remittance, as detection dates the 835's item: the 835's payment date when the check EMA
++    posted on that day under the payer that denied is matched exactly to an 835 that answered the
+     service (the line's own, or the same patient's under another bill: _Facts.posted_835; the newest of two), else that
+     day; a line past it is counted past its window. The payer is the one that denied, whose name EMA posted the first
+     denial's reasons under (_Facts.denier), never EMA's primary payer when that is another payer group: its window, its
+@@ -7016,6 +7124,16 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         if held is None and (any(facts.accepted(grp, key[2], mod, c) for c in top)
+                              or facts.policy_holds(grp, key[2], key[1], denied_for)):
+             held = "reason"                     # a pattern the owner's write-off or payer policy accepts: the owner decided
++        if key[2] == "G2211" and held is None and deadline >= facts.today and not facts.g2211_listed(
++                lk for b in (key[0], *alt_bills) for _d, _p, st, py, cf, _pr, lk in facts.answers((b, key[1], key[2]))
++                if st in FIRST_ANSWER and _group_kind(py, cf)[0] == grp):
++            # a G2211 the denying payer's 835 answer does not make a claim to correct, as detection reads it (or none on
++            # file: detection never lists a G2211 EMA alone shows, ema_checks.POLICY_CODES) is the payer's G2211 policy:
++            # counted apart in its row, never a gap and never dropped, unless an item or a decision holds it (the denial
++            # rule's reading); past its window it is counted past its window, as any line is
++            facts.note("auto_written_off_appealable", g2211_policy_n=1, g2211_policy_cents=cents,
++                       g2211_policy_charge_cents=0 if usual else amount)
++            continue
+         if held is None and e["status"] == {"void"} and deadline >= facts.today:
+             # EMA's newest status says the claim was voided while its charge stays on the line (EMA contradicting itself: a
+             # claim voided by mistake and never sent again is money, a void whose charge was never reversed is none), and no
+@@ -9164,6 +9282,12 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+     if r.get("not_chased_n"):
+         out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
+                    "does not chase these codes' takebacks; not counted.")
++    if r.get("g2211_policy_n"):
++        out.append(f"{_lines_word(r['g2211_policy_n'])} of G2211 denied under the payer's G2211 policy "
++                   f"({_late_words(r['g2211_policy_n'], r['g2211_policy_cents'], r['g2211_policy_charge_cents'], 'lines with none')}): "
++                   "RemitWatch lists a G2211 denial only as a claim to correct, where the payer usually pays G2211 and asked for "
++                   "missing or wrong information beside an office visit it answered that day, billed without modifier 25. The "
++                   "owner's G2211 question covers a payer that denies most of them. Not counted.")
+     if r.get("voided_n"):
+         out.append(f"{_lines_word(r['voided_n'])} written off on claims EMA shows as voided while the charge stays on the line "
+                    f"({_late_words(r['voided_n'], r['voided_cents'], r['voided_charge_cents'], 'lines with none')}): no item lists "
+diff --git a/tests/test_audit_holdings.py b/tests/test_audit_holdings.py
+index c6da4319add57408d7793a5780260f8900eeeb9f..b27f5c1453b485d08b132da63bae09fb983c3036 100644
+--- a/tests/test_audit_holdings.py
++++ b/tests/test_audit_holdings.py
+@@ -25,6 +25,7 @@ from remitwatch import selfcheck as sc  # noqa: E402
+ from tests import ema_fixtures as F  # noqa: E402
+ from tests.test_audit_money_rules import _paid_then_taken, _written_off, audit, gaps, usual  # noqa: E402
+ from tests.test_selfcheck import CAN_SERIALIZE, Kind, add_item, ema_line, remit  # noqa: E402
++from remitwatch.detect import Detector  # noqa: E402
+ 
+ SVC = "2026-09-20"
+ BILL = "ZZ00T0501"
+@@ -419,12 +420,13 @@ G2211_KEY = f"{BILL}|{SVC}|G2211"
+ 
+ 
+ def _g2211_denied(c, payer: str = "TESTCARE HEALTH", payer_id: str = "TC001", visit_mods: str | None = None,
+-                  visit_payer: dict | None = None) -> None:
+-    """Bill 501's visit (99213, paid) and its G2211 (usual $16), the G2211 denied CO-16 (information missing) on Oct 1.
++                  visit_payer: dict | None = None, carc: str = "16", paid_answers: int = 12) -> None:
++    """Bill 501's visit (99213, paid) and its G2211 (usual $16), the G2211 denied CO-16 (information missing) on Oct 1, at a
++    payer that paid G2211 on 12 other answers that year: a claim to correct, as detection reads it (_g2211_correctable).
+     The visit is on the same answer, or on another payer's answer that day (visit_payer)."""
+-    usual(c, code="G2211", paid=16, charge=30, start=720, payer=payer, payer_id=payer_id)
++    usual(c, code="G2211", paid=16, charge=30, start=720, payer=payer, payer_id=payer_id, n=paid_answers)
+     visit = ("99213", 150, 90, [("CO", "45", 60)], SVC) + (({"mods": visit_mods},) if visit_mods else ())
+-    g2211 = ("G2211", 30, 0, [("CO", "16", 30)], SVC)
++    g2211 = ("G2211", 30, 0, [("CO", carc, 30)], SVC)
+     if visit_payer:
+         remit(c, "2026-10-01", BILL + "C001", [visit], **visit_payer)
+         remit(c, "2026-10-01", BILL + "C001", [g2211], payer=payer, payer_id=payer_id)
+@@ -440,18 +442,21 @@ def _g2211_question(c, fid: str = "F-g2211", payer_group: str = "Testcare Health
+              payment_date=None, shortfall_cents=None, expected_cents=None, carc="16", **kw)
+ 
+ 
+-@pytest.mark.parametrize("mods,visit_payer,line", [('["25"]', None, False), ('["59"]', None, True), (None, None, True),
+-                                                   ('["25"]', {"payer": "OTHERPLAN HEALTH", "payer_id": "OP001"}, True)])
++@pytest.mark.parametrize("mods,visit_payer,line", [('["25"]', None, "none"), ('["59"]', None, "gap"), (None, None, "gap"),
++                                                   ('["25"]', {"payer": "OTHERPLAN HEALTH", "payer_id": "OP001"}, "apart")])
+ def test_a_g2211_denied_beside_a_visit_billed_with_modifier_25_is_no_money(kind, mods, visit_payer, line):
+     """G2211 is never paid beside a visit billed with modifier 25 (MLN Matters MM13473; plans that follow Medicare do the
+-    same): detection lists nothing for it (g2211_visit_25), and the audit counts nothing. Another modifier, none, or a
+-    visit with 25 another payer answered leaves the G2211 a denial like any other."""
++    same): detection lists nothing for it (g2211_visit_25), and the audit counts nothing. Another modifier, or none, leaves
++    the G2211 a denial like any other. A visit only another payer answered that day is no visit of the G2211's payer:
++    detection lists nothing to correct (g2211_no_visit), so the audit counts it apart as the payer's G2211 policy."""
+     c = kind.conn
+     _g2211_denied(c, visit_mods=mods, visit_payer=visit_payer)
+     kind.reopen()
+-    audit(kind.conn, "2026-11-24")
++    a = audit(kind.conn, "2026-11-24")
+     got = [x for x in _lines(kind.conn)["gap"] if x[0] == G2211_KEY]
+-    assert got == ([(G2211_KEY, "denial_in_window", 1600, None)] if line else [])
++    assert got == ([(G2211_KEY, "denial_in_window", 1600, None)] if line == "gap" else [])
++    d = a["rows"]["denials"]
++    assert (d.get("g2211_policy_n") or 0, d.get("g2211_policy_cents") or 0) == ((1, 1600) if line == "apart" else (0, 0)), d
+ 
+ 
+ @pytest.mark.parametrize("question,held", [("open", "listed"), ("decided", "held"), ("another_year", "gap"),
+@@ -493,6 +498,67 @@ def test_in_a_group_of_many_payers_the_g2211_question_of_the_payer_itself_holds_
+     assert got == ({"listed": ["F-g2211"], "gap": []} if held else {"listed": [], "gap": [None]})
+ 
+ 
++def _g2211_items(c) -> list[tuple]:
++    return c.execute("""SELECT signal, work_state, shortfall_cents FROM findings WHERE procedure_code = 'G2211'
++                        AND COALESCE(stale, 0) = 0 ORDER BY signal""").fetchall()
++
++
++@pytest.mark.parametrize("case", ["bundled_at_a_payer_that_pays_it", "other_reason_at_a_payer_that_pays_it",
++                                  "information_at_a_payer_with_few_answers", "information_with_no_visit_that_day",
++                                  "information_beside_a_visit_with_25_on_the_patients_other_claim"])
++def test_a_g2211_denial_detection_never_lists_is_the_payers_policy_counted_apart_never_a_gap(kind, case):
++    """Detection lists a G2211 denial only as a claim to correct: denied for missing or invalid information, at a payer that
++    paid G2211 on more than half of at least 10 answers that year, beside an office visit the payer answered that day with
++    no modifier 25 on any of the patient's claims (detect._g2211_correctable). Any other G2211 denial is the payer's G2211
++    policy, the owner's question once the payer denies most of 25 or more, and never a line (critic-1 of 11 Dec: a CO-97
++    at a payer that pays G2211 12 times in 13 was a $16 gap the lists could never hold). The real Detector lists nothing,
++    and the audit counts the $16 apart in the denials row, with its words: never a gap, never dropped."""
++    c = kind.conn
++    kw = {"bundled_at_a_payer_that_pays_it": dict(carc="97"), "other_reason_at_a_payer_that_pays_it": dict(carc="234"),
++          "information_at_a_payer_with_few_answers": dict(paid_answers=4)}.get(case, {})
++    if case == "information_with_no_visit_that_day":
++        usual(c, code="G2211", paid=16, charge=30, start=720, n=12)
++        remit(c, "2026-10-01", BILL + "C001", [("G2211", 30, 0, [("CO", "16", 30)], SVC)])
++    elif case == "information_beside_a_visit_with_25_on_the_patients_other_claim":
++        _g2211_denied(c)
++        remit(c, "2026-10-01", "ZZ00T0777C001", [("99213", 150, 90, [("CO", "45", 60)], SVC, {"mods": '["25"]'})])
++        c.execute("UPDATE claims SET patient_id = 'ZZM0001', patient_first = 'INVENTA' WHERE patient_control_number IN (?, ?)",
++                  (BILL + "C001", "ZZ00T0777C001"))
++        c.commit()
++    else:
++        _g2211_denied(c, **kw)
++    kind.reopen()
++    Detector(kind.store, "d1", today="2026-11-24").run()
++    kind.reopen()
++    assert not [x for x in _g2211_items(kind.conn) if x[0] != "G2211_DENIED"], _g2211_items(kind.conn)
++    a = audit(kind.conn, "2026-11-24")
++    lines = _lines(kind.conn)
++    assert not [x for lst in lines for x in lines[lst] if x[0] == G2211_KEY], lines
++    d = a["rows"]["denials"]
++    assert (d["gap_n"], d.get("g2211_policy_n"), d.get("g2211_policy_cents")) == (0, 1, 1600), d
++    words = " ".join(next(x for x in sc.money_table(kind.conn, "2026-11-24")["latest"]["rows"] if x["key"] == "denials")["notes"])
++    assert "1 line of G2211 denied under the payer's G2211 policy (about $16 at the usual payment)" in words, words
++
++
++@pytest.mark.parametrize("detect", [True, False])
++def test_a_g2211_denial_detection_lists_to_correct_is_held_by_its_item_and_a_gap_without_it(kind, detect):
++    """The control: CO-16 at a payer that paid G2211 on 12 of 13 answers, beside the visit it paid that day, is a claim to
++    correct. Detection lists it (Work now), and its item holds the line; with no item it is a gap, never counted apart."""
++    c = kind.conn
++    _g2211_denied(c)
++    kind.reopen()
++    if detect:
++        Detector(kind.store, "d1", today="2026-11-24").run()
++        kind.reopen()
++        assert [(x[1], x[2]) for x in _g2211_items(kind.conn)] == [("work_now", 1600)], _g2211_items(kind.conn)
++    a = audit(kind.conn, "2026-11-24")
++    lines = _lines(kind.conn)
++    got = {lst: [x[:3] for x in lines[lst] if x[0] == G2211_KEY] for lst in ("listed", "gap")}
++    want = [(G2211_KEY, "denial_in_window", 1600)]
++    assert got == ({"listed": want, "gap": []} if detect else {"listed": [], "gap": want}), got
++    assert not a["rows"]["denials"].get("g2211_policy_n")
++
++
+ def test_a_post_op_visit_denied_is_no_money(kind):
+     """A post-op visit (99024) has no fee: nothing to pursue, as detection reads it, so never a line."""
+     c = kind.conn
+@@ -503,9 +569,9 @@ def test_a_post_op_visit_denied_is_no_money(kind):
+     assert not [x for lst in lines for x in lines[lst] if x[0].endswith("|99024")]
+ 
+ 
+-def _g2211_written_off(c, payer: str = "TESTCARE HEALTH", group: str = "Testcare Health") -> None:
++def _g2211_written_off(c, payer: str = "TESTCARE HEALTH", group: str = "Testcare Health", paid_answers: int = 4) -> None:
+     """EMA's posting rule wrote off bill 501's G2211 ($30, CO-16) on the payer's first answer, Oct 2 (G2211's usual $16)."""
+-    usual(c, code="G2211", paid=16, charge=30, start=720)
++    usual(c, code="G2211", paid=16, charge=30, start=720, n=paid_answers)
+     ema_line(c, 501, svc=SVC, cpt="G2211", bill=BILL, payer_group=group, payer_kind="commercial", charges=3000, ins_charges=3000,
+              nonroutine=3000, noncontractual=3000, balance=0, denial_first_posted="2026-10-02", first_charge_posted=SVC,
+              status_class="paid", primary_payer=payer)
+@@ -515,17 +581,26 @@ def _g2211_written_off(c, payer: str = "TESTCARE HEALTH", group: str = "Testcare
+     c.commit()
+ 
+ 
+-@pytest.mark.parametrize("mods,line", [('["25"]', False), ('["59"]', True)])
+-def test_a_g2211_ema_wrote_off_beside_a_visit_billed_with_modifier_25_is_no_money(kind, mods, line):
++@pytest.mark.parametrize("mods,answer,line", [('["25"]', True, "none"), ('["59"]', True, "gap"), ('["59"]', False, "apart"),
++                                              (None, False, "apart")])
++def test_a_g2211_ema_wrote_off_beside_a_visit_billed_with_modifier_25_is_no_money(kind, mods, answer, line):
+     """EMA's automatic write-off of a G2211 is read as the denial rule reads it: beside a visit the payer answered billed
+-    with modifier 25 that day it was never payable, so it is no money; beside any other visit it is a line."""
++    with modifier 25 that day it was never payable, so it is no money; beside any other visit, where the payer's 835 answer
++    denied it as a claim to correct (CO-16 at a payer that paid G2211 on 12 answers that year), it is a line. With no 835
++    answer of the G2211 on file detection never lists it (ema_checks.POLICY_CODES): the payer's G2211 policy, counted apart
++    in the denials row, never a gap (critic-1 of 11 Dec)."""
+     c = kind.conn
+-    remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 90, [("CO", "45", 60)], SVC, {"mods": mods})])
+-    _g2211_written_off(c)
++    lines = [("99213", 150, 90, [("CO", "45", 60)], SVC, {"mods": mods})]
++    if answer:
++        lines.append(("G2211", 30, 0, [("CO", "16", 30)], SVC))
++    remit(c, "2026-10-01", BILL + "C001", lines)
++    _g2211_written_off(c, paid_answers=12)
+     kind.reopen()
+-    audit(kind.conn, "2026-11-24")
++    a = audit(kind.conn, "2026-11-24")
+     got = [x for x in _lines(kind.conn)["gap"] if x[0] == G2211_KEY]
+-    assert got == ([(G2211_KEY, "auto_written_off_appealable", 1600, None)] if line else [])
++    assert got == ([(G2211_KEY, "auto_written_off_appealable", 1600, None)] if line == "gap" else []), got
++    d = a["rows"]["denials"]
++    assert (d.get("g2211_policy_n") or 0, d.get("g2211_policy_cents") or 0) == ((1, 1600) if line == "apart" else (0, 0)), d
+ 
+ 
+ def test_a_g2211_ema_wrote_off_is_held_by_the_owners_g2211_question(kind):
+diff --git a/tests/test_audit_review_fixes_denials_writeoffs.py b/tests/test_audit_review_fixes_denials_writeoffs.py
+index 4e4ce45ac7437eb01248dd9cc7ac41f05f8c584c..e68b4942b1cb84405d059d6b6687385c00d09bdd 100644
+--- a/tests/test_audit_review_fixes_denials_writeoffs.py
++++ b/tests/test_audit_review_fixes_denials_writeoffs.py
+@@ -455,8 +455,9 @@ def test_a_g2211_ema_wrote_off_in_a_group_of_many_payers_is_held_by_the_question
+     its 835s name it (detection counts a G2211 under its 835's name: stakes.g2211_who). EMA's payer list can spell the same
+     administrator another way: when the 835 that answered the G2211 is on file, the question of the payer it names holds
+     EMA's write-off of it, whatever EMA calls that payer, on the owner's line. With no 835 of the service on file, EMA's
+-    name is all there is: a name no question carries leaves the line a gap, named on the audit's page, never held by a
+-    guess; the same name is held."""
++    name is all there is: a name no question carries is never held by a guess; the same name is held. Detection never
++    lists a G2211 only EMA shows (ema_checks.POLICY_CODES), so the line nothing holds is the payer's G2211 policy, counted
++    apart in the denials row with its words, never a gap the lists could never hold (critic-1 of 11 Dec)."""
+     c = kind.conn
+     _zorble_g2211_written_off(c, on_835, ema_name)
+     kind.reopen()
+@@ -464,8 +465,10 @@ def test_a_g2211_ema_wrote_off_in_a_group_of_many_payers_is_held_by_the_question
+     lines = _g2211_lines(kind.conn)
+     got = {lst: [(x[1], x[2], x[3]) for x in lines[lst] if x[0] == G2211_KEY] for lst in ("listed", "gap")}
+     held = on_835 or ema_name == ZORBLE
+-    assert got == ({"listed": [(CAT, 1600, "F-g2211")], "gap": []} if held else {"listed": [], "gap": [(CAT, 1600, None)]}), got
+-    assert a["rows"]["denials"]["listed_owner_n"] == (1 if held else 0)
++    assert got == ({"listed": [(CAT, 1600, "F-g2211")], "gap": []} if held else {"listed": [], "gap": []}), got
++    d = a["rows"]["denials"]
++    assert d["listed_owner_n"] == (1 if held else 0)
++    assert (d.get("g2211_policy_n") or 0, d.get("g2211_policy_cents") or 0) == ((0, 0) if held else (1, 1600)), d
+ 
+ 
+ @pytest.mark.parametrize("ema_name", [ZORBLE_EMA, ZORBLE], ids=["ema_spells_it_otherwise", "same_name"])
+-- 
+2.43.0
+
