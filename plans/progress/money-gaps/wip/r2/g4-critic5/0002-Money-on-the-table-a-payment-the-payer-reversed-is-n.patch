@@ -1,0 +1,209 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 20:15:28 +0000
+Subject: [PATCH 2/3] Money on the table: a payment the payer reversed is never
+ judged short, its new answer is (critic-2)
+
+What the biller saw: a visit paid short and then reversed by the payer (claim status 22) and answered again still
+showed its first payment's shortfall in the weekly self-audit. Reprocessed onto the patient's deductible ($90 allowed,
+all on the patient), detection's item was done ("Allowed in full, on the patient") and the audit showed a $20 gap
+naming that done item. Paid again $64 of an $80 allowed amount, detection listed $10 and the audit held $20, the wrong
+amount.
+
+What the rule does now: the short payment rule reads only the payments that still stand, as detection does. A payment
+a later reversal took back, paired as the item's own states pair reversals (the same payer, code and charge, answered
+on or before the reversal, by its received date, its mirrored reasons and the opposite payment), is skipped, and the
+payer's new answer is judged on its own line. Only bills with a reversal are read, in one pass over their lines and
+one over their reasons. A payment taken back with no new answer stays the takeback's line. docs/OPERATIONS.md says
+the same.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md              |  4 +-
+ remitwatch/selfcheck.py         | 69 +++++++++++++++++++++++++++++++--
+ tests/test_audit_money_rules.py | 49 +++++++++++++++++++++++
+ 3 files changed, 117 insertions(+), 5 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 6c889a4f63c536abface8b3623b2440bc12b66f4..ce905f1193fafafcf3493ebab62b10377c1754e1 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1169,7 +1169,9 @@ dropped.
+   makes one. A service the payer split into pieces that share its line control number on one remittance (MA15) is
+   judged by its pieces together. A shortfall the same payer made up since (paid again, a supplemental payment, or a
+   later answer that allowed 99% of the rate) is no money, nor is one EMA shows paid in full by insurance and the
+-  patient with no balance. A routine-rate review, a clinician's rate gap and a repricing request stand for many claims
++  patient with no balance. A payment the payer reversed since (claim status 22) is never judged short: its new answer
++  is, as detection reads it. Reprocessed onto the patient's deductible, nothing is short; paid again below the rate,
++  the new payment's shortfall is counted. A routine-rate review, a clinician's rate gap and a repricing request stand for many claims
+   and name none on their own row: each holds the short payment of every line its evidence lists (by the line, or by
+   the claim row beside it when a remittance delivered again gave the line a new key), on the owner's line while it is
+   open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index d699fb78a9438e9fd70805196c4fa004a5aca6c5..3298ae94bff34f889abd200b58ce72e4558a1682 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -8345,6 +8345,59 @@ def _made_up_since(facts: _Facts, key: tuple, grp: str, paid_on: str, exp: int,
+     return bool(row) and int(row[0] or 0) >= int(0.99 * exp)
+ 
+ 
++def _reversed_payments(conn: sqlite3.Connection, bills: set[str]) -> set[str]:
++    """The lines of these bills that a reversal (claim status 22) took back, paired as states pairs them
++    (states._pair_reversals: the same payer, code and charge, answered on or before the reversal, scored by its received
++    date, its mirrored reasons, the opposite payment). Detection judges a service by its standing answers only
++    (states.standing_rows): a payment the payer reversed is never short, its new answer is. Only the bills with a
++    reversal are read, their lines and then their reasons in one pass each (a compact store keeps no index to look up
++    reasons line by line)."""
++    from .states import _pair_reversals
++    if not bills:
++        return set()
++    ccols = _cols(conn, "claims")
++    recv = "c.received_date" if "received_date" in ccols else "NULL"
++    pccn = "c.payer_claim_control_number" if "payer_claim_control_number" in ccols else "NULL"
++    conn.execute("DROP TABLE IF EXISTS temp.sc_rvb")
++    conn.execute("DROP TABLE IF EXISTS temp.sc_rvl")
++    conn.execute("CREATE TEMP TABLE sc_rvb (bill TEXT PRIMARY KEY, hi TEXT)")
++    conn.execute("CREATE TEMP TABLE sc_rvl (lk TEXT PRIMARY KEY)")
++    try:
++        conn.executemany("INSERT INTO temp.sc_rvb VALUES (?, ?)", [(b, b + "~") for b in sorted(bills)])
++        by_bill: dict[str, list[dict]] = defaultdict(list)
++        for (b, ck, pcn, st, payer, cfi, paid_on, rx, pc, lk, code, charge, paid) in conn.execute(
++                f"""SELECT b.bill, c.claim_key, c.patient_control_number, c.claim_status_code, c.payer_name,
++                           c.claim_filing_indicator, t.payment_date, {recv}, {pccn}, l.line_key, l.procedure_code,
++                           l.charge_cents, l.paid_cents
++                    FROM temp.sc_rvb b JOIN claims c ON c.patient_control_number >= b.bill AND c.patient_control_number < b.hi
++                    JOIN transactions t ON t.transaction_key = c.transaction_key JOIN lines l ON l.claim_key = c.claim_key
++                    WHERE COALESCE(t.superseded, 0) = 0"""):
++            if bill_of(pcn) == b:
++                by_bill[b].append({"claim_key": ck, "pcn": pcn, "status": str(st or ""), "payer": payer, "cfi": cfi,
++                                   "date": paid_on, "received": rx, "pccn": pc, "line_key": lk, "code": code,
++                                   "charge": charge, "paid": paid, "adj": []})
++        recs = [r for rs in by_bill.values() if any(r["status"] == "22" for r in rs) for r in rs]
++        if not recs:
++            return set()
++        conn.executemany("INSERT OR IGNORE INTO temp.sc_rvl VALUES (?)", [(r["line_key"],) for r in recs])
++        adj: dict[str, list] = defaultdict(list)
++        for lk, g, rc, amt in conn.execute("""SELECT a.line_key, a.group_code, a.reason_code, a.amount_cents
++                                              FROM adjustments a JOIN temp.sc_rvl v ON v.lk = a.line_key ORDER BY a.id"""):
++            adj[lk].append((g or "", rc or "", amt or 0))
++        out = set()
++        for rs in by_bill.values():
++            if not any(r["status"] == "22" for r in rs):
++                continue
++            for r in rs:
++                r["adj"] = adj.get(r["line_key"], [])
++            _pair_reversals(rs)
++            out.update(r["line_key"] for r in rs if r.get("reversed_by"))
++        return out
++    finally:
++        conn.execute("DROP TABLE IF EXISTS temp.sc_rvb")
++        conn.execute("DROP TABLE IF EXISTS temp.sc_rvl")
++
++
+ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     """Short payments (answer key R8, simplified): a 2025+ one-unit CPT line its payer paid, with no modifier, below the
+     payer's own consistent rate for the code that year (the most frequent allowed amount, at least 60% of at least 8 lines)
+@@ -8362,8 +8415,9 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+     payer's adjustments), for the rates, the ranks and the lines; the rate is capped at the line's charge (a payer allows
+     the lesser of the two); a service the payer split is judged by its pieces together (SPLIT_SQL); and a shortfall the
+     same payer made up since (_made_up_since), or that EMA shows paid in full by insurance and the patient with no
+-    balance (states: paid_in_full_ema), is no money. Each line is read in its own product, as detection reads it
+-    (_Plans): the rates are kept by rate base (a plan whose contract class names
++    balance (states: paid_in_full_ema), is no money; a payment the payer reversed since (claim status 22, paired as states
++    pairs reversals: _reversed_payments) is never judged, its new answer is (states.standing_rows). Each line is read in
++    its own product, as detection reads it (_Plans): the rates are kept by rate base (a plan whose contract class names
+     another line of business is read in that line's base), and a line is held to the lower of its base's rate and the
+     rate of its own plan (its employer group, product type or contract class, or the product in its office's state,
+     the first with a rate of its own: _plan_rate), so a plan that pays less is the owner's contract question, never a
+@@ -8522,10 +8576,14 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                 or _paid_as_cut(allowed, rate, exp, share, code, mppr):
+             continue
+         short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated,
+-                      share, rkey not in proven))
++                      share, rkey not in proven, lk))
+     del usual, proven, fac_amount, splits
+     if not short:
+         return []
++    # a payment the payer reversed since (claim status 22) is never short: its new answer is judged on its own line, as
++    # detection judges the standing answers only. Reading the reversed payment called a service reprocessed onto the
++    # patient's deductible $20 short, and held a service paid again $10 short at the first payment's $20
++    reversed_lks = _reversed_payments(conn, {bill_of(x[0]) for x in short})
+     # the plans of the lines short of their base's rate, and the rates those plans pay the code that year in that setting
+     # (one more pass, counting only the plans, codes and settings these lines need)
+     plans.states = _office_states(conn)
+@@ -8543,7 +8601,10 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+                     if (k, code, yr, setting) in want:
+                         own[(k, code, yr, setting)][allowed] += 1
+     out = []
+-    for pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share, thin in short:
++    for (pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share, thin,
++         lk) in short:
++        if lk in reversed_lks:
++            continue
+         rate = base_rate
+         for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
+             got = _plan_rate(own.get((k, code, str(svc)[:4], setting)))
+diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
+index a76b3537b722ddb05537af535703d439fcef3e2b..054e2d1f5e08ce25bc82d8193bff8aec1dfa4bbb 100644
+--- a/tests/test_audit_money_rules.py
++++ b/tests/test_audit_money_rules.py
+@@ -1672,6 +1672,55 @@ def test_a_short_payment_the_same_payer_made_up_since_is_no_money(kind, case):
+     assert got == ((1, gap) if gap else (0, 0)), (case, lines)
+ 
+ 
++REVERSED_CASES = {
++    # case: (the payer's new answer after it reversed the $70 payment: paid, adjustments, AMT*B6; the short payment left)
++    "reversed_onto_the_patients_share": ((0, [("CO", "45", 60), ("PR", "1", 90)], 90), 0),
++    "reversed_and_paid_again_short": ((64, [("CO", "45", 70), ("PR", "2", 16)], 80), 1000),
++    "reversed_with_no_new_answer": (None, 0),
++    "never_reversed": (False, 2000),
++}
++
++
++@pytest.mark.parametrize("detect", [True, False])
++@pytest.mark.parametrize("case", sorted(REVERSED_CASES))
++def test_a_payment_the_payer_reversed_is_never_judged_short_its_new_answer_is(kind, case, detect):
++    """A visit paid $56 of a $70 allowed amount against the payer's $90, which the payer then reversed (claim status 22) and
++    answered again. The payment it took back is no money on the table: the new answer is (detection reads the standing
++    answer, states.standing_rows). Reprocessed to $90 allowed, all on the patient's deductible, nothing is short and the
++    item is done ("Allowed in full, on the patient"); the audit read the reversed payment and showed a $20 gap naming that
++    done item. Paid again $64 of an $80 allowed amount, $10 is short, and the item lists $10; the audit held $20. Taken
++    back with no new answer, the takeback's line carries the service. Never reversed, the $20 stands."""
++    from remitwatch.detect import Detector
++    c = kind.conn
++    usual(c, n=30, paid=90)
++    _paid_line(c, 37, 56, [("CO", "45", 80), ("PR", "2", 14)], allowed=70)
++    new, gap = REVERSED_CASES[case]
++    if new is not False:
++        _paid_line(c, 37, -56, [("CO", "45", -80), ("PR", "2", -14)], allowed=-70, charge=-150, paid_on="2026-05-20",
++                   status="22")
++    if new:
++        paid, adj, allowed = new
++        _paid_line(c, 37, paid, adj, allowed=allowed, paid_on="2026-05-20")
++    kind.reopen()
++    if detect:
++        Detector(kind.store, "d1", today=SP_TODAY).run()
++        kind.reopen()
++    r = audit(kind.conn, SP_TODAY)["rows"]["short_payments"]
++    lines = [(x["key"], x["cents"]) for lst in ("gap", "listed", "held") for x in gaps(kind.conn, "short_payments", lst=lst)]
++    assert lines == ([("ZZ00T0037|2026-04-01|99213", gap)] if gap else []), (case, lines)
++    if detect:
++        items = {(s, w, cents) for s, w, cents in kind.conn.execute(
++            """SELECT signal, work_state, shortfall_cents FROM findings WHERE signal = 'UNDERPAID_VS_OWN_RATE'
++               AND patient_control_number LIKE 'ZZ00T0037%' AND COALESCE(stale, 0) = 0""")}
++        if case == "reversed_onto_the_patients_share":
++            assert {w for _s, w, _c in items} == {"done"}, items
++        elif gap:
++            assert {(w, cents) for _s, w, cents in items} == {("work_now", gap)}, items
++        assert (r["listed_n"], r["listed_cents"], r["gap_n"]) == ((1, gap, 0) if gap else (0, 0, 0)), (case, r)
++    else:
++        assert (r["gap_n"], r["gap_cents"], r["listed_n"]) == ((1, gap, 0) if gap else (0, 0, 0)), (case, r)
++
++
+ SPLIT_CASES = {
+     # case: [(charge, allowed) of each piece, in the remittance's order], the line control numbers alike, the gap it leaves
+     "pieces_add_up_to_the_rate": ([(100, 70), (50, 20)], True, 0),
+-- 
+2.43.0
+

@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 20:20:37 +0000
+Subject: [PATCH 17/18] Tests: the money review's figures hold the second
+ payer's share by second payer items (other finding 2)
+
+The money review's test of each figure's own lines held the second payer's share by a first payer's
+item (a payment EMA never posted, listed) and by a person's dismissal of a first payer's denial.
+Since other finding 2 (d0cc64da), only an item that works the next payer holds its line, so both
+shares became gaps. The test now gives each service a second payer item beside the first payer's
+(listed on one, let go by a person on the other), and every figure still opens exactly its lines.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ tests/test_money_review_fixes2.py | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/tests/test_money_review_fixes2.py b/tests/test_money_review_fixes2.py
+index 82d4be14ab7915114596e43f5627bdf28dc3f658..5542b6e1d295dbccdfcd029ac7a17823cfedc6ed 100644
+--- a/tests/test_money_review_fixes2.py
++++ b/tests/test_money_review_fixes2.py
+@@ -505,7 +505,7 @@ def test_an_unsized_write_off_paid_on_a_check_never_posted_is_no_line_still_need
+ 
+ # =================================================================== 6. the lists and the CSV files behind every figure, and the copy
+ def test_each_figure_opens_its_own_lines_and_dollars_when_two_kinds_share_a_service(kind, tmp_path):
+-    """Two kinds of money on one service (to post and to collect), listed by one item, decided by a person, or with no item:
++    """Two kinds of money on one service (to post and to collect), listed by items, decided by a person, or with no item:
+     every row's listed, held and no-item figures open lists (and CSV files) of exactly their lines and dollars, on the store
+     and on the dashboard's copy. Audited on Aetna's last day for bills 808 and 816 (SECOND_LAST, a service on SVC2); the day
+     after, their second payer's shares are past their window and every other figure is as it was."""
+@@ -516,13 +516,19 @@ def test_each_figure_opens_its_own_lines_and_dollars_when_two_kinds_share_a_serv
+     remainder_placed_on_a_service_whose_balance_is_the_second_payers(c)     # bill 808's 99213: to post and a second payer
+     short_payment_and_money_for_the_second_payer(c)
+     posted_short_with_the_rest_adjusted_off(c)
+-    # bill 808's 99213: an item lists both kinds; bill 816's 99213: a person let it go (both kinds decided)
++    # bill 808's 99213: each kind listed by its own item; bill 816's 99213: a person let both go. A first payer's item holds
++    # only the first payer's money: the second payer's share is held by the second payer item (other finding 2 of the
++    # money-gaps catalog: a first payer's item, or a person's decision on it, is no work or decision about the next payer)
+     lk = c.execute("SELECT line_key FROM lines WHERE patient_control_number = 'ZZ00T0808C001' AND procedure_code = '99213'").fetchone()[0]
+     add_item(c, "F-808", signal="REMIT_NOT_POSTED", category="posting", line_key=lk, patient_control_number="ZZ00T0808C001",
+              service_date=SVC2, procedure_code="99213", shortfall_cents=2000)
++    add_item(c, "F-808S", signal="SECONDARY_NOT_BILLED", category="denial", line_key=lk, patient_control_number="ZZ00T0808C001",
++             service_date=SVC2, procedure_code="99213", shortfall_cents=3000)
+     lk = c.execute("SELECT line_key FROM lines WHERE patient_control_number = 'ZZ00T0816C001'").fetchone()[0]
+     add_item(c, "F-816", line_key=lk, patient_control_number="ZZ00T0816C001", service_date=SVC2, procedure_code="99213",
+              status="dismissed", work_state="accepted")
++    add_item(c, "F-816S", signal="SECONDARY_NOT_BILLED", category="denial", line_key=lk, patient_control_number="ZZ00T0816C001",
++             service_date=SVC2, procedure_code="99213", status="dismissed", work_state="accepted", shortfall_cents=3000)
+     kind.reopen()
+     c = kind.conn
+     a = audit(c, SECOND_LAST)
+-- 
+2.43.0
+

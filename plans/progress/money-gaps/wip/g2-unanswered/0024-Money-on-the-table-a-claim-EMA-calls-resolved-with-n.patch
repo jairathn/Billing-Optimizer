@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 20:13:01 +0000
+Subject: [PATCH 24/24] Money on the table: a claim EMA calls resolved with no
+ answer and its balance open is money never answered (NA2)
+
+The review noted that the never-answered rule dropped every line whose claim EMA's Production calls Resolved/Paid or
+Resolved/Other, before it looked at anything else. A probe with real detection showed that G8 lists such a claim when
+no payer answered it and its balance is open: it drops only a claim not sent, rejected or voided, and the 837 and
+exports' passes keep the status as context. So $80 a biller was working (a Blue Cross visit EMA called Resolved/Other
+or Resolved/Paid, never answered, $150 open) was in no row of Money on the table and in no gap.
+
+The rule now leaves out only a voided claim. Such a line is dated, waited for and held by its item as any other line
+never answered: listed by G8's item where G8 lists it, a gap where no item does. Tested side by side with real
+detection on the file store, the compact store and its image, with and without a newer A/R.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/selfcheck.py             | 11 ++++++---
+ tests/test_audit_unanswered_more.py | 37 +++++++++++++++++++++++++++++
+ 2 files changed, 45 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index a2de48810e10be719dc75176ef713bd9d9245315..a47696c63c7593ac327d7c0dfbf4d48216b2e87e 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6678,8 +6678,10 @@ def _not_sent_listed(today: str, day: Any, word: Any, first: Any) -> bool:
+ 
+ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     """Unanswered claims (answer key R7, R11, simplified): a 2025+ EMA line billed to insurance with no answer in EMA or in
+-    the 835 archive, whose answer is due by detection's own clock (NA3: a bill that went out, by its newest send,
+-    ema_checks.sent_due; a claim EMA alone knows, by its first charge, ema_checks.g8_due), up to the last day its item
++    the 835 archive and a balance open, whatever EMA's status says but voided (Resolved/Paid or Resolved/Other with no
++    answer on file is never answered all the same, as G8 lists it), whose answer is due by detection's own clock (NA3: a
++    bill that went out, by its newest send, ema_checks.sent_due; a claim EMA alone knows, by its first charge,
++    ema_checks.g8_due), up to the last day its item
+     is worked, as detection dates that item (ema_checks.never_answered_dates, G8's own call, from the line's date of
+     service and the day it first went out: its bill's first send where one is on file, as P1 and P2 judge it, else its
+     first charge, as G8 does; the limits of its plan as well as its payer's. Medicare's year from the date of service is
+@@ -6704,7 +6706,10 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     for key, e in facts.ema.items():
+         if e["facility"] or e["answers"] > 0 or e["ins_charges"] <= 0 or e["balance"] <= 0 or not e["first_charge"]:
+             continue
+-        if e["status"] & {"paid", "settled", "void", "gave_up"}:
++        if "void" in e["status"]:
++            # (a claim EMA calls Resolved/Paid or Resolved/Other with no answer on file and its balance open is never
++            # answered all the same: G8 drops only a claim not sent, rejected or voided, and the 837 and exports' passes keep
++            # the status as context. Before, such a line was dropped, money a biller works in no row and in no gap)
+             continue
+         if facts.answers(key) or key[0] in facts.claim_only_bills():
+             continue                    # the payer answered it in an 835 (on its line, or the whole claim): not unanswered
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index 3df525da7917fc8a4b782bbd17eba8ea67386fae..3cb9a755b350e908493a17883c2f332f079aa3d5 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -166,6 +166,21 @@ def test_NA2_a_service_one_of_whose_claims_ema_shows_with_no_status_or_an_unknow
+                                                                 ("past_window", "2026-04-05", 9000)]
+ 
+ 
++def test_NA2_a_claim_ema_calls_resolved_with_no_answer_and_a_balance_is_money_never_answered(kind):
++    """EMA's Production calls these Blue Cross claims (service Jan 5, 2026, charged Jan 7) Resolved/Paid, Resolved/Other with
++    an answer on file, or Resolved/Other with none (given up), yet no payer answered them and each holds its $150 open.
++    Detection lists each as never answered (G8 drops only a claim not sent, rejected or voided; the 837 and exports' passes
++    keep the status as context), so each line is money never answered: a gap to Apr 5, 2028 on Jun 10, 2026, with no item.
++    Before: the audit dropped them, the money on no list and in no gap. A voided claim is still left out."""
++    c = kind.conn
++    lines = [open_line(c, n, "2026-01-05", "2026-01-07", BCT, status_class=cls, start=s)
++             for n, cls, s in ((771, "paid", 6000), (772, "settled", 6010), (773, "gave_up", 6020), (774, "void", 6030))]
++    kind.reopen()
++    a = audit(kind.conn, "2026-06-10")
++    assert [where(kind.conn, k) for k in lines] == [("gap", "2028-04-05", 9000)] * 3 + [None]
++    assert a["rows"]["never_answered"]["gap_n"] == 3
++
++
+ def ar_status(c, row: int, link: int, word: str, as_of: str = "2026-06-01") -> None:
+     """An A/R row that gives an EMA claim's status as of `as_of` (the A/R's own word for the claim)."""
+     c.execute("INSERT INTO ema_ar (file_id, row_no, as_of, link, claim_status) VALUES (?,?,?,?,?)", ("AR-NA2", row, as_of, link, word))
+@@ -1305,6 +1320,28 @@ def test_side_by_side_NA2_a_not_sent_status_after_the_837_send_dates_its_line_as
+     assert o["row"]["gap_n"] == 0
+ 
+ 
++@pytest.mark.parametrize("production_says,ar_says", [("Resolved/Other", None), ("Resolved/Other", "Payment Pending"),
++                                                     ("Resolved/Paid", None), ("Resolved/Paid", "Payment Pending")])
++def test_side_by_side_NA2_a_claim_ema_calls_resolved_with_no_answer_is_listed_by_its_item(w, production_says, ar_says):
++    """Blue Cross claim 398 (99213 $150, service Jan 5, 2026, charged Jan 7): Production calls it Resolved/Other (given up:
++    no answer on file) or Resolved/Paid, with or without a newer A/R calling it Payment Pending, yet no payer answered it and
++    its $150 is open. On Jun 10 G8 lists it as never answered, on Work now to Apr 5, 2028, and the audit's line is listed by
++    that item for $80. Before: the audit dropped the line, so money a biller works was in no row of Money on the table."""
++    usual_835(w.s, "99213", 80, 150, base=1660)
++    lk = F.link_no(398)
++    rows = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 1, 5), posted=D(2026, 1, 7), status=production_says)]
++    ar = ([F.ar_row(claim=F.claim_id(398), link=lk, status=ar_says, current=150, aging=D(2026, 6, 3), svc=D(2026, 1, 5))]
++          if ar_says else None)
++    w.load(rows + other_activity(D(2026, 6, 1), base=1670), ar)
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    it = [x for x in claim_items(o) if x["ema_link"] == lk or (x["pcn"] or "").startswith("ZZ00T0398")]
++    assert [(x["signal"], x["work_state"], last_day(x)) for x in it] == [("NO_ANSWER", "work_now", "2028-04-05")], it
++    ln = line(o, ("ZZ00T0398" if ar_says else f"link:{lk}") + "|2026-01-05|99213")
++    assert ln and (ln["list"], ln["deadline"], ln["cents"], ln["finding_id"]) == ("listed", "2028-04-05", 8000, it[0]["finding_id"])
++    assert o["row"]["gap_n"] == 0
++
++
+ def _sent_again(w: World, n: int, second: str | None, *, first: str = "20260108") -> None:
+     """Anthem claim ZZ00T0<n>C001 (service Jan 5, 2026, charged Jan 6) sent on `first`, and its replacement C002 (frequency 7)
+     sent on `second`; never answered. EMA's claim n; the A/R lists the newest claim id."""
+-- 
+2.43.0
+

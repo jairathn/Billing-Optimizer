@@ -1,0 +1,95 @@
+{
+ "script": "scratch/workflows/merge_r2.js with r2a2_args.json",
+ "run": "wf_4ed94153-fb1",
+ "note": "The takebacks merge into merge/r2, redone on 17 Dec: merged at 92e8a68a, docs b588ab50, review 1 ACCEPT (lows L1 and L2).",
+ "result": {
+  "merge": {
+   "merges": [
+    {
+     "sha": "92e8a68ad312fbfb8f6e90882924806797a283a8",
+     "branch": "g-takebacks"
+    }
+   ],
+   "conflicts": [
+    {
+     "file": "remitwatch/selfcheck.py",
+     "where": "_line_entries (textual conflict)",
+     "how": "Kept release 1's split (_taken, _whole_entries, LINE_WORKS, _matter, _live, _more_entries, _alt_entries). Added takebacks' change inside it: the items of a takeback's other keys (paid again, billed again, filed under another code) join the service's own items before _live runs. So a stale decision on those keys counts only as one on the service itself would. When nothing holds the line, the gap still names the service's own items first.",
+     "contradicted": false
+    },
+    {
+     "file": "remitwatch/selfcheck.py",
+     "where": "_cov_takebacks, the loop over the 835 rows (textual conflict)",
+     "how": "Took takebacks' loop: every code of the bill's date, the _answer_reasons pass, TB14's join and TB15's drop. Release 1's 'pays' list is no longer needed, because paid_on is now read from the loop's rows.",
+     "contradicted": false
+    },
+    {
+     "file": "remitwatch/selfcheck.py",
+     "where": "_cov_takebacks, building the line (textual conflict)",
+     "how": "Kept both sides: release 1's taken_on and paid_on, and takebacks' other keys. paid_on is now the day of the payment on file that the newest takeback took (_what_stands' taken_from). Release 1 meant that payment and could only approximate it as the newest payment before the takeback. The approximation is still used when the takeback took no payment on file. New test: another payer's share paid between a whole-claim denial and the takeback no longer makes the denial look too early to hold the takeback. Break check: putting the approximation back fails that test on all 3 store kinds.",
+     "contradicted": false
+    },
+    {
+     "file": "docs/OPERATIONS.md",
+     "where": "Money on the table, Takebacks bullet (textual conflict)",
+     "how": "Kept both texts. Release 1's: the check-number match and the 95% closing bar. Takebacks': another payer's first answer onto the patient, and a second payer's share that stays counted.",
+     "contradicted": false
+    },
+    {
+     "file": "remitwatch/selfcheck.py",
+     "where": "_one_service (silent clash, no conflict marker)",
+     "how": "Both sides defined a top-level _one_service. Release 1's is (first, found): one service under two bills. Takebacks' is (rows): TB14, one service filed under two codes. The later definition replaced the earlier one for every caller, so every audit would fail with a TypeError in _one_per_kind. Renamed takebacks' helper to _one_service_two_codes, with its call site, docstrings and comments.",
+     "contradicted": false
+    },
+    {
+     "file": "remitwatch/selfcheck.py",
+     "where": "the line field 'also' (_idents vs _line_entries and _cov_takebacks; silent clash)",
+     "how": "The field had two meanings. Release 1's ln['also'] is the other bill of one service under two bills, which _idents reads. Takebacks' ln['also'] is the list of keys whose items hold a takeback, which _line_entries reads. Each side would have read the other's value. Renamed takebacks' field to 'also_keys'. New test in tests/test_audit_more_takebacks.py. Break check: reading 'also' fails 18 cases.",
+     "contradicted": false
+    },
+    {
+     "file": "remitwatch/selfcheck.py",
+     "where": "TB10's _redenied vs release 1's denials_writeoffs-2, CO-42 or B6 alone (silent clash, the lost r2a merge's review finding M1)",
+     "how": "Release 1's denial rule counts CO-42 or B6 alone as a sized refusal of the whole line: a first payer's $0 line-level answer with no PR and no 209. TB10 decided a denial only through _denies(counted=True), which skips ROUTINE_CARCS (42, B6). So the takeback stayed the line, with the takebacks row and window, next to the denial rule's line. Added _refused_by_cut: _answer_reasons now reports which answers carry reasons on their own line, and _redenied returns 'denial' when the newest standing answer is that same case. It reads only the line's own reasons and never applies next to a copy CARC (CO-18, B13). New tests: 10 cases on 3 store kinds, plus detection and the audit on the file and compact stores (DENIED_OTHER work_now and the denials row, 11760). Break checks: dropping the whole branch fails 9 cases, the own-line requirement 3, the copy check 3, and the PR/209 check 3.",
+     "contradicted": false
+    },
+    {
+     "file": "tests/test_audit_review_holdings.py",
+     "where": "six of release 1's tests (27 cases): whole-claim days, the payer finished after the claim's denial, across the year end, a decision on the payer's denial since the payment, a person let go gives way, a denial since the payment marked paid",
+     "how": "The two sides disagree on which row the money goes in. The case: the payer that took the payment back then denied the service after that payment. Release 1 counted it in the takebacks row (taken_back_in_window), held by the denial's item. TB10 counts the same dollars in the denials row (denial_in_window), held by the same item. Takebacks moved its own copy of this test in test_audit_holdings.py the same way. TB10 decides the row in its cases. The takebacks row stays in the others: another payer's denial, or a denial on or before the day of the payment. Dollars, item and state are unchanged and every holding assertion is kept; tests gained a row parameter, and none was dropped. I checked the union of test names across both parents: the only names missing are two tests release 1 itself renamed before the merge (6b13882a, 1987ccbc). Residual corner: with no current denial item, a stale Let go of the TAKEBACK made after the taking payer's denial held the line under release 1 but is a gap under TB10, because LINE_WORKS for denials excludes TAKEBACK decisions.",
+     "contradicted": true
+    }
+   ],
+   "docs_commit": "b588ab50ab2082e582de51c6816f6c8ce6c3f208",
+   "tests_run": "Every run unset ANTHROPIC_BASE_URL and the SRFAX_, DROPBOX_, TRIZETTO_, SMTP_, MODMED_, REMITWATCH_ and CRON_ variables, used -p no:cacheprovider -o tmp_path_retention_policy=failed, and ran one group at a time.\n\nGroups:\n- A: the 4 test files takebacks added or changed (test_audit_more_takebacks, test_audit_money_rules, test_audit_holdings, test_audit_review_holdings).\n- B: the other 22 files the grep for self_audit, _cov_, short_payments, SHORT_PAY and AUDIT_VERSION finds. It includes tests/test_docs.py.\n- C: the 58 other test files release 1 changed since 0a348cbd.\n\nOn the merge commit 92e8a68a:\n- python3 (3.13, SQLite 3.53): A 2127 passed; B 1827 passed, 1 skipped (the private-words scan); C 2770 passed.\n- py311 (3.11.1, SQLite 3.40.0): A 1455 passed, 671 skipped, 1 failed; B 1357 passed, 316 skipped, 61 failed, 94 errors; C 2732 passed, 12 skipped, 26 failed. A script read each failure and error section: all 183 are AttributeError: 'sqlite3.Connection' object has no attribute 'serialize'. CLAUDE.md allows that only in this build. The merge did not cause it.\n- py312 (SQLite 3.45): A 2127 passed.\n\nOn the docs commit b588ab50:\n- tests/test_docs.py: 42 passed, 1 skipped on both python3 and py311.\n- python3: A 2127 passed; B 1827 passed, 1 skipped.\n- The py311 A, B and C runs above were made on this commit's exact tree. The docs edits were finished before those runs began and nothing changed after; git status is clean.\n\nBreak checks (each change was undone afterwards and checked byte-identical with cmp):\n- Removing one clause from the AUDIT_GAPS entry in TROUBLESHOOTING.md makes test_docs fail.\n- The merge's own break checks are listed under conflicts.\n- Node checks were not run, because static/ is unchanged.\n\nNotes for the release:\n- AUDIT_VERSION stays \"4\", as the task says. The takeback words were added to NEW_RULES_WORDS[\"4\"] and to the AUDIT_GAPS entry. Version 4 is already on main, so live audits will never announce these words. Raising it to \"5\" is the release's decision, and test_money_table pins \"4\".\n- The takebacks review's lows L1 to L6 remain.\n- Release 1's detection change 283b9b3b caps a denial after a takeback at the new answer's price, while the audit's denial rule sizes it by the usual amount. This was there before the merge; the merge does not make it worse.\n- Takebacks' docstrings, and the merge message describing them, name a real administrator pair (\"Wausau for UMR\"), taken from the reviewed branch. The private-words scan is skipped in this checkout, so the release review should confirm that pair is allowed.",
+   "head": "b588ab50ab2082e582de51c6816f6c8ce6c3f208"
+  },
+  "pre": null,
+  "rounds": [
+   {
+    "review": {
+     "verdict": "accept",
+     "findings": [
+      {
+       "id": "L1-tb10-stale-takeback-decision",
+       "severity": "low",
+       "summary": "The leftover case of the contradicted resolution (TB10 against release 1's holdings tests) is wider than the merge message says. Suppose the taking payer has denied the service since the payment and detection has no item for that denial. Both parents hold the money by a person's stale Let go of the TAKEBACK item; the merge turns it into a gap with no item. Release 1 counts it in the takebacks row, held by the TAKEBACK decision (LINE_WORKS for takebacks covers TAKEBACK and denial). The takebacks branch counts it in the denials row, still held by that decision, because the branch has no stale filter. In the merge the denials row's LINE_WORKS leaves out TAKEBACK decisions, so it is a $90 gap with no item. This happens whether the Let go came before the denial or after it. The merger named only the 'after the denial' case. A Let go made after the denial was on file is a person's decision on these exact dollars, so 'given up without a decision' overstates it. The error is loud, not silent, and it only shows when detection raised no item for the payer's new denial: a current denial item lists the line, and one closed by RemitWatch is named by the gap. No test pins this case.",
+       "where": "remitwatch/selfcheck.py LINE_WORKS['denial_in_window'] and _live, for a denial line that TB10 (_redenied, denied_sized) moved from _cov_takebacks",
+       "scenario": "Testcare pays 99213 $90 on Mar 10 (C001). It takes the payment back on May 1. On May 20 it answers $0 with CO-197 on C002. The TAKEBACK item is stale and a person let it go on May 5 or on May 25. Detection has no item for the denial. Audit on Jun 1: release 1 gives held taken_back_in_window $90 by F-tb-601, the takebacks branch gives held denial_in_window $90 by F-tb-601, and the merge gives gap denial_in_window $90 with no item. Probe: /tmp/claude-0/s/878973820359/scratchpad/merge_review_r2a/probes/test_scratch_r2a.py::test_probe_stale_takeback_let_go_beside_the_payers_denial_with_no_denial_item, run from each tree's export under /tmp/claude-0/s/878973820359/scratchpad/merge_review_r2a/src_r1, src_tb and src_m."
+      },
+      {
+       "id": "L2-audit-version",
+       "severity": "low",
+       "summary": "AUDIT_VERSION stays \"4\", and main (release 1, 09a34ee1) already runs \"4\". The takeback words b588ab50 added to NEW_RULES_WORDS['4'], and the matching AUDIT_GAPS clauses in TROUBLESHOOTING, will never be shown by a live audit. Yet TB9, TB14, takebacks-1, -3 and -5 can count lines that earlier rules did not, and TB10 and TB15 move a takeback's money into the denials row. So the first audit after the release can raise new gaps, or move them between rows, without its alert naming the rules. The merger flagged this as the release's decision. Noted so the release review decides it.",
+       "where": "remitwatch/selfcheck.py AUDIT_VERSION / NEW_RULES_WORDS; docs/TROUBLESHOOTING.md 'A large AUDIT_GAPS alert after a release'",
+       "scenario": "The release is deployed to a site whose newest audit is already version 4. The next weekly audit counts TB9 or TB14 lines as new gaps, and its alert does not list the takeback rules."
+      }
+     ],
+     "tests_run": "The merge was checked out detached at b588ab50, and every command ran with the env -u set from the task, -p no:cacheprovider and -o tmp_path_retention_policy=failed. There were 84 test files: every test file either side changed since 0a348cbd (3 on takebacks, 73 on release 1), the files the merge and docs commits changed, every file matching the grep for self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION, and tests/test_docs.py.\n\n- python3 (3.13): 4393 passed, and 2331 passed with 1 skipped. No failures.\n- py311 (3.11.1, SQLite 3.40.0):\n  - Group A: 44 failed, 66 errors, 3651 passed, 632 skipped. All 110 failures and errors are \"sqlite3.Connection has no attribute serialize\", which CLAUDE.md allows in that build.\n  - Group B: 45 failed, 28 errors. 72 of these are the same serialize error. The other one is a flake: tests/test_ask_privacy_sweep.py::test_no_planted_identifier_reaches_the_model_with_names_off[server] once found the planted \"1960\" in an Ask query of ledger.postings. Rerun in the same order (test_837_v5, test_api_review, test_ask_privacy_sweep) on exports of both 5a4e0ae9 and b588ab50, it passed on both, leaving only the 6 serialize failures. The merge does not touch Ask or the ledger.\n- py312 (3.12): test_audit_more_takebacks, test_audit_review_holdings, test_audit_holdings, test_audit_money_rules and test_docs gave 2169 passed, 1 skipped.\n- Node checks were not run: neither side changed static/.\n\nWhat I checked:\n- git show --remerge-diff for each of the 8 resolutions.\n- No test name from either parent is missing in the 4 test files both sides touched.\n- Functions changed on both sides: _Facts, _cov_takebacks, _line_entries and _one_service. _short_pay_lines showed up only because a comment shifted.\n- _refused_by_cut against _cov_denials' sc_den, sc_pr (pr_any, c209) and claim-level rules. They agree for CO-42 with CO-45, OA-23, CO-246, PI-B6, PR, CO-209, CO-18 and claim-level reasons.\n- The new paid_on (from taken_from) is never later than release 1's approximation, so it holds everything release 1 held.\n- _ema_paid_back against release 1's states.posting_of_835 (checks keyed with dashes): they agree.\n\nBreak checks, on a scratch copy only:\n- Release 1's paid_on approximation put back: the new whole-claim test fails on all 3 store kinds.\n- The _refused_by_cut branch removed together with reading 'also' instead of 'also_keys': 48 cases fail, including all 9 CO-42/B6 cases, both detection worlds and the 9 two-fields cases.\n\nProbes on exports of release 1, takebacks and the merge (/tmp/claude-0/s/878973820359/scratchpad/merge_review_r2a/probes/test_scratch_r2a.py):\n- Six CO-42/B6 variants all read as the denials row in the merge, as the denial rule reads them.\n- The stale-TAKEBACK case gives finding L1.\n\nNothing was committed or pushed."
+    },
+    "head_before": "b588ab50ab2082e582de51c6816f6c8ce6c3f208"
+   }
+  ],
+  "head": "b588ab50ab2082e582de51c6816f6c8ce6c3f208"
+ }
+}

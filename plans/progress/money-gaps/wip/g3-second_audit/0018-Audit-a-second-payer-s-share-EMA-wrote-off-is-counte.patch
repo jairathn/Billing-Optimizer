@@ -1,0 +1,273 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 20:20:37 +0000
+Subject: [PATCH 18/18] Audit: a second payer's share EMA wrote off is counted,
+ as detection lists it (other finding 5)
+
+The biller saw a second payer item "EMA wrote the share off" in Work now, while the audit skipped
+every line at $0 with no 209: the share was on none of its lists, so once the item closed or went
+away nothing would show the money.
+
+The audit now reads a line EMA closed at $1 or less (as detection reads a written-off share) by
+the 835s: worth the share the first payer left, less what the patient paid, and the 209 money
+beside it, never capped by the balance EMA wrote off. It is counted as a second payer never
+billed (or an open balance after a crossover), with the reason share_written_off, shown on the
+Data tab as "EMA wrote off the share the next payer owes". 50 cents left is the whole share on
+both sides now (the audit counted 50 cents). Lines the patient paid, the second payer paid or
+answered, Medicaid or self pay, and lines too recent stay uncounted. The money review's SB5 guard
+now also counts the other line the first payer's duplicate left at a credit, as detection does.
+NEW_RULES_WORDS for audit version 4 names the new rule. Tested on the file store, the compact
+store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                    |   4 +-
+ remitwatch/selfcheck.py               |  32 ++++++--
+ remitwatch/static/ops.js              |   3 +-
+ tests/test_audit_second_payer_more.py | 111 +++++++++++++++++++++++++-
+ 4 files changed, 142 insertions(+), 8 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 549c691e7719e99d98700e1f497c408aa16fb578..b7c4f0d345f2860fb362df4b187618ee0bce67a9 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -817,7 +817,9 @@ dropped.
+   second payer item of its own (detection leaves G2211 out). Until the owner decides how G2211 is worked, the second
+   payer item on an E/M of the same bill and date holds the G2211's share while that item is in Work now or Waiting:
+   billing the E/M bills the claim. Once the E/M's item is closed, or a person let the E/M's share go, the G2211's share
+-  is a gap again.
++  is a gap again. A share EMA wrote off (its balance $1 or less, no 209) is counted too, as detection lists it ("EMA
++  wrote the share off"): worth the share the first payer's remittance left, less what the patient paid, with the reason
++  "EMA wrote off the share the next payer owes". So a written-off share whose item closes or goes away is still seen.
+ - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
+   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
+   owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 4759dd5b32d008b20dd36b9103eb5ddc70fabbfa..d7376cee59eca6b8c4be37ff624ad1964672aee1 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5462,7 +5462,7 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "to $0",
+                    "4": "a payer's usual rate read from what it allowed beside the patient's share, where its remittance "
+                         "repeats the payment as the amount allowed, and in the line of business a plan's contract class "
+-                        "names (a Medicare Advantage plan filed as commercial)"}
++                        "names (a Medicare Advantage plan filed as commercial); and a second payer's share EMA wrote off"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+@@ -7309,7 +7309,9 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     one posting on another line of the claim is settled, as the state closes detection's item done
+     (_paid_on_claims_other_line: SB5, OB3); and a payment by another payer on the patient's other EMA claim of the date
+     and code (the same name and birth date) answers the line, as detection reads one (_paid_for_person: SB11, OB4,
+-    SB20)."""
++    SB20). A share EMA wrote off (its balance $1 or less, as detection reads 'EMA wrote the share off') is counted worth
++    the share less what the patient paid, and the 209 money beside it, never capped by the balance EMA wrote off: reason
++    share_written_off (_written_off_share: other finding 5)."""
+     conn = facts.conn
+     if not _has_table(conn, "ema_line_payments"):
+         return []
+@@ -7325,7 +7327,12 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         if e["facility"] or not second or second in ("", "None"):
+             continue
+         c209 = to_second.get(key, 0)
+-        if e["balance"] <= 0 and c209 <= 0:
++        # EMA closed the line at $1 or less with the share still the second payer's (other finding 5): EMA wrote the share
++        # off, as detection reads it ('EMA wrote the share off': the share less what the patient paid, never capped by a
++        # balance EMA wrote off). Read from the 835s only: with no 835 answer there is no share to name
++        ans = facts.second_answers(key) if e["balance"] <= 100 else None
++        written = _written_off_share(ans, e["pat_paid"]) if ans else 0
++        if e["balance"] <= 0 and c209 <= 0 and written <= 0:
+             continue
+         if second not in medicaid:
+             medicaid[second] = medicaid_payer(conn, second)
+@@ -7342,7 +7349,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         # detection counts them from the first payer's remittance that left the share: its newest own 835 payment that
+         # left more than $1 of it and still stands, else its newest own payment (_first_paid_on; a check EMA never posted
+         # included); EMA's posting of the payment only where no 835 paid it, days or weeks after the 835 as it may be
+-        ans = facts.second_answers(key)
++        if ans is None:
++            ans = facts.second_answers(key)
+         paid_on = _first_paid_on(ans, own_group, own_kind) or (e["last_paid"] if e["ins_paid"] > 0 else None)
+         if not paid_on or (_days(paid_on, facts.today) or 0) < 30:
+             continue
+@@ -7394,7 +7402,13 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         # the second payer's own first-filing rule, as it counts a claim it gets second (codes.second_claim_window, as the
+         # product dates the item), from the group its name gives: never its name read as a group
+         deadline = _second_end(conn, second, key[1], paid_on, own_group)
+-        if e["balance"] <= 0:
++        if written > 0:
++            # EMA wrote the share off (its balance $1 or less): the share as detection's item is worth, and the money the
++            # payer put on 209 beside it, never capped by the balance EMA wrote off (other finding 5)
++            ln = _line_held(idx, {"key": "|".join(key), "category": "open_balance_in_window" if crossed else "secondary_not_billed",
++                                  "reason": "share_written_off", "payer_group": own_group, "month": key[1][:7],
++                                  "cents": int(written + c209), "deadline": deadline, "basis": "835", "second_group": sgrp})
++        elif e["balance"] <= 0:
+             ln = _line_held(idx, {"key": "|".join(key), "category": "secondary_not_billed", "reason": "209_to_second_payer",
+                                   "payer_group": own_group, "month": key[1][:7], "cents": int(c209), "deadline": deadline,
+                                   "second_group": sgrp})
+@@ -7424,6 +7438,14 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     return out
+ 
+ 
++def _written_off_share(ans: list, pat_paid: Any) -> int:
++    """The share a next payer owes on a line EMA closed at $1 or less (other finding 5): the patient's share the 835s name
++    (_Facts.second_answers: PR 1-3 net of PR-187), less what EMA shows the patient paid on the line, as detection's owed
++    reads it; 0 at $1 or less (no second payer's money, as detection makes no item of it)."""
++    share = sum(int(sh or 0) for _d, _p, _st, _py, _c, sh, _lk in ans) - max(0, int(pat_paid or 0))
++    return share if share > 100 else 0
++
++
+ def _second_end(conn: sqlite3.Connection, second: str, svc: str | None, first_paid: str | None, first_group: str | None) -> str | None:
+     """A second payer's last day for a share the first payer left: its group by EMA's name rules, its first-filing rule
+     with its name as the plan fact, counted as it counts a second claim (codes.second_claim_window: the safe date, the
+diff --git a/remitwatch/static/ops.js b/remitwatch/static/ops.js
+index 1eb558384225e803ad3361749145591c093379a3..21dd536f59de46968b591225c5bde3754a4cbb9d 100644
+--- a/remitwatch/static/ops.js
++++ b/remitwatch/static/ops.js
+@@ -22,7 +22,8 @@ const OP_CATEGORY = {era_payment_not_posted: 'an 835 payment EMA never posted',
+ const OP_REASON = {check_not_posted: 'a check EMA never posted', posted_short: 'EMA posted less than the check paid',
+   below_own_rate: 'paid below the payer\'s own rate', taken_back: 'taken back', credit_balance: 'a credit on the claim',
+   fee: 'fees kept from the payments', '209_to_second_payer': 'the payer says the patient cannot be billed: bill the second payer',
+-  second_payer: 'the second payer was never billed', crossover_no_answer: 'crossed over, no answer', posting_rule: 'EMA\'s posting rule'};
++  second_payer: 'the second payer was never billed', crossover_no_answer: 'crossed over, no answer', posting_rule: 'EMA\'s posting rule',
++  share_written_off: 'EMA wrote off the share the next payer owes'};
+ // a line's reason in words: a payer's reason codes as codes; a timely-filing denial with its proof as words (the day the
+ // 837 went out stays in the store: exact dates of one claim show nowhere on this tab)
+ function opReasonWords(r){
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index 289658bbc7cb4295da8764d3daeeae0357030799..92d8dbfc692cad2cc50ac390973bef37b3ebc836 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -1385,7 +1385,10 @@ def test_SB5_a_credit_that_is_not_the_second_payers_payment_of_the_share_settles
+         posting(c, 16, 2900)
+     kind.reopen()
+     got = lines(kind.conn)
+-    assert [x[:4] for x in got["gap"]] == [("ZZ00T0016|2026-03-02|99213", "secondary_not_billed", "second_payer", 3000)], got
++    # the first payer's duplicate leaves the 11102 at a credit, its own $30 share never billed: detection lists it as a share
++    # EMA wrote off (a balance of $1 or less), and so does the audit (other finding 5)
++    dup = [("ZZ00T0016|2026-03-02|11102", "secondary_not_billed", "share_written_off", 3000)] if case == "first_payers_duplicate" else []
++    assert [x[:4] for x in got["gap"]] == dup + [("ZZ00T0016|2026-03-02|99213", "secondary_not_billed", "second_payer", 3000)], got
+ 
+ 
+ TWO_E2E = [(S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000}),
+@@ -1422,6 +1425,10 @@ def test_SB5_the_first_payers_duplicate_on_the_other_line_is_listed_on_both_side
+     got, _ = w.audit(TODAY)
+     mine = {lst: [x[:4] for x in v if x[0].endswith("99213")] for lst, v in got.items()}
+     assert mine == {**EMPTY, "listed": [("2026-03-02|99213", "secondary_not_billed", "second_payer", 3000)]}, got
++    # the 11102 the duplicate left at a credit: its own $30 share, listed by detection as written off by EMA, and counted
++    # with that item by the audit (other finding 5)
++    dup = {lst: [x[:4] for x in v if x[0].endswith("11102")] for lst, v in got.items()}
++    assert dup == {**EMPTY, "listed": [("2026-03-02|11102", "secondary_not_billed", "share_written_off", 3000)]}, got
+ 
+ 
+ def test_OB3_the_supplements_lump_on_the_other_line_is_done_on_both_sides(w):
+@@ -1917,3 +1924,105 @@ def test_SB8_the_g2211_after_the_second_payer_paid_the_em_only_is_a_gap_end_to_e
+     got, _ = w.audit("2026-05-14")
+     assert got["listed"] == [] and got["held"] == [], got
+     assert [x[:4] for x in got["gap"]] == [("2026-03-02|G2211", "secondary_not_billed", "second_payer", 300)], got
++
++
++# ----------------------------------------------------------------------------- other finding 5: EMA wrote the share off
++WO = "share_written_off"
++
++
++@pytest.mark.parametrize("balance,pat,adjs,paid,want", [
++    (0, 0, None, 90, [3000]),                   # EMA wrote the whole $30 off: balance $0, no 209
++    (50, 0, None, 90, [3000]),                  # 50 cents left, as detection reads it ($1 or less): written off (before: 50)
++    (-1000, 0, None, 90, [3000]),               # the line holds a credit: nothing open, the share was never billed
++    (0, 1000, None, 90, [2000]),                # the patient paid $10 of it: the rest
++    (0, 3000, None, 90, []),                    # the patient paid the share: nothing for a second payer
++    (0, 2950, None, 90, []),                    # 50 cents left: no second payer's money
++    (0, 0, [("CO", "45", 30), ("PR", "2", 30), ("CO", "209", 10)], 80, [4000]),   # and $10 the payer put on 209
++    (0, 0, [("CO", "45", 30), ("PR", "2", 1)], 119, []),                          # a share of $1: none
++])
++def test_other5_a_share_ema_wrote_off_is_counted_as_detection_lists_it(kind, balance, pat, adjs, paid, want):
++    """Other finding 5: EMA wrote the patient's $30 share off (a small-balance write-off, no 209): balance $0. Detection
++    lists the share ('EMA wrote the share off': the first payer's share less what the patient paid, EMA's balance at $1 or
++    less read as written off); the audit skipped every line at $0 with no 209, so an item that later closed or vanished
++    left no trace. The audit counts it now, worth the share as detection's item is (and the 209 money beside it), with
++    the reason share_written_off; a gap here (no item)."""
++    c = kind.conn
++    first(c, 8, adjs=adjs, paid=paid)
++    ema(c, 8, balance=balance, pat=pat)
++    kind.reopen()
++    got = lines(kind.conn)
++    assert [(x[2], x[3]) for x in got["gap"]] == [(WO, x) for x in want] and got["listed"] == got["held"] == [], got
++    assert all(x[1] == "secondary_not_billed" for x in got["gap"]), got
++
++
++def test_other5_a_share_ema_wrote_off_after_a_crossover_is_an_open_balance(kind):
++    """The same after Medicare crossed the claim over (status 19): after the crossover's 45 days the $18 EMA wrote off is an
++    open balance to chase, as detection lists it."""
++    c = kind.conn
++    remit(c, "2026-04-01", "ZZ00T0008C001", [("99213", 150, 72, [("CO", "45", 60), ("PR", "2", 18)], SVC)],
++          payer="MEDICARE TEST REGION", payer_id="MR001", status="19", cfi="MB")
++    ema(c, 8, second=SUP, group="Medicare (other)", kind_="medicare", primary="MEDICARE TEST REGION", ins_paid=7200, balance=0)
++    kind.reopen()
++    assert lines(kind.conn, "2026-05-15")["gap"] == []           # 44 days: the carrier's usual time has not passed
++    got = lines(kind.conn, "2026-05-25")
++    assert [(x[1], x[2], x[3]) for x in got["gap"]] == [("open_balance_in_window", WO, 1800)], got
++
++
++@pytest.mark.parametrize("case", ["second_payer_paid", "another_payers_answer", "medicaid", "self_pay", "too_soon"])
++def test_other5_a_line_at_zero_that_no_rule_would_bill_stays_uncounted(kind, case):
++    """The guards: a line EMA closed at $0 is no written-off share when the second payer paid it (EMA's posting), another
++    payer answered the service on its 835, the second payer on file is Medicaid or the patient, or the first payer paid
++    less than 30 days ago."""
++    c = kind.conn
++    first(c, 8, paid_on="2026-04-20" if case == "too_soon" else "2026-04-01")
++    second = {"medicaid": "TEST STATE MEDICAID", "self_pay": "SELF PAY"}.get(case, CIGNA)
++    ema(c, 8, balance=0, second=second)
++    if case == "second_payer_paid":
++        posting(c, 8, 3000, code="99213")
++    elif case == "another_payers_answer":
++        remit(c, "2026-04-20", "ZZ00T0008C001", [("99213", 30, 30, [], SVC)], payer="CIGNA TEST", payer_id="CG001", status="2")
++    kind.reopen()
++    assert lines(kind.conn) == EMPTY
++
++
++def test_other5_ema_wrote_the_share_off_and_both_sides_count_it(w):
++    """The reader's scenario end to end: EMA wrote the $30 share off (SMALL BAL WO), balance $0. Detection lists it ('EMA
++    wrote the share off', $30); the audit lists it by that item (before: in neither its listed nor its gaps)."""
++    first_payer(w, 8)
++    kk = dict(patient=2, secondary=CIGNA, primary=P["bcbs"])
++    w.load(ema_claim(8) + [WR.adj(F.link_no(8), "SMALL BAL WO", 30, posted=D(2026, 4, 3), **kk), late(D(2026, 5, 8))],
++           [ar(8, current=0)])
++    w.run(TODAY)
++    assert w.conn.execute("SELECT balance FROM ema_lines WHERE link = ?", (F.link_no(8),)).fetchone()[0] == 0
++    f = w.items("signal = 'SECONDARY_NOT_BILLED'")
++    assert [(x["work_state"], x["shortfall_cents"]) for x in f] == [("work_now", 3000)] and "wrote the share off" in f[0]["title"], f
++    got, _ = w.audit(TODAY)
++    assert got["gap"] == [] and [x[:4] for x in got["listed"]] == [("2026-03-02|99213", "secondary_not_billed", WO, 3000)], got
++    assert got["listed"][0][4][2] == "SECONDARY_NOT_BILLED", got
++
++
++def test_other5_fifty_cents_left_is_the_whole_share_on_both_sides(w):
++    """EMA wrote $29.50 off and left 50 cents: detection reads a balance of $1 or less as written off and lists the whole
++    $30; the audit counted 50 cents. Both count $30 now."""
++    first_payer(w, 8)
++    kk = dict(patient=2, secondary=CIGNA, primary=P["bcbs"])
++    w.load(ema_claim(8) + [WR.adj(F.link_no(8), "SMALL BAL WO", 29.5, posted=D(2026, 4, 3), **kk), late(D(2026, 5, 8))],
++           [ar(8, current=0.5)])
++    w.run(TODAY)
++    assert [(x["work_state"], x["shortfall_cents"]) for x in w.items("signal = 'SECONDARY_NOT_BILLED'")] == [("work_now", 3000)]
++    got, _ = w.audit(TODAY)
++    assert got["gap"] == [] and [x[:4] for x in got["listed"]] == [("2026-03-02|99213", "secondary_not_billed", WO, 3000)], got
++
++
++def test_other5_the_written_off_share_stays_counted_once_its_item_is_gone(w):
++    """The trace the finding asked for: once detection's item for the written-off share is gone (a person's mark that it was
++    billed, then the record removed; here the item deleted by hand on a copy), the audit still counts the share, a gap."""
++    first_payer(w, 8)
++    kk = dict(patient=2, secondary=CIGNA, primary=P["bcbs"])
++    w.load(ema_claim(8) + [WR.adj(F.link_no(8), "SMALL BAL WO", 30, posted=D(2026, 4, 3), **kk), late(D(2026, 5, 8))],
++           [ar(8, current=0)])
++    w.run(TODAY)
++    w.conn.execute("DELETE FROM findings WHERE signal = 'SECONDARY_NOT_BILLED'")
++    w.conn.commit()
++    got, _ = w.audit(TODAY)
++    assert got["gap"] == [("2026-03-02|99213", "secondary_not_billed", WO, 3000, "no_item")] and got["listed"] == [], got
+-- 
+2.43.0
+

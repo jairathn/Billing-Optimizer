@@ -1,0 +1,241 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 20:05:27 +0000
+Subject: [PATCH 16/18] Audit: a G2211 beside an E/M is held by the E/M's
+ listed second payer item (SB8, OB5)
+
+The biller saw the second payer item for a visit's E/M in Work now, while the audit counted the
+G2211's $3 share on the same claim as a gap with no item: detection never makes a second payer
+item for a G2211, and billing the E/M bills the claim.
+
+Until the owner decides how G2211 is worked, the audit holds a G2211's second payer share (and a
+crossover's open balance) by a SECONDARY_NOT_BILLED item on an E/M of the same bill and date, only
+while that item is in Work now or Waiting. Once the E/M's item is closed, or a person let the
+E/M's share go, the G2211 is a gap again (the second payer may have paid the E/M and not the
+G2211). Another day, another bill, a code that is no E/M, the first payer's own item or a
+carrier's item hold nothing. Tested on the file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                    |   6 +-
+ remitwatch/selfcheck.py               |  25 ++++-
+ tests/test_audit_second_payer_more.py | 137 ++++++++++++++++++++++++++
+ 3 files changed, 164 insertions(+), 4 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 541b0ad15ac4aac9725ea73c90afe62fcc50f879..549c691e7719e99d98700e1f497c408aa16fb578 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -813,7 +813,11 @@ dropped.
+   service (a downcode, its denial) does not, and a person's decision on such an item is no decision about the next
+   payer's money. The second payer's claim item (a claim to it never sent, rejected, or never answered) names one code
+   and holds every line of the claim it lists, but only while it is open or a person decided it: once the rules close
+-  it, it holds nothing but its own code's line, so a wrong closure never hides the claim's other lines.
++  it, it holds nothing but its own code's line, so a wrong closure never hides the claim's other lines. A G2211 has no
++  second payer item of its own (detection leaves G2211 out). Until the owner decides how G2211 is worked, the second
++  payer item on an E/M of the same bill and date holds the G2211's share while that item is in Work now or Waiting:
++  billing the E/M bills the claim. Once the E/M's item is closed, or a person let the E/M's share go, the G2211's share
++  is a gap again.
+ - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
+   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
+   owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 780a1acbda6b454c3e474aea177b84ea27439749..4759dd5b32d008b20dd36b9103eb5ddc70fabbfa 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5040,6 +5040,21 @@ def _next_payers_entries(idx: dict, ents: list, second_group: Any) -> list:
+     return [e for e in ents if e[3] in NEXT_PAYER_SIGNALS or (second_group and _same_payer(groups.get(e[0]), second_group))]
+ 
+ 
++def _g2211_em_items(idx: dict, parts: tuple) -> list:
++    """The second payer items listed on an E/M of a G2211's bill and date (SB8 and OB5 of the money-gaps catalog). Detection
++    makes no second payer item for a G2211 (it leaves G2211 out), and the work of the E/M's item bills the claim, the G2211
++    with it. Until the owner answers the G2211 question, that item holds the G2211's share while it is listed (Work now or
++    Waiting) only: once it is closed, or a person let the E/M's share go, it holds nothing here (the second payer may have
++    paid the E/M and not the G2211, and the decision named the E/M's line), and the G2211 stays a gap."""
++    from .codes import EM_CODES
++    out: list = []
++    for code in sorted(EM_CODES):
++        for e in idx["service"].get((parts[0], parts[1], code)) or ():
++            if e[3] == "SECONDARY_NOT_BILLED" and _covered([e]) == "listed" and e not in out:
++                out.append(e)
++    return out
++
++
+ DENIAL_CATEGORIES = ("denial_in_window", "auto_written_off_appealable")
+ # the lines a whole claim's denial (stakes.WHOLE_CLAIM_SIGNALS: one item for the claim, no code) holds: a denial, EMA's
+ # write-off of it at posting, and a payment the payer took back before it answered the claim again with that denial (the
+@@ -5055,7 +5070,8 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
+     line ('rate': a routine-rate review, a clinician's rate gap, a repricing request), and the items of the 835 payments a
+     line of money to post was paid by (its 'tks'). A next payer's line (NEXT_PAYER) has only the items that work that next
+-    payer (_next_payers_entries), with the next payer's claim items that list it while they are open or decided."""
++    payer (_next_payers_entries), with the next payer's claim items that list it while they are open or decided, and a
++    G2211's with the second payer item listed on an E/M of its bill and date (_g2211_em_items)."""
+     own = _key_entries(idx, ln["key"])
+     if own is not None:
+         return own
+@@ -5064,9 +5080,12 @@ def _line_entries(idx: dict, ln: dict) -> list:
+     cat = ln.get("category")
+     if cat in NEXT_PAYER:
+         # a next payer's line: only the items that work that next payer (_next_payers_entries; its group: 'second_group'),
+-        # the claim items that list it among them (SB19)
++        # the claim items that list it among them (SB19), and a G2211 nothing else holds: the E/M's listed item (SB8)
+         more = [e for e in (idx.get("claim_lines") or {}).get(parts) or () if e not in ents]
+-        return _next_payers_entries(idx, list(ents) + more, ln.get("second_group"))
++        got = _next_payers_entries(idx, list(ents) + more, ln.get("second_group"))
++        if len(parts) >= 3 and parts[2] == "G2211" and _covered(got) is None:
++            got = got + _g2211_em_items(idx, parts)
++        return got
+     if _covered(ents) is not None:
+         return ents
+     if cat == "unanswered_in_filing_limit":
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index a03b3a8988d5481569dbedd7c06e65462cc9572a..289658bbc7cb4295da8764d3daeeae0357030799 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -1780,3 +1780,140 @@ def test_SB19_with_the_first_payers_835_the_lines_follow_the_claim_items_state(w
+     else:
+         assert got["listed"] == [] and [x[0] for x in got["gap"]] == keys, got
+         assert got["gap"][1][4] == "no_item", got          # the G2211: the closed item never names it
++
++
++# ----------------------------------------------------------------------------- SB8 and OB5: a G2211 beside an E/M with an item
++def em_and_g2211(c, n: int = 8, *, em: str = "99213", svc: str = SVC, crossed: bool = False) -> None:
++    """The first payer's 835 for bill n with an E/M (`em`) and a G2211 on one claim, and EMA's two lines with what is left
++    open: by default $30 and $3 coinsurance after a commercial payer, Cigna on file; `crossed`: Medicare's $18 and $3.20
++    after it crossed the claim over to a supplement (status 19)."""
++    if crossed:
++        remit(c, "2026-04-01", f"ZZ00T{n:04d}C001", [(em, 150, 72, [("CO", "45", 60), ("PR", "2", 18)], svc),
++                                                    ("G2211", 30, 12.8, [("CO", "45", 14), ("PR", "2", 3.2)], svc)],
++              payer="MEDICARE TEST REGION", payer_id="MR001", status="19", cfi="MB")
++        ema_med(c, n, code=em, svc=svc)
++        ema(c, n, code="G2211", svc=svc, second=SUP, group="Medicare (other)", kind_="medicare", primary="MEDICARE TEST REGION",
++            ins_paid=1280, balance=320)
++        return
++    remit(c, "2026-04-01", f"ZZ00T{n:04d}C001", [(em, 150, 90, [("CO", "45", 30), ("PR", "2", 30)], svc),
++                                                ("G2211", 30, 12, [("CO", "45", 15), ("PR", "2", 3)], svc)])
++    ema(c, n, code=em, svc=svc)
++    ema(c, n, code="G2211", svc=svc, ins_paid=1200, balance=300, charges=3000, ins_charges=3000)
++
++
++@pytest.mark.parametrize("em", ["99213", "99215", "99202"])
++def test_SB8_a_listed_second_payer_item_on_the_em_holds_the_g2211(kind, em):
++    """SB8 (the owner's G2211 question is open): detection bills the second payer for the E/M's $30 and makes no item of
++    its own for the G2211's $3 (it leaves G2211 out). Until the owner answers, the audit holds the G2211 by the second payer
++    item listed on an E/M of the same bill and date, whose work bills the claim: listed (before: a $3 gap with no item)."""
++    c = kind.conn
++    em_and_g2211(c, em=em)
++    item_on(c, 8, "f" * 24, "SECONDARY_NOT_BILLED", code=em)
++    kind.reopen()
++    assert holding(kind.conn) == [("listed", f"ZZ00T0008|{SVC}|{em}", "secondary_not_billed", 3000, "f" * 24),
++                                  ("listed", K8G, "secondary_not_billed", 300, "f" * 24)]
++
++
++def test_OB5_a_listed_second_payer_item_on_the_em_holds_the_g2211_after_a_crossover(kind):
++    """OB5: the same after Medicare crossed the claim over: the supplement's item on the 99213, listed, holds the G2211's
++    $3.20 open balance after the crossover's 45 days."""
++    c = kind.conn
++    em_and_g2211(c, crossed=True)
++    item_on(c, 8, "f" * 24, "SECONDARY_NOT_BILLED", "Medicare (other)")
++    kind.reopen()
++    assert holding(kind.conn, "2026-05-25") == [("listed", K8, "open_balance_in_window", 1800, "f" * 24),
++                                                ("listed", K8G, "open_balance_in_window", 320, "f" * 24)]
++
++
++@pytest.mark.parametrize("case", ["closed_done", "closed_expired", "resolved_by_remitwatch", "dismissed_by_a_person",
++                                  "not_an_em", "another_day", "another_bill", "the_first_payers_item", "a_carrier_item"])
++def test_SB8_only_a_listed_second_payer_item_on_the_same_claims_em_holds_the_g2211(kind, case):
++    """The guards (the fix's risk: the E/M item's closure would hold the G2211 when the second payer paid the E/M's share and
++    not the G2211's). The G2211 stays a gap with no item when the E/M's item is closed (done, expired, closed by
++    RemitWatch), when a person let the E/M's share go (a decision about that line only), when the item is on a code that is
++    no E/M, on another day or another bill, or when it is the first payer's own item or a carrier's item on the E/M."""
++    c = kind.conn
++    em_and_g2211(c)
++    n, signal, kw = 8, "SECONDARY_NOT_BILLED", {}
++    if case == "closed_done":
++        kw = dict(work_state="done")
++    elif case == "closed_expired":
++        kw = dict(work_state="expired")
++    elif case == "resolved_by_remitwatch":
++        kw = dict(status="resolved", work_state="done", auto_note="Closed by RemitWatch: invented")
++    elif case == "dismissed_by_a_person":
++        kw = dict(status="dismissed", work_state="done")
++    elif case == "not_an_em":
++        remit(c, "2026-04-01", "ZZ00T0008C001", [("11102", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], SVC)])
++        ema(c, 8, code="11102")
++        kw = dict(code="11102")
++    elif case == "another_day":
++        kw = dict(service_date="2026-03-03")
++    elif case == "another_bill":
++        em_and_g2211(c, 9)
++        n = 9
++    elif case == "the_first_payers_item":
++        signal = "DOWNCODE_SVC06"
++    elif case == "a_carrier_item":
++        signal = "FORWARDED_TO_CARRIER"
++    item_on(c, n, "f" * 24, signal, **kw)
++    kind.reopen()
++    got = {x[1]: (x[0], x[4]) for x in holding(kind.conn)}
++    assert got[K8G] == ("gap", None), got
++
++
++def test_SB8_the_g2211_beside_an_em_is_listed_end_to_end(w):
++    """The reader's SB8 end to end: Blue Cross paid a 99213 and a G2211 and left $30 and $3 coinsurance; Cigna on file was
++    never billed. Detection lists its second payer item for the 99213 only; the audit lists both lines by it (before: the
++    G2211 a $3 gap with no item)."""
++    lines_ = [(S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000}),
++              (S, "G2211", 30, 12, [("CO", "45", 15), ("PR", "2", 3)], {"allowed_cents": 1500})]
++    first_payer(w, 8, lines_=lines_)
++    w.load(ema_claim(8) + ema_claim(8, cpt="G2211", amount=30, paid=12, co45=15) + [late(D(2026, 5, 8))], [ar(8, current=33)])
++    w.run(TODAY)
++    snb = [(f["procedure_code"], f["work_state"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
++    assert snb == [("99213", "work_now")], snb
++    got, _ = w.audit(TODAY)
++    assert got["gap"] == [] and [x[:4] for x in got["listed"]] == [
++        ("2026-03-02|99213", "secondary_not_billed", "second_payer", 3000),
++        ("2026-03-02|G2211", "secondary_not_billed", "second_payer", 300)], got
++    assert got["listed"][1][4][2] == "SECONDARY_NOT_BILLED", got
++
++
++def test_OB5_the_g2211_after_a_crossover_is_listed_end_to_end(w):
++    """The reader's OB5 end to end: Medicare crossed the claim over with $18 and $3.20 coinsurance and the supplement never
++    paid. After the 45 days detection lists the 99213 only; the audit lists the G2211's open balance by that item too."""
++    lines_ = [(S, "99213", 150, 72, [("CO", "45", 60), ("PR", "2", 18)], {"allowed_cents": 9000}),
++              (S, "G2211", 30, 12.8, [("CO", "45", 14), ("PR", "2", 3.2)], {"allowed_cents": 1600})]
++    medicare_crossed(w, 10, lines_=lines_)
++    w.load(ema_medicare(10) + ema_medicare(10, cpt="G2211", amount=30, paid=12.8, co45=14) + [late(D(2026, 5, 23))],
++           [ar(10, second=SUP, current=21.2, primary=P["medicare"])])
++    w.run("2026-05-25")
++    snb = [(f["procedure_code"], f["work_state"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
++    assert snb == [("99213", "work_now")], snb
++    got, _ = w.audit("2026-05-25")
++    assert got["gap"] == [] and [x[:4] for x in got["listed"]] == [
++        ("2026-03-02|99213", "open_balance_in_window", "crossover_no_answer", 1800),
++        ("2026-03-02|G2211", "open_balance_in_window", "crossover_no_answer", 320)], got
++
++
++def test_SB8_the_g2211_after_the_second_payer_paid_the_em_only_is_a_gap_end_to_end(w):
++    """The fix's risk end to end: Cigna paid the 99213's $30 by paper check (EMA posted it on the 99213) and not the G2211's
++    $3. The E/M's item leaves the list (closed or no longer raised), and nothing holds the G2211: a $3 gap with no item, as
++    before."""
++    lines_ = [(S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000}),
++              (S, "G2211", 30, 12, [("CO", "45", 15), ("PR", "2", 3)], {"allowed_cents": 1500})]
++    first_payer(w, 8, lines_=lines_)
++    kk = dict(patient=2, secondary=CIGNA, primary=P["bcbs"])
++    rows = ema_claim(8) + ema_claim(8, cpt="G2211", amount=30, paid=12, co45=15) + [late(D(2026, 5, 8))]
++    w.load(rows, [ar(8, current=33)])
++    w.run(TODAY)
++    assert [(f["procedure_code"], f["work_state"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED'")] == [("99213", "work_now")]
++    w.load(rows + [WR.pay(F.link_no(8), "PAPER-8S", 30, cpt="99213", svc=D(2026, 3, 2), posted=D(2026, 5, 12), payer=CIGNA, **kk),
++                   late(D(2026, 5, 13))], [ar(8, current=3, aging=D(2026, 5, 12))])
++    w.run("2026-05-14")
++    snb = [(f["procedure_code"], f["work_state"], f["status"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
++    assert all(x[1] not in sc.LISTED for x in snb), snb
++    got, _ = w.audit("2026-05-14")
++    assert got["listed"] == [] and got["held"] == [], got
++    assert [x[:4] for x in got["gap"]] == [("2026-03-02|G2211", "secondary_not_billed", "second_payer", 300)], got
+-- 
+2.43.0
+

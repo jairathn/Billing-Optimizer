@@ -1,0 +1,317 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 20:27:57 +0000
+Subject: [PATCH 3/3] Money on the table: a second payer's denial is that
+ payer's own line, beside the first payer's money (critic-4)
+
+What the biller saw: when the first payer paid a visit $10 short of its rate and the second payer on file then denied
+the $20 coinsurance it was left (CO-16), the weekly self-audit showed only the $20 denial: the $10 short payment
+disappeared. When the first payer had taken its payment back instead, the $70 takeback showed and the second payer's
+$20 denial disappeared. The audit filed the second payer's denial under the first payer's turn, so it took the two
+payers' money for the same dollars and kept one line.
+
+What the rule does now: a second payer's denial of the share the first payer left it has a category of its own,
+"a second payer's denial inside its window", counted in the denials row and read as the next payer's money, as a
+second payer never billed already is. The first payer's short payment, takeback or write-off on the service stays its
+own line beside it, each in its own row, every dollar counted once. The second payer's denial is held by the same
+items and decisions as before. The Data tab's lists name the new category in plain words. The version 4 alert and
+docs/TROUBLESHOOTING.md name the rule; docs/OPERATIONS.md says the same.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                            |  4 +-
+ docs/TROUBLESHOOTING.md                       |  3 +-
+ remitwatch/selfcheck.py                       | 38 ++++++++-----
+ remitwatch/static/ops.js                      |  3 +-
+ tests/test_audit_money_rules.py               | 53 ++++++++++++++++++-
+ tests/test_audit_more_writeoffs.py            | 18 ++++---
+ ...st_audit_review_fixes_denials_writeoffs.py |  4 +-
+ 7 files changed, 95 insertions(+), 28 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index ce905f1193fafafcf3493ebab62b10377c1754e1..80aa521766a57aa3ccca4398db12d238a96c99c5 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1047,7 +1047,9 @@ dropped.
+   posted, or a check never posted and one EMA posted short, with both reasons kept. Money of different kinds on one
+   service is two lines, each in its own row: a check EMA posted short ($110 to post) and the payer's short payment
+   against its own rate ($10 to collect). So is the money of two payers: a short payment (the first payer owes more) and
+-  the coinsurance or CO-209 money a second payer on file was never billed for. A rule that reads what is owed from EMA's
++  the coinsurance or CO-209 money a second payer on file was never billed for, or that the second payer denied. A second
++  payer's denial is a line of its own in the denials row ("a second payer's denial inside its window"), beside the first
++  payer's short payment, takeback or write-off on the service, never in place of it. A rule that reads what is owed from EMA's
+   postings also reads the payments EMA never posted (or that are too recent to check), so those dollars are never said
+   twice: EMA's automatic write-off of a service the payer then paid is no money to collect, never past its window and
+   never lost to timely filing; with no usual payment on file it is counted apart once, as part paid. Each line is listed,
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 554f7f8aec3ec72575fffc76b596eb5c9b04d086..715520b7c9e841e93bbf82e5e046bef62e76f10d 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -351,7 +351,8 @@ write-off pattern read with the modifier the line was billed with, a Medicaid se
+ Medicaid's rate, and a denial the payer priced that EMA wrote off counted, its allowed amount the patient's share only
+ as far as EMA left that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing
+ on the patient or a next payer counted as the denial of the whole line; a short payment read in its setting, and a
+-later procedure held to the payer's own share of its rate (version 4). Most were there before. Read the Data tab's
++later procedure held to the payer's own share of its rate; a second payer's denial counted as the second payer's own
++line beside the first payer's money on the service (version 4). Most were there before. Read the Data tab's
+ gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
+ this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+ dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 3298ae94bff34f889abd200b58ce72e4558a1682..2d522b727662c7f2616b0c40a06e63772e20dc00 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5064,7 +5064,7 @@ def _key_entries(idx: dict, key: Any) -> list | None:
+     return None
+ 
+ 
+-DENIAL_CATEGORIES = ("denial_in_window", "auto_written_off_appealable")
++DENIAL_CATEGORIES = ("denial_in_window", "auto_written_off_appealable", "second_payer_denied")
+ # the lines a whole claim's denial (stakes.WHOLE_CLAIM_SIGNALS: one item for the claim, no code) holds, of the services its
+ # evidence lists (_whole_entries): a denial, EMA's write-off of it at posting, and a payment the payer took back when it
+ # answered the claim again with that denial since the payment (the denial is then the work: detect._taken_back_items)
+@@ -5115,6 +5115,7 @@ NEXT_PAYER_SIGNALS = ("SECONDARY_NOT_BILLED", "FORWARDED_TO_CARRIER")
+ # the payer answered it with since, and one on a denial never holds the short payment the payer paid it with since
+ LINE_WORKS = {"denial_in_window": (("denial", "downcoding"), ("G2211_DENIED",)),
+               "auto_written_off_appealable": (("denial", "downcoding"), ("G2211_DENIED",)),
++              "second_payer_denied": (("denial", "downcoding"), ("G2211_DENIED",)),
+               "taken_back_in_window": (("TAKEBACK", "denial"),),
+               "short_vs_payer_rate": (("rate", "downcoding"),),
+               "unanswered_in_filing_limit": (("claim",),),
+@@ -5544,11 +5545,12 @@ def audit_figures(summary: dict) -> dict:
+ # one category per line, the most actionable first (the answer key's R20): a line two rules find is counted once, by the
+ # first of these that finds it
+ CATEGORY_ORDER = ("era_payment_not_posted", "taken_back_in_window", "auto_written_off_appealable", "denial_in_window",
+-                  "short_vs_payer_rate", "secondary_not_billed", "open_balance_in_window", "unanswered_in_filing_limit",
++                  "second_payer_denied", "short_vs_payer_rate", "secondary_not_billed", "open_balance_in_window", "unanswered_in_filing_limit",
+                   "credit_owed_back", "fee_withheld")
+ # each category in plain words (the Data tab's lists, Data health): ops.js OP_CATEGORY says the same
+ CATEGORY_WORDS = {"era_payment_not_posted": "an 835 payment EMA never posted", "taken_back_in_window": "a payment taken back, never paid again",
+                   "auto_written_off_appealable": "written off by EMA, still appealable", "denial_in_window": "a denial inside its window",
++                  "second_payer_denied": "a second payer's denial inside its window",
+                   "short_vs_payer_rate": "paid below the payer's own rate", "secondary_not_billed": "a second payer never billed",
+                   "open_balance_in_window": "an open balance nobody answered",
+                   "unanswered_in_filing_limit": "never answered, still inside the filing limit",
+@@ -5564,8 +5566,8 @@ CATEGORY_WORDS = {"era_payment_not_posted": "an 835 payment EMA never posted", "
+ # audit's). feeds: the data the row's rules read, for its blind dollars (selfcheck.blindness's sources: the 835s, EMA's
+ # Production report). Other: any category no row names, shown and never dropped.
+ CATEGORY_ROWS: tuple[dict, ...] = (
+-    {"key": "denials", "label": "Denials", "kind": "collect", "audit": ("denial_in_window", "auto_written_off_appealable"),
+-     "feeds": ("835", "production")},
++    {"key": "denials", "label": "Denials", "kind": "collect",
++     "audit": ("denial_in_window", "auto_written_off_appealable", "second_payer_denied"), "feeds": ("835", "production")},
+     {"key": "short_payments", "label": "Short payments", "kind": "collect", "audit": ("short_vs_payer_rate",), "feeds": ("835",)},
+     {"key": "never_answered", "label": "Never answered", "kind": "collect", "audit": ("unanswered_in_filing_limit",),
+      "feeds": ("production", "835")},
+@@ -5602,7 +5604,8 @@ ON_TABLE_KINDS = ("collect", "post")
+ # Medicaid second payer's denial counted up to Medicaid's rate (AW9b, AW2, AW6c, AW8 (ii)), and a denial the payer priced
+ # that EMA wrote off counted, its allowed amount the patient's only as far as EMA left it on the patient's side; CO-42 or
+ # B6 alone on a line that brought nothing counted as the whole line's denial (step 5's denials and write-offs); a short
+-# payment read in its setting and a later procedure held to the payer's own share of the rate (SP3, SP8). A rule that
++# payment read in its setting and a later procedure held to the payer's own share of the rate (SP3, SP8); a second
++# payer's denial counted as that payer's own line beside the first payer's money on the service (critic-4). A rule that
+ # only takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once;
+ # a G2211 EMA wrote off held by the question of the payer its 835 names; a G2211 detection would not list counted apart)
+ # needs no new version.
+@@ -5625,7 +5628,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "where EMA posted a patient's share under the payer that denied); CO-42 or B6 alone on a line that "
+                         "brought nothing and put nothing on the patient or a next payer counted as the denial of the whole "
+                         "line; a short payment read in its setting (a facility line held to the payer's facility rate), and a "
+-                        "later procedure held to the payer's own share of its rate"}
++                        "later procedure held to the payer's own share of its rate; a second payer's denial counted as the "
++                        "second payer's own line beside the first payer's money on the service (a short payment or a "
++                        "takeback)"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+@@ -5670,14 +5675,16 @@ def _kind_of(ln: dict) -> str:
+     return ROWS[row_of(ln.get("category"))]["kind"]
+ 
+ 
+-# a next payer's money (a second payer never billed, an open balance after a crossover): never the first payer's, so a
+-# line of it and one of the first payer's on one service are two lines (_one_per_kind)
+-NEXT_PAYER = frozenset({"secondary_not_billed", "open_balance_in_window"})
++# a next payer's money (a second payer never billed, an open balance after a crossover, a second payer's denial of the share
++# the first payer left it): never the first payer's, so a line of it and one of the first payer's on one service (a short
++# payment, a takeback, a write-off) are two lines (_one_per_kind)
++NEXT_PAYER = frozenset({"secondary_not_billed", "open_balance_in_window", "second_payer_denied"})
+ 
+ 
+ def _turn_of(category: Any) -> str:
+-    """Whose turn the money of a line is: a next payer's ('next': NEXT_PAYER) or the first payer's ('first': a denial, a
+-    write-off, a takeback, a short payment, a claim never answered; and the money to post, owed back or withheld)."""
++    """Whose turn the money of a line is: a next payer's ('next': NEXT_PAYER, a second payer's denial among them) or the
++    first payer's ('first': a denial, a write-off, a takeback, a short payment, a claim never answered; and the money to
++    post, owed back or withheld)."""
+     return "next" if str(category or "") in NEXT_PAYER else "first"
+ 
+ 
+@@ -6891,7 +6898,9 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
+     payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
+     (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. The owner's acceptance
+     of the second payer's policy for the code holds it when its evidence named every reason of the lines that answer
+-    denied (`said`: {(service, answer day, claim): reasons}; _Facts.policy_holds)."""
++    denied (`said`: {(service, answer day, claim): reasons}; _Facts.policy_holds). Its category is its own
++    (second_payer_denied, in the denials row): the next payer's money (NEXT_PAYER), so the first payer's own line on the
++    service (a short payment, a takeback, a write-off) is another line, never the same dollars (_one_per_kind)."""
+     out = []
+     for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in later.items():
+         if key in first_denied:
+@@ -6918,8 +6927,9 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
+         cents = max(0, min(int(charge), share - max(0, got)))
+         if cents <= 0:
+             continue
+-        ln = _line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
+-                              "month": key[1][:7], "cents": cents, "deadline": deadline,
++        # the second payer's money, never the first payer's (NEXT_PAYER): a line beside the first payer's own on the service
++        ln = _line_held(idx, {"key": "|".join(key), "category": "second_payer_denied", "reason": str(carc),
++                              "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline,
+                               "denied_on": str(paid_on or "")[:10]})
+         if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (said or {}).get((key, str(paid_on), ck)) or (carc,)):
+             ln["held"] = "reason"               # the owner accepted the second payer's policy for the code: the owner decided
+diff --git a/remitwatch/static/ops.js b/remitwatch/static/ops.js
+index 1eb558384225e803ad3361749145591c093379a3..35d341ab1b53594607a834bf21ef87414e2d64dc 100644
+--- a/remitwatch/static/ops.js
++++ b/remitwatch/static/ops.js
+@@ -14,7 +14,8 @@ const OP_STATUS = {ok: ['Passed', 'ok'], fail: ['Failing', 'sev-high'], error: [
+ // the self-audit's categories in plain words (selfcheck.CATEGORY_WORDS says the same; selfcheck.CATEGORY_ROWS names the
+ // kinds of money they count in)
+ const OP_CATEGORY = {era_payment_not_posted: 'an 835 payment EMA never posted', auto_written_off_appealable: 'written off by EMA, still appealable',
+-  denial_in_window: 'a denial inside its window', short_vs_payer_rate: 'paid below the payer\'s own rate',
++  denial_in_window: 'a denial inside its window', second_payer_denied: 'a second payer\'s denial inside its window',
++  short_vs_payer_rate: 'paid below the payer\'s own rate',
+   secondary_not_billed: 'a second payer never billed', open_balance_in_window: 'an open balance nobody answered',
+   unanswered_in_filing_limit: 'never answered, still inside the filing limit', taken_back_in_window: 'a payment taken back, never paid again',
+   credit_owed_back: 'a credit to refund or fix', fee_withheld: 'payment fees withheld'};
+diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
+index 054e2d1f5e08ce25bc82d8193bff8aec1dfa4bbb..1a97ad0edd29fbf173610c6d8ad57a4ca248eada 100644
+--- a/tests/test_audit_money_rules.py
++++ b/tests/test_audit_money_rules.py
+@@ -1391,7 +1391,58 @@ def test_the_second_payers_denied_share_is_money_to_collect(kind, answer):
+         return
+     assert a["totals"]["on_table_cents"] == 3000, (a["totals"]["on_table_cents"], lines)
+     assert [(k, cat) for k, cat, _c in lines] == [("ZZ00T0961|2026-08-20|99213",
+-                                                   "denial_in_window" if answer == "denied" else "secondary_not_billed")], lines
++                                                   "second_payer_denied" if answer == "denied" else "secondary_not_billed")], lines
++
++
++SECOND_BESIDE = {
++    # the first payer's own money on the service beside the second payer's $20 denial: its line, the stored lines (key,
++    # category, cents) and the money on the table
++    "first_paid_short": [("ZZ00T0962|2026-08-20|99213", "second_payer_denied", 2000),
++                         ("ZZ00T0962|2026-08-20|99213|short_payments", "short_vs_payer_rate", 1000)],
++    "first_took_its_payment_back": [("ZZ00T0962|2026-08-20|99213", "taken_back_in_window", 7000),
++                                    ("ZZ00T0962|2026-08-20|99213|denials", "second_payer_denied", 2000)],
++    "first_paid_in_full": [("ZZ00T0962|2026-08-20|99213", "second_payer_denied", 2000)],
++}
++
++
++@pytest.mark.parametrize("detect", [False, True])
++@pytest.mark.parametrize("case", sorted(SECOND_BESIDE))
++def test_a_second_payers_denial_and_the_first_payers_own_money_are_two_lines(kind, case, detect):
++    """The payer's rate is $90 (24 lines). The first payer answered bill 962's visit on Sep 1 leaving $20 coinsurance to
++    the second payer on file (Aetna), which denied it on Oct 20 (CO-16, information missing): $20 to collect from Aetna.
++    The first payer's own money on the service is another payer's: allowed $80, it paid $10 short of its rate, or it took
++    its $70 payment back on Oct 5. The audit filed the second payer's denial as the first payer's turn and kept one line
++    of the two (CATEGORY_ORDER): the $20 denial hid the $10 short payment, and the $70 takeback hid the $20 denial. Each
++    payer's money is a line of its own, in its own row (the second payer's denial in the denials row), with or without
++    detection's items."""
++    from remitwatch.detect import Detector
++    c = kind.conn
++    usual(c, n=24, start=400)
++    allowed, paid = (80, 60) if case == "first_paid_short" else (90, 70)
++    remit(c, "2026-09-01", "ZZ00T0962C001", [("99213", 150, paid, [("CO", "45", 150 - allowed), ("PR", "2", 20)], SVC2,
++                                              {"allowed": allowed})], method="NON")
++    if case == "first_took_its_payment_back":
++        remit(c, "2026-10-05", "ZZ00T0962C001", [("99213", -150, -paid, [("CO", "45", allowed - 150), ("PR", "2", -20)], SVC2,
++                                                  {"allowed": -allowed})], status="22", method="NON")
++    remit(c, "2026-10-20", "ZZ00T0962C001", [("99213", 150, 0, [("OA", "23", 130), ("CO", "16", 20)], SVC2)], status="2",
++          payer="AETNA", payer_id="AE001", method="NON")
++    taken = case == "first_took_its_payment_back"
++    ema_line(c, 962, svc=SVC2, cpt="99213", bill="ZZ00T0962", secondary_payer="AETNA", ins_paid=0 if taken else paid * 100,
++             balance=2000 + (paid * 100 if taken else 0), last_ins_paid="2026-09-05", status_class="pending",
++             first_charge_posted="2026-08-21")
++    payment(c, 962, "2026-09-05", paid * 100, svc=SVC2, cpt="99213", in_835=1)
++    if taken:
++        payment(c, 962, "2026-10-07", -paid * 100, svc=SVC2, cpt="99213", check="880000002", in_835=1)
++    kind.reopen()
++    if detect:
++        Detector(kind.store, "d1", today=AFTER).run()
++        kind.reopen()
++    a = audit(kind.conn, AFTER)
++    want = SECOND_BESIDE[case]
++    assert _denied_lines(kind.conn) == want, (case, _denied_lines(kind.conn))
++    assert a["totals"]["on_table_cents"] == sum(x[2] for x in want)
++    assert a["rows"]["denials"]["listed_cents"] + a["rows"]["denials"]["gap_cents"] + a["rows"]["denials"]["held_cents"] \
++        == sum(x[2] for x in want if x[1] == "second_payer_denied")
+ 
+ 
+ def test_two_denied_lines_of_one_code_on_one_date_are_both_counted(kind):
+diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoffs.py
+index 906353b09ba146a028b3f7ddded974ae53a02d0f..ebe0c0e8207db4c26c3934758679c52bbf5a8b09 100644
+--- a/tests/test_audit_more_writeoffs.py
++++ b/tests/test_audit_more_writeoffs.py
+@@ -120,8 +120,9 @@ def evidence(c, pairs: dict[str, tuple]) -> None:
+     c.commit()
+ 
+ 
+-def lines_of(kind, today: str = TODAY, categories=(CAT, "denial_in_window")) -> dict[str, list[tuple]]:
+-    """The audit's lines of these kinds on each list: (key, category, cents)."""
++def lines_of(kind, today: str = TODAY, categories=(CAT, "denial_in_window", "second_payer_denied")) -> dict[str, list[tuple]]:
++    """The audit's lines of these kinds on each list: (key, category, cents). A second payer's denial is a category of its
++    own (second_payer_denied: the next payer's money)."""
+     kind.reopen()
+     audit(kind.conn, today)
+     return {lst: sorted((x["key"], x["category"], x["cents"]) for x in gaps(kind.conn, lst=lst) if x["category"] in categories)
+@@ -184,11 +185,11 @@ def test_a_second_payers_denial_under_its_accepted_payer_policy_is_held(kind):
+     usual(c, code="77600", paid=150, charge=400, **BC)
+     remit(c, "2026-03-20", "ZZ00T0614C001", [("77600", 400, 100, [("CO", "45", 150), ("PR", "1", 150)], "2026-03-02")])
+     remit(c, POSTED, "ZZ00T0614C001", [("77600", 400, 0, [("CO", "96", 150)], "2026-03-02")], status="2", **BC)
+-    want = [("ZZ00T0614|2026-03-02|77600", "denial_in_window", 15000)]
+-    assert lines_of(kind, categories=("denial_in_window",))["gap"] == want
++    want = [("ZZ00T0614|2026-03-02|77600", "second_payer_denied", 15000)]
++    assert lines_of(kind, categories=("second_payer_denied",))["gap"] == want
+     decide(kind.conn, PERIOD)
+     evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ())})
+-    after = lines_of(kind, categories=("denial_in_window",))
++    after = lines_of(kind, categories=("second_payer_denied",))
+     assert after["held"] == want and not after["gap"]
+ 
+ 
+@@ -232,13 +233,14 @@ def test_a_remittance_denial_is_held_only_when_the_evidence_named_every_reason_o
+         c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
+                      VALUES (?, ?, NULL, 'claim', 'CO', ?, ?)""", (tk, ck, carc, dollars * 100))
+     c.commit()
+-    want = [(f"ZZ00T{n:04d}|2026-03-02|77600", "denial_in_window", 15000) for n in (615, 616, 617)]
++    want = [(f"ZZ00T{n:04d}|2026-03-02|77600", "second_payer_denied" if n == 616 else "denial_in_window", 15000)
++            for n in (615, 616, 617)]
+     decide(kind.conn, PERIOD)
+     evidence(kind.conn, {PERIOD: ((("CO-96", 6),), ())})
+-    got = lines_of(kind, categories=("denial_in_window",))
++    got = lines_of(kind, categories=("denial_in_window", "second_payer_denied"))
+     assert got["gap"] == want and not got["held"]
+     evidence(kind.conn, {PERIOD: ((("CO-96", 6), ("CO-16", 2)), ())})
+-    got = lines_of(kind, categories=("denial_in_window",))
++    got = lines_of(kind, categories=("denial_in_window", "second_payer_denied"))
+     assert got["held"] == want and not got["gap"]
+ 
+ 
+diff --git a/tests/test_audit_review_fixes_denials_writeoffs.py b/tests/test_audit_review_fixes_denials_writeoffs.py
+index e68b4942b1cb84405d059d6b6687385c00d09bdd..b6bc0247dff1038902a96f5b9dd02e5c8fd737c3 100644
+--- a/tests/test_audit_review_fixes_denials_writeoffs.py
++++ b/tests/test_audit_review_fixes_denials_writeoffs.py
+@@ -425,8 +425,8 @@ def test_a_second_payers_co42_on_the_share_the_first_payer_left_stays_its_cut(ki
+           payer="TESTCARE HEALTH", payer_id="TC001", status="2")
+     kind.reopen()
+     audit(kind.conn, TODAY_IN_WINDOW)
+-    got = _cat_lines(kind.conn, "denial_in_window")
+-    assert got == ({"gap": [(WHOLE_KEY, "denial_in_window", cents, None)], "listed": []} if cents else {"gap": [], "listed": []}), got
++    got = _cat_lines(kind.conn, "second_payer_denied")
++    assert got == ({"gap": [(WHOLE_KEY, "second_payer_denied", cents, None)], "listed": []} if cents else {"gap": [], "listed": []}), got
+ 
+ 
+ # ================================== denials_writeoffs-3: the G2211 question of a many-payer group, by the 835's own name
+-- 
+2.43.0
+

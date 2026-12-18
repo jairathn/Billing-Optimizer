@@ -1,0 +1,372 @@
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 1b7b5f11729d4f6c0642c2ac952a7d43835b00f7..8022c9c5130a1a1b109fce2644868cfedaccefa3 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -324,7 +324,7 @@ Every number on Today is a link to a worklist filter that lists exactly the item
+ 
+ Measured on the archive (almost three years of remittances): first load in two runs (54 and 36 seconds on a 2.1 GHz core), 1.43 GB peak. A full re-analysis of the live store (420K lines, November 2026) takes 56 seconds and peaks at 1.37 GB, in detection and again in saving. Results match the disk-based store's: the same rates and alerts, and findings within two of 17,400 and about a hundred dollars of $3.7M. The difference is eight pairs of duplicate remittances from late 2024 of which a different copy survives depending on the order the files are read in.
+ 
+-The weekly self-audit's money on the table (`selfcheck.self_audit`, `selfcheck.money_table`) is worked out in a run and read by the pages from meta, so both hosts show the same figure. Meta `selfcheck:audit` holds `latest` (the newest audit's summary: its lines by kind of money in `rows`, keyed by `selfcheck.CATEGORY_ROWS`, which never renames a row; their `totals`; the last blindness reading's dollars; whether safe mode was on; `audit_version`, 2 since the money rules for takebacks, credits, fees and the four holes, 3 since whole-claim and second-payer denials, each unit denied, claim-level money and the checks of Production's first days; `past_window`, the lines past RemitWatch's own windows by row; `plb`, the account of the payments' own adjustments, every dollar in a named bucket; the gaps of money to recover in `gaps_n` and `gaps_cents`, with `gaps_unsized_*`, `gaps_owed_back_*` and `gaps_withheld_*` beside them; the new ones the same way in `new_gaps_n` and `new_gaps_cents`, with `new_gaps_by_kind`, and `new_big_gaps` every new gap of any kind, each of which raises AUDIT_GAPS), `weeks` (one entry per ISO week, the newest audit of each, 26 weeks, oldest first, a missed week left out) and `week`, `rows`, `totals`, `coverage`, `precision`, `matrix`. `selfcheck_audit_items` holds the newest audit's listed and held lines (each with the item that holds it), its lines past their window that closed in the last 90 days, and the newest three audits' gaps and possibly wasted work, each line with `sized` (0 for a line no usual payment sizes, counted with its charge) and `charge_cents` (its charge, or EMA's own amount), plus the earlier week's audit a rerun of this week counts its new gaps against. The dashboard's copy carries meta and `selfcheck_audit_items` but not `selfcheck_audits`, so on the copy the newest audit is the one meta names (`selfcheck._newest_audit_id`). A gap's key holds the bill and the date of service (a credit's, its EMA claim number: `credit|<link>`; a month's payment fees, the payer and the month: `fee|<payer>|<YYYY-MM>`): it stays in the store, the copy and signed-in pages; the run log, the status and meta carry counts, dollars and row keys only. The audit keeps one line per service, kind of money and payer whose turn it is (`selfcheck._one_per_kind`: the first payer's money, or a next payer's): a second line on one service (money to collect beside money to post, or a second payer's beside the first payer's) is stored under the service's key with its row added (`bill|date|code|short_payments`), and a gap is new against the earlier week's by its service, kind and payer (`selfcheck._line_id`), whatever key stored it. Money to post is judged bill by bill, once (`selfcheck._bill_postings`, `_place_bill`): the checks EMA never posted and the checks it posted in part together, the bill's 835 money against what EMA holds on it. Then by whole check (`selfcheck._by_whole_check`, `_whole_checks`), as C4 judges a payment: a line is money to post only as far as its checks are short under their numbers after what their claims explain (`ema_checks.payment_shortfalls`, C4's own claim-by-claim reading); the rest is counted on the row `posted_elsewhere` (kind `move`, beside the figure, never a line) or as explained on the payments row. A figure's lines with no usual payment on file are counted by state with their charge (`listed_unsized_*`, `held_unsized_*`, `gap_unsized_*` on each row and the totals; `unsized_*` on the lines past their window and on each week's entry), so every page names them, never as "$0". The audit is due once per ISO week (`selfcheck.audit_due`), the week `money_table`'s `this_week` reads, and so is the weekly email (`report.report_due`, from the practice's day of the last one: meta `pipeline:last_report_day` on a server, `last_report_day` in the state folder's marks on Vercel). Each cycle reads the practice's day once, when it starts. A week's AUDIT_GAPS or WASTED_WORK is mailed again when a rerun that week finds lines its mail did not name (the summary's `mail_gaps` and `mail_wasted`, the alert's `mail`).
++The weekly self-audit's money on the table (`selfcheck.self_audit`, `selfcheck.money_table`) is worked out in a run and read by the pages from meta, so both hosts show the same figure. Meta `selfcheck:audit` holds `latest` (the newest audit's summary: its lines by kind of money in `rows`, keyed by `selfcheck.CATEGORY_ROWS`, which never renames a row; their `totals`; the last blindness reading's dollars; whether safe mode was on; `audit_version`, 2 since the money rules for takebacks, credits, fees and the four holes, 3 since whole-claim and second-payer denials, each unit denied, claim-level money and the checks of Production's first days, 4 since a payer's rate read beside the patient's share and in its plan's line of business, holdings that keep only the work they were about, automatic write-offs dated and sized by the payer that denied them, CO-42 or B6 alone read as a whole line's denial, short payments read in their setting, a second payer's denial counted beside the first payer's money and a second lesion denied as a copy counted as detection counts it (`selfcheck.NEW_RULES_WORDS` names each version's rules, and the first audit of a new version names them in its alert); `past_window`, the lines past RemitWatch's own windows by row; `plb`, the account of the payments' own adjustments, every dollar in a named bucket; the gaps of money to recover in `gaps_n` and `gaps_cents`, with `gaps_unsized_*`, `gaps_owed_back_*` and `gaps_withheld_*` beside them; the new ones the same way in `new_gaps_n` and `new_gaps_cents`, with `new_gaps_by_kind`, and `new_big_gaps` every new gap of any kind, each of which raises AUDIT_GAPS), `weeks` (one entry per ISO week, the newest audit of each, 26 weeks, oldest first, a missed week left out) and `week`, `rows`, `totals`, `coverage`, `precision`, `matrix`. `selfcheck_audit_items` holds the newest audit's listed and held lines (each with the item that holds it), its lines past their window that closed in the last 90 days, and the newest three audits' gaps and possibly wasted work, each line with `sized` (0 for a line no usual payment sizes, counted with its charge) and `charge_cents` (its charge, or EMA's own amount), plus the earlier week's audit a rerun of this week counts its new gaps against. The dashboard's copy carries meta and `selfcheck_audit_items` but not `selfcheck_audits`, so on the copy the newest audit is the one meta names (`selfcheck._newest_audit_id`). A gap's key holds the bill and the date of service (a credit's, its EMA claim number: `credit|<link>`; a month's payment fees, the payer and the month: `fee|<payer>|<YYYY-MM>`): it stays in the store, the copy and signed-in pages; the run log, the status and meta carry counts, dollars and row keys only. The audit keeps one line per service, kind of money and payer whose turn it is (`selfcheck._one_per_kind`: the first payer's money, or a next payer's): a second line on one service (money to collect beside money to post, or a second payer's beside the first payer's) is stored under the service's key with its row added (`bill|date|code|short_payments`), and a gap is new against the earlier week's by its service, kind and payer (`selfcheck._line_id`), whatever key stored it. Money to post is judged bill by bill, once (`selfcheck._bill_postings`, `_place_bill`): the checks EMA never posted and the checks it posted in part together, the bill's 835 money against what EMA holds on it. Then by whole check (`selfcheck._by_whole_check`, `_whole_checks`), as C4 judges a payment: a line is money to post only as far as its checks are short under their numbers after what their claims explain (`ema_checks.payment_shortfalls`, C4's own claim-by-claim reading); the rest is counted on the row `posted_elsewhere` (kind `move`, beside the figure, never a line) or as explained on the payments row. A figure's lines with no usual payment on file are counted by state with their charge (`listed_unsized_*`, `held_unsized_*`, `gap_unsized_*` on each row and the totals; `unsized_*` on the lines past their window and on each week's entry), so every page names them, never as "$0". The audit is due once per ISO week (`selfcheck.audit_due`), the week `money_table`'s `this_week` reads, and so is the weekly email (`report.report_due`, from the practice's day of the last one: meta `pipeline:last_report_day` on a server, `last_report_day` in the state folder's marks on Vercel). Each cycle reads the practice's day once, when it starts. A week's AUDIT_GAPS or WASTED_WORK is mailed again when a rerun that week finds lines its mail did not name (the summary's `mail_gaps` and `mail_wasted`, the alert's `mail`).
+ 
+ Rules that keep the two modes equal: a file keeps its own name and date when it is ingested, the most common rate of a group does not depend on the order files were read in (`usual_amount`), and when a payer sends the same payment twice the copy from the newer file wins.
+ 
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 80aa521766a57aa3ccca4398db12d238a96c99c5..0721119f80e4f294d60abe29a8b016456d134eb0 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1069,10 +1069,13 @@ dropped.
+   the patient or a next payer. Alone on a first payer's line that paid nothing and put nothing on either, they refused
+   the whole line, and it counts as a denial, as detection lists it. Each unit the answer denied counts at the usual
+   payment (two lesions of one code on one date are two units), and money the same answer paid on another line of the
+-  code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is no unit of its own).
+-  Nor is a copy of a service that an answer of the same payer still allows on any claim of the bill (paid, or put on
+-  the patient's deductible, coinsurance or copay), unless the claim file (837) billed more lines of the code that day
+-  than those answers allow (a second lesion denied as the first's duplicate). What came back and what a later answer
++  code pays that line, never the denied one. A line denied as a copy (CO-18 or B13) counts the way detection's
++  duplicate rule counts it: it is a unit of its own while the payer's answers allow (paid, or put on the patient's
++  deductible, coinsurance or copay) fewer lines than the service had. The service had the copies and the lines of the
++  code the same claim paid beside them (a second lesion on one claim), or what the claim file (837) billed, on two
++  lines or more (a second lesion sent on a claim of its own; never a drug or a skin substitute). The payment of the
++  lesion the payer paid pays that lesion, never the copy. An office visit, or any code the payer pays at most once a
++  day, is never a second lesion: a second line of it is a charge posted twice, and its copy is no money. What came back and what a later answer
+   put on the patient (a claim sent again and allowed: part paid, the rest on the deductible) settle it together at 80%
+   of the usual amount; short of that, it is worth what both leave of the usual amount, as the patient's share is never
+   the payer's money. EMA's automatic write-off is read the same way: its reasons as a denial's (a line with only
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 715520b7c9e841e93bbf82e5e046bef62e76f10d..993a417f31410794cd2f51ffdaf0b881df0241a9 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -352,7 +352,8 @@ Medicaid's rate, and a denial the payer priced that EMA wrote off counted, its a
+ as far as EMA left that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing
+ on the patient or a next payer counted as the denial of the whole line; a short payment read in its setting, and a
+ later procedure held to the payer's own share of its rate; a second payer's denial counted as the second payer's own
+-line beside the first payer's money on the service (version 4). Most were there before. Read the Data tab's
++line beside the first payer's money on the service; a second lesion denied as the first's copy counted as detection's
++duplicate rule counts it (version 4). Most were there before. Read the Data tab's
+ gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
+ this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+ dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 2d522b727662c7f2616b0c40a06e63772e20dc00..8a028c2e8db3b2bb951d6c41cb65ce8fddbfc6da 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5605,7 +5605,8 @@ ON_TABLE_KINDS = ("collect", "post")
+ # that EMA wrote off counted, its allowed amount the patient's only as far as EMA left it on the patient's side; CO-42 or
+ # B6 alone on a line that brought nothing counted as the whole line's denial (step 5's denials and write-offs); a short
+ # payment read in its setting and a later procedure held to the payer's own share of the rate (SP3, SP8); a second
+-# payer's denial counted as that payer's own line beside the first payer's money on the service (critic-4). A rule that
++# payer's denial counted as that payer's own line beside the first payer's money on the service (critic-4); a second
++# lesion denied as the first's copy counted as detection's duplicate rule counts it (critic-3). A rule that
+ # only takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once;
+ # a G2211 EMA wrote off held by the question of the payer its 835 names; a G2211 detection would not list counted apart)
+ # needs no new version.
+@@ -5630,7 +5631,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "line; a short payment read in its setting (a facility line held to the payer's facility rate), and a "
+                         "later procedure held to the payer's own share of its rate; a second payer's denial counted as the "
+                         "second payer's own line beside the first payer's money on the service (a short payment or a "
+-                        "takeback)"}
++                        "takeback); a second lesion denied as the first's copy counted as detection's duplicate rule "
++                        "counts it (beside a lesion the same answer paid or as many as the claim file billed; never an "
++                        "office visit)"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+@@ -6154,8 +6157,8 @@ class _Facts:
+         self._c209: dict[tuple, int] | None = None
+         self._v25: set[tuple] | None = None
+         self._g2c: set[str] | None = None           # the G2211 lines detection lists to correct (g2211_listed)
+-        self._billed: dict[str, dict] = {}          # bill: {(code, date): lines its claim file billed} (billed_lines)
+-        self._has_837: bool | None = None
++        self._billed: dict[str, dict] = {}          # claim_file_units' cache, by bill (billed_units)
++        self._once: set[str] | None = None          # the codes paid at most once a day (once_codes)
+         # an EMA claim number's bill: from the map (835 claims) and from the A/R's claim ids (claims no 835 answered)
+         self.bill_of_link: dict[int, str] = _link_bills(conn)
+         if _has_table(conn, "ema_lines"):
+@@ -6510,27 +6513,31 @@ class _Facts:
+             self._g2c = _g2211_correctable(self.conn) if self.has_835 else set()
+         return any(lk in self._g2c for lk in line_keys)
+ 
+-    def billed_lines(self, key: tuple) -> int:
+-        """The lines of a service's code and date its bill's claim file (837) billed, in the send that billed the most (a
+-        second lesion is a line of its own; a resend repeats the visit, so sends are never added; a $0.00 line bills
+-        nothing): 0 with no claim file on file. Read once per bill, when first asked."""
+-        b = key[0]
+-        got = self._billed.get(b)
+-        if got is None:
+-            got = self._billed[b] = {}
+-            if self._has_837 is None:
+-                self._has_837 = _has_table(self.conn, "lines_837")
+-            if self._has_837 and b:
+-                per: Counter = Counter()
+-                for k837, pcn, cpt, day in self.conn.execute(
+-                        """SELECT claim_837_key, patient_control_number, procedure_code, service_date FROM lines_837
+-                           WHERE patient_control_number >= ? AND patient_control_number < ? AND COALESCE(charge_cents, 0) != 0""",
+-                        (b, b + "~")):
+-                    if cpt and day and bill_of(pcn) == b:
+-                        per[(k837, cpt, str(day)[:10])] += 1
+-                for (_k, cpt, day), n in per.items():
+-                    got[(cpt, day)] = max(got.get((cpt, day), 0), n)
+-        return got.get((key[2], key[1]), 0)
++    def once_codes(self) -> set[str]:
++        """The codes paid at most once a day, as detection reads them (detect.once_codes): 20 or more days of a bill with a
++        first payer's payment of the code, no more than 1.5% of them with two paid lines or more (an office visit: a second
++        line of it is a charge posted twice, never a second service). Read on the 2025+ services the audit reads
++        (temp.sc_svc), once per audit, when first asked."""
++        if self._once is None:
++            self._once = {code for code, days, multi in self.conn.execute(
++                """SELECT code, COUNT(*), SUM(n > 1) FROM (SELECT code, COUNT(*) AS n FROM temp.sc_svc
++                                                           WHERE st IN ('1', '19') AND paid > 0 AND bill IS NOT NULL
++                                                           GROUP BY code, bill, svc)
++                   GROUP BY code""") if days >= 20 and (multi or 0) <= 0.015 * days}
++        return self._once
++
++    def billed_units(self, key: tuple, mods: Any) -> float:
++        """The units a service's bill's claim file (837) billed of its code, date and part, as detection's duplicate rule
++        reads them (detect._billed_on_837, archive_rules.claim_file_units): the send that billed the most (a resend
++        repeats the visit, so sends are never added; a $0.00 line bills nothing), only where it billed the code on two
++        lines or more (a second lesion is a line of its own), never a drug or a skin substitute; 0 with no claim file on
++        file, and for a code paid at most once a day (once_codes: a second line is a charge posted twice). Read once per
++        bill, when first asked."""
++        from .archive_rules import claim_file_units
++        from .codes import component_of
++        if not key[0] or key[2] in self.once_codes():
++            return 0
++        return claim_file_units(self.conn, key[0], key[2], key[1], component_of(mods), cache=self._billed)
+ 
+     def cost_share_209(self) -> dict[tuple, int]:
+         """{service: the money its payers put on CO/OA-209} (2025+ service, remittances not superseded): the lines sc_pr
+@@ -6627,15 +6634,20 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     answer moved to the patient reaching 80% of it, not a code the payer never pays (5% of 20 answers), worth the usual
+     amount less what came in and what moved to the patient. Each unit
+     the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
+-    answer paid on another line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is
+-    no unit). A copy of a service an answer of the same payer still allows (paid, or put on the patient's share), on any
+-    claim of the bill, is no unit either, unless the claim file billed more lines of the code that day than those answers
+-    allow (a second lesion: _Facts.billed_lines). With no usual amount on file (hole 1) the line is never sized by a guess: it is counted with its charge (in
+-    the lines, not in the dollars), or, when some money came, counted apart as part paid with no usual payment to judge
+-    it. A timely-filing denial (CO-29) waits for its proof (_cov_timely); a capitation denial (CO-24) is a denial like any
+-    other, and a pattern the owner's write-off policy accepts is held by that decision, as is a code the owner accepted as
+-    the payer's policy for that date of service, for the reasons its evidence named (_Facts.policy_holds: detection
+-    deletes such an item). A post-op visit (99024) has no fee,
++    answer paid on another line of the code pays that line, never the denied one. A copy (CO-18 or B13) is a unit of its
++    own as detection's duplicate rule reads one (DENIED_DUPLICATE_UNPAID, guard-ML D1): while the lines the payer's
++    answers allow (paid, or put on the patient's share; on any claim of the bill) are fewer than the units it is about,
++    the copies and the lines of the code the same claim paid beside them (a second lesion on one claim), or the units the
++    claim file billed (a second lesion on an answer of its own: _Facts.billed_units, on two lines or more, no drug or skin
++    substitute). A code paid at most once a day (an office visit: _Facts.once_codes) has neither: its copy is a charge
++    posted twice, no unit. The money the payer's answers paid on the lines they allowed pays those lines, never a copy
++    counted as a unit (the first lesion's payment never settles the second). With no usual amount on file (hole 1) the
++    line is never sized by a guess: it is counted with its charge (in the lines, not in the dollars), or, when some money
++    came, counted apart as part paid with no usual payment to judge it. A timely-filing denial (CO-29) waits for its
++    proof (_cov_timely); a capitation denial (CO-24) is a denial like any other, and a pattern the owner's write-off
++    policy accepts is held by that decision, as is a code the owner accepted as the payer's policy for that date of
++    service, for the reasons its evidence named (_Facts.policy_holds: detection deletes such an item). A post-op visit
++    (99024) has no fee,
+     and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters MM13473):
+     neither is money. A G2211 its payer denies under its G2211 policy is held by the owner's question for that payer and
+     year (G2211_DENIED: _line_entries); detection lists a G2211 denial only as a claim to correct (_g2211_correctable),
+@@ -6720,27 +6732,38 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+         ans = facts.answers(key)
+         r835 = sum(p for _d, p, st, _py, _c, _pr, _lk in ans if st in ("1", "2", "3", "19", "20", "21", "22"))
+         moved = sum(pr for d2, _p, _st, _py, _c, pr, _lk in ans if str(d2) > str(paid_on))
+-        # the lines of the code the newest answer paid: their money is theirs, never the denied units'; a copy of a paid
+-        # line (CO-18, B13) beside them is no unit of its own
+-        same = 0
++        # the lines of the code the newest answer paid: their money is theirs, never the denied units'
++        same = same_n = 0
+         if r835 > 0:
+-            same = int(conn.execute("""SELECT COALESCE(SUM(paid), 0) FROM temp.sc_svc WHERE bill = ? AND svc = ? AND code = ?
+-                                       AND ck IS ? AND paid > 0""", (key[0], key[1], key[2], ck)).fetchone()[0] or 0)
+-        denied = [(c, r) for c, r in units[(key, str(paid_on), ck)] if not (same > 0 and r in COPY_CARCS)]
++            same, same_n = conn.execute("""SELECT COALESCE(SUM(paid), 0), COUNT(*) FROM temp.sc_svc WHERE bill = ? AND svc = ?
++                                           AND code = ? AND ck IS ? AND paid > 0""", (key[0], key[1], key[2], ck)).fetchone()
++            same, same_n = int(same or 0), int(same_n or 0)
++        denied = list(units[(key, str(paid_on), ck)])
+         copies = [x for x in denied if x[1] in COPY_CARCS]
++        kept = 0
+         if copies:
+-            # a copy of a service an answer of the same payer still allows (paid, or put on the patient's share), on any
+-            # claim of the bill: that answer stands, and the copy is no unit of its own, unless the claim file billed more
+-            # lines of the code that day than those answers allow (a second lesion denied as the first's duplicate)
++            # a copy of a service (CO-18, B13) is a unit of its own only as detection's duplicate rule reads one (D1): while
++            # the lines the payer's answers allow (paid, or put on the patient's share; on any claim of the bill) are fewer
++            # than the units it is about: the copies and the lines of the code the same claim paid beside them (a second
++            # lesion on one claim), or the units the claim file billed (a second lesion on an answer of its own). A code
++            # paid at most once a day has neither: a second line of it is a charge posted twice. Dropping a copy beside a
++            # paid line before reading the claim file, and counting the first lesion's payment as the copy's money, left
++            # out second lesions detection lists; reading the claim file's lines of any code counted an office visit
++            # billed twice
+             allows = sum(1 if p + pr > 0 else -1 if p + pr < 0 else 0
+                          for _d, p, _st, py, cf, pr, _lk in ans if _group_kind(py, cf)[0] == grp)
+-            if allows > 0:
+-                keep = min(len(copies), max(0, facts.billed_lines(key) - allows))
+-                denied = [x for x in denied if x[1] not in COPY_CARCS] + copies[:keep]
++            about = len(copies) + (0 if key[2] in facts.once_codes() else same_n)
++            kept = int(min(len(copies), max(0, max(about, facts.billed_units(key, mods)) - max(0, allows))))
++            denied = [x for x in denied if x[1] not in COPY_CARCS] + copies[:kept]
+         if not denied:
+             continue                            # only copies of a service the payer's answers allow
+         n_units, charge = len(denied), sum(c for c, _r in denied)
+-        got = max(0, max(r835, int(e.get("ins_paid") or 0)) - same)
++        paid_for = same
++        if kept:
++            # what the payer's answers paid on the lines they allowed pays those lines, never a copy counted as a unit: the
++            # first lesion's payment never settles the second
++            paid_for = max(same, sum(p for _d, p, _st, py, cf, _pr, _lk in ans if _group_kind(py, cf)[0] == grp))
++        got = max(0, max(r835, int(e.get("ins_paid") or 0)) - paid_for)
+         usual = facts.usual.get((grp, key[2]))
+         exp = usual * n_units if usual else None
+         # what came back and what a later answer moved to the patient settle it together at 80% of the usual amount (a
+diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
+index 1a97ad0edd29fbf173610c6d8ad57a4ca248eada..1a85a11a050517462761bbaa65bddaadf1bb73c8 100644
+--- a/tests/test_audit_money_rules.py
++++ b/tests/test_audit_money_rules.py
+@@ -1540,25 +1540,116 @@ def test_a_denial_a_later_answer_settled_between_payment_and_the_patients_share_
+     assert (d["gap_n"], d["gap_cents"]) == ((1, gap) if gap else (0, 0)), (case, lines)
+ 
+ 
+-@pytest.mark.parametrize("sends,gap", [([[("99213", 150), ("99213", 150)]], 9000), ([[("99213", 150)]], 0),
+-                                       ([[("99213", 150)], [("99213", 150)]], 0), ([[("99213", 150), ("99213", 0)]], 0),
++MOHS = "17311"                                       # one Mohs lesion: the payer's usual $600, charged $900
++MOHS_DEDUCTIBLE = (MOHS, 900, 0, [("PR", "1", 600), ("CO", "45", 300)], SVC, {"allowed": 600})
++
++
++@pytest.mark.parametrize("sends,gap", [([[(MOHS, 900), (MOHS, 900)]], 60000), ([[(MOHS, 900)]], 0),
++                                       ([[(MOHS, 900)], [(MOHS, 900)]], 0), ([[(MOHS, 900), (MOHS, 0)]], 0),
+                                        (None, 0)])
+ def test_a_second_lesion_the_claim_file_billed_and_the_payer_denied_as_a_copy_is_counted(kind, sends, gap):
+-    """The claim file (837) billed two lines of the code that day, two lesions: the payer allowed one (on the deductible)
+-    and denied the other as its duplicate on an answer of its own. One allowed answer covers one billed line only: the
+-    second is money ($90). Billed once (a resend repeats the visit: its sends are never added; a $0.00 note line bills
+-    nothing), or no claim file on file: a copy, nothing."""
++    """The claim file (837) billed two lines of 17311 that day, two Mohs lesions: the payer allowed one (on the
++    deductible) and denied the other as its duplicate on an answer of its own. One allowed answer covers one billed line
++    only: the second is money ($600). Billed once (a resend repeats the visit: its sends are never added; a $0.00 note
++    line bills nothing), or no claim file on file: a copy, nothing."""
+     c = kind.conn
+-    usual(c)
++    usual(c, code=MOHS, paid=600, charge=900)
+     for i, lines in enumerate(sends or []):
+         _sent_837(c, f"K981-{i}", "ZZ00T0981C001", SVC, lines)
+-    remit(c, "2026-09-25", "ZZ00T0981C001", [ON_DEDUCTIBLE])
+-    remit(c, "2026-10-01", "ZZ00T0981C002", [("99213", 150, 0, [("CO", "18", 150)], SVC)])
++    remit(c, "2026-09-25", "ZZ00T0981C001", [MOHS_DEDUCTIBLE])
++    remit(c, "2026-10-01", "ZZ00T0981C002", [(MOHS, 900, 0, [("CO", "18", 900)], SVC)])
+     kind.reopen()
+     d = audit(kind.conn)["rows"]["denials"]
+     assert (d["gap_n"], d["gap_cents"]) == ((1, gap) if gap else (0, 0)), _denied_lines(kind.conn)
+ 
+ 
++LESION_CASES = {
++    # case: (bill 984's remittances of 17311 [(day, claim, [(paid, copy reason or None) per line])], the claim file billed
++    # two lines, the audit's line in cents (0: none), detection's item and its state (None: no item))
++    "paid_and_copy_on_one_answer": ([("2026-10-01", "C001", [(600, None), (0, "18")])], True, 60000, "work_now"),
++    "paid_and_copy_on_one_answer_no_claim_file": ([("2026-10-01", "C001", [(600, None), (0, "18")])], False, 60000,
++                                                  "work_now"),
++    "copy_then_paid_on_a_new_answer": ([("2026-10-01", "C001", [(0, "18")]), ("2026-10-08", "C001", [(600, None)])], True,
++                                       60000, "work_now"),
++    "copy_then_paid_no_claim_file": ([("2026-10-01", "C001", [(0, "18")]), ("2026-10-08", "C001", [(600, None)])], False,
++                                     0, None),
++    "paid_then_copy_on_another_claim": ([("2026-10-01", "C001", [(600, None)]), ("2026-10-05", "C002", [(0, "18")])], True,
++                                        60000, "done"),
++}
++
++
++@pytest.mark.parametrize("detect", [False, True])
++@pytest.mark.parametrize("case", sorted(LESION_CASES))
++def test_a_second_lesion_denied_as_the_firsts_copy_is_counted_as_detections_duplicate_rule_counts_it(kind, case, detect):
++    """Two Mohs lesions on one day (17311, the payer's usual $600): the payer paid one and denied the other as its
++    duplicate (CO-18). Detection lists such a copy (DENIED_DUPLICATE_UNPAID, guard-ML D1) while the lines the payer paid
++    are fewer than the units the copy is about: the lines of the code the same claim paid beside it, or the units the
++    claim file (837) billed. The audit dropped a copy beside a paid line on the same answer before it read the claim
++    file, and counted the first lesion's payment as the copy's money, so a copy the payer answered on another answer was
++    settled whenever the first lesion was paid: both are money detection lists, in no audit figure. Now each is a line
++    of $600 (detection sizes a second procedure at the payer's share of its rate: the audit's sizing is its own), held
++    by detection's item when it is listed. A copy answered before the payment, with no claim file, stays a copy, as
++    detection reads it. A copy on another claim after the payment is $600 detection's own rule lists, which its state
++    rule closes as done ("already paid by this payer, denied again"): the gap names that item, the disagreement the audit
++    exists to show."""
++    from remitwatch.detect import Detector
++    c = kind.conn
++    usual(c, code=MOHS, paid=600, charge=900)
++    answers, claim_file, cents, state = LESION_CASES[case]
++    if claim_file:
++        _sent_837(c, "K984", "ZZ00T0984C001", SVC, [(MOHS, 900), (MOHS, 900)])
++    for day, claim, lines in answers:
++        remit(c, day, f"ZZ00T0984{claim}", [(MOHS, 900, paid, [("CO", "45", 300)] if paid else [("CO", reason, 900)], SVC,
++                                             {} if j == 0 else {"mods": '["59"]'}) for j, (paid, reason) in enumerate(lines)])
++    kind.reopen()
++    if detect:
++        Detector(kind.store, "d1", today=AFTER).run()
++        kind.reopen()
++    a = audit(kind.conn, AFTER)
++    lines = [x for x in _denied_lines(kind.conn) if x[0].startswith("ZZ00T0984|")]
++    assert lines == ([("ZZ00T0984|2026-09-20|17311", "denial_in_window", cents)] if cents else []), (case, lines)
++    if not detect:
++        assert (a["rows"]["denials"]["gap_n"], a["rows"]["denials"]["gap_cents"]) == ((1, cents) if cents else (0, 0))
++        return
++    items = dict(kind.conn.execute("""SELECT finding_id, work_state FROM findings WHERE signal = 'DENIED_DUPLICATE_UNPAID'
++                                       AND patient_control_number LIKE 'ZZ00T0984%' AND COALESCE(stale, 0) = 0""").fetchall())
++    assert set(items.values()) == ({state} if state else set()), (case, items)
++    gap = [x for x in gaps(kind.conn, lst="gap") if x["key"].startswith("ZZ00T0984|")]
++    if state == "work_now":
++        assert gap == [] and a["rows"]["denials"]["listed_cents"] == cents, (case, gap)
++    elif state == "done":
++        assert [(x["cents"], items.get(x["finding_id"])) for x in gap] == [(cents, "done")], (case, gap)
++
++
++@pytest.mark.parametrize("detect", [False, True])
++@pytest.mark.parametrize("case", ["copy_on_one_answer", "billed_twice_on_the_deductible"])
++def test_an_office_visit_denied_as_a_copy_is_never_a_second_lesion(kind, case, detect):
++    """An office visit is paid at most once a day (the payer's 24 visits, none twice: detection's once_codes): a second
++    line of it is a charge posted twice, never a second service, whatever the claim file billed. The visit paid beside a
++    copy on one answer, or put on the deductible with the claim file billing it twice and the copy denied on another
++    claim: nothing is owed by the payer. Detection lists nothing or closes its item as done; the audit counted the second
++    a $90 gap naming that item."""
++    from remitwatch.detect import Detector
++    c = kind.conn
++    usual(c, n=24, start=400)
++    if case == "copy_on_one_answer":
++        remit(c, "2026-10-01", "ZZ00T0985C001", [("99213", 150, 90, [("CO", "45", 60)], SVC),
++                                                  ("99213", 150, 0, [("CO", "18", 150)], SVC)])
++    else:
++        _sent_837(c, "K985", "ZZ00T0985C001", SVC, [("99213", 150), ("99213", 150)])
++        remit(c, "2026-09-25", "ZZ00T0985C001", [ON_DEDUCTIBLE])
++        remit(c, "2026-10-01", "ZZ00T0985C002", [("99213", 150, 0, [("CO", "18", 150)], SVC)])
++    kind.reopen()
++    if detect:
++        Detector(kind.store, "d1", today=AFTER).run()
++        kind.reopen()
++        items = {w for (w,) in kind.conn.execute("""SELECT work_state FROM findings WHERE patient_control_number LIKE 'ZZ00T0985%'
++                                                     AND signal = 'DENIED_DUPLICATE_UNPAID' AND COALESCE(stale, 0) = 0""")}
++        assert items <= {"done"}, items
++    audit(kind.conn, AFTER)
++    assert [x for x in _denied_lines(kind.conn) if x[0].startswith("ZZ00T0985|")] == []
++
++
+ def test_a_claim_file_of_another_bill_never_counts_for_this_one(kind):
+     """Bill 9812's claim file billed two lines of 99213 that day: its id begins with bill 981's, and its lines are its own.
+     Bill 981's copy is still a copy."""
+@@ -1587,8 +1678,9 @@ def test_a_copy_denied_after_a_denial_is_still_a_denial(kind):
+ @pytest.mark.parametrize("second_line", ["denied_16", "copy_18"])
+ def test_a_second_lesion_denied_beside_a_paid_one_of_the_same_code_is_counted(kind, second_line):
+     """Bill 972: 11402 paid $100 and 11402-59 (a second lesion) denied CO-16 (information missing, correctable): the first
+-    lesion's $100 pays the first, never the second, so $100 is to collect. A copy of the paid line denied CO-18 (an exact
+-    duplicate) is no lesion of its own: nothing."""
++    lesion's $100 pays the first, never the second, so $100 is to collect. Denied CO-18 as the paid line's duplicate on
++    the same answer, it is still a second lesion, as detection's duplicate rule reads it (the line the claim paid beside
++    it is a unit of its own: DENIED_DUPLICATE_UNPAID): $100 too, never dropped."""
+     c = kind.conn
+     usual(c, code="11402", paid=100, charge=250, n=3)
+     reason = ("CO", "16", 250) if second_line == "denied_16" else ("CO", "18", 250)
+@@ -1598,8 +1690,7 @@ def test_a_second_lesion_denied_beside_a_paid_one_of_the_same_code_is_counted(ki
+              status_class="pending", first_charge_posted="2026-09-21")
+     kind.reopen()
+     d = audit(kind.conn)["rows"]["denials"]
+-    want = (1, 10000) if second_line == "denied_16" else (0, 0)
+-    assert (d["gap_n"], d["gap_cents"]) == want, (d["gap_n"], d["gap_cents"], _denied_lines(kind.conn))
++    assert (d["gap_n"], d["gap_cents"]) == (1, 10000), (d["gap_n"], d["gap_cents"], _denied_lines(kind.conn))
+ 
+ 
+ # ============================================================================== short payments: what the payer allowed
