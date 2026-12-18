@@ -1,0 +1,24 @@
+{
+ "tag": "r2m2",
+ "maxReviews": 3,
+ "branches": [
+  {
+   "branch": "g2-unposted",
+   "group": "r2_unposted (the weekly audit's money to post: a check judged whole is one payer's, a check number on several 835s, a remittance that moved no money, a takeback named by the payer's claim number, a payment Production cannot show counted unchecked, NP1 to NP12)",
+   "base": "0a348cbd",
+   "results": "/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2a_round.json",
+   "key": "answer:r2_unposted (earlier rounds: round2a.json in the same folder; its review of 16 Dec accepted with three lows, the notes in lost_17dec.md, 'Round B')",
+   "detection": false
+  },
+  {
+   "branch": "g3-second_detect",
+   "group": "second_detect (detection's second payer: the second payer never billed, SB9 to SB18, and the second payer's own claim never closed by the first payer's payment, NEW1, P9)",
+   "base": "0a348cbd",
+   "results": "/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2a_round.json",
+   "key": "answer:second_detect (earlier rounds: round3b.json in the same folder; its review of 16 Dec accepted with lows L1 to L5, the notes in lost_17dec.md, 'Round B')",
+   "detection": true
+  }
+ ],
+ "holds": "merge/r2 is release 1 (5a4e0ae9: the write-offs, short payments, holdings and states groups and the list fixes) with takebacks merged on top (92e8a68a, docs b588ab50; read git show --remerge-diff 92e8a68a). That merge renamed takebacks' helper to _one_service_two_codes and its line field to 'also_keys' (release 1 keeps _one_service and 'also'), added _refused_by_cut (TB10 reads release 1's CO-42 or B6 alone as a denial), and dates paid_on by the payment the takeback took. Since 0a348cbd release 1 also split selfcheck's _line_entries (_taken, _whole_entries, LINE_WORKS, _matter, _live, _more_entries) and changed detect.py and states.py (the states group and the list fixes: read git log 0a348cbd..5a4e0ae9 -- remitwatch/detect.py remitwatch/states.py). Every behaviour of release 1, of takebacks and of each branch merged here must hold after the merge.",
+ "notes": "This is release 2's second merge into merge/r2; later batches merge detection, denials, unanswered, second_audit, the two detection groups of round 2, critic5 and release 1's leftovers on top. g2-unposted changes selfcheck's money-to-post rules (C4, _whole_checks, K8 and the check grouping) that release 1 and takebacks may also have touched; g3-second_detect changes detect.py's second payer rules and states.py, which release 1's states group and list fixes changed. AUDIT_VERSION stays as it is on merge/r2 (the release decides whether to raise it); add the merged rules' words to NEW_RULES_WORDS for that version as the takebacks merge did. Return the conflicts with care: the release review reads them. A FIRST TRY of this merge was cut off by the usage limit on 17 Dec while it was resolving g2-unposted's conflicts; the worktree was reset to b588ab50 (clean). Its partial resolution, uncommitted and unchecked, is saved as /tmp/claude-0/s/878973820359/scratchpad/m-r2_partial_merge_unposted_vsHEAD.diff (git diff HEAD of the merge in progress): read it as a guide only and check every resolution yourself."
+}
