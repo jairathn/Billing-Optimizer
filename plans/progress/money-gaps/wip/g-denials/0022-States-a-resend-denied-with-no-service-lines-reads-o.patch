@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 19:24:37 +0000
-Subject: [PATCH 22/25] States: a resend denied with no service lines reads
+Subject: [PATCH 22/27] States: a resend denied with no service lines reads
  only the services its own claim file sent (GD1-N2)
 
 What the biller saw: the payer denied a visit beside a paid biopsy, the visit was sent again

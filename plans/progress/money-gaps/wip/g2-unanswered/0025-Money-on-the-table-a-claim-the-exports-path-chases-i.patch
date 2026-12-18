@@ -1,0 +1,282 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 18:20:37 +0000
+Subject: [PATCH 25/26] Money on the table: a claim the exports' path chases is
+ read by the exports' own status (NA2, NEW-2)
+
+The review found that the never-answered rule compared each claim's A/R or Production status with the bill's newest
+send, which counts the submission dates EMA's weekly exports give, but never read the status those exports give. A
+claim the exports call Rejected in the export of Feb 5, with a submission date of Feb 1, beside an A/R of Jan 25 that
+also says Rejected, was read as sent again since: the line ran the appeal window to 2028. Detection's exports' path
+(P1) reads the export's own status and lists the claim as rejected before the payer, dated by the first-filing limit.
+So after Apr 5 the owner saw a gap of $80 that no live item works, its item expired.
+
+For a bill whose newest submission the exports list (not the 837 pass's), the audit now reads the status the exports
+give that submission, where no A/R or Production status is newer, as P1 reads it: Rejected stays rejected unless an
+837 went out after that export; a print batch was never sent only where no send is on file; a word P1 reads as an
+answer or a settlement leaves the claim to the reports, as G8 reads it; any other word reached the payer. Tested side
+by side with real detection on the file store, the compact store and its image, and rule by rule on all three.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/selfcheck.py             |  88 ++++++++++++++++++++++--
+ tests/test_audit_unanswered_more.py | 102 ++++++++++++++++++++++++++++
+ 2 files changed, 183 insertions(+), 7 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index a47696c63c7593ac327d7c0dfbf4d48216b2e87e..795544560975ae30ef2d08c1dca7e073735ec38b 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5862,7 +5862,9 @@ class _Facts:
+         self.plb: dict | None = None         # the payments' own adjustments, every dollar in a named bucket (_cov_fees)
+         self._claim_only: set[str] | None = None
+         self._sends: dict[str, tuple] | None = None   # bill: the days its first and newest claims went out (sends)
++        self._sent_837: dict[str, str] = {}           # bill: the day its newest 837 went out (sends)
+         self._bills_837: set[str] | None = None       # the bills the 837 pass chases (bills_837)
++        self._export_status: dict[str, tuple] | None = None   # bill: the exports' status of the claim P1 chases
+         self._through: dict[Any, str | None] = {}     # payer group: its answers known through (through)
+         self._fresh: dict | None = None               # the reports' as-of dates (ema_checks.freshness)
+         self._copies: set[tuple] | None = None        # EMA lines that copy a line a payer answered (copies)
+@@ -6022,20 +6024,72 @@ class _Facts:
+             got: dict[str, tuple] = {}
+             reads = []
+             if _has_table(self.conn, "claims_837"):
+-                reads.append("""SELECT patient_control_number, MIN(bht_created), MAX(bht_created) FROM claims_837
+-                                WHERE COALESCE(frequency_code, '') <> '8' AND bht_created IS NOT NULL GROUP BY patient_control_number""")
++                reads.append(("837", """SELECT patient_control_number, MIN(bht_created), MAX(bht_created) FROM claims_837
++                                WHERE COALESCE(frequency_code, '') <> '8' AND bht_created IS NOT NULL GROUP BY patient_control_number"""))
+             if _has_table(self.conn, "ema_rows"):
+-                reads.append("""SELECT claim_id, MIN(claim_submission_date), MAX(claim_submission_date) FROM ema_rows
+-                                WHERE claim_id IS NOT NULL AND claim_submission_date IS NOT NULL GROUP BY claim_id""")
+-            for sql in reads:
++                reads.append(("ema", """SELECT claim_id, MIN(claim_submission_date), MAX(claim_submission_date) FROM ema_rows
++                                WHERE claim_id IS NOT NULL AND claim_submission_date IS NOT NULL GROUP BY claim_id"""))
++            for src, sql in reads:
+                 for cid, lo, hi in self.conn.execute(sql):
+                     b, lo, hi = bill_of(cid), str(lo or "")[:10], str(hi or "")[:10]
+                     if b and lo and hi:
+                         was = got.get(b)
+                         got[b] = (min(was[0], lo), max(was[1], hi)) if was else (lo, hi)
++                        if src == "837":
++                            self._sent_837[b] = max(self._sent_837.get(b, ""), hi)
+             self._sends = got
+         return self._sends
+ 
++    def export_statuses(self) -> dict[str, tuple]:
++        """{bill: (the status word, the day of the export that gives it)}: the status EMA's weekly exports give the claim the
++        exports' path chases on each bill (run_ema_open_claims, P1), as it reads one: the bill's newest submission that went
++        out (a status naming a void or a cancel, or a hold the claim never left, did not; a rejection did, and so did a claim
++        given no status), its status in the newest export that gives one (by the export's own creation time, else the
++        newest date among its rows, then when it was recorded, then the row's place), dated by that export. A bill whose
++        claim has no status in them is left out. One grouped pass over the exports per audit (the compact store keeps no
++        index for a lookup per line)."""
++        if self._export_status is None:
++            self._export_status = {}
++            c = self.conn
++            if not _has_table(c, "ema_rows"):
++                return self._export_status
++            from .detect import EMA_NOT_SENT, EMA_REJECTED
++            made: dict[str, tuple] = {}
++            if _has_table(c, "ema_sources"):
++                made = {sha: (at or "", rec or "") for sha, at, rec in c.execute("SELECT sha256, created_at, recorded_at FROM ema_sources")}
++            src: dict[Any, tuple] = {}
++            for sha, newest_in in c.execute(
++                    """SELECT source_sha256, MAX(MAX(COALESCE(claim_submission_date, '')), MAX(COALESCE(denial_date, '')),
++                                                 MAX(COALESCE(bill_created, '')), MAX(COALESCE(transaction_date, '')),
++                                                 MAX(COALESCE(posted_date, '')), MAX(COALESCE(service_date, '')))
++                       FROM ema_rows WHERE family IN ('charge_lines', 'claim_status') GROUP BY 1"""):
++                at, rec = made.get(sha, ("", ""))
++                src[sha] = (str(at or newest_in or ""), str(rec or ""))
++            newest: dict[str, tuple] = {}       # claim id: (its newest status's order, the word), the word None for none
++            for cid, word, sha, row in c.execute(
++                    """SELECT claim_id, claim_status, source_sha256, MAX(COALESCE(row_index, -1)) FROM ema_rows
++                       WHERE claim_id IS NOT NULL AND family IN ('charge_lines', 'claim_status')
++                       GROUP BY claim_id, claim_status, source_sha256"""):
++                cid = str(cid).strip()
++                if not word:
++                    newest.setdefault(cid, ((), None))      # a claim they list with no status (any status is newer)
++                    continue
++                at = src.get(sha, ("", "")) + (int(row),)
++                if cid not in newest or at >= newest[cid][0]:
++                    newest[cid] = (at, word)
++            chased: dict[str, tuple] = {}
++            for cid, (at, word) in newest.items():
++                w = str(word or "")
++                if re.search(r"VOID|CANCEL", w, re.I) or (not EMA_REJECTED.search(w) and EMA_NOT_SENT.search(w)):
++                    continue                    # never went out (P1's went_out): the claim it chases is an older one
++                b = bill_of(cid)
++                m = _SUB_NO.search(cid)
++                rank = (int(m.group(1)) if m else 0, cid)
++                if b and (b not in chased or rank > chased[b][0]):
++                    chased[b] = (rank, word, str(at[0])[:10] if word else None)
++            self._export_status = {b: (word, day) for b, (_r, word, day) in chased.items() if word and day}
++        return self._export_status
++
+     def bills_837(self) -> set[str]:
+         """The bills detection's 837 pass chases (run_837_open_claims, P2), as it picks them: the 837s show a submission of
+         the bill sent that is not a void, newer than any submission EMA's weekly exports name (a claim id they list is the
+@@ -6689,7 +6743,9 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     before the payer or never sent (by each claim's newest status, the A/R's or Production's, as detection routes the
+     claim: _Facts.claim_classes; a status no newer than the bill's newest send is a claim that went out again since, as
+     P2 reads it, and so is a 'not sent' newer than the send of a bill the 837 pass chases that EMA's own check would not
+-    list, _not_sent_listed, as P2 lists such a claim), ends with the limit; one sent on time runs the payer's appeal window
++    list, _not_sent_listed, as P2 lists such a claim; a claim the exports' path chases is read by the exports' own status
++    where no report is newer, as P1 reads it, _Facts.export_statuses: Rejected unless an 837 went out after that export,
++    never sent for a print batch with no send on file), ends with the limit; one sent on time runs the payer's appeal window
+     past it; NA2). A
+     line past that day is counted past its window. Worth the payer's usual payment, up to EMA's amount (said beside it:
+     the owner's choice 2); with no usual payment on file it is counted with EMA's amount as its charge (in the lines, not
+@@ -6746,10 +6802,28 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+         # (detect._left_unsent). Before, every such line was dated by the limit and counted lost while its item was worked
+         sent = facts.sends().get(key[0])
+         p2 = bool(sent) and key[0] in facts.bills_837()
++        # the claim the exports' path chases (P1) is read by the exports' own status where no report is newer (NEW-2):
++        # Rejected stays rejected unless an 837 went out after that export; a print batch was never sent only where no send
++        # is on file; a word P1 reads as the payer's answer or a settlement drops the claim from P1 (G8 then reads the
++        # reports), and any other word reached the payer. Before, the exports' status was never read, so a claim they call
++        # Rejected after its submission date was read as sent again, a gap to the appeal window after P1's item expired
++        ex, ex_cls = (None if p2 else facts.export_statuses().get(key[0])), None
++        if ex:
++            from .detect import EMA_DENIED, EMA_PRINT_BATCH, EMA_REJECTED, EMA_SETTLED
++            if EMA_DENIED.search(ex[0]) or EMA_SETTLED.search(ex[0]):
++                ex = None
++            elif EMA_REJECTED.search(ex[0]):
++                ex_cls = "sent_since" if (facts._sent_837.get(key[0]) or "") > ex[1] else "rejected"
++            elif EMA_PRINT_BATCH.search(ex[0]) and not sent:
++                ex_cls = "not_sent"
++            else:
++                ex_cls = "export"
+         mine = set()
+         for lk in e["links"]:
+             cls, day, word, first = classes.get((int(lk), key[1], key[2])) or ("none", None, None, None)
+-            if sent and cls in ("rejected", "not_sent") and str(day or "")[:10] <= sent[1]:
++            if ex and str(day or "")[:10] <= ex[1]:
++                cls = ex_cls
++            elif sent and cls in ("rejected", "not_sent") and str(day or "")[:10] <= sent[1]:
+                 cls = "sent_since"
+             elif p2 and cls == "not_sent" and not _not_sent_listed(facts.today, day, word, first or e["first_charge"]):
+                 cls = "sent_since"
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index 3cb9a755b350e908493a17883c2f332f079aa3d5..dad578a1086e3cb679b37e4bf622222e1120fbea 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -286,6 +286,61 @@ def test_NA2_a_not_sent_status_after_the_837_pass_send_dates_its_line_only_where
+     assert [where(kind.conn, k) for k in (fresh, invalid, exported, answered)] == [("past_window", "2026-04-05", 9000)] * 4
+ 
+ 
++def export_status(c, cid: str, word: str, made: str, submitted: str | None = None) -> None:
++    """A row of EMA's weekly Claim & Claim Status export, pulled on `made`, giving claim `cid` the status `word` (and the
++    submission date `submitted`)."""
++    sha = f"status-{made}"
++    n = c.execute("SELECT COUNT(*) FROM ema_rows").fetchone()[0]
++    c.execute("""INSERT INTO ema_rows (row_fingerprint, family, source_sha256, row_index, claim_id, claim_status,
++                 claim_submission_date, service_date, cpt) VALUES (?,?,?,?,?,?,?,?,?)""",
++              (f"RS-{n}", "claim_status", sha, n, cid, word, submitted, "2026-01-05", "99213"))
++    c.execute("""INSERT OR IGNORE INTO ema_sources (source_name, sha256, family, created_at, rows, recorded_at)
++                 VALUES (?,?,?,?,?,?)""", (f"Claim & Claim Status {made}.xlsx", sha, "claim_status", made + "T08:00:00", 1,
++                                           made + "T09:00:00"))
++    c.commit()
++
++
++def test_NA2_the_exports_own_status_of_the_claim_their_path_chases_dates_its_line_as_that_path_reads_it(kind):
++    """A bill whose newest submission EMA's weekly exports list is the exports' path's (P1). P1 reads the claim's status in
++    the newest export that gives one, where no A/R or Production status is newer: Rejected stays rejected unless an 837 of
++    the claim went out after that export; a print batch was never sent only where no send of the bill is on file; any other
++    word reached the payer. Each line: Blue Cross, service Jan 5, 2026, charged Jan 6, the 837 sent on Jan 8 (bill
++    ZZ00T0785 has none), audited on Jun 10; the A/R calls each claim Rejected as of Jan 25.
++    - ZZ00T0781: the export of Feb 5 calls it Rejected, with a submission date of Feb 1. P1 lists it rejected, dated by the
++      limit: past its window on Apr 5, 2026. Before: the A/R's Jan 25 was older than that submission date, so the line was
++      read as sent again and stayed a gap to 2028 after P1's item expired.
++    - ZZ00T0782: the export calls it Payment Pending: it reached the payer, a gap to Apr 5, 2028.
++    - ZZ00T0783: the export calls it Rejected, then its 837 went out again on Feb 10: a gap to 2028.
++    - ZZ00T0784: the export calls it Batched for Printing, with a submission date: it went out, a gap to 2028.
++    - ZZ00T0785: no A/R row, no send on file, and the export calls it Batched for Printing: never sent, past its window.
++    - ZZ00T0786: the exports list C001 (Rejected, in the export of Feb 6) and C002 (Payment Pending, Feb 5, submitted Feb 3):
++      P1 chases C002, the newest submission, so the line reached the payer: a gap to 2028.
++    - ZZ00T0787: the exports list C001 (Rejected as of Feb 12), but the 837s show C002 sent on Feb 10: the 837 pass's claim
++      (P2), which reads no export's status: a gap to 2028."""
++    c = kind.conn
++    keys = {}
++    for n, s in ((781, 6100), (782, 6110), (783, 6120), (784, 6130), (785, 6140), (786, 6150), (787, 6160)):
++        keys[n] = open_line(c, n, "2026-01-05", "2026-01-06", BCT, as_of="2026-01-20", start=s)
++        if n != 785:
++            ar_status(c, n - 780, n, "Rejected", as_of="2026-01-25")
++            sent(c, f"ZZ00T0{n}C001", "2026-01-08", payer="BLUE CROSS TEST")
++    export_status(c, "ZZ00T0781C001", "Rejected", "2026-02-05", "2026-02-01")
++    export_status(c, "ZZ00T0782C001", "Payment Pending", "2026-02-05", "2026-02-01")
++    export_status(c, "ZZ00T0783C001", "Rejected", "2026-02-05", "2026-02-01")
++    sent(c, "ZZ00T0783C001", "2026-02-10", payer="BLUE CROSS TEST", freq="7")
++    export_status(c, "ZZ00T0784C001", "Batched for Printing", "2026-02-05", "2026-02-01")
++    export_status(c, "ZZ00T0785C001", "Batched for Printing", "2026-02-05")
++    export_status(c, "ZZ00T0786C001", "Rejected", "2026-02-06", "2026-02-01")
++    export_status(c, "ZZ00T0786C002", "Payment Pending", "2026-02-05", "2026-02-03")
++    export_status(c, "ZZ00T0787C001", "Rejected", "2026-02-12", "2026-02-01")
++    sent(c, "ZZ00T0787C002", "2026-02-10", payer="BLUE CROSS TEST", freq="7")
++    newer_835(c)
++    kind.reopen()
++    audit(kind.conn, "2026-06-10")
++    assert [where(kind.conn, keys[n]) for n in (781, 785)] == [("past_window", "2026-04-05", 9000)] * 2
++    assert [where(kind.conn, keys[n]) for n in (782, 783, 784, 786, 787)] == [("gap", "2028-04-05", 9000)] * 5
++
++
+ def test_NA2_a_bill_that_went_out_is_on_time_by_its_first_send_not_its_first_charge(kind):
+     """EMA posted the charge on Jan 6, 2026, a day after the service, but the claim first went to Blue Cross on May 20, past
+     its limit of Apr 5. Detection's open-claim passes judge a claim that went out by its sends (P1, P2): nothing proves a
+@@ -1320,6 +1375,53 @@ def test_side_by_side_NA2_a_not_sent_status_after_the_837_send_dates_its_line_as
+     assert o["row"]["gap_n"] == 0
+ 
+ 
++@pytest.mark.parametrize("export_says,signal,state,want", [
++    ("Rejected", "REJECTED_PRE_PAYER", "expired", ("past_window", "2026-04-05")),
++    ("Submitted", "NO_ANSWER", "work_now", ("listed", "2028-04-05"))])
++def test_side_by_side_NA2_the_exports_own_status_after_their_submission_date_dates_the_line_as_their_path_does(
++        w, export_says, signal, state, want):
++    """Anthem claim ZZ00T0399C001 (99213 $150, service Jan 5, 2026, charged Jan 6) went out on Jan 8 (its 837). Production
++    (as of Jan 20) and the A/R (as of Jan 25) call it Rejected. EMA's weekly exports of Feb 5 list it with a submission date
++    of Feb 1 and the status `export_says`; no later 837 and no answer. The exports' path (P1) chases the claim and reads the
++    export's own status, the newest: Rejected (no 837 after that export) lists it rejected before the payer, dated by the
++    limit, so on Jun 10 its item has expired and the line is past its window on Apr 5, 2026 (before: the A/R's Rejected was
++    older than the submission date of Feb 1, so the audit read the claim as sent again and counted a gap to 2028 that no
++    live item works). Submitted reached the payer: never answered, the line listed by that item to Apr 5, 2028."""
++    from tests.test_837_sends import clm837, send
++    from tests.test_workable import ema
++    s, lk = w.s, F.link_no(399)
++    cid = F.claim_id(399)
++    usual_835(s, "99213", 80, 150, base=890)
++    send(s, w.d, [clm837(cid, [("99213", "150.00", "20260105")], who=F.x12_name(0))], "20260108")
++    wiring.remit(s, trace=F.check_no(979), paid_on="2026-06-01",
++                 claims=[{"pcn": F.claim_id(979), "lines": [("2026-05-01", "99213", 150, 80, [("CO", "45", 70)])]}])
++    c = s.conn
++    ema(c, cid, cpt="99213", service_date="2026-01-05", bill_created="2026-01-06", charges_cents=15000, source_sha256="charges-0205")
++    ema(c, cid, family="claim_status", claim_status=export_says, claim_submission_date="2026-02-01", service_date="2026-01-05",
++        source_sha256="status-0205")
++    for name, sha, fam in (("Claim & Claim Status 02-05.xlsx", "status-0205", "claim_status"),
++                           ("Encounter & Charge Lines 02-05.xlsx", "charges-0205", "charge_lines")):
++        c.execute("INSERT INTO ema_sources (source_name, sha256, family, created_at, rows, recorded_at) VALUES (?,?,?,?,?,?)",
++                  (name, sha, fam, "2026-02-05T08:00:00", 1, "2026-02-05T09:00:00"))
++    c.commit()
++    rows = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 1, 5), posted=D(2026, 1, 6), payer="Anthem", primary="Anthem",
++                          status="Rejected")]
++    rows += other_activity(D(2026, 1, 20), base=1680, svc=D(2025, 12, 1))
++    ar = [F.ar_row(claim=cid, link=lk, status="Rejected", current=150, aging=D(2026, 1, 25), svc=D(2026, 1, 5), primary="Anthem")]
++    w.load(rows, ar)
++    w.load(other_activity(D(2026, 6, 1), base=1690))
++    got = ec.claim_statuses(s.conn, links=[lk])[lk]
++    assert (got["class"], got["as_of"][:10]) == ("rejected", "2026-01-25"), got
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    it = [x for x in claim_items(o) if x["ema_link"] == lk or (x["pcn"] or "").startswith("ZZ00T0399")]
++    assert [(x["signal"], x["work_state"], last_day(x)) for x in it] == [(signal, state, want[1])], it
++    ln = line(o, "ZZ00T0399|2026-01-05|99213")
++    assert (ln["list"], ln["deadline"], ln["cents"]) == (want[0], want[1], 8000), ln
++    assert ln["list"] == "past_window" or ln["finding_id"] == it[0]["finding_id"]
++    assert o["row"]["gap_n"] == 0
++
++
+ @pytest.mark.parametrize("production_says,ar_says", [("Resolved/Other", None), ("Resolved/Other", "Payment Pending"),
+                                                      ("Resolved/Paid", None), ("Resolved/Paid", "Payment Pending")])
+ def test_side_by_side_NA2_a_claim_ema_calls_resolved_with_no_answer_is_listed_by_its_item(w, production_says, ar_says):
+-- 
+2.43.0
+

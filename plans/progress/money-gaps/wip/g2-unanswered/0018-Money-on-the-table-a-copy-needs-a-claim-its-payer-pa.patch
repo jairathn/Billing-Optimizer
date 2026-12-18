@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 12:08:52 +0000
-Subject: [PATCH 18/24] Money on the table: a copy needs a claim its payer paid
+Subject: [PATCH 18/26] Money on the table: a copy needs a claim its payer paid
  in EMA or answered in an 835 (NA6)
 
 The review of 032c6f7 found that EMA's side of the copy rule took any answer EMA showed as the answered service: a

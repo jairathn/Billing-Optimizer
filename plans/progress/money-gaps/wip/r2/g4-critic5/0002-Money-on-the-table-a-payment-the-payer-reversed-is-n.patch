@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 20:15:28 +0000
-Subject: [PATCH 2/3] Money on the table: a payment the payer reversed is never
+Subject: [PATCH 2/6] Money on the table: a payment the payer reversed is never
  judged short, its new answer is (critic-2)
 
 What the biller saw: a visit paid short and then reversed by the payer (claim status 22) and answered again still

@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 18:22:03 +0000
+Subject: [PATCH 26/26] Money on the table: test with detection that a claim of
+ the exports' path EMA calls not sent keeps the limit (NA2, NEW-1)
+
+The review of the 837 pass's rule read, without a probe, that the exports' path lists a claim a newer report calls not
+sent as never sent, dated by the first-filing limit, so the audit's reading there was right and the change should
+cover only the 837 pass's claims. A test now runs real detection on that claim on the file store, the compact store
+and its image: with a status of Jun 5, EMA's own check lists it NOT_SENT; with one of Jan 25, too old for that check,
+it is listed never sent all the same. Either item has expired on Jun 10, and the audit's line is past its window on
+Apr 5, 2026, never a gap. The test fails if the audit took such a bill for one the 837 pass chases.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ tests/test_audit_unanswered_more.py | 41 +++++++++++++++++++++++++++++
+ 1 file changed, 41 insertions(+)
+
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index dad578a1086e3cb679b37e4bf622222e1120fbea..bfe222fcb1e9b31d2cbc5758582920af0e35dcda 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -1375,6 +1375,47 @@ def test_side_by_side_NA2_a_not_sent_status_after_the_837_send_dates_its_line_as
+     assert o["row"]["gap_n"] == 0
+ 
+ 
++@pytest.mark.parametrize("ar_as_of,signal", [(D(2026, 1, 25), "REJECTED_PRE_PAYER"), (D(2026, 6, 5), "NOT_SENT")])
++def test_side_by_side_NA2_a_claim_of_the_exports_path_that_a_newer_report_calls_not_sent_keeps_the_limit(w, ar_as_of, signal):
++    """The other side of the 837 pass's rule above: Anthem claim ZZ00T0396C001 (99213 $150, service Jan 5, 2026, charged
++    Jan 6) went out on Jan 8 (its 837, and the submission date EMA's weekly exports of Jan 10 give, calling it Payment
++    Pending). Production and the A/R (as of `ar_as_of`, after that export) call it Batched for Printing; no answer. The
++    exports' path (P1) hands it to EMA's own check (C3b): a status of Jun 5 is listed NOT_SENT, and one of Jan 25, too old
++    for C3b, is listed never sent all the same (_left_unsent: in EMA's print batch). Either way its item is dated by the
++    first-filing limit and has expired on Jun 10, and the audit's line is past its window on Apr 5, 2026, never a gap."""
++    from tests.test_837_sends import clm837, send
++    from tests.test_workable import ema
++    s, lk = w.s, F.link_no(396)
++    cid = F.claim_id(396)
++    usual_835(s, "99213", 80, 150, base=870)
++    send(s, w.d, [clm837(cid, [("99213", "150.00", "20260105")], who=F.x12_name(0))], "20260108")
++    wiring.remit(s, trace=F.check_no(976), paid_on="2026-06-01",
++                 claims=[{"pcn": F.claim_id(976), "lines": [("2026-05-01", "99213", 150, 80, [("CO", "45", 70)])]}])
++    c = s.conn
++    ema(c, cid, cpt="99213", service_date="2026-01-05", bill_created="2026-01-06", charges_cents=15000, source_sha256="charges-0110")
++    ema(c, cid, family="claim_status", claim_status="Payment Pending", claim_submission_date="2026-01-08", service_date="2026-01-05",
++        source_sha256="status-0110")
++    for name, sha, fam in (("Claim & Claim Status 01-10.xlsx", "status-0110", "claim_status"),
++                           ("Encounter & Charge Lines 01-10.xlsx", "charges-0110", "charge_lines")):
++        c.execute("INSERT INTO ema_sources (source_name, sha256, family, created_at, rows, recorded_at) VALUES (?,?,?,?,?,?)",
++                  (name, sha, fam, "2026-01-10T08:00:00", 1, "2026-01-10T09:00:00"))
++    c.commit()
++    rows = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 1, 5), posted=D(2026, 1, 6), payer="Anthem", primary="Anthem",
++                          status="Batched for Printing")]
++    rows += other_activity(D(2026, 1, 20), base=1700, svc=D(2025, 12, 1))
++    ar = [F.ar_row(claim=cid, link=lk, status="Batched for Printing", current=150, aging=ar_as_of, svc=D(2026, 1, 5),
++                   primary="Anthem")]
++    w.load(rows, ar)
++    w.load(other_activity(D(2026, 6, 1), base=1710))
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    it = [x for x in claim_items(o) if x["ema_link"] == lk or (x["pcn"] or "").startswith("ZZ00T0396")]
++    assert [(x["signal"], x["work_state"], last_day(x)) for x in it] == [(signal, "expired", "2026-04-05")], it
++    ln = line(o, "ZZ00T0396|2026-01-05|99213")
++    assert (ln["list"], ln["deadline"], ln["cents"]) == ("past_window", "2026-04-05", 8000), ln
++    assert o["row"]["gap_n"] == 0
++
++
+ @pytest.mark.parametrize("export_says,signal,state,want", [
+     ("Rejected", "REJECTED_PRE_PAYER", "expired", ("past_window", "2026-04-05")),
+     ("Submitted", "NO_ANSWER", "work_now", ("listed", "2028-04-05"))])
+-- 
+2.43.0
+

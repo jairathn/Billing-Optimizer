@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 11:49:56 +0000
-Subject: [PATCH 16/24] Money on the table: a line never answered is dated by
+Subject: [PATCH 16/26] Money on the table: a line never answered is dated by
  its claims' newest status, as detection routes them (NA2)
 
 The review of 7574823 found that the audit read whether a claim reached the payer from Production's line status,

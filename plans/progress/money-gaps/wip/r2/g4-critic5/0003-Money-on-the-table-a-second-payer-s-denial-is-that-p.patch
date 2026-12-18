@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 20:27:57 +0000
-Subject: [PATCH 3/3] Money on the table: a second payer's denial is that
+Subject: [PATCH 3/6] Money on the table: a second payer's denial is that
  payer's own line, beside the first payer's money (critic-4)
 
 What the biller saw: when the first payer paid a visit $10 short of its rate and the second payer on file then denied

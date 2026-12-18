@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 19:57:21 +0000
-Subject: [PATCH 1/3] Money on the table: a G2211 denial detection never lists
+Subject: [PATCH 1/6] Money on the table: a G2211 denial detection never lists
  is counted apart, never a gap (critic-1)
 
 What the biller saw: the weekly self-audit listed as a gap (money nobody is working) a G2211 denial that RemitWatch

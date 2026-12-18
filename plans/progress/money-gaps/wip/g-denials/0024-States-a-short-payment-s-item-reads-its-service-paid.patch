@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 19:35:39 +0000
-Subject: [PATCH 24/25] States: a short payment's item reads its service paid
+Subject: [PATCH 24/27] States: a short payment's item reads its service paid
  again on another line (gate L2)
 
 What the biller saw: the payer paid a visit short (listed), then reversed that payment and paid

@@ -1,3 +1,114 @@
+e0596bd1d2228579a3acee5d426a6524358fa720 1aff1737fd8427d9cda0c7cdc5258789b7baebc8 b78142cc380fc5630b35672ee2b16ad69b52cd39
+Merge g3-second_detect: detection's second payer (release 2, second merge, second branch)
+
+Merges second_detect (built at 0a348cbd, accepted by its reviews: round3b.json's review of 16 Dec with lows L1 to L5,
+and r2a_round.json's answer to NEW1, P9 and SB13): the second payer never billed, SB9 to SB18 (a bill the claim map
+holds only as a conflict finds EMA's line by its posting, SB9 and OB6; a patient's payment on the claim no longer hides
+the line, SB10; a namesake's payment no longer answers it, SB12 and OB4; a recoded line read on EMA's line of the code
+billed, or of the code paid where EMA voided the code billed, SB13; the first payer's own group under another name is
+no second payer's answer, SB18; every share the rule leaves out counted with its dollars, other finding 7; the item's
+title names its own code), and the second payer's own claim never closed by the first payer's payment (NEW1), its own
+payment after the first payer's answer settling it whatever EMA's status day (P9).
+
+No file conflicted. One silent clash changed a reviewed behaviour, resolved in this commit:
+- remitwatch/hindsight.py, _answers_posted (the trace's reading of EMA's posting of a payer's answer on file). The
+  branch's OB6 lists a crossover's second payer from the patient's one EMA line of the date and code when EMA posted
+  the first payer's payment on a paper check whose number no 835 carries; its test wants the item on Work now ("on
+  Work now either way"). On the base the trace read that posting as a payer's answer after the activity (Work now,
+  touched_answered). Release 1's check match pairs the paper check with that 835 (ema_checks' misnumbered pair, carried
+  as the posting's trace_835), and release 1's L1 (states._payer_answers_after) then reads the posting as that earlier
+  answer posted late, no new answer; but release 1's _answers_posted paired postings with 835s only by trace_key or the
+  check's own number, so the CO-45 EMA posted with the paper check that day stayed "a contractual adjustment posted in
+  EMA" and held the item Waiting 30 days (touched_since). Both intents meet in one reading: EMA's posting of an answer
+  on file, and the pricing it posts with it that day, is that answer, never work on the item (release 1's L1 and its
+  _posting_of_answer, review of 11 Dec 2026). So _answers_posted now pairs a posting with an 835 by trace_835 too, the
+  pairing _payer_answers_after already uses. The CO-45 then holds nothing and the item is on Work now (rule open),
+  which the branch's test asks. Not contradicted: release 1's tests pass unchanged. The branch's test keeps its
+  assertions; its docstring says why the rule now reads open, and a new unit test
+  (test_OB6_the_pricing_posted_with_a_paper_check_the_check_match_pairs_with_the_835_is_that_answers) pins the pairing.
+  Broken on purpose (the pairing line removed): the four OB6 checks fail; restored exactly.
+
+Other silent clashes checked, none found that changes either side's behaviour:
+- detect.run_secondary_not_billed: release 1 added the `listed` list and the second payer's history step
+  (_snb_second_history) at its end; the branch rewrote the rule's body (the code billed, _snb_ema_lines,
+  _snb_ema_by_posting, _snb_left) and its orphans block. Merged as both: every item the branch's body emits is appended
+  to `listed` after its counters, and the history step reads the first payer's line as before.
+- detect._ema_lines_for, _snb_ema_line_of, _snb_second_postings, _snb_billed_rows, _snb_billed_answer: release 1 did
+  not change them; their only callers are the branch's.
+- states.paid_proof (NEW1, P9): release 1 left the function as it was at the base. It reads fx["ar"]'s coverage, party
+  and ar_payer_group and fx["ema"]["pays"]'s group, payer, posted and cents, which release 1's _ar and _ema still give.
+- docs/OPERATIONS.md: the branch's sentence on the claim to the second payer merged where it wrote it.
+
+Checked as well: detection's second-payer rule now reads EMA lines that carry a patient's row on the claim's own link
+(SB10: flags & 1, SNB_LINE_SQL). The weekly audit's EMA lines (selfcheck._Facts.ema) read every line whatever its
+flags, so the change brings detection to the lines the audit already counts; it opens no new disagreement.
+
+AUDIT_VERSION and NEW_RULES_WORDS are untouched: the branch changes detection and the states, not the audit's rules.
+
+Tests (the 132 files either side added or changed since 0a348cbd, or that name self_audit, _cov_, short_payments,
+SHORT_PAY or AUDIT_VERSION, with test_docs, test_cloud, test_runlog, test_states, test_work_again, test_workable and the
+four that name hindsight's trace; 136 files): Python 3.13, 10215 passed, 1 skipped (the private-words scan, which needs
+the private folder). Python 3.11 with SQLite 3.40.0: 8703 passed, 1259 skipped, 128 failed and 107 errors, every one
+of them "'sqlite3.Connection' object has no attribute 'serialize'" (that build cannot serialize a store image).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1aff1737fd8427d9cda0c7cdc5258789b7baebc8 b588ab50ab2082e582de51c6816f6c8ce6c3f208 e32d8a72579a9f75d67981d3fa3755a02916f717
+Merge g2-unposted: the weekly audit's money to post (release 2, second merge)
+
+Merges r2_unposted (built at 0a348cbd, accepted by its reviews: round2a.json's review of 16 Dec with three lows, and the
+second review's fixes Q1 and R in r2a_round.json): NP7 (a check is one payer's; a number two payer groups used is one
+check when whose check EMA posted cannot be told; an 835 paid before Production's first posting stays out of its check
+unless paid the same day or EMA posted an older payment in the span), NP12 (a check is posted in full only within $1, and
+a payment's own fee read as C4 reads it), NP-L (only an item that asks for the posting lists or names money to post),
+NP8 (3) (a remittance that moved no money funds nothing and is no part of a check; its copy the ledger gave EMA's check
+too), NP8 (4) (a takeback named by the payer's claim number takes the payment back), NP6b (a payment's claim Production
+cannot show is counted unchecked) and NP11 (a check with no trusted link nets the payer's own same-remittance recovery).
+
+One file conflicted, remitwatch/selfcheck.py. How each part was resolved:
+
+- _line_entries (NP-L against release 1's split of it into _taken, _whole_entries, LINE_WORKS, _matter, _live and
+  _more_entries, with takebacks' also_keys). Release 1's structure is kept whole. NP-L is written into it after _live:
+  for a line of money to post, the payments' items (_more_entries, read by its 'tks'), then the service's items of the
+  posting kind (POSTING_SIGNALS), list or name it; else a person's or the owner's decision on the service holds it
+  (_decided). The decision is read from what _live keeps, so a decision on an item the rules no longer raise holds the
+  line only when it was about the posting (LINE_WORKS["era_payment_not_posted"]): release 1's rule for stale decisions.
+  Another bill's items of the service (_alt_entries) count only of the posting kind too (no line of money to post has
+  'alt' keys today; the filter keeps NP-L if one ever does). The two intents meet only on a person's decision on a stale
+  item of another kind on the service: NP-L (written before stale items were indexed) would hold the line, release 1's
+  _live does not. They do not contradict: NP-L's tests use items the rules still raise, which hold as before. A new
+  unit test pins the meeting point (tests/test_audit_unposted_more.py,
+  test_np_l_a_decision_on_an_item_no_longer_raised_holds_money_to_post_only_when_about_the_posting).
+- _whole_checks, docstring and imports: both sides' sentences kept (the payer's bonus from release 1; NP7, NP8 (3),
+  NP11 and NP12 from the branch), with C4's 0.5% share named as unused for the bonus too; the imports are the union less
+  DIFF_SHARE.
+- _whole_checks, EMA's money and the judgement (release 1's payer's bonus against NP7's keys and NP12's rounding).
+  `posted` is the branch's: one read of ema_rows, each EMA check to the 835 the ledger matched it to, else its own
+  payer's check of the number, else the number's only check, keyed (number, payer group) or (number, '*'). Release 1's
+  judged(), maybe and bonus_on_claims are carried onto those keys (maybe is keyed by the check's tuple), and both of
+  maybe's thresholds and judged() read C4's $1 alone (DIFF_MIN), never the 0.5% share, as NP12 requires and the
+  branch's builder asked; else NP12 is undone for any check with a bonus. New test:
+  tests/test_unposted_bonus_audit.py,
+  test_a_bonus_on_a_large_check_is_weighed_beyond_1_dollar_never_within_half_a_percent (the $20 bill 962 lacks on a
+  $10,045 check is money to post; within the share it hid among the postings to move). short_ones keeps release 1's
+  `or k in maybe`.
+- _whole_checks, the payer's own money (a name clash). Release 1's `own` (K8's own_overs, {payment: [cents]}, passed to
+  payment_shortfalls and bonus_on_claims) is renamed own_overs; the branch's `own` (_own_recoveries, NP11, {payment:
+  cents}) is renamed recovered. Both run: payment_shortfalls with overs and own_overs for the linked payments, then the
+  bonus re-judgement, then _own_recoveries and _trace_fees for the payments with no trusted link, then the cap.
+
+Silent clashes checked: _cov_unposted merged without conflict, release 1's bonus claims kept out of the line rows (and
+counted on the payments row) beside the branch's blind claims (NP6b), so a bonus is never counted unchecked too; the
+callers of _whole_checks in release 1's tests read checks[of[tk]], which holds on the new keys. AUDIT_VERSION and
+NEW_RULES_WORDS are as on merge/r2 (the docs commit after the merges adds the merged rules' words).
+
+Break checks of the resolution: giving maybe back the 0.5% share fails the new bonus test on the three stores; reading
+the decision from the service's items before _live fails the new unit test. Both restored exactly (cmp).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 b588ab50ab2082e582de51c6816f6c8ce6c3f208 92e8a68ad312fbfb8f6e90882924806797a283a8
 Docs: the takeback rules merged from g-takebacks, in OPERATIONS and the audit's new-rules words
 
@@ -89,6 +200,658 @@ Intents that contradict, the reviewed behaviour of both kept where their cases d
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b78142cc380fc5630b35672ee2b16ad69b52cd39 6a4598e3537f2b3dd0f0fa19714968e5640c8f01
+Second payer's own claim: the first payer's payment only in EMA dates its answer too (NEW1, P9)
+
+What the biller saw: the first payer paid on a paper check EMA posted (no
+835), the second payer's own 835 then paid its share, and EMA's A/R
+still showed the claim to the second payer in the print batch. With no
+first payer's answer on an 835, the item stayed Work now with "send it,
+or fix what holds it" and no word of the second payer's payment: the
+same duplicate claim waiting to happen as with an 835 from the first
+payer.
+
+What the rule does now: where EMA's A/R makes the claim a next payer's,
+EMA's posting of another payer group's payment dates the first payer's
+answer when no 835 of it does. The second payer's own payment after it
+settles the claim once it reaches half of what the A/R shows on the
+claim, with that payer's payment as the proof; under half, the item
+stays listed. Tests on the file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+6a4598e3537f2b3dd0f0fa19714968e5640c8f01 728e92d6653f3900d58b6d7f86308a6f2c16b216
+Second payer never billed: EMA's void of the code billed leaves its line of the code paid to read (SB13)
+
+What the biller saw: the first payer paid a 99213 as a 99212 and EMA
+recorded the correction as it does, a void of the 99213 charge and a new
+99212 charge carrying the payment. The rule read EMA's void 99213 line
+(no charge, $0 balance), so the share was listed as one "EMA wrote the
+share off", and once a person billed the second payer, its payment
+posted on the 99212 line no longer closed the item: it stayed Sent with
+"mark it Paid" and nothing counted as recovered.
+
+What the rule does now: where EMA's line of the code billed holds no
+charge, EMA's line of the code paid stands in, with the same two guards
+as where EMA holds no line of the code billed at all (never a line the
+first payer answered under that code for another service, never one two
+recoded services were paid as). A person's billed item read on its own
+EMA claim takes the first of the two lines that holds a charge. The void
+line stays where no line of the code paid is found. The SB13 tests now
+date a person's action (at=) by the test's own days. Tests on the file
+store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+728e92d6653f3900d58b6d7f86308a6f2c16b216 3bc58ffb2ba6d0957c5c8797f70b4114174066db
+Second payer's own claim: its own payment after the first payer's answer settles it whatever EMA's status day (NEW1, P9)
+
+What the biller saw: the second payer's own 835 had paid its share (after
+the first payer's answer) and EMA never posted it, while EMA's A/R still
+showed the claim to that payer in the print batch. Since the earlier NEW1
+change dated such a claim from EMA's status day, the item stayed Work now
+with "send it, or fix what holds it" and no word of the payment: a
+duplicate claim waiting to happen (before that change it closed, though
+on the first payer's payment).
+
+What the rule does now: for a claim to a next payer dated only by EMA's
+status, the next payer's own payment after the first payer's answer
+counts as its answer. It settles the claim once it reaches half the
+share the first payer left, with that payer's payment as the proof;
+under half, the item stays listed. A payment from before the first
+payer's answer, and the first payer's own money, still never count. The
+commit's test that asserted the silent Work now asserts the closure
+now, with an under-half case and a guard for an earlier payment. Tests
+on the file store, the compact store and its image. docs/OPERATIONS.md
+says so beside the rule.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+3bc58ffb2ba6d0957c5c8797f70b4114174066db 76454dc23e9c03b84743f05877baa0a625ef34f8
+Second payer's own claim: EMA's A/R naming it the second payer's keeps the first payer's money from closing it (NEW1)
+
+What the biller saw: a claim to the second payer that EMA's A/R showed
+Rejected, or still in the print batch, was closed as done, "Paid on a
+later remittance: $90.00 by" the FIRST payer, when that payer's 835
+carried a date after the A/R (the transfer settles days after EMA posts
+the paper notice). Where the first payer's payment was only in EMA (a
+paper check, no 835), a claim a person had marked sent was offered as
+"Paid: EMA shows $90.00 paid by" the first payer, "mark it Paid". Both
+put the second payer's share on no list, held as paid.
+
+What the rule does now: a claim whose payer EMA's A/R shows on the
+claim's Secondary coverage is a next payer's claim whatever the dates.
+Only that payer's own payment settles it, on an 835 or in EMA; the first
+payer's never does. With no first payer's answer on an 835 by the
+item's day, the payment must reach half of what the A/R shows on the
+claim to the second payer (the share it bills), not half of what the
+second payer allowed. Tests on the file store, the compact store and
+its image; the A/R's coverage, the payer group and the share each break
+their own tests. docs/OPERATIONS.md says so where it describes the
+print batch.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+76454dc23e9c03b84743f05877baa0a625ef34f8 f4129c01db57256189eb08f144688e85174e1641
+Second payer never billed: the first payer's own group under another name is no second payer's answer (SB18)
+
+The first payer's group answered a service twice under two payer names (a
+payment made twice, a plan's other name), and EMA posted one. The rule took
+the other name's payment, which stands, for another payer's answer, so the
+share the second payer owes was on no list.
+
+Now another payer's payment that stands answers the line only when that
+payer is not of the first payer's group (ema_checks._same_payer, as the
+rule reads EMA's payments and a billed item's answers already). A true
+second policy with the same company is a question for a sample, left as it
+was: EMA's second payer of the first payer's own group is left out, and
+counted (snb_same_payer). A reversal under another id of the same group is
+not changed here. Tests on the three store kinds, with another group's
+payment still answering the line.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+f4129c01db57256189eb08f144688e85174e1641 bdcce240d9a8f2fa9558f46eb63df5c34079f726
+Second payer never billed: every share the rule leaves out is counted with its dollars (other finding 7)
+
+The rule's docstring promised that every line it leaves out is counted in
+meta ema:wiring, and the diagnosis's runs found most of its reasons counted
+nothing: no EMA line and no carrier named, no second payer on file, another
+payer's payment in EMA, self pay, the first payer's own group, the patient
+paid, a share the patient's spending account paid (PR-187), a G2211 or
+99024, a crossover inside its 45 days. An answer by another payer's
+payment on an 835 counted nothing either, and no reason counted its
+dollars.
+
+Now each share the rule leaves out is counted once, under its reason, with
+the share it leaves out (the share the first payer left, less what EMA
+shows the patient paid; the share where EMA's line is not on file):
+snb_no_ema_line, snb_no_second_payer, snb_other_paid_ema,
+snb_second_answered_ema, snb_second_answered_835, snb_self_pay,
+snb_same_payer (snb_second_unknown where EMA's second payer has no group),
+snb_patient_paid, snb_share_offset, snb_g2211_99024, snb_crossover_wait and
+snb_crossover_not_covered, each with its _cents (Detector._snb_left), beside
+snb_medicaid_second and snb_past_limit as before. Counting only: no item
+is made, kept or retired differently. Tests on the three store kinds, one
+case per reason and a listed share counted under none.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+bdcce240d9a8f2fa9558f46eb63df5c34079f726 2cccf3213f9fe24a7d0e1262a22d98e8debde0ac
+Second payer tests: the year-end case is read past the 30 days the practice takes to bill a second payer (SB9)
+
+The SB9 test of a year-end service read its item 26 days after the first
+payer's payment and asked for Work now. The list fixes of 11 Dec (branch
+list/patient, states.second_bill_wait) hold a second payer never billed
+in Waiting until 30 days after that payment, the time the practice takes
+to bill a second payer: merged with them, the test failed for a reason
+that is no fault of the rule it checks (the item was Waiting,
+second_bill_wait, with the right $30). It now reads the item 36 days
+after the payment, so it checks what it is about on this branch and after
+the merge alike (checked on a copy with those commits applied).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+2cccf3213f9fe24a7d0e1262a22d98e8debde0ac a0d190ab09ffd2ea591c3bbc9a49539ec64ea231
+Second payer never billed: a line the first payer recoded is read on EMA's line of the code billed (SB13)
+
+The first payer's 835 names the code it paid (SVC01) and, where it recoded
+the line, the code billed beside it (SVC06). The rule keyed each service by
+the code paid, while EMA's charge holds the code billed, so a recoded line
+found no EMA line and its share was on no list (the first payer's downcode
+item on the line hid it from the audit).
+
+Now the rule keys each service by the code billed, as EMA's charge holds
+it, and the item keeps the code paid (its title names it). Another payer's
+answer naming the code paid with no code billed beside it answers the
+recoded service, unless the first payer answered another service of the
+bill and day billed with that code, or two recoded services were paid as
+it. Where EMA holds no line of the code billed (its charge corrected to the
+code paid after the answer), EMA's line of the code paid stands in, with
+the same two guards, as the rule read it before. A person's billed item is
+found by the code billed, keeps its own line, and is read on its own EMA
+claim's line of either code, for the second payer's answer and the
+patient's payment alike. Tests on the three store kinds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+a0d190ab09ffd2ea591c3bbc9a49539ec64ea231 a6c1f34fa97a6a1f80afca3c1c4e9adae685afaa
+Second payer's own claim: an answer the first payer reversed still makes it a next payer's claim (NEW1)
+
+The review of the NEW1 commit found a hole in it. states.paid_proof marked
+the claim to a next payer only by the first payer's answers that still
+stand. When the first payer reversed its answer after EMA's report read
+the claim's status and paid the claim again (a reprocessing), nothing
+marked the claim as a next payer's any more, and the claim to the second
+payer was closed done 'paid_later_835' on the first payer's new payment:
+the wrong closure NEW1 was meant to stop.
+
+Now an answer the first payer gave by the item's own day makes the claim a
+next payer's whether or not it was reversed since: only the item's own
+payer's payment settles it. The share that sizes the floor is read from
+the answers that stand, else from those reversed. Tests on the three store
+kinds: the reversal and new answer leave the claim item on Work now, and
+the second payer's own payment after them still closes it with its own
+proof.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+a6c1f34fa97a6a1f80afca3c1c4e9adae685afaa e1d9f44f8368ad8b25f7ec97b71f12a127f98617
+Second payer never billed: the item's title names its own code
+
+The title of a SECONDARY_NOT_BILLED item named the code left over from the rule's first pass over every 835 line,
+the last line read (another patient's, as often as not), not the item's own. It now names the item's own code, as
+the rule's other titles do, for a share to bill and for a crossover to chase alike. Found while building SB9.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+e1d9f44f8368ad8b25f7ec97b71f12a127f98617 94c357b51eef25791b12549a2d8866f897f07a77
+Second payer never billed: a bill the map holds only as a conflict finds EMA's line by its posting (SB9, OB6)
+
+Where the claim map pairs no EMA claim with the remittance's bill (the payment voted for another bill than EMA's
+A/R names, so the map keeps the claim only as a conflict), the rule found no EMA line and the share was on no list.
+Now EMA's line is the one on which EMA posted this remittance's own payment: the check matched to the 835's trace,
+the same date, code and amount, from the first payer's group, under the patient's keyed name (or the corrected name
+the 835 gives) where EMA's row has one. For a crossover that names no carrier and whose payment no posting shows,
+the patient's one EMA line of the date and code under the first payer is the line, when that name, date and code
+are one person's. Never the surgery center's facility claim, never a claim the map pairs with another bill, never
+a line two services find. The item says how its line was found (ema_line_found_by).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+94c357b51eef25791b12549a2d8866f897f07a77 5fcfba2f1bf4369f105c6e1c0541a494d707fb55
+Second payer never billed: a namesake's payment no longer answers the line (SB12, OB4)
+
+The rule found the patient's other EMA claims of the date and code by the
+keyed name alone, so another person of the same name, seen that day for
+the same code and paid by another payer (a supplement for a crossover),
+was read as this line's second payer and the share was on no list. The
+other claims are now found by name and date of birth together
+(ema_lines.person, indexed on both store kinds); a line with no birth
+date on file has no other claims found, so its own postings answer it.
+Tests on the three store kinds, with the patient's own other claim still
+answering the line.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+5fcfba2f1bf4369f105c6e1c0541a494d707fb55 a6a3fc84a6e0e5a4e3a47245ac3ffa7b149d362d
+Second payer never billed: a patient's payment on the claim no longer hides the line (SB10)
+
+EMA flags a line when a 'Patient' row was posted on the claim's own link
+(flag 16), and the rule dropped every flagged line, so a share the patient
+paid part of on the claim was on no list. For this rule only, EMA's lines
+now leave out only a product sold on the claim (flag 1): the patient's
+money on the line is read from its pat_paid_joined, and a billed item's
+answer is read on a flagged line too (the patient's other claims and the
+item's own EMA claim when the map no longer pairs it). Tests on the three
+store kinds, with the diagnosis's own case (SB10 with NEW1).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+a6a3fc84a6e0e5a4e3a47245ac3ffa7b149d362d 0a348cbde803af6ba5895dfbc38ae27afd7ca387
+Second payer's own claim: never closed by the first payer's payment (NEW1)
+
+A claim item of the next payer (REJECTED_PRE_PAYER, NOT_SENT or NO_ANSWER
+for the second payer) was closed as paid on the first payer's payment,
+made before that claim was even sent: the share sat on no list, held as
+done. states.paid_proof now dates a claim item with no date of its own
+from the day EMA's report read its status. Once another payer group has
+answered the claim as first payer by that day (a payment, or a share left
+to the patient), only the item's own payer's payment settles it, on an
+835 or in EMA, and with no expected amount it must reach half of the
+share the first payer's answer left. A second payer's earlier answer
+makes no next payer's claim. Tests on the three store kinds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+e32d8a72579a9f75d67981d3fa3755a02916f717 90e4618437f039dda9e54ad6cc7d9d848443aea6
+Money on the table: _whole_checks' docstring wraps its last sentence (NP7, second review nit)
+
+The second review noted a docstring line of about 147 characters (the
+"Returns" sentence of _whole_checks). It is wrapped like the rest. Words only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+90e4618437f039dda9e54ad6cc7d9d848443aea6 a6a6edb04e0280671a790b78ec65ff9d99fb872e
+Docs: Money on the table says a check is one payer's, and when a number is one check (NP7)
+
+OPERATIONS.md's "Each check judged whole" still said a check is everything
+under its number. Since NP7 a number two payers used is two checks, EMA's
+money going to the 835 the ledger matched it to, else to its own payer's
+check. It now says so, and says when the number is judged as one check (EMA
+names a payer neither 835 has, or the ledger matched EMA's check to the other
+payer's 835 by date alone), and when an 835 paid before Production's first
+posting is left out of its check and when it stays (the same day as the
+check's other 835, or an older payment EMA posted in the span).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+a6a6edb04e0280671a790b78ec65ff9d99fb872e 5e11cb5e80c8e754f7f88b7f137cf62a70cb8437
+Money on the table: an older payment EMA posted in the span stays in its check (NP7, second review R)
+
+The second review found the other way NP7 still hid money. A payer paid a
+claim on a paper number three days before Production's first posting, and EMA
+posted it inside the span. The payer used the number again weeks later for
+another claim, which EMA posted $40 short. EMA's two postings under the number
+and payer are one check of EMA's, matched to the newer 835. The audit left the
+older 835 out of the check (paid before Production's first posting, named by
+no EMA check), but EMA's money for it stayed: the check read $60 over, and
+the $40 went to the "posted to other lines" row instead of money to post. C4
+reads that check as over too, so no list showed it.
+
+Now, when EMA's money for a check was first posted more than 3 days before
+its first 835 that stays was paid (C4's window for a payment's postings opens
+3 days before it), that posting is an older payment's, made in the span: the
+835s left out that it can be, those paid in the 45 days before it (C1's window
+for a payment and its posting), stay in the check. The posting is read from
+the EMA checks whose money goes to that check, as the money itself is: another
+payer's early posting under the same number keeps none of this payer's 835s.
+
+Narrower than the review's candidate, which kept every older 835 of the number
+once any EMA check of it was posted early. Two guards show why: a year-old use
+of the number, posted long before Production's span, and another payer's early
+posting under the number, each turned a $40 posting to move into money to post
+under that candidate. The older 835 stays counted unchecked, as before.
+
+Tests: tests/test_audit_unposted_more.py, the review's case and the year-old
+guard on the file store, the compact store and its image; hand-built cases for
+3 and 4 days before, the 45-day window and another payer's early posting.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+5e11cb5e80c8e754f7f88b7f137cf62a70cb8437 c0ff405ae7f67bcb15d2588c0186936e52863cb1
+Money on the table: a check the ledger matched to another group's 835 makes its number one check (NP7, second review Q1)
+
+The second review found a way the split by payer still hid money. A company's
+Medicare Advantage plan paid one claim on a paper number, and another payer
+paid a claim under the same number days later, which EMA never posted. EMA
+posted the plan's payment naming the plan as EMA spells it: the same company's
+plan, but another payer group by its exact name. The ledger takes an 835 of
+EMA's own group first; finding none, it took the newest 835 of the number, the
+other payer's, by date alone. The audit trusted that match: EMA's money for the
+plan paid the other payer's check in full, and the other payer's payment,
+which EMA never posted, went to the "posted to other lines" row. No list and no
+gap showed it (C4 reads that check as over too).
+
+Now the number is also judged as one check, with all of EMA's money under it,
+when an EMA check under it was matched (by the ledger, or by C1's pair) to an
+835 of a group other than the one it names: that match was made by date alone,
+so whose check EMA posted cannot be told. A check matched to its own group's
+835 keeps the split by payer.
+
+Tests: tests/test_audit_unposted_more.py, the review's case with two invented
+company names and a guard with EMA spelling the plan as the 835 does, on the
+file store, the compact store and its image; the hand-built test of a match to
+the other payer's 835 is turned round, as the review asked (it hid $60), with
+a guard where EMA names the matched 835's group.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+c0ff405ae7f67bcb15d2588c0186936e52863cb1 d4c723a43c6e0f5b77d0eff0f7046d2c91057d58
+Money on the table: the bill-by-bill comparison's docstring names the copies it leaves out (NP8 (3), review)
+
+_bill_postings leaves out every remittance in `info`, which now holds the
+copies _non_copies finds (a 'NON' or $0 remittance the ledger gave EMA's check
+beside its funded twin) as well as the informational remittances no EMA check
+names. Its docstring said only the second; it now says both. No change in what
+the audit counts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+d4c723a43c6e0f5b77d0eff0f7046d2c91057d58 e8bff7e6aea34cb74f6b8fa63039fe06f0ecbf61
+Money on the table: a copy the ledger gave EMA's check is no money and no part of the check (NP8 (3), review)
+
+The review of the NP8 (3) follow-up found the case its test did not reach.
+When a payer's 'NON' or $0 remittance and its funded 835 share a check number,
+a payer group and a day, the ledger (ema_ledger._marks) breaks the tie by the
+lower transaction key, which comes from the file's hash: about half the time
+EMA's check goes to the copy. The audit then took the copy as the check EMA
+posted (no longer informational, a member of the check judged whole) and the
+funded 835 as a check EMA never posted. A check EMA posted in full looked short
+by what the copy reported, so a posting EMA made on the wrong claim was
+counted as money to post, a gap no item holds; and the same payer's copy of the
+very payment made the row show it paid twice, a refund that is not owed.
+
+Now a remittance the ledger matched an EMA check to that moved no money ('NON'
+or a $0 deposit, no recovery took any) beside a funded remittance of the same
+check number and payer group, paid within a month of it (ema_checks.COPY_DAYS),
+is that check's copy (_non_copies): it is no bill's 835 money and no part of
+any check, and the funded remittance is the check EMA posted, judged as one
+(so money it left short is posted short, never 'not posted'). A remittance a
+recovery took money from, another payer group's payment under the number, or
+the same payer's from more than a month before, is no copy: a paper check EMA
+posted under a 'NON' remittance's own number stays its bill's, as before.
+
+Tests: tests/test_audit_unposted_more.py (the review's two worlds, the check
+posted short, and three guards), on the file store, the compact store and its
+image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+e8bff7e6aea34cb74f6b8fa63039fe06f0ecbf61 a7e56e19bcd390146b5f5b6d18e73f87ce0d989f
+Money on the table: a check with no trusted link reads its payment's own fee as C4 does (NP12, review)
+
+The review of NP12 found the fee left out for a check whose payment has no
+link the audit trusts (one bill's link in conflict, or the ASC's facility
+claim). Such a check is capped at what it is short by, and C4's claim-by-claim
+reading, which takes a shortfall no larger than the payment's own fee as the
+fee, is not read for it. Since NP12 gave up C4's 0.5% share, a vendor's fee of
+any size above $1 on such a check was counted as money to post: money that
+never arrived.
+
+Now the payments of a check with no trusted link have their own fees read as
+C4 reads them (ema_checks._trace_fees: a PLB CS or AH naming no claim). What the
+check is short by beyond what its linked payments are missing (C4's reading of
+those), less the payer's own recoveries (NP11), is the fees when it is no
+larger than the fees and $1: explained, never money to post. A larger
+shortfall is not the fee and stays whole, as C4 reads it; a linked payment's
+missing money is never taken for another payment's fee; and the cap is never
+more than the check is short by. A read that fails is logged and reads no fee.
+
+Tests: tests/test_audit_unposted_more.py (the review's $40 fee on the big check
+with one bill's link in conflict, a smaller fee that explains nothing, and a
+check split over a linked payment and one with a fee), on the file store, the
+compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+a7e56e19bcd390146b5f5b6d18e73f87ce0d989f 48080f00c5b1092d71eb733dad1b9731da1b6130
+Money on the table: a number two payers used, whose EMA check names neither, is one check (NP7, review)
+
+The review of NP7 found a way the split by payer hid money the audit used to
+count. Two payer groups' 835s carry one check number, and EMA's check under it
+names a payer group neither 835 has: say the company on one 835 and its
+Medicare Advantage plan in EMA. The ledger then chooses between the two 835s by
+date alone (the newest), and _whole_checks trusted that match first: EMA's
+money for the first payer paid the second payer's check in full, and the
+second payer's payment, which EMA never posted, went to the posted-elsewhere
+row instead of money to post.
+
+Now, when an EMA check under a number (reached by the ledger's match, C1's
+pair, or the number itself) names a payer group that none of the number's
+checks has, and the number holds two or more payer groups, the number's 835s
+are judged as one check, keyed (number, '*'), with all of EMA's money under
+it, as before checks were split by payer. Everywhere else the split by payer
+holds: a number one payer group used keeps its group's key, and an EMA check
+naming one of the number's groups is judged as before. EMA's checks are read
+once for this and for the money under each check.
+
+Tests: tests/test_audit_unposted_more.py (the review's case with the company's
+plan and with another group, its control, the three ways EMA's check reaches
+the number, and a one-payer guard), on the file store, the compact store and
+its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+48080f00c5b1092d71eb733dad1b9731da1b6130 a0c28dd8b6e7f2439da6990c1f40c68cf751cc26
+Tests: the unposted tests say what NP6b counts in plain words
+
+The summary of NP6b at the top of tests/test_audit_unposted_more.py now says
+what the rule does: a claim of a payment EMA never posted that Production cannot
+show cannot be checked, and its money is counted unchecked. No test changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+a0c28dd8b6e7f2439da6990c1f40c68cf751cc26 16956a8333ab6ae8771d97577208e841d7a31921
+Money on the table: a remittance that moved no money is no part of a check judged whole (NP8 (3), review)
+
+The review of NP8 (3) found one place the fix did not reach. The audit's
+whole-check reading (selfcheck._whole_checks) still summed every 835 under a
+check's number and payer, so a 'NON' or $0 remittance the payer sent under the
+number of its own funded check made that check look short by money that never
+came: a posting EMA made on the wrong line of a check it posted in full was
+counted as money to post, a gap no item holds.
+
+Now a remittance that moved no money (no recovery took it, no EMA check under
+its number) is no part of any check judged whole, as it is no part of any
+bill's comparison.
+
+Tests: tests/test_audit_unposted_more.py, on the file store, the compact store
+and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+16956a8333ab6ae8771d97577208e841d7a31921 81240e847d69d5fd3387393b4c916a2cd4b6651e
+Money on the table: a check with no trusted link nets the payer's own recovery as C4 does (NP11)
+
+A payment that adds money to its own claim's line (a negative CAS) and keeps it
+back on the same remittance (a PLB of a recovery reason, WO, 72, FB...) is C4's
+P4: EMA's posting of the deposit is the whole payment. The audit's whole-check
+reading netted it only for a payment whose bills all have a link it trusts,
+through C4's claim-by-claim reading. With no such link (a link in conflict, or
+a bill EMA has no line for), the check was capped at what it paid: the money
+added and kept back stayed money to post, a gap held by the item C4 had set
+done (posted net of its own offset), and a check EMA never posted counted the
+whole line where C4 lists the deposit.
+
+Now such a check is capped at what it is short by less that money, read by C4's
+own claim-by-claim reading (ema_checks._claims_unposted: the amounts matched to
+$1, or the recovery naming the payment's own claim, never more than the payer
+kept, and never once the payer answered the bill again), only for payments with
+a recovery that took money. The money is explained, never to post. Items RemitWatch
+set done still hold nothing: they are the disagreements the audit shows.
+
+Tests: tests/test_audit_unposted_more.py, on the file store, the compact store
+and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+81240e847d69d5fd3387393b4c916a2cd4b6651e 74240ad5c8bb64ab77728197ee33d9ee8d00cb1b
+Money on the table: a payment for a service Production cannot show is counted unchecked (NP6b)
+
+The audit counted a check EMA never posted as money to post whenever the payment
+fell inside the span of EMA's checks, even for a service EMA's Production report
+does not hold: a service before or after the report's service dates, or one
+whose report was made before EMA could have posted the check. Detection (C4)
+stays silent on such a payment, since the report cannot show EMA's lines for it;
+the audit counted a gap no item holds, for money EMA may well have posted.
+
+Now each claim of such a check is read as C4 reads a payment
+(ema_checks._remit_covered), claim by claim: it is checked when its service
+dates (its statement dates, else its lines' first and last) are in a current
+service-date box reported at least 21 days after the payment, or when the
+posted-date boxes cover the payment. Any other claim's money is counted with
+the payments that could not be checked (the not_posted row's unchecked figures),
+once per payment, and is left out of its bill's comparison. A store with EMA's
+checks and no Production file on file is judged as before.
+
+Tests: tests/test_audit_unposted_more.py, on the file store, the compact store
+and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+74240ad5c8bb64ab77728197ee33d9ee8d00cb1b 8476f3297701b18bb01990ab1c728edee2d1595f
+Money on the table: a takeback named by the payer's claim number takes the payment back (NP8 (4))
+
+The audit read a payer's takeback (PLB) only when its reference held a claim
+id. A payer that names the claim by its own claim number (CLP07), as
+detection's ledger reads it, left the payment it took back counted as money
+to post. On a bill EMA has no line for, no takeback was read at all, even one
+naming the claim id.
+
+Now a reference that holds no claim id names the claim whose payer's claim
+number it is (the whole reference, or a word of it of six characters or more,
+in any case), when that payer's number is on exactly one claim id on file. A
+number on two claims, another payer's number, or two words naming two claims
+name nothing, and the money stays counted. On a bill EMA has no line for, a
+takeback naming its claims takes from the money to post as the comparison of
+a bill EMA has lines for takes it: first from what the checks EMA posted paid
+the bill, then from the smallest service, so the largest keeps its money.
+
+Tests: tests/test_audit_unposted_more.py, on the file store, the compact store
+and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+8476f3297701b18bb01990ab1c728edee2d1595f 3b95670de792cb94a17769d78661c563676fb7a9
+Money on the table: a remittance that moved no money funds nothing unless a recovery took it (NP8 (3))
+
+A 'NON' or $0 remittance now counts as money moved only when a PLB of a
+recovery reason (C4's OFFSET_PLB: WO, 72, FB...) took some, as C4 reads
+it. Any other adjustment on it (a CS, a vendor's fee) is the
+administrator's report too. A remittance its adjustments took below $0
+still moved money, whatever their reason. The method is read in
+capitals, as C4 reads it.
+
+A remittance that moved no money, and that no EMA check was matched
+to, is no bill's 835 money either: the bill-by-bill comparison leaves
+it out. Its claims were paid, if at all, on another 835, whichever
+payer sent it, so it no longer makes EMA's posting of that one look
+short, paid twice or posted elsewhere, and an informational reversal
+no longer hides another bill's short posting.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+3b95670de792cb94a17769d78661c563676fb7a9 2758f38bf2c408ab412d1e875a5a958b89cb3688
+Money on the table: only an item that asks for the posting lists or names money to post (NP-L)
+
+The audit read a line of money to post through its service's items first. An item of
+another kind on the same service, such as a short payment's in Work now, counted the
+line as listed although no item asked anyone to post it; an item of another kind
+RemitWatch had set aside by itself was the item the gap named.
+
+Now the line is listed and named only by an item of the posting kind: the items of the
+835 payments that paid it first, then a REMIT_NOT_POSTED item named by its service. A
+person's or the owner's decision on any item of the service still holds it (the
+decision owns the service's money, as the figures of two kinds on one service already
+show). Other kinds of money are read as before.
+
+Tests: tests/test_audit_unposted_more.py, on the file store, the compact store and
+its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+2758f38bf2c408ab412d1e875a5a958b89cb3688 b9f6049730d6d55ba5c86edd0f6555f28cc29f8e
+Money on the table: a large check posted a visit short keeps that money to post (NP12)
+
+The audit judged a check posted in full when EMA held it within max($1, 0.5%), C4's
+tolerance. On a $10,000 check that lets $50 pass: a whole visit EMA posted nowhere
+was put in the note of money posted to other lines of the check, and no gap was
+counted.
+
+Now a check is posted in full only within $1, or when EMA posted it over. A check
+short by more is judged as one posted short: its short line keeps what the check is
+short by (less what its claims explain, such as the payment's own fee), and only
+what EMA posted over the 835 on the check's other bills goes to the posted-elsewhere
+note. Under $1 is still rounding.
+
+Tests: tests/test_audit_unposted_more.py, on the file store, the compact store and
+its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+b9f6049730d6d55ba5c86edd0f6555f28cc29f8e 0a348cbde803af6ba5895dfbc38ae27afd7ca387
+Money on the table: a check is one payer's when the audit judges it whole (NP7)
+
+The audit's whole-check reading (selfcheck._whole_checks) summed every 835 under a
+check number and every EMA check of that number. A paper number another payer used,
+or one this payer used again a year before, made a check EMA posted in full look
+short, and the money EMA posted to the wrong claim of it stayed a gap.
+
+Now a check is keyed by its number and the payer group (ema_reports' groups for the
+835's payer name and EMA's, compared by company where the two can spell a product
+apart). EMA's money under the number goes to the 835 the ledger matched it to (or
+C1's pair), else to the check of its own payer group, else to the number's only
+check. An 835 paid before Production's first posting that no EMA check names is
+left out (the audit already counts it unchecked), unless an 835 of the check that
+stays was paid the same day: one check split over two 835s stays one check.
+
+Tests: tests/test_audit_unposted_more.py, on the file store, the compact store and
+its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
 
 e16a5f42e98058bd8ccac9972b0363df7e1da5e9 a916d624771311b255a8b174309a6894412769d7
 Money on the table: a test that another payer's first answer onto the deductible is the patient's, beside a second payer's

@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 19:10:55 +0000
+Subject: [PATCH 2/4] The fax from an appeal's panel goes until the appeal's
+ own last day, never the corrected claim's
+
+The send from an item's panel lets one item a person sends go until the payer's own limit, and
+it read that limit from the legal_deadline column. For an appeal whose payer takes a corrected
+claim later, that column keeps the corrected-claim limit. On the stored row of the run before
+(no analysis since), the day after the appeal's own last day, "Fax it to the payer" would still
+have faxed an appeal the payer no longer takes, up to the corrected-claim limit months later
+(found beside the release review's story_export-1).
+
+Now, for an appeal keeping its payer's corrected-claim limit (legal_route process 'corrected'),
+the send reads the appeal's own last day (own_limit): it goes on that day and is held the day
+after ("Not sent: the payer's own limit closed on ..."). A corrected claim's item keeping its
+payer's dispute window keeps that window, since what is faxed past its limit is the dispute.
+docs/OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |  2 +-
+ remitwatch/api.py                  |  9 ++++++++-
+ tests/test_appeal_own_limit_row.py | 18 ++++++++++++++++++
+ 3 files changed, 27 insertions(+), 2 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 8e668ebcadc5f2009580f0869c860ee234a3e34f..d76ad288eaae85317e6b8300a044f744ae0a3740 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1671,7 +1671,7 @@ Each finding shows its filing date and where the window comes from. Read in the
+ 
+ A claim fixed and sent again runs on a different clock from an appeal. Where the payer publishes it, the finding's date is that clock: Medicare Part B takes no corrected claims, so a clerical error (a wrong or missing modifier or code) is fixed by a reopening within one year of the remittance, information or records the claim lacked go in a redetermination within 120 days (a reopening takes no documents), and a claim returned as unprocessable (remark MA130, on the line or the claim) needs a new claim within one calendar year of the date of service; the instructions on the item say which; Humana Medicare Advantage takes a corrected claim within one year (its tip sheet counts from the original determination, its manual's filing limit from the date of service, so the earlier date is shown); Anthem Medicare Advantage within 365 days of the date of service; Humana's Kentucky Medicaid plan within 365 days of the date of service (marked not confirmed, because the remittance does not say whether the member is in the Kentucky or the Indiana plan, and Indiana's limits are shorter). For other payers the participation agreement sets the corrected-claim limit, usually counted from the date of service and often 90 days, so the finding keeps the appeal date, says so, and counts on the Data tab as resting on a window not yet confirmed. UHC Integrated Services (Wausau) is treated like UMR: UnitedHealthcare's 12 months, not confirmed for the plan itself. A participation agreement can set different periods for anything here, so treat the dates as estimates. To change a window, edit `APPEAL_RULES` or `CORRECTED_RULES` in `remitwatch/codes.py`.
+ 
+-A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. Once our target has passed, its Due column, the export's "File by" and Ask name the payer's own last day for the appeal as the last chance, as the item box does, never the corrected-claim limit, which stays the day every count dates the item by. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day (the export's "File by" is the same day, and its "What to do" the corrected claim), and its next step says not to appeal and what the corrected claim changes. "Fax it to the payer" holds it: no appeal is faxed for it. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. For a procedure the payer put inside another surgery's global period (CO-97 with N525, or with M144 after an earlier surgery on file), it is modifier 79, never 59 or XS, as the appeal argued; for a procedure bundled into a service of the same day, it is XS (or 59) where the note shows a separate lesion or site. The item's last day is the same as before.
++A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. Once our target has passed, its Due column, the export's "File by" and Ask name the payer's own last day for the appeal as the last chance, as the item box does, never the corrected-claim limit, which stays the day every count dates the item by. The day after it, "Fax it to the payer" sends no appeal, even before the next analysis. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day (the export's "File by" is the same day, and its "What to do" the corrected claim), and its next step says not to appeal and what the corrected claim changes. "Fax it to the payer" holds it: no appeal is faxed for it. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. For a procedure the payer put inside another surgery's global period (CO-97 with N525, or with M144 after an earlier surgery on file), it is modifier 79, never 59 or XS, as the appeal argued; for a procedure bundled into a service of the same day, it is XS (or 59) where the note shows a separate lesion or site. The item's last day is the same as before.
+ 
+ The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance; Humana Medicare Advantage takes a corrected claim within one year of the date of service and a claim dispute within 18 months of its answer). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. A person's Started keeps the dispute, dated by the dispute window, after the next analysis too: its step, its packet, its kind of work in every list and count, the export's What to do, its File by and the fax from its panel stay the dispute's (the review of 14 Dec 2026). The same holds the other way round, for an appeal's denial a person started past its window to appeal (a corrected claim), and under the other rules that keep a denial's own work (a person's reopen, a follow-up date with nothing sent since the answer, a claim sent again unchanged, and traditional Medicare's own denial that another payer answered: its kind of work, packet, What to do and fax follow its later window too). For an item a biller files, the export's File by is the day the row's Due column shows: our target while it is open, then the payer's own limit, then a later window still open, whatever rule keeps the item on Work now (for an item let go under the owner's skin substitute policy, the last day still open); once every window has closed, the last of them. Two rows differ, by design: an item waiting on the payer with a follow-up date shows that date in its Due column, while its File by stays the day to file by; and a routine-rate review (the owner's work) is dated in the export by the first of its claims still open, which its row shows only when the Worklist is filtered by a deadline (without one, the row shows the review's own date). Where that corrected-claim limit is an estimate, not confirmed for the payer (for example a guide's example of an agreement's limit, marked "not confirmed" in the filing window), the step and the export say so: if the participation agreement allows a corrected claim later, send one instead. Where the limit on file only stands in for the participation agreement's own, which is not on file (UnitedHealthcare's and the Federal Employee Program's, marked `agreement` in `CORRECTED_RULES`: the date shown is a common 90 days), the step says that too, and asks first to check the agreement: if its limit has not passed, send the corrected claim with the fix; if it has, the dispute (the review of 11 Dec 2026). Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. A visit with modifier 57 beside a 90-day procedure is disputed as billed where the note records the decision to operate at that visit, or with modifier 25 in place of 57 where it shows a separate problem instead. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79; modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period; modifier 25 added to a visit billed with no modifier beside a same-day procedure, or 24 for a post-op visit with no procedure that day, only where the note shows a problem unrelated to the surgery; or what a missing-information remark says the claim lacked: the diagnosis of the condition treated, listed first (remark M76 or MA65, among others; the step, the letter and the export read one table of these remarks), the billing provider's taxonomy, or the referring or ordering provider's name and NPI. Its packet and the export say the same, and the packet never says the claim was billed correctly. A remark that asks only for records is disputed as billed, with the records. The item's last day is the same as before. Traditional Medicare (a claim returned as unprocessable, MA130, has no appeal rights) keeps its own routes, and a payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before. An item analysed before detection kept which route its last day belongs to is read the same way from the payer's rules.
+ 
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index a9de589069e4ab53790659e54f513072e986049a..8b304130dd98e51ea7780739bb61ac2e22dee688 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -6654,7 +6654,14 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
+     # the safe date (appeal_deadline) is what a bulk send keeps to (BULK_RULE); one item a person sends goes until the last
+     # window closes: the payer's own limit (legal_deadline) when it is later (orchestrator decision 2)
+     today = _day(0)                 # open until midnight where the practice is
+-    last = max((d for d in ((f.get("appeal_deadline") or "")[:10], "" if body.get("bulk") else (f.get("legal_deadline") or "")[:10]) if d), default="")
++    from .states import legal_route
++    own_limit, later = (f.get("legal_deadline") or "")[:10], legal_route(f)
++    if later and later.get("process") == "corrected":
++        # an appeal whose payer's corrected-claim limit is the day kept: the appeal goes until its own last day only, never
++        # up to the corrected claim's (the release review, story_export-1); past it only a corrected claim can go. A corrected
++        # claim's item keeping its payer's dispute window keeps it: what is faxed past its limit is that dispute
++        own_limit = str(later.get("own_limit") or "")[:10]
++    last = max((d for d in ((f.get("appeal_deadline") or "")[:10], "" if body.get("bulk") else own_limit) if d), default="")
+     if last and last < today:
+         which = "the payer's own limit" if last != (f.get("appeal_deadline") or "")[:10] else "its filing window"
+         return held("expired", f"Not sent: {which} closed on {last}.")
+diff --git a/tests/test_appeal_own_limit_row.py b/tests/test_appeal_own_limit_row.py
+index 12fe2dc07bdfdc765e634cab3d494fa6aeb88ff5..5fe8ad2886d63b3c4d7ae88f9463b6bc592e6f22 100644
+--- a/tests/test_appeal_own_limit_row.py
++++ b/tests/test_appeal_own_limit_row.py
+@@ -171,3 +171,21 @@ def test_the_lists_sql_reads_the_items_own_last_day_as_row_legal_does(tmp_path):
+     # with an alias, as a join reads it
+     assert conn.execute(f"SELECT {states.row_legal_sql('x')} FROM findings x WHERE finding_id = 'a'").fetchone()[0] == "2026-09-12"
+ 
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++@pytest.mark.parametrize("day, sent", [("2026-09-12", True), ("2026-09-13", False)], ids=["own_last_day", "day_after"])
++def test_the_fax_from_the_panel_sends_the_appeal_until_its_own_last_day_only(host, day, sent, tmp_path, monkeypatch):
++    """The send from the item's panel (one item a person sends goes until the payer's own limit) read the column too: on the
++    stored row of the run before, the day after the appeal's own last day, it would have faxed an appeal the payer no longer
++    takes, up to the corrected-claim limit. It goes on the appeal's own last day (here it stops only at the payer's fax
++    number, which nobody has saved) and is held the day after, before the next analysis makes the item a corrected claim."""
++    from tests.test_dispute_after_corrected_limit import _send
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _postop_visit(w)
++    w.run(today=BETWEEN)
++    f = _item(w)
++    r = _send(_send_site(w, host, tmp_path, monkeypatch, day), f["finding_id"])
++    if sent:
++        assert (r["status"], r["kind"], r["code"]) == ("held", "note", "no_number"), r
++    else:
++        assert (r["status"], r["code"], r["reason"]) == ("held", "expired", "Not sent: the payer's own limit closed on 2026-09-12."), r
+-- 
+2.43.0
+

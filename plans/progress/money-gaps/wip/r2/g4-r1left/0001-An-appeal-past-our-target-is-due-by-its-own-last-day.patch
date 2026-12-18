@@ -1,0 +1,307 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 19:08:45 +0000
+Subject: [PATCH 1/4] An appeal past our target is due by its own last day in
+ the row, the export and Ask
+
+Some plans take an appeal within a few months of the remittance and a corrected claim within a
+year of the date of service. Detection keeps the corrected-claim limit in the item's
+legal_deadline column and the appeal's own last day in its evidence (legal_route, own_limit).
+Between our target and that day the drawer said "the payer's own limit is Sep 12, 2026: send it
+now", but the Work row said "Appeal by Apr 1, 2027, 224 days left, last chance", the export's
+File by was Apr 1, 2027 (sorted to the end) and Ask said 224 days. A biller working from the
+row, the export or Ask let the appeal's 23 days pass (the release review, story_export-1).
+
+Now every reader of a row names the payer's own limit for the item's own request:
+states.row_legal (Ask's item, api_chat.due_words and day_fields) and states.row_legal_sql, which
+the lists, both exports and Ask's lists serve as the row's legal_deadline. The lists still sort
+and filter by the stored column, and the corrected-claim limit stays the money's last day
+(closes_on, states.last_day). The day after the appeal's own last day the row reads the
+corrected-claim limit as a late window, as before. docs/OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |   2 +-
+ remitwatch/api.py                  |   6 +
+ remitwatch/api_chat.py             |   7 +-
+ remitwatch/states.py               |  26 +++++
+ tests/test_appeal_own_limit_row.py | 173 +++++++++++++++++++++++++++++
+ 5 files changed, 211 insertions(+), 3 deletions(-)
+ create mode 100644 tests/test_appeal_own_limit_row.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index b30599cbf1833b87c02c12735e01a6388a3fba73..8e668ebcadc5f2009580f0869c860ee234a3e34f 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1671,7 +1671,7 @@ Each finding shows its filing date and where the window comes from. Read in the
+ 
+ A claim fixed and sent again runs on a different clock from an appeal. Where the payer publishes it, the finding's date is that clock: Medicare Part B takes no corrected claims, so a clerical error (a wrong or missing modifier or code) is fixed by a reopening within one year of the remittance, information or records the claim lacked go in a redetermination within 120 days (a reopening takes no documents), and a claim returned as unprocessable (remark MA130, on the line or the claim) needs a new claim within one calendar year of the date of service; the instructions on the item say which; Humana Medicare Advantage takes a corrected claim within one year (its tip sheet counts from the original determination, its manual's filing limit from the date of service, so the earlier date is shown); Anthem Medicare Advantage within 365 days of the date of service; Humana's Kentucky Medicaid plan within 365 days of the date of service (marked not confirmed, because the remittance does not say whether the member is in the Kentucky or the Indiana plan, and Indiana's limits are shorter). For other payers the participation agreement sets the corrected-claim limit, usually counted from the date of service and often 90 days, so the finding keeps the appeal date, says so, and counts on the Data tab as resting on a window not yet confirmed. UHC Integrated Services (Wausau) is treated like UMR: UnitedHealthcare's 12 months, not confirmed for the plan itself. A participation agreement can set different periods for anything here, so treat the dates as estimates. To change a window, edit `APPEAL_RULES` or `CORRECTED_RULES` in `remitwatch/codes.py`.
+ 
+-A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day (the export's "File by" is the same day, and its "What to do" the corrected claim), and its next step says not to appeal and what the corrected claim changes. "Fax it to the payer" holds it: no appeal is faxed for it. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. For a procedure the payer put inside another surgery's global period (CO-97 with N525, or with M144 after an earlier surgery on file), it is modifier 79, never 59 or XS, as the appeal argued; for a procedure bundled into a service of the same day, it is XS (or 59) where the note shows a separate lesion or site. The item's last day is the same as before.
++A denial to appeal that a corrected claim can also fix (an authorization number, the clinician's enrollment, an add-on's main procedure, a modifier, the diagnosis pointed to a visit), at a payer whose corrected-claim limit runs past its window to appeal (for example 90 days from the remittance to appeal, and a corrected claim within 365 days of the date of service). Until the window to appeal closes, the item is appealed as usual. Once our target has passed, its Due column, the export's "File by" and Ask name the payer's own last day for the appeal as the last chance, as the item box does, never the corrected-claim limit, which stays the day every count dates the item by. After that, only a corrected claim can go, so the item is not appealed: it stays on Work now until the corrected-claim limit, its kind of work is "Fix and resubmit" in every list, count and export, its Due column says "Correct by" that day (the export's "File by" is the same day, and its "What to do" the corrected claim), and its next step says not to appeal and what the corrected claim changes. "Fax it to the payer" holds it: no appeal is faxed for it. For a visit inside a surgery's global period (billed with modifier 24), that is the diagnosis of an unrelated problem pointed to the visit; a wound check or suture removal is let go. For a procedure the payer put inside another surgery's global period (CO-97 with N525, or with M144 after an earlier surgery on file), it is modifier 79, never 59 or XS, as the appeal argued; for a procedure bundled into a service of the same day, it is XS (or 59) where the note shows a separate lesion or site. The item's last day is the same as before.
+ 
+ The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance; Humana Medicare Advantage takes a corrected claim within one year of the date of service and a claim dispute within 18 months of its answer). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. A person's Started keeps the dispute, dated by the dispute window, after the next analysis too: its step, its packet, its kind of work in every list and count, the export's What to do, its File by and the fax from its panel stay the dispute's (the review of 14 Dec 2026). The same holds the other way round, for an appeal's denial a person started past its window to appeal (a corrected claim), and under the other rules that keep a denial's own work (a person's reopen, a follow-up date with nothing sent since the answer, a claim sent again unchanged, and traditional Medicare's own denial that another payer answered: its kind of work, packet, What to do and fax follow its later window too). For an item a biller files, the export's File by is the day the row's Due column shows: our target while it is open, then the payer's own limit, then a later window still open, whatever rule keeps the item on Work now (for an item let go under the owner's skin substitute policy, the last day still open); once every window has closed, the last of them. Two rows differ, by design: an item waiting on the payer with a follow-up date shows that date in its Due column, while its File by stays the day to file by; and a routine-rate review (the owner's work) is dated in the export by the first of its claims still open, which its row shows only when the Worklist is filtered by a deadline (without one, the row shows the review's own date). Where that corrected-claim limit is an estimate, not confirmed for the payer (for example a guide's example of an agreement's limit, marked "not confirmed" in the filing window), the step and the export say so: if the participation agreement allows a corrected claim later, send one instead. Where the limit on file only stands in for the participation agreement's own, which is not on file (UnitedHealthcare's and the Federal Employee Program's, marked `agreement` in `CORRECTED_RULES`: the date shown is a common 90 days), the step says that too, and asks first to check the agreement: if its limit has not passed, send the corrected claim with the fix; if it has, the dispute (the review of 11 Dec 2026). Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. A visit with modifier 57 beside a 90-day procedure is disputed as billed where the note records the decision to operate at that visit, or with modifier 25 in place of 57 where it shows a separate problem instead. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79; modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period; modifier 25 added to a visit billed with no modifier beside a same-day procedure, or 24 for a post-op visit with no procedure that day, only where the note shows a problem unrelated to the surgery; or what a missing-information remark says the claim lacked: the diagnosis of the condition treated, listed first (remark M76 or MA65, among others; the step, the letter and the export read one table of these remarks), the billing provider's taxonomy, or the referring or ordering provider's name and NPI. Its packet and the export say the same, and the packet never says the claim was billed correctly. A remark that asks only for records is disputed as billed, with the records. The item's last day is the same as before. Traditional Medicare (a claim returned as unprocessable, MA130, has no appeal rights) keeps its own routes, and a payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before. An item analysed before detection kept which route its last day belongs to is read the same way from the payer's rules.
+ 
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index 50eb8fe5c5f4699c12200e50a24df26ecf557bff..a9de589069e4ab53790659e54f513072e986049a 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -836,6 +836,12 @@ def _finding_cols() -> str:
+     if "service_family" in have:
+         # the family the filters count it under (_family_expr): a stored value that is no family is none, as NULL is
+         cols[cols.index("service_family")] = f"NULLIF({_family_expr(have)}, 'unlabeled') AS service_family"
++    if {"legal_deadline", "evidence", "actionable"} <= have:
++        # the payer's own limit for the item's own request, never another request's later limit the column keeps (an
++        # appeal's corrected-claim limit): the row's Due cell, the export's File by and Ask name it (states.row_legal). The
++        # lists still sort and filter by the stored column (an ORDER BY or WHERE expression reads the table's column first)
++        from .states import row_legal_sql
++        cols[cols.index("legal_deadline")] = f"{row_legal_sql()} AS legal_deadline"
+     return ", ".join(cols)
+ 
+ 
+diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
+index 759eeff0541ca91bfa23138415171b17d7f9d68b..2dc0a311a1a310b4ba117f05abf5b0140aeaaf11 100644
+--- a/remitwatch/api_chat.py
++++ b/remitwatch/api_chat.py
+@@ -492,7 +492,9 @@ def due_words(f: dict) -> Optional[str]:
+     """The Due cell of an item's row, as the Worklist draws it (static/desk.js dueOf), with days in place of dates: a
+     waiting item by its follow-up day; an item past its own date and the payer's limit by the later window it is open
+     under, marked late; else the day to act by, the payer's own limit as the last chance, or the window closed."""
+-    own, legal, closes = f.get("next_deadline") or f.get("appeal_deadline"), f.get("legal_deadline"), f.get("closes_on")
++    from .states import row_legal
++    # the payer's own limit for the item's own request (states.row_legal), never another request's later limit
++    own, legal, closes = f.get("next_deadline") or f.get("appeal_deadline"), row_legal(f), f.get("closes_on")
+     if f.get("work_state") == "waiting" and f.get("follow_up_on"):
+         n = _days_left(f["follow_up_on"])
+         return None if n is None else ("Follow up: due now" if n <= 0 else f"Follow up {_when_words(n)}")
+@@ -528,8 +530,9 @@ def due_words(f: dict) -> Optional[str]:
+ def day_fields(f: dict) -> dict:
+     """An item's days, as the lists and the item's panel give them (one helper, so the list and the item cannot drift
+     apart): days from today to each day the store keeps, and the Due cell in words (due_words)."""
++    from .states import row_legal
+     return {"days_left": _days_left(f.get("next_deadline") or f.get("appeal_deadline")),
+-            "last_day_days": _days_left(f.get("legal_deadline")), "due_days": _days_left(f.get("closes_on")),
++            "last_day_days": _days_left(row_legal(f)), "due_days": _days_left(f.get("closes_on")),
+             "late_window_days": _days_left(f.get("late_until")), "late_window_kind": f.get("late_kind") or None,
+             "follow_up_in_days": _days_left(f.get("follow_up_on")), "due": due_words(f)}
+ 
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index a0375142cac0b0df53c9df7312d2f1b542e167a1..ec9c0212830a241020159252d6f35ba3dbd1084d 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -3289,6 +3289,32 @@ def legal_route(f: dict) -> dict | None:
+     return later if f.get("legal_deadline") and str(f["legal_deadline"])[:10] == str(later.get("date") or "")[:10] else None
+ 
+ 
++def row_legal(f: dict) -> str | None:
++    """The payer's own limit for the item's own request, as a row names it beside our target (the Work row's Due cell, the
++    export's File by, Ask's Due words): legal_deadline, or, where that column keeps another request's later limit
++    (legal_route), the item's own request's last day (own_limit, None for none), as _decide reads it. An appeal past its own
++    last day cannot go, whatever later limit a corrected claim keeps: the row read the corrected-claim limit as the appeal's
++    and said "Appeal by Apr 1, 2027, last chance" while the drawer said Sep 12 (the release review, story_export-1). A row
++    read without its evidence (a list's) already carries this day (row_legal_sql). The money's last day is still the later
++    limit (closes_on, last_day)."""
++    later = legal_route(f)
++    return (str(later.get("own_limit") or "")[:10] or None) if later else f.get("legal_deadline")
++
++
++def row_legal_sql(alias: str = "") -> str:
++    """row_legal as SQL over the findings table, for the lists and the exports, whose rows carry no evidence (`alias.` before
++    the columns when given). Only a row whose evidence names a route is parsed. A payer that takes no appeal never has a
++    dispute route stored (detect._dated), so legal_route's no_appeal test needs no SQL of its own. SQLite 3.40's functions
++    only (json_extract, json_valid, instr)."""
++    a = f"{alias}." if alias else ""
++    r = f"json_extract({a}evidence, '$.legal_route"
++    return (f"(CASE WHEN instr({a}evidence, '\"legal_route\"') > 0 AND json_valid({a}evidence) "
++            f"AND substr({r}.date'), 1, 10) = substr({a}legal_deadline, 1, 10) "
++            f"AND (({r}.process') = 'corrected' AND COALESCE({a}actionable, '') <> 'correct_and_resubmit') "
++            f"OR ({r}.process') = 'appeal' AND COALESCE({a}actionable, '') = 'correct_and_resubmit')) "
++            f"THEN NULLIF(substr(COALESCE({r}.own_limit'), ''), 1, 10), '') ELSE {a}legal_deadline END)")
++
++
+ def post_payment_review(fx: dict | None) -> bool:
+     """The item's own payer paid its line, then reversed that payment on or before the item's answer: the item is the
+     payer's re-adjudication of a paid claim (a post-payment review), never a clerical error. False without the facts."""
+diff --git a/tests/test_appeal_own_limit_row.py b/tests/test_appeal_own_limit_row.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..12fe2dc07bdfdc765e634cab3d494fa6aeb88ff5
+--- /dev/null
++++ b/tests/test_appeal_own_limit_row.py
+@@ -0,0 +1,173 @@
++"""
++An appeal whose payer takes a corrected claim later than an appeal names the appeal's own last day in its row, its export
++and Ask, as its drawer does (the release review of 15 Dec 2026, story_export-1).
++
++Some plans take an appeal within a few months of the remittance and a corrected claim within a year of the date of service.
++Detection keeps the corrected-claim limit in the item's legal_deadline column and the appeal's own last day in its evidence
++(legal_route, own_limit); states and the drawer read the appeal's own last day. Between our target and that day the drawer
++said "the payer's own limit is Sep 12, 2026: send it now. Appeal to ...", but the Work row, the export's File by and Ask's
++Due words read the column as the payer's own limit for the appeal: "Appeal by Apr 1, 2027, 224 days left, last chance". A
++biller working from the row, the export or Ask let the 23 days pass and the appeal right was lost.
++
++Now every reader of a row names the payer's own limit for the item's own request (states.row_legal; the lists, the export
++and Ask's lists read it as SQL, states.row_legal_sql): the appeal's last day, never the corrected claim's. The corrected-claim
++limit stays the money's last day (closes_on, states.last_day), the day every count dates the item by.
++
++Every claim, patient, payer and amount here is invented (tests/test_corrected_claim_limit_late's post-op visit, its builders
++in tests/review3/r3helpers and tests/test_expected_amounts). Each test runs on the server's store file and on the serverless
++host's compact store and dashboard copy.
++"""
++from __future__ import annotations
++
++import csv
++import io
++import json
++import os
++import shutil
++import subprocess
++
++import pytest
++
++from remitwatch import states, story
++from tests.test_corrected_claim_limit_late import _item, _postop_visit
++from tests.test_dispute_after_corrected_limit import _send_site
++from tests.test_expected_amounts import World
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++BETWEEN = "2026-08-20"      # past our target (Aug 8, 2026), inside the appeal's own last day (Sep 12, 2026)
++
++# desk.js dueOf on each row (argv: the static folder, a brief with the rows): the Due cell's two lines and its hover
++_DUE_JS = r"""
++const fs = require('fs'), vm = require('vm'), path = require('path');
++const read = f => fs.readFileSync(path.join(process.argv[1], f), 'utf8');
++const html = read('index.html');
++const grab = (src, re) => { const m = src.match(re); if (!m) throw new Error('not found: ' + re); return m[0]; };
++const helpers = [/const money = [^\n]*\n/, /const money2 = [^\n]*\n/, /const esc = [^\n]*\n/, /const SIGNAL_HELP = \{[\s\S]*?\n\};/]
++  .map(re => grab(html, re)).join('\n') + '\n' + grab(read('faxes.js'), /const FAX_KINDS = [^\n]*\n/);
++const BRIEF = JSON.parse(process.argv[2]);
++const ctx = { console, state: { brief: BRIEF }, api: async () => ({}), render: async () => {}, openDetail: () => {}, closeDetail: () => {}, showPhi: () => false };
++vm.createContext(ctx);
++for (const src of [helpers, read('features.js'), read('today.js'), read('desk.js')]) vm.runInContext(src, ctx);
++console.log(JSON.stringify(BRIEF.rows.map(r => { const d = ctx.dueOf(BRIEF, r); return { l1: d.l1, l2: d.l2, title: d.title, twDue: ctx.twLastDay(r) }; })));
++"""
++
++
++def _pin(monkeypatch, today: str) -> None:
++    """The practice's day, for Ask's days left (api_chat._days_left) read before the site is up (_send_site pins it too)."""
++    import datetime as dt
++
++    from remitwatch import runtime
++    monkeypatch.setattr(runtime, "_utc_now", lambda: dt.datetime.fromisoformat(today + "T17:00:00+00:00"))
++
++
++def _due_cell(row: dict, today: str) -> dict | None:
++    """The row's Due cell as the Worklist draws it (desk.js dueOf), and Today's last day for it (today.js twLastDay)."""
++    from remitwatch import insights
++    node = shutil.which("node")
++    if not node:
++        return None
++    brief = {"today": today, "rows": [row], "work_types": insights.WORK_TYPES, "claim_kinds": {}, "work_again": states.WORK_AGAIN,
++             "late_kind_rules": list(states.LATE_KIND_RULES), "labels": {}}
++    r = subprocess.run([node, "-e", _DUE_JS, os.path.join(os.path.dirname(HERE), "remitwatch", "static"), json.dumps(brief)],
++                       capture_output=True, text=True, timeout=60)
++    assert r.returncode == 0, r.stdout + r.stderr
++    return json.loads(r.stdout)[0]
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_an_appeal_past_our_target_is_due_by_its_own_last_day_in_the_row_the_export_and_ask(host, tmp_path, monkeypatch):
++    """The review's case, on each host: past our target and inside the appeal's own last day, the drawer, the Work row, the
++    export's File by and Ask (its list and the item read whole) all name the appeal's own last day, Sep 12, 2026, as the
++    last chance. The money's last day, the corrected-claim limit, is still the day the lists date the item by."""
++    from remitwatch import api_chat, ask_items
++    monkeypatch.setattr(ask_items, "mask_question", lambda t: (t, 0))
++    _pin(monkeypatch, BETWEEN)
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _postop_visit(w)
++    w.run(today=BETWEEN)
++    f = _item(w)
++    # what detection stores: the corrected-claim limit in the column, the appeal's own last day in the evidence
++    route = json.loads(f["evidence"])["legal_route"]
++    assert (f["appeal_deadline"], f["legal_deadline"], route["own_limit"]) == ("2026-08-08", "2027-04-01", "2026-09-12"), route
++    assert (f["work_state"], f["state_rule"], f["closes_on"]) == ("work_now", "open", "2027-04-01"), f["state_basis"]
++    # the drawer: the appeal, sent now, by its own last day
++    nxt = story.next_step(w.store.conn, f["finding_id"], today=BETWEEN)
++    assert nxt["route"] == "appeal" and "own limit is Sep 12, 2026" in nxt["action"], nxt["action"]
++    # Ask's item read whole: the same day
++    whole = dict(f, evidence=json.loads(f["evidence"]))
++    got = ask_items._base(whole, ())
++    assert got["last_day_days"] == 23 and got["due"] == "Act by the payer's own limit: 23 days left, last chance", got
++    # the money's last day (every count, Today's "closes in 7 days") is still the corrected-claim limit
++    assert states.last_day(f["appeal_deadline"], f["legal_deadline"], BETWEEN, f["closes_on"]) == "2027-04-01"
++    c = _send_site(w, host, tmp_path, monkeypatch, BETWEEN)
++    row = next(r for r in c.get("/api/findings?status=open,in_progress&limit=200").json()["items"] if r["finding_id"] == f["finding_id"])
++    assert row["legal_deadline"] == "2026-09-12", row["legal_deadline"]
++    # Ask's list reads the list's own row
++    assert api_chat.due_words(row) == "Act by the payer's own limit: 23 days left, last chance", api_chat.due_words(row)
++    assert api_chat.day_fields(row)["last_day_days"] == 23
++    # the export's File by
++    table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text))
++             if r["Claim ID"] == f["patient_control_number"] and r["Code"] == "99214"]
++    assert [r["File by"] for r in table] == ["2026-09-12"], table
++    raw = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv").text)) if r["finding_id"] == f["finding_id"]]
++    assert [r["legal_deadline"] for r in raw] == ["2026-09-12"], raw
++    # the Work row's Due cell, and Today's last day for its deadline mark
++    cell = _due_cell(row, BETWEEN)
++    if cell:
++        assert (cell["l1"], cell["l2"]) == ("Appeal by Sep 12", "23 days left, last chance"), cell
++        assert "Apr 1, 2027" not in cell["title"] and cell["twDue"] == "2026-09-12", cell
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_past_the_appeals_own_last_day_the_row_is_dated_by_the_corrected_claim_limit(host, tmp_path, monkeypatch):
++    """The day after the appeal's own last day, on the stored row of the run before (no analysis since): the row, the export
++    and Ask say the corrected-claim limit as a late window, never "Window closed"; the next analysis makes it the corrected
++    claim (open_late) with the same day."""
++    from remitwatch import api_chat
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _postop_visit(w)
++    w.run(today=BETWEEN)
++    f = _item(w)
++    after = "2026-09-13"
++    c = _send_site(w, host, tmp_path, monkeypatch, after)
++    row = next(r for r in c.get("/api/findings?status=open,in_progress&limit=200").json()["items"] if r["finding_id"] == f["finding_id"])
++    assert api_chat.due_words(row) == "Act by: late, in 200 days", api_chat.due_words(row)
++    table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text))
++             if r["Claim ID"] == f["patient_control_number"] and r["Code"] == "99214"]
++    assert [r["File by"] for r in table] == ["2027-04-01"], table
++    cell = _due_cell(row, after)
++    if cell:
++        assert (cell["l1"], cell["l2"]) == ("Act by Apr 1, 2027", "late, in 200 days"), cell
++
++
++def test_the_lists_sql_reads_the_items_own_last_day_as_row_legal_does(tmp_path):
++    """states.row_legal_sql is row_legal over the findings table, case by case: an appeal keeping its corrected-claim limit
++    (with and without an own last day of its own), a corrected claim keeping its dispute window, an item dated again since
++    (its column no longer the route's day), a route of the other direction, and a row with no route or no evidence."""
++    import sqlite3
++    conn = sqlite3.connect(":memory:")
++    conn.execute("CREATE TABLE findings (finding_id TEXT, legal_deadline TEXT, evidence TEXT, actionable TEXT, signal TEXT, "
++                 "payer_group TEXT, payer_kind TEXT)")
++    fix = "correct_and_resubmit"
++    rows = [
++        ("a", "2027-04-01", {"legal_route": {"process": "corrected", "date": "2027-04-01", "own_limit": "2026-09-12"}}, "appeal"),
++        ("b", "2027-04-01", {"legal_route": {"process": "corrected", "date": "2027-04-01", "own_limit": None}}, "appeal"),
++        ("c", "2027-04-06", {"legal_route": {"process": "appeal", "date": "2027-04-06", "own_limit": "2026-06-30"}}, fix),
++        ("d", "2027-05-01", {"legal_route": {"process": "corrected", "date": "2027-04-01", "own_limit": "2026-09-12"}}, "appeal"),
++        ("e", "2027-04-01", {"legal_route": {"process": "corrected", "date": "2027-04-01", "own_limit": "2026-09-12"}}, fix),
++        ("f", "2027-04-01", {"other": 1}, "appeal"),
++        ("g", "2027-04-01", None, "appeal"),
++        ("h", None, {"legal_route": {"process": "corrected", "date": "2027-04-01", "own_limit": "2026-09-12"}}, "appeal"),
++    ]
++    for fid, legal, ev, act in rows:
++        conn.execute("INSERT INTO findings VALUES (?, ?, ?, ?, 'EM_BUNDLED_MOD24', 'Testcare Health', 'commercial')",
++                     (fid, legal, json.dumps(ev) if ev is not None else None, act))
++    got = dict(conn.execute(f"SELECT finding_id, {states.row_legal_sql()} FROM findings").fetchall())
++    for fid, legal, ev, act in rows:
++        want = states.row_legal({"legal_deadline": legal, "evidence": ev, "actionable": act, "signal": "EM_BUNDLED_MOD24",
++                                 "payer_group": "Testcare Health", "payer_kind": "commercial"})
++        assert got[fid] == want, (fid, got[fid], want)
++    assert [got[k] for k in "abcdefgh"] == ["2026-09-12", None, "2026-06-30", "2027-05-01", "2027-04-01", "2027-04-01", "2027-04-01", None]
++    # with an alias, as a join reads it
++    assert conn.execute(f"SELECT {states.row_legal_sql('x')} FROM findings x WHERE finding_id = 'a'").fetchone()[0] == "2026-09-12"
++
+-- 
+2.43.0
+

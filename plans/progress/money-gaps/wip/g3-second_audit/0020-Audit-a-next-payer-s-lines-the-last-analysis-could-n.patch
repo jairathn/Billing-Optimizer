@@ -1,0 +1,338 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 19:07:25 +0000
+Subject: [PATCH 20/20] Audit: a next payer's lines the last analysis could not
+ check are counted as not checked, not as gaps (SB21)
+
+When detection's second payer step failed (it records the error in meta ema:wiring and goes on), or a remittance or
+EMA's report reached the store after the last analysis, the weekly self-audit still counted every next payer's line
+no item holds as a gap: a miss of the lists, with no word that the rule never ran on that data. Now, while the last
+analysis's second payer step failed or is older than the newest 835 read or EMA report applied, such a line (a second
+payer never billed, an open balance) is counted in its row as not checked, with its dollars, in the row's note and
+above the money table, and kept out of the gaps and the week's figure until a good analysis counts it. A line an item
+holds is listed as before. A copy of a remittance already on file, data read in the analysis's own second, another
+step's failure, and a store with no analysis on file change nothing. The audit's words for version 4 and
+docs/OPERATIONS.md say so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                    |   5 +-
+ remitwatch/selfcheck.py               |  70 +++++++++++-
+ tests/test_audit_second_payer_more.py | 153 ++++++++++++++++++++++++++
+ 3 files changed, 223 insertions(+), 5 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 8727add39fa832f1d6799119ca0dcfd932d92502..ea4340dcc56628908785ec4288df6e8da60d5075 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -824,7 +824,10 @@ dropped.
+   that answer paid $0 (a denial, or the share put on its own deductible), the line is not counted, but its dollars are
+   named in the row's note: no other figure counts the next payer's $0 answer yet, so a wrong denial is never silent.
+   The note says how much of it an item of the next payer works (its denial) or a person decided, and how much nobody
+-  works.
++  works. While the last analysis's second payer rule failed, or EMA's reports or a remittance arrived after the last
++  analysis, a next payer's line no item holds is not checked: its dollars are named in the row's note and above the
++  table as money RemitWatch could not check, never counted as a gap and never as none. A line an item holds is counted
++  as before. The next good analysis counts them.
+ - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
+   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
+   owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 04db14961341af793506b6850a69449d3f26e3a6..f6cfc9d57d9015f0784dd2fbd991a219aaecf865 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5189,6 +5189,18 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
+     # own, each in its own row (no dollar dropped)
+     uniq, found = _one_per_kind(cov["lines"])
+     _hold_owner_codes(conn, uniq)
++    # the last analysis could not list a next payer's lines (SB21): its second payer step failed, or data reached the store
++    # after it. A next payer's line no item holds is then counted in its row as not checked, with its dollars, never as a
++    # gap (a miss of the lists) and never in the week's figure, until a good analysis; a line an item holds is as before
++    rule_blind = _second_rule_blind(conn)
++    if rule_blind:
++        kept_lines = []
++        for x in uniq:
++            if x["category"] in NEXT_PAYER and x.get("held") is None:
++                counted.append({"category": x["category"], "rule_blind_n": 1, "rule_blind_cents": _sized_cents(x)})
++            else:
++                kept_lines.append(x)
++        uniq = kept_lines
+     past_rows, past_totals, past_recent = _past_window(cov["past"], found, idx, t)
+     del cov, found
+     # the rules' facts and rows are gone (the audit's memory peak is inside _cov_all): free them before the precision
+@@ -5315,6 +5327,8 @@ def self_audit(conn: sqlite3.Connection, *, today: Any = None, force: bool = Fal
+                # money on the table by kind (money_table reads it): the rows, their totals, what RemitWatch cannot see (the
+                # last blindness reading, with its time) and whether safe mode held the lists when this ran
+                "week": week, "rows": rows, "totals": totals, "blind": _blind_summary(blind),
++               # the last analysis could not list a next payer's lines (SB21): why ('failed' or 'stale') and its time
++               "rule_blind": rule_blind,
+                "safe_mode": _safe_summary(meta_get(conn, K_SAFE, {}) or {}), "audit_version": AUDIT_VERSION,
+                # the lines past their window by row, and the account of the payments' own adjustments (counts, dollars and
+                # reason codes only)
+@@ -5463,7 +5477,8 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                    "4": "a payer's usual rate read from what it allowed beside the patient's share, where its remittance "
+                         "repeats the payment as the amount allowed, and in the line of business a plan's contract class "
+                         "names (a Medicare Advantage plan filed as commercial); and a second payer's share EMA wrote off, "
+-                        "and a next payer's $0 answer counted apart"}
++                        "a next payer's $0 answer counted apart, and a next payer's lines counted as not checked while the "
++                        "last analysis's second payer rule failed or is older than the newest data"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+@@ -5473,12 +5488,13 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+ # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
+ # holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
+ # next payer's share that payer answered with $0 (second_zero: its denial no other kind counts, other finding 8; and the part
+-# of it an item of the next payer works or a person decided, second_zero_held)
++# of it an item of the next payer works or a person decided, second_zero_held), a next payer's line no item holds while the
++# last analysis could not list it (rule_blind: its second payer step failed, or data came after it; SB21)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+                 "not_chased_n", "not_chased_cents", "second_zero_n", "second_zero_cents", "second_zero_held_n",
+-                "second_zero_held_cents")
++                "second_zero_held_cents", "rule_blind_n", "rule_blind_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+@@ -7465,6 +7481,40 @@ def _written_off_share(ans: list, pat_paid: Any) -> int:
+     return share if share > 100 else 0
+ 
+ 
++SECOND_STEP = "secondary_not_billed"        # detection's step that lists a next payer's lines (Detector.run_more_rules)
++
++
++def _second_rule_blind(conn: sqlite3.Connection) -> dict | None:
++    """Whether the last analysis could list a next payer's lines (SB21 of the money-gaps catalog): None when it could;
++    {'why': 'failed', 'at'} when its second payer step failed (detection caught the error and went on: meta ema:wiring's
++    errors, the newest run's, name the step); {'why': 'stale', 'at'} when data reached the store after it (EMA's newest
++    report applied, or the newest remittance read, after its time: an audit run by hand between a read and the analysis).
++    A copy of a remittance on file is no new data, and with no analysis on file there is nothing to compare: None."""
++    w = meta_get(conn, "ema:wiring", {}) or {}
++    if not isinstance(w, dict) or not w.get("at"):
++        return None
++    at = str(w["at"])
++    errors = w.get("errors") if isinstance(w.get("errors"), list) else []
++    if any(isinstance(e, dict) and e.get("step") == SECOND_STEP for e in errors):
++        return {"why": "failed", "at": at}
++    newest = []
++    if _has_table(conn, "ema_report_files"):
++        newest.append(conn.execute("SELECT MAX(applied_at) FROM ema_report_files").fetchone()[0])
++    if _has_table(conn, "files"):
++        new = " AND COALESCE(status, 'ok') = 'ok'" if "status" in _cols(conn, "files") else ""
++        newest.append(conn.execute(f"SELECT MAX(ingested_at) FROM files WHERE kind = '835'{new}").fetchone()[0])
++    if any(n and str(n) > at for n in newest):
++        return {"why": "stale", "at": at}
++    return None
++
++
++def _rule_blind_words(why: Any) -> str:
++    """Why the last analysis could not list a next payer's lines, in words (_second_rule_blind)."""
++    if why == "stale":
++        return "EMA's reports or a remittance arrived after the last analysis"
++    return "the second payer rule failed in the last analysis (the Data tab's Logs and diagnostics say why)"
++
++
+ def _second_end(conn: sqlite3.Connection, second: str, svc: str | None, first_paid: str | None, first_group: str | None) -> str | None:
+     """A second payer's last day for a share the first payer left: its group by EMA's name rules, its first-filing rule
+     with its name as the plan fact, counted as it counts a second claim (codes.second_claim_window: the safe date, the
+@@ -8381,7 +8431,9 @@ def _table_row(r: dict, stored: Any, la: dict | None = None) -> dict:
+     pw = la.get("past_window") if isinstance(la.get("past_window"), dict) else {}
+     p = pw.get(r["key"]) if isinstance(pw.get(r["key"]), dict) else {}
+     out["past"] = {f: _num(p.get(f)) for f in PAST_FIGURES}
+-    out["notes"] = _row_notes(r["key"], out, la.get("plb") if isinstance(la.get("plb"), dict) else {})
++    rb = la.get("rule_blind") if isinstance(la.get("rule_blind"), dict) else {}
++    out["notes"] = _row_notes(r["key"], {**out, "rule_blind_why": rb.get("why")},
++                              la.get("plb") if isinstance(la.get("plb"), dict) else {})
+     return out
+ 
+ 
+@@ -8448,6 +8500,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+             who = "None of it has an item or a person's decision. Check each answer: a wrong denial is still money to appeal."
+         out.append(f"{_dollars(r['second_zero_cents'])} on {_lines_word(n)} the next payer answered with $0 (a denial, or the "
+                    f"share put on its own deductible): answered, so not counted here. {who}")
++    if r.get("rule_blind_n"):
++        out.append(f"{_dollars(r['rule_blind_cents'])} on {_lines_word(r['rule_blind_n'])} no item holds that the last analysis "
++                   f"could not check: {_rule_blind_words(r.get('rule_blind_why'))}. Not counted as gaps; the next good analysis "
++                   "counts them.")
+     if r.get("to_patient_n"):
+         out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
+                    "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")
+@@ -8621,6 +8677,12 @@ def _table_words(latest: dict | None, la: dict | None, this_week: bool, serverle
+         read_on = f" (as read on {_day_long(blind.get('at'))})" if _d(blind.get("at")) else ""
+         lines.append(f"RemitWatch cannot check {_dollars(blind.get('cents'))}{read_on}: {_blind_words(blind)}. The figure "
+                      "leaves it out.")
++    if tot.get("rule_blind_n"):
++        # a next payer's lines the last analysis could not list (SB21): left out of the figures with their dollars
++        rb = la.get("rule_blind") if isinstance(la.get("rule_blind"), dict) else {}
++        lines.append(f"RemitWatch could not check {_dollars(tot['rule_blind_cents'])} of a next payer's money on "
++                     f"{_lines_word(tot['rule_blind_n'])} no item holds: {_rule_blind_words(rb.get('why'))}. Left out of the "
++                     "figures, never counted as none; the next good analysis counts them.")
+     if (latest.get("safe_mode") or {}).get("on"):
+         lines.append("Safe mode was on when this ran: the lists were the ones kept from before the last run.")
+     unmeasured = _not_measured(la.get("notes"))
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index b36d6846cbc9b4acce3da37d5113211f2dce610a..16273be90d86597bd583dccf4072a46af06227c8 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -2189,3 +2189,156 @@ def test_OB2_the_supplements_zero_answer_end_to_end(w, status, adjs):
+     got, summ = w.audit("2026-05-25")
+     assert got == EMPTY, got
+     assert zero_figures(summ) == {"open_balance": (1, 1800)}, zero_figures(summ)
++
++
++# ----------------------------------------------------------------------------- SB21: the second payer step failed, or is older
++RAN = "2026-05-09T12:00:00+00:00"   # the last analysis (meta ema:wiring's at)
++STEP_FAILED = [{"step": "secondary_not_billed", "error": "RuntimeError: invented"}]
++
++
++def set_wiring(c, *, at: str = RAN, errors: list | None = None) -> None:
++    """What the last analysis did with EMA's reports (detect._save_ema_wiring): its time and the steps that failed."""
++    sc.meta_set(c, "ema:wiring", {"at": at, "on": True, "counts": {}, "errors": errors or []})
++    c.commit()
++
++
++def read_835(c, at: str, status: str = "ok") -> None:
++    """An 835 file read into the store at `at` (the files table the cycle writes)."""
++    c.execute("INSERT INTO files (sha256, kind, ingested_at, status) VALUES (?, '835', ?, ?)", (f"{next(_N):064x}", at, status))
++    c.commit()
++
++
++def blind_figures(summ: dict) -> dict:
++    """The rows' lines the last analysis could not check: {row: (lines, cents)} where any."""
++    return {k: (r.get("rule_blind_n"), r.get("rule_blind_cents")) for k, r in summ["rows"].items() if r.get("rule_blind_n")}
++
++
++def audit_of(c, today: str = TODAY) -> tuple[dict, dict]:
++    """The self-audit's next-payer lines in each list ({list: [(key, category, cents)]}) and its summary."""
++    summ = sc.self_audit(c, today=today, force=True)
++    return ({lst: sorted((x["key"], x["category"], int(x["cents"])) for x in sc.audit_lists(c, lst, limit=10_000)
++                         if x["category"] in NEXT) for lst in ("gap", "listed", "held", "past_window")}, summ)
++
++
++@pytest.mark.parametrize("errors,blind", [
++    (STEP_FAILED, True),                                                            # the second payer step failed
++    ([{"step": "credit_balances", "error": "RuntimeError: invented"}], False),      # another step's failure
++    ([], False),                                                                    # a good analysis
++])
++def test_SB21_a_failed_second_payer_step_counts_its_unlisted_lines_blind_not_as_gaps(kind, errors, blind):
++    """SB21: the last analysis's second payer step failed (detection caught the error and went on, meta ema:wiring names
++    the step), so no item could be made for a share new since the last good run. The audit counted it as a gap, a miss
++    of the lists, and said nothing of the failure. Now the line no item holds is counted blind in its row, with its
++    dollars, and kept out of the gaps and the week's figure until a good analysis; another step's failure changes
++    nothing."""
++    c = kind.conn
++    first(c, 8)
++    ema(c, 8)
++    set_wiring(c, errors=errors)
++    kind.reopen()
++    got, summ = audit_of(kind.conn)
++    if blind:
++        assert got == {**EMPTY} and blind_figures(summ) == {"second_payer": (1, 3000)}, (got, blind_figures(summ))
++        assert summ["rule_blind"]["why"] == "failed" and summ["gaps_n"] == 0, summ["rule_blind"]
++        assert summ["coverage"]["lines"] == 0, summ["coverage"]
++        words = row_words(kind.conn, "second_payer", TODAY)
++        assert "$30 on 1 line no item holds" in words and "the second payer rule failed" in words, words
++        said = " ".join(sc.money_table(kind.conn, TODAY)["words"]["lines"])
++        assert "could not check $30" in said, said
++    else:
++        assert got == {**EMPTY, "gap": [(K8, "secondary_not_billed", 3000)]} and blind_figures(summ) == {}, got
++        assert not summ["rule_blind"], summ["rule_blind"]
++
++
++def test_SB21_a_line_an_item_still_lists_stays_listed_while_the_step_fails(kind):
++    """A failing run after a good one keeps the good run's items: the line its item lists is listed as before, never
++    blind; only the line no item holds (bill 9, new since the good run) is counted blind."""
++    c = kind.conn
++    first(c, 8)
++    ema(c, 8)
++    first(c, 9)
++    ema(c, 9)
++    item_on(c, 8, "a" * 24, "SECONDARY_NOT_BILLED")
++    set_wiring(c, errors=STEP_FAILED)
++    kind.reopen()
++    got, summ = audit_of(kind.conn)
++    assert got == {**EMPTY, "listed": [(K8, "secondary_not_billed", 3000)]}, got
++    assert blind_figures(summ) == {"second_payer": (1, 3000)}, blind_figures(summ)
++
++
++def test_SB21_an_open_balance_no_item_holds_is_blind_too(kind):
++    """The open balance after a crossover is the same step's: blind in its own row while the step fails."""
++    c = kind.conn
++    first(c, 10, **MED)
++    ema_med(c, 10)
++    set_wiring(c, at="2026-05-24T12:00:00+00:00", errors=STEP_FAILED)
++    kind.reopen()
++    got, summ = audit_of(kind.conn, "2026-05-25")
++    assert got == EMPTY and blind_figures(summ) == {"open_balance": (1, 1800)}, (got, blind_figures(summ))
++
++
++@pytest.mark.parametrize("case,blind", [
++    ("an_835_after", True),                 # a remittance read after the last analysis: its shares were never analysed
++    ("a_report_after", True),               # EMA's report applied after it
++    ("an_835_before", False),               # read before the analysis: analysed
++    ("a_copy_after", False),                # a copy of a remittance on file (nothing new) read after it
++    ("the_same_second", False),             # read in the analysis's own second: analysed, as the cycle orders them
++    ("no_analysis_on_file", False),         # nothing to compare with: counted as before
++])
++def test_SB21_an_analysis_older_than_the_newest_data_counts_its_unlisted_lines_blind(kind, case, blind):
++    """The audit reads data newer than the last analysis (a remittance or EMA's report read after it, as a hand-run
++    audit between a read and the analysis can): the shares in it were never analysed, so a line no item holds is blind,
++    not a gap. Data read before the analysis, a copy of a file on file, or no analysis on file: counted as before."""
++    c = kind.conn
++    first(c, 8)
++    ema(c, 8)
++    if case != "no_analysis_on_file":
++        set_wiring(c)
++    if case == "an_835_after":
++        read_835(c, "2026-05-09T12:05:00+00:00")
++    elif case == "a_report_after":
++        c.execute("INSERT INTO ema_report_files (file_id, report, status, applied_at) VALUES ('r1', 'ar_report', 'current', ?)",
++                  ("2026-05-09T13:00:00+00:00",))
++        c.commit()
++    elif case == "an_835_before":
++        read_835(c, "2026-05-09T11:59:59+00:00")
++    elif case == "a_copy_after":
++        read_835(c, "2026-05-09T12:05:00+00:00", status="duplicate")
++    elif case == "the_same_second":
++        read_835(c, RAN)
++    kind.reopen()
++    got, summ = audit_of(kind.conn)
++    if blind:
++        assert got == EMPTY and blind_figures(summ) == {"second_payer": (1, 3000)}, (got, blind_figures(summ))
++        assert summ["rule_blind"]["why"] == "stale", summ["rule_blind"]
++        assert "arrived after the last analysis" in row_words(kind.conn, "second_payer", TODAY)
++    else:
++        assert got == {**EMPTY, "gap": [(K8, "secondary_not_billed", 3000)]} and blind_figures(summ) == {}, got
++
++
++def test_SB21_the_step_fails_then_a_good_run_lists_the_line_end_to_end(w, monkeypatch):
++    """The reader's SB21 end to end: an invented error in the second payer step, the strict switch off (as on the live
++    hosts): detection records the step's failure and makes no item; the audit counts the $30 blind, no gap (before: a
++    gap with no item, the failure said nowhere). The next good analysis lists the item, and the audit counts it listed,
++    nothing blind."""
++    first_payer(w, 8)
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++    monkeypatch.delenv("REMITWATCH_EMA_STRICT", raising=False)
++
++    def boom(self):
++        raise RuntimeError("invented failure")
++    with monkeypatch.context() as m:
++        m.setattr(Detector, "run_secondary_not_billed", boom)
++        w.reopen()
++        det = Detector(w.s, run_id=f"r{next(_N)}", today=TODAY)
++        det.run()
++    assert [e["step"] for e in det.ema_errors] == ["secondary_not_billed"], det.ema_errors
++    assert w.snb() == []
++    got, summ = w.audit(TODAY)
++    assert got == EMPTY, got
++    assert blind_figures(summ) == {"second_payer": (1, 3000)} and summ["rule_blind"]["why"] == "failed", summ["rule_blind"]
++    w.run(TODAY)
++    got, summ = w.audit(TODAY)
++    assert got == {**EMPTY, "listed": [("2026-03-02|99213", "secondary_not_billed", "second_payer", 3000,
++                                        ("work_now", got["listed"][0][4][1], "SECONDARY_NOT_BILLED"))]}, got
++    assert blind_figures(summ) == {} and not summ["rule_blind"], summ["rule_blind"]
+-- 
+2.43.0
+

@@ -1,0 +1,194 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 18:23:11 +0000
+Subject: [PATCH 6/6] Money on the table: a G2211 on a claim denied as a whole
+ is read as detection's claim item reads it (critic-1)
+
+What the biller saw: the payer denied a visit's claim as a whole (claim status 4) for missing information, the G2211
+with it, at a payer that usually pays G2211. Detection's item for the claim lists the G2211 and pursues it on its own.
+With no item, the weekly self-audit counted that G2211 apart as the payer's G2211 policy instead of a $16 gap: its
+G2211 reading (added for critic-1) read only answers of status 1 and only the line's own reason, never the claim's.
+
+What the rule does now: a G2211 of a claim denied as a whole is a claim to correct where detection's claim rule says
+so (detect._not_pursued_alone): its own reason, else the claim's most common reason over the claim and its lines, is
+one of missing or wrong information, at a payer that usually pays G2211, beside the visit that day. Those answers are
+never counted among the payer's G2211 answers, as detection counts them. A bundling reason (CO-97) is still the
+payer's policy, counted apart without the item. Held by the claim's item when it is listed. docs/OPERATIONS.md says
+the same.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md           |  5 ++--
+ remitwatch/selfcheck.py      | 53 +++++++++++++++++++++++++++---------
+ tests/test_audit_holdings.py | 53 ++++++++++++++++++++++++++++++++++++
+ 3 files changed, 96 insertions(+), 15 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 0721119f80e4f294d60abe29a8b016456d134eb0..527eb7f0825c3a948f8e6988cab7b784a5787608 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1139,8 +1139,9 @@ dropped.
+   of the service on file, EMA's name is all there is, and a name no question carries never holds the line. A G2211
+   denial is money on the table only where detection lists it as a claim to correct: denied for missing or wrong
+   information, at a payer that paid G2211 on more than half of at least 10 answers that year, beside an office visit
+-  the payer answered for the patient that day, with no modifier 25 on that visit. Any other G2211 denial, or EMA's
+-  write-off of one (detection never lists a G2211 only EMA shows), is the payer's G2211 policy. When no question,
++  the payer answered for the patient that day, with no modifier 25 on that visit. On a claim the payer denied as a
++  whole, the reason the claim gives counts when the G2211 line has none of its own, as detection's item for the claim
++  reads it. Any other G2211 denial, or EMA's write-off of one (detection never lists a G2211 only EMA shows), is the payer's G2211 policy. When no question,
+   item or decision holds it, it is counted apart in the denials row with its usual payment (its charge when none
+   sizes it), never a gap.
+ - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 8a028c2e8db3b2bb951d6c41cb65ce8fddbfc6da..c5e753d6cdae728b877a2eea5800cbab2dc8fa4a 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6839,16 +6839,20 @@ def _g2211_correctable(conn: sqlite3.Connection) -> set[str]:
+     invalid information (detect.INFO_CARCS: CO-16 and its kin), at a payer that paid G2211 on more than half of at least 10
+     answers in the line's year (counted as detection counts them: stakes.g2211_answer, each payer of a group of many payers
+     on its own, stakes.g2211_who), beside an office visit the payer answered for that patient and day (on the G2211's own
+-    answer, another claim of its bill, or the patient's other claims), none of them billed with modifier 25. Any other G2211
+-    denial is the payer's G2211 policy, which detection never lists as a line. One scan of the adjustments, for the G2211
+-    lines alone."""
++    answer, another claim of its bill, or the patient's other claims), none of them billed with modifier 25. A G2211 on a
++    claim the payer denied as a whole (claim status 4) is read as detection's claim rule reads it (detect._not_pursued_alone:
++    the claim's item lists it, and pursues it on its own when the line's own reason, else the claim's most common one
++    (detect.top_of over the claim's reasons and its lines'), makes it a claim to correct); only answers of status 1 or 19
++    are counted, as detection counts them. Any other G2211 denial is the payer's G2211 policy, which detection never
++    lists as a line. One scan of the adjustments, for the G2211 lines alone, and one for the claims denied as a whole that
++    give a G2211 no reason of its own."""
+     from .codes import EM_CODES
+-    from .detect import IGNORE_CARCS, INFO_CARCS
++    from .detect import IGNORE_CARCS, INFO_CARCS, top_of
+     from .stakes import g2211_answer, g2211_who, patient_claims
+     rows = conn.execute("""SELECT s.line_key, COALESCE(l.paid_cents, 0), COALESCE(l.allowed_cents, 0), l.payer_name, l.payer_id,
+-                                  s.cfi, substr(COALESCE(l.service_date, l.payment_date), 1, 4), s.bill, s.svc, s.ck
++                                  s.cfi, substr(COALESCE(l.service_date, l.payment_date), 1, 4), s.bill, s.svc, s.ck, s.st
+                            FROM temp.sc_svc s JOIN lines l ON l.line_key = s.line_key
+-                           WHERE l.procedure_code = 'G2211' AND s.st IN ('1', '19')""").fetchall()
++                           WHERE l.procedure_code = 'G2211' AND s.st IN ('1', '19', '4')""").fetchall()
+     if not rows:
+         return set()
+     conn.execute("DROP TABLE IF EXISTS temp.sc_g2")
+@@ -6867,23 +6871,46 @@ def _g2211_correctable(conn: sqlite3.Connection) -> set[str]:
+ 
+     counts: dict[tuple, list] = defaultdict(lambda: [0, 0])      # (payer, year): [paid, denied], as detect._g2211_counts
+     cands = []
+-    for lk, paid, allowed, payer, pid, cfi, year, b, svc, ck in rows:
++    whole: list[tuple] = []         # a G2211 of a claim denied as a whole with no reason of its own: the claim's decides
++    for lk, paid, allowed, payer, pid, cfi, year, b, svc, ck, st in rows:
+         a = adj.get(lk, [])
+-        how = g2211_answer({"paid_cents": paid, "allowed_cents": allowed}, a)
+         who = who_of(payer, pid, cfi)
++        # the line's own largest denial reason, as detection's line rule reads it (Detector._line_carcs)
++        top, best = None, -1
++        for g, rc, amt in a:
++            if g in ("CO", "PI", "OA") and rc not in IGNORE_CARCS and amt > best:
++                best, top = amt, rc
++        if st == "4":
++            # a claim denied as a whole: its item lists the G2211, pursued on its own by the line's reason, else the
++            # claim's (detect._not_pursued_alone); never counted among the payer's G2211 answers (_g2211_counts)
++            if paid <= 0 and top is None:
++                whole.append((lk, who, year, b, str(svc or "")[:10], ck))
++            elif paid <= 0 and top in INFO_CARCS:
++                cands.append((lk, who, year, b, str(svc or "")[:10], ck))
++            continue
++        how = g2211_answer({"paid_cents": paid, "allowed_cents": allowed}, a)
+         if how == "skip":
+             continue
+         if paid > 0 or how == "covered":
+             counts[(who, year)][0] += 1
+             continue
+         counts[(who, year)][1] += 1
+-        # the line's own largest denial reason, as detection's line rule reads it (Detector._line_carcs)
+-        top, best = None, -1
+-        for g, rc, amt in a:
+-            if g in ("CO", "PI", "OA") and rc not in IGNORE_CARCS and amt > best:
+-                best, top = amt, rc
+         if top in INFO_CARCS and not any(g == "PR" and amt for g, _rc, amt in a):
+             cands.append((lk, who, year, b, str(svc or "")[:10], ck))
++    if whole:
++        # the claim's most common reason over its own and its lines' (detection's claim rule: top_of, routine ones left out)
++        conn.execute("DROP TABLE IF EXISTS temp.sc_g2c")
++        conn.execute("CREATE TEMP TABLE sc_g2c (claim_key TEXT PRIMARY KEY)")
++        said: dict[str, Counter] = defaultdict(Counter)
++        try:
++            conn.executemany("INSERT OR IGNORE INTO temp.sc_g2c VALUES (?)", [(x[5],) for x in whole])
++            for ck, rc in conn.execute("""SELECT a.claim_key, a.reason_code FROM adjustments a
++                                          JOIN temp.sc_g2c g ON g.claim_key = a.claim_key"""):
++                if rc not in IGNORE_CARCS:
++                    said[ck][rc] += 1
++        finally:
++            conn.execute("DROP TABLE IF EXISTS temp.sc_g2c")
++        cands += [x for x in whole if said.get(x[5]) and top_of(said[x[5]])[0] in INFO_CARCS]
+     # the payer paid G2211 on more than half of at least 10 answers that year: else its G2211 is its policy
+     cands = [x for x in cands if sum(counts[(x[1], x[2])]) >= 10 and counts[(x[1], x[2])][0] * 2 > sum(counts[(x[1], x[2])])]
+     if not cands:
+diff --git a/tests/test_audit_holdings.py b/tests/test_audit_holdings.py
+index b27f5c1453b485d08b132da63bae09fb983c3036..59026e94159189e243d9d263e0df9a376bf7cfae 100644
+--- a/tests/test_audit_holdings.py
++++ b/tests/test_audit_holdings.py
+@@ -559,6 +559,59 @@ def test_a_g2211_denial_detection_lists_to_correct_is_held_by_its_item_and_a_gap
+     assert not a["rows"]["denials"].get("g2211_policy_n")
+ 
+ 
++WHOLE_G2211 = {
++    # case: (where the denial reason is written: on each line or only at the claim's level, the reason, what the audit
++    # makes of the G2211 with no item: "gap" or "apart")
++    "information_on_the_claim": ("claim", "16", "gap"),
++    "information_on_each_line": ("line", "16", "gap"),
++    "bundled_on_the_claim": ("claim", "97", "apart"),
++    "bundled_on_each_line": ("line", "97", "apart"),
++}
++
++
++@pytest.mark.parametrize("detect", [True, False])
++@pytest.mark.parametrize("case", sorted(WHOLE_G2211))
++def test_a_g2211_on_a_claim_denied_as_a_whole_is_read_as_detections_claim_rule_reads_it(kind, case, detect):
++    """The payer denied bill 501's claim as a whole (claim status 4): the visit and its G2211, at a payer that paid G2211
++    on 12 answers that year. Detection's item for the claim (CLAIM_DENIED_UNPAID) lists both, and pursues the G2211 on
++    its own when the reason is a claim to correct (detect._not_pursued_alone: the line's own reason, else the claim's).
++    The audit read only status 1 answers and only the line's own reason, so with no item the G2211 of a claim denied for
++    missing information was counted apart as the payer's G2211 policy instead of a $16 gap. A bundling reason (CO-97) is
++    the payer's policy, never pursued on its own: counted apart without the item. Held by the claim's item when listed."""
++    where, carc, without = WHOLE_G2211[case]
++    c = kind.conn
++    usual(c)
++    usual(c, code="G2211", paid=16, charge=30, start=720, n=12)
++    reasons = (lambda dollars: [("CO", carc, dollars)]) if where == "line" else (lambda dollars: [])
++    remit(c, "2026-10-01", BILL + "C001", [("99213", 150, 0, reasons(150), SVC), ("G2211", 30, 0, reasons(30), SVC)],
++          status="4")
++    if where == "claim":
++        ck, tk = c.execute("SELECT claim_key, transaction_key FROM claims WHERE patient_control_number = ?",
++                           (BILL + "C001",)).fetchone()
++        c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
++                     VALUES (?, ?, NULL, 'claim', 'CO', ?, 18000)""", (tk, ck, carc))
++        c.commit()
++    kind.reopen()
++    if detect:
++        Detector(kind.store, "d1", today="2026-11-24").run()
++        kind.reopen()
++        items = kind.conn.execute("""SELECT signal, work_state, shortfall_cents FROM findings
++                                     WHERE COALESCE(stale, 0) = 0""").fetchall()
++        assert [tuple(x) for x in items] == [("CLAIM_DENIED_UNPAID", "work_now", 10600)], items
++    a = audit(kind.conn, "2026-11-24")
++    lines = _lines(kind.conn)
++    got = {lst: [x[:3] for x in lines[lst] if x[0] == G2211_KEY] for lst in ("listed", "gap")}
++    want = [(G2211_KEY, "denial_in_window", 1600)]
++    d = a["rows"]["denials"]
++    if detect:
++        assert got == {"listed": want, "gap": []} and not d.get("g2211_policy_n"), (got, d)
++    elif without == "gap":
++        assert got == {"listed": [], "gap": want} and not d.get("g2211_policy_n"), (got, d)
++    else:
++        assert got == {"listed": [], "gap": []}, got
++        assert (d.get("g2211_policy_n"), d.get("g2211_policy_cents")) == (1, 1600), d
++
++
+ def test_a_post_op_visit_denied_is_no_money(kind):
+     """A post-op visit (99024) has no fee: nothing to pursue, as detection reads it, so never a line."""
+     c = kind.conn
+-- 
+2.43.0
+

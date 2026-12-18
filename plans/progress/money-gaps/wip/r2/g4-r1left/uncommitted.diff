@@ -1,0 +1,672 @@
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index ec9c0212830a241020159252d6f35ba3dbd1084d..d835754e789655577aa0abd81ffa30116e568a4c 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -7038,10 +7038,11 @@ def _started_check(fx: dict, today: str) -> dict | None:
+     person's is overwritten: the item stays Started, in Work now, and says so. A person's Sent or Billed, or a fax sent
+     through the app, after their newest To do (any, with no To do) ends the check (the docs: it holds until the person
+     sends the corrected claim or the appeal and marks it Sent): the person's Started works that line, never the check
+-    again at $0 (the review of 14 Dec 2026, N1). One on or before that To do is work the person set aside, as the To do
+-    reading sets it aside (_work_seen), so the Started keeps the check the To do showed (the second review of 14 Dec 2026,
+-    N3: a Sent anywhere in the history ended the check, and Sent, To do, Started went from the check at $0 to the payer's
+-    work at full dollars with nothing new)"""
++    again at $0 (the review of 14 Dec 2026, N1). After means later in the person's history, a status line recorded after the
++    To do in the same second too (the review's G1); a fax by its day. One on or before that To do is work the person set
++    aside, as the To do reading sets it aside (_work_seen), so the Started keeps the check the To do showed (the second
++    review of 14 Dec 2026, N3: a Sent anywhere in the history ended the check, and Sent, To do, Started went from the check
++    at $0 to the payer's work at full dollars with nothing new)"""
+     f = fx["item"]
+     rw = fx.get("rw") or {}
+     events = rw.get("events") or []         # ordered by their moments (_rw)
+@@ -7049,9 +7050,15 @@ def _started_check(fx: dict, today: str) -> dict | None:
+     todo = str(events[cut].get("at") or "") if cut >= 0 else ""
+ 
+     def after_todo(e: dict) -> bool:
+-        # a row a person's status line made carries its moment; a fax only its day, after the To do's day as _work_seen reads it
+-        return not todo or (str(e["at"]) > todo if e.get("at") else str(e.get("date") or "") > _pday(todo))
+-    if any(e["kind"] in ("sent", "fax", "billed") and e["source"] == "remitwatch" and after_todo(e) for e in _evidence(fx)):
++        # a fax carries only its day (as does a Sent kept on the item alone): after the To do's day, as _work_seen reads it
++        return not todo or str(e.get("date") or "") > _pday(todo)
++    # a person's Sent or Billed is a status line of its own: after the To do where it comes after it in the history (_rw orders
++    # the lines by their moment, then as they were recorded), so a Sent recorded in the To do's own second still ends the check
++    # (the review's G1: a moment compared by its text set aside a Sent recorded in the same second, after the To do)
++    if any(e.get("kind") == "manual" and e.get("to") == "appealed" for e in events[cut + 1:]):
++        return None
++    if any(e["kind"] in ("sent", "fax", "billed") and e["source"] == "remitwatch" and not e.get("at") and after_todo(e)
++           for e in _evidence(fx)):
+         return None
+     auto = _decide(dict(fx, item=dict(f, status="open"),
+                         rw=dict(rw, events=[e for i, e in enumerate(events) if e.get("kind") != "manual" or i <= cut], report=None)),
+diff --git a/tests/test_audit_medicaid_second_denial.py b/tests/test_audit_medicaid_second_denial.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3dec0267b097145b394071ee7f769310733553d5
+--- /dev/null
++++ b/tests/test_audit_medicaid_second_denial.py
+@@ -0,0 +1,64 @@
++"""
++The self-audit's rule for a second payer's denial in its 835 (selfcheck._second_denials) when the second payer is Medicaid
++(the release review's audit-2).
++
++Medicaid as the second payer pays the share the first payer left only up to its own rate (the answer key's R3). The
++write-off rule reads it so (selfcheck._cov_auto_writeoffs, AW8 (ii)), and detection's C5 lists none of these denials
++(second_payer_medicaid). The 835 rule valued Medicaid's denial at the whole share the first payer left, whatever Medicaid's
++rate: a first payer that paid $90 on a visit Medicaid pays $50 for left $30 that Medicaid owes nothing of, and the audit
++showed it as $30 on the table, a gap no item can hold. The two audit rules gave the same money two answers, by whether EMA
++wrote it off or the 835 showed it. It now counts as the write-off rule does: Medicaid's usual payment less what came in, and
++with no Medicaid rate on file for the code, counted apart with its charge.
++
++Every claim, payer and amount is invented (tests/test_selfcheck.py's builders); each test runs on the server's file store,
++the compact in-memory store and a serialized store image (the kind fixture).
++"""
++from __future__ import annotations
++
++import pytest
++
++from tests.test_audit_money_rules import AFTER, SVC2, _denied_lines, _env, audit, kind, usual  # noqa: F401
++from tests.test_selfcheck import ema_line, payment, remit
++
++KYM = dict(payer="KENTUCKY MEDICAID", payer_id="KYM01")
++
++
++def _medicaid_second_world(c, medicaid_rate: float | None) -> None:
++    """Bill 961's 99213: the primary (Testcare) paid $90 on Sep 1, leaving $30 coinsurance (PR-2) for the second payer on
++    file, Kentucky Medicaid, which answered on Sep 20 with nothing paid (CO-16, information missing, on the $30; OA-23 on
++    the primary's part). EMA posted the $90 and holds $30 open. medicaid_rate: Medicaid's usual payment for the code (its
++    own paid lines), or None for no Medicaid line of the code on file."""
++    usual(c)
++    if medicaid_rate is not None:
++        usual(c, paid=medicaid_rate, start=500, **KYM)
++    remit(c, "2026-09-01", "ZZ00T0961C001", [("99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], SVC2)], method="NON")
++    remit(c, "2026-09-20", "ZZ00T0961C001", [("99213", 150, 0, [("OA", "23", 120), ("CO", "16", 30)], SVC2)], status="2",
++          cfi="MC", method="NON", **KYM)
++    ema_line(c, 961, svc=SVC2, cpt="99213", bill="ZZ00T0961", secondary_payer="KENTUCKY MEDICAID", ins_paid=9000, balance=3000,
++             last_ins_paid="2026-09-05", status_class="pending", first_charge_posted="2026-08-21")
++    payment(c, 961, "2026-09-05", 9000, svc=SVC2, cpt="99213", in_835=1)
++
++
++@pytest.mark.parametrize("rate,cents", [(50, 0), (105, 1500), (150, 3000)], ids=["below_what_came_in", "above_it", "above_the_share"])
++def test_medicaids_denial_as_the_second_payer_counts_up_to_its_rate(kind, rate, cents):
++    """Medicaid's usual payment $50, under the $90 the first payer paid: Medicaid owes nothing, no line. $105: it owes $15
++    of the $30 share. $150: the whole $30 share (never more than the share)."""
++    c = kind.conn
++    _medicaid_second_world(c, rate)
++    kind.reopen()
++    a = audit(kind.conn, AFTER)
++    lines = _denied_lines(kind.conn)
++    assert a["totals"]["on_table_cents"] == cents, (a["totals"]["on_table_cents"], lines)
++    assert lines == ([("ZZ00T0961|2026-08-20|99213", "denial_in_window", cents)] if cents else []), lines
++
++
++def test_with_no_medicaid_rate_on_file_the_denial_is_counted_apart_with_its_charge(kind):
++    """No Medicaid line of the code on file: what Medicaid owes is not known. The line is counted apart in the denials' row
++    with its charge, never a gap sized by a guess and never dropped, as the write-off rule counts it."""
++    c = kind.conn
++    _medicaid_second_world(c, None)
++    kind.reopen()
++    a = audit(kind.conn, AFTER)
++    assert a["totals"]["on_table_cents"] == 0 and _denied_lines(kind.conn) == [], _denied_lines(kind.conn)
++    d = a["rows"]["denials"]
++    assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (1, 15000), d
+diff --git a/tests/test_corrected_change_alone.py b/tests/test_corrected_change_alone.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d59025d94a20ca1d3a1d253aea23bd84becbe8b0
+--- /dev/null
++++ b/tests/test_corrected_change_alone.py
+@@ -0,0 +1,61 @@
++"""
++The change a corrected claim makes, without how it is sent (story._corrected_change with tail=False; the release review's
++story_export-4).
++
++Two steps name the change alone: the one that checks the corrected-claim limit in a participation agreement before a
++dispute ("If it has not passed, send the corrected claim (frequency 7) instead: <the change>; then Mark sent") and
++Medicare's new claim ("What the new claim fixes: <the change>"). The change was cut at "; resubmit as a corrected claim",
++which dropped every condition written after it: "if the claim already did, a corrected claim changes nothing: let it go"
++for a post-op visit with 24 (and the visits with 25 and 57), "if the note shows it was part of that surgery's own care, let
++it go" for a missing 79. The biller sent a corrected claim identical to the original, the payer denied it again, and the
++dispute that could still have worked was delayed. Only how the claim is sent is left out now.
++
++Every claim, patient, payer and amount here is invented (tests/test_corrected_claim_limit_late's post-op visit and its
++builders); each test runs on the server's store file and on the compact in-memory store.
++"""
++from __future__ import annotations
++
++import pytest
++
++from remitwatch import states as S
++from remitwatch import story
++from tests.test_corrected_claim_limit_late import _item, _postop_visit
++from tests.test_expected_amounts import KINDS, World
++
++TODAY = "2026-07-20"
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_the_change_alone_keeps_its_conditions_and_drops_only_how_it_is_sent(tmp_path, kind):
++    """The post-op visit billed 99214-24 and denied as inside the excision's global period: the change alone keeps both of
++    its let-go cases (a wound check, and a claim that already pointed the unrelated problem's diagnosis to the line), and
++    leaves out only the frequency 7 and the original claim number, which the step that names it says itself."""
++    w = World(tmp_path, kind)
++    _postop_visit(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    fx = S.facts_of(w.store.conn, [f], today=TODAY)[f["finding_id"]]
++    whole = story._corrected_change(f, fx)
++    alone = story._corrected_change(f, fx, tail=False)
++    assert "resubmit as a corrected claim" in whole and "resubmit as a corrected claim" not in alone, alone
++    assert "frequency 7" not in alone and "original claim number" not in alone, alone
++    assert alone.startswith("Read the visit note of Apr 1, 2026. If the visit was the earlier surgery's wound check"), alone
++    assert alone.endswith("point it there; if the claim already did, a corrected claim changes nothing: let it go"), alone
++    w.store.close()
++
++
++@pytest.mark.parametrize("signal,tail,kept", [
++    ("EM_BUNDLED_MOD25", "; if not, or if the claim already did, a corrected claim changes nothing: let it go", True),
++    ("EM_BUNDLED_MOD57_MAJOR", "; if not, or if the claim already did, a corrected claim changes nothing: let it go", True),
++    ("EM_BUNDLED_MOD57_MINOR", "; repeat every other line unchanged", False),
++])
++def test_each_change_keeps_what_follows_the_send_unless_it_is_how_to_send(signal, tail, kept):
++    """The other visits' changes keep their let-go cases; "repeat every other line unchanged" is how the claim is sent, left
++    out with it."""
++    f = {"finding_id": "F1", "signal": signal, "procedure_code": "99214", "service_date": "2026-04-01", "modifiers": "57",
++         "evidence": '{"same_day_codes": ["11104"]}'}
++    fx = {"item": f, "r835": {"rows": []}}
++    whole = story._corrected_change(f, fx)
++    alone = story._corrected_change(f, fx, tail=False)
++    assert whole.endswith(tail), whole
++    assert alone.endswith(tail) is kept and "resubmit as a corrected claim" not in alone, alone
+diff --git a/tests/test_decided_no_appeal_words.py b/tests/test_decided_no_appeal_words.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..fc1bc7a8fc268e7736452d04021d09d2e232e0c8
+--- /dev/null
++++ b/tests/test_decided_no_appeal_words.py
+@@ -0,0 +1,64 @@
++"""
++A decision not to appeal that EMA's billing note records beside other work, in Work now (states' decided_no_appeal), says
++the same thing in every place a biller reads its step (the release review's story_export-3).
++
++The row says "Decide by" its day and the drawer says "If that decision stands, Let go with that reason; if not, appeal by
++...". The export's What to do and Ask's what_to_do gave the signal's own step, the appeal, so a biller working from the
++export or Ask appealed a claim a person had decided not to appeal, without confirming the decision. Both now give the
++drawer's sentence (insights.decided_no_appeal_step), with the day the row shows. The kind of work stays the signal's: it
++is the work if the decision does not stand.
++
++Every claim, patient, payer and amount here is invented (tests/test_corrected_claim_limit_late's post-op visit and its
++builders). Each test runs on the server's store file and on the serverless host's compact store and dashboard copy.
++"""
++from __future__ import annotations
++
++import csv
++import io
++import json
++
++import pytest
++
++from remitwatch import insights
++from tests.test_appeal_own_limit_row import _pin
++from tests.test_corrected_claim_limit_late import _item, _postop_visit
++from tests.test_dispute_after_corrected_limit import _send_site
++from tests.test_expected_amounts import World
++
++TODAY = "2026-07-20"            # inside our target for the appeal (Aug 8, 2026)
++BASIS = "EMA's billing note records a decision not to appeal (first on the A/R of Jul 1, 2026)"
++STEP = BASIS + ". If that decision stands, Let go with that reason; if not, appeal by Aug 8, 2026."
++
++
++def test_the_words_are_the_drawers_and_only_for_the_decision_in_work_now():
++    assert insights.decided_no_appeal_step(BASIS, "2026-08-08") == STEP
++    assert insights.decided_no_appeal_step(BASIS, None) == BASIS + ". If that decision stands, Let go with that reason; if not, appeal it."
++    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "decided_no_appeal", BASIS, state="work_now", by="2026-08-08") == STEP
++    # accepted: the person's decision stands and is no work; and any other rule keeps what it had
++    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "decided_no_appeal", BASIS, state="accepted", by="2026-08-08") is None
++    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "open", BASIS, state="work_now", by="2026-08-08") is None
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_the_export_and_ask_give_the_decision_to_confirm_never_the_appeal(host, tmp_path, monkeypatch):
++    """The post-op visit's denial, listed as an appeal, whose stored state is the decision not to appeal in Work now (as
++    states stores it for a note that records the decision beside other work): the export's What to do and Ask's what_to_do
++    say to confirm the decision and Let go, or to appeal by the day the row shows (Aug 8, 2026), never the appeal alone."""
++    from remitwatch import ask_items
++    monkeypatch.setattr(ask_items, "mask_question", lambda t: (t, 0))
++    _pin(monkeypatch, TODAY)
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _postop_visit(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    assert (f["work_state"], f["state_rule"], f["appeal_deadline"]) == ("work_now", "open", "2026-08-08"), f["state_basis"]
++    w.store.conn.execute("UPDATE findings SET state_rule = 'decided_no_appeal', state_basis = ? WHERE finding_id = ?",
++                         (BASIS, f["finding_id"]))
++    w.store.conn.commit()
++    f = _item(w)
++    got = ask_items._base(dict(f, evidence=json.loads(f["evidence"])), ())
++    assert got["what_to_do"] == STEP, got["what_to_do"]
++    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
++    table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text))
++             if r["Claim ID"] == f["patient_control_number"] and r["Code"] == "99214"]
++    assert [(r["File by"], r["What to do"]) for r in table] == [("2026-08-08", STEP)], table
+diff --git a/tests/test_even_count_middle.py b/tests/test_even_count_middle.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..112cf919ceea92c6dfc46a1fd3a322e28eb33bb1
+--- /dev/null
++++ b/tests/test_even_count_middle.py
+@@ -0,0 +1,37 @@
++"""
++The middle of an even number of a payer's own lines that agree on no amount (Detector._own_median; the release review's
++amounts-5).
++
++A denial of a code the payer has no rate of its own for is sized by the middle of its own lines of the year. With four or
++six lines there are two middle amounts, and the rule took the upper one, so every such denial was sized up while its basis
++said "the middle": $50, $60, $70 and $200 sized it at $70. It now takes the lower of the two ($60), never more than the
++payer pays its own lines, and the basis says so. An odd count keeps its one middle.
++
++Every claim, payer and amount is invented (tests/test_expected_amounts.py's builders); each test runs detection on the
++server's file store and on the compact in-memory image.
++"""
++from __future__ import annotations
++
++import pytest
++
++from remitwatch import story
++from tests.test_expected_amounts import KINDS, SPREAD_TODAY, World, _spread, _spread_items, ev
++
++LOWER = " (the lower of the two middle amounts)"
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("amounts,middle,why", [
++    (["50.00", "60.00", "70.00", "200.00"], 6000, LOWER + ", too few and too far apart"),
++    (["50.00", "60.00", "70.00", "80.00", "90.00", "200.00"], 7000, LOWER + ", too far apart"),
++    (["50.00", "60.00", "70.00", "80.00", "200.00"], 7000, ", too far apart"),
++], ids=["four", "six", "five"])
++def test_an_even_count_is_sized_by_the_lower_middle_amount(tmp_path, kind, amounts, middle, why):
++    w = World(tmp_path, kind)
++    _spread(w, amounts)
++    auth = _spread_items(w)["DENIED_AUTH"]
++    basis = ev(auth).get("basis") or ""
++    assert (auth["expected_cents"], auth["shortfall_cents"]) == (middle, middle), (auth["expected_cents"], basis)
++    assert f"the middle of its {len(amounts)} lines that year{why} for a rate of its own" in basis, basis
++    assert story.next_step(w.store.conn, auth["finding_id"], today=SPREAD_TODAY)["expected_cents"] == middle
++    w.store.close()
+diff --git a/tests/test_medicaid_kept_count_after_states.py b/tests/test_medicaid_kept_count_after_states.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b69e8fcf147a9d89eacb22a1ff2765ed47868bb1
+--- /dev/null
++++ b/tests/test_medicaid_kept_count_after_states.py
+@@ -0,0 +1,52 @@
++"""
++The Data tab's and Ask's count of claims to a Medicaid plan kept on the Work now list for a person's check (the release
++review's patient-2).
++
++The panel ("They stay on the Work now list"), Ask's claims_to_medicaid_kept_for_a_check and docs/OPERATIONS.md count the
++claims to a Medicaid plan after another payer whose own rate finds nothing owed, kept listed for a person to check the
++plan's answer. Detection counted each one as it emitted it, before the states were decided, so a claim a person let go (or
++one expired, or decided) stayed in the count, and the count never fell when billers did the check. The figure is now read
++from the items as their states left them: the ones on Work now.
++
++Every patient, claim, payer, code and amount is invented (the builders of tests/test_list_never_answered.py); each test runs
++detection on the server's file store and on the compact in-memory image the serverless site builds.
++"""
++from __future__ import annotations
++
++import pytest
++
++from remitwatch import actions, ask_status, selfcheck
++from tests import ema_fixtures as F
++from tests.test_837_sends import KINDS
++from tests.test_gap_unseen import _run
++from tests.test_list_never_answered import TODAY, m1_world
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("then", ["let_go", "started"])
++def test_a_claim_a_person_let_go_is_no_longer_counted_as_kept_on_the_list(tmp_path, kind, monkeypatch, then):
++    """The judges' claim: the plan's own rate finds $0 owed on the $43.00 share, kept on Work now for a check and counted with
++    its $43.00. A person checks the plan's answer and lets it go: the next run's panel and Ask count nothing, as the item is
++    off the list. A person's Started keeps it on Work now, and counted."""
++    s, lg = m1_world(tmp_path, kind, monkeypatch)
++    _det, listed, _unseen = _run(s, lg, today=TODAY)
++    cid = F.claim_id(77)
++    assert listed[cid]["work_state"] == "work_now", listed[cid]
++    assert selfcheck.panel(s.conn).get("medicaid_nothing_owed") == {"n": 1, "cents": 4300}
++    fid = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number = ? AND signal = 'NO_ANSWER'", (cid,)).fetchone()[0]
++    status, note = ("dismissed", "the plan's $0 answer came: adjusted off in EMA") if then == "let_go" else ("in_progress", "checking the plan")
++    assert actions.apply_status(s.conn, fid, status, note, None, "Biller One", at="2026-06-01T15:00:00+00:00")
++    s.conn.commit()
++    _det, listed, _unseen = _run(s, None, today="2026-06-02")
++    panel = selfcheck.panel(s.conn)
++    money = ask_status._money(panel)
++    if then == "let_go":
++        assert listed[cid]["work_state"] == "accepted", listed[cid]
++        assert panel.get("medicaid_nothing_owed") is None, panel.get("medicaid_nothing_owed")
++        assert money["claims_to_medicaid_kept_for_a_check"] is None, money
++        assert not any("Claims to a Medicaid plan" in x for x in panel["lines"]), panel["lines"]
++    else:
++        assert listed[cid]["work_state"] == "work_now", listed[cid]
++        assert panel.get("medicaid_nothing_owed") == {"n": 1, "cents": 4300}, panel.get("medicaid_nothing_owed")
++        assert money["claims_to_medicaid_kept_for_a_check"]["claims"] == 1, money
++    s.close()
+diff --git a/tests/test_priced_without_the_contract.py b/tests/test_priced_without_the_contract.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..002d4abdeebafe53d64ccb9bb9ea9ffb828a7321
+--- /dev/null
++++ b/tests/test_priced_without_the_contract.py
+@@ -0,0 +1,44 @@
++"""
++A line the payer priced without the contract and denied for it is worth the contract rate, never that price (the release
++review's amounts-4).
++
++detect.answer_price caps a denied line at the price the payer's own answer put on it (the charge less CO-45 and CO-59, the
++rest denied by a reason of its own): reversing the denial pays that price. Not where the reason is the pricing itself: CO-147
++(the clinician's contracted rate is not on file) and CO-242 (services not provided by network providers) price the line
++without the contract, and once the clinician is loaded on the contract (or the network question fixed) the payer reprocesses
++it at the contract rate, which can be more. Archive rule 8 already reads it so ("the line's own allowed amount is the
++non-contract one"). The list and the drawer capped such a line at the non-contract price, so it was understated and ranked
++below its money.
++
++Every claim, patient, payer and amount here is invented (the builders of tests/test_list_amounts.py); each test runs
++detection on the server's file store and on the compact in-memory image.
++"""
++from __future__ import annotations
++
++import pytest
++
++from remitwatch import story
++from remitwatch.detect import Detector, answer_price
++from tests.test_list_amounts import _priced_item, _priced_visit
++from tests.test_listed_once import KINDS
++
++
++@pytest.mark.parametrize("reason", ["147", "242"])
++def test_a_price_set_without_the_contract_is_no_price_to_cap_by(reason):
++    adj = [("CO", "45", 11000), ("CO", reason, 10000)]
++    assert answer_price(21000, adj) is None
++    assert answer_price(21000, [("CO", "45", 11000), ("CO", "197", 10000)]) == 10000      # any other reason keeps the price
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("reason", ["147", "242"])
++def test_a_line_priced_without_the_contract_is_worth_the_usual_rate_in_the_list_and_the_drawer(tmp_path, kind, reason):
++    """The payer priced the biopsy at $95.40 ($210.00 less CO-45 $114.60) and denied the $95.40 for the contract (CO-147) or
++    the network (CO-242): reprocessed on the contract it pays the usual rate, $120.00, in the list and in the drawer alike."""
++    s = _priced_visit(tmp_path, kind, f"CAS*CO*45*114.60~CAS*CO*{reason}*95.40~")
++    Detector(s, run_id="t", today="2026-11-24").run()
++    got = _priced_item(s)
++    assert (got["expected_cents"], got["shortfall_cents"]) == (12000, 12000), got
++    nxt = story.explain(s.conn, got["finding_id"], today="2026-11-24")["next_step"]
++    assert nxt["expected_cents"] == 12000 and "CO-45" not in (nxt.get("expected_basis") or ""), nxt.get("expected_basis")
++    s.close()
+diff --git a/tests/test_rule_files_cover_the_deciding_modules.py b/tests/test_rule_files_cover_the_deciding_modules.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..293072348f8a99d3046babff21fe76f6be910991
+--- /dev/null
++++ b/tests/test_rule_files_cover_the_deciding_modules.py
+@@ -0,0 +1,60 @@
++"""
++The files whose rules a run applies (detect.RULE_FILES, hashed into DETECT_VERSION): a change to any of them analyses the
++archive again once (the release review's critic-5).
++
++A module that decides what detection stores (a state, a size, a rank) and is not among them can change with no new analysis:
++neither host analyses again until a feed brings new data, and the stored states and ranks stay as the old code left them.
++hindsight.py (the states' last fallback), mistakes.py (a person's report in force), selfcheck.py (the ranking detection's save
++writes), x12_837.py (the claims sent, read by the states and by detection), mpfs.py (Medicare's fee, which sizes denials),
++fax.py (which payer groups hold many insurers, read by the states), actions.py (the owner's codes and the kinds of a person's
++records the states read) and results.py (which actors are the software's own, never a person's) were not.
++
++Every module detect.py or states.py imports is either among the rule files or named below as one that decides nothing
++detection stores, so a new import has to be placed on one side or the other.
++"""
++from __future__ import annotations
++
++import ast
++import os
++
++from remitwatch import detect
++
++HERE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "remitwatch")
++
++# modules detect.py and states.py import that decide nothing detection stores: plumbing and the provider tables
++NOT_RULES = {
++    "store": "the store itself",
++    "runtime": "which host this is and the practice's day",
++    "runlog": "the run's logs and the scrubber",
++    "repair": "the self-repair registry",
++    "activity": "the provider tables, refreshed after the analysis from what it stored",
++}
++
++
++def _imports(name: str) -> set[str]:
++    """The remitwatch modules a module imports (relative imports, at the top or inside a function)."""
++    mods = {f[:-3] for f in os.listdir(HERE) if f.endswith(".py")}
++    tree = ast.parse(open(os.path.join(HERE, name + ".py"), encoding="utf-8").read())
++    out: set[str] = set()
++    for n in ast.walk(tree):
++        if isinstance(n, ast.ImportFrom) and n.level == 1:
++            out |= {n.module.split(".")[0]} if n.module else {a.name for a in n.names}
++    return out & mods
++
++
++def test_the_modules_that_decide_what_detection_stores_are_rule_files():
++    assert {"hindsight.py", "mistakes.py", "selfcheck.py", "x12_837.py", "mpfs.py", "fax.py", "actions.py", "results.py"} \
++        <= set(detect.RULE_FILES), detect.RULE_FILES
++
++
++def test_every_module_detect_and_states_import_is_a_rule_file_or_named_as_none():
++    rules = {os.path.splitext(f)[0] for f in detect.RULE_FILES if f.endswith(".py")}
++    for name in ("detect", "states"):
++        unplaced = sorted(_imports(name) - rules - set(NOT_RULES))
++        assert not unplaced, (name, unplaced)
++
++
++def test_every_rule_file_is_on_disk_and_moves_the_version():
++    for f in detect.RULE_FILES:
++        assert os.path.exists(os.path.join(HERE, f)), f
++    assert detect.DETECT_VERSION.endswith("-" + detect._rules_hash())
+diff --git a/tests/test_same_second_sent.py b/tests/test_same_second_sent.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e52be01741cf586d1d131269835d2cdedcfce398
+--- /dev/null
++++ b/tests/test_same_second_sent.py
+@@ -0,0 +1,55 @@
++"""
++A person's Sent recorded in the same second as their To do, after it (the review of release 1's states fixes, G1).
++
++The Started on a check of STARTED_KEEPS_CHECK reads the item as the person's newest To do left it (states._started_check):
++their work on or before that To do is set aside, and a Sent after it ends the check. Both moments are written to the second
++(actions._now, api._now_iso), so two presses in one second (two people acting at once) give a To do and a Sent with the same
++moment, the Sent recorded after it. The events are read in the order they were recorded (states._rw: by moment, then by
++the row's id), so the Sent is the person's newest work; it was compared by its moment only (strictly later than the To do),
++and the Started dropped it and showed the check at $0 again.
++
++Every patient, claim, payer, clinician, code and amount is invented (tests/ema_fixtures.py and the builders of
++tests/test_sweep_fix3.py); each test runs on the server's file store and on the compact in-memory image the serverless site
++builds (the world fixture).
++"""
++from __future__ import annotations
++
++from remitwatch import actions, story
++from tests.test_list_bundled_visit import TODAY, p1_world, visit_item
++from tests.test_sweep_fix3 import _env, brief, kind, run, world  # noqa: F401
++
++
++def test_a_sent_in_the_same_second_as_the_to_do_and_after_it_ends_the_check(world):
++    """Biller One marked the pre-op visit's check Sent by mistake on Aug 3, and on Aug 10 the item was set back to To do and
++    marked Sent again in the same second (two presses at once), the Sent recorded second. Her Started on Aug 12 works what
++    was sent, as a Sent an hour after the To do does: the visit's $110.00 and the appeal, never the check of the note at $0.
++    A Sent recorded before the To do in that second would be set aside with it (the To do is then the newest)."""
++    store, _lg = world
++    pcn = p1_world(store, n=29)
++    run(store, TODAY)
++    r = visit_item(store, pcn)
++    assert r["state_rule"] == "preop_visit", brief([r])
++    fid = r["finding_id"]
++    assert actions.apply_status(store.conn, fid, "appealed", "sent by mistake", None, "Biller One", at=f"{TODAY}T15:00:00+00:00")
++    store.conn.commit()
++    run(store, TODAY)
++    todo = "2026-08-10"
++    moment = f"{todo}T14:00:00+00:00"
++    assert actions.apply_status(store.conn, fid, "open", "not sent after all", None, "Biller One", at=moment)
++    assert actions.apply_status(store.conn, fid, "appealed", "appealed with the note", None, "Biller Two", at=moment)
++    store.conn.commit()
++    run(store, todo)
++    r = visit_item(store, pcn)
++    assert (r["status"], r["work_state"], r["shortfall_cents"]) == ("appealed", "waiting", 11000), brief([r])
++    started = "2026-08-12"
++    assert actions.apply_status(store.conn, fid, "in_progress", "working the appeal", None, "Biller One", at=f"{started}T15:00:00+00:00")
++    store.conn.commit()
++    run(store, started)
++    r = visit_item(store, pcn)
++    assert (r["status"], r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("in_progress", "work_now", "person_started", 11000), \
++        (r["state_rule"], r["shortfall_cents"], r["state_basis"])
++    assert "Check the note first" not in r["state_basis"], r["state_basis"]
++    store.conn.row_factory = None
++    nxt = story.explain(store.conn, fid, today=started)["next_step"]
++    assert (nxt["route"], nxt["expected_cents"]) == ("appeal", 11000), (nxt["route"], nxt["action"])
++    assert not nxt["action"].startswith("Check the note first"), nxt["action"]
+diff --git a/tests/test_sibling_size_words.py b/tests/test_sibling_size_words.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7252a4b66c6e2393d5f812829fba825ea4686361
+--- /dev/null
++++ b/tests/test_sibling_size_words.py
+@@ -0,0 +1,46 @@
++"""
++The words of a denial sized by what the plan allowed the same patient's same visit (Detector._sibling_size; the release
++review's amounts-6).
++
++The basis named the figure the sibling visit replaced and always said "its usual rate rests on too few lines", even where
++the plan has no usual rate for the code at all and the figure replaced was another one (the middle of the year's lines,
++Medicare's fee, the typical amount of the class): a person checking the item was told the payer has a thin rate that does
++not exist. The words now follow the case: a usual rate on too few lines says how many; none says there is none.
++
++Every patient, claim, payer, clinician, code and amount is invented (the builders of tests/test_list_amounts.py and
++tests/test_expected_amounts.py); each test runs detection on the server's file store and on the compact in-memory image.
++"""
++from __future__ import annotations
++
++import pytest
++
++from tests.test_expected_amounts import KINDS
++from tests.test_list_amounts import _sibling_world, _visit_item
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_thin_usual_rate_is_named_with_its_lines(tmp_path, kind):
++    """The plan's usual rate for the visit ($64.20) rests on six lines (five other patients' and the patient's own later
++    visit): the basis says so, with the count."""
++    w = _sibling_world(tmp_path, kind)
++    w.run()
++    got = _visit_item(w)
++    assert [g[:2] for g in got] == [("EM_BUNDLED_MOD25", 5835)], got
++    b = got[0][2]
++    assert "the same patient's" in b and "$58.35" in b and "its usual rate rests on only 6 lines (" in b, b
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_no_usual_rate_is_never_called_a_thin_one(tmp_path, kind):
++    """The plan has no line of the visit's code but the patient's own visit: no usual rate. The visit is still sized by what
++    the plan allowed the same patient's same visit ($58.35), and the basis says the plan has no usual rate of its own for
++    the code, with the figure it replaced, never that its usual rate rests on too few lines."""
++    w = _sibling_world(tmp_path, kind, usual_n=0)
++    w.run()
++    got = _visit_item(w)
++    assert [g[:2] for g in got] == [("EM_BUNDLED_MOD25", 5835)], got
++    b = got[0][2]
++    assert "the same patient's" in b and "$58.35" in b, b
++    assert "rests on" not in b and "no usual rate of its own for 99212 (" in b, b
++    w.store.close()
+diff --git a/tests/test_skin_policy_patient_credit.py b/tests/test_skin_policy_patient_credit.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..fab9af2854578d1e02dd21da0d810ad7a77ba4d1
+--- /dev/null
++++ b/tests/test_skin_policy_patient_credit.py
+@@ -0,0 +1,90 @@
++"""
++A patient's credit on a skin substitute claim under the owner's skin substitute policy (the release review's critic-4).
++
++The owner's policy accepts a covered item whose work is getting money back ("Not pursued"), and never one whose next step is
++a refund or a posting (states.SKIN_OWE_RULES): what the practice may owe back is never the owner's to let go. A claim no
++payer answered that EMA holds on the patient's side only, where the patient paid more than the charge, is a check of the
++patient's account (states.PATIENT_SIDE_CREDIT_RULE: refund the credit or apply it), at $0 from the payer. That rule was not
++among the owed-back rules, so with the policy on the claim for a skin substitute product was accepted as not pursued, its
++label told the practice to let it go, and the patient's credit was never refunded or applied.
++
++Every patient, claim, payer, code and amount is invented (tests/ema_fixtures.py and the builders of tests/test_sweep_fix3.py
++and tests/test_list_paid_by_patient.py); each test runs detection on the server's file store and on the compact in-memory
++image the serverless site builds.
++"""
++from __future__ import annotations
++
++import datetime as dt
++
++import pytest
++
++from remitwatch import actions, flags, states, story
++from tests import ema_fixtures as F
++from tests.test_837_sends import send
++from tests.test_fx_837 import clm837
++from tests.test_sweep_fix3 import _env, brief, items, kind, later, ln, load, remit, run, world  # noqa: F401
++
++D = dt.date
++SVC = D(2026, 3, 2)                     # the visit, before the owner's decision; the run after it
++TODAY = "2026-12-10"
++PRODUCT = "Q4186"                       # a skin substitute product (HCPCS Q4100 to Q4999)
++
++
++def credit_world(store, lg, tmp_path, *, n: int, code: str, paid=(120.00, 110.00), charge_=212.40, adj=4.40) -> str:
++    """The practice sent claim n (one `code` line of `charge_`) to Blue Cross five days after the visit; no payer answered
++    it, and the payer's remittances of other claims reach well past its due day. EMA holds no claim for the visit: its
++    Production postings carry the service on the patient's side only, with no claim link: the charge, the patient's
++    payments `paid` and `adj` taken off their balance. With the defaults the patient paid $230.00 and had $4.40 taken off
++    against $212.40: a credit of $22.00 the patient may be owed back. Returns the claim id."""
++    cid = F.claim_id(n)
++    last, first = F.x12_name(0)
++    send(store, tmp_path, [clm837(cid, [(code, f"{charge_:.2f}", SVC.strftime("%Y%m%d"))], payer=("BLUE CROSS TEST", "BCBS1"),
++                                  subscriber=(last, first, F.PATIENTS[0][1].strftime("%Y%m%d")))],
++         (SVC + dt.timedelta(days=5)).strftime("%Y%m%d"))
++    for k, d in enumerate((45, 130, 230)):
++        remit(store, trace=f"7743{n:02d}{k}", paid_on=(SVC + dt.timedelta(days=d)).isoformat(), claims=[
++            {"pcn": F.claim_id(n * 100 + k * 10 + i),
++             "lines": [ln("99214", 212.40, 105.00, [("CO", "45", 107.40)], svc=(SVC + dt.timedelta(days=d - 20)).isoformat(),
++                          allowed=105.00)]}
++            for i in range(5)])
++    after = lambda d: SVC + dt.timedelta(days=d)      # noqa: E731
++    rows = [F.production_row(payer="Patient", link=None, cpt=code, svc=SVC, posted=after(4), charges=charge_)]
++    for d, cents in zip((60, 150), paid):
++        rows.append(F.production_row(payer="Patient", link=None, cpt=code, svc=SVC, posted=after(d), pat_paid=cents))
++    if adj:
++        rows.append(F.production_row(payer="Patient", link=None, cpt=code, svc=SVC, posted=after(60), pat_adj=adj))
++    rows.append(later(SVC, after(240)))
++    load(store, lg, tmp_path, rows)
++    return cid
++
++
++def the_item(store, cid):
++    got = [r for r in items(store, "NO_ANSWER") if r["patient_control_number"] == cid]
++    assert len(got) == 1, brief(items(store))
++    return got[0]
++
++
++def owner_turns_it_on(conn) -> None:
++    assert actions.apply(conn, {"kind": "skin_policy", "on": True, "actor": states.SKIN_BY, "at": "2026-11-28T15:00:00+00:00"}) is True
++    conn.commit()
++
++
++@pytest.mark.parametrize("code", [PRODUCT, "99214"], ids=["skin_product", "visit"])
++def test_a_patients_credit_on_a_skin_substitute_claim_stays_a_refund_to_check_under_the_policy(world, tmp_path, code):
++    """With the owner's policy on, the claim for a skin substitute product held on the patient's side with a $22.00 credit
++    stays in Work now as the check of the patient's account (refund it or apply it), as the same claim for a visit does: its
++    label says to work it as usual (owed back), never to let it go, and the drawer gives the refund step, not Not pursued."""
++    store, lg = world
++    owner_turns_it_on(store.conn)
++    cid = credit_world(store, lg, tmp_path, n=47 if code == PRODUCT else 48, code=code)
++    run(store, TODAY)
++    r = the_item(store, cid)
++    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "patient_side_credit", 0), \
++        (r["work_state"], r["state_rule"], r["state_basis"])
++    assert r["state_basis"].startswith("A credit of $22.00 on the patient's side"), r["state_basis"]
++    assert bool(states.skin_kind(r)) == (code == PRODUCT), states.skin_kind(r)
++    if code == PRODUCT:
++        assert states.skin_owed(r) and flags._owed(r), r["state_rule"]  # the label's words and its flag: work it as usual
++    store.conn.row_factory = None
++    nxt = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
++    assert nxt["route"] == "decide" and nxt["action"].startswith("Refund or apply the patient's credit of $22.00"), nxt["action"]

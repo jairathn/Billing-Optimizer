@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 18:17:34 +0000
+Subject: [PATCH 27/27] Docs: name every case where the first item carries a
+ resend's denial with no service lines (gate L3)
+
+The paragraph on a charge taken off after a resend named only the duplicate's denial with no
+service lines. It now names the three ways a payment settles such a denial, as the rule reads
+them: a duplicate's denial while a payment of the bill stands, of any of its dates; another
+payer's payment of that claim; or a payment of the bill made after the denial.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index e8e93f58caa4d955f5903183dfea7127c41e865a..c979cdc5e1095f5e36fe34031e1267c08e33f942 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1199,7 +1199,7 @@ How a date is counted. A window the payer states in months or years is counted i
+ 
+ A claim sent again and denied again. When the payer denies the claim sent again as a whole claim, the item that already lists the first denial carries the new answer and stays in Work now while the window that answer opens is open. A payer that counts from its original or initial decision (UnitedHealthcare's original remittance, Aetna's initial claim decision) keeps the first window. An answer the same payer id gives as another of its products (its Medicare Advantage plan, for example) is counted by that product's own window, as the weekly self-audit counts it. Another payer's answer never opens the first payer's window.
+ 
+-A charge a person took off after the claim was sent again. When EMA shows the charge taken off (no charge, no units and no money left on its line), the item is done, and the write-off goes on the owner's report of staff write-offs once. Where the payer's answer to the claim sent again has an item of its own, the first item says the charge moved ("its money is followed on that bill") and the item of the claim sent again says a person removed the charge. Where RemitWatch makes no item of that answer, the first item carries it and says a person removed the charge. That happens when a payment of the service still stands, when the line was denied outright, when the payer that allowed the line denied the claim sent again as a duplicate, and when a payer denied the claim sent again with no service lines as a duplicate while a payment of the bill stands. A payment still stands as RemitWatch's ledger reads it: a payer that reversed it under another of its payer ids, by the same name, took it back; a reversal of an amount no payment on file has took nothing back. A claim sent again and denied with no service lines reads EMA's lines of the services its own claim file sent, so a biopsy paid on the first claim does not keep it listed. Such a claim has no amount of its own, so it counts on the report with no dollars.
++A charge a person took off after the claim was sent again. When EMA shows the charge taken off (no charge, no units and no money left on its line), the item is done, and the write-off goes on the owner's report of staff write-offs once. Where the payer's answer to the claim sent again has an item of its own, the first item says the charge moved ("its money is followed on that bill") and the item of the claim sent again says a person removed the charge. Where RemitWatch makes no item of that answer, the first item carries it and says a person removed the charge. That happens when a payment of the service still stands, when the line was denied outright, when the payer that allowed the line denied the claim sent again as a duplicate, and when a payer denied the claim sent again with no service lines and a payment settles that denial: a duplicate's denial while a payment of the bill stands (of any of its dates), another payer's payment of that claim, or a payment of the bill made after the denial. A payment still stands as RemitWatch's ledger reads it: a payer that reversed it under another of its payer ids, by the same name, took it back; a reversal of an amount no payment on file has took nothing back. A claim sent again and denied with no service lines reads EMA's lines of the services its own claim file sent, so a biopsy paid on the first claim does not keep it listed. Such a claim has no amount of its own, so it counts on the report with no dollars.
+ 
+ A line Medicare denied that another payer answered afterwards (the owner's decision of 29 Nov 2026). When traditional Medicare (a Medicare contractor or Railroad Medicare) denied a line for a reason that names no other payer, and another payer answered the claim after it (Medicare's own crossover to Medicaid or a supplement, or a claim sent to that payer), the item stays in Work now while Medicare's own last window is open, even after the other payer's window to dispute its answer has closed. Its next step is the one Medicare's answer takes for its reason: an appeal (a redetermination), a decision first (a benefits check, for example), or a reopening of a clerical error, and the reopening once only it is left; while the other payer's window to dispute its answer is open too, the other payer's answer is named beside it. A short payment Medicare made is kept open the same way, and the words say Medicare's payment still stands, never a denial. Once Medicare's window has closed, the other payer's answer is worked while its own window is open, and the item closes on the later of the two dates. A Medicare denial whose reason names another payer (CO-22, 24, 26, 27, 31, 32, 33, 109, 177, 200, B9, B11, or the remark N418, a misrouted claim) and every first payer that is not Medicare itself, Medicare Advantage included, close when the other payer's window closes. An answer that came on Medicare's crossover says that Medicare itself sent the claim on: nobody rebilled it, and the crossover is never counted as a day someone worked the item. Three things keep the old rule for such a line, so it is never reopened for Medicare's appeal: a decision not to appeal on file (EMA's billing note), Medicare's own reversal of the line, and the archive's likely payment (checked first). Where the other payer takes no appeal of a claim denial (Kentucky Medicaid), its window is named as the time to send it a corrected claim, never a dispute. While the other payer's window keeps the item open after Medicare's has closed, that later day is the item's last day in every figure (at risk, lost, the weekly self-audit).
+ 
+-- 
+2.43.0
+

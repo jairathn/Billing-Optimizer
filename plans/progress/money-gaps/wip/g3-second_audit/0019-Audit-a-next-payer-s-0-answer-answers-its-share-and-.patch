@@ -1,37 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 18:17:02 +0000
+Subject: [PATCH 19/20] Audit: a next payer's $0 answer answers its share and
+ is counted apart, with the part an item works (SB2, OB2)
+
+The biller saw no item for the share (detection reads the second payer's own 835 after the first payer's payment as
+its answer, whatever its status, and makes none), while the self-audit counted a $30 gap with no item: it read only
+status 2, 3, 20 and 21 as a next payer's answer. A supplement's $0 after a crossover was an open balance gap the same
+way. The audit now reads another payer group's answer on or after the first payer's payment, at any status (1, 4, 19,
+22, 23), as the answer, as detection does. No other kind counts that $0 answer yet (other finding 8: no item works the
+second payer's denial), so the line is never dropped: its dollars are counted apart in the row (second_zero), with the
+part an item of the next payer works (its denial) or a person decided (second_zero_held). The row's note says how much
+nobody works: a wrong denial is still money to appeal. The first payer's own later $0, another payer's $0 before the
+first payer's payment and a line too recent stay as before. NEW_RULES_WORDS for audit version 4 names the rule.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                    |   5 +
+ remitwatch/selfcheck.py               |  38 +++++-
+ tests/test_audit_second_payer_more.py | 179 ++++++++++++++++++++++++--
+ 3 files changed, 210 insertions(+), 12 deletions(-)
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index b7c4f0d345f2860fb362df4b187618ee0bce67a9..ed4b7612dfbd6be3c915e43c5f9fe68084f7626c 100644
+index b7c4f0d345f2860fb362df4b187618ee0bce67a9..8727add39fa832f1d6799119ca0dcfd932d92502 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -820,6 +820,9 @@ dropped.
+@@ -820,6 +820,11 @@ dropped.
    is a gap again. A share EMA wrote off (its balance $1 or less, no 209) is counted too, as detection lists it ("EMA
    wrote the share off"): worth the share the first payer's remittance left, less what the patient paid, with the reason
    "EMA wrote off the share the next payer owes". So a written-off share whose item closes or goes away is still seen.
 +  Another payer's answer after the first payer's payment answers the line, at any status, as detection reads it. When
 +  that answer paid $0 (a denial, or the share put on its own deductible), the line is not counted, but its dollars are
 +  named in the row's note: no other figure counts the next payer's $0 answer yet, so a wrong denial is never silent.
++  The note says how much of it an item of the next payer works (its denial) or a person decided, and how much nobody
++  works.
  - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
    owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
    owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index d7376cee59eca6b8c4be37ff624ad1964672aee1..de398b0286c1278e9db9bcc2fdf75c61e6a7fca9 100644
+index d7376cee59eca6b8c4be37ff624ad1964672aee1..04db14961341af793506b6850a69449d3f26e3a6 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5470,11 +5470,12 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+@@ -5462,7 +5462,8 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "to $0",
+                    "4": "a payer's usual rate read from what it allowed beside the patient's share, where its remittance "
+                         "repeats the payment as the amount allowed, and in the line of business a plan's contract class "
+-                        "names (a Medicare Advantage plan filed as commercial); and a second payer's share EMA wrote off"}
++                        "names (a Medicare Advantage plan filed as commercial); and a second payer's share EMA wrote off, "
++                        "and a next payer's $0 answer counted apart"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+@@ -5470,11 +5471,14 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
  # what a rule counts apart from its lines, never a line and never in the dollars on the table (each row's own figures):
  # payments too recent or too old to check against EMA (unchecked), a denial part paid with no usual payment to judge it,
  # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
 -# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines)
 +# holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
-+# next payer's share that payer answered with $0 (second_zero: its denial no other kind counts, other finding 8)
++# next payer's share that payer answered with $0 (second_zero: its denial no other kind counts, other finding 8; and the part
++# of it an item of the next payer works or a person decided, second_zero_held)
  NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
                  "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
                  "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
 -                "not_chased_n", "not_chased_cents")
-+                "not_chased_n", "not_chased_cents", "second_zero_n", "second_zero_cents")
++                "not_chased_n", "not_chased_cents", "second_zero_n", "second_zero_cents", "second_zero_held_n",
++                "second_zero_held_cents")
  PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
  PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
  WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
-@@ -7311,7 +7312,10 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7311,7 +7315,11 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
      and code (the same name and birth date) answers the line, as detection reads one (_paid_for_person: SB11, OB4,
      SB20). A share EMA wrote off (its balance $1 or less, as detection reads 'EMA wrote the share off') is counted worth
      the share less what the patient paid, and the 209 money beside it, never capped by the balance EMA wrote off: reason
@@ -39,11 +77,12 @@ index d7376cee59eca6b8c4be37ff624ad1964672aee1..de398b0286c1278e9db9bcc2fdf75c61
 +    share_written_off (_written_off_share: other finding 5). Another payer group's answer on or after the first payer's
 +    payment, at any status and paying nothing (its denial, the share put on its own deductible), answers the line, as
 +    detection reads one (SB2, OB2): the line is counted apart in its row (second_zero), since no other kind counts that
-+    $0 answer (other finding 8)."""
++    $0 answer (other finding 8), with the part an item of the next payer works or a person decided (second_zero_held: its
++    denial item, DENIED_OTHER), so the row names the part nobody works."""
      conn = facts.conn
      if not _has_table(conn, "ema_line_payments"):
          return []
-@@ -7375,6 +7379,12 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7375,6 +7383,12 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
          if any(st in ("2", "3", "20", "21") or (p > 0 and not _own_payer(*_group_kind(py, cfi), own_group, own_kind))
                 for _d, p, st, py, cfi, _pr, _lk in ans):
              continue
@@ -56,29 +95,38 @@ index d7376cee59eca6b8c4be37ff624ad1964672aee1..de398b0286c1278e9db9bcc2fdf75c61
          if e["persons"] and _paid_for_person(conn, e["persons"], e["links"], key, own_group, own_kind, paid_on):
              # the second payer paid the service on another of the patient's EMA claims (SB11, OB4; SB20: the payment the
              # item a person billed closed on), as detection reads one: answered
-@@ -7432,6 +7442,9 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7432,6 +7446,11 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
                                    "reason": "crossover_no_answer" if crossed else "second_payer", "payer_group": own_group,
                                    "month": key[1][:7], "cents": int(cents), "deadline": deadline, "basis": basis,
                                    "second_group": sgrp})
 +        if zero:
-+            facts.note(ln["category"], second_zero_n=1, second_zero_cents=int(ln["cents"]))
++            # counted apart, with whether an item of the next payer works its answer (its denial) or a person decided it
++            held = {"second_zero_held_n": 1, "second_zero_held_cents": int(ln["cents"])} if ln.get("held") else {}
++            facts.note(ln["category"], second_zero_n=1, second_zero_cents=int(ln["cents"]), **held)
 +            continue
          ln = facts.dated(ln)
          if ln:
              out.append(ln)
-@@ -8418,6 +8431,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+@@ -8418,6 +8437,17 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
      if r.get("not_chased_n"):
          out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
                     "does not chase these codes' takebacks; not counted.")
 +    if r.get("second_zero_n"):
-+        out.append(f"{_dollars(r['second_zero_cents'])} on {_lines_word(r['second_zero_n'])} the next payer answered with $0 (a "
-+                   "denial, or the share put on its own deductible): answered, so not counted here. Check each answer: a "
-+                   "wrong denial is still money to appeal, and only some have an item.")
++        n, held_n = _num(r["second_zero_n"]), _num(r.get("second_zero_held_n"))
++        if held_n >= n:
++            who = "Each has an item or a person's decision."
++        elif held_n:
++            who = (f"{_dollars(r.get('second_zero_held_cents'))} of it on {_lines_word(held_n)} has an item or a person's "
++                   "decision. Check the rest: a wrong denial is still money to appeal.")
++        else:
++            who = "None of it has an item or a person's decision. Check each answer: a wrong denial is still money to appeal."
++        out.append(f"{_dollars(r['second_zero_cents'])} on {_lines_word(n)} the next payer answered with $0 (a denial, or the "
++                   f"share put on its own deductible): answered, so not counted here. {who}")
      if r.get("to_patient_n"):
          out.append(f"{_dollars(r['to_patient_cents'])} taken back on {_lines_word(r['to_patient_n'])} that the payer's new answer "
                     "put on the patient (a deductible, a coinsurance or a copay): the patient's to pay, not counted.")
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
-index 92d8dbfc692cad2cc50ac390973bef37b3ebc836..cad8a213423788aa936889bc45980ae00d13935b 100644
+index 92d8dbfc692cad2cc50ac390973bef37b3ebc836..b36d6846cbc9b4acce3da37d5113211f2dce610a 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
 @@ -442,7 +442,8 @@ def test_SB1_a_payer_that_counts_from_the_remittance_counts_from_the_first_payer
@@ -100,7 +148,7 @@ index 92d8dbfc692cad2cc50ac390973bef37b3ebc836..cad8a213423788aa936889bc45980ae0
      ema(c, 8, second="AMBETTER TEST PLAN")
      kind.reopen()
      assert lines(kind.conn, "2026-06-15") == one(K8, "gap", 3000, day)
-@@ -1655,18 +1656,20 @@ def test_other2_the_first_payers_downcode_never_holds_the_second_payers_share(w,
+@@ -1655,18 +1656,21 @@ def test_other2_the_first_payers_downcode_never_holds_the_second_payers_share(w,
  
  def test_other2_the_second_payers_own_denial_holds_its_line(w):
      """The guard end to end (the reader's SB2 status 19 case): Cigna's own $0 answer with status 19 (CO-22). Detection
@@ -124,10 +172,11 @@ index 92d8dbfc692cad2cc50ac390973bef37b3ebc836..cad8a213423788aa936889bc45980ae0
 +             for x in sc.audit_lists(w.conn, lst, limit=10_000) if x["key"].endswith("|99213")]
 +    assert got == EMPTY and every == [], (got, every)        # no other kind counts the second payer's $0 (other finding 8)
 +    assert zero_figures(summ) == {"open_balance": (1, 3000)}, zero_figures(summ)
++    assert zero_held(summ) == {"open_balance": (1, 3000)}, zero_held(summ)      # Cigna's denial item works it
  
  
  # ----------------------------------------------------------------------------- SB19: the second payer's claim item
-@@ -2026,3 +2029,130 @@ def test_other5_the_written_off_share_stays_counted_once_its_item_is_gone(w):
+@@ -2026,3 +2030,162 @@ def test_other5_the_written_off_share_stays_counted_once_its_item_is_gone(w):
      w.conn.commit()
      got, _ = w.audit(TODAY)
      assert got["gap"] == [("2026-03-02|99213", "secondary_not_billed", WO, 3000, "no_item")] and got["listed"] == [], got
@@ -135,11 +184,17 @@ index 92d8dbfc692cad2cc50ac390973bef37b3ebc836..cad8a213423788aa936889bc45980ae0
 +
 +# ----------------------------------------------------------------------------- SB2 and OB2: the next payer's $0 answer
 +ZERO = ("second_zero_n", "second_zero_cents")
++ZERO_HELD = ("second_zero_held_n", "second_zero_held_cents")
 +
 +
 +def zero_figures(summ: dict) -> dict:
 +    """The rows' count of next payers' $0 answers: {row: (lines, cents)} where any."""
 +    return {k: (r.get(ZERO[0]), r.get(ZERO[1])) for k, r in summ["rows"].items() if r.get(ZERO[0])}
++
++
++def zero_held(summ: dict) -> dict:
++    """The part of those an item of the next payer works or a person decided: {row: (lines, cents)} where any."""
++    return {k: (r.get(ZERO_HELD[0]), r.get(ZERO_HELD[1])) for k, r in summ["rows"].items() if r.get(ZERO_HELD[0])}
 +
 +
 +def row_words(c, key: str, today: str) -> str:
@@ -167,9 +222,35 @@ index 92d8dbfc692cad2cc50ac390973bef37b3ebc836..cad8a213423788aa936889bc45980ae0
 +    got = lines(kind.conn, "2026-05-20")
 +    assert got == EMPTY, got
 +    summ = sc.self_audit(kind.conn, today="2026-05-20", force=True)
-+    assert zero_figures(summ) == {row: (1, 3000)}, zero_figures(summ)
++    assert zero_figures(summ) == {row: (1, 3000)} and zero_held(summ) == {}, (zero_figures(summ), zero_held(summ))
 +    words = row_words(kind.conn, row, "2026-05-20")
 +    assert "$30 on 1 line the next payer answered with $0" in words, words
++    assert "None of it has an item or a person's decision" in words, words
++
++
++@pytest.mark.parametrize("status,work_state,held", [
++    ("open", "work_now", True),         # the second payer's own denial item works the answer
++    ("dismissed", "done", True),        # a person let Cigna's denial go: the money has its owner
++    ("open", "done", False),            # closed by RemitWatch: no one works the answer
++])
++def test_SB2_the_part_of_the_zero_answers_an_item_works_is_named(kind, status, work_state, held):
++    """The $0 answers counted apart say how much of them an item of the next payer works (its denial, DENIED_OTHER) or a
++    person decided, so the row's words name the part nobody works instead of 'only some'. The line itself stays out of
++    the lists either way: the share was answered."""
++    c = kind.conn
++    first(c, 8)
++    ema(c, 8)
++    remit(c, "2026-04-15", "ZZ00T0008C001", [("99213", 150, 0, [("CO", "27", 30)], SVC)], payer="CIGNA TEST", payer_id="CG001",
++          status="4")
++    item_on(c, 8, "f" * 24, "DENIED_OTHER", "Cigna", status=status, work_state=work_state)
++    kind.reopen()
++    assert lines(kind.conn, "2026-05-20") == EMPTY
++    summ = sc.self_audit(kind.conn, today="2026-05-20", force=True)
++    assert zero_figures(summ) == {"second_payer": (1, 3000)}, zero_figures(summ)
++    assert zero_held(summ) == ({"second_payer": (1, 3000)} if held else {}), zero_held(summ)
++    words = row_words(kind.conn, "second_payer", "2026-05-20")
++    want = "Each has an item or a person's decision" if held else "None of it has an item or a person's decision"
++    assert want in words, words
 +
 +
 +@pytest.mark.parametrize("status,adjs", [("4", [("CO", "27", 18)]), ("1", [("PR", "1", 18)])])
@@ -258,3 +339,6 @@ index 92d8dbfc692cad2cc50ac390973bef37b3ebc836..cad8a213423788aa936889bc45980ae0
 +    got, summ = w.audit("2026-05-25")
 +    assert got == EMPTY, got
 +    assert zero_figures(summ) == {"open_balance": (1, 1800)}, zero_figures(summ)
+-- 
+2.43.0
+
