@@ -1,3 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 21:01:08 +0000
+Subject: [PATCH 13/14] A denial the payer priced without the contract is worth
+ the contract rate, not that price
+
+The biller saw a line denied CO-147 (the clinician's contracted rate not on file) or CO-242 (out of network) listed, and
+shown in the item, at the price the payer's answer put on it without the contract: once the clinician is loaded on the
+contract, or the network question is settled, the payer reprocesses the line at the contract rate, which can be more. The
+item was understated and ranked below its money.
+
+Now the payer's own price caps a denial only where the reason denies a line the payer priced on its contract: a line
+priced without it is worth the payer's usual rate, as any other denial is, in the list and the item alike. OPERATIONS.md
+and ARCHITECTURE.md say so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ ARCHITECTURE.md                           |  2 +-
+ docs/OPERATIONS.md                        |  2 +-
+ remitwatch/detect.py                      | 12 ++++++-
+ tests/test_priced_without_the_contract.py | 44 +++++++++++++++++++++++
+ 4 files changed, 57 insertions(+), 3 deletions(-)
+ create mode 100644 tests/test_priced_without_the_contract.py
+
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
 index c8f8b4a9d57f9fa0d3af4355988ed7690b42f024..7d66b156fc18bc7b816298dc087de80962f20a6e 100644
 --- a/ARCHITECTURE.md
@@ -56,86 +81,6 @@ index de0ffd90dee9f0477021b16ac1218dabd5e394fd..bccfb140a75722547ed4fc8b6676aa0f
      contractual = sum(a for g, rc, a in rows if g == "CO" and rc == "45")
      cut = sum(a for g, rc, a in rows if g == "CO" and rc == "59")
      denied = sum(a for g, rc, a in rows if g in ("CO", "OA", "PI") and rc not in IGNORE_CARCS)
-diff --git a/tests/test_expected_amounts.py b/tests/test_expected_amounts.py
-index d2395b625be0797f2a76fd7561d4bdb677ba1ff2..3165fe64d00202a660827a1f88ec5d3da4112f0b 100644
---- a/tests/test_expected_amounts.py
-+++ b/tests/test_expected_amounts.py
-@@ -353,10 +353,12 @@ def _spread_items(w: World) -> dict[str, dict]:
-     return {r["signal"]: r for r in w.rows("procedure_code='99203' AND signal IN ('DENIED_AUTH', 'DENIED_REFERRAL')")}
- 
- 
--# four, five and six lines that agree on no amount, one line in five or six at $200: their middle ($70, $70, $80)
--SPREAD = [(["50.00", "60.00", "70.00", "200.00"], 7000, "too few and too far apart"),
--          (["50.00", "60.00", "70.00", "80.00", "200.00"], 7000, "too far apart"),
--          (["50.00", "60.00", "70.00", "80.00", "90.00", "200.00"], 8000, "too far apart")]
-+# four, five and six lines that agree on no amount, one line in five or six at $200: their middle ($60, $70, $70: of an
-+# even count, the lower of the two middle amounts, tests/test_even_count_middle.py)
-+LOWER = " (the lower of the two middle amounts)"
-+SPREAD = [(["50.00", "60.00", "70.00", "200.00"], 6000, LOWER + ", too few and too far apart"),
-+          (["50.00", "60.00", "70.00", "80.00", "200.00"], 7000, ", too far apart"),
-+          (["50.00", "60.00", "70.00", "80.00", "90.00", "200.00"], 7000, LOWER + ", too far apart")]
- 
- 
- @pytest.mark.parametrize("kind", KINDS)
-@@ -365,7 +367,7 @@ def test_lines_that_agree_on_no_amount_size_a_denial_by_their_middle_never_their
-     """Five lines make a rate record, but a usual rate needs a clear majority of them at one amount (FULL_SHARE, as the
-     underpayment rule reads it). With each amount on one line, the record's mode is only the highest of the tied amounts:
-     five lines sized the denial at $200.00, "usual 2026 rate (n=5)", about three times what the plan paid on the other
--    four, where four lines gave their middle, $70.00. Such lines are now read as lines too far apart for a rate, however
-+    four, where four lines gave their middle. Such lines are now read as lines too far apart for a rate, however
-     many: the denial is worth their middle in the list and the drawer, and so is the payer's rate rule 8 shows beside the
-     missing referral."""
-     from remitwatch import story
-@@ -375,7 +377,7 @@ def test_lines_that_agree_on_no_amount_size_a_denial_by_their_middle_never_their
-     auth, ref = got["DENIED_AUTH"], got["DENIED_REFERRAL"]
-     basis, ref_ev = ev(auth).get("basis") or "", ev(ref)
-     assert (auth["expected_cents"], auth["shortfall_cents"]) == (middle, middle), (auth["expected_cents"], basis)
--    assert "usual" not in basis and f"the middle of its {len(amounts)} lines that year, {why} for a rate of its own" in basis, basis
-+    assert "usual" not in basis and f"the middle of its {len(amounts)} lines that year{why} for a rate of its own" in basis, basis
-     assert story.next_step(w.store.conn, auth["finding_id"], today=SPREAD_TODAY)["expected_cents"] == middle
-     assert ref_ev.get("payer_rate_cents") == middle and "usual" not in ref_ev.get("payer_rate_basis", ""), ref_ev
-     w.store.close()
-diff --git a/tests/test_even_count_middle.py b/tests/test_even_count_middle.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..9040bb3e066dcc0f09b24d07abd2e539a9dfaad1
---- /dev/null
-+++ b/tests/test_even_count_middle.py
-@@ -0,0 +1,35 @@
-+"""
-+The middle of an even number of a payer's own lines that agree on no amount (Detector._own_median; the release review's
-+amounts-5).
-+
-+A denial of a code the payer has no rate of its own for is sized by the middle of its own lines of the year. With four or
-+six lines there are two middle amounts, and the rule took the upper one, so every such denial was sized up while its basis
-+said "the middle": $50, $60, $70 and $200 sized it at $70. It now takes the lower of the two ($60), never more than the
-+payer pays its own lines, and the basis says so. An odd count keeps its one middle.
-+
-+Every claim, payer and amount is invented (tests/test_expected_amounts.py's builders); each test runs detection on the
-+server's file store and on the compact in-memory image.
-+"""
-+from __future__ import annotations
-+
-+import pytest
-+
-+from remitwatch import story
-+from tests.test_expected_amounts import KINDS, LOWER, SPREAD_TODAY, World, _spread, _spread_items, ev
-+
-+
-+@pytest.mark.parametrize("kind", KINDS)
-+@pytest.mark.parametrize("amounts,middle,why", [
-+    (["50.00", "60.00", "70.00", "200.00"], 6000, LOWER + ", too few and too far apart"),
-+    (["50.00", "60.00", "70.00", "80.00", "90.00", "200.00"], 7000, LOWER + ", too far apart"),
-+    (["50.00", "60.00", "70.00", "80.00", "200.00"], 7000, ", too far apart"),
-+], ids=["four", "six", "five"])
-+def test_an_even_count_is_sized_by_the_lower_middle_amount(tmp_path, kind, amounts, middle, why):
-+    w = World(tmp_path, kind)
-+    _spread(w, amounts)
-+    auth = _spread_items(w)["DENIED_AUTH"]
-+    basis = ev(auth).get("basis") or ""
-+    assert (auth["expected_cents"], auth["shortfall_cents"]) == (middle, middle), (auth["expected_cents"], basis)
-+    assert f"the middle of its {len(amounts)} lines that year{why} for a rate of its own" in basis, basis
-+    assert story.next_step(w.store.conn, auth["finding_id"], today=SPREAD_TODAY)["expected_cents"] == middle
-+    w.store.close()
 diff --git a/tests/test_priced_without_the_contract.py b/tests/test_priced_without_the_contract.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..7c7c5f78f20fcbb5f10dd941ff50eb304756ea43
@@ -186,3 +131,6 @@ index 0000000000000000000000000000000000000000..7c7c5f78f20fcbb5f10dd941ff50eb30
 +    nxt = story.explain(s.conn, got["finding_id"], today="2026-11-24")["next_step"]
 +    assert nxt["expected_cents"] == 12000 and "CO-45" not in (nxt.get("expected_basis") or ""), nxt.get("expected_basis")
 +    s.close()
+-- 
+2.43.0
+

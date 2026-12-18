@@ -1,0 +1,154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 21:09:11 +0000
+Subject: [PATCH 14/14] A denial sized by the middle of an even number of the
+ payer's lines takes the lower middle amount
+
+The biller saw a denial sized by "the middle" of the payer's own lines of the year where there were four or six of them:
+the rule took the upper of the two middle amounts, so lines at $50, $60, $70 and $200 sized it at $70, and every such
+item was sized up.
+
+Now an even count takes the lower of the two middle amounts ($60 there), never more than the payer pays its own lines,
+and the basis says so. An odd count keeps its one middle. OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md              |  2 +-
+ remitwatch/detect.py            | 10 +++++++---
+ tests/test_even_count_middle.py | 35 +++++++++++++++++++++++++++++++++
+ tests/test_expected_amounts.py  | 14 +++++++------
+ 4 files changed, 51 insertions(+), 10 deletions(-)
+ create mode 100644 tests/test_even_count_middle.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index c28565a53538140efac1a30f067c974b4860c95d..73e12eee4675c05ad8888ce249e4a2b08e63b06a 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1642,7 +1642,7 @@ Every day (whoever works the claims):
+    A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+ 4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. An item's row names the same kind of work as its list and count: a denial only EMA shows (no remittance on file) is sorted as a whole claim's denial is, by what it needs (a corrected claim, or the kind of work its reason names). About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+-   A denial's amount is what the payer would pay if it changed its answer, the same in the list and in the item. Where the payer's own answer put a price on the line (the charge less its contractual reduction, CO-45, and any multiple-procedure cut, CO-59, and the rest denied), that price is the most it is worth, whatever the payer usually pays for the code: a biopsy the payer priced at $95.40 and denied for authorization is worth $95.40. That holds for a payment the payer took back too: a service paid $560.00, taken back, then priced at $300.00 and denied is worth $300.00. The item's proof names the charge and each cut with its amount, so a person can check the price to the cent. Not where the payer priced the line without the contract (the clinician's contracted rate not on file, CO-147, or out of network, CO-242): once that is fixed, the payer pays the line at the contract rate, so it is worth the payer's usual rate, as any other denial is. Any other denial is worth the payer's usual rate for the code and the units billed. Where the payer has no usual rate for the code in the year of the service, the year before or the year after, its own amounts of that year come first: a few that agree, else the middle of three or more of its lines that year, before another year's amounts or Medicare's fee. To size a denial, a usual rate needs a clear majority of the payer's lines at one amount (three of five, say): five or more lines of a year that agree on no amount are no usual rate, so they are read as fewer lines are. The payer's usual rate of the year before or after sizes the denial where it has one, else those lines' middle, never the highest of them. A paid line is judged against its own year's lines as before: where they agree on no amount, no line of that year is listed as paid below the payer's usual rate. Those are the lines of the same plan: an employer plan or product the payer pays on a schedule of its own never sizes another plan's denial. Where the payer's usual rate rests on too few lines (fewer than 20), what it allowed the same patient for the same service (the same code and modifiers, the same plan and clinician, the same setting) on another visit within 60 days that year is the plan's price for that member then, and sizes the denial: a visit denied as bundled, allowed $58.35 on the patient's visit a week later, is worth $58.35. A visit in another setting is never that price (an office visit is not sized by a visit billed from a hospital department, which is paid less), and where the payer pays PAs and NPs by the office's state, neither is a visit at an office in the other state. A procedure denied beside one worth more that the payer paid the same day is the day's second procedure: worth the payer's share for a later procedure (Medicare's is half). That holds when Medicare split the claim in two (remark MA15) and paid the other procedure on the other part, as with a lesion billed twice, one line denied as the other's duplicate: reopened, the denied lesion is paid at half.
++   A denial's amount is what the payer would pay if it changed its answer, the same in the list and in the item. Where the payer's own answer put a price on the line (the charge less its contractual reduction, CO-45, and any multiple-procedure cut, CO-59, and the rest denied), that price is the most it is worth, whatever the payer usually pays for the code: a biopsy the payer priced at $95.40 and denied for authorization is worth $95.40. That holds for a payment the payer took back too: a service paid $560.00, taken back, then priced at $300.00 and denied is worth $300.00. The item's proof names the charge and each cut with its amount, so a person can check the price to the cent. Not where the payer priced the line without the contract (the clinician's contracted rate not on file, CO-147, or out of network, CO-242): once that is fixed, the payer pays the line at the contract rate, so it is worth the payer's usual rate, as any other denial is. Any other denial is worth the payer's usual rate for the code and the units billed. Where the payer has no usual rate for the code in the year of the service, the year before or the year after, its own amounts of that year come first: a few that agree, else the middle of three or more of its lines that year (of an even number of lines, the lower of the two middle amounts), before another year's amounts or Medicare's fee. To size a denial, a usual rate needs a clear majority of the payer's lines at one amount (three of five, say): five or more lines of a year that agree on no amount are no usual rate, so they are read as fewer lines are. The payer's usual rate of the year before or after sizes the denial where it has one, else those lines' middle, never the highest of them. A paid line is judged against its own year's lines as before: where they agree on no amount, no line of that year is listed as paid below the payer's usual rate. Those are the lines of the same plan: an employer plan or product the payer pays on a schedule of its own never sizes another plan's denial. Where the payer's usual rate rests on too few lines (fewer than 20), what it allowed the same patient for the same service (the same code and modifiers, the same plan and clinician, the same setting) on another visit within 60 days that year is the plan's price for that member then, and sizes the denial: a visit denied as bundled, allowed $58.35 on the patient's visit a week later, is worth $58.35. A visit in another setting is never that price (an office visit is not sized by a visit billed from a hospital department, which is paid less), and where the payer pays PAs and NPs by the office's state, neither is a visit at an office in the other state. A procedure denied beside one worth more that the payer paid the same day is the day's second procedure: worth the payer's share for a later procedure (Medicare's is half). That holds when Medicare split the claim in two (remark MA15) and paid the other procedure on the other part, as with a lesion billed twice, one line denied as the other's duplicate: reopened, the denied lesion is paid at half.
+ 5. Follow-ups appear on Today as their own step once something sent more than 30 days ago is still unpaid, counted from the day it was sent to today. While the remittances are behind they still appear, with a line saying so: check EMA or the payer's portal before asking the payer again.
+ 6. To look up one claim, type its claim ID (as EMA shows it; the start of it is enough) or the payer's claim number in "Find a claim" at the top. It opens every remittance the payers sent for that bill, oldest first, line by line with every adjustment and remark in words, whatever its status, plus the EMA rows; "Export every line" saves it as a spreadsheet. From an item, "See the whole claim" does the same.
+ 7. The category tabs (Denials, Bundling & modifiers, Downcoding, Contracts & underpayment) show the same work by category. The red number on a tab is what closes there within 7 days. On each page the boxes at the top filter the list (closes in 7 days, window open, to decide, sent, window closed); a line under "What to do" lists one kind of work, and clicking it lists those items and the reasons behind them. "Start with what closes first" opens the first item. A click on the red number opens just those items. Fees & takebacks opens on the takebacks of the last 90 days, to check against the payer's letter; "Payment fees" lists each payer that took fees, and opening one gives its letter asking for direct deposit with no fee. Send it, then press "Mark asked".
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index bccfb140a75722547ed4fc8b6676aa0fca75820f..3cb346be6ec6b0877ef12ce13a4928b89865f936 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -3080,7 +3080,8 @@ class Detector:
+         halves and, for a clinician's own service, the PA/NP lines are left out (the full rate is read without them). Its
+         plan's lines first, else the payer group's, as _few_own reads them: never the lines of another plan read apart from
+         the payer group (the review of 11 Dec 2026: the payer's rate book holds every plan's lines, and a large employer
+-        plan's own lower amounts made the middle that sized a network plan's denial). (amount, lines), else None."""
++        plan's own lower amounts made the middle that sized a network plan's denial). For an even count, the lower of the two
++        middle amounts. (amount, lines), else None."""
+         np_few = self.__dict__.get("yard_np_few") or {}
+         for g in ((rg, grp) if rg != grp else (rg,)):
+             key = (g, year, code, pos, comp)
+@@ -3092,7 +3093,9 @@ class Detector:
+             full = self._halves_dropped(cnt, code)
+             n = sum(full.values())
+             if n >= OWN_MEDIAN_MIN:
+-                return sorted(full.elements())[n // 2], n
++                # an even count's middle is the lower of its two middle amounts: never more than the payer pays its own lines
++                # (the release review's amounts-5: the upper one sized every such denial up)
++                return sorted(full.elements())[(n - 1) // 2], n
+         return None
+ 
+     def _few_own_other_year(self, grp: str, year: str, code: str, pos: str, comp: str) -> tuple[str, int, int, int] | None:
+@@ -3896,7 +3899,8 @@ class Detector:
+                 med = None          # the gated item of a Medicaid plan: amounts that do not agree size nothing there, another year's agreeing ones do
+             if med:
+                 rate = int(round(med[0] * NP_TIER)) if tier == "nonphysician" and professional_service(code) and np_q == NP_TIER else med[0]
+-                return rate, (f"{grp}'s own {year} median for {part} ({tier}{where}): the middle of its {med[1]} lines that year, "
++                return rate, (f"{grp}'s own {year} median for {part} ({tier}{where}): the middle of its {med[1]} lines that year"
++                              + (" (the lower of the two middle amounts)" if med[1] % 2 == 0 else "") + ", "
+                               + ("too few and too far apart" if med[1] < 5 else "too far apart") + " for a rate of its own"), None
+             if kind in MEDICARE_PRICED:
+                 # Medicare's own rate: the fee schedule a Medicare Advantage plan follows, the amount a supplement pays its
+diff --git a/tests/test_even_count_middle.py b/tests/test_even_count_middle.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9040bb3e066dcc0f09b24d07abd2e539a9dfaad1
+--- /dev/null
++++ b/tests/test_even_count_middle.py
+@@ -0,0 +1,35 @@
++"""
++The middle of an even number of a payer's own lines that agree on no amount (Detector._own_median; the release review's
++amounts-5).
++
++A denial of a code the payer has no rate of its own for is sized by the middle of its own lines of the year. With four or
++six lines there are two middle amounts, and the rule took the upper one, so every such denial was sized up while its basis
++said "the middle": $50, $60, $70 and $200 sized it at $70. It now takes the lower of the two ($60), never more than the
++payer pays its own lines, and the basis says so. An odd count keeps its one middle.
++
++Every claim, payer and amount is invented (tests/test_expected_amounts.py's builders); each test runs detection on the
++server's file store and on the compact in-memory image.
++"""
++from __future__ import annotations
++
++import pytest
++
++from remitwatch import story
++from tests.test_expected_amounts import KINDS, LOWER, SPREAD_TODAY, World, _spread, _spread_items, ev
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("amounts,middle,why", [
++    (["50.00", "60.00", "70.00", "200.00"], 6000, LOWER + ", too few and too far apart"),
++    (["50.00", "60.00", "70.00", "80.00", "90.00", "200.00"], 7000, LOWER + ", too far apart"),
++    (["50.00", "60.00", "70.00", "80.00", "200.00"], 7000, ", too far apart"),
++], ids=["four", "six", "five"])
++def test_an_even_count_is_sized_by_the_lower_middle_amount(tmp_path, kind, amounts, middle, why):
++    w = World(tmp_path, kind)
++    _spread(w, amounts)
++    auth = _spread_items(w)["DENIED_AUTH"]
++    basis = ev(auth).get("basis") or ""
++    assert (auth["expected_cents"], auth["shortfall_cents"]) == (middle, middle), (auth["expected_cents"], basis)
++    assert f"the middle of its {len(amounts)} lines that year{why} for a rate of its own" in basis, basis
++    assert story.next_step(w.store.conn, auth["finding_id"], today=SPREAD_TODAY)["expected_cents"] == middle
++    w.store.close()
+diff --git a/tests/test_expected_amounts.py b/tests/test_expected_amounts.py
+index d2395b625be0797f2a76fd7561d4bdb677ba1ff2..3165fe64d00202a660827a1f88ec5d3da4112f0b 100644
+--- a/tests/test_expected_amounts.py
++++ b/tests/test_expected_amounts.py
+@@ -353,10 +353,12 @@ def _spread_items(w: World) -> dict[str, dict]:
+     return {r["signal"]: r for r in w.rows("procedure_code='99203' AND signal IN ('DENIED_AUTH', 'DENIED_REFERRAL')")}
+ 
+ 
+-# four, five and six lines that agree on no amount, one line in five or six at $200: their middle ($70, $70, $80)
+-SPREAD = [(["50.00", "60.00", "70.00", "200.00"], 7000, "too few and too far apart"),
+-          (["50.00", "60.00", "70.00", "80.00", "200.00"], 7000, "too far apart"),
+-          (["50.00", "60.00", "70.00", "80.00", "90.00", "200.00"], 8000, "too far apart")]
++# four, five and six lines that agree on no amount, one line in five or six at $200: their middle ($60, $70, $70: of an
++# even count, the lower of the two middle amounts, tests/test_even_count_middle.py)
++LOWER = " (the lower of the two middle amounts)"
++SPREAD = [(["50.00", "60.00", "70.00", "200.00"], 6000, LOWER + ", too few and too far apart"),
++          (["50.00", "60.00", "70.00", "80.00", "200.00"], 7000, ", too far apart"),
++          (["50.00", "60.00", "70.00", "80.00", "90.00", "200.00"], 7000, LOWER + ", too far apart")]
+ 
+ 
+ @pytest.mark.parametrize("kind", KINDS)
+@@ -365,7 +367,7 @@ def test_lines_that_agree_on_no_amount_size_a_denial_by_their_middle_never_their
+     """Five lines make a rate record, but a usual rate needs a clear majority of them at one amount (FULL_SHARE, as the
+     underpayment rule reads it). With each amount on one line, the record's mode is only the highest of the tied amounts:
+     five lines sized the denial at $200.00, "usual 2026 rate (n=5)", about three times what the plan paid on the other
+-    four, where four lines gave their middle, $70.00. Such lines are now read as lines too far apart for a rate, however
++    four, where four lines gave their middle. Such lines are now read as lines too far apart for a rate, however
+     many: the denial is worth their middle in the list and the drawer, and so is the payer's rate rule 8 shows beside the
+     missing referral."""
+     from remitwatch import story
+@@ -375,7 +377,7 @@ def test_lines_that_agree_on_no_amount_size_a_denial_by_their_middle_never_their
+     auth, ref = got["DENIED_AUTH"], got["DENIED_REFERRAL"]
+     basis, ref_ev = ev(auth).get("basis") or "", ev(ref)
+     assert (auth["expected_cents"], auth["shortfall_cents"]) == (middle, middle), (auth["expected_cents"], basis)
+-    assert "usual" not in basis and f"the middle of its {len(amounts)} lines that year, {why} for a rate of its own" in basis, basis
++    assert "usual" not in basis and f"the middle of its {len(amounts)} lines that year{why} for a rate of its own" in basis, basis
+     assert story.next_step(w.store.conn, auth["finding_id"], today=SPREAD_TODAY)["expected_cents"] == middle
+     assert ref_ev.get("payer_rate_cents") == middle and "usual" not in ref_ev.get("payer_rate_basis", ""), ref_ev
+     w.store.close()
+-- 
+2.43.0
+
