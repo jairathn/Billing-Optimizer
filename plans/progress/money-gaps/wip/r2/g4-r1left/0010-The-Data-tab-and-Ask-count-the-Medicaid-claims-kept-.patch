@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 20:36:12 +0000
+Subject: [PATCH 10/12] The Data tab and Ask count the Medicaid claims kept for
+ a check only while they are on Work now
+
+The manager read on the Data tab, and in Ask, that a number of claims to a Medicaid plan after another payer "stay on the
+Work now list" for a person to check the plan's answer. The count was taken as detection found each claim, before its
+state was decided, so a claim a person had let go, or one expired or decided, stayed in it, and the count never fell as
+the billers did the checks.
+
+Now the figure is read from the items as their states left them: the claims on Work now that no person closed since,
+with the shares they carry. The dashboard's copy holds the items, so both hosts show the same. Detection keeps its own
+count of every such claim it found, for the maintainers. OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                            |  6 ++-
+ remitwatch/selfcheck.py                       | 26 +++++++---
+ tests/test_list_never_answered.py             |  4 +-
+ .../test_medicaid_kept_count_after_states.py  | 52 +++++++++++++++++++
+ 4 files changed, 78 insertions(+), 10 deletions(-)
+ create mode 100644 tests/test_medicaid_kept_count_after_states.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 5ef04cce492dc63218d2fc4db5e989db48e45c8e..b8a17f58089ccfa886c39327037f5e0ac47fe56f 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -275,8 +275,10 @@ never sent, has no answer of the plan's to check: it gets no such words and is f
+ none of the plan's answers paid more only where every answer of the plan's on file was read against its rate; otherwise
+ it says how many were not read, and why. An answer whose service has no answer of the payer before it on file (what that
+ payer paid is in EMA only, say) cannot be read against the rate. Where the figure is $0, the Data tab's "Running on its
+-own" panel counts these claims with their shares' dollars, as claims kept on the list for a check (meta ema:wiring,
+-open_claim_medicaid_nothing_owed), and Ask reads the same count. A claim that a payment already on file covers (another
++own" panel counts these claims with their shares' dollars, as claims kept on the list for a check, and Ask reads the same
++count. It counts the ones still on Work now, as their states left them: a claim a person let go, or one expired or
++decided, is not counted. Detection also keeps how many such claims it found (meta ema:wiring,
++open_claim_medicaid_nothing_owed). A claim that a payment already on file covers (another
+ payer's, or the plan's own on an earlier submission of the bill) is not listed, and none of the rule's counts takes it
+ in. Where the figure covers the whole share, the item is the share, the same on the list and in the drawer, never the
+ claim at the group's rates: its lines and their basis are the plan's own figures, and its hint shows each service's
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 5be350a5b7c42716e49b95aa879c6dd8023ab3b8..784d10c96bf685ad5bca791e3887b430bc13fc41 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -10105,12 +10105,26 @@ def second_payer_past_limit(conn: sqlite3.Connection) -> dict | None:
+ def medicaid_nothing_owed(conn: sqlite3.Connection) -> dict | None:
+     """The claims to a Medicaid plan as a later payer on which the newest analysis found nothing owed: the plan's own rate
+     less what the payers before it paid is $0 on every service, and its own answers as a later payer show it pays so
+-    (detection's _emit_open_claim: meta ema:wiring counts open_claim_medicaid_nothing_owed and its _cents, the shares those
+-    claims carry). Release 1 takes none of them off the list (the lead's decision of 14 Dec 2026): each stays listed for a
+-    person to check the plan's answer, and the Data tab's panel counts them with their dollars as claims kept for that
+-    check (the review of 11 Dec 2026, F5, and the second review's R2-3). {'n', 'cents'}, or None when there is none. Read
+-    from meta, so the dashboard's copy shows it too."""
+-    return _wiring_count(conn, "open_claim_medicaid_nothing_owed")
++    (detection's _emit_open_claim: the item's evidence medicaid_check_first, its owed_cents $0). Release 1 takes none of
++    them off the list (the lead's decision of 14 Dec 2026): each stays listed for a person to check the plan's answer, and
++    the Data tab's panel counts them with their dollars (the shares those claims carry) as claims kept for that check (the
++    review of 11 Dec 2026, F5, and the second review's R2-3). Read from the items as their states left them, the ones on
++    Work now that no person closed since: detection counted each claim as it emitted it, before its state was decided, so a
++    claim a person let go, or one expired or decided, stayed counted (the release review's patient-2). {'n', 'cents'}, or
++    None when there is none. The dashboard's copy holds the items, so it shows the same."""
++    cols = _findings_ok(conn)
++    if not {"work_state", "evidence", "status"} <= cols:
++        return None
++    stale = "COALESCE(stale, 0) = 0 AND " if "stale" in cols else ""
++    size = "COALESCE(shortfall_cents, 0)" if "shortfall_cents" in cols else "0"
++    n, cents = conn.execute(
++        f"""SELECT COUNT(*), COALESCE(SUM(MAX(0, COALESCE(json_extract(evidence, '$.medicaid_check_first.share_cents'),
++                                                          json_extract(evidence, '$.medicaid_check_first.size_cents'), {size}))), 0)
++            FROM findings
++            WHERE {stale}work_state = 'work_now' AND status NOT IN ('resolved', 'lost', 'dismissed')
++              AND instr(evidence, '"medicaid_check_first"') > 0
++              AND json_extract(evidence, '$.medicaid_check_first.owed_cents') <= 0""").fetchone()
++    return {"n": int(n), "cents": int(cents or 0)} if n else None
+ 
+ 
+ def _wiring_count(conn: sqlite3.Connection, name: str) -> dict | None:
+diff --git a/tests/test_list_never_answered.py b/tests/test_list_never_answered.py
+index ed338df985bf73cc10388667685c759af2598151..6f2dfd79163f4fe1138fa3f118fcebe5b40a5b15 100644
+--- a/tests/test_list_never_answered.py
++++ b/tests/test_list_never_answered.py
+@@ -663,8 +663,8 @@ def test_m1_a_claim_priced_at_the_plans_own_rate_is_sized_and_shown_at_that_rate
+ @pytest.mark.parametrize("kind", KINDS)
+ def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path, kind, monkeypatch):
+     """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a
+-    page. The Data tab's "Running on its own" panel counts the claims and the shares they carried, from the run's own count
+-    (meta ema:wiring, so the dashboard's copy shows it too), and Ask reads the same figure. The panel names no claim, and
++    page. The Data tab's "Running on its own" panel counts the claims and the shares they carried, from the items on Work
++    now (the release review's patient-2; the dashboard's copy holds them too), and Ask reads the same figure. The panel names no claim, and
+     the biller's guide says so instead of promising names it does not give (the second review of 11 Dec 2026, R2-3).
+     Release 1 (the lead's decision of 14 Dec 2026): the rule takes no claim off the list, so the count stays a count, now
+     of the claims kept on the list for a person to check the plan's answer, and the panel, Ask and the guide say so."""
+diff --git a/tests/test_medicaid_kept_count_after_states.py b/tests/test_medicaid_kept_count_after_states.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b69e8fcf147a9d89eacb22a1ff2765ed47868bb1
+--- /dev/null
++++ b/tests/test_medicaid_kept_count_after_states.py
+@@ -0,0 +1,52 @@
++"""
++The Data tab's and Ask's count of claims to a Medicaid plan kept on the Work now list for a person's check (the release
++review's patient-2).
++
++The panel ("They stay on the Work now list"), Ask's claims_to_medicaid_kept_for_a_check and docs/OPERATIONS.md count the
++claims to a Medicaid plan after another payer whose own rate finds nothing owed, kept listed for a person to check the
++plan's answer. Detection counted each one as it emitted it, before the states were decided, so a claim a person let go (or
++one expired, or decided) stayed in the count, and the count never fell when billers did the check. The figure is now read
++from the items as their states left them: the ones on Work now.
++
++Every patient, claim, payer, code and amount is invented (the builders of tests/test_list_never_answered.py); each test runs
++detection on the server's file store and on the compact in-memory image the serverless site builds.
++"""
++from __future__ import annotations
++
++import pytest
++
++from remitwatch import actions, ask_status, selfcheck
++from tests import ema_fixtures as F
++from tests.test_837_sends import KINDS
++from tests.test_gap_unseen import _run
++from tests.test_list_never_answered import TODAY, m1_world
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("then", ["let_go", "started"])
++def test_a_claim_a_person_let_go_is_no_longer_counted_as_kept_on_the_list(tmp_path, kind, monkeypatch, then):
++    """The judges' claim: the plan's own rate finds $0 owed on the $43.00 share, kept on Work now for a check and counted with
++    its $43.00. A person checks the plan's answer and lets it go: the next run's panel and Ask count nothing, as the item is
++    off the list. A person's Started keeps it on Work now, and counted."""
++    s, lg = m1_world(tmp_path, kind, monkeypatch)
++    _det, listed, _unseen = _run(s, lg, today=TODAY)
++    cid = F.claim_id(77)
++    assert listed[cid]["work_state"] == "work_now", listed[cid]
++    assert selfcheck.panel(s.conn).get("medicaid_nothing_owed") == {"n": 1, "cents": 4300}
++    fid = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number = ? AND signal = 'NO_ANSWER'", (cid,)).fetchone()[0]
++    status, note = ("dismissed", "the plan's $0 answer came: adjusted off in EMA") if then == "let_go" else ("in_progress", "checking the plan")
++    assert actions.apply_status(s.conn, fid, status, note, None, "Biller One", at="2026-06-01T15:00:00+00:00")
++    s.conn.commit()
++    _det, listed, _unseen = _run(s, None, today="2026-06-02")
++    panel = selfcheck.panel(s.conn)
++    money = ask_status._money(panel)
++    if then == "let_go":
++        assert listed[cid]["work_state"] == "accepted", listed[cid]
++        assert panel.get("medicaid_nothing_owed") is None, panel.get("medicaid_nothing_owed")
++        assert money["claims_to_medicaid_kept_for_a_check"] is None, money
++        assert not any("Claims to a Medicaid plan" in x for x in panel["lines"]), panel["lines"]
++    else:
++        assert listed[cid]["work_state"] == "work_now", listed[cid]
++        assert panel.get("medicaid_nothing_owed") == {"n": 1, "cents": 4300}, panel.get("medicaid_nothing_owed")
++        assert money["claims_to_medicaid_kept_for_a_check"]["claims"] == 1, money
++    s.close()
+-- 
+2.43.0
+

@@ -1,0 +1,219 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 20:50:37 +0000
+Subject: [PATCH 11/12] A decision not to appeal on Work now says to confirm it
+ or appeal in the export and Ask, as the item does
+
+The manager's row said "Decide by" and the item said "If that decision stands, Let go with that reason; if not, appeal by"
+its day, for a denial whose EMA billing note records a decision not to appeal beside other work. But the export's What
+to do and Ask's what to do gave the appeal alone, so a biller working from either appealed a claim a person had decided
+not to appeal, without confirming the decision first.
+
+Now the export, Ask and the item's What to do box say the item's own sentence: confirm the decision and Let go with that
+reason, or appeal by the day the row shows (Ask says that day as days from today, as it says every day). The kind of work
+stays the appeal: it is the work if the decision does not stand. OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                    |  3 +-
+ remitwatch/api.py                     |  6 ++-
+ remitwatch/ask_items.py               |  6 ++-
+ remitwatch/insights.py                | 19 +++++++-
+ remitwatch/story.py                   |  5 +-
+ tests/test_decided_no_appeal_words.py | 68 +++++++++++++++++++++++++++
+ 6 files changed, 98 insertions(+), 9 deletions(-)
+ create mode 100644 tests/test_decided_no_appeal_words.py
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index b8a17f58089ccfa886c39327037f5e0ac47fe56f..9a4e52c06f3a45c2270099f255bd2550bd6ba936 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -800,7 +800,8 @@ reason, with what is still inside a window; it is never also counted as given up
+ closes it as a person's decision in EMA, not the owner's policy. The keywords decide this, never the AI. Words that only
+ state a fact about the payer ("no appeal rights", "not appealable"), work not done yet ("not yet appealed", "for now"), or
+ work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read;
+-its row then says "Decide by" its last day, never "Appeal by".
++its row then says "Decide by" its last day, never "Appeal by". Its What to do, in the item, the export and Ask alike, says
++to confirm the decision and Let go with that reason, or appeal by that day.
+ Where the AI reads the notes, it can keep such a note on Work now (when it reads more in it), never take one off on its
+ own reading. A note read before Dec 3, 2026 is read by a person first, until the next A/R reads it again. Reopen in its
+ panel puts it back as To do; a payer's answer, a send of the claim or a newer note brings it back by itself. An item's
+diff --git a/remitwatch/api.py b/remitwatch/api.py
+index 8b304130dd98e51ea7780739bb61ac2e22dee688..3cc392282a0aa76a8a7bd86133393f0b0a895318 100644
+--- a/remitwatch/api.py
++++ b/remitwatch/api.py
+@@ -2199,7 +2199,8 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list)
+             kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("late_kind")), "")
+             # what is due now under a follow-up or a check first (insights.due_now), never its first problem's step; else the
+             # step its evidence decides (a step that rests on it reads it, as the drawer does)
+-            again = due_now(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("state_basis"))
++            again = due_now(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("state_basis"),
++                            state=r.get("work_state"), by=file_by(r))
+             row = [file_by(r) or "", kind, label,
+                    again or next_step(dict(r, evidence=evidence[r["finding_id"]]) if r["finding_id"] in evidence else r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
+                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
+@@ -2399,7 +2400,8 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
+     # the What to do box, drawn when the next step cannot be worked out (today.js whatToDoHtml), says next_step before its
+     # signal's step: under a follow-up or a check first, what is due now, as the export and Ask say it (insights.due_now)
+     from .insights import due_now
+-    f["next_step"] = due_now(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis")) or f.get("next_step")
++    f["next_step"] = due_now(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"),
++                             state=f.get("work_state"), by=file_by_day(f, _day(0))) or f.get("next_step")
+     _with_flags([f])                    # its red boxes at the top of the panel, its one press, its chance (remitwatch.flags)
+     # "Already worked or paid?" (remitwatch.mistakes): the report in force with its words and "Put it back on the list"; on an
+     # item still on a list, whether it can be reported and the hint of a similar item a person reported
+diff --git a/remitwatch/ask_items.py b/remitwatch/ask_items.py
+index d8404699ca909227f6ea3f86f443957f9a451dd2..3807c9baf90bfc83f1ac477b110d288253e38a18 100644
+--- a/remitwatch/ask_items.py
++++ b/remitwatch/ask_items.py
+@@ -362,8 +362,9 @@ def _work_kind(f: dict) -> dict:
+ 
+ def _base(f: dict, secrets: tuple) -> dict:
+     """The fields every answer about an item carries."""
+-    from .api import SERVICE_ROW_WORDS
++    from .api import SERVICE_ROW_WORDS, file_by_day
+     from .insights import SIGNAL_LABELS, STATUS_LABELS, due_now
++    from .runtime import practice_today
+     from .states import LABELS
+     sig = f.get("signal")
+     said = SIGNAL_LABELS.get(sig or "")
+@@ -373,7 +374,8 @@ def _base(f: dict, secrets: tuple) -> dict:
+     # the export and the item's What to do box say it (appeals.next_step: a dispute past a corrected claim's limit, a
+     # corrected claim past the window to appeal, a Medicare route; the review of 14 Dec 2026, L2), else its signal's step
+     from .appeals import next_step
+-    again = due_now(sig, f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"))
++    again = due_now(sig, f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"), state=ws,
++                    by=file_by_day(f, practice_today()))
+     step = None if again else next_step(f)
+     return {
+         "id": f.get("finding_id"), "type": sig, "what_happened": said[0] if said else None,
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index 0935104eb793ea927488a461a26c5905c47880ff..cbda53375067bb19170d65dbb0364a984410a165 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -239,14 +239,29 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
+     return own
+ 
+ 
+-def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: str | None, basis: str | None) -> str | None:
++def decided_no_appeal_step(basis: str | None, by: str | None) -> str:
++    """What to do on a decision not to appeal that EMA's billing note records beside other work, in Work now (states'
++    decided_no_appeal): confirm the decision and Let go, or appeal by the day. The drawer's sentence (story's decide step),
++    which the export, Ask and the item's What to do box say too (the release review's story_export-3)."""
++    from .states import day
++    return (f"{str(basis or '').strip().rstrip('.')}. If that decision stands, Let go with that reason; if not, appeal"
++            + (f" by {day(by)}." if by else " it."))
++
++
++def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: str | None, basis: str | None,
++            state: str | None = None, by: str | None = None) -> str | None:
+     """What to do on an item the lists call a follow-up or a check first (states.WORK_AGAIN, under the kind work_type names
+     for it): its state's own words, which say what happened and what is due now (its row shows them on hover, and its
+     panel's next step starts from them), else that kind's short words. None for any other item: its signal's step says
+     what to do (SIGNAL_LABELS), and a claim no payer ever answered keeps "Chase the payer" and its step. The Worklist's
+     export, Ask's item and the item's What to do box say these words, never the first step of the item's first problem
+-    (the review of 11 Dec 2026: a second payer a person billed six weeks ago read "Send the claim to the second payer")."""
++    (the review of 11 Dec 2026: a second payer a person billed six weeks ago read "Send the claim to the second payer").
++    A decision not to appeal in Work now (`state`) says to confirm it or appeal by `by`, the day its row shows
++    (decided_no_appeal_step): its signal's step was the appeal alone, so a biller working from the export or Ask appealed
++    a claim a person had decided not to appeal (the release review's story_export-3)."""
+     from .states import WORK_AGAIN
++    if rule == "decided_no_appeal" and state == "work_now":
++        return decided_no_appeal_step(basis, by)
+     kind = WORK_AGAIN.get(rule or "")
+     if not kind or work_type(signal, actionable, carc, rule) != kind:
+         return None
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 15ef2fb56972be5d4c674d3b80c7a01c4287a9aa..6623737072d7ea66d9a4e58eab988208ba7d8bc3 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -4844,8 +4844,9 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+                 "waiver).", ["The owner signs any refund to the patient; post it in EMA so the line shows it."],
+                 "Biller; the owner signs a refund", ["build_packet", "copy_instructions", "log_outcome", "let_go"])
+     if rule == "decided_no_appeal":
+-        return (f"{st.get('state_basis')}. If that decision stands, Let go with that reason; if not, appeal"
+-                + (f" by {day(deadline)}." if deadline else "."), [], "Biller", std)
++        # the export, Ask and the item's What to do box say the same sentence (insights.decided_no_appeal_step)
++        from .insights import decided_no_appeal_step
++        return decided_no_appeal_step(st.get("state_basis"), deadline), [], "Biller", std
+     if rule == "note_says_paid":
+         return (f"{S.NOTE_PAID_WORDS}. If the payer's payment is there, post it and the item closes on it; if it is not, ask the "
+                 "payer when and how it paid (check or EFT number, date, amount), or work the denial.", [], "Biller", check)
+diff --git a/tests/test_decided_no_appeal_words.py b/tests/test_decided_no_appeal_words.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..59a97b1b438c8527e6a3da7cf1f2c8d5b87ada41
+--- /dev/null
++++ b/tests/test_decided_no_appeal_words.py
+@@ -0,0 +1,68 @@
++"""
++A decision not to appeal that EMA's billing note records beside other work, in Work now (states' decided_no_appeal), says
++the same thing in every place a biller reads its step (the release review's story_export-3).
++
++The row says "Decide by" its day and the drawer says "If that decision stands, Let go with that reason; if not, appeal by
++...". The export's What to do and Ask's what_to_do gave the signal's own step, the appeal, so a biller working from the
++export or Ask appealed a claim a person had decided not to appeal, without confirming the decision. Both now give the
++drawer's sentence (insights.decided_no_appeal_step), with the day the row shows. The kind of work stays the signal's: it
++is the work if the decision does not stand.
++
++Every claim, patient, payer and amount here is invented (tests/test_corrected_claim_limit_late's post-op visit and its
++builders). Each test runs on the server's store file and on the serverless host's compact store and dashboard copy.
++"""
++from __future__ import annotations
++
++import csv
++import io
++import json
++
++import pytest
++
++from remitwatch import insights
++from tests.test_appeal_own_limit_row import _pin
++from tests.test_corrected_claim_limit_late import _item, _postop_visit
++from tests.test_dispute_after_corrected_limit import _send_site
++from tests.test_expected_amounts import World
++
++TODAY = "2026-07-20"            # inside our target for the appeal (Aug 8, 2026)
++BASIS = "EMA's billing note records a decision not to appeal (first on the A/R of Jul 1, 2026)"
++STEP = BASIS + ". If that decision stands, Let go with that reason; if not, appeal by Aug 8, 2026."
++# Ask says each day of one claim as days from today, as it says every such day
++ASK_STEP = ("EMA's billing note records a decision not to appeal (first on the A/R of [19 days ago]). If that decision stands, "
++            "Let go with that reason; if not, appeal by [in 19 days].")
++
++
++def test_the_words_are_the_drawers_and_only_for_the_decision_in_work_now():
++    assert insights.decided_no_appeal_step(BASIS, "2026-08-08") == STEP
++    assert insights.decided_no_appeal_step(BASIS, None) == BASIS + ". If that decision stands, Let go with that reason; if not, appeal it."
++    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "decided_no_appeal", BASIS, state="work_now", by="2026-08-08") == STEP
++    # accepted: the person's decision stands and is no work; and any other rule keeps what it had
++    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "decided_no_appeal", BASIS, state="accepted", by="2026-08-08") is None
++    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "open", BASIS, state="work_now", by="2026-08-08") is None
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_the_export_and_ask_give_the_decision_to_confirm_never_the_appeal(host, tmp_path, monkeypatch):
++    """The post-op visit's denial, listed as an appeal, whose stored state is the decision not to appeal in Work now (as
++    states stores it for a note that records the decision beside other work): the export's What to do and Ask's what_to_do
++    say to confirm the decision and Let go, or to appeal by the day the row shows (Aug 8, 2026; in 19 days, as Ask says it),
++    never the appeal alone."""
++    from remitwatch import ask_items
++    monkeypatch.setattr(ask_items, "mask_question", lambda t: (t, 0))
++    _pin(monkeypatch, TODAY)
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    _postop_visit(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    assert (f["work_state"], f["state_rule"], f["appeal_deadline"]) == ("work_now", "open", "2026-08-08"), f["state_basis"]
++    w.store.conn.execute("UPDATE findings SET state_rule = 'decided_no_appeal', state_basis = ? WHERE finding_id = ?",
++                         (BASIS, f["finding_id"]))
++    w.store.conn.commit()
++    f = _item(w)
++    got = ask_items._base(dict(f, evidence=json.loads(f["evidence"])), ())
++    assert got["what_to_do"] == ASK_STEP, got["what_to_do"]
++    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
++    table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text))
++             if r["Claim ID"] == f["patient_control_number"] and r["Code"] == "99214"]
++    assert [(r["File by"], r["What to do"]) for r in table] == [("2026-08-08", STEP)], table
+-- 
+2.43.0
+

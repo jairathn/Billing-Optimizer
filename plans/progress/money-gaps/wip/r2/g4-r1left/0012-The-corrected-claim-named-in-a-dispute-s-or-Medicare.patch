@@ -1,0 +1,124 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 20:55:11 +0000
+Subject: [PATCH 12/12] The corrected claim named in a dispute's or Medicare's
+ step keeps its "if the claim already did, let it go"
+
+The biller read, in the step that checks the agreement's corrected-claim limit before a dispute (and in Medicare's new
+claim), "send the corrected claim instead: ... point it there; then Mark sent", with nothing for the case where the claim
+already did that. The change was cut where its sending words began, and every condition written after them went too. A
+biller could send a corrected claim identical to the one the payer answered, have it denied again, and delay the dispute.
+
+Now only the sending words are left out (the frequency 7 and the original claim number, and "repeat every line
+unchanged"), and the conditions stay: a corrected claim changes nothing where the claim already pointed the diagnosis
+there, so let it go.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/story.py                  | 13 ++++--
+ tests/test_corrected_change_alone.py | 61 ++++++++++++++++++++++++++++
+ 2 files changed, 71 insertions(+), 3 deletions(-)
+ create mode 100644 tests/test_corrected_change_alone.py
+
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 6623737072d7ea66d9a4e58eab988208ba7d8bc3..f0d77e611fd2dfa1057257ec1ef964b1735fe1ab 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2259,8 +2259,9 @@ def _global_days(code: Any) -> int | None:
+ 
+ 
+ def _corrected_change(f: dict, fx: dict, tail: bool = True) -> str:
+-    """The exact change a corrected claim makes, by signal, reason and remark. tail=False: the change alone, without how a
+-    corrected claim is sent (the step that checks an agreement's own limit first, and Medicare's new claim, name it so)."""
++    """The exact change a corrected claim makes, by signal, reason and remark. tail=False: the change alone with its
++    conditions, without how a corrected claim is sent (the step that checks an agreement's own limit first, and Medicare's
++    new claim, name it so)."""
+     code = f.get("procedure_code") or "the line"
+     sig = f.get("signal") or ""
+     rarcs = {x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()}
+@@ -2269,7 +2270,13 @@ def _corrected_change(f: dict, fx: dict, tail: bool = True) -> str:
+     tail_ = (f"; resubmit as a corrected claim, frequency 7, with the original claim number {pccn}" if pccn else
+              "; resubmit as a corrected claim, frequency 7, with the payer's original claim number")
+     if not tail:
+-        return _corrected_change(f, fx).split("; resubmit as a corrected claim", 1)[0].split("; repeat every", 1)[0]
++        # only how a corrected claim is sent goes: every condition after it stays (the release review's story_export-4: "if
++        # the claim already did, a corrected claim changes nothing: let it go" went with the sending words, so the step had
++        # the biller send a claim identical to the one the payer answered)
++        full = _corrected_change(f, fx)
++        for cut in (tail_, "; repeat every other line unchanged", "; repeat every line unchanged"):
++            full = full.replace(cut, "")
++        return full
+     same = _same_day(None, f)
+     minor = bool(same) and all((_global_days(c) or 0) in (0, 10) for c in same)
+     if sig == "EM_BUNDLED_NO_MODIFIER":
+diff --git a/tests/test_corrected_change_alone.py b/tests/test_corrected_change_alone.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d59025d94a20ca1d3a1d253aea23bd84becbe8b0
+--- /dev/null
++++ b/tests/test_corrected_change_alone.py
+@@ -0,0 +1,61 @@
++"""
++The change a corrected claim makes, without how it is sent (story._corrected_change with tail=False; the release review's
++story_export-4).
++
++Two steps name the change alone: the one that checks the corrected-claim limit in a participation agreement before a
++dispute ("If it has not passed, send the corrected claim (frequency 7) instead: <the change>; then Mark sent") and
++Medicare's new claim ("What the new claim fixes: <the change>"). The change was cut at "; resubmit as a corrected claim",
++which dropped every condition written after it: "if the claim already did, a corrected claim changes nothing: let it go"
++for a post-op visit with 24 (and the visits with 25 and 57), "if the note shows it was part of that surgery's own care, let
++it go" for a missing 79. The biller sent a corrected claim identical to the original, the payer denied it again, and the
++dispute that could still have worked was delayed. Only how the claim is sent is left out now.
++
++Every claim, patient, payer and amount here is invented (tests/test_corrected_claim_limit_late's post-op visit and its
++builders); each test runs on the server's store file and on the compact in-memory store.
++"""
++from __future__ import annotations
++
++import pytest
++
++from remitwatch import states as S
++from remitwatch import story
++from tests.test_corrected_claim_limit_late import _item, _postop_visit
++from tests.test_expected_amounts import KINDS, World
++
++TODAY = "2026-07-20"
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_the_change_alone_keeps_its_conditions_and_drops_only_how_it_is_sent(tmp_path, kind):
++    """The post-op visit billed 99214-24 and denied as inside the excision's global period: the change alone keeps both of
++    its let-go cases (a wound check, and a claim that already pointed the unrelated problem's diagnosis to the line), and
++    leaves out only the frequency 7 and the original claim number, which the step that names it says itself."""
++    w = World(tmp_path, kind)
++    _postop_visit(w)
++    w.run(today=TODAY)
++    f = _item(w)
++    fx = S.facts_of(w.store.conn, [f], today=TODAY)[f["finding_id"]]
++    whole = story._corrected_change(f, fx)
++    alone = story._corrected_change(f, fx, tail=False)
++    assert "resubmit as a corrected claim" in whole and "resubmit as a corrected claim" not in alone, alone
++    assert "frequency 7" not in alone and "original claim number" not in alone, alone
++    assert alone.startswith("Read the visit note of Apr 1, 2026. If the visit was the earlier surgery's wound check"), alone
++    assert alone.endswith("point it there; if the claim already did, a corrected claim changes nothing: let it go"), alone
++    w.store.close()
++
++
++@pytest.mark.parametrize("signal,tail,kept", [
++    ("EM_BUNDLED_MOD25", "; if not, or if the claim already did, a corrected claim changes nothing: let it go", True),
++    ("EM_BUNDLED_MOD57_MAJOR", "; if not, or if the claim already did, a corrected claim changes nothing: let it go", True),
++    ("EM_BUNDLED_MOD57_MINOR", "; repeat every other line unchanged", False),
++])
++def test_each_change_keeps_what_follows_the_send_unless_it_is_how_to_send(signal, tail, kept):
++    """The other visits' changes keep their let-go cases; "repeat every other line unchanged" is how the claim is sent, left
++    out with it."""
++    f = {"finding_id": "F1", "signal": signal, "procedure_code": "99214", "service_date": "2026-04-01", "modifiers": "57",
++         "evidence": '{"same_day_codes": ["11104"]}'}
++    fx = {"item": f, "r835": {"rows": []}}
++    whole = story._corrected_change(f, fx)
++    alone = story._corrected_change(f, fx, tail=False)
++    assert whole.endswith(tail), whole
++    assert alone.endswith(tail) is kept and "resubmit as a corrected claim" not in alone, alone
+-- 
+2.43.0
+

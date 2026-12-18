@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 20:13:54 +0000
-Subject: [PATCH 5/9] A Sent recorded in the same second as a To do still ends
- the check a later Started would show
+Subject: [PATCH 05/12] A Sent recorded in the same second as a To do still
+ ends the check a later Started would show
 
 The biller saw a Started item go back to its pre-op check at $0 with "decide", though their newest work was a Sent: the
 item had been set back to To do and marked Sent in the same second (two presses at once), and the check compared the
