@@ -1,0 +1,807 @@
+{
+ "script": "scratch/workflows/r2_round_resume_b.js (r2_round_1217.js with r2b3_args.json)",
+ "run": "wf_1da149ae-f7d",
+ "note": "Round B, redone on 17 and 18 Dec: detection ACCEPT at 73a0acc4; denials and unanswered fix after two reviews (one medium each).",
+ "result": [
+  {
+   "name": "detection",
+   "answers": [
+    {
+     "commits": [
+      {
+       "sha": "77657ee7",
+       "subject": "Detection: another payer's $0 \"another payer pays first\" answer counts where its denial stays listed, so one service is one item (gate M1)",
+       "answers": [
+        "M1"
+       ]
+      },
+      {
+       "sha": "a5facb0c",
+       "subject": "Detection: a rate review whose claims were all taken back says it was not closed as paid, true when a person marked it Lost or Let go (gate L1)",
+       "answers": [
+        "L1"
+       ]
+      },
+      {
+       "sha": "73a0acc4",
+       "subject": "Self-audit: another payer's share beside a payment taken back repays none of it, as detection reads it (gate L2)",
+       "answers": [
+        "L2"
+       ]
+      }
+     ],
+     "outcomes": [
+      {
+       "id": "M1",
+       "status": "fixed",
+       "how": "In detect.py, _second_payers_answer's index now keeps, for each answer with CARC 22 or 23, who answered and, for a $0 'another payer pays first' answer, that answer's line. A new helper, _settled_on(x, l), says when that $0 answer does not make the later paid answer a second payer's share. It mirrors the rule for lines paid nothing in three cases: (1) the $0 answer is not a denial that rule measures by its worth (not status 1 or 19, paid, a PR adjustment, no top CARC, a charge of $1 or less, 99024, a G2211 that cannot be corrected, a changed code, a visit-level denial, a void claim, or allowed but not denied as priced); (2) its worth is unknown or zero; (3) the later answer settles it the way later_payment does (comes after it, pays at least half the worth and covers the billed units). A second helper, _zero_paid_worth, holds that rule's worth so both places measure it the same way. Result: where the denial stays listed, the later answer is a share and is not rated, so the service is one item. This covers (a) N2's world with OTHERPLAN's usual $90 ($90 denial, Check first), (b) TESTCARE's CO-22 then OTHERPLAN's $18 status 1 OA-23 share, (c) Medicare's CO-22 then the supplement's $18 ($72 Medicare denial alone), a status 19 answer, and the $0 answer that comes after the paid answer. Where the denial rules settle the $0 answer (a payment of half or more, or no usual amount and the paid answer later), or the $0 answer is status 2, the later answer is still rated, and the self-audit has no gap. Guard tests pin these cases. Tests run on the file store, the compact store and the image. Break checks: _settled_on always True fails 18 tests; always False (the old reading) fails the 18 guards. Both were restored exactly. The Underpayments paragraph in docs/OPERATIONS.md now says when the $0 reason-22 answer counts. Not changed: when the paid answer came first and the payer who denied has no usual amount on file, the rate item stays, because that denial has no dollar figure."
+      },
+      {
+       "id": "L1",
+       "status": "fixed",
+       "how": "The hint in _emit_pattern_settled now reads: 'Every claim of this review was taken back since, and the payer pays no more on any of them than it first did. Nothing was recovered, so it was not closed as paid. Each claim's own item shows what the payer did: check there before asking the payer about this review'. This stays true when a person marked the review Lost or Let go. The docstring, the comment and the test constant TAKEN_BACK_HINT were updated. docs/OPERATIONS.md says the review stays as the person marked it (Started, Sent, Lost or Let go). Break check: the old words fail 27 tests. Restored exactly. Left as it is: the worked review's $50 beside the new answer's $65 rate item. That review is a person's worked item, and an existing test pins this."
+      },
+      {
+       "id": "L2",
+       "status": "fixed",
+       "how": "In selfcheck.py, _cov_takebacks now takes away from what came back for a takeback any payment from another payer group that is a second payer's share by detection's reading: a later answer status, or a paid answer with CARC 22 or 23 at the line or the claim. One adjustment scan builds that set, so it is cheap on the compact store. A share under SETTLED_SHARE (half) of the worth repays none of the takeback. Such a share is also no longer read as the payer paying again as primary. A new helper, _others_shares, is shared with _shares_beside (N3); what N3 counts is unchanged. The audit now lists the line at detection's amount: $40 where it had $30, and TAKEBACK $72 where a supplement's $18 share came after a Medicare takeback. Before, that last case had no audit line at all. A share of half the worth still answers the takeback, with no item and no audit line (guard test). Tests cover the share before and after, status 1 and 2, the denial, Medicare and plan worlds, and the three store kinds. Break checks: the share exclusion off fails 42 tests; the 'paid again' exclusion off fails 3. Both were restored exactly. The Takebacks bullet of the audit in docs/OPERATIONS.md says this."
+      }
+     ],
+     "tests_run": "All runs used the UNSET env prefix and ran files in groups, never the whole suite.\n\npython3 (3.13, SQLite 3.53):\n- At 77657ee7, the 92 files touching detection, the audit, the docs and the hosts (snapshot tree), in 4 groups: 2060 passed and 3 skipped; 1945 passed and 1 skipped; 916 passed; 939 passed. Total 5860 passed, 4 skipped, 0 failed.\n- At head 73a0acc4, 39 files (test_detect_more_money_gaps, test_docs, test_selfcheck, test_archive_rules, the takeback, taken-back, rate, second-share, audit-money, runlog, hooks and privacy files), in 2 groups: 2537 passed and 1 skipped; 867 passed. Total 3404 passed, 1 skipped, 0 failed.\n- During the work: test_detect_more_money_gaps 630 passed after M1; the takeback, docs and self-audit selection 137 passed, 1 skipped after L2; test_audit_money_rules, test_taken_back, test_takebacks_and_recoveries and test_review_takeback 524 passed.\n\n/root/rw-envs/py311/bin/python (3.11, SQLite 3.40.0), at head 73a0acc4, 44 core files in 2 groups:\n- Group 1: 2222 passed, 561 skipped, 50 failed, 27 errors.\n- Group 2: 809 passed, 49 skipped, 11 failed.\n- Every one of the 88 failures and errors is \"AttributeError: 'sqlite3.Connection' object has no attribute 'serialize'\". That is 77 matches for 77 in group 1 and 11 for 11 in group 2. These are the known image and Vercel tests that need Connection.serialize, which this Python build does not have (Vercel's does). No other failure.\n\nnode checks: not run, since static/ did not change.",
+     "head": "73a0acc449266621f7cece8b27851dd264b20044",
+     "notes": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/g-detection, branch g-detection, three new commits on top of 789451fe. Nothing pushed. The tree is clean: the scratch tests (tests/test_scratch_m1.py and tests/test_scratch_l2.py) were never committed and were moved to /tmp/claude-0/s/878973820359/scratchpad/gdet/scratch_tests.\n\nStill open and loud, not changed: the CO-16 twin of M1. OTHERPLAN answers CO-16 with $0, then TESTCARE pays $36 of $45 with status 1 and OA-23, and OTHERPLAN has no usual amount on file. The denial is closed as done with 3600 recovered, TESTCARE's answer is not rated, and the self-audit shows a short_vs_payer_rate gap of 4500. With OTHERPLAN's usual amount, only the denial is listed (Check first). Widening _settled_on to every $0 answer could rate a supplement's share against its own usual amount, so this is left for a count on the practice's own copy.\n\nUnchanged on purpose: fourth-review notes item 3 (Medicare's CO-22 resized to $72 with the hint after a plan's OA-23), as in round A.\n\nReal-data counts were not done because the practice's private data is not available to me. Counts to run on a private copy:\n- M1: services where another payer's only answer is a $0 CARC 22 beside a CARC 22 or 23 paid answer, split by whether the payer who denied has a usual amount, whether the paid answer reaches half the worth, and which came first. Count how many were listed twice before the fix and after.\n- L2: lines taken back in the window whose audit cents rise.\n- The CO-16 twin gaps described above.\n\nRound B review1's full text was lost. The findings were worked from the outcomes kept in plans/progress/money-gaps/wip/results/lost_17dec.md (Round B), which I only read."
+    }
+   ],
+   "reviews": [
+    {
+     "verdict": "accept",
+     "head": "73a0acc449266621f7cece8b27851dd264b20044",
+     "answered": [
+      {
+       "id": "M1 (round B): another payer's $0 CO-22 answer read two ways by the denial rules and the share rules",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "77657ee7. _second_payers_answer now counts a $0 CARC 22 answer only where _settled_on says its denial stays listed. _settled_on mirrors the zero-paid rule's exits and later_payment's order, half-of-worth and units tests, and the worth comes from one helper, _zero_paid_worth. Break check: I reverse-applied the detect.py hunk and 18 tests failed: (a) plan_usual, a cent under half, status 19, (b) another plan's $18 share, the $0 answer after the paid one, and (c) Medicare then the supplement, each on the file, compact and image stores. Restored, tree clean. My own probes, invented data, file/compact/image all the same: CO-22 on the claim with a CO-16 line (the round's base listed both items, head lists the denial alone, Check first), status 2 share, two $0 deniers, payment split in two, same-day other claim, 2 units. Each service now has one reading. The drawer's step matches the list: 'decide / Check first' where the payment came after, 'cob' where it came before. Run checks pass. Residuals are lows G1-L1 to G1-L3."
+      },
+      {
+       "id": "L1 (round B): taken-back review hint said 'not closed' on a review marked Lost or Let go",
+       "severity": "low",
+       "status": "fixed",
+       "why": "a5facb0c changes the words to 'not closed as paid'. TAKEN_BACK_HINT pins them for all four statuses on the three stores. The docs say the same."
+      },
+      {
+       "id": "L2 (round B): the audit's takeback rule counted another payer's share as money that came back",
+       "severity": "low",
+       "status": "fixed",
+       "why": "73a0acc4 (_others_shares, the 'again' exclusion). Break check: reverse-applying the selfcheck.py hunk fails 42 tests. Restored. Probes match base or detection: repaid in part, share reversed too, supplement took back its own share."
+      },
+      {
+       "id": "N1 (round A): worked rate review whose every claim was taken back closed with no proof, safe mode on every run",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "b721558d. When back <= 0 the review is no longer closed and keeps the person's status, with a hint. Break check: with the branch disabled ('if False and back <= 0'), 27 tests fail. Restored. closure_proof passes in the tests on all three stores."
+      },
+      {
+       "id": "fourth-fix base problem 1: worked routine-rate review answered again, closure_proof fails, safe mode",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "Round A found the paid-more case fixed (ceaee2b6, still guarded). The taken-back-only case is now fixed by b721558d (N1)."
+      },
+      {
+       "id": "N2 (round A): a payer's own status 1 CARC 23 answer not rated beside another payer's $0 CO-22",
+       "severity": "low",
+       "status": "fixed",
+       "why": "aed70ea0 fixed it, and 77657ee7 replaced it with _settled_on. N2's own world, OTHERPLAN with no usual amount, is pinned as the no_plan_usual guard: denial closes with $36, TESTCARE is $45 short, the audit lists it. The CO-16 twin stays open (G1-L1)."
+      },
+      {
+       "id": "N3 (round A): audit counted Medicare's part payment beside the supplement's share as settled",
+       "severity": "low",
+       "status": "fixed",
+       "why": "399349b8 (_shares_beside). Break check: with _shares_beside returning 0, 24 tests fail. Restored."
+      },
+      {
+       "id": "N4 (round A): OPERATIONS.md contradicted itself about a supplement's payment closing Medicare's denial",
+       "severity": "low",
+       "status": "fixed",
+       "why": "789451fe rewrites the sentence in order and names the $72-to-$90 step. I checked it against the code. No em dashes in any doc or code line the branch adds."
+      },
+      {
+       "id": "fourth-review (7b33e9cb): a lone status 1 share of 40 to 50 percent of the full amount closed Medicare's denial",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "The 2*coins < share guard in answered_worth (117bdcc9) is still in place. Break check: removing it fails 27 tests at head. Restored."
+      },
+      {
+       "id": "fourth-review (7b33e9cb): K14's 'Medicare paid again' read the payer id, not the payer group",
+       "severity": "high",
+       "status": "fixed",
+       "why": "61d4b5fa reads `again` by payer id or payer group. Break check: back to payer id only, 24 tests fail at head. Restored."
+      },
+      {
+       "id": "fourth-review notes item 3: Medicare's CO-22 resized to $72 with the 'primary's payment not on file' hint after a plan's OA-23",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Unchanged on purpose, as in round A. Nobody asked for a change."
+      }
+     ],
+     "new_findings": [
+      {
+       "id": "G1-L1",
+       "severity": "low",
+       "commit": "f3524c75",
+       "summary": "The CO-16 twin of M1, known and loud: the denial rules close the denial on another payer's share, while the rate rule reads that same payment as a share and lists nothing. The base listed the share as an underpayment, which was the wrong item. Head lists no item, and the self-audit shows a $45 short_vs_payer_rate gap. The root cause is on the base: a denial with no worth closes on any later payment, a second payer's share included. Widening _settled_on to every $0 denial would settle this, but needs the private-copy count the answer asked for.",
+       "scenario": "TESTCARE's usual $90 is on file (24 visits); OTHERPLAN has no usual amount. OTHERPLAN answers ZZ00T0145C001 99213 on 2026-09-25 with CO-16 $150, paid $0. TESTCARE answers C002 on 2026-10-20 with claim status 1: allowed $45, paid $36, PR-2 $9, CO-45 $65, OA-23 $40. Base: DENIED_MISSING_INFO done with $36 recovered, plus UNDERPAID_VS_OWN_RATE $45. Head, on the file, compact and image stores: the denial is done with $36 recovered, there is no other item, and the audit gap is $45. With OTHERPLAN's usual $90 on file, head lists only the denial (Check first) and the audit agrees."
+      },
+      {
+       "id": "G1-L2",
+       "severity": "low",
+       "commit": "77657ee7",
+       "summary": "The new Underpayments sentence in docs/OPERATIONS.md says the payment is rated 'when that $0 answer's denial closes on this payment: ... or the denial has no amount to measure it by'. When the payment came before the $0 answer and the denial has no amount, the denial does not close, yet the payment is rated, so both are listed. The commit message and the no_plan_usual_answer_first guard say so correctly; the docs sentence does not.",
+       "scenario": "_co22_world(denier_usual=False, answer_first=True): DENIED_OTHER is work_now with no amount, beside UNDERPAID_VS_OWN_RATE $45."
+      },
+      {
+       "id": "G1-L3",
+       "severity": "low",
+       "commit": "77657ee7",
+       "summary": "A second $0 CO-22 answer after the paid answer makes that payment a share, while the first CO-22 denial is already closed on the same payment as if the payer paid first. Across the two denials, the two rule sets still read one answer two ways. No money is dropped and only one item is open, but Results credits $48 recovered on a service still listed at $90. The base and the round's start had the same closure, plus a $30 rate item.",
+       "scenario": "Both usual amounts are $90. OTHERPLAN denies C001 CO-22 on 2026-09-25. TESTCARE pays C002 $48 of $60 allowed with OA-23 on 2026-10-20. OTHERPLAN denies C003 CO-22 again on 2026-11-05. Head: C001 DENIED_OTHER done with $48 recovered, C003 DENIED_OTHER work_now open at $90, and no rate item. The audit shows short_vs_payer_rate listed at $30."
+      },
+      {
+       "id": "G1-L4",
+       "severity": "low",
+       "summary": "Already true at the round's start (789451fe) and not changed here. Where a plan's denial stays listed beside another plan's share alone, the audit counts denial_in_window at $45 while the item lists $90 (Check first). With no money of the denier's own, _cov_denials nets the share; detection keeps the full worth. The line is held either way, but the dollars differ. Medicare's case agrees at $72 through K14.",
+       "scenario": "OTHERPLAN's usual $90; OTHERPLAN CO-16 or CO-22 $0, then TESTCARE status 1 or 2: $36 of $45 allowed with OA-23. Detection: one denial work_now, check_first, $90. Audit: ('listed', 'denial_in_window', 4500)."
+      },
+      {
+       "id": "G1-L5",
+       "severity": "low",
+       "summary": "The same on the base. The takeback audit adds one other payer's shares together against half of the worth, while detection judges each share alone. Two supplement payments of $18 and $36 beside Medicare's $72 taken back give no audit line, while detection lists TAKEBACK $72. L2's 'on its own' wording reads as one share.",
+       "scenario": "Medicare pays $72 of $90 (PR-2 $18). The supplement pays $18 with OA-23 on 2026-10-08. Medicare reverses $72 on 2026-10-20. The supplement pays $36 more with OA-23, status 1, on another claim on 2026-10-27. Detection: TAKEBACK work_now $72. Audit: no taken_back_in_window line. Same on the base."
+      }
+     ],
+     "leave_out": [],
+     "tests_run": "Worktree detached at g-detection (73a0acc4). Every run unset ANTHROPIC_BASE_URL, the only variable of the listed prefixes that was set, and used -p no:cacheprovider -o tmp_path_retention_policy=failed. Logs and probes are in /tmp/claude-0/s/878973820359/scratchpad/gate_detection_1/. The tree was clean after every break check; git status is empty at the end.\n\nFiles run (147, in 4 groups): tests/test_detect_more_money_gaps.py, the only test file the branch changes; every tests/*.py and tests/*/*.py naming a function, signal or rule the branch changes (later_payment, paid_cover, _paid_short, _who_answered, _second_payers_share, _another_payers_share, _second_payers_answer, _settled_on, _zero_paid_worth, _note_paid_short, _second_share_denied, _restated_beside, _shares_beside, _others_shares, _cov_takebacks, _cov_denials, second_payer_share, paid_proof, other_payer_paid_first, later_payments, units_split, answered_worth, _emit_pattern_settled, after_other_payer, paid_short, partly_paid, the denial, takeback and short-payment audit categories, TAKEBACK, SECOND_RATE, DENIED_OTHER, closure_proof, has_proof, _answered_since, rest_denied and others); test_states*.py and test_story*.py; test_docs, test_selfcheck, test_archive_rules, test_cloud and test_runlog. The list is files_all.txt.\n- python3 3.13.18, SQLite 3.53.1: 2689 passed and 1 xfailed; 2100 passed and 1 skipped; 1640 passed; 1652 passed and 1 skipped. 8081 passed, 0 failed.\n- /root/rw-envs/py312 3.12.3, SQLite 3.45.1: the same counts. 8081 passed, 0 failed.\n- /root/rw-envs/py311 3.11.1, SQLite 3.40.0, by group:\n  - 2177 passed, 456 skipped, 26 failed, 13 errors.\n  - 2044 passed, 9 skipped, 42 failed, 6 errors.\n  - 1416 passed, 218 skipped, 5 failed, 1 error.\n  - 1543 passed, 27 skipped, 11 failed, 72 errors.\n  - I parsed all 176 failure and error sections: every one is AttributeError: 'sqlite3.Connection' object has no attribute 'serialize', the store-image case CLAUDE.md allows in that build. No other failure.\n- The skips in 3.13 and 3.12 are test_docs' private-word scan.\n- Node checks not run: static/ is unchanged.\n\nBreak checks, each restored with git checkout:\n- M1: reverse-applying 77657ee7's detect.py hunk fails 18 tests.\n- L2: reverse-applying 73a0acc4's selfcheck.py hunk fails 42 tests.\n- N1: 'if False and back <= 0' fails 27 tests.\n- N3: _shares_beside returning 0 fails 24 tests.\n- K14 'again' by payer id only fails 24 tests.\n- K14 without the 2*coins < share guard fails 27 tests.\n\nProbes (invented data, test_probe_g1.py):\n- M1: 10 worlds, run at head on the file, compact and image stores, and on base 0a348cbd and the round's start 789451fe (trees extracted with git archive into scratch).\n- The M1 drawer: 4 worlds with story.explain.\n- L2: 4 takeback variants, at head and on the base.\n\nThe practice's private data is not available to me. The counts still to run on the merged head, on the private copy:\n- M1, split by usual amount on file, order and half of worth.\n- The CO-16 twin gaps (G1-L1).\n- L2's raised takeback cents.\n- N1's kept reviews."
+    }
+   ],
+   "gate": {
+    "verdict": "accept",
+    "open": [],
+    "leave_out": [],
+    "head": "73a0acc449266621f7cece8b27851dd264b20044"
+   }
+  },
+  {
+   "name": "denials",
+   "answers": [
+    {
+     "commits": [
+      {
+       "sha": "34120d518c2d6baee17d5bcfc62cf68a2d977332",
+       "subject": "States: a paid line's payment is standing or reversed as detection's ledger reads it (GD1-N1)",
+       "answers": [
+        "N1",
+        "GD1-N1",
+        "L2 (shape 2: a reversal of an amount no payment on file has)",
+        "fourth-fix not_done: a line the payer paid carries no later whole-claim denial of its service (partly -> fixed)"
+       ]
+      },
+      {
+       "sha": "1e63dbffb2d4b4d13e91a425de76622f0691c769",
+       "subject": "States: a resend denied with no service lines reads only the services its own claim file sent (GD1-N2)",
+       "answers": [
+        "N2",
+        "GD1-N2",
+        "fourth-fix not_done: builder's DN9 follow-up (2), bare resend item stays in Work now (partly -> fixed)"
+       ]
+      },
+      {
+       "sha": "88d4c39fd6cb03ad8b419e69d2cea5326c2d63d2",
+       "subject": "States: a line's item carries a resend's denial with no service lines that detection settles (GD1-N3)",
+       "answers": [
+        "N3",
+        "GD1-N3"
+       ]
+      },
+      {
+       "sha": "0d1c5b04da7deb7b12b466a4c095f58586850b72",
+       "subject": "States: a short payment's item reads its service paid again on another line (gate L2)",
+       "answers": [
+        "L2 (shape 1: a payment reversed and paid again on a new line)"
+       ]
+      },
+      {
+       "sha": "e378bdc7e65cea5b36161eeafb7089d2e719cd70",
+       "subject": "Docs: say how a charge taken off after a resend is read, and that it is on the report once (gate L3)",
+       "answers": [
+        "L3"
+       ]
+      },
+      {
+       "sha": "05aaccc0b51d2dac519fd670bd11c92289884231",
+       "subject": "States: a resend's duplicate denial with no service lines is read against the whole bill, as detection reads it (GD2-A)",
+       "answers": [
+        "GD2-A (new, found reviewing 88d4c39f: N3's fix read only the item's own date of service)",
+        "N3"
+       ]
+      },
+      {
+       "sha": "5a3d402076aa104eedf7a359457f69d105de27c7",
+       "subject": "Docs: name every case where the first item carries a resend's denial with no service lines (gate L3)",
+       "answers": [
+        "L3",
+        "GD2-A"
+       ]
+      }
+     ],
+     "outcomes": [
+      {
+       "id": "N1",
+       "status": "fixed",
+       "how": "34120d51 (first try, checked and kept). It uses the closer fix the review offered, not the 2-line candidate. Detection saves what each reversal took from each payment, as its ledger paired them (new run-made table ledger_reversed, rev_took, beside ledger_taken). The states read a payment as standing when paid > taken + rev_taken, which is exactly detection's left > 0, so it matches paid_cover. The dashboard's copy carries the table (SERVING_TABLES, RUN_MADE). Ask can read it (ask_query.TABLES). A store with no table of this build falls back to reversed_by and _reversed_since. I checked the math: every take_from call goes into either plb_took (ledger_taken) or rev_took. Break 1, with the parent's reading put back in _stands: 10 fail (the unit test, the N1 store case on file, compact and image, the another_amount guard x3, and the review's test_gate1_n1 x3). Break 2, with the review's candidate (not reversed_by): 8 fail (the another_name_of_the_group guard x3, another_amount x3, the unit test, the serving-copy test). So the candidate would have lost the write-off where the ledger never pairs a reversal under another group name. Restored with git checkout, diff empty. No SERVING_BUILD bump is needed: DETECT_VERSION carries a rules hash, so the first run after deploy detects again, makes the table and rebuilds the copy."
+      },
+      {
+       "id": "GD1-N1",
+       "status": "fixed",
+       "how": "The same finding as N1 (the lost 16 Dec review's GD1-N1, found again). Fixed by 34120d51 as above."
+      },
+      {
+       "id": "N2",
+       "status": "fixed",
+       "how": "1e63dbff (first try, checked and kept). Of EMA's lines on the bare claim's link, charge_reversed now reads only the services that claim id's own 837s sent. It reads every line when no 837 of that claim id is on file, so that shape stays as before, staying listed, which is the loud side. I checked that _s837 gives CLAIM_DENIED_UNPAID items their sends (CLAIM_SIGNALS does not hold it). Break, reading every bare line: 6 fail (the new store test x3, test_gate1_n2 x3). Restored. Guard: when the resend also sent the biopsy and the biopsy's charge stands, the item stays in Work now. That over-lists a biopsy already paid, which is loud. I left it as the H rule's own reading."
+      },
+      {
+       "id": "GD1-N2",
+       "status": "fixed",
+       "how": "Taken as the redo review's N2 (the lost text is unknown). Fixed by 1e63dbff."
+      },
+      {
+       "id": "N3",
+       "status": "fixed",
+       "how": "88d4c39f (first try, kept) adds _bare_settled. It mirrors run_claim_rules for a claim with no service lines: another payer's payment standing on that claim id, a primary payment of the bill after it, or a duplicate's top reason while a primary payment of the bill stands. It is gated on that claim id's 837 having carried the item's service. Break, with no bare carry: 10 fail (the store test x2 params x3 stores, the unit test, test_gate1_n3 x3). Restored. Reviewing it, I found it read only the item's own date (rows + day_rows), while detection's bill_primary and paid_by_payer read the whole bill. Probe: visit Mar 2 denied, biopsy of the same bill Mar 9 paid, visit resent alone, bare CO-18, charge taken off. Result: C001 charge_moved, staff (0, $0), audit gap 0, which is silent. Fixed in 05aaccc0 (GD2-A, below)."
+      },
+      {
+       "id": "GD1-N3",
+       "status": "fixed",
+       "how": "Taken as the redo review's N3. Fixed by 88d4c39f plus 05aaccc0."
+      },
+      {
+       "id": "GD2-A",
+       "status": "fixed",
+       "how": "New, my own: 05aaccc0. states._r835 now gives each item 'bill_rows', the bill's every answer: the same recs list for each item of the bill, references only. _bare_settled reads it as detection does, falling back to rows + day_rows for a hand-built fx. Two smaller mismatches with detection are fixed in the same commit. (a) A lineless primary payment counts as reversed by any later status 22 claim of that payer, with lines or without (detection's NOT EXISTS ignores lines; the states required a lineless reversal row). (b) _stands counts only claim status 1, 19, 2 or 3, the only statuses detection's ledger 'left' keeps. Before, it took any status but 22, so another payer's status 20 or 21 payment counted as 'crossed'. New tests: the other-date store case on file, compact and image (C001 charge_removed, staff (1, $90), audit gap 0). A guard where nothing on the bill is paid (C002 is its own item, charge_removed; C001 charge_moved; report once). Unit asserts for bill_rows, the lineless reversal with or without lines, and statuses 2, 3, 20, 21. Break 1 (whole fix undone): 4 fail (store x3, unit). Break 2 (status part only) and Break 3 (reversal part only): the unit test fails each time. Restored, confirmed with cmp."
+      },
+      {
+       "id": "L1",
+       "status": "not_done",
+       "how": "I agree the dollars are missing, but I left it. The report's $0 matches the bare item's own amount: detection sizes a claim with no service lines at nothing (novel {('*', None): [1, 0]}), in the list, the drawer and the audit too. Giving it the $90 only on the report would make the report disagree with the item. Pulling the line item's $90 across needs a link from charge_moved to the bill it moved to, and that link is not stored. The right fix is to size the claim with no lines from its own 837's services at the payer's rates, less what the bill paid. That is a detection and audit design (the same work as DN9 follow-up 1, with AUDIT_VERSION and NEW_RULES_WORDS). It would also rank these items by money in Work now. It is not a quick gate fix. It stays loud: one item at $0 shows on the report, and docs/OPERATIONS.md says such a claim counts with no dollars. The commit's test pins staff == (1, 0)."
+      },
+      {
+       "id": "L2",
+       "status": "fixed",
+       "how": "Shape 1, a payment reversed and paid again on a new line: 0d1c5b04 (first try, kept). A line's item carries the resend's later whole-claim denial when any standing primary payment of its service stands, on its own line or another, as paid_cover reads it. Break: 4 fail (store x3, unit). Restored. Shape 2, a reversal of an amount no payment has (T-I5): fixed by 34120d51's ledger reading. Its 'another_amount' guard gives charge_removed and staff (1, $30); with the parent's reading it fails. One known difference is left: paid_cover also counts a secondary payment of half the expected amount or more, and the states count only 1 or 19 (expected is unknown there). This was already so in _paid_standing."
+      },
+      {
+       "id": "L3",
+       "status": "fixed",
+       "how": "e378bdc7 (first try, kept) adds the docs paragraph in docs/OPERATIONS.md section 8: moved against removed, on the report once, a payment standing as the ledger reads it, a bare resend reading only its own 837's services, no dollars for a claim with no lines. 5a3d4020 completes it with the three ways a payment settles a denial with no lines: a duplicate's denial while a payment of the bill of any date stands, another payer's payment of that claim, or a payment of the bill after the denial. test_docs passes (41 passed, 1 skipped)."
+      },
+      {
+       "id": "fourth-fix not_done: builder's DN9 follow-up (1), the audit reads no claim-level-only answer",
+       "status": "not_done",
+       "how": "Unchanged, as earlier reviews allowed. The audit builds services from 835 service lines, and a whole-claim denial with no lines has none. On the states' side, the shapes found (N2, N3, GD2-A) now hold the money. A fix would map the bare claim to its 837's services and date them by that answer's rule. That changes the audit's words (AUDIT_VERSION, NEW_RULES_WORDS, docs), so it is a design of its own. It is the same work L1 needs."
+      },
+      {
+       "id": "owner's CO-18 question (does a copy denial of a resend open a new window?)",
+       "status": "not_done",
+       "how": "Left for the owner, as asked. The carry rules here only decide moved against removed. They open no window."
+      },
+      {
+       "id": "fourth-fix not_done: void_takebacks ignores the reversal's own amount and the payer's claim number",
+       "status": "not_done",
+       "how": "Unchanged. I found no case where it changes the reading, and it was not asked in this step."
+      },
+      {
+       "id": "counts on real data",
+       "status": "not_done",
+       "how": "I cannot read the private data here. The session should measure the merged head on the private copy. Useful counts: (N1) short or paid items whose payment was reversed under another payer id of the same name and whose resend was denied as a whole claim; (GD2-A) bare duplicate denials of a resend where the bill's only standing primary payment is on another date; (L1) bare charge_removed items at $0 on the staff report, with the line item's dollars beside them."
+      }
+     ],
+     "tests_run": "The variables matching the task's pattern were unset for every run. Final runs at head 5a3d4020, in four sequential groups per Python. The 145 files are the union of: every file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION; every file naming charge_moved, charge_removed, charge_reversed, staff_figure, _rebill, CLAIM_DENIED_UNPAID, _carried_answer, _paid_standing, ledger_taken, ledger_reversed, SERVING_TABLES, RUN_MADE or ask_query; every file naming states.windows, last_window, first_denial, open_late, answered_again, again_answer, _r835 or day_rows; and test_audit_more_denials, test_guard_a_settled, test_guard_a, test_states, test_cloud, test_runlog, test_selfcheck, test_docs, test_fx_hosts, test_story. The file list is in /tmp/claude-0/s/878973820359/scratchpad/gden2/files.txt and the groups in grp_0 to grp_3.\n\nPython 3.13.18 with SQLite 3.53.1: 7,911 passed and 1 skipped (the private-word scan; REMITWATCH_PRIVATE_WORDS is unset). By group: 2,112; 1,784; 2,068; 1,947 plus the skip. All exit 0.\n\nPython 3.11.1 with SQLite 3.40.0 (/root/rw-envs/py311): 7,049 passed, 612 skipped, 139 failed and 112 errors. I checked every one of the 251 failures and errors. Each is AttributeError \"'sqlite3.Connection' object has no attribute 'serialize'\", or 'deserialize' twice, or an assertion over those same errors. That is the store-image serialization CLAUDE.md allows in this build. There was no other failure. By group, failures plus errors: 67, 74, 40, 70.\n\nDuring the work (Python 3.13): the review's gate cases (test_gate1_*) gave 12 passed at the first try's head and still pass at the new head. The break checks are under outcomes. test_audit_more_denials, test_guard_a_settled, test_guard_a and test_states gave 885 passed after GD2-A. test_docs gave 41 passed and 1 skipped after the docs commit. static/ did not change, so no node checks were needed. Logs: /tmp/claude-0/s/878973820359/scratchpad/gden2/py313_grp_*.log, py311_grp_*.log and the *_summary.txt files.",
+     "head": "5a3d402076aa104eedf7a359457f69d105de27c7",
+     "notes": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/g-denials (branch g-denials), clean at 5a3d4020. I made new commits only: nothing amended, rebased or pushed, and no other worktree was touched. The first try's five commits (34120d51, 1e63dbff, 88d4c39f, 0d1c5b04, e378bdc7) were each break-checked at HEAD by undoing that commit's own fix, keeping the tests and restoring exactly (git checkout, or git apply with cmp). Each one's tests fail without its fix, so all five are kept. I added two commits: 05aaccc0 (GD2-A, a gap in 88d4c39f's N3 fix: it read only the item's own date while detection reads the whole bill) and 5a3d4020 (docs).\n\nThe scratch probes (the review's test_gate1 copy and my test_scratch_gd2.py) were never committed. They are in /tmp/claude-0/s/878973820359/scratchpad/gden_scratch/.\n\nGD1-N4 to N6 (lost text): I could not recover them. The redo review's lows L1 to L3 are answered above.\n\nWhat is still open:\n(1) L1, a bare claim's removal is on the report with $0. It needs sizing of a claim with no lines (detection plus audit).\n(2) A secondary payment of half the expected amount or more settles a resend's denial in paid_cover, but the states do not count it. This is unchanged and rare.\n(3) A bare resend whose 837 is not on file still reads every line of EMA's link, so the N2 shape stays listed there. That is the loud side.\n(4) N2's guard keeps a bare item in Work now when its 837 also sent a biopsy whose EMA charge stands paid. That over-lists, which is loud.\n\nFor the merge into release 1: states._r835 changed (ledger_reversed read, bill_rows), and settled.py has _stands and _bare_settled. cloud.SERVING_TABLES and RUN_MADE now carry ledger_reversed; SERVING_BUILD is not bumped, because the rules hash re-runs detection after deploy. AUDIT_VERSION was not touched and no audit words changed."
+    }
+   ],
+   "reviews": [
+    {
+     "verdict": "fix",
+     "head": "2cf13816bd024157bbb7d53dab837b0044a6d9bc",
+     "answered": [
+      {
+       "id": "fourth-review:DN9 duplicate (4bc21505's early return: a line the payer allowed or put on the patient and paid nothing for carried no later denial, so the same payer's CO-18/B13 denial of the resend, which detection settles on that line as 'processed to the patient', was carried nowhere)",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "aee7fb18 adds settled._dup_of_processed. It carries a later whole-claim denial only when all of these hold: the same payer (its id, else its name); the line's own answer is status 1 or 19, unpaid and not reversed; and the claim's top reason is in DUP_CARCS, read from the claim's and its lines' reasons with IGNORE_CARCS left out, as detection reads it. The fourth reviewer's 15 cases pass at head on the file, compact and image stores. In a copy with the dup branch reduced to 'return day', 13 tests fail: the 6 rv4 dup cases, the branch's 6 dup cases and the rule-by-rule unit test. The guard (another payer's duplicate denial is its own item) still passes. The copy was restored (diff empty). The write-off is now on the staff report once ($90)."
+      },
+      {
+       "id": "fourth-review:DN9 reversal (_denied_as_line read 'reversed since' by the states' group pairing while run_claim_rules keys reversed_at by payer id)",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "553174ad adds _reversed_since: a status-22 row with the same claim id, code and date, under the same payer id (else name), dated after the line. That is run_claim_rules' reversed_at. Both _denied_as_line and _dup_of_processed use it. With _denied_as_line put back on reversed_by in a copy, 13 tests fail: 6 rv4 reversal cases, the branch's 6 and the unit test. Restored."
+      },
+      {
+       "id": "fourth-fix not_done: a line the payer paid carries no later whole-claim denial of its service",
+       "severity": "medium",
+       "status": "partly",
+       "why": "2cf13816 carries that denial while the payment stands. Without the paid branch, 12 short-paid cases and the unit test fail. But 'stands' is read by payer id only (_reversed_since), while detection's paid_cover uses the ledger, which joins a payer's ids and names on the claim. A payment reversed under another payer id of the same payer is therefore counted twice: new finding N1, which the parent did not have."
+      },
+      {
+       "id": "fourth-fix not_done: states.answered_again (DN3's window) read the payer by payer group only (the same payer id answering the resend as another of its products)",
+       "severity": "high",
+       "status": "fixed",
+       "why": "a07249a8 (again_answer) treats as the same payer the item's group, or the payer id (else name) of the item's own answer. That other product's answer is counted by its own appeal rule, as the audit dates the line from its newest answer. With the other-product branch removed in a copy, 13 cases fail; restored. Probes: a bundled line, or a worked whole claim, whose resend detection lists on its own item does not stay in Work now beside it (C001 expires, or waits under C002), the same as the same-group reading. The rv3 and rv4 survey probes pass."
+      },
+      {
+       "id": "fourth-fix not_done: builder's DN9 follow-up (2), a bare resend item stays in Work now beside a line's item after the charge was removed",
+       "severity": "medium",
+       "status": "partly",
+       "why": "ac31b45f has a whole claim denied with no service lines read the EMA lines of its own claim id. Without it, 6 cases fail. It works only where EMA's claim link holds just the services the resend carried. A resend keeps EMA's claim and its link, so a claim with a paid biopsy beside the visit (the commit's own case) keeps C002 in Work now: new finding N2."
+      },
+      {
+       "id": "fourth-fix not_done: builder's DN9 follow-up (1), the audit reads no claim-level-only answer",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "No commit of this round changes selfcheck.py. Earlier reviews called it not blocking. N3 is one money shape of it on the states' side."
+      },
+      {
+       "id": "owner's CO-18 question (does a copy denial of a resend open a new window?)",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Needs the owner. Left as it is, as asked."
+      },
+      {
+       "id": "fourth-fix not_done: void_takebacks ignores the reversal's own amount and the payer's claim number",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Unchanged. No case was found where it changes the reading."
+      },
+      {
+       "id": "fourth-review:TB12 (21e60321, 'a takeback is read against the payment under its own claim id first')",
+       "severity": "high",
+       "status": "fixed",
+       "why": "Accepted by the fourth review. No later commit touches selfcheck.py, and the fourth reviewer's TB12 probe passes at head."
+      },
+      {
+       "id": "fourth-fix small point: _rebill's docstring still named only the payer's denial of the resend",
+       "severity": "low",
+       "status": "fixed",
+       "why": "2cf13816 rewrote it: the carried answer is the same payer's, or any payer's for a line denied outright or paid."
+      }
+     ],
+     "new_findings": [
+      {
+       "id": "N1",
+       "commit": "2cf13816",
+       "severity": "medium",
+       "summary": "settled._paid_standing reads 'the payment still stands' by payer id only (_reversed_since, which matches run_claim_rules' reversed_at). Detection settles the resend's denial through paid_cover, which reads the ledger's standing, and the ledger joins a payer's ids and names on the claim (a payer reverses under another of its ids). So for a payment reversed under another payer id of the same payer, detection lists the resend's whole-claim denial as its own item, and the states also carry it on the short payment's item. Both items close as charge_removed, and the owner's report of staff write-offs counts one removal twice. The audit holds the line once, so no gap shows. The parent (ac31b45f) counted it once. This is the lost round B review's GD1-N1, found again.",
+       "scenario": "Invented data. TESTCARE HEALTH (TC001) pays the visit 99213 on C001 $60 on Mar 20, against its usual $90 on 25 lines. A first analysis on Apr 1 lists UNDERPAID_VS_OWN_RATE. On May 1 a reversal of that payment (status 22, -$60) comes under payer id TC002, name TESTCARE HEALTH. The visit is sent again (C002, 837 Oct 1), and TC001 denies the whole claim CO-16 on Oct 15. A person takes the charge off in EMA (no charge, units or money left; newest posting Oct 20). Second analysis on Nov 22: C001 is done charge_removed and C002 is done charge_removed. The staff report shows 2 items, $180, while the audit shows held 1 line, $90, gap 0. At ac31b45f: C001 charge_moved, C002 charge_removed, (1, $90). The same on the file, compact and image stores, on Python 3.13 and 3.12 (3.11: file and compact). Candidate (2 lines): _paid_standing also requires `not x.get(\"reversed_by\")`, the states' own pairing (by group, name or claim number). With it the case gives (1, $90) on every store and Python, and the branch's 12 short-paid cases and the unit test still pass. A closer fix would save the ledger's reversal takes (rev_took) beside ledger_taken, so the states read detection's standing exactly. Test: /tmp/claude-0/s/878973820359/scratchpad/gate_denials_1/test_gate1_denials_cases.py (test_gate1_n1_*). Candidate: /tmp/claude-0/s/878973820359/scratchpad/gate_denials_1/n1_paid_standing_candidate.diff."
+      },
+      {
+       "id": "N2",
+       "commit": "ac31b45f",
+       "severity": "medium",
+       "summary": "states._ema's 'bare_lines' reads every EMA line of the bare claim's claim link. A resend keeps EMA's claim and its link (ema_claim_links maps each claim id to the link, the link map keeps one bill per link), and the link holds every service of the claim. Where the claim had another service, such as the paid biopsy beside the visit in the commit's own case, that service's charge stands, charge_reversed returns None, and the bare resend's item stays in Work now asking for money a person took off. The write-off is on no report. This is no worse than before the commit, which is right where the link holds only the services sent again. Reverting it would bring back the single-service case, so it is not on the leave-out list.",
+       "scenario": "Invented data. TC001 pays the biopsy 11102 ($100) and denies the visit 99213 CO-16 on C001, Mar 20 (listed Apr 1). The visit is sent again alone (C002, 837 Oct 1), and TC001 denies C002 with no service lines (claim-level CO-16) on Oct 15. In EMA, link 986 (mapped to C002) holds the visit at $0 (charge taken off, last posted Oct 20) and the biopsy ($180 charged, $100 paid, $80 contractual). Head and parent: C001 done charge_moved ('its money is followed on that bill'); C002 CLAIM_DENIED_UNPAID work_now open; staff report (0, $0); audit row gap 0, held 0. Candidate: read only the link's lines of the services the claim id's own 837 sent (fx s837, or every line when no 837 is on file). C002 is then done charge_removed, and the branch's 6 bare-claim cases still pass. Test: test_gate1_n2_* in the same file. Candidate: /tmp/claude-0/s/878973820359/scratchpad/gate_denials_1/n2_bare_lines_candidate.diff."
+      },
+      {
+       "id": "N3",
+       "severity": "medium",
+       "summary": "Present before this branch; no commit of it is to blame. A line's item carries no whole-claim denial without service lines. But detection makes no item of a resend denied with no service lines as a duplicate (CO-18, B13) while a primary payment of the bill stands (run_claim_rules: 'or it is a duplicate's denial and the bill stands paid'). The resend's claim file then reads as a new bill: the line's item is done as charge_moved, no item follows that bill, and the person's write-off is on no report. The audit's denials row holds nothing and shows no gap, so the miss is silent. This is the claim-without-lines twin of the fourth review's duplicate case (fixed in aee7fb18).",
+       "scenario": "Invented data. TC001 pays the biopsy and denies the visit CO-16 on C001, Mar 20 (listed Apr 1). The visit is sent again alone (C002, Oct 1) and denied with no service lines (claim-level CO-18) on Oct 15. A person takes the visit's charge off in EMA. At head and at ac31b45f only C001 is left, done charge_moved; staff report (0, $0); audit denials row gap 0, held 0. The same with a bundled first line (CO-97, $90 allowed). Fix: a line's item carries a later status-4 answer without lines of its bill wherever detection settles that answer there: a duplicate's top reason while a primary payment of the bill stands, or a primary payment of the bill after it. The resend's 837 is then no new bill. Test: test_gate1_n3_*."
+      },
+      {
+       "id": "L1",
+       "commit": "ac31b45f",
+       "severity": "low",
+       "summary": "The bare resend's charge_removed is on the owner's report of staff write-offs with $0. staff_figure sums shortfall_cents, and detection gives a claim with no lines no amount, while the line's item that holds the money ($90) is charge_moved. The count is right but the dollars are missing (the commit's own test asserts staff == (1, 0)).",
+       "scenario": "test_a_resend_denied_with_no_service_lines_is_its_own_item_beside_a_lines_denial: the report shows one write-off of $0 for a $90 visit taken off."
+      },
+      {
+       "id": "L2",
+       "commit": "2cf13816",
+       "severity": "low",
+       "summary": "Present before 2cf13816. _paid_standing reads only the item's own line, while paid_cover counts any standing primary payment of the service. Two shapes lose the write-off. (1) A short payment reprocessed: reversed and paid again the same day on a new line, while the item stays on the reversed line. (2) A reversal of an amount no payment on file has (T-I5), where the ledger cancels nothing. In both, detection settles the resend's denial, the states carry nothing, the item is charge_moved and the write-off is on no report, at head and parent alike. Both need EMA to show no money on a line an 835 still pays, which is rare.",
+       "scenario": "Shape (1): TC001 pays $60 on Mar 20 (listed); on May 1, a reversal of -$60 and a new $60 payment on C001. The resend C002 is denied CO-16 on Oct 15 and the charge taken off. Result: C001 done charge_moved, no C002 item, staff (0, $0). Shape (2): the reversal is -$50: the same result."
+      },
+      {
+       "id": "L3",
+       "severity": "low",
+       "summary": "docs/OPERATIONS.md says nothing about a charge a person took off after a resend: charge_moved against charge_removed, and the write-off on the owner's report once. The fourth fix's proposed doc sentence was not added.",
+       "scenario": "grep of docs/ for charge_removed, 'charge removed' or 'staff write-offs' finds nothing on this rule."
+      }
+     ],
+     "leave_out": [
+      {
+       "commit": "2cf13816",
+       "subject": "States: a short-paid line's item carries the claim sent again and denied as a whole (DN9)",
+       "why": "N1, medium: a payment reversed under another payer id of the same payer counts one removal twice on the owner's report of staff write-offs ($180 for $90), which its parent counted once. It is the branch head, so its revert applies cleanly. With it reverted (in a scratch clone at the head), 751 tests pass across test_audit_more_denials.py, test_guard_a_settled.py, the fourth reviewer's 15 cases and the N1 cases. The only failures are N2 and N3 (6), which also fail at the head and the parent. Reverting brings back the rare paid-line case, where EMA shows no money on a line an 835 paid: the item is done charge_moved and the write-off is on no report. Keep it instead if the 2-line candidate (n1_paid_standing_candidate.diff) or a closer fix lands with its test.",
+       "reverts_cleanly": true
+      }
+     ],
+     "tests_run": "All tests use invented data and ran with the task's UNSET line, -p no:cacheprovider and -o tmp_path_retention_policy=failed. The worktree stayed clean at 2cf13816; undo copies and probes were made from git archive under /tmp/claude-0/s/878973820359/scratchpad/gate_denials_1/.\n\nFiles: 74 test files in four groups. They are: the branch's changed tests (test_audit_more_denials, test_guard_a_settled); every file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION (20); test_docs; test_cloud; test_states; and every file naming charge_moved, charge_removed, _rebill, charge_reversed, staff_figure, staff_writeoff, _carried_answer, answered_again, again_answer, settled., _denied_as_line or windows(. The list is in files.txt and grp_00 to grp_03.\n- Python 3.13.18 / SQLite 3.53.1: 5375 passed, 2 skipped (2544+928+852+1051). The skips are test_docs' private-word scan (REMITWATCH_PRIVATE_WORDS not set) and one node or Playwright test.\n- Python 3.12.3 / SQLite 3.45.1: 5375 passed, 2 skipped.\n- Python 3.11.1 / SQLite 3.40.0: 4583 passed, 575 skipped, 117 failed, 102 errors. Every failure and error is \"'sqlite3.Connection' object has no attribute 'serialize'\" (image-store and serverless-image tests, the allowed exception there).\n\nUndo checks, each in a copy of head and then discarded:\n- the dup branch removed (aee7fb18): 13 fail;\n- _denied_as_line back on reversed_by (553174ad): 13 fail;\n- the paid branch removed (2cf13816): 13 fail;\n- bare_lines unused (ac31b45f): 6 fail;\n- the other-product branch of again_answer removed (a07249a8): 13 fail.\n\nEarlier reviewers' case files at head: rv4's 15 cases pass on 3.13 and 3.12. rv3's cases, rv4's survey cases and its TB12 probe: 75 passed.\n\nMy cases (test_gate1_denials_cases.py, 12 on three stores):\n- head: 9 fail (N1, N2, N3) and 3 pass (the N1 guard);\n- parent ac31b45f: N1 passes, while N2 and N3 fail;\n- N1 candidate: N1 passes on 3.13, 3.12 and 3.11 (file and compact);\n- N2 candidate: N2 and the branch's 6 bare-claim cases pass.\n\nRevert of 2cf13816 in a scratch clone: applies cleanly. 751 passed (test_audit_more_denials, test_guard_a_settled, the rv4 cases, the gate cases); only N2 and N3 fail (6).\n\nNot run: a fresh virtual environment from requirements-dev.txt; the node checks (static/ did not change). Counts on the practice's private data were not available here; the session measures the merged head on the private copy.\n\nFiles: /tmp/claude-0/s/878973820359/scratchpad/gate_denials_1/test_gate1_denials_cases.py, n1_paid_standing_candidate.diff, n2_bare_lines_candidate.diff, test_gate1_probes.py, and the logs py313_*, py312_* and py311_* (grp_00 to grp_03, with a summary for each)."
+    },
+    {
+     "verdict": "fix",
+     "head": "5a3d402076aa104eedf7a359457f69d105de27c7",
+     "answered": [
+      {
+       "id": "fourth-review:DN9 (4bc21505 fix_needed: a line allowed or put on the patient carried no duplicate denial of the resend; _denied_as_line read 'reversed' by group)",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "aee7fb18 (_dup_of_processed) and 553174ad (_reversed_since). Each undone in a copy, tests kept, restored and diffed identical: duplicate branch returning nothing makes 13 fail (rv4 dup cases, the branch's bundled-line dup cases on 3 stores, the unit test); _denied_as_line back on reversed_by makes 13 fail (the reversal-id cases on 3 stores, the unit test). The fourth reviewer's 15 cases (test_rv4_denials_cases.py) pass at head on 3.13 and 3.12, and on 3.11 for the file and compact stores."
+      },
+      {
+       "id": "N1 / GD1-N1 (_paid_standing read a reversal by payer id only; one removal on the report twice)",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "34120d51. Detection's ledger now saves what each reversal took (ledger_reversed, from rev_took), and _stands reads paid > taken + rev_taken, which is the ledger's left > 0. I checked every take_from call: J1/WO/FB takes go to plb_took, line reversals, inline negatives and lineless reversals go to rev_took, so the states read exactly what paid_cover reads. Undo with the parent's reading (paid > taken and not _reversed_since): 11 fail (both unit tests, the N1 store case x3, the another_amount guard x3, the gate 1 n1 probe x3). Undo to the fallback alone (as on a store with no table of this build): 9 fail. The N1 case itself passes there, because the fallback also reads reversed_by. That fallback is only used until the first detection of this build, and the rules hash in DETECT_VERSION makes that run happen. The copy builds the table only when the store has it (build_serving skips tables the store lacks), so a copy never has an empty table that would read every payment as standing. No SERVING_BUILD bump is needed for the same reason."
+      },
+      {
+       "id": "N2 / GD1-N2 (bare resend read every EMA line of the claim link)",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "1e63dbff. Reading every bare line again makes 6 fail (the new store case x3, the gate 1 n2 probe x3). The guard (the resend also sent the biopsy and its charge stands) stays in Work now, which is loud. Where no 837 of that claim id is on file it reads every line, as before, which is also loud."
+      },
+      {
+       "id": "N3 / GD1-N3 (a line's item carried no bare duplicate denial of the resend)",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "88d4c39f with 05aaccc0. _bare_settled mirrors run_claim_rules' lineless branch: crossed (another payer's payment standing on that claim id), a primary payment of the bill after the denial, or a duplicate's top reason while any primary payment of the bill stands, plus lineless payments not reversed by that payer since. With no carry (bare = ''): 16 fail (both store cases x3 stores, the other-date case x3, the unit test, gate 1 n3 x3, the fixer's scratch gd2 probe x3). This holds for line items. The same miss remains for a whole claim's item when another payer (or another payer id of the same payer) gives the settled bare denial: new finding W."
+      },
+      {
+       "id": "GD2-A (N3's fix read only the item's own dates)",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "05aaccc0 gives each item bill_rows (the whole bill) and _bare_settled reads it. Undo (rows + day_rows only): 7 fail (the other-date store case x3, the unit test, the scratch probe x3). The status change (_stands counts only 1, 19, 2, 3, as the ledger keeps) and the lineless reversal reading (any later status 22 claim of that payer, lines or none) both match detection's code."
+      },
+      {
+       "id": "fourth-fix not_done: a line the payer paid carried no later whole-claim denial of its service",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "2cf13816 (paid branch), 34120d51 (standing read by the ledger), 0d1c5b04 (a standing payment of the service on another line). Removing the other-line part makes 4 fail (store case x3, unit). Removing the whole paid branch was checked by gate 1 (12 cases and the unit test)."
+      },
+      {
+       "id": "fourth-fix not_done: states.answered_again read the payer by group only (DN3)",
+       "severity": "high",
+       "status": "fixed",
+       "why": "a07249a8 (again_answer: the item's group, or the payer id of its own answer, counted by that product's own rule). Removing the other-product branch makes 13 fail. Restored identical."
+      },
+      {
+       "id": "fourth-fix not_done: DN9 follow-up (2), a bare resend item stays in Work now after the charge was removed",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "ac31b45f with 1e63dbff (see N2). What is left is loud: no 837 of that claim id on file, or the resend also sent a service whose EMA charge stands."
+      },
+      {
+       "id": "fourth-fix not_done: DN9 follow-up (1), the audit reads no claim-level-only answer",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "No commit changes the audit for this. Earlier reviews called it not blocking. It is the same work as L1: sizing a claim with no lines from its own 837's services. It needs AUDIT_VERSION and new audit words."
+      },
+      {
+       "id": "owner's CO-18 question (does a copy denial of a resend open a new window?)",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Needs the owner. Left as it is, as asked. The carry rules here decide only moved against removed, and they open no window."
+      },
+      {
+       "id": "fourth-fix not_done: void_takebacks ignores the reversal's own amount and the payer's claim number",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Unchanged. Neither I nor the fixer found a case where it changes the reading."
+      },
+      {
+       "id": "fourth-review: TB12 (21e60321)",
+       "severity": "high",
+       "status": "fixed",
+       "why": "Accepted by the fourth review. selfcheck.py's only change since is TB12 itself, and its tests pass on 3.13, 3.12 and 3.11."
+      },
+      {
+       "id": "L1 (a bare claim's removal is on the report with $0)",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Left on purpose. The bare item has no amount anywhere (list, drawer, audit). Fixing it needs a claim with no lines sized from its own 837, the same design as follow-up (1). It stays visible: one item at $0 on the report, and docs/OPERATIONS.md says so."
+      },
+      {
+       "id": "L2 (a short payment reprocessed on a new line; a reversal of another amount)",
+       "severity": "low",
+       "status": "fixed",
+       "why": "Shape 1: 0d1c5b04 (undoing it makes 4 fail). Shape 2: 34120d51's ledger reading (the another_amount guard fails x3 with the parent's reading). One known difference is left: paid_cover also counts a secondary paying half the expected amount or more, and the states do not. That was already so before this round, and it needs EMA to show no money on a line an 835 pays."
+      },
+      {
+       "id": "L3 (docs said nothing on moved against removed after a resend)",
+       "severity": "low",
+       "status": "fixed",
+       "why": "e378bdc7 and 5a3d4020 add the paragraph in docs/OPERATIONS.md section 8. It has no em dashes and test_docs passes. One sentence says too much until W is fixed: 'the first item carries it ... when a payer denied the claim sent again with no service lines and a payment settles that denial'. A whole claim's item carries only its own payer's such denial."
+      },
+      {
+       "id": "counts on real data (N1, GD2-A, L1 shapes)",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "The private copy is not available to me. The session should measure the merged head there: short or paid items whose payment was reversed under another payer id of the same name, then resent and denied as a whole claim; bare duplicate denials of a resend where the bill's only standing primary payment is on another date; whole-claim items whose resend another payer, or another payer id, denied with no service lines (W); and bare charge_removed items at $0 on the staff report."
+      }
+     ],
+     "new_findings": [
+      {
+       "id": "W",
+       "severity": "medium",
+       "summary": "This was there before the branch (the same at 0a348cbd). No commit is to blame and none needs to leave the release. It is the whole-claim twin of N3. settled._carried_answer computes `bare = _bare_settled(fx, day) if line else \"\"`, so a whole claim's item carries a whole-claim denial with no service lines only from its own payer (the loop's `own` set, by payer id, else name). Detection's lineless branch of run_claim_rules settles any payer's such denial with no item when one of these holds: a primary payment of the bill after it, a duplicate's top reason while the bill stands paid, or another payer's payment on that claim id. When another payer, or another payer id of the same company, gives that denial, nothing follows the resend. _rebill then reads the resend's 837 as a new bill, the item is done as charge_moved, and the person's removal is on no report. The audit's denials row holds nothing and shows no gap, so the miss is silent. The new docs paragraph says the first item carries such an answer, which is true only for line items. Fix (1 line plus 1 unit assertion): `bare = _bare_settled(fx, day)` for every item. The gate on the resend's own 837 having carried the item's service, and the mirror of detection's conditions, are unchanged. Candidate: /tmp/claude-0/s/878973820359/scratchpad/gate_denials_2/w_whole_claim_candidate.diff.",
+       "scenario": "Invented data. TESTCARE HEALTH (TC001) denies the visit's claim C001 as a whole (status 4, its 99213 line CO-27) on Mar 20; it is listed Apr 1 as CLAIM_DENIED_UNPAID. The practice bills OTHERPLAN HEALTH (OP001): the biopsy of the same bill on C003, paid $100 as primary on Oct 20, and the visit on C002 (837 Oct 1). OTHERPLAN denies C002 with no service lines (claim-level CO-31) on Oct 15. A person takes the visit's charge off in EMA (newest posting Oct 20). Analysis Nov 22 at head: C001 is done charge_moved, no C002 item, staff report (0, $0), audit denials row held 0 and gap 0. The same happens with CO-18 while the biopsy's earlier payment stands, and with TESTCARE's own other payer id (TC002) denying C002 as a duplicate while its payment of the biopsy on C003 stands. Results are the same on the file, compact and image stores, on 3.13 and 3.12 (3.11: file and compact). With the candidate: C001 is charge_removed and the report shows (1, $90) in all 9 cases. The guards pass at head and with the candidate: another payer's or payer id's bare CO-31 with no payment on the bill is C002's own item, done charge_removed, on the report once. With the candidate, test_audit_more_denials, test_guard_a_settled, test_states, test_settled_elsewhere, test_settled_in_ema and every earlier probe pass (682 plus 229), except the one unit assertion that pins today's scope (line 2051, the whole claim's item and OTHERPLAN's duplicate); the diff updates it and adds a CO-16 counter-assertion. Tests: /tmp/claude-0/s/878973820359/scratchpad/gate_denials_2/test_gate2_probes.py (test_w_*)."
+      },
+      {
+       "id": "LDUP",
+       "commit": "aee7fb18",
+       "severity": "low",
+       "summary": "_dup_of_processed reads the resend claim's top reason from the item's own dates only (rows + day_rows). Detection's run_claim_rules counts every line of that claim (claim_adj plus all its lines' reasons). This is the same kind of mismatch GD2-A fixed for _bare_settled. When the resend claim spans another date whose lines carry another reason more often than the duplicate's, detection's top reason is not a duplicate and C002 is its own item, while the states read CO-18 and carry it. The removal can then be on the report twice. It needs a resend claim with several dates of service and mixed reasons, which is rare. Fix (1 line): read the claim's lines from r835's bill_rows, falling back to rows + day_rows. Candidate: /tmp/claude-0/s/878973820359/scratchpad/gate_denials_2/l_dup_bill_rows_candidate.diff.",
+       "scenario": "Invented data. TC001 bundles the visit on C001 (CO-97, $90 allowed, nothing paid) beside a biopsy it paid (Mar 20, listed Apr 1). C002 resends the visit (Mar 2) with a destruction of Mar 9 on two lines, and TC001 denies C002 as a whole on Oct 15: the visit CO-18, each destruction line CO-16. The visit's charge is taken off in EMA. At head: C001 charge_removed and C002 charge_removed, staff (2, $285). With the candidate: C001 charge_moved and C002 charge_removed, staff (1, $195), on all three stores. The rv4 and branch duplicate cases still pass with the candidate (31 passed). Probe: test_l_dup_of_processed_reads_only_the_items_dates_of_a_two_date_resend in the same file."
+      }
+     ],
+     "leave_out": [],
+     "tests_run": "The worktree was detached at g-denials (5a3d4020) and stayed clean. Nothing was committed or pushed. Break checks and probes ran in copies made with git archive under /tmp/claude-0/s/878973820359/scratchpad/gate_denials_2/ (src = head, brk = break copy, restored after each check and diffed identical).\n\nSuites: 81 files (the branch's test files, every file naming self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION, test_docs, the tests of the changed code, among them test_states, test_cloud, test_story, test_ask_query, test_rvneed_serving_copy_ledger_taken, test_listed_once, test_taken_back and test_ema_checks, plus gate 1's list). The list is in all.txt, run in 4 groups with the task's UNSET line, -p no:cacheprovider and -o tmp_path_retention_policy=failed.\n- Python 3.13.18 / SQLite 3.53.1: 5728 passed, 2 skipped (1609+996+1314+1809).\n- Python 3.12.3 / SQLite 3.45.1: 5728 passed, 2 skipped.\n- Python 3.11.1 / SQLite 3.40.0: 4911 passed, 585 skipped, 131 failed, 103 errors. All 234 failures and errors were checked one by one: each is AttributeError: 'sqlite3.Connection' object has no attribute 'serialize' (the store-image tests CLAUDE.md allows to fail there).\n\nBreak checks (3.13):\n- N1, the parent's reading: 11 fail. N1, the fallback only: 9 fail.\n- N2: 6 fail.\n- N3, no bare carry: 16 fail.\n- GD2-A, the item's dates only: 7 fail.\n- L2, no other-line payment: 4 fail.\n- DN9 duplicate branch: 13 fail. DN9 reversal read by group: 13 fail.\n- DN3 other-product branch: 13 fail.\n\nEarlier probes at head (gate 1's test_gate1_denials_cases.py, the fourth review's test_rv4_denials_cases.py, the fixer's test_scratch_gd2.py): 33 passed on 3.13.\n\nMy probes (test_gate2_probes.py, 36 cases with 3 stores): the bare duplicate with two denied lines, the bill's only payment reversed under another payer id (ledger pairs it, or another amount), a short-paid line resent and denied bare (CO-18 and CO-16), and two resends with the first denied as a duplicate. All read right on every store and Python. W fails 9 at head (3.13, 3.12; 6 on 3.11) and passes with its candidate. The W guards pass.\n\nNot run: a fresh virtual environment from requirements-dev.txt; the node checks (static/ did not change); counts on the private data (not available here)."
+    }
+   ],
+   "gate": {
+    "verdict": "fix",
+    "open": [
+     {
+      "id": "W",
+      "severity": "medium",
+      "summary": "This was there before the branch (the same at 0a348cbd). No commit is to blame and none needs to leave the release. It is the whole-claim twin of N3. settled._carried_answer computes `bare = _bare_settled(fx, day) if line else \"\"`, so a whole claim's item carries a whole-claim denial with no service lines only from its own payer (the loop's `own` set, by payer id, else name). Detection's lineless branch of run_claim_rules settles any payer's such denial with no item when one of these holds: a primary payment of the bill after it, a duplicate's top reason while the bill stands paid, or another payer's payment on that claim id. When another payer, or another payer id of the same company, gives that denial, nothing follows the resend. _rebill then reads the resend's 837 as a new bill, the item is done as charge_moved, and the person's removal is on no report. The audit's denials row holds nothing and shows no gap, so the miss is silent. The new docs paragraph says the first item carries such an answer, which is true only for line items. Fix (1 line plus 1 unit assertion): `bare = _bare_settled(fx, day)` for every item. The gate on the resend's own 837 having carried the item's service, and the mirror of detection's conditions, are unchanged. Candidate: /tmp/claude-0/s/878973820359/scratchpad/gate_denials_2/w_whole_claim_candidate.diff.",
+      "scenario": "Invented data. TESTCARE HEALTH (TC001) denies the visit's claim C001 as a whole (status 4, its 99213 line CO-27) on Mar 20; it is listed Apr 1 as CLAIM_DENIED_UNPAID. The practice bills OTHERPLAN HEALTH (OP001): the biopsy of the same bill on C003, paid $100 as primary on Oct 20, and the visit on C002 (837 Oct 1). OTHERPLAN denies C002 with no service lines (claim-level CO-31) on Oct 15. A person takes the visit's charge off in EMA (newest posting Oct 20). Analysis Nov 22 at head: C001 is done charge_moved, no C002 item, staff report (0, $0), audit denials row held 0 and gap 0. The same happens with CO-18 while the biopsy's earlier payment stands, and with TESTCARE's own other payer id (TC002) denying C002 as a duplicate while its payment of the biopsy on C003 stands. Results are the same on the file, compact and image stores, on 3.13 and 3.12 (3.11: file and compact). With the candidate: C001 is charge_removed and the report shows (1, $90) in all 9 cases. The guards pass at head and with the candidate: another payer's or payer id's bare CO-31 with no payment on the bill is C002's own item, done charge_removed, on the report once. With the candidate, test_audit_more_denials, test_guard_a_settled, test_states, test_settled_elsewhere, test_settled_in_ema and every earlier probe pass (682 plus 229), except the one unit assertion that pins today's scope (line 2051, the whole claim's item and OTHERPLAN's duplicate); the diff updates it and adds a CO-16 counter-assertion. Tests: /tmp/claude-0/s/878973820359/scratchpad/gate_denials_2/test_gate2_probes.py (test_w_*)."
+     }
+    ],
+    "leave_out": [],
+    "head": "5a3d402076aa104eedf7a359457f69d105de27c7"
+   }
+  },
+  {
+   "name": "unanswered",
+   "answers": [
+    {
+     "commits": [
+      {
+       "sha": "94fd20981564bd12bc49ae1b08b0b65b8745f18b",
+       "subject": "Money on the table: a claim the 837s show sent that EMA calls not sent is lost only where EMA's own check lists it (NA2)",
+       "answers": [
+        "NEW-1"
+       ]
+      },
+      {
+       "sha": "a716081da06090fb73615a01f04dc029fb7fc962",
+       "subject": "Money on the table: a claim EMA calls resolved with no answer and its balance open is money never answered (NA2)",
+       "answers": [
+        "Round 2 low residual: the first filter drops a line Production calls gave_up while G8 may list it on a newer A/R status"
+       ]
+      },
+      {
+       "sha": "d736c1847c197afcc002b74f1e7771689b95c51c",
+       "subject": "Money on the table: a claim the exports' path chases is read by the exports' own status (NA2, NEW-2)",
+       "answers": [
+        "NEW-2",
+        "Round 2 low residual: claim_statuses by link does not read the claim-status export (in part)"
+       ]
+      },
+      {
+       "sha": "b313c5221e7e3ee2bea939ed78a6893c814c4264",
+       "subject": "Money on the table: test with detection that a claim of the exports' path EMA calls not sent keeps the limit (NA2, NEW-1)",
+       "answers": [
+        "NEW-1 (the scope note: the exports' path keeps the limit, now probed with real detection)"
+       ]
+      }
+     ],
+     "outcomes": [
+      {
+       "id": "NEW-1",
+       "status": "fixed",
+       "how": "Fixed by the first try's 94fd2098. I checked it as a reviewer would. Break check: I disabled the P2 branch of the not-sent reading and kept the tests. The unit test failed on all three stores (stale, by_ar, young, invalid_young and newer_sub all read past_window instead of a gap to 2028-04-05). The side-by-side test's NO_ANSWER case failed on all three stores (past_window instead of listed 2028-04-05). I then restored the fix exactly (git diff empty). I read it against detection. bills_837 picks bills the way _load_837 and _run_837 do: a non-void 837 submission newer than any claim id the exports list, and no primary answer on file. _not_sent_listed follows C3b: the status at most PRODUCTION_FRESH_DAYS old, and NOT_SENT_DAYS (INVALID_DAYS for Invalid) from the claim's first charge to the status day. Two small approximations remain, both noted in the notes: C3b's later clock for a second payer's claim, and prim_bills less _cob_only. The review said, by reading only, that the exports' path keeps the limit. A probe with real detection confirms it on three stores: an A/R status of Jun 5 gives C3b's NOT_SENT, and one of Jan 25 gives REJECTED_PRE_PAYER through _left_unsent. Both expired on Jun 10, and the audit's line is past_window 2026-04-05. That probe is committed as b313c522. It fails if bills_837 stops excluding the exports' bills (checked, then restored)."
+      },
+      {
+       "id": "NEW-2",
+       "status": "fixed",
+       "how": "I confirmed the finding first with the first try's probe, run on file, compact and image. The export of Feb 5 calls the claim Rejected (submitted Feb 1) and the A/R of Jan 25 says Rejected. P1 lists REJECTED_PRE_PAYER, expired, last day 2026-04-05. The audit showed a gap to 2028-04-05 that named the expired item. The fix is d736c184. The new _Facts.export_statuses picks, for each bill, the claim P1 chases: the newest submission the exports list that went out, by P1's went_out. It reads that claim's status in the newest export that gives one, ordered as P1 orders them (the export's created_at, else the newest date in its rows, then recorded_at, then row_index). This is one grouped pass per audit, and the SQL runs on SQLite 3.40. sends() now also keeps each bill's newest 837. In _cov_unanswered, for a bill that is not P2's, a link whose own A/R or Production status is no newer than that export takes the export's status as P1 reads it. Rejected stays rejected unless an 837 went out after the export. A print batch counts as never sent only where no send is on file. A denied or settled word drops the claim from P1, so the reports decide (as G8 reads them). Any other word means it reached the payer. Tests: a unit test on three stores covers rejected, pending, rejected then an 837 on Feb 10, print batch with a submission date, print batch with no send, the newest submission chosen over a newer export of an older one, and a P2 bill that reads no export. A side-by-side test with real detection on three stores covers Rejected (REJECTED_PRE_PAYER expired, line past_window 2026-04-05) and Submitted (NO_ANSWER work_now, line listed 2028-04-05). Break checks, each restored exactly by comparing against the saved diff: never reading the export fails the unit test and the side-by-side test on all three stores. Dropping the 837-after-export rule fails 783. Letting P2 bills read the export fails 787. Ignoring the send for a print batch fails 784. Picking the newest status across the bill's claims fails 786. This also helps in the other direction: an export Payment Pending newer than an A/R Rejected is now read as reached, as P1 lists it, where before it was dated by the limit."
+      },
+      {
+       "id": "Round 2 low residual: the first filter drops a line Production calls gave_up while G8 may list it on a newer A/R status",
+       "status": "fixed",
+       "how": "Fixed by the first try's a716081d: the first filter now leaves out only a voided line. Break check: with the old filter back ({paid, settled, void, gave_up}), the unit test failed on three stores (all lines None) and all 12 side-by-side cases failed (no line). Restored exactly. It agrees with detection where the claim has no answer at all: G8 drops only not_sent, rejected and void, P2 keeps paid and settled as context and flags gave_up, and P1 drops a settled export word so G8 picks the claim up. One effect goes beyond G8, and I probed it with real detection (scratch, file store). Take a two-line claim EMA calls Resolved/Paid or Resolved/Other: 99213 paid, 11102 never answered, $120 open. Detection lists nothing. G8 needs the whole claim unanswered, and C5's E2 (_left_unpaid) reads only pending or denied lines. The audit now counts 11102 as a $70 gap with no item. Base dropped it silently. With Payment Pending, C5 lists it as EMA_DENIED and the audit holds it. I kept this behaviour: EMA's claim status alone never closes money (the owner's rule), and the gap is loud, not silent. This is the catalog's detection_misses class: the next fix is detection's (C5's E2), or the owner may decide such a balance is not owed. Reported for the session to measure."
+      },
+      {
+       "id": "Round 2 low residual: f8626ae, the plan's limit can date a line earlier than detection (an Indiana-named Medicaid plan)",
+       "status": "not_done",
+       "how": "Unchanged. The lasting fix is on detection's side: pass EMA's plan to G8's dating. That belongs to a detection group, not this audit branch."
+      },
+      {
+       "id": "Round 2 low residual: claim_statuses by link does not read the claim-status export",
+       "status": "not_done",
+       "how": "Partly answered by d736c184: for the claim the exports' path chases, the audit now reads the export's own status as P1 does. The by-link read of ema_checks.claim_statuses is unchanged. G8 reads statuses the same way, by link, and claim_statuses is shared with detection."
+      },
+      {
+       "id": "Round 2 low residual: lines keyed link:<n> whose 837 went out are judged by their first charge",
+       "status": "not_done",
+       "how": "Unchanged and not quick. The audit keys such a line by its EMA claim because no A/R row or map names its bill. P2 reaches the EMA claim through detection's bridge (patient, day and code to the 837), and nothing the audit reads stores that bridge (ema_link_map is the ledger's). Fixing it needs that bridge stored or repeated."
+      }
+     ],
+     "tests_run": "The task's UNSET prefix with -p no:cacheprovider -o tmp_path_retention_policy=failed, run in two groups. Together the groups cover all 21 files that name self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION, plus tests/test_docs.py.\n\nPython 3.13 / SQLite 3.53:\n- Group A (test_audit_unanswered_more, test_audit_money_rules, test_audit_holdings, test_audit_holdings_ema, test_money_table, test_docs, test_medicare_window_review, test_skin_subs, test_flags, test_ask_status): 1425 passed, 1 skipped.\n- Group B (test_selfcheck, test_fx_ema, test_hook_review, test_hooks, test_money_review_fixes, test_money_review_fixes2, test_money_review_fixes2_hosts, test_money_review_fixes2_words, test_money_review_fixes_hosts, test_money_review_fixes_privacy, test_recovered_review2, test_runlog): 820 passed.\n- tests/test_audit_unanswered_more.py alone: 237 passed at the start (the first try's head), 246 after d736c184, 252 after b313c522.\n\nPython 3.11.1 / SQLite 3.40.0:\n- Group A: 1024 passed, 332 skipped, 4 failed, 66 errors.\n- Group B: 622 passed, 118 skipped, 58 failed, 22 errors.\n- Every one of the 150 failures and errors is \"AttributeError: 'sqlite3.Connection' object has no attribute 'serialize'\" (store-image tests; CLAUDE.md allows this for that build). These are the same counts as the previous round.\n- tests/test_audit_unanswered_more.py alone: 165 passed, 81 skipped (the image cases), no failures.\n\nBreak checks (each restored exactly: git diff compared with the saved diff, or empty):\n- 94fd2098: P2 branch disabled. Its unit test and its NO_ANSWER side-by-side case fail on all three stores.\n- a716081d: old status filter back. Its unit test (three stores) and all 12 side-by-side cases fail.\n- d736c184, five breaks, each failing the case it targets on all three stores:\n  - Export status never read: the unit test and the Rejected side-by-side case fail.\n  - No 837-after-export rule: 783 fails.\n  - P2 bills read the export: 787 fails.\n  - Print batch ignores the send: 784 fails.\n  - Newest status across the bill's claims: 786 fails.\n- b313c522: bills_837 made to ignore the exports' listing. The guard test fails.",
+     "head": "b313c5221e7e3ee2bea939ed78a6893c814c4264",
+     "notes": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/g2-unanswered, branch g2-unanswered, still built on 0a348cbd. This round's answer is four commits after 472406b1: the first try's 94fd2098 and a716081d (both checked and kept, unchanged), then my d736c184 and b313c522. Nothing was rebased, amended, pushed or merged. plans/ and the main checkout were not touched. The worktree is clean.\n\nScratch: the first try's probes (tests/test_scratch_gate1.py, test_scratch_gaveup.py, test_scratch_new2.py) and my two (test_scratch_p1unsent.py, test_scratch_paidother.py) were moved to /tmp/claude-0/s/878973820359/scratchpad/gunans_scratch/ and never committed. tests/test_scratch_isolation.py is a tracked test that was already in the repository; I left it alone.\n\nAUDIT_VERSION, NEW_RULES_WORDS and docs/OPERATIONS.md are unchanged. No new kind of money is counted, the row notes still hold, and OPERATIONS' \"Money on the table\" does not describe the never-answered status reading (as in earlier rounds). story.py, the export and Ask are unaffected: the audit's lines are not items.\n\nResiduals for the reviewer's eye:\n1. In P1's report check, a newer A/R or Production status that is not rejected, not sent or gave_up (for example Payment Pending) leaves an export's Rejected in place, so P1 still lists REJECTED_PRE_PAYER. The audit reads the newer status as reached. P1 also lets a later 837 undo only the export's own rejection, not an A/R rejection newer than the export, while d10ca285 reads such a claim as sent again. Both read to me as detection quirks, and both are rare.\n2. In 94fd2098, C3b's clock for a second payer's claim (the first payer's payment) and prim_bills less _cob_only are approximated.\n3. a716081d now names, as a gap with no item, a never-answered line on a claim EMA calls resolved whose other line was answered. No detection rule lists it (C5's E2 reads only pending or denied lines). Before, the audit dropped it silently.\n\nPrivate data: not available to me, so no real counts. The session should measure on the merged head:\n- how many never-answered lines of 837-pass bills move from past_window to listed or gap (94fd2098);\n- how many lines of exports' bills move from gap to past_window, or the other way, with the exports' status (d736c184);\n- how many Resolved/Paid, Resolved/Other or gave_up lines are now counted, and how many of those are gaps with no item (a716081d, the partly answered claims of residual 3)."
+    }
+   ],
+   "reviews": [
+    {
+     "verdict": "fix",
+     "head": "472406b187a1d8ae150cfe3b3f6a055a81be6748",
+     "answered": [
+      {
+       "id": "NA2 (round 2 re-review, fix_needed on c694f01b 'a line never answered is dated by its claims' newest status, as detection routes them'): a Rejected or not-sent status older than the bill's newest send dated the line by the limit",
+       "severity": "high",
+       "status": "fixed",
+       "why": "d10ca285 makes _Facts.claim_classes return each claim's class with the day of its status (claim_statuses' as_of, else the line's own as_of). Where the bill has a send on file, _cov_unanswered now reads a 'rejected' or 'not_sent' class no newer than the newest send as a claim that went out. That is P2's rule (detect.py `str(st.get('as_of') or '')[:10] > cd['sent']`, and _rejected_after_send's strict '>'): a status with no day, or one from the send's own day, does not count. The review's case is now a test, side by side with real detection on file, compact and image: claim ZZ00T0395 sent again on Feb 1 is listed by P2's NO_ANSWER to 2028-04-05. Its control (no resend: C3f expired, past window on 2026-04-05) is kept. The other review case, sent again on May 28, waits with P2's waiting view. The unit test has six bills: an older Production rejection, an older A/R one, an older not-sent, a rejection on the send's own day, a recent resend and a newer rejection. Break check: with d10ca285's selfcheck.py change undone, 9 tests fail (unit x3, side-by-side x3, waiting x3). Changing '<=' to '<' makes the same-day bill fail on all 3 stores. Restored; git diff is empty. My extra probe: a 'Batched for Printing' status older than a Feb 1 resend is now listed by P2's item, so the not-sent side works too. Not covered (round 2 already named this residual, still open): a line keyed link:<n> has no bill, so sends() never sees its resend."
+      },
+      {
+       "id": "NA6 (round 2 re-review, fix_needed on 9729b90a 'a copy needs a claim its payer paid in EMA or answered in an 835'): another payer's money made a copy (a), and a line EMA shows settled left its copy a gap (b)",
+       "severity": "high",
+       "status": "fixed",
+       "why": "472406b1 changes what counts as the answered claim. It reads ema_line_payments through the payments' key, per payer group, net of takebacks, and keeps only groups that are the line's own (_same_payer). No payment is a group's own when the line's group is Unknown, as G8's _paid_on_another_claim reads it. A line EMA shows settled (detect.settled_line_sql) is answered too, as detection's answered rule (_ema_by_patient) reads one. Where a line has no payment rows on file, its ins_paid is used. Tests on file, compact and image: (a) side by side for both Blue Cross answers (CO-50 denial, and deductible with write-down) plus Testcare's $20: listed by G8's NO_ANSWER, copy_n 0. (b) Side by side, settled by the patient's deductible payment: no item, a copy of $150. The unit test covers second payer only (gap), both payers (copy), settled by the patient (copy), settled by the second payer (copy), a non-contractual write-off (gap) and Unknown group (gap). Break checks: with the change undone, 12 tests fail. Without the settled reading, 6 fail. Without the Unknown guard, 3 fail. Counting any group's money, 9 fail. Restored. My extra probe, a visit settled by the second payer plus the patient: detection lists nothing and the audit counts a copy, so the two agree. The SQL is plain and runs on SQLite 3.40, and the lookups use primary-key prefixes the compact store keeps."
+      },
+      {
+       "id": "Round 2 low residual: f8626ae, the plan's limit can date a line earlier than detection (an Indiana-named Medicaid plan)",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Unchanged. The lasting fix is on detection's side: pass EMA's plan."
+      },
+      {
+       "id": "Round 2 low residual: the first filter drops a line Production calls gave_up while G8 may list it on a newer A/R status",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Unchanged. _cov_unanswered still skips e['status'] & {paid, settled, void, gave_up} from Production's classes. Not probed. Base read the line the same way."
+      },
+      {
+       "id": "Round 2 low residual: claim_statuses by link does not read the claim-status export",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Unchanged."
+      },
+      {
+       "id": "Round 2 low residual: lines keyed link:<n> whose 837 went out are judged by their first charge",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Unchanged, and now confirmed by a probe. With no A/R row, the EMA line has no bill, so sends() is empty. A claim P2 lists as sent again (NO_ANSWER for C002, work_now, to 2028-04-05) is counted past its window on 2026-04-05 because its old not-sent status counts. This is the same effect as NA2 and NEW-1, limited to lines the A/R never named."
+      }
+     ],
+     "new_findings": [
+      {
+       "id": "NEW-1",
+       "severity": "medium",
+       "commit": "aad9b048 (the not-sent reading starts here; d10ca285 keeps it for a status newer than the send)",
+       "summary": "A bill the 837s show sent, whose EMA claim the newest report calls not sent (Batched for Printing, Batched for Sending, Invalid) as of a day after its newest send, is dated by the first-filing limit (reached is False) and counted past its window. Detection reads it differently. P2 hands the claim to C3b (ema_checks.not_sent), which lists only a status at most 14 days old. When C3b does not list it, detect._left_unsent lists it as the 837 pass would ('A claim the 837s show sent is listed as the 837 pass lists it ... it was due by its send'): NO_ANSWER in work_now, with the appeal window running past the limit. So the audit counts as lost money that a biller is working. It regresses from base 0a348cbd, where the audit listed the line by that item. Suggested fix, in _cov_unanswered: where claims_837 shows the bill sent and the claim is the 837 pass's (EMA's weekly exports do not list it), count a 'not_sent' class newer than the newest send as not reached only where C3b would list the claim. That means a status at most PRODUCTION_FRESH_DAYS old on the audit's day, and NOT_SENT_DAYS (INVALID_DAYS for Invalid) since the first charge. Otherwise treat it as a claim that went out. By reading only (not probed), the exports' path lists such a claim as never sent (REJECTED_PRE_PAYER, dated by the limit), which the audit's current reading matches, so the change should cover only the 837 pass's claims. Tests: side by side, a stale status (listed by NO_ANSWER to 2028-04-05) and a fresh one (C3b's NOT_SENT, dated by the limit), on three stores.",
+       "scenario": "Invented data, real detection, on file, compact and image. Anthem claim ZZ00T0397C001: 99213, $150, service 2026-01-05, charged 2026-01-06, 837 sent 2026-01-08. Production (as of 2026-01-20) and the A/R (as of 2026-01-25) both say 'Batched for Printing'. No later send and no answer. A later Production (as of 2026-06-01) holds only other claims. On 2026-06-10, detection lists NO_ANSWER for ZZ00T0397C001 in work_now, last day 2028-04-05. Head's audit counts line ZZ00T0397|2026-01-05|99213 past its window on 2026-04-05 ($80), and its record names that work_now finding. At base 0a348cbd the line is listed by that item (2028-04-04). At 169169ea (before this round) it was also past its window. The probe is /tmp/claude-0/s/878973820359/scratchpad/gate_unanswered_1/test_probe_gate1.py::test_probe_NA2_a_not_sent_status_older_than_the_newest_send[None]. Copy it under tests/ to run it. Its [20260201] case, sent again on Feb 1, passes at head."
+      },
+      {
+       "id": "NEW-2",
+       "severity": "low",
+       "commit": "d10ca285",
+       "summary": "The newest send that d10ca285 compares against includes the weekly exports' submission dates (sends() reads ema_rows), but the status it compares is only the A/R's or Production's. The exports' own claim status is never read. Not probed. Possible effect: an exports' claim whose newest export calls it Rejected after a newer submission date, beside an A/R and Production that are both older than that submission. The audit reads that claim as reached (appeal window). P1 keeps it rejected (EMA_REJECTED on the export's status, with no 837 after the export's day) and dates its item by the limit. After the limit, the audit would show a gap that no live item works. This needs stale A/R and Production beside fresh exports, so it is an edge case and a test gap.",
+       "scenario": "Invented: export of 2026-02-05 shows submission 2026-02-01 and status Rejected. The A/R (2026-01-25) says Rejected. No 837 after 2026-01-08. Audit: 2026-01-25 <= 2026-02-01, so it reads 'sent_since', dated to 2028. P1: rejected, dated 2026-04-05. Reasoned from the code only."
+      }
+     ],
+     "leave_out": [
+      {
+       "commit": "aad9b048",
+       "subject": "Money on the table: a line never answered is dated as detection dates its item (NA2)",
+       "why": "NEW-1 (medium) comes from this commit: a 'not_sent' class makes a line not reached, so it is dated by the limit even when the 837s show the bill sent and P2 lists it as sent. The commit cannot be left out alone. All the NA2 dating and the NA3 clock build on it, and git revert of it on head conflicts (selfcheck.py and ema_checks.py content, and the test file is deleted in its parent but modified at head), so no tests were run on a revert. The right remedy is the small forward fix described under NEW-1, not leaving the commit out. d10ca285 stays in: it is right, and while its revert applies cleanly, it would reopen NA2's high finding without touching NEW-1. 472406b1 stays in: it is right."
+      }
+     ],
+     "tests_run": "Every run used the task's command with the feed variables unset, against head 472406b1. Files: tests/test_audit_unanswered_more.py and tests/test_docs.py; the 21 files that grep finds for self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION (test_selfcheck, test_audit_money_rules, test_audit_holdings, test_audit_holdings_ema, test_money_table, test_money_review_fixes, _fixes2, _fixes2_hosts, _fixes2_words, _fixes_hosts, _fixes_privacy, test_recovered_review2, test_medicare_window_review, test_skin_subs, test_ask_status, test_flags, test_fx_ema, test_hook_review, test_hooks, test_runlog); plus test_cloud and test_ema_checks. They ran in 5 groups per Python. Python 3.13.18 with SQLite 3.53.1: 254 passed and 1 skipped (the private-word scan), then 969, 625, 296 and 181 passed. No failures. Python 3.12.3 with SQLite 3.45.1: the same counts, all passed. Python 3.11.1 with SQLite 3.40.0: 184 passed with 71 image tests skipped; 705 passed, 262 skipped, 2 failed; 447 passed, 104 skipped, 13 failed, 61 errors; 226 passed, 43 failed, 27 errors; 148 passed, 21 failed, 12 errors. Every 3.11 failure and error is \\\"'sqlite3.Connection' object has no attribute 'serialize'\\\" (one assert in test_runlog counts those same errors). The two in test_audit_money_rules and test_money_table are on plans/progress/money-gaps/main_92ec068_py311_failures.txt. Break checks on 3.13 in my worktree, each restored with git checkout: undoing d10ca285's code fails 9 tests; '<' in place of '<=' fails 3; undoing 472406b1's code fails 12; without the settled reading 6 fail; without the Unknown guard 3 fail; counting any group's money 9 fail. Probes are in /tmp/claude-0/s/878973820359/scratchpad/gate_unanswered_1/test_probe_gate1.py and were run on copies of head, base 0a348cbd and 169169ea. The revert checks ran in a scratch clone (/tmp/claude-0/s/878973820359/scratchpad/gate_unanswered_1/revclone), reset to head afterwards. My worktree is clean at 472406b1. The practice's private data was not available, so no count on real data was taken. The session should measure NEW-1's shape (837-sent bills with an old not-sent status and no answer) on the private copy."
+    },
+    {
+     "verdict": "fix",
+     "head": "b313c522",
+     "answered": [
+      {
+       "id": "NA2 (round 2 re-review, fix_needed on 'a line never answered is dated by its claims' newest status'): a Rejected or not-sent status older than the bill's newest send dated the line by the limit",
+       "severity": "high",
+       "status": "fixed",
+       "why": "Fixed by d10ca285. Break check: I removed only its branch in _cov_unanswered ('rejected'/'not_sent' no newer than sent[1] becomes sent_since). 12 tests then failed: its unit test on file, compact and image; the side-by-side resend on Feb 1 (NO_ANSWER work_now to 2028-04-05) on all three stores; the waiting test on all three; and d736c184's unit test on all three. Restored, git diff empty. The rule matches P2 (a status counts only when newer than the send) and P1's undoing of an export rejection by a later 837. Round 1's NA review probes (18 cases) still pass at head. One related quirk is left on detection's side and is part of the builder's residual 1: P1's report check lets an A/R Rejected that is newer than the export override any send."
+      },
+      {
+       "id": "NA6 (round 2 re-review, fix_needed on 'a copy needs a claim its payer paid in EMA or answered in an 835'): another payer's money made a copy (a), and a line EMA shows settled left its copy a gap (b)",
+       "severity": "high",
+       "status": "fixed",
+       "why": "Fixed by 472406b1. Break check: I put back the old reading (answered = any insurance money on the line, no settled reading). 12 tests then failed: the unit test on 3 stores, side-by-side (a) for denied and for deductible on 3 stores, and side-by-side (b) on 3 stores. Restored, git diff empty. The payer-group reading goes through ema_line_payments' key, net per group, with _same_payer and the Unknown guard as G8's _paid_on_another_claim reads it. Settled follows detect.settled_line_sql. Gate 1's extra probe (a visit settled by the second payer plus the patient) passes at head."
+      },
+      {
+       "id": "NEW-1 (gate 1): a not-sent status newer than the send of a bill the 837 pass chases was dated by the limit while P2's _left_unsent lists NO_ANSWER",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "Fixed by 94fd2098. Break check: I removed the 'p2 and not_sent and not _not_sent_listed' branch. 6 tests then failed: the unit test on 3 stores, and the side-by-side stale case (NO_ANSWER work_now to 2028-04-05) on 3 stores. Restored. Gate 1's probe test_probe_NA2_a_not_sent_status_older_than_the_newest_send passes at head in both cases on all three stores. The exports' path keeps the limit. I checked this with b313c522: when bills_837 no longer excludes bills the exports list, 9 tests fail. _not_sent_listed follows C3b's freshness and clock rules. The builder's two approximations (a second payer's clock, prim_bills without _cob_only) are low."
+      },
+      {
+       "id": "NEW-2 (gate 1, low): the exports' own claim status was never read",
+       "severity": "low",
+       "status": "fixed",
+       "why": "d736c184 fixes the case. When the export reading is switched off, 6 tests fail (the unit test x3 and side-by-side Rejected x3). But the same commit brings in a new medium finding, NEW-3 below: a print batch is read per bill, while P1 reads it per claim."
+      },
+      {
+       "id": "Round 2 low residual: the first filter drops a line Production calls gave_up while G8 may list it",
+       "severity": "low",
+       "status": "fixed",
+       "why": "Fixed by a716081d. With the old filter put back in a copy, 15 tests fail (unit x3, side-by-side x12). It matches G8, which drops only not_sent, rejected and void. One effect needs measuring on real data, as the builder said: a never-answered line of a claim EMA calls Resolved/Paid or Resolved/Other, whose other line was answered, is now a gap that no detection rule lists. Before, it was dropped silently. I could not measure this because the private data is not available to me."
+      },
+      {
+       "id": "Round 2 low residual: f8626ae, the plan's limit can date a line earlier than detection",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Unchanged. The fix belongs in detection: pass EMA's plan to G8's dating."
+      },
+      {
+       "id": "Round 2 low residual: claim_statuses by link does not read the claim-status export",
+       "severity": "low",
+       "status": "partly",
+       "why": "d736c184 reads the export's status for the claim P1 chases. The by-link read that G8 shares is unchanged."
+      },
+      {
+       "id": "Round 2 low residual: lines keyed link:<n> whose 837 went out are judged by their first charge",
+       "severity": "low",
+       "status": "not_fixed",
+       "why": "Unchanged. No stored bridge from the EMA claim to the 837's bill."
+      }
+     ],
+     "new_findings": [
+      {
+       "id": "NEW-3",
+       "severity": "medium",
+       "commit": "d736c184",
+       "summary": "_cov_unanswered reads a print-batch word in the exports as 'never sent' only when the whole bill has no send on file (facts.sends(): every claim id's 837s and the exports' submission dates). P1 reads it per claim. The submission it chases is unsent when it has no submission date of its own and no 837 of its own claim id (detect.run_ema_open_claims: batched = not k['sent'] and PRINT_BATCH; unsent = batched and r8 is None). P1 then lists it as REJECTED_PRE_PAYER ('In EMA's print batch'), dated by the first-filing limit. So when a bill's first submission went out and its newer submission sits in the print batch, the audit reads the line as reached. After the limit it counts a gap to the appeal window, and that gap names P1's expired item. This is money counted as recoverable that detection treats as lost. It is a regression against the commit before (a716081d). There, the A/R's 'Batched for Printing', newer than the first send, dated the line by the limit as P1 does. This also goes against the commit's own words ('as P1 reads it'). Suggested fix: export_statuses records whether the chased claim id has a send of its own (a submission date in the exports, or a non-void 837 of that claim id). The audit then reads a print-batch word as not_sent when the chased claim has no send of its own. A prototype (/tmp/claude-0/s/878973820359/scratchpad/gate_unanswered_2/proto_print_batch.diff) turns the probe green and keeps all 252 tests of tests/test_audit_unanswered_more.py green. Test: the case below side by side on three stores, with its control.",
+       "scenario": "Invented data, real detection, on file, compact and image (also on 3.12, and on 3.11 for file and compact). Anthem bill ZZ00T0398, 99213 $150, service 2026-01-05, charged Jan 6. C001 went out by 837 on Jan 8; the export of Jan 15 gives C001 submission Jan 8 and Payment Pending. C002, the bill made again, is in the export of Mar 15 as 'Batched for Printing', with no submission date and no 837. Production (Jan 20) and the A/R (Jan 25, claim C002) say Batched for Printing. No answer, and a newer 835 is on file. On 2026-06-10, detection lists REJECTED_PRE_PAYER for ZZ00T0398C002, expired, last day 2026-04-05. At head, the audit counts line ZZ00T0398|2026-01-05|99213 as a gap of $80 to 2028-04-05 and names that expired finding. At a716081d the line is past its window on 2026-04-05, which agrees with detection. Control: with C002 given a submission date of Mar 10, detection lists NO_ANSWER work_now to 2028-04-09 and the audit lists the line by it, on both commits. Probe: /tmp/claude-0/s/878973820359/scratchpad/gate_unanswered_2/test_zz_gate2_probe.py (copy it under tests/ to run it)."
+      },
+      {
+       "id": "NEW-4",
+       "severity": "low",
+       "commit": "d10ca285",
+       "summary": "An extension of the builder's residual 1, reasoned from the code and not probed. Take an exports' claim whose newest export gives a submission date but no status word, so P1's export_at is ''. P1's report check then treats any A/R or Production 'Rejected' as newer and lists REJECTED_PRE_PAYER, dated by the limit. The audit reads that Rejected, older than the exports' submission date, as sent_since, which runs the appeal window. After the limit the audit counts a gap while P1's item has expired. Detection's reading is the quirk here: a submission after the rejection reached the payer. The lasting fix is in P1's report check. This depends on whether EMA's exports at the practice always carry a status, which I could not check.",
+       "scenario": "Invented, from the code: C001 has an 837 on Jan 8. Production (Jan 20) and the A/R (Jan 25) say Rejected. The charge export of Feb 5 gives submission Feb 1 and no claim status, and no Claim & Claim Status export is loaded. P1: rejected, last day 2026-04-05. Audit: Jan 25 <= Feb 1, so sent_since, a gap to 2028."
+      }
+     ],
+     "leave_out": [
+      {
+       "commit": "d736c184",
+       "subject": "Money on the table: a claim the exports' path chases is read by the exports' own status (NA2, NEW-2)",
+       "reverts_cleanly": false,
+       "why": "NEW-3 (medium) is about this commit. A git revert of it alone on head conflicts, but only in tests/test_audit_unanswered_more.py: b313c522's test sits next to its tests. selfcheck.py reverts cleanly. Reverting b313c522 and then d736c184 together applies cleanly. That state equals a716081d's tree, and on 3.13 it passes tests/test_audit_unanswered_more.py (237 passed) and test_docs, test_selfcheck and test_ema_checks together with the group file (550 passed, 1 skipped). b313c522 is right and need not go: when the conflict is resolved by keeping its test, its 6 cases pass without d736c184. Leaving d736c184 out reopens only NEW-2 (low), and loses its other good effect (a Payment Pending export newer than an A/R Rejected is read as reached). Fixing it in place with the per-claim send (prototype above) is the better route."
+      }
+     ],
+     "tests_run": "Head b313c522, from a clean detached checkout of g2-unanswered. Each run used the given command with env -u for the feeds, groups run one after another.\nFiles: tests/test_audit_unanswered_more.py (the branch's only test file); the 21 files that name self_audit/_cov_/short_payments/SHORT_PAY/AUDIT_VERSION; test_docs and test_ema_checks; and the tests of the changed ema_checks functions (test_answer_needs_proof, test_ema_wiring, test_fx_837, test_fx_windows, test_gap_one_claim, test_payer_windows, test_rv_check_setting_price, test_rv_d_needs).\nPython 3.13 / SQLite 3.53.1: 565+1 skipped, 1077, 687 and 363 passed, all green. Python 3.12 / SQLite 3.45.1: the same counts, all green. Python 3.11.1 / SQLite 3.40.0: A 468 passed, 98 skipped; B 776 passed, 230 skipped, 44 failed and 27 errors; C 486 passed, 122 skipped, 18 failed and 61 errors; D 363 passed. Every 3.11 failure and error is \"'sqlite3.Connection' object has no attribute 'serialize'\" (71 and 79 such lines match the counts), which CLAUDE.md allows.\nBreak checks on 3.13, each restored exactly (git diff empty, or the copy compared with head): d10ca285 branch off, 12 fail; 472406b1 reading off, 12 fail; 94fd2098 branch off, 6 fail; bills_837 not excluding exports' bills, 9 fail; a716081d old filter, 15 fail; d736c184 export read off, 6 fail.\nProbes: gate 1's probe file passes at head (9). Round 1's NA review probes pass at head (18). My print-batch probe fails at head on file, compact and image (and on 3.12, and on 3.11 for file and compact). It agrees with detection at a716081d. The prototype fix passes the probe plus the group file (258).\nLeave-out check: reverting b313c522 and d736c184 together gives 237 passed in the group file. The a716081d tree passes test_audit_unanswered_more, test_docs, test_selfcheck and test_ema_checks (550 passed, 1 skipped).\nNot done: no counts on real data (the private copy is not available to me). The session should measure NEW-3 (bills whose newest submission is in the print batch with no send of its own, beside an older send), a716081d's partly answered Resolved claims that are now gaps, and the builder's three counts. No commits, no pushes; the worktree is clean at b313c522. Scratch files are in /tmp/claude-0/s/878973820359/scratchpad/gate_unanswered_2/."
+    }
+   ],
+   "gate": {
+    "verdict": "fix",
+    "open": [
+     {
+      "id": "NEW-3",
+      "severity": "medium",
+      "commit": "d736c184",
+      "summary": "_cov_unanswered reads a print-batch word in the exports as 'never sent' only when the whole bill has no send on file (facts.sends(): every claim id's 837s and the exports' submission dates). P1 reads it per claim. The submission it chases is unsent when it has no submission date of its own and no 837 of its own claim id (detect.run_ema_open_claims: batched = not k['sent'] and PRINT_BATCH; unsent = batched and r8 is None). P1 then lists it as REJECTED_PRE_PAYER ('In EMA's print batch'), dated by the first-filing limit. So when a bill's first submission went out and its newer submission sits in the print batch, the audit reads the line as reached. After the limit it counts a gap to the appeal window, and that gap names P1's expired item. This is money counted as recoverable that detection treats as lost. It is a regression against the commit before (a716081d). There, the A/R's 'Batched for Printing', newer than the first send, dated the line by the limit as P1 does. This also goes against the commit's own words ('as P1 reads it'). Suggested fix: export_statuses records whether the chased claim id has a send of its own (a submission date in the exports, or a non-void 837 of that claim id). The audit then reads a print-batch word as not_sent when the chased claim has no send of its own. A prototype (/tmp/claude-0/s/878973820359/scratchpad/gate_unanswered_2/proto_print_batch.diff) turns the probe green and keeps all 252 tests of tests/test_audit_unanswered_more.py green. Test: the case below side by side on three stores, with its control.",
+      "scenario": "Invented data, real detection, on file, compact and image (also on 3.12, and on 3.11 for file and compact). Anthem bill ZZ00T0398, 99213 $150, service 2026-01-05, charged Jan 6. C001 went out by 837 on Jan 8; the export of Jan 15 gives C001 submission Jan 8 and Payment Pending. C002, the bill made again, is in the export of Mar 15 as 'Batched for Printing', with no submission date and no 837. Production (Jan 20) and the A/R (Jan 25, claim C002) say Batched for Printing. No answer, and a newer 835 is on file. On 2026-06-10, detection lists REJECTED_PRE_PAYER for ZZ00T0398C002, expired, last day 2026-04-05. At head, the audit counts line ZZ00T0398|2026-01-05|99213 as a gap of $80 to 2028-04-05 and names that expired finding. At a716081d the line is past its window on 2026-04-05, which agrees with detection. Control: with C002 given a submission date of Mar 10, detection lists NO_ANSWER work_now to 2028-04-09 and the audit lists the line by it, on both commits. Probe: /tmp/claude-0/s/878973820359/scratchpad/gate_unanswered_2/test_zz_gate2_probe.py (copy it under tests/ to run it)."
+     }
+    ],
+    "leave_out": [
+     {
+      "commit": "d736c184",
+      "subject": "Money on the table: a claim the exports' path chases is read by the exports' own status (NA2, NEW-2)",
+      "reverts_cleanly": false,
+      "why": "NEW-3 (medium) is about this commit. A git revert of it alone on head conflicts, but only in tests/test_audit_unanswered_more.py: b313c522's test sits next to its tests. selfcheck.py reverts cleanly. Reverting b313c522 and then d736c184 together applies cleanly. That state equals a716081d's tree, and on 3.13 it passes tests/test_audit_unanswered_more.py (237 passed) and test_docs, test_selfcheck and test_ema_checks together with the group file (550 passed, 1 skipped). b313c522 is right and need not go: when the conflict is resolved by keeping its test, its 6 cases pass without d736c184. Leaving d736c184 out reopens only NEW-2 (low), and loses its other good effect (a Payment Pending export newer than an A/R Rejected is read as reached). Fixing it in place with the per-claim send (prototype above) is the better route."
+     }
+    ],
+    "head": "b313c522"
+   }
+  }
+ ]
+}
