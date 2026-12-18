@@ -1,3 +1,62 @@
+c19f317d10909208dd70d4950a036b576b58ff9d 17164c4cd56853034d9bd66b72e4492b6473b813 73a0acc449266621f7cece8b27851dd264b20044
+Merge g-detection: detection's money gaps (release 2, third merge)
+
+Merges g-detection at 73a0acc4 (built at 0a348cbd, accepted with lows; reviews in
+plans/progress/money-gaps/wip/results/r2b_round.json, entry "detection"): a later payment closes a denial only when it
+settles it, "Partly paid" for the rest (DN2, AW7b, with its second, third and fourth reviews); a second payer's $0
+answer denying the share listed at the share (DN7); a changed code paid nothing beside a restated line read as its own
+denial (DN13); a payment taken back answers nothing (TB7); a second payer's share read one way by the denial and rate
+rules (_who_answered, _second_payers_share, _second_payers_answer, gate M1, gate N2); Medicare's denial beside a
+supplement's share (K14); a worked rate review's closure proof and its takeback note (gates N1, L1); and the weekly
+audit's gates N3 (_shares_beside) and L2 (another payer's share beside a takeback).
+
+archive_rules.py and story.py merged on their own. The conflicts, resolved by intent:
+
+- remitwatch/detect.py, the modifier question on a procedure day (DOWNCODE_LEVEL_DENIED): release 1 sizes the item at
+  the price the payer put on the line (_priced_size); g-detection measures its later payment as a denial's
+  (denied=True). Both kept: the priced size, and later_payment(l, expected=pexp, denied=True).
+- remitwatch/detect.py, the rule for lines paid nothing: g-detection moved the worth into one helper,
+  Detector._zero_paid_worth, so _settled_on (gate M1) reads the very worth the rule sizes; release 1 had grown that
+  worth with _sibling_size (a thin usual rate giving way to the same patient's same service) and _priced_size before
+  and after answered_worth. The helper now holds release 1's sizing, and the block takes g-detection's structure (the
+  DN7 share first, else _zero_paid_worth, then later_payment(denied=True) and the share's half guard). Break check:
+  g-detection's helper body fails 14 tests of tests/test_expected_amounts.py.
+- remitwatch/states.py, paid_proof's denial branch: release 1 leaves out a next payer's answer on a whole claim's
+  denial (next_payer); g-detection leaves out another payer's answer processed after another payer's
+  (_after_other_payer, DN2 fourth review). Both filters kept in one comprehension; next_payer applies to whole-claim
+  items only, so DN7's line items are not touched.
+- remitwatch/selfcheck.py, _cov_denials: both docstrings (release 1's CO-42 or B6 sentence and gate N3's
+  _shares_beside); the code merged on its own.
+- remitwatch/selfcheck.py, _cov_takebacks: the takebacks merge rebuilt the rule (TB9, TB14, takebacks-1 to -6); gate
+  L2 was written against the base's rule. The takebacks structure is kept and gate L2 ported into it: another payer's
+  share as second payer on the service's own key (claim status 2, 3, 20 or 21, or CARC 22 or 23 on the line or its
+  claim) is left out of what came back unless it reaches half of the worth on its own (_takeback_shares, built on
+  _others_shares, with _share_rows naming the rows of another payer and payer group than the takers'), and its rows
+  join the answers read as after another payer's, so it never sizes the worth as a payment as primary. g-detection's
+  own scan of the adjustments and its `again` exclusion are dropped: the takebacks rule's stands/again already leave
+  out every answer processed after another payer's. _others_shares takes grp None for that use. Break check: with the
+  port switched off, 36 takeback tests fail.
+- docs/OPERATIONS.md, the Denials and Takebacks bullets and the daily routine: both texts, in the takebacks wording,
+  with gate L2's sentence where the takebacks bullet speaks of answers after another payer's.
+
+A contradiction between the two branches' reviewed behaviour, kept apart by case:
+takebacks-3, TB14, takebacks-2 and the takebacks merge's own test counted another payer's second-payer share (under half the
+worth) on the service's own key as money that came back for a takeback; gate L2 reads it as the patient's coinsurance
+paid, as detection does (detection lists the takeback at $80 in each of those worlds). On the service's own key the
+merge takes L2's reading, so the audit agrees with detection; under another key (a recoded or rebilled service, TB9)
+the takebacks reading stands, as that key's own payment. No test was dropped: tests/test_audit_more_takebacks.py keeps
+every case with the expected dollars detection gives ($60 to $80, $42 to $50, $40 to $50, $85 to $90, and the merge
+test's $70 to $90, its holding by F-cdu-821 kept), each docstring saying why, and a new test pins detection's
+TAKEBACK at $80 beside the audit's listed $80 in the four supplement worlds on the three store kinds.
+
+Probes on copies of both trees: before the merge, detection's TAKEBACK work_now $80 beside the audit's listed $60 (the
+mismatch); after it, both $80. Under another key, unchanged.
+
+AUDIT_VERSION stays "4"; the docs commit after this one adds N3 and L2 to NEW_RULES_WORDS["4"].
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 17164c4cd56853034d9bd66b72e4492b6473b813 e0596bd1d2228579a3acee5d426a6524358fa720
 Docs: the rules merged from g2-unposted and g3-second_detect, in OPERATIONS and the audit's new-rules words
 
@@ -232,6 +291,83 @@ Intents that contradict, the reviewed behaviour of both kept where their cases d
   the same way). TB10 decides the row in its cases (the taking payer's denial after the
   payment); the takebacks row stays in the others (another payer's denial, one on the
   day of the payment or before it). Every holding assertion is kept; no test dropped.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+73a0acc449266621f7cece8b27851dd264b20044 a5facb0cb0bd79038beb9bbe5313ec0a5d943997
+Self-audit: another payer's share beside a payment taken back repays none of it, as detection reads it (gate L2)
+
+What the self-audit showed: Medicare paid $40 of the $50 it allowed on a visit it had denied, the supplement paid the
+$10 coinsurance (OA-23, claim status 1 or 2), and Medicare took its $40 back. Detection lists the denial again with the
+takeback named, at the $40 taken back. The weekly audit's takeback rule added the supplement's $10 to the money that came
+back for the takeback and counted $30: the patient's coinsurance read as Medicare's money. Medicare's $72 taken back
+beside the supplement's $18 counted $54 for detection's $72, and so did a plan's $72 beside another plan's $18 share.
+Where the supplement's own usual amount on file is its $18 share (it reports no allowed amount) and its share came after
+the takeback, the rule read the share as a payment as primary since the takeback, sized the service at $18, and counted
+no line at all for detection's $72.
+
+The rule now: another payer's share as second payer (claim status 2, 3, 20 or 21, or CARC 22 or 23 on the line or its
+claim, net of such answers taken back) is left out of what came back unless it reaches half of the service's worth on its
+own, which detection counts as paying the service too; and it is never the payment as primary since the takeback whose
+usual amount sizes the worth. The share test is one helper, _others_shares, which _shares_beside (gate N3) now uses with
+no change to what it counts. The CARC 22 and 23 of the takeback services' lines are read in one scan of the adjustments
+(a compact store keeps no index to look a line up). The docstring and docs/OPERATIONS.md say so.
+
+Test: the denial world, a Medicare takeback and a plan's takeback, with the share sent with claim status 1 or 2, before
+or after the takeback, and the supplement with its own $18 usual amount, on the file store, the compact store and the
+image; the guard (another payer's $50 share beside the $72 taken back still answers it: no line, no item) passes before
+and after. 42 cases fail with the share counted as money back; 3 fail with the share read as a payment as primary.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a5facb0cb0bd79038beb9bbe5313ec0a5d943997 77657ee7a5edab32c3ad5eb2a3a167764a09b0bf
+Detection: a rate review whose claims were all taken back says it was not closed as paid, true when a person marked it Lost or Let go (gate L1)
+
+What the biller saw: a worked routine-rate review whose every claim the payer took back, paying no more on any of them
+since, stays as the person left it with a note. The note said 'Nothing was recovered, so it was not closed.' On a review
+the person had marked Lost or Let go that is untrue: the person closed it. The note now says 'Nothing was recovered, so it
+was not closed as paid', which holds for a review left Started, Sent, Lost or Let go. The rule is unchanged: nothing closes
+such a review as paid, and each takeback is worked on the claim's own item. The docstring and docs/OPERATIONS.md say the
+same.
+
+Test: the hint's words pinned for all four statuses, nothing paid since or paid again for less, and the six-claim review,
+on the file store, the compact store and the image. 27 cases fail with the old words.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+77657ee7a5edab32c3ad5eb2a3a167764a09b0bf 789451fe7b13973437299bace23ea6958eac8efe
+Detection: another payer's $0 "another payer pays first" answer counts where its denial stays listed, so one service is one item (gate M1)
+
+What the biller saw: OTHERPLAN HEALTH denied a visit CO-22 ($0: another payer pays first), then TESTCARE HEALTH answered
+it with claim status 1 and OA-23, $36 paid of $45 allowed. With OTHERPLAN's own usual $90 on file, the denial is worth $90
+and $36 is under half of it, so the denial rules read TESTCARE's answer as a second payer's share: the denial stayed
+listed, 'Check first', with the hint that the secondary's share is not an underpayment. The N2 rule (aed70ea) left
+OTHERPLAN's $0 answer out of the other payers' answers all the same, so the rate rule read the same answer as TESTCARE's
+own and listed it $45 short beside the denial: one service on two items that contradict each other. The same with a cent
+under half ($44.99), with the $0 answer sent with claim status 19, with TESTCARE's CO-22 then OTHERPLAN's $18 share (rated
+$72 short), with Medicare's CO-22 then the supplement's $18 (rated $72 short beside Medicare's $72 denial), and with the
+$0 CO-22 answer coming after the paid one ($90 denial plus the $45 rate item).
+
+The rule now: the rate rule reads another payer's $0 CARC 22 answer as the denial rules read it. It does not count (the
+later answer is the primary's own, rated) where its denial settles on that answer: the answer came after it (a later day,
+or the same day on another claim), stands, pays the part it bills, pays half of the denial's worth or more, and the
+payments cover every unit billed; or where the denial has no amount to measure it by (any later payment settles it); or
+where the $0 answer makes no denial measured by its worth (an answer sent as second payer, a whole-charge CO-45 with the
+CARC 22 on the claim, a code changed, a visit's level denial, a voided claim). Anywhere else the denial stays listed,
+the $0 answer counts, and the later answer is the share the denial names: the denial alone holds the service. The
+denial's worth comes from one helper, Detector._zero_paid_worth, which the rule for lines paid nothing now calls too.
+
+Unchanged, and tested as guards: N2's own world (OTHERPLAN with no usual amount: the denial closes, $36 recovered, and
+TESTCARE is $45 short); a later payment of $45 or $48 (the denial closes, TESTCARE is $33.75 or $30 short); the paid answer
+first while OTHERPLAN has no usual amount (the denial, with no amount, beside TESTCARE's $45: the rate item carries the
+dollars); a $0 CO-22 answer sent with claim status 2 (no denial item, TESTCARE rated). The self-audit finds every service
+held, never a gap, and the run's checks pass. docs/OPERATIONS.md says when the $0 answer counts.
+
+Test: the cases on the file store, the compact store and the image. 18 cases fail without the fix and 18 guards pass; with
+every such answer counted (round A's reading) the 18 guards fail instead.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
@@ -884,6 +1020,468 @@ stays was paid the same day: one check split over two 835s stays one check.
 
 Tests: tests/test_audit_unposted_more.py, on the file store, the compact store and
 its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+789451fe7b13973437299bace23ea6958eac8efe 399349b8ba7fe857af07e2cce73c982f75b9b4e4
+Docs: how another payer's larger payment reads beside a Medicare denial, without the contradiction (gate N4)
+
+The sentence fdf6ca0d added said a supplement's payment "does not pay Medicare's share" and, in the next clause, that
+at half or more it closes the denial. It now says it in order: a payment from the other payer of half of Medicare's 80
+percent or more (from $36 on a $90 visit) is not the patient's 20 percent, so the denial keeps the full usual amount;
+under half of the full amount ($45) it does not close the denial, which stays in Work now at the full amount, "Check
+first"; at half or more it closes it. It also names the step this makes in the item's size: $72 for a payment of
+$35.99, $90 for one of $36. The rule is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+399349b8ba7fe857af07e2cce73c982f75b9b4e4 aed70ea002eaf9b69f2b6e195ad6c29815b773fc
+Self-audit: a supplement's share beside Medicare's own part payment counts as detection counts it (gate N3)
+
+What the owner saw: Medicare denied a visit (CO-16), then paid part of it ($40 of the $50 it allowed, PR-2 $10) and
+the supplement paid that $10 (OA-23, claim status 1 or 2). Detection lists the denial "Partly paid" at $40: the
+supplement's share never counts toward settling it. The weekly self-audit added every payer's money, so while Medicare
+allowed 50 to 62.5 percent of the usual amount, Medicare's payment and the share reached half of $90 together and the
+audit left the line out as settled: the $40 the item listed was in no figure of the 95 and 95. Already so on the base
+for status 2; 85590167 named it.
+
+The rule now (selfcheck._cov_denials, _shares_beside): where the denying payer has money of its own on the service,
+another payer's share (sent as secondary, or after the first payer's answer with CARC 22 or 23) counts toward settling
+the denial only when it reaches half of the usual amount on its own, as detection closes it. Otherwise the line is
+worth what the denying payer's payment and the patient's share leave, the item's own size: the audit finds the line
+held at the item's dollars ($40, $35, $45 and $52.50 in the tests; the last was listed before at $45). Unchanged: the
+share alone (no money of Medicare's), counted at Medicare's 80 percent as detection sizes it; a share of half or more,
+and Medicare's own payment of its 80 percent, which settle it. docs/OPERATIONS.md says so.
+
+Tests on the file store, the compact store and the image: 24 cases fail without the fix; 9 guards pass with and
+without it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+aed70ea002eaf9b69f2b6e195ad6c29815b773fc b721558dc187c5dd98db93d6a515ea7c157d3dd2
+Detection: another payer's $0 answer that says another payer pays first makes no later answer a second payer's share (gate N2)
+
+What the biller saw: OTHERPLAN HEALTH denied a visit CO-22 ($0: another payer pays first), then TESTCARE HEALTH
+answered it with claim status 1 and OA-23, $45 allowed of its usual $90. b9fc2704 counted OTHERPLAN's $0 answer as the
+other payer's answer that makes TESTCARE's a second payer's share, so no item rated it. The same answer closed
+OTHERPLAN's denial as a payment made as the payer that pays first, and the weekly self-audit counted the $45 short of
+TESTCARE's rate as money no item held. The base listed it.
+
+The rule now: another payer's $0 answer with CARC 22 on its line or its claim settled nothing before the answer after
+it, so it does not count as the other payer's answer of the service. TESTCARE's answer is its own: $45 short, listed,
+and the self-audit finds it held. Every other answer counts as before: a paid answer of another payer, and a $0 answer
+for any other reason (Medicare's CO-16 denial, then the supplement's status 1 share, stays unrated). docs/OPERATIONS.md
+says so.
+
+Test: the CO-22 world on the file store, the compact store and the image. 3 cases fail without the fix.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+b721558dc187c5dd98db93d6a515ea7c157d3dd2 76de00debcfea118bd2160c2087a9f5727bb8119
+Detection: a worked rate review whose every claim was taken back, with nothing more paid, is not closed as paid (gate N1)
+
+What the biller saw: a person marked a routine-rate review Started or Sent, then the payer took back the payment of
+every claim it listed and paid nothing on them since, or paid them again for less. Detection closed the review as paid
+with $0 recovered and no payment to name. The critical per-run check that every automatic closure carries its proof
+failed on it at every run, so safe mode held every automatic closure of the practice: the review stayed in Work now at
+$50, and the denial the corrected claim had answered stayed Done with $32 "recovered" that the payer had taken back. A
+review marked Lost or Let go read "A later payment was found", though none was. ef188877 fixed only the paid-more case;
+this was already so on the base.
+
+The rule now: when the payer's money on the review's claims did not rise (every claim taken back, none paid more than
+it first was), nothing was recovered and nothing closes the review. It stays as the person left it (Started, Sent,
+Lost or Let go), its claims named as taken back in its evidence, with a note that says so and points to each claim's own
+item. The takeback is worked where the takeback rules put it: the denial the payment answered, listed again with the
+takeback named; a TAKEBACK item per claim; or the payer's new answer, listed short of its rate. A later payment that
+brings more on the claims closes the review as paid with its proof, as before. The run's checks pass and safe mode
+stays off. docs/OPERATIONS.md says so.
+
+Tests: the denial world (Started, Sent, Lost, Let go; nothing paid since, or paid again for less; then paid in full) and a
+review of six ordinary claims all taken back, on the file store, the compact store and the image. 27 cases fail without
+the fix.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+76de00debcfea118bd2160c2087a9f5727bb8119 69d1b8900b8f29202d8e3bf083ed84ec57cb7158
+Detection: Medicare's own answer sent with claim status 2 under another of its payer ids is no other payer's coinsurance (DN2 fourth review, base problem)
+
+K14 read a payment sent with claim status 2, 3, 20 or 21 as another payer's coinsurance by its payer id alone. When
+Medicare answered the corrected claim itself as second payer (claim status 2, OA-23, $3.50) under another of its payer
+ids, its denial was sized at Medicare's 80 percent ($72) where Medicare's own payer id keeps the $90; the biller saw
+the closed item and its recovery at $72. Named by the fourth review on the base; rare (Medicare as second payer).
+
+The status 2 branch now reads whose answer it is by the payer group (_who_answered), as the status 1 branch and
+later_payment do: the denial keeps its $90 under either id.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+
+69d1b8900b8f29202d8e3bf083ed84ec57cb7158 ceaee2b6bb1ef4a9446acd4e46e6f14878f6db5f
+States: a supplement's share sent with claim status 1 never settles the denial it came after (DN2 fourth review, base problem)
+
+Medicare denied the visit, then paid $40 of the $50 it allowed (PR-2 $10), and the supplement paid the $10 with OA-23.
+Detection lists the denial 'Partly paid' at the $40 Medicare's payment leaves. With the share sent with claim status 2
+the item stayed in Work now; with the same share sent with claim status 1 the states' later-payment proof
+(states.paid_proof) counted it as a payment of the denial, $40 and $10 reached half of the $90, and the biller saw the
+item Done (paid_later_835) with $40 left and its status open. Found by the fourth review on the base (0a348cb).
+
+The denial branch of the proof now leaves out another payer's answer processed after another payer's (CARC 22 or 23,
+whatever its claim status: _after_other_payer, fx-ledger-r1-3), as it left out the share sent with claim status 2 and
+as detect.later_payment reads it. Both statuses keep the item in Work now, 'Partly paid', at $40, under Medicare's own
+payer id or another of its ids. The denying payer's own answer still counts. docs/OPERATIONS.md says so.
+
+Not changed here: the weekly self-audit counts this line as settled with either status (it was so for status 2 on the
+base too), so it does not yet agree with the item for this money.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+
+ceaee2b6bb1ef4a9446acd4e46e6f14878f6db5f 5da4630ef7f73550df87274f7118d53e5e64e362
+Detection: a worked rate review closed because the payer paid more on all its claims carries its proof (DN2 fourth review, base problem)
+
+A person marks the routine-rate review that lists the corrected claim C002 Started or Sent; then the payer pays $5 more on
+the service on C003. Every claim of the review was paid more since, so detection closes the review as paid on that money
+(_emit_pattern_settled), but its paid_later named no claim and no trace. The critical per-run check that every automatic
+closure carries its proof failed on it, so the run went into safe mode: every automatic closure of the practice was held,
+and the biller saw the review still listed at $50 beside C003's own underpayment of $45 (allowed $45), $95 on the lists
+for $45 of money. Marked Lost instead, the checks passed. Found by the third and fourth reviews on the base (0a348cb).
+
+The closure now names the newest payment that answered a claim of the review again (the payer's own payment after the
+claim's: its claim and trace). The checks pass, the review closes as paid with the $5 recorded as recovered, and the
+rest is on C003's item alone, as with Lost. docs/OPERATIONS.md says how such a review closes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+
+5da4630ef7f73550df87274f7118d53e5e64e362 f3524c752729e8870cc493d25a61da9103eadb34
+Detection: a payer's own answer with CARC 23 and no other payer's answer of the service is still rated (DN2 fourth review)
+
+8b7b169 stopped rating any answer processed after another payer's (CARC 22 or 23). Payers also put CARC 23 on their own
+reprocessing, naming their own earlier adjudication of the claim. Such an answer of TESTCARE HEALTH alone, $45 allowed
+of its usual $90, is $45 the payer owes; after 8b7b169 no item listed it (a silent drop).
+
+The underpayment rule now leaves an answer out only when it is a second payer's share by the evidence: processed after
+another payer's answer (CARC 22 or 23) and another payer (another payer group, or another name in a group of many payers)
+answered the same service, paid or not (_second_payers_answer). The supplement's $0.88 beside Medicare's answer is still
+never rated; TESTCARE's own answer is an underpayment of $45 as before 8b7b169. docs/OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+
+f3524c752729e8870cc493d25a61da9103eadb34 117bdcc930b5922bac3749b8f21f0cb9367f9b56
+Detection: a supplement's share sent with claim status 1 is never rated as an underpayment of its own (DN2 fourth review, base problem)
+
+The rate rules leave out a second payer's answer sent with claim status 2, but rated a supplement's share sent with
+claim status 1 after Medicare's answer (OA-23) against the supplement's own usual amount. Where the supplement had
+usual answers on file, the biller saw claim C002 with two underpayments for one sum of money: Medicare's token ($3.50 of
+$4.38) at $85.62 and the supplement's $0.88 at $89.12 ($85.62 again when the share carried Medicare's allowed $4.38).
+Found by the third and fourth reviews on the base (0a348cb).
+
+The underpayment rule now reads an answer processed after another payer's (CARC 22 or 23 on its line or its claim,
+_after_other_payer, fx-ledger-r1-3) as a second payer's share, whatever claim status it reports, and never calls it
+short. One item holds the money: Medicare's $85.62. An item an earlier build listed for such a line leaves by a named
+route (after_other_payer_not_rated); a person's own rate item on the line stays. The supplement's status 1 answer with no
+CARC 22 or 23 (its answer as the payer that pays first) is rated as before. docs/OPERATIONS.md says so where it describes
+underpayments.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+
+117bdcc930b5922bac3749b8f21f0cb9367f9b56 61d4b5fade1ffb02132f5658aa3af3c70a3c3bf2
+Detection: another payer's payment of half Medicare's 80 percent or more is no coinsurance; Medicare's denial keeps its whole worth (DN2 fourth review)
+
+K14 sized a Medicare denial at Medicare's 80 percent ($72 of $90) whatever the other payer paid with OA-23. Since
+fa73754 this reaches the supplement's usual status 1 answer. What the biller saw:
+- a supplement's $36 to $44.99 alone (half of $72 or more, under half of $90): the share itself then paid the
+  resized denial, which closed as paid with nothing of Medicare's on file. Medicare's money left the list and the
+  self-audit counted a gap. The share sent with claim status 2 did the same before;
+- another payer's $90 alone, or a plan paying Medicare's deductible ($90, after Medicare put it all on PR-1): the denial
+  closed at $72 with $72 recovered, and the basis said "another payer paid the coinsurance on this service ($90.00)".
+
+K14 now resizes only while what the other payers paid stays under half of Medicare's 80 percent, the line at which
+later_payment and paid_cover stop reading a second payer's payment as a share. A larger payment is no coinsurance: the
+denial keeps its $90. The $40 share alone stays in Work now at $90, "Check first", with the hint to look up the
+primary's payment, and the self-audit finds the line listed; the $90 payment closes the denial with $90 recovered. The
+$0.88 and $18 shares are sized at $72 as before. Both claim statuses read alike.
+
+The reviewer's prototype resized only up to the coinsurance itself (the $90 less $72). That flips a real supplement's
+share to the full size as soon as Medicare's allowed amount this year is a little above the usual amount on file ($19
+of $95 allowed), listing $18 too much. The line chosen here keeps the $72 for any payment that would still read as a
+share at that size, and changes the same worlds the prototype was built for.
+
+fa73754's test of the $40 share (forty_status_1 and forty_status_2) pinned the closure as paid; it now pins the item
+listed at $90. docs/OPERATIONS.md says how such a payment is read.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+
+61d4b5fade1ffb02132f5658aa3af3c70a3c3bf2 7b33e9cb04f6e20cbb1f40da829838a088c07b19
+Detection: Medicare's own payment under another of its payer ids keeps its denial's whole worth beside a supplement's share (DN2 fourth review)
+
+K14 sizes a Medicare denial at Medicare's 80 percent when another payer paid the coinsurance on the service and no
+payment of Medicare's own stands. fa73754 reads whose share it is by the payer group, but the "Medicare paid the
+service again since" test still compared payer ids. So when Medicare answered under another of its payer ids beside the
+supplement's share, the biller saw:
+- Medicare's token ($3.50 of $4.38 allowed) and the supplement's $0.88: $67.62 left, where Medicare's own payer id
+  gives $85.62 ($18 under);
+- Medicare's full $72 and the supplement's $18: closed with $72 recovered, not the $90 the service brought;
+- Medicare's $40 of $50 allowed and the supplement's $10 with claim status 2: closed as paid at a size of $72, where
+  $40 is left to ask Medicare for.
+The share with claim status 2 was already wrong on the base; fa73754 brought status 1 and 19 into it.
+
+The test now reads Medicare's own payment by its payer group (its payer id, or any answer of the denying payer group),
+as `other` reads another payer's share. The three worlds above give $85.62, $90 recovered and a 'Partly paid' item at
+$40. docs/OPERATIONS.md now describes the 80 percent rule and this reading.
+
+Corrections to fa73754's message: its docstring and message said Medicare's own answer under another payer id is its
+own payment; that held only when Medicare's answer came alone, and holds now beside the share too. Its "Unchanged" list
+named "a share of half the full amount or more (closed)": it still closes, but at fa73754 its size became $72 and the
+recovery a share above $72 brings was capped at $72. The next commit answers that.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+
+7b33e9cb04f6e20cbb1f40da829838a088c07b19 6128dd083b23ae58318056a8b6e5ce69055690e4
+Detection: another payer's share sent with claim status 1 alone reads as the same share sent with claim status 2 (DN2 third review)
+
+684a1d1 left a supplement's share sent with claim status 1 after the denying payer's answer out of what the denial is
+measured on, but two rules still read only a share sent with claim status 2. When only the supplement's $0.88 with
+OA-23 came on the corrected claim (Medicare's own answer of it not on file), Medicare's denial was listed at $90 and the
+page said nothing; the same share sent with claim status 2 lists it at $72, Medicare's 80 percent (answered_worth,
+K14), 'Check first', with the hint that the primary's payment is probably on a remittance that is not on file
+(archive_rules.second_payer_share). Not only supplements: another payer's status 1 payment with OA-23, under half of the
+denying payer's amount, left that denial at $90 with no hint where status 2 gives the hint.
+
+Both rules now read another payer's status 1 or 19 answer processed after another payer's (CARC 22 or 23 on its line or
+its claim, fx-ledger-r1-3) as that share. second_payer_share takes it as a secondary's answer, and never as a primary
+payment on file. answered_worth counts it as another payer's coinsurance on a Medicare denial, and reads whose answer it
+is by the payer group, as later_payment does (_another_payers_share, now one rule for both): Medicare's own answer under
+another payer id is its own payment, never another payer's share. The candidate compared payer ids only, and sized such
+a token of Medicare's $3.50 at $68.50 left of $72 instead of $86.50 of $90.
+
+What changes on the lists, as for the share sent with claim status 2 already:
+- the share alone: $72, 'Check first', with the hint, where it was $90 with no hint (for another payer's share under
+  half on a denial that is not Medicare's: the hint, the size kept);
+- a Medicare denial a supplement's status 1 share came before, with no Medicare payment standing: sized at Medicare's
+  80 percent ($72, no hint), where it was $90;
+- a supplement's status 1 share alone of half of Medicare's 80 percent or more but under half of the full amount ($40
+  of $90): the denial is sized at $72 and closes on it as paid ($40 recovered), as paid_cover counts a second payer's
+  payment of half the amount or more, where it was listed at $90. The weekly self-audit counts the other $50 as a gap,
+  with either claim status.
+
+Unchanged: Medicare's token with the share ($85.62 left), a share of half the full amount or more (closed), the
+supplement's status 1 answer with no CARC 22 or 23 (the payer that pays first: closed, its size kept), the denying
+payer's own answer after another payer's (its own payment), and a person's status on the item, kept on the next run.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+6128dd083b23ae58318056a8b6e5ce69055690e4 d7c9be973c1034cbabfa6d44032f43d219c0edd5
+Detection: a supplement's share sent with claim status 1 after the denying payer's answer is no other payer's payment (DN2 second review)
+
+_paid_short read any claim status 1 answer of another payer as that payer's payment as the payer that pays first, which
+closes a denial at any amount. A supplement paying the coinsurance with claim status 1 after Medicare's answer (CARC 22
+or 23 on its line or its claim) is a second payer's share (the house rule fx-ledger-r1-3): Medicare denied the visit,
+paid $3.50 of the $4.38 it allowed on the corrected claim, the supplement paid the $0.88 coinsurance, and the denial
+closed with $4.38 recovered while the self-audit counted the rest as a gap.
+
+Now another payer's share as second payer under half the expected amount is left out of what the denial is measured on,
+as paid_cover leaves out the same share sent with claim status 2: the denial stays listed 'Partly paid' at $85.62
+(Medicare's $90 less the $4.38 it allowed, the coinsurance counted once), the same item as for the status 2 share. Where
+only such a share came, nothing paid the denial since: it stays listed, never closed on the supplement's money. A share
+of half the expected amount or more still pays it, the supplement answering with no CARC 22 or 23 is still the payer
+that pays first, and the denying payer's own answer after another payer's is still its own payment. Who answered is now
+one rule (_who_answered) for both readings.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+d7c9be973c1034cbabfa6d44032f43d219c0edd5 dd49619c7abb8bbb35d99fea2863be72cc8ab32a
+Detection: a rate review a person worked still carries the rest of a part-paid denial (DN2 second review)
+
+A routine-rate review or a repricing request a person worked keeps the claims it was sent with in lists of its own
+(pattern_lines, old_worked_lines), which the lines _note_paid_short counts as carried did not include. So the run after
+a person Started, Sent, marked Lost or Let go such a review listed the denial again, 'Partly paid', at the same rest
+beside it: $100 on the lists for $50 of money, the same money in Work now and in Waiting, and beside a review marked Lost
+or Let go, money a person gave up listed again. Those lines are now carried too: the denial stays closed on the payment,
+the review keeps the person's status and the paying line, and the money is on one item. A clinician's review keeps its
+lines in provider_gaps and was right already (a guard in the new test).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+dd49619c7abb8bbb35d99fea2863be72cc8ab32a ca75c4f41c7e98a61fe71fffd92cb52bd4badf18
+Tests: the clinicians of the rate review world are the invented ones the rate tests already use (DN2 review)
+
+The world of a clinician's own level named its two clinicians by number in
+the test itself. It now takes the invented clinicians of
+tests/test_sizes_and_rates.py, so the test file writes no number of that
+shape. No rule changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+ca75c4f41c7e98a61fe71fffd92cb52bd4badf18 722aa49eeb4b8daaaff72a8c29001757da6cc665
+Detection: a part-paid denial closes where a rate review or another payer answers it, and the states count that payment once (DN2 review)
+
+Found in review of 97699fa. Three problems, each on the file, compact and
+image stores.
+
+The same money on two items. Where the payer paid the corrected claim an
+amount the rate rules send to a review for many claims (its routine lower
+amount, one plan's, a clinician's own level, or its previous year's
+schedule), that review lists the paying line with its gap. It is made after
+the line rules, so the denial did not see it and stayed listed at the same
+rest: $100 on Work now for $50 of money. Now the lines those reviews will
+list carry the rest, as a listed short payment of the line already did: the
+denial closes on the payment, as before 97699fa.
+
+Another payer read by payer id alone. The company's Medicaid product answers
+under the same payer id: it paid its own $40 in full, and the denial stayed
+listed at $50 as partly paid. Now another payer is another payer group (the
+company's Medicaid or Medicare Advantage plan among them), or another payer
+name in a group of many payers (the self-funded plans' administrators, the
+Medigap carriers). Its payment as the payer that pays first closes the
+denial at any amount, as before. A token the denying payer sends under
+another payer id is measured like any of its answers.
+
+The level denial closed by the payment it was sized net of. A level denial
+(DOWNCODE_LEVEL_DENIED) is a downcoding, which the item states settle at 95%
+of its size, and its size is already what the later payment left: $44 of a
+$90 visit read as 95% of the $46 it left, and the states closed the item
+while the weekly self-audit counted the $46. Now the states count only money
+beyond that payment, as the precision checks do.
+
+Where detection has no rate for the code, the denial's worth is unknown and
+any later payment still closes it, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+722aa49eeb4b8daaaff72a8c29001757da6cc665 6c2b6746ab146f4851d3fa1b5d078d9feab28f9c
+Detection: a second payer's $0 answer that denies the share is listed at the share (DN7)
+
+A payer answering as second or third payer (claim status 2, 3, 20 or 21)
+that paid nothing, put nothing on the patient's share and gave a reason of
+its own (CO-16 on the coinsurance, for one) was on no list: the line rules
+read only the answers of a payer as primary, and the second payer rule ends
+on any answer of the second payer, $0 included.
+
+Now the rule for lines paid nothing reads such an answer as that payer's
+denial, as it already reads the same answer given with claim status 1. It
+is worth the patient's share (PR 1-3) the first payer's newest standing
+payment of the service left on or before it, less what second payers paid
+of it by then, never the payer's rate for the service, and it is dated by
+the second payer's own window from its answer. With EMA's line of the
+service on file, what the patient paid and what another payer posted there
+come off, and EMA's balance caps it. A later payment closes it only when it
+reaches half the share: a smaller later payment of the first payer is that
+payer's own part. The archive's reading (other_payer_paid_first) names the
+first payer's payment and the work, and never raises the size detection
+gave it; the page says the item is worth the share.
+
+Nothing is listed for a Medicaid second payer (it pays the share only up to
+its own rate, and its member is never billed), an answer that applies only
+the first payer's adjudication (OA-23), puts the share on the patient or
+pays it, a first payer that left $1 or less or denied the service (its
+denial is the service's item), a share second payers paid half of or more,
+a share the patient paid or EMA closed, or a service whose second payer a
+person billed from its SECONDARY_NOT_BILLED item (that item works the
+answer).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+6c2b6746ab146f4851d3fa1b5d078d9feab28f9c 641f8d271ff520c13079e6da1627b73e4feea9d8
+Detection: a part payment a denial is sized net of is no new money to the precision checks (DN2 review)
+
+Found in review of 97699fa: a denial listed at the rest of a part payment
+(DN2) failed the per-run precision guard ("No item to work was already paid
+after its denial", a critical check that holds the run past five items) and
+was counted as wasted by the weekly list precision (gate 2, paid after)
+whenever the payment came near the rest it left: $44.99 of the visit's $90
+leaves $45.01, and $30 with $41.99 on the patient's deductible leaves $18.01.
+Both checks read that payment, made after the denial's answer, as paying the
+item, though the item is already sized net of it.
+
+Now selfcheck.later_payments, which both checks read, counts the payment
+detection measured short on the denial (its evidence's paid_short) as
+already counted in the item's size: only money beyond it is new, from the
+payer that denied it or from another. A payment of the rest on a later
+answer still counts in full.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+641f8d271ff520c13079e6da1627b73e4feea9d8 17f386853e4d47b339cfc7243022970efe312e1a
+Detection: a changed code paid nothing beside a restated line is read as its own denial (DN13)
+
+A line the payer answered under another code than the one billed (SVC06),
+paid nothing on and with no restatement (B13) of its own, was on no list when
+another line of its claim carried a B13: the code-change rule leaves a claim
+with a B13 anywhere to the payer's re-adjudication, whose pieces are not
+appealable. A B13 on another service restates that service, never this one.
+Now such a line, with a charge of $20 or more and nothing on the patient's
+share, goes to the rule for lines paid nothing. That rule reads its own denial
+(CO-16 on a visit beside a restated biopsy is a denial for missing
+information) at the payer's rate for the code it answered, with the billed
+code kept on the item. A visit the payer paid on an earlier answer of the bill
+is then closed by the states as paid before, that payment its proof.
+
+These stay with the code-change rule, as before: the B13 line itself, a token
+piece under $20, a line paid something or put on the patient's share, a
+duplicate's reason (B13 or 18) on the line or on its claim, and a piece of the
+visit's own restatement: a B13 on another line of the same date under its
+billed or its answered code, whether the payment restated is on file or not.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+17f386853e4d47b339cfc7243022970efe312e1a 89f60fd33aeec3db7fd31154b08796d81b7dd6d7
+Detection: a payment taken back answers nothing; the $0 answer after it is listed (TB7)
+
+A takeback followed by the payer's answer paying $0 with a reason no rule
+lists was on no list. Now:
+
+- A whole-charge CO-45 is no longer counted as answered elsewhere by a payment
+  the payer took back in full before it. It is listed as the payer's denial,
+  with the takeback named on it and worked inside the takeback's window. A
+  CO-45 dated before the takeback (a piece of the payer's restatement of the
+  payment) is answered elsewhere, as before.
+- A $0 answer that says only that another payer adjudicated the service
+  (OA-23, on the line or on its claim), with no other payer's answer on file,
+  nothing on the patient's share and no item of its own, no longer counts as
+  the payer answering again: the TAKEBACK stays listed, the reversal its proof.
+
+A standing payment, the patient's share, a second payer's payment or another
+payer's answer on file is an answer as before. A payment the ledger never
+held (claim status 20) still answers the service.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+89f60fd33aeec3db7fd31154b08796d81b7dd6d7 0a348cbde803af6ba5895dfbc38ae27afd7ca387
+Detection: a later payment closes a denial only when it settles it (DN2, AW7b)
+
+A denial closed on any later payment of the service, a token $3.50 of a usual
+$90 included. Now what the payer that denied the service paid on its later
+answers has to reach half of what the service brings, or 80% of it with what
+those answers put on the patient's share: the weekly self-audit's own test for
+the same money. Short of that the denial stays listed at the rest, with the
+payment as its evidence and a hint that starts "Partly paid", so a person
+checks that answer first and no bulk appeal takes it.
+
+Where the paying line's own short payment is listed (an underpayment or a
+downcode measured on it), that item carries the rest and the denial closes as
+before, so the money is on one item. Another payer's payment as the first
+payer, the -59 twin paid in the denial's own answer, and a later answer that
+denied the rest again settle the denial as before. The units split leaves such
+a denial listed, and the drawer says why and what to ask the payer.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN

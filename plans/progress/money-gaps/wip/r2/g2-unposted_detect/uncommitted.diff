@@ -1,0 +1,267 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index e2a0d7c950dc4d9e413f4f32757850d3063d0feb..2728f684a825715cf2883f9325f0351cb75a7d91 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -672,8 +672,12 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+ 
+ Once listed, a payment's item leaves the list only for a reason the store shows. The self-check compares the item with
+ its own claims only, so an 835 about another claim never lets it go. An item a person is working (in progress or
+-appealed) leaves only when EMA posts the payment, its remittance is replaced, or a person decides. Until then it stays
+-on the list.
++appealed) leaves when nothing is left to post on its own claims: EMA posts the money (under the check, under the
++number of a check split over two remittances, under the deposit's own number for an 835 with no trace, or on the
++claims the item names), or its claims explain the rest (the payer took a claim back, say). It also leaves when its
++remittance is replaced, or when a person decides. While money is still missing it stays on the list, even when that
++money is no longer listed: less than the $25 floor for a check posted short, or money read as posted under another
++check of the payer. Then the person closes it.
+ 
+ ### Skin substitutes (the label, and the owner's policy)
+ 
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 6ddeae069dfcef2a782b2bc7ad6267ccee50a519..e28f8470a8987fc7473bfc0d8075cabc04365428 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -149,9 +149,11 @@ left for it, or a share the patient paid; `837_paid_under_another_bill`, `export
+ another bill (a bill made again); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
+ `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
+ paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
+-`unposted_explained`, a payment to post whose own claims now explain what EMA lacks, and `unposted_bonus`, a payer's bonus
++`unposted_explained`, a payment to post whose own claims now explain what EMA lacks (nothing left to post, $1 or less),
++`unposted_not_listed`, one with money still missing that the check does not list (less than the $25 floor for a check
++posted short, or set against another check of the payer), and `unposted_bonus`, a payer's bonus
+ check (every line procedure code BONUS), or a check whose claims EMA holds once the payer's bonus beside them is left
+-out, never money to post, both counted in meta ema:unposted; the unseen claims are
++out, never money to post, all counted in meta ema:unposted; the unseen claims are
+ counted in meta ema:unanswered_unseen and on the Data tab, the others in meta ema:wiring). A claim whose payer's
+ remittances stop before its due day is counted unseen too,
+ but it is not retired: a listed one stays on Work now and an expired one is counted by `left_record`, so an outage of a
+@@ -159,7 +161,10 @@ payer's remittances never empties the list in silence. Detection hands the check
+ log names the same counter as the rule of the item's "gone" row (`detect:snb_past_limit`, where it used to say
+ `detect:no_longer_raised`). The retired route is only for an item nobody worked: one a person worked stays on the list.
+ New facts alone never let go a payment to post (REMIT_NOT_POSTED) that a person is working (in progress or appealed):
+-only EMA posting it, its remittance superseded or a person's decision does, so it is kept on the list until then.
++only EMA posting it, its remittance superseded, a person's decision, or the check retiring it as `unposted_explained`
++(route `unposted_explained`: nothing left to post on its own claims, the one retired counter that lets a worked item go,
++since EMA's checks of the 835's own trace never show a split check's member, an 835 with no trace or a payment judged on
++part of its claims posted) does, so it is kept on the list until then. One retired as `unposted_not_listed` stays.
+ The fingerprints the facts route compares are made one way per release (meta selfcheck:facts_version, 3; the part only
+ an item about a payment has, EMA's checks of it and the bills of its own claims, has its own version in meta
+ selfcheck:facts_payment_version: 1 since 2026-11-28, 2 since 2026-12-17): the first run after a release that changes a
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 6c527b59adb44dc0725c83751cd05ed0c6f19dc8..d128867984972dfa95882537baca4126b2eb56f7 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1153,7 +1153,11 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+     backed out of EMA with nothing left open on the claim: C04) is never money to post: when nothing else is missing the
+     item says so ('overpaid'), and states.py has it wait for the payer to take it back. `gone` ({transaction key: reason}),
+     when given, receives the payments this run judged and no longer lists, for the detector to retire their items on purpose
+-    (selfcheck's vanished check keeps an item that leaves without a route).
++    (selfcheck's vanished check keeps an item that leaves without a route): 'unposted_explained' where nothing is left to
++    post ($1 or less) by its own claims (EMA holds the money under its check, under another number or on its own claims,
++    or the claims explain the rest), so even an item a person is working leaves; 'unposted_not_listed' where money is
++    still missing that C4 does not list (less than SHORT_MIN on a check posted short, or set against another check of the
++    payer within 60 days), so an item a person is working stays (the review of this branch, N3).
+     A takeback EMA posted twice, where the payer's PLB credit naming the claim gave one back on the same remittance (the
+     practice's refund applied, or a takeback deferred and recovered later: _credit_given_back), is no money to post either:
+     a posting to tidy in EMA with no cash in it, counted apart (credited_n, credited_cents).
+@@ -1523,6 +1527,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                 if take <= 0:
+                     continue
+                 s["left"] -= take
++                s["offset_took"] = int(s.get("offset_took") or 0) + take     # money read as posted under another check
+                 room -= take
+             o["left"] = -room
+     out: list[dict] = []
+@@ -1677,9 +1682,14 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+         _set_meta(conn, UNPOSTED_KEY, summary)
+         conn.commit()
+     if gone is not None:
+-        # filled last, so a step that fails part way retires nothing: each payment judged and not listed is counted above
++        # filled last, so a step that fails part way retires nothing: each payment judged and not listed is counted above.
++        # One C4 still sees money missing on (under the floor for a check posted short, or set against another check of the
++        # payer) is not explained: an item a person is working stays on the list (the review of this branch, N3)
+         made = {p["key_parts"][0] for p in out}
+-        gone.update((tk, "unposted_explained") for tk in judged_tks + shared_done if tk not in made)
++        missing = {d["tk"] for d in diffs if d["tk"] not in made and d["diff"] > 0 and not (d.get("inside") and d.get("judged") is None)
++                   and (int(d.get("offset_took") or 0) > 0 or d["left"] > UNPOSTED_MIN_CENTS)}
++        gone.update((tk, "unposted_not_listed" if tk in missing else "unposted_explained")
++                    for tk in judged_tks + shared_done if tk not in made)
+         gone.update((tk, "unposted_bonus") for tk in bonus_tks)
+     return out
+ 
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 35322627a396a5bcbf58179cca2609e55774e1e3..a0b53c017de88d54b0108561ac0e5b6bbe12de63 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -1753,7 +1753,9 @@ def check_vanished(conn: sqlite3.Connection, before: dict[str, dict], after: dic
+     one item the other delivery keeps; or detection stopped raising it on purpose and counts its dollars elsewhere
+     (`retired`: {finding id: the counter}, Detector.retired: a second payer's share past its limit and a month's grace,
+     snb_past_limit; a claim no source can show the answer to, the unseen count). That route is only for an item nobody
+-    worked: one a person worked is kept as a stale row, and a dropped rule keeps people's work on the list."""
++    worked: one a person worked is kept as a stale row, and a dropped rule keeps people's work on the list. The one
++    exception is a payment to post C4 judged and found nothing left to post on (unposted_explained): its work is done,
++    whoever worked it."""
+     if not before:
+         return _skip("vanished", "no items before this run")
+     again = {str(x) for x in (delivered_again or ()) if x}
+@@ -1822,6 +1824,12 @@ def check_vanished(conn: sqlite3.Connection, before: dict[str, dict], after: dic
+             rt["delivered_again"] += 1          # one answer delivered twice is one item: the other delivery keeps it (T-I3)
+         elif a is None and fid in gone_by_rule:
+             rt["retired:" + gone_by_rule[fid]] += 1     # retired by its rule on purpose, its dollars in that counter
++        elif r.get("signal") == "REMIT_NOT_POSTED" and gone_by_rule.get(fid) == "unposted_explained":
++            # a payment to post a person worked (detection kept it as a stale row) that C4 judged this run and found
++            # nothing left to post on by its own claims (ema_checks: EMA holds it under the check, under a split check's
++            # number or another number, or the claims explain the rest): the work is done, as posted_in_ema reads it for a
++            # payment EMA's checks of its trace hold. Money C4 still sees missing ('unposted_not_listed') keeps it (N3)
++            rt["unposted_explained"] += 1
+         else:
+             (cands if listed else ucands).append(r)
+     left = _no_route(conn, cands, routes, facts)
+@@ -1876,7 +1884,8 @@ def _no_route(conn: sqlite3.Connection, cands: list[dict], routes: Counter, fact
+             old, new = facts.get(r["finding_id"]), now_fp.get(r["finding_id"])
+             if old and new and old != new and r.get("signal") == "REMIT_NOT_POSTED" and r.get("status") in WORKED_STATUSES:
+                 # NP11: a payment EMA did not post that a person is working leaves only by EMA posting it, its remittance
+-                # superseded or a person's decision (above): new facts alone never overwrite a person's work
++                # superseded, a person's decision or C4 finding nothing left to post (check_vanished's unposted_explained):
++                # new facts alone never overwrite a person's work
+                 kept_left.append(r)
+             elif old and new and old != new:
+                 routes["facts_changed"] += 1
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index 9448ccab767fdc1b42183454d3a6c44db1facab6..fd63a5863486a37830b0b9213e500efa039d917c 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -27,6 +27,10 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+         owner sets it); what it leaves off the list is counted (short_small_n, short_small_cents) and shown on the Data tab.
+   NP11  A payment item a person worked (in progress) left the lists, stale, by new facts alone. A worked item about a
+         payment EMA did not post now leaves only by EMA posting it, its remittance superseded or a person's decision.
++  N3    (the review of this branch) EMA's checks of an 835's own trace never show a split check's member, an 835 with no
++        trace, or a payment judged on part of its claims posted in full, so such an item a person worked stayed on Work
++        now after its money was posted. C4's own verdict, nothing left to post (unposted_explained), now lets it go;
++        money C4 still sees missing but does not list (unposted_not_listed) keeps it.
+ 
+ Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
+ (the server's file store and the serverless compact image) run the same detection.
+@@ -778,6 +782,122 @@ def test_a_payment_item_a_person_worked_still_leaves_once_ema_posts_it(world, tm
+     assert not (_vanished(store).get("keys") or []), _vanished(store)
+ 
+ 
++# ------------------------------------------- N3 (the review of this branch): a worked item leaves once its money is posted
++def _start(store, fid, today="2026-05-03"):
++    """A biller presses Started on the item (status in progress), as the drawer records it."""
++    from remitwatch import actions
++    assert actions.apply_status(store.conn, fid, "in_progress", "posting it", None, "Biller One", at=f"{today}T15:00:00+00:00")
++    store.conn.commit()
++
++
++def _taken_back_beside(store):
++    """A check pays claim 1 $100, claim 2 $50 and claim 3 $30; the payer reversed claim 3 on a later 835. EMA posted claim
++    1 only: the check reads $80 short, of which claim 3's $30 the payer took back (K8). Item: $50, claim 2."""
++    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
++               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]},
++                       {"pcn": F.claim_id(2), "last": F.x12_name(1)[0], "first": F.x12_name(1)[1],
++                        "lines": [ln("99213", 150, 50, [("CO", "45", 100)])]},
++                       {"pcn": F.claim_id(3), "last": F.x12_name(2)[0], "first": F.x12_name(2)[1],
++                        "lines": [ln("99212", 120, 30, [("CO", "45", 90)])]}])
++    remit(store, trace=F.check_no(9), paid_on="2026-04-10",
++          claims=[{"pcn": F.claim_id(3), "status": "22", "last": F.x12_name(2)[0], "first": F.x12_name(2)[1],
++                   "lines": [ln("99212", -120, -30, [("CO", "45", -90)])]}])
++    rows = [charge(F.link_no(1)), charge(F.link_no(2), patient=1), charge(F.link_no(3), cpt="99212", amount=120, patient=2),
++            pay(F.link_no(1), F.check_no(1), 100), later()]
++    return tk, rows, pairs(1) + pairs(2, patient=1) + pairs(3, patient=2)
++
++
++def _worked_world(store, case):
++    """Run 1's world for each kind of item EMA's checks of its own trace can never show posted in full: (the payment, EMA's
++    rows, the A/R pairs, what the biller then posts in EMA: (link, check, dollars, patient), the amount listed)."""
++    if case == "split":
++        a, b, rows, ar = _split(store, {1: 100})
++        return b, rows, ar, (2, SPLIT, 80, 1), 8000
++    if case == "no_trace":
++        return _no_trace(store), [charge(F.link_no(1)), later()], pairs(1), (1, "EFT0000777", 90, 0), 9000
++    if case == "outside_box":
++        tk, rows, ar = _part(store)
++        return tk, rows, ar, (2, F.check_no(1), 70, 1), 7000
++    tk, rows, ar = _taken_back_beside(store)
++    return tk, rows, ar, (2, F.check_no(1), 50, 1), 5000
++
++
++@pytest.mark.parametrize("case", ["split", "no_trace", "outside_box", "taken_back_beside"])
++def test_a_worked_payment_item_leaves_once_ema_posts_what_it_lists(world, tmp_path, case):
++    """N3. A biller set the item In progress, then posted its money in EMA: under the split check's number, under the
++    deposit's own number for an 835 with no trace, the claim Production covers beside one before its box, or the claim
++    left once the payer took the other back. EMA's checks of the 835's own trace never hold what all its claims paid, so
++    the self-check's "EMA posted it" route could not see it, and NP11 blocked the new-facts route: the item stayed on Work
++    now until a person closed it. C4 judged the payment and found nothing left to post by its own claims: the item leaves
++    the lists, its person's status and notes kept, as a one-claim payment EMA posted does."""
++    from remitwatch.detect import _fid
++    store, lg = world
++    tk, rows, ar, (link, chk, dollars, patient), cents = _worked_world(store, case)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert got(store, tk) == [("post_payment", cents)], said(store, tk)
++    fid = listed(store, tk)[0]["finding_id"]
++    _start(store, fid)
++    rows += [pay(F.link_no(link), chk, dollars, patient=patient, posted=D(2026, 5, 2)), later(posted=D(2026, 5, 3))]
++    load(store, lg, tmp_path, rows)
++    det = run(store, today="2026-05-04")
++    assert listed(store, tk) == [], said(store, tk)
++    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_explained", det.retired
++    van = _vanished(store)
++    assert van["info"]["routes"] == {"unposted_explained": 1} and not van.get("keys"), van
++    status, _state, stale = _on_list(store, fid)
++    assert (status, stale) == ("in_progress", 1), (status, _state, stale)     # the person's status, kept off the lists
++    logged = [tuple(r) for r in store.conn.execute("SELECT kind, rule FROM item_decisions WHERE finding_id = ? AND run_id = ?",
++                                                   (fid, det.run_id))]
++    assert ("stale", "detect:no_longer_listed") in logged, logged
++
++
++def test_a_worked_payment_item_posted_only_in_part_stays_while_money_is_missing(world, tmp_path):
++    """N3's guard. The biller posted $30 of claim 2's $50: the check is still $20 short, under the $25 floor C4 lists a check
++    posted short at. C4 still sees money missing: the item a person is working stays on the list (it leaves only when
++    nothing is left to post, the person decides, or the floor changes). An item nobody worked leaves as before, by the
++    counter that names it."""
++    from remitwatch.detect import _fid
++    store, lg = world
++    tk, rows, ar = _taken_back_beside(store)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    fid = listed(store, tk)[0]["finding_id"]
++    _start(store, fid)
++    rows += [pay(F.link_no(2), F.check_no(1), 30, patient=1, posted=D(2026, 5, 2)), later(posted=D(2026, 5, 3))]
++    load(store, lg, tmp_path, rows)
++    det = run(store, today="2026-05-04")
++    assert [(f["finding_id"], f["status"]) for f in listed(store, tk)] == [(fid, "in_progress")], said(store, tk)
++    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_not_listed", det.retired
++    assert (summary(store)["short_small_n"], summary(store)["short_small_cents"]) == (1, 2000), summary(store)
++    assert not _vanished(store)["info"]["routes"].get("unposted_explained"), _vanished(store)
++
++
++def test_a_worked_payment_item_set_against_another_check_of_the_payer_stays(world, tmp_path):
++    """N3's guard, NP11's own case. EMA then posted claim 1's $100 under the payer's other check of the next day, which reads
++    over-posted by $100: C4 sets the two against each other (one payment posted under another of its numbers) and lists
++    nothing. That is C4's reading of two checks, not EMA holding the money under this payment: the item a person is
++    working stays until the person decides."""
++    from remitwatch.detect import _fid
++    store, lg = world
++    tk = remit(store, trace=F.check_no(2), paid_on="2026-03-20",
++               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)])]}])
++    remit(store, trace=F.check_no(9), paid_on="2026-03-21",
++          claims=[{"pcn": F.claim_id(2), "lines": [ln("99213", 150, 80, [("CO", "45", 70)])]}])
++    rows = [charge(F.link_no(1)), charge(F.link_no(2)), pay(F.link_no(2), F.check_no(9), 80), later()]
++    load(store, lg, tmp_path, rows, pairs(1, 2))
++    run(store)
++    assert got(store, tk) == [("post_payment", 10000)], said(store, tk)
++    fid = listed(store, tk)[0]["finding_id"]
++    _start(store, fid)
++    rows += [pay(F.link_no(1), F.check_no(9), 100, posted=D(2026, 5, 2)), later(posted=D(2026, 5, 3))]
++    load(store, lg, tmp_path, rows)
++    det = run(store, today="2026-05-04")
++    assert summary(store)["offset_cents"] == 10000, summary(store)
++    assert [(f["finding_id"], f["status"]) for f in listed(store, tk)] == [(fid, "in_progress")], said(store, tk)
++    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_not_listed", det.retired
++
++
+ # ------------------------------------------------------------------------- NP4 (a): what the $25 floor leaves off the list
+ def test_a_check_posted_15_dollars_short_is_counted_under_the_floor_not_listed(world, tmp_path):
+     """A check of two claims paid $500; EMA posted $485 (claim 2 is $15 short). Under the $25 floor for a check posted short
