@@ -1,17 +1,57 @@
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index b30599cbf1833b87c02c12735e01a6388a3fba73..d648f4246c178547b350c79241ef78adabb43f80 100644
+index b30599cbf1833b87c02c12735e01a6388a3fba73..739de0f15cce4f448881c1a4d9f1ac8e3a5b2379 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -295,7 +295,7 @@ payer's portal or call; not on file, send it again within the first-filing limit
+@@ -295,7 +295,15 @@ payer's portal or call; not on file, send it again within the first-filing limit
  rejected, correct and resend; denied or paid, get the remittance or EOB and work it here. A claim EMA calls rejected is
  listed at once, under "Fix and resubmit". A claim still in EMA's print batch ("Batched for Printing") with no submission
  date was never sent: it is listed under "Fix and resubmit" too ("In EMA's print batch, never sent"), once 30 days have
 -passed since the bill was made, dated by the first-filing limit: print and mail it, or send it electronically. A claim whose EMA status says closed or written off though no payer answered is
-+passed since the bill was made, dated by the first-filing limit: print and mail it, or send it electronically. A claim to the second payer (EMA's A/R shows it on the Secondary coverage, or another payer answered the claim first) is settled only by the second payer's own payment: the first payer's payment, on its remittance or only in EMA, never shows it paid, whatever its date. The second payer's payment settles it once it reaches half of the share the first payer left (half of what EMA's A/R shows on the claim, when the first payer's answer is only in EMA). Its payment after the first payer's answer counts even when EMA still showed the claim waiting and never posted the payment: the claim reached that payer, and sending it again would be a duplicate. A claim whose EMA status says closed or written off though no payer answered is
++passed since the bill was made, dated by the first-filing limit: print and mail it, or send it electronically. A claim
++with no remittance and no send of its own on file is dated from the day EMA's report read its status: a payment before
++that day answered an earlier send, never this claim. A claim to the second payer (EMA's A/R shows it on the Secondary
++coverage, or another payer answered the claim first) is settled only by the second payer's own payment: the first
++payer's payment, on its remittance or only in EMA, never shows it paid, whatever its date. The second payer's payment
++settles it once it reaches half of the share the first payer left (half of what EMA's A/R shows on the claim, when the
++first payer's answer is only in EMA). Its payment after the first payer's answer counts even when EMA still showed the
++claim waiting and never posted the payment: the claim reached that payer, and sending it again would be a duplicate. A
++claim whose EMA status says closed or written off though no payer answered is
  listed all the same, marked written off in EMA (no more than its charge, and not when the patient paid it; it is also
  under "Work what EMA wrote off"); none of the statuses in the practice's exports so far says that. A claim known only
  from the Claim & Claim Status report is listed too. With names shown, each shows the patient and the member ID from
-@@ -1168,25 +1168,50 @@ dropped.
+@@ -462,6 +470,21 @@ A sweep of every listed item found items already worked or settled that the rule
+   date it carries), or whose claim names the first payer's answer in its coordination of benefits, is the second payer's
+   bill. If the first payer answered again after it and the patient's share changed by more than $1, the item says to send
+   the second payer the new answer.
++- What detection reads as a second payer never billed (release 2). The service is the code billed: where the payer paid
++  the line as another code, the share is read on EMA's line of the code billed, or on EMA's line of the code paid where
++  EMA holds none of the code billed or voided it and charged the code paid. Another payer's line of the code paid
++  answers it too, unless the payer answered another service of the bill and day billed with that code. The item's title
++  names its own code. A patient's payment posted on the claim never hides the line: the share less what the patient
++  paid is still the second payer's. Another patient's payment never answers the line: only the patient's own other EMA
++  claims count, matched by name and date of birth together, never by name alone. A payment by the first payer's own
++  company under another payer id or name is the first payer's money, never the second payer's answer. Where the claim
++  map holds the bill only as a conflict, EMA's line is the one on which EMA posted the first payer's own payment (its
++  check, date, code and amount), or, for a crossover that names no carrier, the patient's one line of the date and code;
++  the item says how its line was found. Every share the rule leaves out is counted under its reason with its dollars
++  (meta ema:wiring): no EMA line and no carrier named, no second payer on file, another payer paid in EMA, the second
++  payer answered (in EMA or on an 835), self-pay, the second payer is the first payer, Medicaid, the patient paid it, a
++  spending account paid it, G2211 or 99024, a crossover inside its 45 days, a date the Production report does not
++  reach, past the limit.
+ - A second payer with nothing on file is not "never billed" before the practice's usual time to bill it has passed (Dec
+   11, 2026). EMA sends the second claim when it posts the first payer's payment, most often within days. For 30 days after
+   the first payer's payment the item waits. The wait counts from the first payer's first answer that left the share: a
+@@ -596,7 +619,8 @@ A sweep of every listed item found items already worked or settled that the rule
+   back as a follow-up. EMA keeps one total of each reason for a line, so when two answers each carried a CO-45 (the
+   denial priced by the payer, and the paid lesion), EMA's CO-45 runs from the day it posted the first to the day it posted
+   the second: that total is still the answers' own, and no work. A contractual adjustment on another day, or of more than
+-  the answers carry, is still work on file.
++  the answers carry, is still work on file. A paper check EMA keyed under a number no remittance carries is that
++  answer's posting too when the check match pairs it with the answer's remittance (release 2).
+ 
+ ### Payments EMA posted short (the judge read of Dec 11, 2026)
+ 
+@@ -1168,25 +1192,50 @@ dropped.
    the claim row beside it when a remittance delivered again gave the line a new key), on the owner's line while it is
    open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
  - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again:
@@ -81,26 +121,95 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..d648f4246c178547b350c79241ef78ad
  - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
    owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
    owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
-@@ -1251,7 +1276,13 @@ dropped.
+@@ -1208,14 +1257,26 @@ dropped.
+   EMA's newest posting counts when it takes money back or when EMA posted its check (a second payer's recent payment
+   never hides the primary's shortfall), less what a payer took back from a whole payment naming one of the bill's claims
+   (the 835's PLB, which EMA applies to the claim's line) beyond what that claim's own reversals took back (a takeback
+-  naming the corrected claim counts whole). A remittance a recoupment netted to $0 still paid its claims: its money is
+-  checked like a check's. Money a payer paid at the claim's level is a service of the bill with no code: all of a claim
++  naming the corrected claim counts whole). A takeback whose reference holds no claim id names the claim whose payer's
++  own claim number it holds, when that number is on one claim only. On a bill EMA has no lines for, a takeback takes
++  from the money to post after what the checks EMA posted paid the bill. A remittance a recoupment netted to $0 still
++  paid its claims: its money is checked like a check's. That holds only when the payer kept the money by a recovery (a
++  PLB of a recovery reason, such as WO, 72 or FB), or when its adjustments took it below $0. A remittance that moved no
++  money (a "NON" payment or a $0 deposit) with only other adjustments on it is the administrator's report: what it says
++  its claims were paid came, if at all, on another 835. Its money is no bill's 835 money and no part of a check. So is
++  one an EMA check was matched to, beside a funded remittance of the same number and payer group paid within a month
++  of it: it is that check's copy, and EMA posted the funded one.
++  Money a payer paid at the claim's level is a service of the bill with no code: all of a claim
+   answered with no service line (such a claim is never counted as never answered), and the part above the lines
+   (interest, for one) on a check EMA never posted. EMA's money is its insurance money on the bill's lines, less what a
+   payer that sent no remittance for the bill posted (a second payer that paid on paper), and less what EMA holds on a
+   service as one of that service's own payments keyed twice when no other payment of the bill has that amount (a posting
+   to correct, never a payment of another service's). Detection's item for a payment EMA never posted (one per payment,
+-  no code on it) holds the lines of the money that payment paid. What is missing, up to what the
++  no code on it) holds the lines of the money that payment paid. Only an item that asks someone to post the money lists
++  such a line or is named by its gap: that payment's item, or an item of its kind on the service. An item of another
++  kind on the service (a short payment's in Work now, a denial RemitWatch set aside) neither lists it nor is named by
++  its gap. A person's or the owner's decision on the service still holds it; a decision on an item the rules no longer
++  raise holds it only when that item asked for the posting. What is missing, up to what the
+   checks paid, is placed service by service: a service one payer paid the same amount twice while EMA holds one is
+   counted apart (a possible refund, on a check EMA never posted too; a payment of another amount is a supplement, to
+   post); then what the checks EMA never posted paid each service ("check never posted"), then what EMA left short on each
+@@ -1251,9 +1312,16 @@ dropped.
    deposited"), never as a line.
  - **Each check judged whole.** Then each check is judged whole, as detection's own check of unposted payments (C4) judges
    a payment: what the 835's claims under the check's number paid against EMA's insurance postings under that number. A
 -  line's money is money to post only as far as the checks that paid it are short, after what their claims explain (C4's
+-  own claim-by-claim reading, where the bill has an EMA claim on file: taken back since, the payer's newer word, a
+-  recoupment of another claim, money posted under another number, a payment made twice, the payment's own fee, or a
 +  check is one payer's: a number two payers used is two checks, and EMA's money under it goes to the 835 the ledger
 +  matched it to, else to its own payer's check. When EMA's check names a payer neither 835 has, or the ledger matched it
 +  to the other payer's 835 by date alone, whose check EMA posted cannot be told, and the number is one check. An 835 paid
 +  before Production's first posting that no EMA check names is left out of its check (it is counted as one RemitWatch
 +  cannot check), unless it was paid the same day as the check's other 835 (one check sent in two parts), or EMA posted
 +  money of the check more than 3 days before the check's other 835s were paid: that posting is an older payment's, so
-+  the 835s paid in the 45 days before it stay in the check. A line's money is money to post only as far as the checks that paid it are short, after what their claims explain (C4's
-   own claim-by-claim reading, where the bill has an EMA claim on file: taken back since, the payer's newer word, a
-   recoupment of another claim, money posted under another number, a payment made twice, the payment's own fee, or a
++  the 835s paid in the 45 days before it stay in the check. A line's money is money to post only as far as the checks
++  that paid it are short, after what their claims explain (C4's own claim-by-claim reading, where the bill has an EMA
++  claim on file: taken back since, the payer's newer word, a recoupment of another claim, money posted under another
++  number, a payment made twice, the payment's own fee, or a
    takeback EMA posted twice that the payer's own credit gave back). That last one: the payer reversed a claim and paid
+   it again for less, and on that same remittance a PLB credit naming that claim alone gave the difference back, so no
+   money moved (the refund the practice had already sent, applied; or the takeback deferred and recovered on a later
+@@ -1274,11 +1342,18 @@ dropped.
+   reversal's own number, under no 835's number, or under another check of the payer (the payment's own, filed there by
+   mistake) from the day the reversal came to 30 days after it; a person's back-out later than that is never read as
+   it. A check
+-  EMA posted in full (within C4's rounding) to other lines or claims holds no money to post: its lines are counted on
++  EMA posted in full (within $1, or over it) to other lines or claims holds no money to post: its lines are counted on
+   their own row, "Posted by EMA to other lines of the same check", with their lines and dollars: a posting to move in
+   EMA, not money to recover, said beside the money on the table and never in it. A check posted short overall is money
+-  to post up to its shortfall, the rest on that row; one EMA holds nothing under stays money to post. What the claims
+-  explain is counted apart on the payments row, with its dollars. Detection reads a payment whose own number EMA carries
++  to post up to its shortfall, the rest on that row; one EMA holds nothing under stays money to post. C4's 0.5% share
++  is not used here, for a payer's bonus either: on a large check it lets a whole visit pass, which EMA may have posted
++  nowhere, so such a check is judged as one posted short. What the claims explain is counted apart on the payments row,
++  with its dollars. A check whose payments' bills have no EMA claim on file (no claim-by-claim reading) is money to post
++  only up to what it is short by, less what the payer added to the payment's own lines and kept back on the same
++  remittance (a recovery that the payment's own adjustments match, as C4 reads it): EMA's posting of the deposit is the
++  whole payment. What such a check is short by beyond what its linked payments lack, when no more than its payments'
++  own fees and $1, is those fees: money the vendor kept, that never arrived.
++  Detection reads a payment whose own number EMA carries
+   only as $0 rows (it posted none of the money there) like one EMA never posted under its number: when the payer EMA
+   names on that $0 row posted the payment's claims under another number, for their amounts, from a week before to 120
+   days after the payment, the payment is posted, never "posted short". Another payer's money there never counts. When
+@@ -1330,7 +1405,10 @@ dropped.
+   largest stale EMA report's when it rests on Production. The total is blindness's own figure, once. The figure leaves
+   them out; the words give the day of the reading. Payments EMA never posted also counts, apart, the 835 payments it cannot check against EMA's postings: too
+   recent (inside three weeks of EMA's newest posting) or outside the span the Production report covers, with their
+-  dollars. A recent payment RemitWatch could not match is never guessed into EMA's money: what is short for sure is on
++  dollars. A claim of a check EMA never posted whose postings the Production report cannot show is counted there too,
++  with that payment, never a line: its dates of service are in no part of the report run at least 21 days after the
++  payment, and the payment's day is in no part read by posting date.
++  A recent payment RemitWatch could not match is never guessed into EMA's money: what is short for sure is on
+   the table, and the recent payment is named apart until EMA's postings reach three weeks past it. A rule the audit
+   could not run, or EMA's lines missing, is said with what it leaves out ("Left out of these figures, never counted as
+   none: ..."), and a rule that could not run is said on Today's line too.
 diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
-index 554f7f8aec3ec72575fffc76b596eb5c9b04d086..b5cd6760ae495e71107410e18293c0583a56e758 100644
+index 554f7f8aec3ec72575fffc76b596eb5c9b04d086..1c697c2ba5093a594b2e5de7104fa161634b2241 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -351,10 +351,17 @@ write-off pattern read with the modifier the line was billed with, a Medicaid se
+@@ -351,10 +351,19 @@ write-off pattern read with the modifier the line was billed with, a Medicaid se
  Medicaid's rate, and a denial the payer priced that EMA wrote off counted, its allowed amount the patient's share only
  as far as EMA left that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing
  on the patient or a next payer counted as the denial of the whole line; a short payment read in its setting, and a
@@ -114,8 +223,10 @@ index 554f7f8aec3ec72575fffc76b596eb5c9b04d086..b5cd6760ae495e71107410e18293c058
 +file carries, a takeback's payer told by its payer id or name (never by its filing indicator), a takeback dated by the
 +window of the payment it took, money paid again off the 835 feed settling a takeback only at 95% of its worth, a
 +second payer's share taken back after the first payer's denial counted as that denial, and a takeback its payer
-+answered again with a denial counted as that denial (onto the patient, the patient's) (version 4). Most were there
-+before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit
++answered again with a denial counted as that denial (onto the patient, the patient's); a check of money to post
++judged as one payer's and posted in full only within $1 (never C4's 0.5% share), and a line of money to post held only
++by an item that asks someone to post it (version 4). Most were there before. Read the Data tab's gap list by kind; a
++kind that should not count is a rule to fix, and the next week's audit
 +counts its new gaps against this one, so the alert does not repeat. Lines with no usual payment on file show with
 +their charge, not in the dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on
 +the table.
@@ -756,7 +867,7 @@ index c50acb5483277e8c09c71ce2d3ee0a453d848b85..2a1d88e52a562bd6b4a21108fb55448b
          for x in {id(x): x for x in mine}.values():
              if x.get("status") == "22" or str(x.get("date") or "")[:10] > d:
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bcd729cbb1 100644
+index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..72be8f8a572bd4a5d22785432f360ab130530b97 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -4820,6 +4820,9 @@ LISTED_LINES_SIGNALS = ("EMA_DENIED",)
@@ -819,7 +930,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
      return more if _covered(more) is not None else (ents or more)
  
  
-@@ -5602,9 +5628,10 @@ ON_TABLE_KINDS = ("collect", "post")
+@@ -5602,9 +5628,12 @@ ON_TABLE_KINDS = ("collect", "post")
  # Medicaid second payer's denial counted up to Medicaid's rate (AW9b, AW2, AW6c, AW8 (ii)), and a denial the payer priced
  # that EMA wrote off counted, its allowed amount the patient's only as far as EMA left it on the patient's side; CO-42 or
  # B6 alone on a line that brought nothing counted as the whole line's denial (step 5's denials and write-offs); a short
@@ -827,13 +938,15 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
 -# only takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once;
 -# a G2211 EMA wrote off held by the question of the payer its 835 names) needs no new version.
 +# payment read in its setting and a later procedure held to the payer's own share of the rate (SP3, SP8); the takebacks
-+# review's rules (TB9, TB14, takebacks-1, -2, -3 and -5; TB10 and TB15 move a takeback's money to the denials row). A
-+# rule that only takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills
-+# counted once; a G2211 EMA wrote off held by the question of the payer its 835 names; takebacks-6) needs no new version.
++# review's rules (TB9, TB14, takebacks-1, -2, -3 and -5; TB10 and TB15 move a takeback's money to the denials row); the
++# money-to-post review's rules that can count a line or a gap (NP7, NP12, NP-L). A rule that only takes lines out, holds
++# them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once; a G2211 EMA wrote off held
++# by the question of the payer its 835 names; takebacks-6; NP8 (3), NP8 (4), NP6b, NP11 and NP12's payment fee) needs no
++# new version.
  # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
  AUDIT_VERSION = "4"
  NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
-@@ -5624,7 +5651,15 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+@@ -5624,7 +5653,17 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
                          "where EMA posted a patient's share under the payer that denied); CO-42 or B6 alone on a line that "
                          "brought nothing and put nothing on the patient or a next payer counted as the denial of the whole "
                          "line; a short payment read in its setting (a facility line held to the payer's facility rate), and a "
@@ -846,11 +959,13 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
 +                        "window of the payment it took, money paid again off the 835 feed settling a takeback only at 95% "
 +                        "of its worth, a second payer's share taken back after the first payer's denial counted as that "
 +                        "denial, and a takeback its payer answered again with a denial counted as that denial (onto the "
-+                        "patient, the patient's)"}
++                        "patient, the patient's); a check of money to post judged as one payer's and posted in full only "
++                        "within $1 (never C4's 0.5% share), and a line of money to post held only by an item that asks "
++                        "someone to post it"}
  AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
  PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
  PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
-@@ -6128,6 +6163,7 @@ class _Facts:
+@@ -6128,6 +6167,7 @@ class _Facts:
          self.ema: dict[tuple, dict] = {}
          self.past: list[tuple] = []          # (key, category, reason, payer group, month, cents, deadline, sized, charge)
          self.timely: list[dict] = []         # timely-filing lines inside their window, waiting for _cov_timely's proof
@@ -858,7 +973,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
          self.counted: dict[str, Counter] = {}    # {category: NOTE_FIGURES}: counted apart, never a line
          self.part_paid: set[str] = set()     # the services counted apart as part paid (once each, whichever rule saw it)
          self.plb: dict | None = None         # the payments' own adjustments, every dollar in a named bucket (_cov_fees)
-@@ -6525,6 +6561,11 @@ class _Facts:
+@@ -6525,6 +6565,11 @@ class _Facts:
                          self._c209[(b, str(svc)[:10], code)] = int(cents)
          return self._c209
  
@@ -870,7 +985,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
      def note(self, category: str, **figures: int) -> None:
          """Count something apart from the lines (NOTE_FIGURES), in the row of its category: never a line, never in the
          dollars on the table."""
-@@ -6538,9 +6579,11 @@ class _Facts:
+@@ -6538,9 +6583,11 @@ class _Facts:
          d = ln.get("deadline")
          if not d:
              return None
@@ -883,7 +998,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
          self.past.append((ln["key"], ln["category"], ln.get("reason"), ln.get("payer_group"), ln.get("month"),
                            int(ln.get("cents") or 0) if sized else 0, d, sized, _charge_of(ln)))
          return None
-@@ -7155,7 +7198,17 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7155,7 +7202,17 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
      EMA never posted paid it is to post as it is. A payment outside that span (too recent to say EMA never posted it, or
      before the first posting Production holds and matched to none, or every one when no Production is on file) cannot be
      checked: counted in one note row {category, unchecked_n, unchecked_cents} after the lines, never dropped and never a
@@ -902,7 +1017,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
      conn = facts.conn
      if not _has_table(conn, "transactions"):
          return []
-@@ -7165,10 +7218,19 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7165,10 +7222,19 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
          lo, hi = conn.execute("SELECT MIN(first_posted), MAX(last_posted) FROM ema_checks").fetchone()
          matched = {tk for (tk,) in conn.execute("SELECT DISTINCT trace_key FROM ema_checks WHERE trace_key IS NOT NULL")}
      cut = _add(min(facts.today, hi), -21) if lo and hi else None
@@ -924,7 +1039,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
      checked: set = set()            # matched to an EMA check, paid up to the cut: its bills are checked line by line
      early: set = set()              # of those, paid before Production's first posting (EMA posted it on or after it)
      recent: set = set()             # matched to an EMA check, paid after the cut: EMA's postings of it are known
-@@ -7182,10 +7244,14 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7182,10 +7248,14 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
                 WHERE COALESCE(superseded, 0) = 0 AND payment_date >= ?
                   AND ((COALESCE(payment_amount_cents, 0) > 0 AND COALESCE(payment_method, '') <> 'NON')
                        OR COALESCE(claim_paid_total_cents, 0) > 0)""", (cut, cut, lo, SERVICE_FROM)):
@@ -942,7 +1057,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
          if tk in matched:
              if cut and str(paid_on) > cut:
                  recent.add(tk)
-@@ -7196,11 +7262,14 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7196,11 +7266,14 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
              continue
          if inside:
              unposted[tk] = payer
@@ -958,7 +1073,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
      lines: list[dict] = []
      np_bills: set = set()
      recent_by_bill: dict[str, int] = defaultdict(int)
-@@ -7235,6 +7304,9 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7235,6 +7308,9 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
                      rows.append((tk, is_np, pcn, b, svc, "", above, st))
              for tk, is_np, pcn, b, svc, code, paid, st in rows:
                  paid = int(paid or 0)
@@ -968,7 +1083,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
                  if not is_np:
                      if b and paid > 0 and st in PAID_STATUSES:
                          recent_by_bill[b] += paid
-@@ -7258,13 +7330,109 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7258,13 +7334,109 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
                                                "cents": int(cents), "deadline": None, "tks": sorted(tks),
                                                "pay_by": dict(by_tk)}))
      if np_bills or checked:
@@ -1080,7 +1195,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
  def _claim_named(ref: Any) -> str | None:
      """What a payment's adjustment (an 835 PLB segment) names in its reference: its whole text a claim id, or exactly one
      claim id inside it (detect.CLAIM_ID_IN_TEXT, as detection's ledger reads one): that claim id; several claim ids of one
-@@ -7297,16 +7465,18 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
+@@ -7297,16 +7469,18 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
      cut (money paid back after it is not checked yet). A takeback counts whatever its day, as a negative line does: EMA
      applies it to the claim's own line, so the bill's 835 money is compared with EMA's less it, beyond what that claim's own
      reversals took back (_plb_beyond: a payer that reversed a claim and carried the balance forward recovers it later under
@@ -1102,7 +1217,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
                 FROM plb p JOIN transactions t ON t.transaction_key = p.transaction_key
                 WHERE COALESCE(t.superseded, 0) = 0 AND COALESCE(p.payment_date, t.payment_date) >= ?
                   AND UPPER(TRIM(COALESCE(p.reason_code, ''))) IN ({','.join("'" + c + "'" for c in LEDGER_NET_PLB)})""", (lo,)):
-@@ -7315,7 +7485,11 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
+@@ -7315,7 +7489,11 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
              continue                    # a payment vendor's fee (the fees' bucket), or not a takeback
          if amt < 0 and cut and str(day or "") > cut:
              continue                    # paid back after the cut: like a payment, not checked yet
@@ -1115,7 +1230,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
          if named:
              n = nets.setdefault(named, [0, False])
              n[0] += amt
-@@ -7326,6 +7500,49 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
+@@ -7326,6 +7504,49 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
      return out
  
  
@@ -1165,7 +1280,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
  def _plb_beyond(plb_b: int, reversed_b: int) -> int:
      """A claim's PLB takeback (_plb_by_bill) that its own lines do not already take back. A takeback is counted only beyond
      the claim's reversals (its lines paid below zero, which its 835 money already holds): a payer that reverses a claim and
-@@ -7386,7 +7603,8 @@ def _paid_twice(pays: dict, held: int) -> int:
+@@ -7386,7 +7607,8 @@ def _paid_twice(pays: dict, held: int) -> int:
  
  
  def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, checked: set, recent: set,
@@ -1175,7 +1290,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
      """Money to post, bill by bill (plan step 3c, hole 2): every bill a check EMA never posted paid, and every bill a check
      EMA posted (matched, paid up to the cut) paid whose 835 money is more than EMA holds on it by over $1. A bill's 835
      money is every remittance not superseded (claim statuses 1, 2, 3 and 19 to 22, from Production's first posting on, or
-@@ -7396,13 +7614,21 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+@@ -7396,13 +7618,21 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
      back from whole payments naming the bill's claims (PLB: EMA applies that to the claim's line); EMA's is its insurance
      money on the bill's lines, less what a payer that sent no 835 for the bill posted (a second payer that paid on paper).
      What is missing, up to what the checks EMA never posted and the checks it posted paid the bill, is placed once
@@ -1200,7 +1315,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
      ema_by_bill: dict[str, int] = defaultdict(int)
      for (b, _s, _c), e in facts.ema.items():
          ema_by_bill[b] += int(e["ins_paid"] or 0)
-@@ -7412,22 +7638,28 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+@@ -7412,22 +7642,28 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
          # what EMA holds from payers other than a line's primary (a second payer on paper is no 835's money): the candidates
          # are compared without it (a superset: _place_bill keeps only the payers that sent no 835 for the bill)
          others_by_bill = _ema_others_by_bill(facts)
@@ -1231,7 +1346,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
      if not bills:
          return []
      keys_of: dict[str, list] = defaultdict(list)
-@@ -7448,6 +7680,10 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+@@ -7448,6 +7684,10 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
              if above and str(svc or "") >= SERVICE_FROM and (not has_lines or tk in unposted):
                  rows.append((b, svc, "", above, st, tk, paid_on, payer, cfi, None, pcn))
          for b, svc, code, paid, st, tk, paid_on, payer, cfi, mods, pcn in rows:
@@ -1242,7 +1357,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
              d = per.setdefault(b, {"net": 0, "rev": 0, "rev_by": defaultdict(int), "groups": set(), "svc": {}})
              s = d["svc"].setdefault((str(svc)[:10], code or ""), {"net": 0, "all": 0, "np": 0, "ck": 0, "by": Counter(),
                                                                      "pays": defaultdict(list), "tks": set(),
-@@ -7552,10 +7788,16 @@ def _place_bill(facts: _Facts, idx: dict, b: str, d: dict, ema_by_bill: dict, pl
+@@ -7552,10 +7792,16 @@ def _place_bill(facts: _Facts, idx: dict, b: str, d: dict, ema_by_bill: dict, pl
      if b not in ema_by_bill:
          if ck_total > 0:
              facts.note("era_payment_not_posted", nolines_n=1, nolines_cents=ck_total)
@@ -1262,7 +1377,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
          return out
      # what a payer that sent no 835 for this bill posted in EMA (a second payer that paid on paper) is not the 835s' money
      paper: dict[tuple, int] = defaultdict(int)
-@@ -7627,42 +7869,149 @@ def _post_line(idx: dict, b: str, sc: tuple, s: dict, np_cents: int, ck_cents: i
+@@ -7627,42 +7873,149 @@ def _post_line(idx: dict, b: str, sc: tuple, s: dict, np_cents: int, ck_cents: i
                              "pay_by": dict(pay_by)})
  
  
@@ -1431,7 +1546,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
      paid: dict[str, int] = defaultdict(int)
      extra: dict[str, int] = defaultdict(int)            # payment -> the payer's bonus paid beside its claims
      bills_of: dict[str, set] = defaultdict(set)
-@@ -7683,30 +8032,33 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
+@@ -7683,30 +8036,33 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
              bills_of[tk].add(er.bill_of_claim(pcn) if pcn else "")
      finally:
          conn.execute("DROP TABLE IF EXISTS temp.sc_wc")
@@ -1480,7 +1595,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
              # EMA may hold the bonus too (the review of 11 Dec 2026: a bonus EMA posted on a claim, left out of the check's
              # sum, hid what another claim lacked): it does when a claim (or the lines the check paid on it) holds the bonus
              # beyond what it paid, or, where EMA holds more under the check than its claims paid, the claims together hold
-@@ -7715,7 +8067,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
+@@ -7715,7 +8071,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
              # another payment's or a claim's posted on the wrong claim (the review's third pass), nor on claims holding
              # more than that (another payment's money, the review's fourth pass). Then the check is judged whole, the bonus
              # in its sum
@@ -1489,7 +1604,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
          checks[k] = judged(p, po)
      short_ones = {tk: day for k, ms in members.items() if not checks[k]["full"] or k in maybe for tk, day in ms}
      linked: set[str] = set()
-@@ -7733,44 +8085,102 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
+@@ -7733,44 +8089,102 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
          linked = {tk for tk in short_ones if bills_of.get(tk) and all(b and b in have for b in bills_of[tk])}
      missing: dict[str, int] = {}
      overs: dict[str, list] = {}
@@ -1601,7 +1716,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
          free = 0                                    # what payments with no check number paid it
          for tk, c in (ln.get("pay_by") or {}).items():
              if of.get(tk) in checks:
-@@ -8467,65 +8877,232 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+@@ -8467,65 +8881,232 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
      return out
  
  
@@ -1876,7 +1991,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
          grp, kind = _group_kind(payer, cfi)
          deadline = _appeal_end(grp, kind, d["day"], key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
                                                                             paid=True))
-@@ -8535,37 +9112,592 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -8535,37 +9116,592 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
              if deadline and deadline >= facts.today:
                  facts.note("taken_back_in_window", not_chased_n=1, not_chased_cents=int(min(taken, worth - left)))
              continue
@@ -2487,7 +2602,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
      conn = facts.conn
      if not since or not _has_table(conn, "ema_line_payments"):
          return {}
-@@ -8579,7 +9711,7 @@ def _ema_paid_back(facts: _Facts, since: dict[tuple, str]) -> dict[tuple, int]:
+@@ -8579,7 +9715,7 @@ def _ema_paid_back(facts: _Facts, since: dict[tuple, str]) -> dict[tuple, int]:
      else:
          sql = """SELECT y.posted, COALESCE(y.ins_paid, 0), COALESCE(y.in_835, 0), NULL, NULL, 0 FROM ema_line_payments y
                   WHERE y.link = ? AND substr(y.svc, 1, 10) = ? AND COALESCE(y.cpt, '') = ?"""
@@ -2496,7 +2611,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..6e1e88ba92316b4377e15da35a5161bc
      for key, first in since.items():
          links = (facts.ema.get(key) or {}).get("links") or []
          if not links or not first:
-@@ -8596,7 +9728,7 @@ def _ema_paid_back(facts: _Facts, since: dict[tuple, str]) -> dict[tuple, int]:
+@@ -8596,7 +9732,7 @@ def _ema_paid_back(facts: _Facts, since: dict[tuple, str]) -> dict[tuple, int]:
              continue
          got = sum(c for p, c in rows if c > 0) + sum(c for p, c in rows if c < 0 and p > again)
          if got > 0:

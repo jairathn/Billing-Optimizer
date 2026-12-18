@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 20:24:01 +0000
+Subject: [PATCH 8/9] A denial sized by the patient's own visit says whether
+ the payer's usual rate is thin or missing
+
+The biller read, on a denial sized by what the plan allowed the same patient's same visit, that "its usual rate rests on
+too few lines", even where the plan had no usual rate for the code at all and the figure replaced was another one (the
+middle of the year's lines, Medicare's fee, the typical amount of the class). A person checking the item looked for a
+rate that does not exist.
+
+Now the basis says how many lines a thin usual rate rests on, and where there is none, that the plan has no usual rate of
+its own for the code, beside the figure it replaced.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/detect.py             |  8 +++++-
+ tests/test_sibling_size_words.py | 46 ++++++++++++++++++++++++++++++++
+ 2 files changed, 53 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test_sibling_size_words.py
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 7ea66c97d7e437f2edeb5c99e4f0de7de0b8dc01..de0ffd90dee9f0477021b16ac1218dabd5e394fd 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -5299,7 +5299,13 @@ class Detector:
+         why = (f"what {l.get('payer_group') or 'the payer'} allowed for {code} on the same patient's visit of {x['service_date'][:10]}, "
+                f"same plan, clinician and setting{', at an office in the same state' if by_state else ''} (${amount / 100:,.2f}): "
+                "the plan's price for this service then")
+-        return amount, (f"{why}; its usual rate rests on too few lines ({basis})" if basis else why)
++        if not basis:
++            return amount, why
++        # the figure it replaced, in the words of its case: a usual rate on too few lines says how many; with none, the plan
++        # has no usual rate of its own for the code (the release review's amounts-6: a rate that does not exist was called thin)
++        if r is not None:
++            return amount, f"{why}; its usual rate rests on only {int(r.get('n') or 0)} lines ({basis})"
++        return amount, f"{why}; it has no usual rate of its own for {code} ({basis})"
+ 
+     def answered_worth(self, l, code: str, exp: int | None, basis: str) -> tuple[int | None, str]:
+         """What a line its payer answered with nothing paid is worth to that payer (K14), from what it sized at (`exp`,
+diff --git a/tests/test_sibling_size_words.py b/tests/test_sibling_size_words.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7252a4b66c6e2393d5f812829fba825ea4686361
+--- /dev/null
++++ b/tests/test_sibling_size_words.py
+@@ -0,0 +1,46 @@
++"""
++The words of a denial sized by what the plan allowed the same patient's same visit (Detector._sibling_size; the release
++review's amounts-6).
++
++The basis named the figure the sibling visit replaced and always said "its usual rate rests on too few lines", even where
++the plan has no usual rate for the code at all and the figure replaced was another one (the middle of the year's lines,
++Medicare's fee, the typical amount of the class): a person checking the item was told the payer has a thin rate that does
++not exist. The words now follow the case: a usual rate on too few lines says how many; none says there is none.
++
++Every patient, claim, payer, clinician, code and amount is invented (the builders of tests/test_list_amounts.py and
++tests/test_expected_amounts.py); each test runs detection on the server's file store and on the compact in-memory image.
++"""
++from __future__ import annotations
++
++import pytest
++
++from tests.test_expected_amounts import KINDS
++from tests.test_list_amounts import _sibling_world, _visit_item
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_thin_usual_rate_is_named_with_its_lines(tmp_path, kind):
++    """The plan's usual rate for the visit ($64.20) rests on six lines (five other patients' and the patient's own later
++    visit): the basis says so, with the count."""
++    w = _sibling_world(tmp_path, kind)
++    w.run()
++    got = _visit_item(w)
++    assert [g[:2] for g in got] == [("EM_BUNDLED_MOD25", 5835)], got
++    b = got[0][2]
++    assert "the same patient's" in b and "$58.35" in b and "its usual rate rests on only 6 lines (" in b, b
++    w.store.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_no_usual_rate_is_never_called_a_thin_one(tmp_path, kind):
++    """The plan has no line of the visit's code but the patient's own visit: no usual rate. The visit is still sized by what
++    the plan allowed the same patient's same visit ($58.35), and the basis says the plan has no usual rate of its own for
++    the code, with the figure it replaced, never that its usual rate rests on too few lines."""
++    w = _sibling_world(tmp_path, kind, usual_n=0)
++    w.run()
++    got = _visit_item(w)
++    assert [g[:2] for g in got] == [("EM_BUNDLED_MOD25", 5835)], got
++    b = got[0][2]
++    assert "the same patient's" in b and "$58.35" in b, b
++    assert "rests on" not in b and "no usual rate of its own for 99212 (" in b, b
++    w.store.close()
+-- 
+2.43.0
+

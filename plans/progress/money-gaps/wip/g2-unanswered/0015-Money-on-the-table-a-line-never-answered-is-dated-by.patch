@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 11:43:01 +0000
-Subject: [PATCH 15/26] Money on the table: a line never answered is dated by
+Subject: [PATCH 15/28] Money on the table: a line never answered is dated by
  its plan's limit as well as its payer's (NA2)
 
 The review of 7574823 found that dating a line by G8's call dropped the plan the audit read before: a plan whose

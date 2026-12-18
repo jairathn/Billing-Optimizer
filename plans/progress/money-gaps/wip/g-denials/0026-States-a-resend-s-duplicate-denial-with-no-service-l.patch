@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 18:16:01 +0000
-Subject: [PATCH 26/27] States: a resend's duplicate denial with no service
+Subject: [PATCH 26/29] States: a resend's duplicate denial with no service
  lines is read against the whole bill, as detection reads it (GD2-A)
 
 What the biller saw: the payer denied a visit's line on the bill's first submission and paid a

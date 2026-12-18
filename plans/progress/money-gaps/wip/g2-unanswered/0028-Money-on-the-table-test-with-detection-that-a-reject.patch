@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 20:19:33 +0000
+Subject: [PATCH 28/28] Money on the table: test with detection that a
+ rejection older than the claim's own submission date stays on the table (NA2,
+ NEW-4)
+
+The review read from the code that a claim EMA's charge export gives a submission date of Feb 1 and no status word, beside
+an A/R and Production that called it Rejected on Jan 25, is read two ways. A probe with real detection confirms it on the
+file store, the compact store and its image. Detection's exports' path finds no export status to compare, so it takes the
+A/R's Rejected for the newest word and lists the claim rejected before the payer, dated by the limit: on Jun 10 its item
+has expired. The audit reads the rejection as older than the claim's own send of Feb 1, inside the limit, so the payer
+has the claim: a gap of $80 to Apr 5, 2028 that names the expired item.
+
+The audit's reading is the one that keeps money the payer still owes in sight, so it stays, and the test now holds it:
+the line runs to 2028 and names detection's item, a gap while that item has expired and listed once detection's report
+check reads the claim's own submission date. With a status word in the export (Payment Pending) both agree and the line
+is listed by its NO_ANSWER item. The lasting fix is detection's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ tests/test_audit_unanswered_more.py | 50 +++++++++++++++++++++++++++++
+ 1 file changed, 50 insertions(+)
+
+diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
+index 7d7e6a5d96fdec9106082b01ce09bd98424e5fc0..c4e63956537fc5482428831b97d4d3cd030d85fe 100644
+--- a/tests/test_audit_unanswered_more.py
++++ b/tests/test_audit_unanswered_more.py
+@@ -1460,6 +1460,56 @@ def test_side_by_side_NA2_a_print_batch_of_a_newer_submission_beside_an_older_se
+     assert o["row"]["gap_n"] == 0
+ 
+ 
++@pytest.mark.parametrize("export_says", [None, "Payment Pending"])
++def test_side_by_side_NA2_a_rejection_older_than_the_claims_own_submission_date_in_the_exports_stays_on_the_table(
++        w, export_says):
++    """Anthem claim ZZ00T0394C001 (99213 $150, service Jan 5, 2026, charged Jan 6) went out on Jan 8 (its 837). Production
++    (as of Jan 20) and the A/R (as of Jan 25) call it Rejected. EMA's charge export of Feb 5 gives the claim a submission
++    date of Feb 1, after that rejection, with the status `export_says`; no Claim & Claim Status export, and no answer. The
++    claim went out again on Feb 1, inside its limit, so the payer has it: the audit counts the line as money never
++    answered to Apr 5, 2028, and never past its window on Apr 5, 2026.
++    With Payment Pending, detection agrees: the exports' path (P1) lists NO_ANSWER and the line is listed by it. With no
++    status word, P1's report check finds no export status to compare (NEW-4): it reads the A/R's Rejected of Jan 25 as
++    newer than the export of Feb 5 and lists the claim rejected before the payer, dated by the limit, so on Jun 10 its item
++    has expired. The audit then counts a gap of $80 to 2028 that names that expired item: the money stays loud. Dating the
++    line by the limit would hide money the payer still owes. The lasting fix is in P1's report check (a report status no
++    newer than the claim's own submission date is a claim sent again since), and once it is made the line is listed."""
++    from tests.test_837_sends import clm837, send
++    from tests.test_workable import ema
++    s, lk = w.s, F.link_no(394)
++    cid = F.claim_id(394)
++    usual_835(s, "99213", 80, 150, base=910)
++    send(s, w.d, [clm837(cid, [("99213", "150.00", "20260105")], who=F.x12_name(0))], "20260108")
++    wiring.remit(s, trace=F.check_no(974), paid_on="2026-06-01",
++                 claims=[{"pcn": F.claim_id(974), "lines": [("2026-05-01", "99213", 150, 80, [("CO", "45", 70)])]}])
++    c = s.conn
++    ema(c, cid, cpt="99213", service_date="2026-01-05", bill_created="2026-01-06", charges_cents=15000,
++        claim_submission_date="2026-02-01", claim_status=export_says, source_sha256="charges-0205")
++    c.execute("INSERT INTO ema_sources (source_name, sha256, family, created_at, rows, recorded_at) VALUES (?,?,?,?,?,?)",
++              ("Encounter & Charge Lines 02-05.xlsx", "charges-0205", "charge_lines", "2026-02-05T08:00:00", 1, "2026-02-05T09:00:00"))
++    c.commit()
++    rows = [wiring.charge(lk, cpt="99213", amount=150, svc=D(2026, 1, 5), posted=D(2026, 1, 6), payer="Anthem", primary="Anthem",
++                          status="Rejected")]
++    rows += other_activity(D(2026, 1, 20), base=1760, svc=D(2025, 12, 1))
++    ar = [F.ar_row(claim=cid, link=lk, status="Rejected", current=150, aging=D(2026, 1, 25), svc=D(2026, 1, 5), primary="Anthem")]
++    w.load(rows, ar)
++    w.load(other_activity(D(2026, 6, 1), base=1770))
++    got = ec.claim_statuses(s.conn, links=[lk])[lk]
++    assert (got["class"], got["as_of"][:10]) == ("rejected", "2026-01-25"), got
++    w.run("2026-06-10")
++    o = observe(w, "2026-06-10")
++    it = [x for x in claim_items(o) if x["ema_link"] == lk or (x["pcn"] or "").startswith("ZZ00T0394")]
++    assert len(it) == 1, it
++    ln = line(o, "ZZ00T0394|2026-01-05|99213")
++    assert (ln["deadline"], ln["cents"], ln["finding_id"]) == ("2028-04-05", 8000, it[0]["finding_id"]), ln
++    if export_says:
++        assert (it[0]["signal"], it[0]["work_state"], ln["list"]) == ("NO_ANSWER", "work_now", "listed"), (it, ln)
++    else:
++        # listed once P1's report check reads the claim's own submission date; a gap naming its item until then
++        assert ln["list"] in ("gap", "listed"), ln
++        assert ln["list"] == "listed" or it[0]["work_state"] == "expired", (it, ln)
++
++
+ @pytest.mark.parametrize("ar_as_of,signal", [(D(2026, 1, 25), "REJECTED_PRE_PAYER"), (D(2026, 6, 5), "NOT_SENT")])
+ def test_side_by_side_NA2_a_claim_of_the_exports_path_that_a_newer_report_calls_not_sent_keeps_the_limit(w, ar_as_of, signal):
+     """The other side of the 837 pass's rule above: Anthem claim ZZ00T0396C001 (99213 $150, service Jan 5, 2026, charged
+-- 
+2.43.0
+

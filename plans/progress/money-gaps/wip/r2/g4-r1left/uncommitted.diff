@@ -1,103 +1,57 @@
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index ad6e0211b645848d0b984093edc9972896d764aa..5ef04cce492dc63218d2fc4db5e989db48e45c8e 100644
+index 5ef04cce492dc63218d2fc4db5e989db48e45c8e..b8a17f58089ccfa886c39327037f5e0ac47fe56f 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -655,7 +655,7 @@ The owner's policy of Nov 28, 2026, when turned on: skin substitutes are not pur
- The rules apply it at every analysis. An item is set aside when its money is a skin substitute product's (HCPCS Q4100 to Q4999 or A2000 to A2999; never
- Q40xx casting supplies or C9xxx codes), or an application code's (15271 to 15278) on a bill that carries a product on the
- same day, and its work is getting money back: a denial, a short payment, a rate pattern on products only. These stay where
--they are: a credit, a refund, a takeback, a payment to post, a denial the patient already paid (appeal it or refund the
-+they are: a credit (a patient's credit on a claim no payer answered too: refund it or apply it), a refund, a takeback, a payment to post, a denial the patient already paid (appeal it or refund the
- patient), an item someone started, sent, let go or faxed, an item someone worked or decided in EMA (an appeal or a
- corrected claim sent, a call, a billing note, a follow-up date, a decision not to appeal), and an item already done or
- expired (one lost to its deadline before stays lost).
-diff --git a/remitwatch/states.py b/remitwatch/states.py
-index d835754e789655577aa0abd81ffa30116e568a4c..fc74ed45040ebbe745b84016755e85e6c1a992ce 100644
---- a/remitwatch/states.py
-+++ b/remitwatch/states.py
-@@ -310,9 +310,10 @@ SKIN_NOT_RECOVERY = (frozenset({"CREDIT_BALANCE", "TAKEBACK", "FEE_SKIM", "REMIT
-                      | (frozenset(CONTRACT) - frozenset(WINDOWED_CONTRACT)))
- # the states whose next step is a refund to a payer or a patient, or a posting in EMA: what the practice may owe back is
- # never the policy's (patient_paid_co: the patient paid a denial the payer put on the practice, so it is appealed or the
--# patient is refunded; not pursuing the appeal leaves the refund owed)
-+# patient is refunded; not pursuing the appeal leaves the refund owed; patient_side_credit: the patient paid more than the
-+# charge on a claim no payer answered, a credit to refund or apply, the release review's critic-4)
- SKIN_OWE_RULES = frozenset({"credit_refund", "credit_unposted_takeback", "credit_posting_gap", "possible_overpayment", "post_payment", "patient_paid_co",
--                            "overpaid_wait", "overpaid_refund"})
-+                            "overpaid_wait", "overpaid_refund", PATIENT_SIDE_CREDIT_RULE})
- # C04 of the review of 2026-12-01: money a payment's claims show paid too much (paid twice, or backed out of EMA by a person)
- # waits this long from the day it was known for the payer to take it back, then is listed as a refund to decide. The owner's
- # question (whether a person's backing out always means a refund is sent) is open: this is the default until answered
-diff --git a/tests/test_audit_medicaid_second_denial.py b/tests/test_audit_medicaid_second_denial.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..3dec0267b097145b394071ee7f769310733553d5
---- /dev/null
-+++ b/tests/test_audit_medicaid_second_denial.py
-@@ -0,0 +1,64 @@
-+"""
-+The self-audit's rule for a second payer's denial in its 835 (selfcheck._second_denials) when the second payer is Medicaid
-+(the release review's audit-2).
-+
-+Medicaid as the second payer pays the share the first payer left only up to its own rate (the answer key's R3). The
-+write-off rule reads it so (selfcheck._cov_auto_writeoffs, AW8 (ii)), and detection's C5 lists none of these denials
-+(second_payer_medicaid). The 835 rule valued Medicaid's denial at the whole share the first payer left, whatever Medicaid's
-+rate: a first payer that paid $90 on a visit Medicaid pays $50 for left $30 that Medicaid owes nothing of, and the audit
-+showed it as $30 on the table, a gap no item can hold. The two audit rules gave the same money two answers, by whether EMA
-+wrote it off or the 835 showed it. It now counts as the write-off rule does: Medicaid's usual payment less what came in, and
-+with no Medicaid rate on file for the code, counted apart with its charge.
-+
-+Every claim, payer and amount is invented (tests/test_selfcheck.py's builders); each test runs on the server's file store,
-+the compact in-memory store and a serialized store image (the kind fixture).
-+"""
-+from __future__ import annotations
-+
-+import pytest
-+
-+from tests.test_audit_money_rules import AFTER, SVC2, _denied_lines, _env, audit, kind, usual  # noqa: F401
-+from tests.test_selfcheck import ema_line, payment, remit
-+
-+KYM = dict(payer="KENTUCKY MEDICAID", payer_id="KYM01")
-+
-+
-+def _medicaid_second_world(c, medicaid_rate: float | None) -> None:
-+    """Bill 961's 99213: the primary (Testcare) paid $90 on Sep 1, leaving $30 coinsurance (PR-2) for the second payer on
-+    file, Kentucky Medicaid, which answered on Sep 20 with nothing paid (CO-16, information missing, on the $30; OA-23 on
-+    the primary's part). EMA posted the $90 and holds $30 open. medicaid_rate: Medicaid's usual payment for the code (its
-+    own paid lines), or None for no Medicaid line of the code on file."""
-+    usual(c)
-+    if medicaid_rate is not None:
-+        usual(c, paid=medicaid_rate, start=500, **KYM)
-+    remit(c, "2026-09-01", "ZZ00T0961C001", [("99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], SVC2)], method="NON")
-+    remit(c, "2026-09-20", "ZZ00T0961C001", [("99213", 150, 0, [("OA", "23", 120), ("CO", "16", 30)], SVC2)], status="2",
-+          cfi="MC", method="NON", **KYM)
-+    ema_line(c, 961, svc=SVC2, cpt="99213", bill="ZZ00T0961", secondary_payer="KENTUCKY MEDICAID", ins_paid=9000, balance=3000,
-+             last_ins_paid="2026-09-05", status_class="pending", first_charge_posted="2026-08-21")
-+    payment(c, 961, "2026-09-05", 9000, svc=SVC2, cpt="99213", in_835=1)
-+
-+
-+@pytest.mark.parametrize("rate,cents", [(50, 0), (105, 1500), (150, 3000)], ids=["below_what_came_in", "above_it", "above_the_share"])
-+def test_medicaids_denial_as_the_second_payer_counts_up_to_its_rate(kind, rate, cents):
-+    """Medicaid's usual payment $50, under the $90 the first payer paid: Medicaid owes nothing, no line. $105: it owes $15
-+    of the $30 share. $150: the whole $30 share (never more than the share)."""
-+    c = kind.conn
-+    _medicaid_second_world(c, rate)
-+    kind.reopen()
-+    a = audit(kind.conn, AFTER)
-+    lines = _denied_lines(kind.conn)
-+    assert a["totals"]["on_table_cents"] == cents, (a["totals"]["on_table_cents"], lines)
-+    assert lines == ([("ZZ00T0961|2026-08-20|99213", "denial_in_window", cents)] if cents else []), lines
-+
-+
-+def test_with_no_medicaid_rate_on_file_the_denial_is_counted_apart_with_its_charge(kind):
-+    """No Medicaid line of the code on file: what Medicaid owes is not known. The line is counted apart in the denials' row
-+    with its charge, never a gap sized by a guess and never dropped, as the write-off rule counts it."""
-+    c = kind.conn
-+    _medicaid_second_world(c, None)
-+    kind.reopen()
-+    a = audit(kind.conn, AFTER)
-+    assert a["totals"]["on_table_cents"] == 0 and _denied_lines(kind.conn) == [], _denied_lines(kind.conn)
-+    d = a["rows"]["denials"]
-+    assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (1, 15000), d
+@@ -275,8 +275,10 @@ never sent, has no answer of the plan's to check: it gets no such words and is f
+ none of the plan's answers paid more only where every answer of the plan's on file was read against its rate; otherwise
+ it says how many were not read, and why. An answer whose service has no answer of the payer before it on file (what that
+ payer paid is in EMA only, say) cannot be read against the rate. Where the figure is $0, the Data tab's "Running on its
+-own" panel counts these claims with their shares' dollars, as claims kept on the list for a check (meta ema:wiring,
+-open_claim_medicaid_nothing_owed), and Ask reads the same count. A claim that a payment already on file covers (another
++own" panel counts these claims with their shares' dollars, as claims kept on the list for a check, and Ask reads the same
++count. It counts the ones still on Work now, as their states left them: a claim a person let go, or one expired or
++decided, is not counted. Detection also keeps how many such claims it found (meta ema:wiring,
++open_claim_medicaid_nothing_owed). A claim that a payment already on file covers (another
+ payer's, or the plan's own on an earlier submission of the bill) is not listed, and none of the rule's counts takes it
+ in. Where the figure covers the whole share, the item is the share, the same on the list and in the drawer, never the
+ claim at the group's rates: its lines and their basis are the plan's own figures, and its hint shows each service's
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 5be350a5b7c42716e49b95aa879c6dd8023ab3b8..784d10c96bf685ad5bca791e3887b430bc13fc41 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -10105,12 +10105,26 @@ def second_payer_past_limit(conn: sqlite3.Connection) -> dict | None:
+ def medicaid_nothing_owed(conn: sqlite3.Connection) -> dict | None:
+     """The claims to a Medicaid plan as a later payer on which the newest analysis found nothing owed: the plan's own rate
+     less what the payers before it paid is $0 on every service, and its own answers as a later payer show it pays so
+-    (detection's _emit_open_claim: meta ema:wiring counts open_claim_medicaid_nothing_owed and its _cents, the shares those
+-    claims carry). Release 1 takes none of them off the list (the lead's decision of 14 Dec 2026): each stays listed for a
+-    person to check the plan's answer, and the Data tab's panel counts them with their dollars as claims kept for that
+-    check (the review of 11 Dec 2026, F5, and the second review's R2-3). {'n', 'cents'}, or None when there is none. Read
+-    from meta, so the dashboard's copy shows it too."""
+-    return _wiring_count(conn, "open_claim_medicaid_nothing_owed")
++    (detection's _emit_open_claim: the item's evidence medicaid_check_first, its owed_cents $0). Release 1 takes none of
++    them off the list (the lead's decision of 14 Dec 2026): each stays listed for a person to check the plan's answer, and
++    the Data tab's panel counts them with their dollars (the shares those claims carry) as claims kept for that check (the
++    review of 11 Dec 2026, F5, and the second review's R2-3). Read from the items as their states left them, the ones on
++    Work now that no person closed since: detection counted each claim as it emitted it, before its state was decided, so a
++    claim a person let go, or one expired or decided, stayed counted (the release review's patient-2). {'n', 'cents'}, or
++    None when there is none. The dashboard's copy holds the items, so it shows the same."""
++    cols = _findings_ok(conn)
++    if not {"work_state", "evidence", "status"} <= cols:
++        return None
++    stale = "COALESCE(stale, 0) = 0 AND " if "stale" in cols else ""
++    size = "COALESCE(shortfall_cents, 0)" if "shortfall_cents" in cols else "0"
++    n, cents = conn.execute(
++        f"""SELECT COUNT(*), COALESCE(SUM(MAX(0, COALESCE(json_extract(evidence, '$.medicaid_check_first.share_cents'),
++                                                          json_extract(evidence, '$.medicaid_check_first.size_cents'), {size}))), 0)
++            FROM findings
++            WHERE {stale}work_state = 'work_now' AND status NOT IN ('resolved', 'lost', 'dismissed')
++              AND instr(evidence, '"medicaid_check_first"') > 0
++              AND json_extract(evidence, '$.medicaid_check_first.owed_cents') <= 0""").fetchone()
++    return {"n": int(n), "cents": int(cents or 0)} if n else None
+ 
+ 
+ def _wiring_count(conn: sqlite3.Connection, name: str) -> dict | None:
 diff --git a/tests/test_corrected_change_alone.py b/tests/test_corrected_change_alone.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..d59025d94a20ca1d3a1d253aea23bd84becbe8b0
@@ -386,217 +340,3 @@ index 0000000000000000000000000000000000000000..002d4abdeebafe53d64ccb9bb9ea9ffb
 +    nxt = story.explain(s.conn, got["finding_id"], today="2026-11-24")["next_step"]
 +    assert nxt["expected_cents"] == 12000 and "CO-45" not in (nxt.get("expected_basis") or ""), nxt.get("expected_basis")
 +    s.close()
-diff --git a/tests/test_rule_files_cover_the_deciding_modules.py b/tests/test_rule_files_cover_the_deciding_modules.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..293072348f8a99d3046babff21fe76f6be910991
---- /dev/null
-+++ b/tests/test_rule_files_cover_the_deciding_modules.py
-@@ -0,0 +1,60 @@
-+"""
-+The files whose rules a run applies (detect.RULE_FILES, hashed into DETECT_VERSION): a change to any of them analyses the
-+archive again once (the release review's critic-5).
-+
-+A module that decides what detection stores (a state, a size, a rank) and is not among them can change with no new analysis:
-+neither host analyses again until a feed brings new data, and the stored states and ranks stay as the old code left them.
-+hindsight.py (the states' last fallback), mistakes.py (a person's report in force), selfcheck.py (the ranking detection's save
-+writes), x12_837.py (the claims sent, read by the states and by detection), mpfs.py (Medicare's fee, which sizes denials),
-+fax.py (which payer groups hold many insurers, read by the states), actions.py (the owner's codes and the kinds of a person's
-+records the states read) and results.py (which actors are the software's own, never a person's) were not.
-+
-+Every module detect.py or states.py imports is either among the rule files or named below as one that decides nothing
-+detection stores, so a new import has to be placed on one side or the other.
-+"""
-+from __future__ import annotations
-+
-+import ast
-+import os
-+
-+from remitwatch import detect
-+
-+HERE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "remitwatch")
-+
-+# modules detect.py and states.py import that decide nothing detection stores: plumbing and the provider tables
-+NOT_RULES = {
-+    "store": "the store itself",
-+    "runtime": "which host this is and the practice's day",
-+    "runlog": "the run's logs and the scrubber",
-+    "repair": "the self-repair registry",
-+    "activity": "the provider tables, refreshed after the analysis from what it stored",
-+}
-+
-+
-+def _imports(name: str) -> set[str]:
-+    """The remitwatch modules a module imports (relative imports, at the top or inside a function)."""
-+    mods = {f[:-3] for f in os.listdir(HERE) if f.endswith(".py")}
-+    tree = ast.parse(open(os.path.join(HERE, name + ".py"), encoding="utf-8").read())
-+    out: set[str] = set()
-+    for n in ast.walk(tree):
-+        if isinstance(n, ast.ImportFrom) and n.level == 1:
-+            out |= {n.module.split(".")[0]} if n.module else {a.name for a in n.names}
-+    return out & mods
-+
-+
-+def test_the_modules_that_decide_what_detection_stores_are_rule_files():
-+    assert {"hindsight.py", "mistakes.py", "selfcheck.py", "x12_837.py", "mpfs.py", "fax.py", "actions.py", "results.py"} \
-+        <= set(detect.RULE_FILES), detect.RULE_FILES
-+
-+
-+def test_every_module_detect_and_states_import_is_a_rule_file_or_named_as_none():
-+    rules = {os.path.splitext(f)[0] for f in detect.RULE_FILES if f.endswith(".py")}
-+    for name in ("detect", "states"):
-+        unplaced = sorted(_imports(name) - rules - set(NOT_RULES))
-+        assert not unplaced, (name, unplaced)
-+
-+
-+def test_every_rule_file_is_on_disk_and_moves_the_version():
-+    for f in detect.RULE_FILES:
-+        assert os.path.exists(os.path.join(HERE, f)), f
-+    assert detect.DETECT_VERSION.endswith("-" + detect._rules_hash())
-diff --git a/tests/test_sibling_size_words.py b/tests/test_sibling_size_words.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..7252a4b66c6e2393d5f812829fba825ea4686361
---- /dev/null
-+++ b/tests/test_sibling_size_words.py
-@@ -0,0 +1,46 @@
-+"""
-+The words of a denial sized by what the plan allowed the same patient's same visit (Detector._sibling_size; the release
-+review's amounts-6).
-+
-+The basis named the figure the sibling visit replaced and always said "its usual rate rests on too few lines", even where
-+the plan has no usual rate for the code at all and the figure replaced was another one (the middle of the year's lines,
-+Medicare's fee, the typical amount of the class): a person checking the item was told the payer has a thin rate that does
-+not exist. The words now follow the case: a usual rate on too few lines says how many; none says there is none.
-+
-+Every patient, claim, payer, clinician, code and amount is invented (the builders of tests/test_list_amounts.py and
-+tests/test_expected_amounts.py); each test runs detection on the server's file store and on the compact in-memory image.
-+"""
-+from __future__ import annotations
-+
-+import pytest
-+
-+from tests.test_expected_amounts import KINDS
-+from tests.test_list_amounts import _sibling_world, _visit_item
-+
-+
-+@pytest.mark.parametrize("kind", KINDS)
-+def test_a_thin_usual_rate_is_named_with_its_lines(tmp_path, kind):
-+    """The plan's usual rate for the visit ($64.20) rests on six lines (five other patients' and the patient's own later
-+    visit): the basis says so, with the count."""
-+    w = _sibling_world(tmp_path, kind)
-+    w.run()
-+    got = _visit_item(w)
-+    assert [g[:2] for g in got] == [("EM_BUNDLED_MOD25", 5835)], got
-+    b = got[0][2]
-+    assert "the same patient's" in b and "$58.35" in b and "its usual rate rests on only 6 lines (" in b, b
-+    w.store.close()
-+
-+
-+@pytest.mark.parametrize("kind", KINDS)
-+def test_no_usual_rate_is_never_called_a_thin_one(tmp_path, kind):
-+    """The plan has no line of the visit's code but the patient's own visit: no usual rate. The visit is still sized by what
-+    the plan allowed the same patient's same visit ($58.35), and the basis says the plan has no usual rate of its own for
-+    the code, with the figure it replaced, never that its usual rate rests on too few lines."""
-+    w = _sibling_world(tmp_path, kind, usual_n=0)
-+    w.run()
-+    got = _visit_item(w)
-+    assert [g[:2] for g in got] == [("EM_BUNDLED_MOD25", 5835)], got
-+    b = got[0][2]
-+    assert "the same patient's" in b and "$58.35" in b, b
-+    assert "rests on" not in b and "no usual rate of its own for 99212 (" in b, b
-+    w.store.close()
-diff --git a/tests/test_skin_policy_patient_credit.py b/tests/test_skin_policy_patient_credit.py
-new file mode 100644
-index 0000000000000000000000000000000000000000..fab9af2854578d1e02dd21da0d810ad7a77ba4d1
---- /dev/null
-+++ b/tests/test_skin_policy_patient_credit.py
-@@ -0,0 +1,90 @@
-+"""
-+A patient's credit on a skin substitute claim under the owner's skin substitute policy (the release review's critic-4).
-+
-+The owner's policy accepts a covered item whose work is getting money back ("Not pursued"), and never one whose next step is
-+a refund or a posting (states.SKIN_OWE_RULES): what the practice may owe back is never the owner's to let go. A claim no
-+payer answered that EMA holds on the patient's side only, where the patient paid more than the charge, is a check of the
-+patient's account (states.PATIENT_SIDE_CREDIT_RULE: refund the credit or apply it), at $0 from the payer. That rule was not
-+among the owed-back rules, so with the policy on the claim for a skin substitute product was accepted as not pursued, its
-+label told the practice to let it go, and the patient's credit was never refunded or applied.
-+
-+Every patient, claim, payer, code and amount is invented (tests/ema_fixtures.py and the builders of tests/test_sweep_fix3.py
-+and tests/test_list_paid_by_patient.py); each test runs detection on the server's file store and on the compact in-memory
-+image the serverless site builds.
-+"""
-+from __future__ import annotations
-+
-+import datetime as dt
-+
-+import pytest
-+
-+from remitwatch import actions, flags, states, story
-+from tests import ema_fixtures as F
-+from tests.test_837_sends import send
-+from tests.test_fx_837 import clm837
-+from tests.test_sweep_fix3 import _env, brief, items, kind, later, ln, load, remit, run, world  # noqa: F401
-+
-+D = dt.date
-+SVC = D(2026, 3, 2)                     # the visit, before the owner's decision; the run after it
-+TODAY = "2026-12-10"
-+PRODUCT = "Q4186"                       # a skin substitute product (HCPCS Q4100 to Q4999)
-+
-+
-+def credit_world(store, lg, tmp_path, *, n: int, code: str, paid=(120.00, 110.00), charge_=212.40, adj=4.40) -> str:
-+    """The practice sent claim n (one `code` line of `charge_`) to Blue Cross five days after the visit; no payer answered
-+    it, and the payer's remittances of other claims reach well past its due day. EMA holds no claim for the visit: its
-+    Production postings carry the service on the patient's side only, with no claim link: the charge, the patient's
-+    payments `paid` and `adj` taken off their balance. With the defaults the patient paid $230.00 and had $4.40 taken off
-+    against $212.40: a credit of $22.00 the patient may be owed back. Returns the claim id."""
-+    cid = F.claim_id(n)
-+    last, first = F.x12_name(0)
-+    send(store, tmp_path, [clm837(cid, [(code, f"{charge_:.2f}", SVC.strftime("%Y%m%d"))], payer=("BLUE CROSS TEST", "BCBS1"),
-+                                  subscriber=(last, first, F.PATIENTS[0][1].strftime("%Y%m%d")))],
-+         (SVC + dt.timedelta(days=5)).strftime("%Y%m%d"))
-+    for k, d in enumerate((45, 130, 230)):
-+        remit(store, trace=f"7743{n:02d}{k}", paid_on=(SVC + dt.timedelta(days=d)).isoformat(), claims=[
-+            {"pcn": F.claim_id(n * 100 + k * 10 + i),
-+             "lines": [ln("99214", 212.40, 105.00, [("CO", "45", 107.40)], svc=(SVC + dt.timedelta(days=d - 20)).isoformat(),
-+                          allowed=105.00)]}
-+            for i in range(5)])
-+    after = lambda d: SVC + dt.timedelta(days=d)      # noqa: E731
-+    rows = [F.production_row(payer="Patient", link=None, cpt=code, svc=SVC, posted=after(4), charges=charge_)]
-+    for d, cents in zip((60, 150), paid):
-+        rows.append(F.production_row(payer="Patient", link=None, cpt=code, svc=SVC, posted=after(d), pat_paid=cents))
-+    if adj:
-+        rows.append(F.production_row(payer="Patient", link=None, cpt=code, svc=SVC, posted=after(60), pat_adj=adj))
-+    rows.append(later(SVC, after(240)))
-+    load(store, lg, tmp_path, rows)
-+    return cid
-+
-+
-+def the_item(store, cid):
-+    got = [r for r in items(store, "NO_ANSWER") if r["patient_control_number"] == cid]
-+    assert len(got) == 1, brief(items(store))
-+    return got[0]
-+
-+
-+def owner_turns_it_on(conn) -> None:
-+    assert actions.apply(conn, {"kind": "skin_policy", "on": True, "actor": states.SKIN_BY, "at": "2026-11-28T15:00:00+00:00"}) is True
-+    conn.commit()
-+
-+
-+@pytest.mark.parametrize("code", [PRODUCT, "99214"], ids=["skin_product", "visit"])
-+def test_a_patients_credit_on_a_skin_substitute_claim_stays_a_refund_to_check_under_the_policy(world, tmp_path, code):
-+    """With the owner's policy on, the claim for a skin substitute product held on the patient's side with a $22.00 credit
-+    stays in Work now as the check of the patient's account (refund it or apply it), as the same claim for a visit does: its
-+    label says to work it as usual (owed back), never to let it go, and the drawer gives the refund step, not Not pursued."""
-+    store, lg = world
-+    owner_turns_it_on(store.conn)
-+    cid = credit_world(store, lg, tmp_path, n=47 if code == PRODUCT else 48, code=code)
-+    run(store, TODAY)
-+    r = the_item(store, cid)
-+    assert (r["work_state"], r["state_rule"], r["shortfall_cents"]) == ("work_now", "patient_side_credit", 0), \
-+        (r["work_state"], r["state_rule"], r["state_basis"])
-+    assert r["state_basis"].startswith("A credit of $22.00 on the patient's side"), r["state_basis"]
-+    assert bool(states.skin_kind(r)) == (code == PRODUCT), states.skin_kind(r)
-+    if code == PRODUCT:
-+        assert states.skin_owed(r) and flags._owed(r), r["state_rule"]  # the label's words and its flag: work it as usual
-+    store.conn.row_factory = None
-+    nxt = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
-+    assert nxt["route"] == "decide" and nxt["action"].startswith("Refund or apply the patient's credit of $22.00"), nxt["action"]

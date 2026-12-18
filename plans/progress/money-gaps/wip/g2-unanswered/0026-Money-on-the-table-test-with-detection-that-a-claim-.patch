@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 18:22:03 +0000
-Subject: [PATCH 26/26] Money on the table: test with detection that a claim of
+Subject: [PATCH 26/28] Money on the table: test with detection that a claim of
  the exports' path EMA calls not sent keeps the limit (NA2, NEW-1)
 
 The review of the 837 pass's rule read, without a probe, that the exports' path lists a claim a newer report calls not

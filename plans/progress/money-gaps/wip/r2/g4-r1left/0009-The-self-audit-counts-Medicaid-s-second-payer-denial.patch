@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 20:32:03 +0000
+Subject: [PATCH 9/9] The self-audit counts Medicaid's second-payer denial in
+ an 835 only up to Medicaid's own rate
+
+The Results figures showed money on the table no item could hold: when Medicaid, as the second payer, denied on its
+remittance a share the first payer left, the audit counted the whole share, though Medicaid pays only up to its own rate
+and owed nothing where the first payer had already paid more. The same money written off by EMA's posting rule was
+already counted up to Medicaid's rate, so the two audit rules disagreed by where the denial showed.
+
+Now the 835 rule reads it as the write-off rule does: Medicaid's usual payment less what the first payer and any later
+payer paid, never more than the share, and nothing where that is zero. With no Medicaid rate on file for the code, the
+line is counted apart in the denials' row with its charge (inside its window, when no item holds it), never sized by a
+guess and never dropped.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/selfcheck.py                    | 18 +++++-
+ tests/test_audit_medicaid_second_denial.py | 64 ++++++++++++++++++++++
+ 2 files changed, 81 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test_audit_medicaid_second_denial.py
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..5be350a5b7c42716e49b95aa879c6dd8023ab3b8 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6782,7 +6782,9 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
+     """A second payer's denial of the share the first payer left it (its newest answer pays nothing with a denial reason:
+     CO-16, information missing, for one): money to collect from that payer, worth the patient's share the first payer's
+     newest answer moved (PR 1-3) less what any later payer paid (in an 835, or EMA's insurance money beyond the first
+-    payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
++    payer's), dated by the second payer's window from its answer. Medicaid as the second payer owes no more than its own
++    usual payment less what the first payer and any later payer paid, as the write-off rule reads it (the answer key's R3),
++    and with no Medicaid rate on file for the code the line is counted apart with its charge (medicaid_second). Nothing when the first payer denied the service itself
+     (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. The owner's acceptance
+     of the second payer's policy for the code holds it when its evidence named every reason of the lines that answer
+     denied (`said`: {(service, answer day, claim): reasons}; _Facts.policy_holds)."""
+@@ -6810,13 +6812,27 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
+         if not deadline:
+             continue
+         cents = max(0, min(int(charge), share - max(0, got)))
++        # Medicaid as the second payer pays the share the first payer left only up to its own rate (the answer key's R3), as
++        # the write-off rule reads it (_cov_auto_writeoffs, medicaid_second): its usual payment less what the first payer and
++        # any later payer paid, and with no Medicaid rate on file for the code what it owes is not known (the release
++        # review's audit-2: the whole share was money on the table though Medicaid owed none of it)
++        usual = facts.usual.get((grp, key[2])) if kind == "medicaid" else None
++        if usual:
++            cents = max(0, min(cents, int(usual) - first_paid - max(0, got)))
+         if cents <= 0:
+             continue
+         ln = _line_held(idx, {"key": "|".join(key), "category": "denial_in_window", "reason": str(carc), "payer_group": grp,
+                               "month": key[1][:7], "cents": cents, "deadline": deadline,
++                              "sized": kind != "medicaid" or bool(usual), "charge_cents": int(charge),
+                               "denied_on": str(paid_on or "")[:10]})
+         if ln["held"] is None and facts.policy_holds(grp, key[2], key[1], (said or {}).get((key, str(paid_on), ck)) or (carc,)):
+             ln["held"] = "reason"               # the owner accepted the second payer's policy for the code: the owner decided
++        if ln["held"] is None and not ln["sized"] and deadline >= facts.today:
++            # no Medicaid rate to say what is left: counted apart in the row with its charge, never sized by a guess and never
++            # dropped (C5 lists none of these); one an item holds keeps that holding, and one past its window is counted past
++            # its window with its charge, as any line is
++            facts.note("denial_in_window", medicaid_second_n=1, medicaid_second_charge_cents=int(charge))
++            continue
+         ln = facts.dated(ln)
+         if ln:
+             out.append(ln)
+diff --git a/tests/test_audit_medicaid_second_denial.py b/tests/test_audit_medicaid_second_denial.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3dec0267b097145b394071ee7f769310733553d5
+--- /dev/null
++++ b/tests/test_audit_medicaid_second_denial.py
+@@ -0,0 +1,64 @@
++"""
++The self-audit's rule for a second payer's denial in its 835 (selfcheck._second_denials) when the second payer is Medicaid
++(the release review's audit-2).
++
++Medicaid as the second payer pays the share the first payer left only up to its own rate (the answer key's R3). The
++write-off rule reads it so (selfcheck._cov_auto_writeoffs, AW8 (ii)), and detection's C5 lists none of these denials
++(second_payer_medicaid). The 835 rule valued Medicaid's denial at the whole share the first payer left, whatever Medicaid's
++rate: a first payer that paid $90 on a visit Medicaid pays $50 for left $30 that Medicaid owes nothing of, and the audit
++showed it as $30 on the table, a gap no item can hold. The two audit rules gave the same money two answers, by whether EMA
++wrote it off or the 835 showed it. It now counts as the write-off rule does: Medicaid's usual payment less what came in, and
++with no Medicaid rate on file for the code, counted apart with its charge.
++
++Every claim, payer and amount is invented (tests/test_selfcheck.py's builders); each test runs on the server's file store,
++the compact in-memory store and a serialized store image (the kind fixture).
++"""
++from __future__ import annotations
++
++import pytest
++
++from tests.test_audit_money_rules import AFTER, SVC2, _denied_lines, _env, audit, kind, usual  # noqa: F401
++from tests.test_selfcheck import ema_line, payment, remit
++
++KYM = dict(payer="KENTUCKY MEDICAID", payer_id="KYM01")
++
++
++def _medicaid_second_world(c, medicaid_rate: float | None) -> None:
++    """Bill 961's 99213: the primary (Testcare) paid $90 on Sep 1, leaving $30 coinsurance (PR-2) for the second payer on
++    file, Kentucky Medicaid, which answered on Sep 20 with nothing paid (CO-16, information missing, on the $30; OA-23 on
++    the primary's part). EMA posted the $90 and holds $30 open. medicaid_rate: Medicaid's usual payment for the code (its
++    own paid lines), or None for no Medicaid line of the code on file."""
++    usual(c)
++    if medicaid_rate is not None:
++        usual(c, paid=medicaid_rate, start=500, **KYM)
++    remit(c, "2026-09-01", "ZZ00T0961C001", [("99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], SVC2)], method="NON")
++    remit(c, "2026-09-20", "ZZ00T0961C001", [("99213", 150, 0, [("OA", "23", 120), ("CO", "16", 30)], SVC2)], status="2",
++          cfi="MC", method="NON", **KYM)
++    ema_line(c, 961, svc=SVC2, cpt="99213", bill="ZZ00T0961", secondary_payer="KENTUCKY MEDICAID", ins_paid=9000, balance=3000,
++             last_ins_paid="2026-09-05", status_class="pending", first_charge_posted="2026-08-21")
++    payment(c, 961, "2026-09-05", 9000, svc=SVC2, cpt="99213", in_835=1)
++
++
++@pytest.mark.parametrize("rate,cents", [(50, 0), (105, 1500), (150, 3000)], ids=["below_what_came_in", "above_it", "above_the_share"])
++def test_medicaids_denial_as_the_second_payer_counts_up_to_its_rate(kind, rate, cents):
++    """Medicaid's usual payment $50, under the $90 the first payer paid: Medicaid owes nothing, no line. $105: it owes $15
++    of the $30 share. $150: the whole $30 share (never more than the share)."""
++    c = kind.conn
++    _medicaid_second_world(c, rate)
++    kind.reopen()
++    a = audit(kind.conn, AFTER)
++    lines = _denied_lines(kind.conn)
++    assert a["totals"]["on_table_cents"] == cents, (a["totals"]["on_table_cents"], lines)
++    assert lines == ([("ZZ00T0961|2026-08-20|99213", "denial_in_window", cents)] if cents else []), lines
++
++
++def test_with_no_medicaid_rate_on_file_the_denial_is_counted_apart_with_its_charge(kind):
++    """No Medicaid line of the code on file: what Medicaid owes is not known. The line is counted apart in the denials' row
++    with its charge, never a gap sized by a guess and never dropped, as the write-off rule counts it."""
++    c = kind.conn
++    _medicaid_second_world(c, None)
++    kind.reopen()
++    a = audit(kind.conn, AFTER)
++    assert a["totals"]["on_table_cents"] == 0 and _denied_lines(kind.conn) == [], _denied_lines(kind.conn)
++    d = a["rows"]["denials"]
++    assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (1, 15000), d
+-- 
+2.43.0
+

@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 20:23:15 +0000
+Subject: [PATCH 7/9] A change to any module whose rules decide what detection
+ stores analyses the archive again
+
+A release that changed only how items are ranked (selfcheck), the states' last fallback (hindsight), a person's report in
+force (mistakes), the claims sent (x12_837), Medicare's fee (mpfs), which payer groups hold many insurers (fax), the
+owner's codes and record kinds (actions) or which actors are the software's own (results) left the version the run
+compares unchanged: neither host analysed again until a feed brought new data, and the billers saw the old ranks and
+states in the meantime.
+
+Now those modules are among the rule files the version hashes, so a change to any of them analyses the archive once. A
+test places every module detection and the states import on one side or the other, so a new import cannot be missed.
+ARCHITECTURE.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ ARCHITECTURE.md                               |  2 +-
+ remitwatch/detect.py                          | 12 +++-
+ ...t_rule_files_cover_the_deciding_modules.py | 60 +++++++++++++++++++
+ 3 files changed, 70 insertions(+), 4 deletions(-)
+ create mode 100644 tests/test_rule_files_cover_the_deciding_modules.py
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 8e5a56d9fc7040517907fdc236cf7660dde8fb8a..c8f8b4a9d57f9fa0d3af4355988ed7690b42f024 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -79,7 +79,7 @@ An automatic closure applies only to findings that are open, in progress or appe
+ 
+ An underpaid line at an amount the payer allowed on at least five clean lines of the line's own payer group, year, code, provider type and place of service becomes part of one `SECOND_RATE` finding (underpayment category, action "review") only when the remittances support a reason for at least 80 percent of its lines: 83 to 87 percent of usual on lines by PAs or NPs or with no clinician named (refused when a clinician on the lines is paid the usual rate on other visits; an NPI counts as a clinician when any remittance gives it a first name, so an individual whose remittances never do is taken for a group), 48 to 52 percent with another primary surgical procedure still paid that day, one state's office where the usual-rate lines are mostly from the other, or one plan 25 points more common than at the usual rate (the office or plan must also have at least 80 percent of its own lines at the lower amount, so a payer's main plan or office cannot explain a recurring cut), or every line after the last usual-rate visit (a rate change). It keeps each claim's filing deadline and shows the last on its row. It lists only the claims a one-off finding would be made for: a claim already past its own due date joins it only when a routine-rate finding on file already lists it, and is otherwise left to its one-off finding, which is not made new past its due date (`Detector._listed_or_due`). Its reason still reads every line, so its note says how many lines it leaves out. The summary, the "due" filter, Progress, the deadline alert and the weekly report count its claims by their own deadlines. Once someone works it, it keeps exactly its lines (their keys, and their claim id, code, date and amount for a remittance delivered again, are in its evidence) whatever later runs find, including when the lower amount becomes the year's commonest, and later lines at that amount go to a new finding. The weekly report and the breakdown count it as still appealable only for its claims whose windows are open. Lines without a supported reason, and lines someone already worked as one-off findings, stay one-off appeals.
+ 
+-A release that changes `DETECT_VERSION` re-analyses the archive once on the next cycle, with or without new files. The version is a hash of `detect.py` and of the files whose rules it applies (`codes.py` for payer windows and reason codes, `fees.py`, `link.py` for tying remittance lines to EMA rows, and `insurer_key.py` for insurer products, among others: `detect.RULE_FILES`), so a change to any of them counts. When new data changes a line's signal, the recorded work follows the line.
++A release that changes `DETECT_VERSION` re-analyses the archive once on the next cycle, with or without new files. The version is a hash of `detect.py` and of the files whose rules it applies (`codes.py` for payer windows and reason codes, `fees.py`, `link.py` for tying remittance lines to EMA rows, and `insurer_key.py` for insurer products, among others: `detect.RULE_FILES`, which holds every module `detect.py` and `states.py` import that decides what detection stores, such as `selfcheck.py` for the ranking its save writes and `hindsight.py` for the states' last fallback), so a change to any of them counts. When new data changes a line's signal, the recorded work follows the line.
+ 
+ Each run also measures, per week of service since the EMA charge exports began, how many remittance claims an Encounter and Charge Lines export holds (by claim id, or by bill for a second payer's claim), and saves it in `meta` (`ema:coverage`): the serverless copy of the store keeps only the lines behind findings, so it could not measure this itself. The exports begin with the first week holding at least a fifth of the busiest week's charge rows. The Data tab lists weeks with at least 30 claims of which fewer than 80 percent are found, so whoever pulls the exports knows which dates of service to pull again. Findings someone worked that the rules no longer produce are kept and marked stale, and stale rows are left out of every total: the lists, the deadline counts, the weekly report and the Progress tab's snapshots (`report.py`, `Detector.save`). The Results tab's open book counts a stale row as closed (no longer listed, or paid when money came back on it), never as still open. A second payer's bill a person sent is never left stale when the second payer answers: the run closes it as Paid with that payment as its proof, or keeps it listed at what is left to work the answer (`Detector._snb_billed_answer`).
+ 
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index b9736b2f3043cd2483f77584defe2384b5b1fe37..7ea66c97d7e437f2edeb5c99e4f0de7de0b8dc01 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -119,7 +119,8 @@ EMA_CLOSES = os.environ.get("REMITWATCH_EMA_CLOSES", "1") != "0"
+ # the files whose rules a run applies: any change re-analyses the archive once (a module not in this release is left out)
+ RULE_FILES = ("detect.py", "codes.py", "fees.py", "link.py", "pfs.py", "ema_reports.py", "ema_ledger.py", "ema_checks.py",
+               "states.py", "story.py", "archive_rules.py", "archive.py", "rarely_paid.py", "once.py", "settled.py", "stakes.py",
+-              "flags.py", "insurer_key.py", os.path.join("data", "payer_code_rules.json"))
++              "flags.py", "insurer_key.py", "hindsight.py", "mistakes.py", "selfcheck.py", "x12_837.py", "mpfs.py", "fax.py",
++              "actions.py", "results.py", os.path.join("data", "payer_code_rules.json"))
+ 
+ 
+ def _rules_hash() -> str:
+@@ -130,8 +131,13 @@ def _rules_hash() -> str:
+     the takeback netting, the credit sizing, one item per piece of work), the work and decisions already on file and what
+     is at stake (settled.py, stakes.py: the states' own rules), the flags each item's row carries (flags.py: a change to
+     them is saved on every item by the next analysis), the researched rules of codes a payer almost never pays
+-    (rarely_paid.py, data/payer_code_rules.json) and the insurer product key that says which product and fee schedule a
+-    line belongs to (insurer_key.py)."""
++    (rarely_paid.py, data/payer_code_rules.json), the insurer product key that says which product and fee schedule a
++    line belongs to (insurer_key.py), and the modules detection and the states read for what they store (the release
++    review's critic-5): the states' last fallback (hindsight.py), a person's report in force (mistakes.py), the ranking
++    detection's save writes (selfcheck.py), the claims sent (x12_837.py), Medicare's fee that sizes denials (mpfs.py),
++    which payer groups hold many insurers (fax.py), the owner's codes and the kinds of a person's records (actions.py) and
++    which actors are the software's own (results.py). tests/test_rule_files_cover_the_deciding_modules.py places every
++    module detect.py and states.py import on one side or the other."""
+     h = hashlib.sha256()
+     here = os.path.dirname(os.path.abspath(__file__))
+     for name in RULE_FILES:
+diff --git a/tests/test_rule_files_cover_the_deciding_modules.py b/tests/test_rule_files_cover_the_deciding_modules.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..293072348f8a99d3046babff21fe76f6be910991
+--- /dev/null
++++ b/tests/test_rule_files_cover_the_deciding_modules.py
+@@ -0,0 +1,60 @@
++"""
++The files whose rules a run applies (detect.RULE_FILES, hashed into DETECT_VERSION): a change to any of them analyses the
++archive again once (the release review's critic-5).
++
++A module that decides what detection stores (a state, a size, a rank) and is not among them can change with no new analysis:
++neither host analyses again until a feed brings new data, and the stored states and ranks stay as the old code left them.
++hindsight.py (the states' last fallback), mistakes.py (a person's report in force), selfcheck.py (the ranking detection's save
++writes), x12_837.py (the claims sent, read by the states and by detection), mpfs.py (Medicare's fee, which sizes denials),
++fax.py (which payer groups hold many insurers, read by the states), actions.py (the owner's codes and the kinds of a person's
++records the states read) and results.py (which actors are the software's own, never a person's) were not.
++
++Every module detect.py or states.py imports is either among the rule files or named below as one that decides nothing
++detection stores, so a new import has to be placed on one side or the other.
++"""
++from __future__ import annotations
++
++import ast
++import os
++
++from remitwatch import detect
++
++HERE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "remitwatch")
++
++# modules detect.py and states.py import that decide nothing detection stores: plumbing and the provider tables
++NOT_RULES = {
++    "store": "the store itself",
++    "runtime": "which host this is and the practice's day",
++    "runlog": "the run's logs and the scrubber",
++    "repair": "the self-repair registry",
++    "activity": "the provider tables, refreshed after the analysis from what it stored",
++}
++
++
++def _imports(name: str) -> set[str]:
++    """The remitwatch modules a module imports (relative imports, at the top or inside a function)."""
++    mods = {f[:-3] for f in os.listdir(HERE) if f.endswith(".py")}
++    tree = ast.parse(open(os.path.join(HERE, name + ".py"), encoding="utf-8").read())
++    out: set[str] = set()
++    for n in ast.walk(tree):
++        if isinstance(n, ast.ImportFrom) and n.level == 1:
++            out |= {n.module.split(".")[0]} if n.module else {a.name for a in n.names}
++    return out & mods
++
++
++def test_the_modules_that_decide_what_detection_stores_are_rule_files():
++    assert {"hindsight.py", "mistakes.py", "selfcheck.py", "x12_837.py", "mpfs.py", "fax.py", "actions.py", "results.py"} \
++        <= set(detect.RULE_FILES), detect.RULE_FILES
++
++
++def test_every_module_detect_and_states_import_is_a_rule_file_or_named_as_none():
++    rules = {os.path.splitext(f)[0] for f in detect.RULE_FILES if f.endswith(".py")}
++    for name in ("detect", "states"):
++        unplaced = sorted(_imports(name) - rules - set(NOT_RULES))
++        assert not unplaced, (name, unplaced)
++
++
++def test_every_rule_file_is_on_disk_and_moves_the_version():
++    for f in detect.RULE_FILES:
++        assert os.path.exists(os.path.join(HERE, f)), f
++    assert detect.DETECT_VERSION.endswith("-" + detect._rules_hash())
+-- 
+2.43.0
+

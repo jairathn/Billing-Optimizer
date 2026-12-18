@@ -1,3 +1,38 @@
+17164c4cd56853034d9bd66b72e4492b6473b813 e0596bd1d2228579a3acee5d426a6524358fa720
+Docs: the rules merged from g2-unposted and g3-second_detect, in OPERATIONS and the audit's new-rules words
+
+docs/OPERATIONS.md, where the branches did not write them:
+- Money to post, bill by bill (g2-unposted): a takeback with no claim id names the claim whose payer's claim number it
+  holds, and on a bill EMA has no lines for takes from the money to post after the checks EMA posted (NP8 (4)); a $0
+  remittance is checked like a check only when a recovery kept the money, and a remittance that moved no money, or the
+  unfunded copy of a funded one, is no bill's 835 money (NP8 (3)); only an item that asks someone to post the money
+  holds a line of money to post, and a decision on an item the rules no longer raise holds it only when that item asked
+  for the posting (NP-L, as merged with release 1's stale decisions).
+- Each check judged whole: the long line the branch left wrapped; posted in full means within $1, or over it, and C4's
+  0.5% share is not used, for a payer's bonus either (NP12, as merged with release 1's bonus); a check with no EMA claim
+  on file is short only by what the payer did not keep back on the same remittance (NP11), and a shortfall no more than
+  its payments' own fees and $1 is those fees.
+- What RemitWatch cannot check: a claim of a check EMA never posted whose postings the Production report cannot show is
+  counted with that payment, never as a line (NP6b).
+- Claims the payer never answered (g3-second_detect): the branch's long line wrapped, and a claim with no remittance and
+  no send of its own dated from the day EMA's report read its status (NEW1).
+- A new bullet, what detection reads as a second payer never billed: the code billed (SB13), the patient's own payment
+  and other claims (SB10, SB12), the first payer's own company (SB18), the line a conflict-only bill finds by its
+  posting or, for a crossover naming no carrier, by the patient, date and code (SB9, OB6), and every share left out
+  counted with its reason and dollars (other finding 7).
+- EMA's posting of a payer's answer on file: a paper check the check match pairs with the answer's remittance is that
+  answer's posting too (the merge's own fix in remitwatch/hindsight.py).
+
+remitwatch/selfcheck.py: NEW_RULES_WORDS for AUDIT_VERSION "4" (unchanged at "4", as the takebacks merge left it) adds
+the money-to-post rules that can count a line or a gap: a check judged as one payer's and posted in full only within $1
+(NP7, NP12), and a line held only by an item that asks someone to post it (NP-L). The comment above AUDIT_VERSION names
+them, and the ones that only take lines out or count them apart (NP8 (3), NP8 (4), NP6b, NP11, NP12's payment fee).
+g3-second_detect changes detection and the states, not the audit: no words. docs/TROUBLESHOOTING.md's AUDIT_GAPS entry
+names the same rules (tests/test_docs.py holds the two together).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 e0596bd1d2228579a3acee5d426a6524358fa720 1aff1737fd8427d9cda0c7cdc5258789b7baebc8 b78142cc380fc5630b35672ee2b16ad69b52cd39
 Merge g3-second_detect: detection's second payer (release 2, second merge, second branch)
 

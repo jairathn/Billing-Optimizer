@@ -1,3 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 20:18:44 +0000
+Subject: [PATCH 27/28] Money on the table: a print batch of the claim the
+ exports chase is never sent unless that claim itself went out (NA2, NEW-3)
+
+The review found that the never-answered rule read a print batch in EMA's exports as never sent only when the whole bill
+had no send on file. Detection's exports' path (P1) reads it claim by claim: the claim it chases, in the print batch with
+no submission date of its own and no 837 of its own claim id, was never sent, and it is listed "In EMA's print batch,
+never sent", dated by the first-filing limit. So when a bill's first claim went out on Jan 8 and the bill made again sat
+in the print batch, the audit read the line as reached. After Apr 5 the owner saw a gap of $80 to 2028 that named P1's
+expired item: money counted as recoverable that detection treats as lost.
+
+The audit now records, for the claim P1 chases, whether that claim id has a send of its own (a submission date the
+exports give it, or an 837 of it that is not a void), and reads a print batch as never sent where it has none, whatever
+an older submission of the bill did. A print batch with a submission date or an 837 of its own still went out, and the
+rest of the exports' reading is unchanged (a Payment Pending export newer than an A/R Rejected still reached the payer).
+Tested rule by rule and side by side with real detection on the file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/selfcheck.py             | 37 ++++++++-----
+ tests/test_audit_unanswered_more.py | 85 +++++++++++++++++++++++++++++
+ 2 files changed, 108 insertions(+), 14 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 795544560975ae30ef2d08c1dca7e073735ec38b..8f89a468446918382dfd9381e1af32ba3c82bdce 100644
 --- a/remitwatch/selfcheck.py
@@ -89,10 +115,10 @@ index 795544560975ae30ef2d08c1dca7e073735ec38b..8f89a468446918382dfd9381e1af32ba
              else:
                  ex_cls = "export"
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
-index bfe222fcb1e9b31d2cbc5758582920af0e35dcda..6dfd5b22b6fae8bc5b735dd019ff5c4e86821fe4 100644
+index bfe222fcb1e9b31d2cbc5758582920af0e35dcda..7d7e6a5d96fdec9106082b01ce09bd98424e5fc0 100644
 --- a/tests/test_audit_unanswered_more.py
 +++ b/tests/test_audit_unanswered_more.py
-@@ -341,6 +341,35 @@ def test_NA2_the_exports_own_status_of_the_claim_their_path_chases_dates_its_lin
+@@ -341,6 +341,36 @@ def test_NA2_the_exports_own_status_of_the_claim_their_path_chases_dates_its_lin
      assert [where(kind.conn, keys[n]) for n in (782, 783, 784, 786, 787)] == [("gap", "2028-04-05", 9000)] * 5
  
  
@@ -105,8 +131,9 @@ index bfe222fcb1e9b31d2cbc5758582920af0e35dcda..6dfd5b22b6fae8bc5b735dd019ff5c4e
 +    - ZZ00T0791: C002 has no submission date and no 837: never sent, dated by the limit, past its window on Apr 5, 2026.
 +      Before: C001's send counted for C002, so the line was read as reached and stayed a gap to 2028 after P1's item (in
 +      EMA's print batch, never sent) had expired.
-+    - ZZ00T0792: the export gives C002 a submission date of Mar 10: it went out, a gap to Apr 5, 2028.
-+    - ZZ00T0793: no submission date, but C002's 837 went out on Mar 12 (sent electronically): a gap to Apr 5, 2028."""
++    - ZZ00T0792: the export gives C002 a submission date of Mar 10: it went out, due Apr 9, a gap to Apr 9, 2028.
++    - ZZ00T0793: no submission date, but C002's 837 went out on Mar 12 (sent electronically): due Apr 11, a gap to Apr 11,
++      2028."""
 +    c = kind.conn
 +    keys = {}
 +    for n, s in ((791, 6200), (792, 6210), (793, 6220)):
@@ -122,13 +149,13 @@ index bfe222fcb1e9b31d2cbc5758582920af0e35dcda..6dfd5b22b6fae8bc5b735dd019ff5c4e
 +    kind.reopen()
 +    audit(kind.conn, "2026-06-10")
 +    assert where(kind.conn, keys[791]) == ("past_window", "2026-04-05", 9000)
-+    assert [where(kind.conn, keys[n]) for n in (792, 793)] == [("gap", "2028-04-05", 9000)] * 2
++    assert [where(kind.conn, keys[n]) for n in (792, 793)] == [("gap", "2028-04-09", 9000), ("gap", "2028-04-11", 9000)]
 +
 +
  def test_NA2_a_bill_that_went_out_is_on_time_by_its_first_send_not_its_first_charge(kind):
      """EMA posted the charge on Jan 6, 2026, a day after the service, but the claim first went to Blue Cross on May 20, past
      its limit of Apr 5. Detection's open-claim passes judge a claim that went out by its sends (P1, P2): nothing proves a
-@@ -1375,6 +1404,61 @@ def test_side_by_side_NA2_a_not_sent_status_after_the_837_send_dates_its_line_as
+@@ -1375,6 +1405,61 @@ def test_side_by_side_NA2_a_not_sent_status_after_the_837_send_dates_its_line_as
      assert o["row"]["gap_n"] == 0
  
  
@@ -190,3 +217,6 @@ index bfe222fcb1e9b31d2cbc5758582920af0e35dcda..6dfd5b22b6fae8bc5b735dd019ff5c4e
  @pytest.mark.parametrize("ar_as_of,signal", [(D(2026, 1, 25), "REJECTED_PRE_PAYER"), (D(2026, 6, 5), "NOT_SENT")])
  def test_side_by_side_NA2_a_claim_of_the_exports_path_that_a_newer_report_calls_not_sent_keeps_the_limit(w, ar_as_of, signal):
      """The other side of the 837 pass's rule above: Anthem claim ZZ00T0396C001 (99213 $150, service Jan 5, 2026, charged
+-- 
+2.43.0
+
