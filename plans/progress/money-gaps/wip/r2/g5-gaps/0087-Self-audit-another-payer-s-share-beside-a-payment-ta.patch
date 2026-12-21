@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 17:53:32 +0000
-Subject: [PATCH 87/91] Self-audit: another payer's share beside a payment
+Subject: [PATCH 87/95] Self-audit: another payer's share beside a payment
  taken back repays none of it, as detection reads it (gate L2)
 
 What the self-audit showed: Medicare paid $40 of the $50 it allowed on a visit it had denied, the supplement paid the

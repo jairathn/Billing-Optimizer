@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 12:48:39 +0000
-Subject: [PATCH 64/91] Money on the table: a check with no trusted link reads
+Subject: [PATCH 64/95] Money on the table: a check with no trusted link reads
  its payment's own fee as C4 does (NP12, review)
 
 The review of NP12 found the fee left out for a check whose payment has no

@@ -1,0 +1,210 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:13:12 +0000
+Subject: [PATCH 8/9] A claim answered in part waits from its payer's newest
+ answer, and names it
+
+A biller saw a claim's open line listed the day after its payer had just paid the visit, with a step that sent them to an
+EOB two months older. When a payer answered more than once (it denied the 99213 for missing information in March and paid
+it in May), the 60-day wait and the item's words both ran from the first answer.
+
+The answer in part (ema_checks.answered_in_part) is now dated by the payer's newest answer, as the check for a line left
+unpaid (E2) already dates it: the claim waits 60 days from it, and the hint, the drawer's step and the check they name are
+that answer's. It is the claim's own payer's answer where that payer answered at all: a second payer's later payment of
+its share neither restarts the wait nor becomes the answer to read. A claim an earlier run listed stays listed. Nothing is
+closed by this: a claim in its wait is counted as waiting.
+
+Answers NEW-5 of the review of 31eb3d7c.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   |  8 ++--
+ remitwatch/ema_checks.py             | 52 ++++++++++++++----------
+ tests/test_detect_unanswered_more.py | 60 +++++++++++++++++++++++++++-
+ 3 files changed, 94 insertions(+), 26 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 6170beae2c89810794e3cc20a65c53ef2083f671..639bb1f410383b9e11d6f8b95352df7766e6a367 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -218,9 +218,11 @@ another with nothing at all: no payment, no $0 answer, no reason code, nothing o
+ on the claim took all of it off the never-answered lists, so the line left open was on no list. Now the claim stays
+ listed as never answered for the lines left open, under the same id, so the work people recorded on it stays. The item
+ says what the payer answered and when, and its next step is to read that answer (the EOB) first: if it paid or denied the
+-line, post it in EMA; if it left the line off, ask the payer to process it, or send a corrected claim. A claim no list
+-held waits 60 days after that answer, as the check for a line left unpaid does, since EMA posts the rest of an answer
+-within weeks. A line is not listed when its balance is $0, when a reason code is posted on it, when a $0 row is posted on
++line, post it in EMA; if it left the line off, ask the payer to process it, or send a corrected claim. When the payer
++answered more than once (a denial in March, a payment in May), the item names its newest answer and that answer's check
++(Dec 21, 2026); a second payer's later payment is not the first payer's answer. A claim no list held waits 60 days after
++the newest answer, as the check for a line left unpaid does, since EMA posts the rest of an answer within weeks. A line
++is not listed when its balance is $0, when a reason code is posted on it, when a $0 row is posted on
+ it under the check that paid the visit, when it is a code payers fold into the visit (G2211, 99024), or when any line of
+ the claim is paid above its charge (the whole check was likely posted on one line; the credit check reads that claim).
+ When the check for a line left unpaid after the payer answered (EMA_DENIED) lists the same line, that item carries it.
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 0f67e486202c0f830d1d9abafa8c656d1730960c..2eb5e27cc86d85e8db3c74c7b645bbb7505e0d11 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -3651,14 +3651,17 @@ def _routine_sql() -> str:
+ 
+ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int, dict]:
+     """NA9: the EMA claims among these that a payer answered on some lines and left others unanswered. {link: {'open':
+-    {(date, code): balance cents}, 'codes': the answered lines' codes, 'lines': [[code, date]] answered, 'on': the first
+-    answer's day, 'check_tail': its check's last four letters or digits, 'paid_cents': insurance money on the claim}}.
++    {(date, code): balance cents}, 'codes': the answered lines' codes, 'lines': [[code, date]] answered, 'on': the newest
++    answer's day, 'check_tail': its check's last four letters or digits, 'paid_cents': insurance money on the claim}}. The
++    newest answer (NEW-5) is the one the rest may still come with, and the one a biller reads first; it is the claim's own
++    payer's where that payer answered at all (a second payer's later payment answers nothing the first payer left open),
++    as the check for a line left unpaid dates it (E2, _left_unpaid).
+     A line is answered when line_answered_sql reads it so, or an answer row (answer_row_sql: a $0 row under the check that
+     paid another line of the claim is that payer's answer for this one) or the payer's reason (a CARC of any group, a
+     remark code) is posted on it. A line is left unanswered when none of that is on it, it was charged $1 or more, its
+     balance is above $0, nothing is paid or adjusted on the patient's side of it (the payer's answer may have put it on
+     the patient: E2's guard), and its code is not one payers fold into another or leave off by policy (POLICY_CODES). The
+-    caller waits UNPAID_WAIT_DAYS after the first answer before it lists a claim no list held (EMA posts the rest of an
++    caller waits UNPAID_WAIT_DAYS after that answer before it lists a claim no list held (EMA posts the rest of an
+     answer within weeks, and a payer may hold one line for its records: E2's wait). A claim
+     with a line whose balance is below $0 is never read in part: a payment above its line's charge most likely covers the
+     other lines too (EMA posting a whole check on one line: the fix_risk of NA9), and the credit check reads that claim;
+@@ -3674,34 +3677,39 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+                            COALESCE(l.pat_paid_joined, 0) <> 0 OR COALESCE(l.pat_adj_joined, 0) <> 0
+                     FROM temp.ec_ip x JOIN ema_lines l ON l.link = x.link"""):
+             lines[lk].append((svc, cpt, int(chg or 0), int(bal or 0), int(paid or 0), bool(ans), first, bool(pat)))
+-        rows: dict[tuple, tuple] = {}       # (link, date, code): (the first answer row's day, its check)
+-        for lk, svc, cpt, posted, chk in conn.execute(
+-                f"""SELECT y.link, y.svc, y.cpt, y.posted, y.check_no FROM temp.ec_ip x JOIN ema_line_payments y ON y.link = x.link
+-                    WHERE {answer_row_sql('y')} ORDER BY y.link, y.posted, y.check_no"""):
+-            rows.setdefault((lk, svc, cpt), (posted, chk))
+-        reasons: dict[tuple, str] = {}
+-        for lk, svc, cpt, first in conn.execute(
+-                f"""SELECT zr.link, zr.svc, zr.cpt, MIN(zr.first_posted) FROM temp.ec_ip x JOIN ema_line_reasons zr ON zr.link = x.link
+-                    WHERE {_REASON_SQL} GROUP BY zr.link, zr.svc, zr.cpt"""):
+-            reasons[(lk, svc, cpt)] = first
++        # (link, date, code): each answer posted on the line, (its day, its check, whether it is the second payer's)
++        posts: dict[tuple, list] = defaultdict(list)
++        for lk, svc, cpt, posted, chk, role in conn.execute(
++                f"""SELECT y.link, y.svc, y.cpt, y.posted, y.check_no, y.role FROM temp.ec_ip x JOIN ema_line_payments y ON y.link = x.link
++                    WHERE {answer_row_sql('y')}"""):
++            posts[(lk, svc, cpt)].append((str(posted or "")[:10], chk or "", role == "secondary"))
++        for lk, svc, cpt, first, last, second in conn.execute(
++                f"""SELECT zr.link, zr.svc, zr.cpt, zr.first_posted, zr.last_posted,
++                           COALESCE(zr.payer, '') <> '' AND zr.payer = COALESCE(l.secondary_payer, '')
++                    FROM temp.ec_ip x JOIN ema_line_reasons zr ON zr.link = x.link
++                    LEFT JOIN ema_lines l ON l.link = zr.link AND l.svc = zr.svc AND l.cpt = zr.cpt WHERE {_REASON_SQL}"""):
++            # one row holds a reason of both payers (a CO-45 each posted): a last day the second payer answered on is its own
++            theirs = {d for d, _chk, sec in posts[(lk, svc, cpt)] if sec}
++            day = last if str(last or "")[:10] not in theirs else first
++            posts[(lk, svc, cpt)].append((str(day or "")[:10], "", bool(second)))
+         _drop(conn, "ec_ip")
+         for lk, ls in lines.items():
+             if any(ln[3] < 0 for ln in ls) or sum(ln[3] for ln in ls) <= 0:
+                 continue
+-            answered, open_ = [], {}
++            answered, open_, answers = [], {}, []
+             for svc, cpt, chg, bal, _paid, ans, first, pat in ls:
+-                k = (lk, svc, cpt)
+-                if ans or k in rows or k in reasons:
+-                    on = min((d for d in ((rows.get(k) or (None,))[0], reasons.get(k), first) if d), default=None)
+-                    answered.append((str(on or "")[:10], cpt, svc, (rows.get(k) or (None, None))[1]))
++                got = posts.get((lk, svc, cpt)) or []
++                if ans or got:
++                    answered.append((cpt, svc))
++                    answers += got or [(str(first or "")[:10], "", False)]
+                 elif chg >= 100 and bal > 0 and not pat and str(cpt or "").strip().upper() not in POLICY_CODES:
+                     open_[(svc, cpt)] = bal
+             if not answered or not open_:
+                 continue
+-            first = min(answered, key=lambda x: (x[0] or "9999", x[3] is None))
+-            out[lk] = {"open": open_, "codes": sorted({x[1] for x in answered if x[1]}),
+-                       "lines": [[x[1], x[2]] for x in sorted(answered, key=lambda x: (x[2] or "", x[1] or ""))],
+-                       "on": first[0] or None, "check_tail": _tail(first[3]) if first[3] else None,
++            on, chk, _sec = max([a for a in answers if not a[2]] or answers, key=lambda a: (a[0], bool(a[1]), a[1]))
++            out[lk] = {"open": open_, "codes": sorted({c for c, _d in answered if c}),
++                       "lines": [[c, d] for c, d in sorted(answered, key=lambda x: (x[1] or "", x[0] or ""))],
++                       "on": on or None, "check_tail": _tail(chk) if chk else None,
+                        "paid_cents": sum(ln[4] for ln in ls)}
+     return out
+ 
+diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered_more.py
+index 4ffaa96c104c35fbb4d750eea473d542dda66034..f1b35438e8fb8411bc3a12cf2e67c0be0a3a5567 100644
+--- a/tests/test_detect_unanswered_more.py
++++ b/tests/test_detect_unanswered_more.py
+@@ -12,7 +12,8 @@ NA7, NA9, NA4), each on the server's file store and on the compact in-memory ima
+        EMA claim as answering all of it, for Production's, the 837s' and the weekly exports' claims alike: the line left
+        open was on no list, and a person's work on the item was dropped with it. The claim now stays listed as never
+        answered for the lines left open (ema_checks.answered_in_part), under the same id, saying what was answered and
+-       when. A claim no list held waits 60 days after that answer (the wait of the check for a line left unpaid, E2). The
++       when. A claim no list held waits 60 days after the payer's newest answer (the wait of the check for a line left
++       unpaid, E2; NEW-5: it ran from the first answer, and the words named that old one). The
+        guards: a line written down to $0, given a reason, a $0 row under the check that paid the visit, paid later, paid
+        in part by the patient, or a code payers fold into the visit; and a claim with a line paid above its charge.
+ 
+@@ -534,6 +535,63 @@ def test_NA9_c_a_weekly_exports_claim_answered_in_ema_on_one_line_keeps_the_line
+     s.close()
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++def test_NEW5_the_wait_and_the_words_follow_the_payers_newest_answer(tmp_path, kind, monkeypatch):
++    """EMA claim 348: Blue Cross answered the 99213 with $0 and CO-16 (information missing) on March 20 and paid it on May 25.
++    Nothing is posted on the 17000. On June 10 the payer's newest answer is 16 days old, so EMA may still post the rest of
++    it: nothing is listed yet, and the claim is counted as waiting (before, the wait ran from the March answer: the 17000
++    was listed that day and sent the biller to the old EOB). On July 28, 64 days after the May answer, the 17000 is listed,
++    and the hint and the drawer's step name the answer of May 25 and its check."""
++    from remitwatch import story
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    lk = F.link_no(348)
++    old = pay(lk, "PAPER-1348", 0, posted=D(2026, 3, 20), reason="CO-16", cpt="99213", patient=_name(348), svc=SVC9)
++    _partial_world(s, lg, tmp_path, n=348, on=D(2026, 5, 25), extra=[old])
++    det = run(s, lg)
++    assert not [r for r in chases(s).values() if r["ema_link"] == lk], {k: r["hint"] for k, r in chases(s).items()}
++    assert det.ema_counts.get("unanswered_claims_in_part_waits") == 1, dict(det.ema_counts)
++    load(s, lg, tmp_path, activity(D(2026, 7, 24), 408, lag=10) + activity(D(2026, 6, 20), 418, lag=5))
++    run(s, lg, "2026-07-28")
++    f = chases(s).get(f"link:{lk}")
++    assert f is not None and f["work_state"] == "work_now", sorted(chases(s))
++    ev = json.loads(f["evidence"])
++    assert (ev["codes"], ev["answered_in_part"]["on"], ev["answered_in_part"]["check_tail"]) == (["17000"], "2026-05-25", "R348"), ev
++    assert f"{BCBS} answered 99213 on 2026-05-25 (check ending R348)" in f["hint"], f["hint"]
++    s.conn.row_factory = None
++    nxt = story.explain(s.conn, f["finding_id"], today="2026-07-28")["next_step"]
++    assert nxt["action"].startswith(f"{BCBS} answered 99213 on May 25, 2026"), nxt["action"]
++    assert "Mar 20, 2026" not in json.dumps(nxt) and "check ending R348" in json.dumps(nxt), nxt
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("first,second", [("bcbs", "commercial"), ("commercial", "bcbs")])
++def test_NEW5_control_a_second_payers_later_payment_is_not_the_first_payers_answer(tmp_path, kind, monkeypatch, first, second):
++    """Control, EMA claim 349: the first payer paid the 99213 on April 1 (and wrote $50 off) and left $20 to the patient's
++    second payer, which paid it on May 25 under a CO-45 of its own. The 17000 is the first payer's to answer: its answer is
++    70 days old on June 10, so the 17000 is listed, and its words name the answer of April 1 and its check, never the second
++    payer's (EMA's summary keeps both payers' CO-45 on the line as one reason, whichever payer's name sorts last)."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    lk, one, two = F.link_no(349), F.PAYERS[first], F.PAYERS[second]
++    kw = {"patient": _name(349), "svc": SVC9, "primary": one, "secondary": two}
++    a, b = D(2026, 4, 1), D(2026, 5, 25)
++    rows = [charge(lk, cpt="99213", amount=150, posted=D(2026, 3, 4), payer=one, **kw),
++            charge(lk, cpt="17000", amount=120, posted=D(2026, 3, 4), payer=one, **kw),
++            pay(lk, "PAPER-349", 80, posted=a, payer=one, **kw), adj(lk, "CO-45", 49, posted=a, contractual=True, payer=one, **kw),
++            pay(lk, "PAPER-2349", 20, posted=b, payer=two, **kw), adj(lk, "CO-45", 1, posted=b, contractual=True, payer=two, **kw)]
++    load(s, lg, tmp_path, rows + activity(D(2026, 6, 5), 399, payer=one) + activity(D(2026, 5, 20), 409, payer=one))
++    assert s.conn.execute("SELECT balance FROM ema_lines WHERE link=? AND cpt='99213'", (lk,)).fetchone()[0] == 0
++    run(s, lg)
++    f = chases(s).get(f"link:{lk}")
++    assert f is not None and f["work_state"] == "work_now", sorted(chases(s))
++    ip = json.loads(f["evidence"])["answered_in_part"]
++    assert (ip["on"], ip["check_tail"]) == ("2026-04-01", "R349"), ip
++    assert "answered 99213 on 2026-04-01 (check ending R349)" in f["hint"], f["hint"]
++    lg.close()
++    s.close()
++
++
+ # ------------------------------------------------------------------------------------- NA4: what Production's check skips
+ TC = F.PAYERS["commercial"]         # Testcare Health, a payer group of its own
+ 
+-- 
+2.43.0
+

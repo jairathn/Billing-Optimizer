@@ -1,3 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 20:59:31 +0000
+Subject: [PATCH 7/9] A visit on two claims is counted once among those the
+ site cannot check
+
+A payer had posted nothing in EMA for a month, and one visit was billed
+to it on two of EMA's claims. The count of claims the site cannot check
+showed two claims and twice the dollars, where the list shows one item.
+The same visit was also counted there while an item on the list already
+carried it.
+
+The count now follows the rule the list follows: the newest claim
+carries the visit, and a claim on the list carries it before one that
+cannot be judged. A claim that cannot be judged never takes a listed one
+off the list.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   |  3 +-
+ remitwatch/detect.py                 | 89 ++++++++++++++++++----------
+ tests/test_detect_unanswered_more.py | 67 +++++++++++++++++++++
+ 3 files changed, 127 insertions(+), 32 deletions(-)
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 6f3ba474baf81bc34cf61eba07d569830cbc30c2..6170beae2c89810794e3cc20a65c53ef2083f671 100644
 --- a/docs/OPERATIONS.md
@@ -250,3 +275,6 @@ index 7e8d06588f1cb69e67c0f8b07dc65e05de651ab8..4ffaa96c104c35fbb4d750eea473d542
  # ------------------------------------------------ NEW-1 (the review of 17 Dec 2026): a person's decision carries the line
  DECIDED_AT = "2026-06-10T20:00:00+00:00"        # a person's decision, after the run of June 10
  
+-- 
+2.43.0
+

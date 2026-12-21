@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 12:26:50 +0000
-Subject: [PATCH 78/91] Second payer tests: the year-end case is read past the
+Subject: [PATCH 78/95] Second payer tests: the year-end case is read past the
  30 days the practice takes to bill a second payer (SB9)
 
 The SB9 test of a year-end service read its item 26 days after the first

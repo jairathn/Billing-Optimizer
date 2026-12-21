@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 20:11:23 +0000
-Subject: [PATCH 90/91] Docs: detection's rules merged from g-detection, in
+Subject: [PATCH 90/95] Docs: detection's rules merged from g-detection, in
  OPERATIONS and the audit's new-rules words
 
 OPERATIONS' daily routine says how a payment after a denial settles it or leaves the rest (DN2), when a second payer's $0

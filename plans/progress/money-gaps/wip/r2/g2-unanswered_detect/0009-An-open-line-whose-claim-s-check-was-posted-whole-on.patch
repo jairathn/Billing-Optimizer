@@ -1,0 +1,205 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:19:46 +0000
+Subject: [PATCH 9/9] An open line whose claim's check was posted whole on
+ another line says so
+
+EMA sometimes posts a payer's whole check on one line of a claim. When the check is under that line's charge, no balance
+goes negative, so the claim's other line looks as if nobody answered it: a biller was told to ask the payer to process a
+line its check may have paid already.
+
+The item stays on the list: the money is still open in EMA, and nothing there can show the check covered it, so dropping
+the line would hide an amount nobody can account for. But where the payment stands on its line with no write-down, no
+reason and no patient share beside it, and part of the charge is still open, the hint and the drawer's first step now say
+that the check may have paid the open line too. A payment posted with its write-down, with the patient's share, or for the
+whole charge says nothing of the kind.
+
+Answers NEW-4 of the review of 31eb3d7c.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   |  2 ++
+ remitwatch/ema_checks.py             | 32 ++++++++++++-----
+ remitwatch/story.py                  |  5 ++-
+ tests/test_detect_unanswered_more.py | 51 ++++++++++++++++++++++++++++
+ 4 files changed, 81 insertions(+), 9 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 639bb1f410383b9e11d6f8b95352df7766e6a367..00398e0baab248b9349cb39176cacf40405b034f 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -225,6 +225,8 @@ the newest answer, as the check for a line left unpaid does, since EMA posts the
+ is not listed when its balance is $0, when a reason code is posted on it, when a $0 row is posted on
+ it under the check that paid the visit, when it is a code payers fold into the visit (G2211, 99024), or when any line of
+ the claim is paid above its charge (the whole check was likely posted on one line; the credit check reads that claim).
++A payment below the line's charge, posted with no write-down and no patient share beside it, may be the whole check too,
++and EMA cannot show it: the open line stays listed, and the item says that check may have paid it (Dec 21, 2026).
+ When the check for a line left unpaid after the payer answered (EMA_DENIED) lists the same line, that item carries it.
+ The never-answered item then stays listed for the claim's other open lines alone, at their own amount, and says that the
+ first line has an item of its own; with no other line open, it waits under that item. A person's decision on that item
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 2eb5e27cc86d85e8db3c74c7b645bbb7505e0d11..8142940dc053e89423c6b051e9536be038ebdbc7 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -3665,20 +3665,24 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+     answer within weeks, and a payer may hold one line for its records: E2's wait). A claim
+     with a line whose balance is below $0 is never read in part: a payment above its line's charge most likely covers the
+     other lines too (EMA posting a whole check on one line: the fix_risk of NA9), and the credit check reads that claim;
+-    neither is one whose balance is $0 or less."""
++    neither is one whose balance is $0 or less. A payment below its line's charge with no write-down, no reason and no
++    patient share beside it, part of the charge still open, may be a whole check too (NEW-4), and nothing in EMA can tell:
++    the claim stays, and 'no_write_down' names those lines' codes for the item's words."""
+     out: dict[int, dict] = {}
+     lks = sorted({int(x) for x in links if x is not None})
+     for part in _chunks(lks):
+         _temp(conn, "ec_ip", ["link INTEGER PRIMARY KEY"], [(x,) for x in part])
+         lines: dict[int, list] = defaultdict(list)
+-        for lk, svc, cpt, chg, bal, paid, ans, first, pat in conn.execute(
++        for lk, svc, cpt, chg, bal, paid, ans, first, pat, cut in conn.execute(
+                 f"""SELECT l.link, l.svc, l.cpt, COALESCE(l.charges, 0), COALESCE(l.balance, 0), COALESCE(l.ins_paid, 0),
+                            {line_answered_sql('l')}, l.first_ins_posting,
+-                           COALESCE(l.pat_paid_joined, 0) <> 0 OR COALESCE(l.pat_adj_joined, 0) <> 0
++                           COALESCE(l.pat_paid_joined, 0) <> 0 OR COALESCE(l.pat_adj_joined, 0) <> 0,
++                           COALESCE(l.contractual, 0) <> 0 OR COALESCE(l.noncontractual, 0) <> 0
+                     FROM temp.ec_ip x JOIN ema_lines l ON l.link = x.link"""):
+-            lines[lk].append((svc, cpt, int(chg or 0), int(bal or 0), int(paid or 0), bool(ans), first, bool(pat)))
++            lines[lk].append((svc, cpt, int(chg or 0), int(bal or 0), int(paid or 0), bool(ans), first, bool(pat), bool(cut)))
+         # (link, date, code): each answer posted on the line, (its day, its check, whether it is the second payer's)
+         posts: dict[tuple, list] = defaultdict(list)
++        reasoned: set[tuple] = set()
+         for lk, svc, cpt, posted, chk, role in conn.execute(
+                 f"""SELECT y.link, y.svc, y.cpt, y.posted, y.check_no, y.role FROM temp.ec_ip x JOIN ema_line_payments y ON y.link = x.link
+                     WHERE {answer_row_sql('y')}"""):
+@@ -3692,16 +3696,19 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+             theirs = {d for d, _chk, sec in posts[(lk, svc, cpt)] if sec}
+             day = last if str(last or "")[:10] not in theirs else first
+             posts[(lk, svc, cpt)].append((str(day or "")[:10], "", bool(second)))
++            reasoned.add((lk, svc, cpt))
+         _drop(conn, "ec_ip")
+         for lk, ls in lines.items():
+             if any(ln[3] < 0 for ln in ls) or sum(ln[3] for ln in ls) <= 0:
+                 continue
+-            answered, open_, answers = [], {}, []
+-            for svc, cpt, chg, bal, _paid, ans, first, pat in ls:
++            answered, open_, answers, whole = [], {}, [], set()
++            for svc, cpt, chg, bal, paid, ans, first, pat, cut in ls:
+                 got = posts.get((lk, svc, cpt)) or []
+                 if ans or got:
+                     answered.append((cpt, svc))
+                     answers += got or [(str(first or "")[:10], "", False)]
++                    if 0 < paid < chg and bal > 0 and not cut and not pat and (lk, svc, cpt) not in reasoned:
++                        whole.add(cpt)
+                 elif chg >= 100 and bal > 0 and not pat and str(cpt or "").strip().upper() not in POLICY_CODES:
+                     open_[(svc, cpt)] = bal
+             if not answered or not open_:
+@@ -3710,7 +3717,7 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+             out[lk] = {"open": open_, "codes": sorted({c for c, _d in answered if c}),
+                        "lines": [[c, d] for c, d in sorted(answered, key=lambda x: (x[1] or "", x[0] or ""))],
+                        "on": on or None, "check_tail": _tail(chk) if chk else None,
+-                       "paid_cents": sum(ln[4] for ln in ls)}
++                       "paid_cents": sum(ln[4] for ln in ls), **({"no_write_down": sorted(whole)} if whole else {})}
+     return out
+ 
+ 
+@@ -3719,9 +3726,18 @@ def answered_in_part_words(ip: dict, grp: str, label: str) -> str:
+     when, and that its answer (the EOB) is read before anything is sent again."""
+     acodes = ", ".join(ip.get("codes") or []) or "part of the claim"
+     chk = f" (check ending {ip['check_tail']})" if ip.get("check_tail") else ""
++    whole = whole_check_words(ip, label)
+     return (f"{grp} answered {acodes} on {ip.get('on') or 'a day EMA does not show'}{chk}, and no payment, $0 answer or reason code is "
+             f"posted in EMA for {label}: read that answer (the EOB) first. If it paid or denied {label}, post it in EMA; if it left "
+-            f"{label} off, ask {grp} to process it, or send a corrected claim")
++            f"{label} off, ask {grp} to process it, or send a corrected claim" + (f". {whole}" if whole else ""))
++
++
++def whole_check_words(ip: dict, label: str) -> str | None:
++    """NEW-4: the warning for a claim whose payment EMA posted on one line with no write-down or patient share beside it: the
++    payer's whole check may be on that line, the open line's payment in it. None when the posting shows its split."""
++    codes = ", ".join(ip.get("no_write_down") or [])
++    return (f"EMA shows the payment on {codes} with no write-down or patient share beside it: the check may have paid {label} too"
++            if codes else None)
+ 
+ 
+ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, skip_claim_ids: Iterable[str] = (),
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 5b4730708f07fe94e94aa8e3584b4a4468adaed9..c579dc3d165afdbc8a5a48fef189e2b487a58061 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -4591,7 +4591,10 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
+         # it may pay or deny these lines too and EMA only lacks the posting
+         acodes, on = ", ".join(ip["codes"]), day(ip.get("on"))
+         chk = f", check ending {ip['check_tail']}" if ip.get("check_tail") else ""
+-        steps = [f"Open {_poss(grp)} answer of {on} (the EOB, or the remittance on its portal{chk}) and find {codes} on it.",
++        from .ema_checks import whole_check_words
++        whole = whole_check_words(ip, codes)
++        steps = [f"Open {_poss(grp)} answer of {on} (the EOB, or the remittance on its portal{chk}) and find {codes} on it."
++                 + (f" {whole}." if whole else ""),
+                  "Paid or denied there: post it in EMA as the answer says (a denial is then worked as a denial).", facts,
+                  f"Left off: ask {grp} to process {codes} (call or portal), or send a corrected claim with every line.",
+                  "Pending: ask what is missing and send it."]
+diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered_more.py
+index f1b35438e8fb8411bc3a12cf2e67c0be0a3a5567..57fc1a9474952fa62cec53879b20f44e32264b23 100644
+--- a/tests/test_detect_unanswered_more.py
++++ b/tests/test_detect_unanswered_more.py
+@@ -592,6 +592,57 @@ def test_NEW5_control_a_second_payers_later_payment_is_not_the_first_payers_answ
+     s.close()
+ 
+ 
++WHOLE = "with no write-down or patient share beside it"
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NEW4_a_payment_posted_with_no_write_down_may_cover_the_other_line_and_the_item_says_so(tmp_path, kind, monkeypatch):
++    """EMA claim 350: EMA posted $130 of Blue Cross's paper check on the 99213 ($150) with no write-down and no patient
++    share beside it, and left $20 of it open; nothing is posted on the 17000. A payer's payment comes with its write-down,
++    so the $130 may be the whole check posted on one line, with the 17000's payment in it. The $120 is still open in EMA,
++    so the item stays on the list (dropping it would hide money nobody can show was paid), and its hint and the drawer's
++    first step say the check may have paid the 17000 too."""
++    from remitwatch import story
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    lk = _partial_world(s, lg, tmp_path, n=350, paid=130, co45=0)
++    run(s, lg)
++    f = chases(s).get(f"link:{lk}")
++    assert f is not None and f["work_state"] == "work_now", sorted(chases(s))
++    assert json.loads(f["evidence"])["codes"] == ["17000"], f["evidence"]
++    said = f"EMA shows the payment on 99213 {WHOLE}: the check may have paid 17000 too"
++    assert said in f["hint"], f["hint"]
++    s.conn.row_factory = None
++    nxt = story.explain(s.conn, f["finding_id"], today=TODAY)["next_step"]
++    assert said in json.dumps(nxt["steps"][0]), nxt["steps"]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", ["written_down", "written_down_by_ema_kind", "patient_share", "paid_in_full"])
++def test_NEW4_control_a_payment_posted_as_the_payer_split_it_says_nothing_of_the_kind(tmp_path, kind, monkeypatch, case):
++    """Controls, EMA claim 351: the payment stands beside its write-down (CO-45, or an adjustment EMA files under a kind of
++    its own, with no payer reason), or beside the patient's share (PR-2), or pays the 99213's whole charge: EMA's posting
++    shows what the check paid that line for, so the 17000's item says nothing of the check covering it."""
++    from remitwatch import story
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    lk = F.link_no(351)
++    row = {"cpt": "99213", "patient": _name(351), "svc": SVC9, "posted": D(2026, 4, 1)}
++    share, kind_ = adj(lk, "PR-2", 0, **row), adj(lk, "Insurance write-off", 15, contractual=True, **row)
++    kw = {"written_down": dict(paid=100, co45=20), "patient_share": dict(paid=130, co45=0, extra=[share]),
++          "written_down_by_ema_kind": dict(paid=100, co45=0, extra=[kind_]),
++          "paid_in_full": dict(paid=150, co45=0)}[case]
++    _partial_world(s, lg, tmp_path, n=351, **kw)
++    run(s, lg)
++    f = chases(s).get(f"link:{lk}")
++    assert f is not None and json.loads(f["evidence"])["codes"] == ["17000"], sorted(chases(s))
++    s.conn.row_factory = None
++    nxt = story.explain(s.conn, f["finding_id"], today=TODAY)["next_step"]
++    assert WHOLE not in f["hint"] and WHOLE not in json.dumps(nxt), (f["hint"], nxt)
++    lg.close()
++    s.close()
++
++
+ # ------------------------------------------------------------------------------------- NA4: what Production's check skips
+ TC = F.PAYERS["commercial"]         # Testcare Health, a payer group of its own
+ 
+-- 
+2.43.0
+

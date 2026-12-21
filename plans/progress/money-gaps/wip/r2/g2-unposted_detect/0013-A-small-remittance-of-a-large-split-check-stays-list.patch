@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:22:39 +0000
+Subject: [PATCH 13/13] A small remittance of a large split check stays listed
+ when only the large one is posted (NP2 with NP12, N3)
+
+What the biller saw. A payer sent one $20,000 check on two 835s: $19,910 and $90. EMA posted neither, and both were
+listed. Once the $19,910 was posted, the check was short by less than 0.5%, so it read as posted in full: the $90 left
+the lists though EMA never posted it, even when a biller was working it. A $90 claim missing from the large 835 of such
+a check was on no list for the same reason.
+
+What the rule does now. A check split over several 835s is read as any other large check: short by $25 or more, it is
+rounding only when its claims say so. Each 835 of it is judged on its own claims, for at most what the check lacks. A
+few cents short on many claims stays rounding. OPERATIONS.md says so.
+
+Found while checking the answer to N3, whose route let the worked item go.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |  5 ++-
+ remitwatch/ema_checks.py           |  8 ++--
+ tests/test_detect_unposted_more.py | 69 +++++++++++++++++++++++++++++-
+ 3 files changed, 76 insertions(+), 6 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index c21245a9cab46dc5f74b8ae8b37274e42e0f05ad..ebb1b96056a76436d8656daaa4704432c2290158 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -668,8 +668,9 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+   $10,000 check that is up to $50, which can be one claim EMA never posted. So a check short by $25 or more inside that
+   margin is now read claim by claim. It is listed as posted short only when its claims lack at least $25, and never for
+   more than the check lacks. A few cents short on many claims (none short by more than $1) stays rounding, and so does
+-  the payment vendor's fee. A claim the payer paid twice, with EMA holding the other payment, is an "Overpaid" item to
+-  wait on, as on any other check.
++  the payment vendor's fee. A check split over two remittances is read the same way: when EMA posted all of it but one
++  small remittance of $25 or more, that remittance stays listed. A claim the payer paid twice, with EMA holding the
++  other payment, is an "Overpaid" item to wait on, as on any other check.
+ - A payment some of whose claims are for services before Production's service dates. The report cannot show EMA's
+   postings of those claims, so the payment used to be skipped whole. It is now judged on the claims the report covers.
+   It is listed only for what those claims lack, and it is never read as short because of the others. What it paid on
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index ffedc879d1d1e009fa32d3e240b7b1ceda899e6c..ec4f75d8f8bf8f0cfde3030c3bf60429a8f5abb0 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1353,9 +1353,11 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                 ema = None if unmatched else sh["posted"]
+             else:
+                 g = split["paid"] - split["posted"]
+-                if abs(g) <= max(DIFF_MIN, DIFF_SHARE * abs(split["paid"])):
++                if abs(g) <= max(DIFF_MIN, DIFF_SHARE * abs(split["paid"])) and g < SHORT_MIN:
++                    # EMA holds the payer's whole check under its number (short by what an item lists, a large check is
++                    # rounding only when its claims say so: NP12, below)
+                     shared_done.append(tk)
+-                    continue            # EMA holds the payer's whole check under its number
++                    continue
+                 if g < 0:
+                     # EMA holds more under the number than the whole check paid: one over-posting of the payer, on the first
+                     if tk != split["members"][0]:
+@@ -1367,7 +1369,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                     # the check's money sits on the payer's other remittances' claims
+                     ema = min(max(paid, 0), int((pre.get(tk) or {}).get("under_check") or 0))
+                     unmatched = ema <= 0
+-                    if not unmatched and abs(paid - ema) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)):
++                    if not unmatched and abs(paid - ema) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)) and paid - ema < SHORT_MIN:
+                         shared_done.append(tk)
+                         continue
+         if unmatched and tk in paired:
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index dcba9591b1de95d446466dafa96b97859080ffb9..e719298d7cdeb6d34be819c6150dcc60751fd5a0 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -15,7 +15,8 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+         are one payment.
+   NP12  A large check EMA posted short by no more than max($1, 0.5%) of it was taken as posted in full, though a claim
+         lacked $40 of a $10,000 check. Such a check is now read claim by claim (K8) and listed when claims lack at
+-        least $25, never for more than the check lacks; rounding pennies spread over its claims stay no item.
++        least $25, never for more than the check lacks; rounding pennies spread over its claims stay no item. So is a
++        check split over several 835s (NP2): one of them EMA never posted left the list once the rest was posted.
+   NP6   A payment one of whose claims is for a service before Production's service box was dropped whole, though its
+         other claim EMA never posted is in the box. It is now judged on the claims Production covers, and what it paid on
+         the others is counted apart (outside_box_n, outside_box_cents), never listed and never read as short.
+@@ -250,6 +251,72 @@ def test_a_split_checks_item_leaves_on_purpose_once_ema_posts_the_rest(world, tm
+     assert det.retired.get(_fid("REMIT_NOT_POSTED", b)) == "unposted_explained", det.retired
+ 
+ 
++def _large_split(store):
++    """One payer's check of $20,000 on two 835s under one number: claim 1 $19,910 on the first, claim 2 $90 on the second."""
++    a = remit(store, trace=SPLIT, paid_on="2026-03-20",
++              claims=[{"pcn": F.claim_id(1), "lines": [ln("17311", 20000, 19910, [("CO", "45", 90)])]}])
++    b = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[_cl(2, 90)])
++    return a, b, [charge(F.link_no(1), cpt="17311", amount=20000), charge(F.link_no(2), patient=1), later()], pairs(1) + pairs(2, patient=1)
++
++
++@pytest.mark.parametrize("worked", [True, False], ids=["worked", "nobody_worked"])
++def test_a_small_remittance_of_a_large_split_check_stays_listed_once_the_large_one_is_posted(world, tmp_path, worked):
++    """NP2 with NP12. EMA posted none of a $20,000 check split over two 835s: both are listed. Then EMA posted the $19,910 of
++    the first. The $90 left is under 0.5% of the check, so the whole check read as posted in full and the second 835's
++    item left, even one a biller was working, with its whole $90 never posted. A large check is rounding only when its
++    claims say so (NP12): the $90 stays listed until it is posted."""
++    store, lg = world
++    a, b, rows, ar = _large_split(store)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert (got(store, a), got(store, b)) == ([("post_payment", 1991000)], [("post_payment", 9000)]), (said(store, a), said(store, b))
++    fid = listed(store, b)[0]["finding_id"]
++    if worked:
++        _start(store, fid)
++    rows += [pay(F.link_no(1), SPLIT, 19910, cpt="17311", posted=D(2026, 5, 2)), later(posted=D(2026, 5, 3))]
++    load(store, lg, tmp_path, rows)
++    run(store, today="2026-05-04")
++    assert listed(store, a) == [] and [(f["finding_id"], f["shortfall_cents"]) for f in listed(store, b)] == [(fid, 9000)], \
++        (said(store, a), said(store, b), _vanished(store))
++    rows += [pay(F.link_no(2), SPLIT, 90, patient=1, posted=D(2026, 5, 4)), later(posted=D(2026, 5, 5))]
++    load(store, lg, tmp_path, rows)
++    run(store, today="2026-05-06")
++    assert listed(store, a) == [] and listed(store, b) == [], (said(store, a), said(store, b), _vanished(store))
++
++
++def test_a_claim_missing_from_the_large_remittance_of_a_split_check_is_listed(world, tmp_path):
++    """The mirror: the large 835 of the split check also pays claim 3 $90, which EMA never posted. $90 is under 0.5% of what
++    that 835 paid, so it read as posted in full. Listed as posted $90 short, naming claim 3."""
++    store, lg = world
++    a = remit(store, trace=SPLIT, paid_on="2026-03-20",
++              claims=[{"pcn": F.claim_id(1), "lines": [ln("17311", 20000, 19800, [("CO", "45", 200)])]}, _cl(3, 90)])
++    b = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[_cl(2, 110)])
++    rows = [charge(F.link_no(1), cpt="17311", amount=20000), charge(F.link_no(2), patient=1), charge(F.link_no(3), patient=2), later(),
++            pay(F.link_no(1), SPLIT, 19800, cpt="17311"), pay(F.link_no(2), SPLIT, 110, patient=1)]
++    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1) + pairs(3, patient=2))
++    run(store)
++    assert got(store, a) == [("post_payment", 9000)] and said(store, b) == [], (said(store, a), said(store, b))
++    f = listed(store, a)[0]
++    assert "$90.00 short" in f["title"], f["title"]
++    assert [(m["claim"], m["cents"]) for m in json.loads(f["evidence"])["missing_claims"]] == [(F.claim_id(3), 9000)], f["evidence"]
++    assert _drawer(store, f, "2026-05-03")["expected"] == 9000
++
++
++def test_pennies_spread_over_a_large_split_check_stay_rounding(world, tmp_path):
++    """NP12's guard, on a split check: EMA posted each of 70 claims of $400 50 cents short, 60 on one 835 and 10 on the other:
++    $35 short of $28,000, $30 of it on the first, all of it rounding on each claim. No item."""
++    store, lg = world
++    claims = [{"pcn": F.claim_id(n), "lines": [ln("99213", 500, 400, [("CO", "45", 100)])]} for n in range(1, 71)]
++    a = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=claims[:60])
++    b = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=claims[60:])
++    rows = [later()] + [x for n in range(1, 71) for x in (charge(F.link_no(n), amount=500), pay(F.link_no(n), SPLIT, 399.50))]
++    load(store, lg, tmp_path, rows, pairs(*range(1, 71)))
++    run(store)
++    assert said(store, a) == [] and said(store, b) == [], (said(store, a), said(store, b))
++    s = summary(store)
++    assert (s["n"], s["short_n"], s["over_n"], s["short_small_n"], s["accounted_n"]) == (0, 0, 0, 0, 0), s
++
++
+ def _two_payers(store, *, b_payer="AETNA", posted_b=None, b_claim=2, b_status="1", b_paid=70, b_on="2026-03-25"):
+     """Payer A's paper check PAPER0001 pays claim 1 $100 on 2026-03-20; payer B's 835 carries the same number on `b_on`
+     and pays claim `b_claim` `b_paid` dollars. EMA posts A's $100 under the number; `posted_b` is how it posts
+-- 
+2.43.0
+

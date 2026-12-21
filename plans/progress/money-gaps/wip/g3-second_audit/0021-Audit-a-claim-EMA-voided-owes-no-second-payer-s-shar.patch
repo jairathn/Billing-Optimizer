@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 20:38:31 +0000
-Subject: [PATCH 21/21] Audit: a claim EMA voided owes no second payer's share;
+Subject: [PATCH 21/22] Audit: a claim EMA voided owes no second payer's share;
  the claim entered in its place does, once (N1)
 
 When EMA voided a claim (its charge, the first payer's payment and the

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 15 Dec 2026 02:35:39 +0000
-Subject: [PATCH 69/91] Docs: Money on the table says a check is one payer's,
+Subject: [PATCH 69/95] Docs: Money on the table says a check is one payer's,
  and when a number is one check (NP7)
 
 OPERATIONS.md's "Each check judged whole" still said a check is everything

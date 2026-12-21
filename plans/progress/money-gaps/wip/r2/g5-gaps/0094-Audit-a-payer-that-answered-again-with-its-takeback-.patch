@@ -1,0 +1,236 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:17:10 +0000
+Subject: [PATCH 94/95] Audit: a payer that answered again with its takeback
+ gave a new price
+
+A line whose payment a payer took back was counted as a takeback nobody
+worked even where the payer answered the service again: a second payer's
+share worked out again (paid less, or nothing left to pay after the first
+payer, reason 23), or a later procedure of the day cut by the multiple
+procedure rule (reason 59). That answer is the payer's price now. The
+line is no gap; its dollars are counted apart in the weekly figures.
+
+A second payer's newer denial, or a newer answer onto the patient's
+share, is read by the rules for those: the takeback is settled by it only
+where the denial rule sized the line itself.
+
+A cut under any other reason (partial bundling among them) stays a gap.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/selfcheck.py               |  52 ++++++++++++--
+ tests/test_audit_gaps_with_no_item.py | 100 +++++++++++++++++++++++++-
+ 2 files changed, 146 insertions(+), 6 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 1f77ab5b838d1d54f55086c98b596e2bdb25cc78..c1108889e73542e002284a671e205ec6cb34a956 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5690,13 +5690,13 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+ # file for the code and no item that holds it (medicaid_second: its charge), a line in a facility setting whose payer has
+ # no facility rate of its own to judge it by (no_facility_rate), a line short of a rate too few of the payer's lines show
+ # to prove it (thin_rate), a payer's bonus paid as a claim of its own on a check EMA never posted (bonus: money outside any
+-# claim, never posted to one)
++# claim, never posted to one), what a payer took back and answered again at another price (repriced: _answered_again)
+ NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
+                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
+                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
+                 "not_chased_n", "not_chased_cents", "voided_n", "voided_cents", "voided_charge_cents",
+                 "medicaid_second_n", "medicaid_second_charge_cents", "no_facility_rate_n", "no_facility_rate_cents",
+-                "thin_rate_n", "thin_rate_cents", "bonus_n", "bonus_cents")
++                "thin_rate_n", "thin_rate_cents", "bonus_n", "bonus_cents", "repriced_n", "repriced_cents")
+ PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
+ PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
+ WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
+@@ -9239,12 +9239,13 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         # moved is (TB10). The taking payer's answers are its takers', and a reversal that took a payment of its company
+         # by claim number undoes that payment, never its own new answer beside it (the fourth review of takebacks-2)
+         paired = {t[14]: p[14] for t, p in by_number}
+-        again = _redenied(d["rows"], takers, why, paired, on_line)
++        again = _redenied(d["rows"], takers, why, paired, on_line) or _answered_again(d["rows"], takers, why, paired)
+         if again == "denial" and facts.denied_sized("|".join(key)):
+             continue
+-        if again == "patient":
++        if again in ("patient", "repriced"):
+             if deadline and deadline >= facts.today:
+-                facts.note("taken_back_in_window", to_patient_n=1, to_patient_cents=int(min(taken, worth - left)))
++                facts.note("taken_back_in_window", **{("to_patient" if again == "patient" else again) + "_n": 1,
++                                                      ("to_patient" if again == "patient" else again) + "_cents": int(min(taken, worth - left))})
+             continue
+         # the patient's share the taking payer's answers since the first takeback moved (its reversals' own netted): money
+         # the patient owes, never the payer, settling the line with what came back by the same bars (the review's
+@@ -9464,6 +9465,43 @@ def _after_other_payer(conn: sqlite3.Connection, answers: set[tuple]) -> set[tup
+     return {a for a in answers if a[0] in lines or a[1] in claims}
+ 
+ 
++def _answered_again(rows: list[tuple], takers: list[tuple], why: dict, paired: dict | None = None) -> str | None:
++    """How the payer that took a service's payment back answered it again where _redenied reads no new answer (`rows`,
++    `takers`, `why` and `paired` as it takes them): by its newest answer that stands, given on the day of its newest
++    takeback or after it (an answer before it is the one taken back, or one it left behind).
++    A second payer (every payment of it given as one, claim status 2 or 3, as TB15 reads it): that answer is its answer
++    on its share, as if it had given it first. 'denial' when it denies the share by a reason the denial rule counts
++    (_second_denials' line when that rule counted it); 'patient' when it puts it on the patient (PR, a reason other than
++    1 to 3: not covered by the plan, information asked of the patient); 'repriced' when it pays, or pays nothing because
++    of what the first payer paid (CARC 23): its share now. The first payer's money is often on paper, so no 835 shows
++    that the share taken back was never owed.
++    A first payer: 'repriced' when that answer pays the service with the multiple-procedure cut (CARC 59): a later
++    procedure of the day at half or a quarter of the price, just under the half that settles a takeback. Whether the cut
++    is right is the short payment rule's to say, which reads the payment that stands.
++    None otherwise: no new answer, one it took back too, or one that says nothing of the service (the whole charge as a
++    contractual cut, or no reason at all). The takeback stands."""
++    mine = [r for r in rows if _of_payers(r, takers)]
++    pays = [r for r in mine if r[2] > 0]
++    takes = [r[1] for r in mine if r[2] < 0]
++    if not pays or not takes:
++        return None
++    since = [r for r in _standing(mine, why, paired) if r[1] >= max(takes)]
++    newest = [r for r in since if r[1] == max(x[1] for x in since)]
++    if not newest:
++        return None
++    reasons = [x for r in newest for x in why.get(r[14], [])]
++    paid = any(r[2] > 0 for r in newest)
++    if any(r[7] not in ("2", "3") for r in pays):
++        return "repriced" if paid and any(c == "59" and a > 0 for _g, c, a in reasons) else None
++    if paid:
++        return "repriced"
++    if _denies(reasons, counted=True):
++        return "denial"
++    if any(g == "PR" and a > 0 and c not in ("1", "2", "3") for g, c, a in reasons):
++        return "patient"
++    return "repriced" if any(c == "23" and a > 0 for _g, c, a in reasons) else None
++
++
+ def _newest_first(p: tuple) -> tuple:
+     """The order _cov_takebacks finds the newest answer since a takeback by: its date, then its other values (payer, filing
+     indicator, code, line, claim), each missing one read as empty, so two answers of a day never compare a missing value
+@@ -10435,6 +10473,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+                    f"({_dollars(r['explained_cents'])}: taken back since, the payer's newer word, a recoupment, posted under "
+                    "another number, paid twice, the payment's fee, or a takeback EMA posted twice that the payer's own "
+                    "credit gave back): not money to post.")
++    if r.get("repriced_n"):
++        out.append(f"{_dollars(r['repriced_cents'])} taken back on {_lines_word(r['repriced_n'])} the payer answered again at another "
++                   "price (a second payer's share worked out again, or a later procedure of the day cut under reason 59): that "
++                   "answer is its price now; not counted.")
+     if r.get("not_chased_n"):
+         out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
+                    "does not chase these codes' takebacks; not counted.")
+diff --git a/tests/test_audit_gaps_with_no_item.py b/tests/test_audit_gaps_with_no_item.py
+index fa2f17f8e60a80bd1e4d111f60c69aa1ecf75ebf..046a128ca80fc646e0e3e7872c3fe2ab143a7ff7 100644
+--- a/tests/test_audit_gaps_with_no_item.py
++++ b/tests/test_audit_gaps_with_no_item.py
+@@ -4,7 +4,11 @@ money at all: the audit read a line the payer owes nothing on as money left on t
+ read it right. Each rule here is the audit reading such a line as the lists do:
+ 
+ - a line billed at a token ($1 or less: a drug the practice did not buy, billed at a penny so the line goes out) is
+-  nothing to appeal, denied or written off, and a claim never answered owes nothing on a line under $1.
++  nothing to appeal, denied or written off, and a claim never answered owes nothing on a line under $1;
++- the payer's note that it processed the practice's adjustment request (CO-129 with remark N770) is no answer to the
++  service where another answer of that payer stands;
++- a payer that answered a service again with its takeback gave it a new price: a second payer's share worked out again,
++  or a later procedure cut by the multiple-procedure rule. Counted apart, with its dollars.
+ 
+ Invented data only (tests/test_selfcheck.py's and tests/test_audit_money_rules.py's builders). Every rule test runs on
+ the server's file store, the compact store of the serverless host and that store's image opened again.
+@@ -178,3 +182,97 @@ def test_a_note_the_payer_took_back_leaves_the_other_answer_as_it_is(kind):
+     back(c, pcn, "2026-10-25", "99213", 150, 0, [("CO", "129", 150)])
+     notice(c, pcn, "2026-10-28", [("99213", 150, SVC)])
+     assert on_list(kind) == {}
++
++
++# ===================================================== 3. a takeback whose payer answered the service again (its new price)
++SECOND = dict(payer="OTHERCARE PLAN", payer_id="OC001")
++PAID_ON, TAKEN_ON = "2026-10-01", "2026-10-20"
++
++
++def second(c, pcn: str, paid_on: str, paid: float, adj: list, *, charge: float = 150, status: str = "2") -> None:
++    """The second payer's answer (claim status 2: processed as secondary) to the service."""
++    remit(c, paid_on, pcn, [("99213", charge, paid, adj, SVC)], status=status, **SECOND)
++
++
++def takebacks(kind) -> dict[str, int]:
++    return {k: cents for k, (cat, cents) in on_list(kind).items() if cat == "taken_back_in_window"}
++
++
++def apart(kind) -> dict[str, int]:
++    """What the takeback rule counted apart from its lines, by the page's own row."""
++    r = audit(kind.conn)["rows"]["takebacks"]
++    return {k: v for k, v in r.items() if k.startswith(("to_patient", "repriced")) and v}
++
++
++def test_a_second_payer_that_answered_again_onto_the_patient_leaves_no_takeback(kind):
++    """The first payer paid on paper (no 835 on file); the second payer paid its share, took it back and answered the
++    claim again in the same remittance: not covered by the patient's plan (PR-204). Its new answer is its answer: the share
++    is the patient's, as a first payer's such answer is read (TB10), never money taken back that no item works."""
++    c = kind.conn
++    pcn = "ZZ00T0051C001"
++    second(c, pcn, PAID_ON, 40, [("OA", "23", 70), ("CO", "45", 40)])
++    second(c, pcn, TAKEN_ON, 0, [("PR", "204", 150)])
++    back(c, pcn, TAKEN_ON, "99213", 150, 40, [("OA", "23", 70), ("CO", "45", 40)], **SECOND)
++    assert takebacks(kind) == {}
++    assert apart(kind) == {"to_patient_n": 1, "to_patient_cents": 4000}
++
++
++def test_a_second_payers_new_answer_after_the_first_payers_is_its_share(kind):
++    """The second payer paid $60, took it back and answered again: $20 beside the first payer's payment (OA-23), or $0 with
++    the first payer's payment covering all of it. What it pays now is its share: nothing was taken that it did not
++    answer again."""
++    c = kind.conn
++    for n, paid in ((52, 20), (53, 0)):
++        pcn = f"ZZ00T{n:04d}C001"
++        second(c, pcn, PAID_ON, 60, [("CO", "45", 90)])
++        second(c, pcn, TAKEN_ON, paid, [("OA", "23", 70), ("CO", "45", 80 - paid)])
++        back(c, pcn, TAKEN_ON, "99213", 150, 60, [("CO", "45", 90)], **SECOND)
++    assert takebacks(kind) == {}
++    assert apart(kind) == {"repriced_n": 2, "repriced_cents": 10000}         # $40 of the $60, and all of it: counted, never dropped
++
++
++def test_a_second_payers_takeback_it_never_answered_again_stays(kind):
++    """No new answer; a $0 answer that names neither the first payer's payment nor anybody's share; an answer it gave
++    before the takeback; and a new answer it took back too: the share is still out."""
++    c = kind.conn
++    share = [("OA", "23", 90), ("CO", "45", 40)]
++    for n in (54, 55, 56, 57):
++        second(c, f"ZZ00T{n:04d}C001", PAID_ON, 20, share)
++    back(c, "ZZ00T0054C001", TAKEN_ON, "99213", 150, 20, share, **SECOND)
++    second(c, "ZZ00T0055C001", TAKEN_ON, 0, [("CO", "45", 150)])
++    back(c, "ZZ00T0055C001", TAKEN_ON, "99213", 150, 20, share, **SECOND)
++    second(c, "ZZ00T0056C001", "2026-10-05", 0, [("PR", "204", 150)])
++    back(c, "ZZ00T0056C001", TAKEN_ON, "99213", 150, 20, share, **SECOND)
++    back(c, "ZZ00T0057C001", TAKEN_ON, "99213", 150, 20, share, **SECOND)
++    second(c, "ZZ00T0057C001", TAKEN_ON, 0, [("PR", "204", 150)])
++    back(c, "ZZ00T0057C001", "2026-10-28", "99213", 150, 0, [("PR", "204", 150)], **SECOND)
++    assert takebacks(kind) == {f"ZZ00T{n:04d}|{SVC}|99213": 2000 for n in (54, 55, 56, 57)}
++
++
++def test_a_second_payers_new_denial_no_rule_counts_leaves_the_takeback(kind):
++    """The second payer took its share back and denied it (CO-252). With no first payer's answer on file the denial rule
++    sees nothing of it, so the takeback stays the line."""
++    c = kind.conn
++    pcn, share = "ZZ00T0059C001", [("OA", "23", 90), ("CO", "45", 40)]
++    second(c, pcn, PAID_ON, 20, share)
++    second(c, pcn, TAKEN_ON, 0, [("CO", "252", 150)])
++    back(c, pcn, TAKEN_ON, "99213", 150, 20, share, **SECOND)
++    assert on_list(kind) == {f"ZZ00T0059|{SVC}|99213": ("taken_back_in_window", 2000)}
++
++
++def test_a_first_payer_that_cut_a_later_procedure_is_not_a_takeback(kind):
++    """The payer took its $90 back and answered again at $44: the multiple-procedure cut (CO-59). That answer is its price
++    now, and whether the cut is right is the short payment rule's to say. The same $44 with no such reason is a repayment
++    under half of what was taken, and a CO-59 answer the payer took back again is no answer."""
++    c = kind.conn
++    usual(c)
++    paid = [("CO", "45", 60)]
++    cut = [("CO", "45", 60), ("CO", "59", 46)]
++    for n, reasons in ((61, cut), (62, [("CO", "45", 106)]), (63, cut)):
++        pcn = f"ZZ00T{n:04d}C001"
++        remit(c, PAID_ON, pcn, [("99213", 150, 90, paid, SVC)])
++        remit(c, TAKEN_ON, pcn, [("99213", 150, 44, reasons, SVC)])
++        back(c, pcn, TAKEN_ON, "99213", 150, 90, paid)
++    back(c, "ZZ00T0063C001", "2026-10-28", "99213", 150, 44, cut)
++    assert takebacks(kind) == {f"ZZ00T0062|{SVC}|99213": 4600, f"ZZ00T0063|{SVC}|99213": 9000}
++    assert apart(kind) == {"repriced_n": 1, "repriced_cents": 4600}
+-- 
+2.43.0
+

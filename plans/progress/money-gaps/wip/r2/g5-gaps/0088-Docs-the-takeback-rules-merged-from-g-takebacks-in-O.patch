@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 19:08:05 +0000
-Subject: [PATCH 88/91] Docs: the takeback rules merged from g-takebacks, in
+Subject: [PATCH 88/95] Docs: the takeback rules merged from g-takebacks, in
  OPERATIONS and the audit's new-rules words
 
 The first merge of release 2 brought in the takebacks review's audit rules. The branch documented only two of them

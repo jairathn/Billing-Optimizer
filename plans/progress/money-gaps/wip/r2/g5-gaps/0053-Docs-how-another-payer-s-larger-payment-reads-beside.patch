@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 15 Dec 2026 03:53:53 +0000
-Subject: [PATCH 53/91] Docs: how another payer's larger payment reads beside a
+Subject: [PATCH 53/95] Docs: how another payer's larger payment reads beside a
  Medicare denial, without the contradiction (gate N4)
 
 The sentence fdf6ca0d added said a supplement's payment "does not pay Medicare's share" and, in the next clause, that

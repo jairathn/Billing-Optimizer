@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:23:07 +0000
+Subject: [PATCH 95/95] Audit: a denial EMA wrote off is dated by the plan its
+ remittance names
+
+EMA files a company's plans under one name, so the audit gave a denial of
+its Medicare Advantage plan the two years of its commercial plans, and
+counted the line as money no item works long after the plan's 120 days had
+ended (the item itself had expired, as it should).
+
+The window now reads the payer's own remittance: the one whose check EMA
+posted that day, else the bill's newest answer of the payer that denied, on
+or before EMA's posting. A second payer's answer never dates the first
+payer's denial, nor another company's. EMA's name for the payer decides
+where no remittance is on file. Only the window changes: what the line is
+worth stays as it was.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/selfcheck.py               |  56 ++++++++++++---
+ tests/test_audit_gaps_with_no_item.py | 100 +++++++++++++++++++++++++-
+ 2 files changed, 145 insertions(+), 11 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index c1108889e73542e002284a671e205ec6cb34a956..91274f8506d28f71de1b817decd205ca4ada550b 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6519,6 +6519,38 @@ class _Facts:
+                                     LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
+                                     WHERE s.bill = ? AND s.svc = ? AND s.code = ?""", key).fetchall()
+ 
++    def denied_by(self, key: tuple, bills: Iterable[str], group: str | None, payer: Any, on: str, matched: str | None,
++                  next_payer: bool) -> tuple | None:
++        """The payer that denied a service, as its own remittance names it: (its group, its kind, the plan facts the window
++        rules read) of the 835 answer behind a denial EMA posted on day `on` under a payer of `group` (EMA's name for it,
++        `payer`), or None when no 835 on file says. EMA files a company's plans under one name, and a Medicare Advantage
++        plan has 120 days where the company's commercial plans have two years, so the plan comes from the remittance.
++        The answer is one on or before that day under these bills, a reversal left out: that of the remittance whose check
++        EMA posted that day (`matched`, its payment date), else one of the very group EMA names, else one of the same company
++        in the denying payer's own place (a next payer's answer only when a next payer denied: `next_payer`), the newest of
++        several. Another company's answer never says."""
++        if not self.has_835 or not group:
++            return None
++        from .detect import payer_company
++        from .ema_checks import _same_payer_named
++        best = None
++        for b in bills:
++            for d, st, name, cfi, pid, plan, lk in self.conn.execute(
++                    """SELECT paid_on, st, payer, cfi, payer_id, plan, line_key FROM temp.sc_svc
++                       WHERE bill = ? AND svc = ? AND code = ? AND st <> '22'""", (b, key[1], key[2])):
++                if not d or str(d)[:10] > on:
++                    continue
++                g, k = _group_kind(name, cfi)
++                if g != group:
++                    if st in (("1", "19") if next_payer else LATER_ANSWER):
++                        continue                # the same company's plan in the other payer's place: another answer
++                    if payer_company(g) != payer_company(group) and not _same_payer_named(group, payer, g):
++                        continue
++                rank = (str(d)[:10] == matched, g == group, str(d)[:10], str(lk))
++                if best is None or rank > best[0]:
++                    best = (rank, (g, k, {"plan": plan, "payer_name": name, "payer_id": pid, "cfi": cfi}))
++        return best[1] if best else None
++
+     def patient_share(self, key: tuple, group: str) -> int:
+         """What a payer group's answers to a service put on the patient's share (PR 1-3, a reversal's own taken back), as
+         the run's 835 table keys it: the patient's to pay, never the payer's."""
+@@ -7056,7 +7088,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         by = facts.denier(key, e["den_first"])
+         dgrp, dkind = facts.group_of(by)
+         second_medicaid = False
+-        if dgrp and not _same_payer(dgrp, grp):
++        next_payer = bool(dgrp) and not _same_payer(dgrp, grp)      # a payer after the claim's first one denied it
++        if next_payer:
+             sgrp, skind = facts.group_of(e.get("second"))
+             # Medicaid, the second payer on file, denied the share the first payer left: it owes nothing beyond its own
+             # rate (the answer key's R3). Detection's C5 leaves out every such line whatever that rate (second_payer_medicaid)
+@@ -7097,11 +7130,19 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         # payer's when no reason names one), is matched exactly to an 835 that answered the service (its own line, or the
+         # same patient's under another bill), the newest of two such answers as the denial rule dates a service; another
+         # payer's 835 posted that day (a supplement's crossover) never dates it; EMA's posting otherwise
+-        answered = max((p for _b, p, d, same, py in posted.get(key, ())
+-                        if same and p and d == e["den_first"] and (not by or py.strip().upper() == str(by).strip().upper())),
+-                       default=None) or e["den_first"]
+-        deadline = _appeal_end(grp, kind, answered, key[1], **_rule_facts(
+-            plan=plan, payer_name=payer, carc=top[0] if len(top) == 1 else None, paid=e["ins_paid"] > 0))
++        matched = max((p for _b, p, d, same, py in posted.get(key, ())
++                       if same and p and d == e["den_first"] and (not by or py.strip().upper() == str(by).strip().upper())),
++                      default=None)
++        answered = matched or e["den_first"]
++        # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
++        # patient's line on the same check
++        alt_bills = sorted({b for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
++        # the window is the plan's that denied, as its own remittance names it (EMA files a company's plans under one name),
++        # and EMA's name for the payer where no remittance of it is on file. Only the window: the usual payment stays EMA's
++        wgrp, wkind, who_denied = facts.denied_by(key, (key[0], *alt_bills), grp, payer, str(e["den_first"])[:10], matched,
++                                                  next_payer) or (grp, kind, {"plan": plan, "payer_name": payer})
++        deadline = _appeal_end(wgrp, wkind, answered, key[1], **_rule_facts(
++            **who_denied, carc=top[0] if len(top) == 1 else None, paid=e["ins_paid"] > 0))
+         if not deadline or amount <= 0:
+             continue
+         if not usual and r835 > int(e["ins_paid"]):
+@@ -7115,9 +7156,6 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+         cents = max(0, min(amount, int(usual) - max(0, got) - moved)) if usual else 0
+         if usual and cents <= 0:
+             continue
+-        # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
+-        # patient's line on the same check
+-        alt_bills = sorted({b for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
+         alt = [f"{b}|{key[1]}|{key[2]}" for b in alt_bills]
+         # held as every reader of the audit reads the line (_line_entries): a whole claim's denial item holds it too, and
+         # the owner's G2211 question its payer's G2211
+diff --git a/tests/test_audit_gaps_with_no_item.py b/tests/test_audit_gaps_with_no_item.py
+index 046a128ca80fc646e0e3e7872c3fe2ab143a7ff7..9cc74d65957cb20401e2a1894fe977606a763ae8 100644
+--- a/tests/test_audit_gaps_with_no_item.py
++++ b/tests/test_audit_gaps_with_no_item.py
+@@ -8,7 +8,9 @@ read it right. Each rule here is the audit reading such a line as the lists do:
+ - the payer's note that it processed the practice's adjustment request (CO-129 with remark N770) is no answer to the
+   service where another answer of that payer stands;
+ - a payer that answered a service again with its takeback gave it a new price: a second payer's share worked out again,
+-  or a later procedure cut by the multiple-procedure rule. Counted apart, with its dollars.
++  or a later procedure cut by the multiple-procedure rule. Counted apart, with its dollars;
++- a denial EMA wrote off is dated by the plan its own remittance names (a Medicare Advantage plan's 120 days, where EMA's
++  name for the company gives the commercial plans' two years).
+ 
+ Invented data only (tests/test_selfcheck.py's and tests/test_audit_money_rules.py's builders). Every rule test runs on
+ the server's file store, the compact store of the serverless host and that store's image opened again.
+@@ -22,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch import selfcheck as sc  # noqa: E402
+ from tests.test_audit_money_rules import _env, audit, denial, gaps, kind, usual  # noqa: E402,F401  (fixtures)
+-from tests.test_audit_more_writeoffs import written_off  # noqa: E402
++from tests.test_audit_more_writeoffs import posted, written_off  # noqa: E402
+ from tests.test_selfcheck import ema_line, remit  # noqa: E402
+ 
+ SVC = "2026-09-20"
+@@ -276,3 +278,97 @@ def test_a_first_payer_that_cut_a_later_procedure_is_not_a_takeback(kind):
+     back(c, "ZZ00T0063C001", "2026-10-28", "99213", 150, 44, cut)
+     assert takebacks(kind) == {f"ZZ00T0062|{SVC}|99213": 4600, f"ZZ00T0063|{SVC}|99213": 9000}
+     assert apart(kind) == {"repriced_n": 1, "repriced_cents": 4600}
++
++
++# ====================================================================== 4. the plan the payer's own remittance names
++BC = dict(payer="BLUE CROSS TEST", payer_id="BC001")            # EMA files it under Anthem / BCBS, a commercial plan
++CARC = (("CO", "197", "other"),)
++POSTED = "2026-05-20"
++
++
++def refused(c, n: int, day: str, code: str = "99213", **kw) -> str:
++    """A payer's denial of a $150 service of claim ZZ00T<n> (CO-197), for the invented patient. Returns its payment's key."""
++    lk = remit(c, day, f"ZZ00T{n:04d}C001", [(code, 150, 0, [("CO", "197", 150)], "2026-04-20")], **{**BC, **kw})[0]
++    c.execute("UPDATE claims SET patient_last = 'TESTPATIENT', patient_first = 'ALPHA' WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)", (lk,))
++    c.commit()
++    return c.execute("SELECT transaction_key FROM lines WHERE line_key = ?", (lk,)).fetchone()[0]
++
++
++def off(c, n: int, **kw) -> None:
++    """EMA wrote claim ZZ00T<n>'s denied $150 line off on the day it posted the denial."""
++    written_off(c, n, svc="2026-04-20", code="99213", charges=15000, written=15000, **{"posted": POSTED, "reasons": CARC, **kw})
++
++
++def windows(kind) -> dict[str, str]:
++    """The written-off lines with no item and the last day the audit gives each."""
++    kind.reopen()
++    audit(kind.conn)
++    return {x["key"][:9]: x["deadline"] for x in gaps(kind.conn) if x["category"] == "auto_written_off_appealable"}
++
++
++def test_a_written_off_line_is_dated_by_the_plan_its_remittance_names(kind):
++    """EMA names the payer 'Blue Cross', a commercial plan with two years to appeal. The remittance that denied the line
++    names the plan it belongs to: a Medicare Advantage plan (filing indicator 16) of the same company, with 120 days. That
++    window decides, whether the check EMA posted is matched to the remittance, here under another claim id of the same patient
++    (bill 71), or the denial is only on the bill's own remittance (72). A commercial remittance (73) and none at all (74)
++    keep the two years; a remittance of September (75) leaves its 120 days open."""
++    c = kind.conn
++    usual(c, **BC)
++    tk = refused(c, 171, "2026-05-10", cfi="16")
++    refused(c, 72, "2026-05-10", cfi="16")
++    refused(c, 73, "2026-05-10", cfi="BL")
++    refused(c, 75, "2026-09-10", cfi="16")
++    for n in (71, 72, 73, 74):
++        off(c, n)
++    off(c, 75, posted="2026-09-20")
++    posted(c, 71, tk, svc="2026-04-20", code="99213", day=POSTED, payer=BC["payer"])
++    got = windows(kind)
++    assert sorted(got) == ["ZZ00T0073", "ZZ00T0074", "ZZ00T0075"]
++    assert got["ZZ00T0073"] == got["ZZ00T0074"] == "2028-05-20" and got["ZZ00T0075"] == "2027-01-18"
++
++
++def test_a_remittance_that_is_not_the_denial_never_dates_a_written_off_line(kind):
++    """What else a bill's remittances hold says nothing of the plan that denied it: another company's Medicare Advantage
++    plan (bill 81), the same company's plan as the second payer (82: EMA's denial is the first payer's), an answer that came
++    after EMA wrote the line off (83), and one the payer took back (84: only its reversal is left to read)."""
++    c = kind.conn
++    usual(c, **BC)
++    refused(c, 81, "2026-05-10", payer="HUMANA TEST", payer_id="HU001", cfi="16")
++    refused(c, 82, "2026-05-10", cfi="16", status="2")
++    refused(c, 83, "2026-07-10", cfi="16")
++    back(c, "ZZ00T0084C001", "2026-05-10", "99213", 150, 0, [("CO", "197", 150)], cfi="16", svc="2026-04-20", **BC)
++    for n in (81, 82, 83, 84):
++        off(c, n)
++    assert windows(kind) == {f"ZZ00T{n:04d}": "2028-05-20" for n in (81, 82, 83, 84)}
++
++
++def test_the_newest_answer_of_the_payer_that_denied_names_the_plan(kind):
++    """Two remittances of one company before EMA's posting name two of its plans. The one whose check EMA posted decides (bill
++    88); with no check matched, the plan EMA names (85, 86), which keeps the longer window rather than drop the line; and
++    between two plans EMA names neither of, the newer (87)."""
++    c = kind.conn
++    usual(c, **BC)
++    refused(c, 85, "2026-05-02", cfi="16")
++    refused(c, 85, "2026-05-10", cfi="BL")
++    refused(c, 86, "2026-05-10", cfi="16")
++    refused(c, 86, "2026-05-02", cfi="BL")
++    refused(c, 87, "2026-05-02", payer="BLUE CROSS MEDICARE ADVANTAGE TEST", cfi="16")
++    refused(c, 87, "2026-05-10", cfi="16")
++    refused(c, 88, "2026-05-02", cfi="BL")
++    tk = refused(c, 88, "2026-05-10", cfi="16")
++    for n in (85, 86, 87, 88):
++        off(c, n)
++    posted(c, 88, tk, svc="2026-04-20", code="99213", day=POSTED, payer=BC["payer"])
++    assert windows(kind) == {"ZZ00T0085": "2028-05-20", "ZZ00T0086": "2028-05-20"}
++
++
++def test_a_next_payers_plan_dates_its_own_denial(kind):
++    """EMA posted the second payer's denial first: the payer that denied is the next payer, whose own answers name its plan
++    (claim status 2, or 4 for a whole claim denied). The same company's answer as the first payer is not that denial."""
++    c = kind.conn
++    usual(c, **BC)
++    by_blue = (("CO", "197", "other", "Blue Cross Test", 15000, POSTED),)
++    for n, status in ((91, "2"), (92, "4"), (93, "1")):
++        refused(c, n, "2026-05-10", cfi="16", status=status)
++        off(c, n, group="Testcare Health", kind="other", payer="TESTCARE HEALTH", secondary_payer="Blue Cross Test", reasons=by_blue)
++    assert windows(kind) == {"ZZ00T0093": "2028-05-20"}
+-- 
+2.43.0
+

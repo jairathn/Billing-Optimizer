@@ -1,0 +1,276 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:15:37 +0000
+Subject: [PATCH 12/13] What EMA filed under another payer's name on a shared
+ number is read claim by claim, for every payer (N1)
+
+What the biller saw. Two payers used one paper number, and EMA filed one of them's money partly under its own name and
+partly under the other's. The rule for this looked only at a payer with no EMA check of its own under the number:
+- One claim under its own name, or a $0 row there, was enough for the rest to read "EMA posted $70.00, $60.00 short",
+  though EMA held all of it.
+- That $60 also counted as money of the first payer, so a $50 claim of the first payer that EMA never posted was on no
+  list.
+- Once one claim's money made the first payer's check the second payer's too, the first payer's $100 on a claim both
+  had paid read as the second payer's $30 there. The $30 was on no list either.
+
+What the rule does now. For every payer of a shared number, what EMA posted under the number on the claims only that
+payer's 835s paid is that payer's, whatever name it is under, up to what they paid there beyond what its own checks
+hold. It is never the other payer's. Another payer's check counts for a payment on those claims only, so a claim both
+paid keeps its postings with the payer whose check holds them. OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 | 17 +++----
+ remitwatch/ema_checks.py           | 57 +++++++++++++----------
+ tests/test_detect_unposted_more.py | 73 +++++++++++++++++++++++++++++-
+ 3 files changed, 114 insertions(+), 33 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 1a01bdb1f83c78c420d4c1d1665cc62551c9cc70..c21245a9cab46dc5f74b8ae8b37274e42e0f05ad 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -641,14 +641,15 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+   use the same paper number. EMA's check of a number counts only for the 835s of its own payer, so another payer's 835
+   under the same number is judged as its own payment ("not posted in EMA" when EMA holds nothing of that payer under
+   it). A check EMA files under a payer name that no 835 of the number has (a plan's administrator EMA names by the plan,
+-  say) belongs to the one payer whose own check is missing there. EMA can also file that payment under the name of
+-  the other payer of the number (the plan the administrator runs). Then what EMA posted under the number on the claims
+-  only that payer's 835 paid counts as its own, up to what it paid there, and not as the other payer's. A claim both
+-  835s paid keeps its postings with the payer whose check holds them. One payer's remittances under one number are one
+-  check: each is judged by what EMA holds of its own claims under the number, and together they are never listed for
+-  more than the whole check lacks. What one remittance lacks beyond that sits on the check's other claims: its step
+-  says to move it, not post it again. The item's title says "one of 2 remittances under this number", and its step
+-  says what the whole check paid and what EMA holds under it.
++  say) belongs to the one payer whose own check is missing there. EMA can also file a payer's money, all of it or one
++  claim of it, under the name of the other payer of the number (the plan the administrator runs). So what EMA posted
++  under the number on the claims only one payer's 835s paid counts as that payer's, whatever name it is under: up to
++  what those 835s paid there, and never as the other payer's. A claim both payers' 835s paid keeps its postings with the
++  payer whose check holds them. One payer's remittances under one number are one check: each is judged by what EMA holds
++  of its own claims under the number, and together they are never listed for more than the whole check lacks. What one
++  remittance lacks beyond that sits on the check's other claims: its step says to move it, not post it again. The item's
++  title says "one of 2 remittances under this number", and its step says what the whole check paid and what EMA holds
++  under it.
+ - An 835 with no trace number. Such a file is malformed, but its money is real. No EMA check can be matched to it, so
+   it is judged by its claims alone. It is listed only for what the claims EMA has a claim for lack. Its title says "no
+   trace number", and its step says to find the deposit by its date and amount and post it under the deposit's own
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 8fd88fb430c6db837414b739a8304f72c10466ac..ffedc879d1d1e009fa32d3e240b7b1ceda899e6c 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1060,13 +1060,14 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+     Here the payments of one number are taken by payer (the payer family, _family: a Medicare Advantage or Medicaid plan
+     by its company), and so are EMA's checks of the number (exactly the number, or given to one of the payments). A check
+     of a payer none of the payments has (EMA's name for a plan's administrator, say) is the one payer's whose own checks
+-    are missing there, when exactly one is; else it stays with the payment the ledger gave it to. A payer still with no
+-    check there (EMA filed its money under the other payer's name) has as its own what EMA posted under the number on the
+-    bills only its own 835s of the number paid, at most what they paid there, taken off the holder's (_held_on_own_bills,
+-    the review of this branch, N1). Returns (own, splits):
+-    own {transaction key: {'checks': {(check, EMA payer)}, 'posted': cents, 'zero_only': bool, 'split': key or None}}
+-    for each payment of such a number; splits {key: {'members': [transaction keys, oldest first], 'paid', 'posted'}}
+-    for the payers with two or more 835s under one number: one check, judged together (unposted_remits)."""
++    are missing there, when exactly one is; else it stays with the payment the ledger gave it to. EMA files some of a
++    payer's money under another payer's name, so each payer also has as its own what EMA posted under the number, whatever
++    the name, on the bills only its own 835s of the number paid: at most what they paid there beyond what its own checks
++    hold, taken off the holder's (_held_on_own_bills, the review of this branch, N1). Returns (own, splits):
++    own {transaction key: {'checks': {(check, EMA payer): None, or the only bills a check of another payer's is its own
++    on}, 'posted': cents, 'zero_only': bool, 'split': key or None}} for each payment of such a number; splits {key:
++    {'members': [transaction keys, oldest first], 'paid', 'posted'}} for the payers with two or more 835s under one
++    number: one check, judged together (unposted_remits)."""
+     by_key: dict[str, list] = defaultdict(list)
+     for r in rows:
+         if r[-1]:
+@@ -1109,35 +1110,38 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+             if f:
+                 mine[f][c] = (cents, n, z)
+         plan[k] = (fams, mine)
+-    # the review of this branch, N1: a payer with no EMA check of its own under the number (a plan's administrator whose
+-    # payment EMA filed under the plan's name, which is another 835's payer here) has as its own what EMA posted under the
+-    # number on the bills only its own 835s of the number paid (at most what they paid there); that money leaves the
+-    # posted total of the payer whose check holds it, which never paid those bills under the number
+-    bare = {k for k, (fams, mine) in plan.items() if any(not mine.get(f) for f in fams)}
+-    paid_of, posts = _held_on_own_bills(conn, sorted({r[0] for k in bare for r in keys[k]}), bare) if bare else ({}, {})
++    # the review of this branch, N1: EMA can file a payer's money under another payer's name (a plan's administrator, under the
++    # plan's: another 835's payer here), all of it or one claim of it. What EMA posted under the number on the bills only a
++    # payer's own 835s of the number paid is that payer's, at most what they paid there beyond what its own checks hold; it
++    # leaves the posted total of the payer whose check holds it, which never paid those bills under the number
++    many = {k for k, (fams, _mine) in plan.items() if len(fams) > 1 and checks.get(k)}
++    paid_of, posts = _held_on_own_bills(conn, sorted({r[0] for k in many for r in keys[k]}), many) if many else ({}, {})
+     for k, (fams, mine) in plan.items():
+         holder = {c: g for g, cs in mine.items() for c in cs}       # the payer each EMA check of the number went to
+-        for f in ([f for f in fams if not mine.get(f)] if k in bare else ()):
++        only: dict[str, dict] = defaultdict(lambda: defaultdict(set))   # payer -> {another payer's check: its bills there}
++        for f in (list(fams) if k in many else ()):
+             others = {b for g, v in fams.items() if g != f for r in v for b in paid_of.get(r[0], {})}
+             on: dict[str, int] = defaultdict(int)          # what the payer's own 835s of the number paid on each bill
+             for r in fams[f]:
+                 for b, cents in paid_of.get(r[0], {}).items():
+                     on[b] += cents
+             for b, cents in sorted(on.items()):
+-                if b in others or cents <= 0:
++                if b in others:
+                     continue                # a bill another 835 of the number paid too: that payer's posting there, never this one's
+-                room = cents
+-                for c, amt in sorted((posts.get((k, b)) or {}).items()):
++                held = posts.get((k, b)) or {}
++                room = cents - sum(amt for c, amt in held.items() if holder.get(c) == f)
++                for c, amt in sorted(held.items()):
++                    g = holder.get(c)
+                     take = min(room, amt)
+-                    if take <= 0:
++                    if g == f or take <= 0:
+                         continue
+                     room -= take
+-                    g = holder.get(c)
+-                    if g is not None and g != f:
++                    if g is not None:
+                         x = mine[g][c]
+                         mine[g][c] = (x[0] - take, x[1], x[2])
+                     x = mine[f].get(c, (0, 0, 0))
+                     mine[f][c] = (x[0] + take, x[1] + 1, x[2])
++                    only[f][c].add(b)
+         for f, v in fams.items():
+             cs = mine.get(f) or {}
+             posted = sum(x[0] for x in cs.values())
+@@ -1147,7 +1151,8 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+                 splits[split] = {"members": [r[0] for r in sorted(v, key=lambda r: (r[1] or "", r[0]))],
+                                  "paid": sum(int(r[5] or 0) for r in v), "posted": posted}
+             for r in v:
+-                own[r[0]] = {"checks": set(cs), "posted": posted, "zero_only": n_rows > 0 and n_rows == n_zero, "split": split}
++                own[r[0]] = {"checks": {c: frozenset(only[f][c]) if c in only[f] else None for c in cs}, "posted": posted,
++                             "zero_only": n_rows > 0 and n_rows == n_zero, "split": split}
+     return own, splits
+ 
+ 
+@@ -2701,7 +2706,7 @@ def payment_shortfalls(conn: sqlite3.Connection, payments: Sequence[dict], taken
+ 
+ 
+ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | None = None,
+-                     fees: dict[str, int] | None = None, own_checks: dict[str, set] | None = None,
++                     fees: dict[str, int] | None = None, own_checks: dict[str, dict] | None = None,
+                      leave: dict[str, set] | None = None) -> dict[str, dict]:
+     """K8 (the review of 2026-12-01: 18 payments EMA had posted, or nobody had to post, were listed to post): each 835
+     payment judged claim by claim, never as one sum. EMA's claims map to bills, so the payment's claims are taken bill by
+@@ -2726,8 +2731,9 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+     payment under a number no 835 carries (_unfiled_reversals), is no word on this payment: it and EMA's postings of that
+     payment are set aside ('unfiled': their facts, for the item's evidence; 'unfiled_tks': {the remittances of those
+     reversals later than this payment: what the reversals took back that EMA did not post there}, an amount never offset
+-    against it). `own_checks` ({transaction key: {(check, EMA payer)}}, _shared_numbers), when given, are a payment's own
+-    checks in place of those the ledger gave its trace: a number other 835s carry too (C1's paired checks stay its).
++    against it). `own_checks` ({transaction key: {(check, EMA payer): None or bills}}, _shared_numbers), when given, are a
++    payment's own checks in place of those the ledger gave its trace: a number other 835s carry too (C1's paired checks
++    stay its). One with bills is another payer's check, the payment's own on those bills only.
+     `leave` ({transaction key: claim keys}): claims never judged here, as another 835 of the payer carries their money
+     (_no_trace_copies).
+     Returns {transaction key: {'missing', 'kept', 'paid', 'taken_back', 'under_check', 'elsewhere', 'twice', 'fee', 'copy',
+@@ -2989,6 +2995,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+                     if d_ > day:
+                         res.setdefault("unfiled_tks", {})
+                         res["unfiled_tks"][t] = res["unfiled_tks"].get(t, 0) + int(c_)
++        held_at = {c: bs for c, bs in (own_checks.get(tk) or {}).items() if bs is not None}   # N1: another payer's checks
++        all_mine = mine
+         by_bill: dict[str, dict] = {}
+         named: list = []                    # the claims whose money EMA lacks, as the item names them (_missing_claim)
+         overs: list = []                    # the claims EMA holds more of under the payment's checks than it left there
+@@ -3034,6 +3042,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+             links = links_of.get(b) or set()
+             drop = drop_of.get(b) or set()
+             rows = [r for i, r in enumerate(rows_of.get(b) or ()) if i not in drop]
++            mine = {c for c in all_mine if c not in held_at or b in held_at[c]} if held_at else all_mine
+             under = sum(r[6] for r in rows if (r[2], r[3]) in mine)
+             if links and (x["paid"] < 0 or x["word"]):
+                 # the payer's later word lowered what this payment left on the claim, or this payment took money back: what
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index 840c43400fec6749bc77bf37d33aa4e66589c69b..dcba9591b1de95d446466dafa96b97859080ffb9 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -34,7 +34,9 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+         payer's 835 carries, and one with a payer's bonus beside its claims, leave once posted too; one with no trace
+         whose claims EMA no longer has on file stays, as nothing of it can be checked.
+   N1    (the review of this branch) EMA filed another payer's payment under the first payer's name on a shared number:
+-        what EMA posted under the number on the claims only that payer's 835 paid is now its own.
++        what EMA posted under the number on the claims only that payer's 835 paid is now its own. Its follow-up: so it is
++        for every payer of the number, one with an EMA check of its own there too, and another payer's posting on a claim
++        both paid is never read as its own.
+   N2    (the review of this branch) Only an exact copy of a remittance with no trace was one payment: the same one sent
+         again a day later, or an earlier version beside a fuller one, was listed twice, or read as the payer paying
+         twice. A claim another 835 of the payer processed the same within 7 days is now the same money: a remittance with
+@@ -354,6 +356,75 @@ def test_more_than_the_other_payer_paid_under_the_first_payers_name_stays_an_ove
+     assert (s["over_n"], s["over_cents"], s["n"]) == (1, 2000, 0), s
+ 
+ 
++def _shared_paper(store, a_claims, b_claims, posted, *, b_payer="AETNA", b_on="2026-03-25"):
++    """Paper number PAPER0001 on two payers' 835s: the first payer pays `a_claims` ({claim: dollars}), the second `b_claims`.
++    EMA posts `posted` under it: [(claim, dollars, EMA's payer name)]. Returns both keys, EMA's rows and the A/R pairs."""
++    a = remit(store, trace="PAPER0001", paid_on="2026-03-20", method="CHK", claims=[_cl(n, d) for n, d in a_claims.items()])
++    b = remit(store, trace="PAPER0001", paid_on=b_on, method="CHK", payer=b_payer, claims=[_cl(n, d) for n, d in b_claims.items()])
++    rows, ar = _ema(*sorted({*a_claims, *b_claims}))
++    return a, b, rows + [pay(F.link_no(n), "PAPER0001", d, patient=n - 1, payer=name, posted=D(2026, 3, 30)) for n, d, name in posted], ar
++
++
++@pytest.mark.parametrize("b_payer,claim2,claim3,b_on", [
++    ("AETNA", "Aetna Test Plan", P["bcbs"], "2026-03-25"),                      # its own name, and the first payer's
++    ("TESTCARE ADMINISTRATORS", P["commercial"], P["bcbs"], "2026-03-25"),      # a third name, and the first payer's
++    ("AETNA", "Aetna Test Plan", P["commercial"], "2026-03-18"),                # its own name, and a third
++], ids=["own_and_first", "third_and_first", "own_and_third"])
++def test_another_payers_payment_ema_filed_under_two_names_is_posted(world, tmp_path, b_payer, claim2, claim3, b_on):
++    """N1's follow-up. The second payer's 835 paid claims 2 ($70) and 3 ($60); EMA posted both under the number, one under
++    one payer name and one under another. The rule looked only at a payer with no EMA check of its own there: one claim
++    under its own name was enough for the other to read "EMA posted $70.00, $60.00 short", with $60 over-posted on the
++    first payer's check. What EMA posted on claims only its 835 paid is its own, whatever name it is under: nothing to
++    post."""
++    store, lg = world
++    a, b, rows, ar = _shared_paper(store, {1: 100}, {2: 70, 3: 60}, [(1, 100, P["bcbs"]), (2, 70, claim2), (3, 60, claim3)],
++                                   b_payer=b_payer, b_on=b_on)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert said(store, a) == [] and said(store, b) == [], (said(store, a), said(store, b))
++    s = summary(store)
++    assert (s["n"], s["short_n"], s["over_n"], s["over_cents"]) == (0, 0, 0, 0), s
++
++
++def test_another_payers_payment_with_a_zero_row_under_its_own_name_is_posted(world, tmp_path):
++    """N1's follow-up. EMA keeps a $0 row under the second payer's own name and posted its $70 under the first payer's: the $0
++    row made it a payer with a check of its own, and the $70 read "EMA posted $0.00, $70.00 short". Nothing to post."""
++    store, lg = world
++    a, b, rows, ar = _shared_paper(store, {1: 100}, {2: 70}, [(1, 100, P["bcbs"]), (2, 0, "Aetna Test Plan"), (2, 70, P["bcbs"])])
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert said(store, a) == [] and said(store, b) == [], (said(store, a), said(store, b))
++    assert (summary(store)["short_n"], summary(store)["over_n"]) == (0, 0), summary(store)
++
++
++def test_the_second_payers_money_under_the_first_payers_name_never_hides_what_the_first_payers_check_lacks(world, tmp_path):
++    """N1's follow-up, the money it hid. The first payer's check paid claims 1 ($100) and 4 ($50), and EMA never posted claim
++    4. The second payer's claim 3 ($60) is posted under the first payer's name, its claim 2 under its own. The first
++    payer's check read $10 over-posted, so claim 4's $50 was on no list. It is listed, and nothing of the second payer."""
++    store, lg = world
++    a, b, rows, ar = _shared_paper(store, {1: 100, 4: 50}, {2: 70, 3: 60},
++                                   [(1, 100, P["bcbs"]), (2, 70, "Aetna Test Plan"), (3, 60, P["bcbs"])])
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert got(store, a) == [("post_payment", 5000)] and said(store, b) == [], (said(store, a), said(store, b))
++    ev = json.loads(listed(store, a)[0]["evidence"])
++    assert [(m["claim"], m["cents"]) for m in ev["missing_claims"]] == [(F.claim_id(4), 5000)], ev
++
++
++def test_the_first_payers_posting_never_posts_a_second_payers_share_beside_a_claim_of_its_own(world, tmp_path):
++    """N1's follow-up. The second payer's 835 paid claim 2 ($70) and $30 of claim 1, which the first payer's 835 paid $100
++    under the same number. EMA posted claim 1's $100 and claim 2's $70, both under the first payer's name, and the $30 not
++    at all. Claim 2's money made the first payer's check the second payer's too, and its $100 on claim 1 then read as the
++    $30: no item. A claim both 835s paid keeps its postings with the payer whose check holds them: the $30 is listed."""
++    store, lg = world
++    a, b, rows, ar = _shared_paper(store, {1: 100}, {2: 70, 1: 30}, [(1, 100, P["bcbs"]), (2, 70, P["bcbs"])])
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert said(store, a) == [] and got(store, b) == [("post_payment", 3000)], (said(store, a), said(store, b))
++    ev = json.loads(listed(store, b)[0]["evidence"])
++    assert [(m["claim"], m["cents"]) for m in ev["missing_claims"]] == [(F.claim_id(1), 3000)], ev
++
++
+ def test_another_payers_835_ema_posted_under_another_number_is_posted_elsewhere(world, tmp_path):
+     """Control: EMA posted the second payer's $70 under a paper number no 835 carries. Posted, counted apart."""
+     store, lg = world
+-- 
+2.43.0
+

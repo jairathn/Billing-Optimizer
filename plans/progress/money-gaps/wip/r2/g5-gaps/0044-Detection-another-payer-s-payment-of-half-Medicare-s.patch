@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 13 Dec 2026 16:50:08 +0000
-Subject: [PATCH 44/91] Detection: another payer's payment of half Medicare's
+Subject: [PATCH 44/95] Detection: another payer's payment of half Medicare's
  80 percent or more is no coinsurance; Medicare's denial keeps its whole worth
  (DN2 fourth review)
 

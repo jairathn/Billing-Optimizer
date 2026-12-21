@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 13:14:31 +0000
-Subject: [PATCH 66/91] Money on the table: the bill-by-bill comparison's
+Subject: [PATCH 66/95] Money on the table: the bill-by-bill comparison's
  docstring names the copies it leaves out (NP8 (3), review)
 
 _bill_postings leaves out every remittance in `info`, which now holds the

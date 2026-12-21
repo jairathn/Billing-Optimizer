@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:05:42 +0000
+Subject: [PATCH 92/95] The audit reads a line billed at a token as no money,
+ as detection does
+
+A drug the practice did not buy, or a post-operative visit, goes out billed at a penny. Detection reads a
+charge of $1 or less as nothing to appeal (a line paid nothing, and EMA's write-offs) and owes nothing on a
+never-answered line under $1. The self-audit counted each of them as a line no item works. Its three rules
+now read the charge the same way.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/selfcheck.py               | 12 +++-
+ tests/test_audit_gaps_with_no_item.py | 84 +++++++++++++++++++++++++++
+ 2 files changed, 95 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test_audit_gaps_with_no_item.py
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 0d34a1081831a0481e71e9881fddd45b977fca5f..414eef60c681fb73ac1e8fa35e283b9595b4260e 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6114,6 +6114,11 @@ def _usual_rates(conn: sqlite3.Connection, since: str | None = "default") -> dic
+ # it). Capitation (24) and timely filing (29) are judged: 24 as a denial the owner's write-off policy can hold, 29 by proof
+ # of a timely send (_cov_timely).
+ EXCLUDED_DENIAL_CARCS = frozenset({"209", "246"})
++# A line billed at a token: a drug the practice did not buy, or a post-operative visit, billed at a penny so that the line
++# goes out. Detection reads a charge of $1 or less as nothing to appeal, denied (its rule for a line paid nothing) or
++# written off (ema_checks' C5), and owes nothing on a never-answered line under $1 (detect._no_charge). The audit reads
++# them the same way: such a line is no money left on the table, and no item ever works it
++TOKEN_CHARGE_CENTS = 100
+ _MOD = re.compile(r"[A-Za-z0-9]{2}")
+ 
+ 
+@@ -6728,7 +6733,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+                            s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck, COALESCE(d.carcs, cd.carcs)
+                     FROM temp.sc_svc s LEFT JOIN temp.sc_den d ON d.line_key = s.line_key
+                     LEFT JOIN temp.sc_cden cd ON cd.claim_key = s.ck AND d.line_key IS NULL
+-                    WHERE s.st IN ({','.join("'" + x + "'" for x in FIRST_ANSWER + LATER_ANSWER)}) AND s.paid = 0 AND s.charge > 0
++                    WHERE s.st IN ({','.join("'" + x + "'" for x in FIRST_ANSWER + LATER_ANSWER)}) AND s.paid = 0
++                      AND s.charge > {TOKEN_CHARGE_CENTS}
+                       AND (d.line_key IS NOT NULL OR cd.claim_key IS NOT NULL)"""):
+             key = (b, str(svc)[:10], code)
+             if not b or is_facility(pcn):
+@@ -6992,6 +6998,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+             continue
+         if e["charges"] < 0 or (e["charges"] == 0 and e["first_charge"]):
+             continue                            # EMA reversed the charge (a claim voided): nothing is billed, nothing owed
++        if 0 < e["charges"] <= TOKEN_CHARGE_CENTS:
++            continue                            # billed at a token: nothing to appeal
+         rs = facts.reasons.get(key, set())
+         codes = {c for c, _cls in rs if c not in ROUTINE_CARCS}
+         cuts = {c for c, _cls in rs if c in PRICE_CUT_CARCS}
+@@ -7213,6 +7221,8 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+             continue
+         if e["status"] & {"paid", "settled", "void", "gave_up"}:
+             continue
++        if (e["charges"] if e["charges"] > 0 else e["ins_charges"]) < TOKEN_CHARGE_CENTS:
++            continue                    # billed under $1: nothing is owed on the line
+         if facts.answers(key) or key[0] in facts.claim_only_bills():
+             continue                    # the payer answered it in an 835 (on its line, or the whole claim): not unanswered
+         g = groups.get(e["group"]) or {}
+diff --git a/tests/test_audit_gaps_with_no_item.py b/tests/test_audit_gaps_with_no_item.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c1435a1a875c5e0f86b37bff76f77a731731c6c9
+--- /dev/null
++++ b/tests/test_audit_gaps_with_no_item.py
+@@ -0,0 +1,84 @@
++"""
++The weekly self-audit's lines no item works (its gaps), read one by one (release 2, 21 Dec 2026). Some of them were no
++money at all: the audit read a line the payer owes nothing on as money left on the table, where detection's own rules
++read it right. Each rule here is the audit reading such a line as the lists do:
++
++- a line billed at a token ($1 or less: a drug the practice did not buy, billed at a penny so the line goes out) is
++  nothing to appeal, denied or written off, and a claim never answered owes nothing on a line under $1.
++
++Invented data only (tests/test_selfcheck.py's and tests/test_audit_money_rules.py's builders). Every rule test runs on
++the server's file store, the compact store of the serverless host and that store's image opened again.
++"""
++from __future__ import annotations
++
++import os
++import sys
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import selfcheck as sc  # noqa: E402
++from tests.test_audit_money_rules import _env, audit, denial, gaps, kind, usual  # noqa: E402,F401  (fixtures)
++from tests.test_audit_more_writeoffs import written_off  # noqa: E402
++from tests.test_selfcheck import ema_line, remit  # noqa: E402
++
++SVC = "2026-09-20"
++CATS = ("denial_in_window", "auto_written_off_appealable", "unanswered_in_filing_limit", "taken_back_in_window")
++
++
++def on_list(kind, lst: str = "gap") -> dict[str, tuple]:
++    """The audit's lines on one list: {key: (category, cents, sized or with their charge)}."""
++    kind.reopen()
++    audit(kind.conn)
++    return {x["key"]: (x["category"], x["cents"]) for x in gaps(kind.conn, lst=lst) if x["category"] in CATS}
++
++
++# ====================================================================================== 1. a line billed at a token
++def test_a_denied_line_billed_at_a_dollar_or_less_is_nothing_to_appeal(kind):
++    """The payer denied three lines of a drug nobody has a usual price for: billed at a penny, at $1.00 and at $1.50. The
++    first two are tokens, as detection's rule for a line paid nothing reads them (a charge of $1 or less is nothing to
++    appeal); the third is a line with no usual payment, counted with its charge."""
++    c = kind.conn
++    for n, charge in ((11, 0.01), (12, 1.00), (13, 1.50)):
++        denial(c, n, charge=charge, code="J3590", carc="197")
++    assert on_list(kind) == {f"ZZ00T0013|{SVC}|J3590": ("denial_in_window", 0)}
++
++
++def test_a_token_line_beside_a_denied_service_of_its_code_is_no_unit_of_it(kind):
++    """One claim bills a code twice, at $150 and at a penny, and both lines are denied: one unit is owed, not two."""
++    c = kind.conn
++    usual(c)
++    remit(c, "2026-10-01", "ZZ00T0014C001", [("99213", 150, 0, [("CO", "197", 150)], SVC), ("99213", 0.01, 0, [("CO", "197", 0.01)], SVC)])
++    assert on_list(kind) == {f"ZZ00T0014|{SVC}|99213": ("denial_in_window", 9000)}
++
++
++def test_a_second_payers_denial_of_a_token_line_is_nothing_either(kind):
++    c = kind.conn
++    for n, charge, paid, share in ((15, 1.00, 0.60, 0.40), (16, 2.00, 0.50, 1.50)):
++        pcn = f"ZZ00T{n:04d}C001"
++        remit(c, "2026-10-01", pcn, [("J3590", charge, paid, [("PR", "2", share)], SVC)], payer="MEDICARE KY", payer_id="15102", cfi="MB")
++        remit(c, "2026-10-10", pcn, [("J3590", charge, 0, [("CO", "197", charge)], SVC)], status="2")
++    assert on_list(kind) == {f"ZZ00T0016|{SVC}|J3590": ("denial_in_window", 150)}
++
++
++def test_ema_writing_off_a_token_line_is_no_money(kind):
++    """EMA wrote three denied lines off by its posting rule: billed at a penny, at $1.00 and at $6.00. Only the last is a
++    line to look at."""
++    c = kind.conn
++    for link, cents in ((21, 1), (22, 100), (23, 600)):
++        written_off(c, link, code="J3590", charges=cents, written=cents, svc=SVC, posted="2026-10-02",
++                    reasons=(("CO", "197", "other"),))
++    assert on_list(kind) == {f"ZZ00T0023|{SVC}|J3590": ("auto_written_off_appealable", 0)}
++
++
++def test_a_claim_never_answered_owes_nothing_on_a_line_under_a_dollar(kind):
++    """The never-answered rule's own bar, as detection's: a line under $1 is owed nothing; one billed at $1.00 is a line."""
++    c = kind.conn
++    for link, cents in ((31, 1), (32, 99), (33, 100)):
++        ema_line(c, link, svc="2026-06-20", cpt="J3590", bill=f"ZZ00T{link:04d}", charges=cents, ins_charges=cents, balance=cents,
++                 first_charge_posted="2026-06-21")
++    assert on_list(kind) == {"ZZ00T0033|2026-06-20|J3590": ("unanswered_in_filing_limit", 0)}
++
++
++def test_the_token_bars_are_detections_own():
++    from remitwatch import detect
++    assert sc.TOKEN_CHARGE_CENTS == 100 and detect.NO_CHARGE_CENTS == 100
+-- 
+2.43.0
+

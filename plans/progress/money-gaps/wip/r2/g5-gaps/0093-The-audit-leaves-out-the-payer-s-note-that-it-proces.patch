@@ -1,0 +1,183 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:07:26 +0000
+Subject: [PATCH 93/95] The audit leaves out the payer's note that it processed
+ an adjustment request, where another answer stands
+
+After a corrected claim a payer can answer only that the request was processed and the original claim adjusted
+(CO-129 with remark N770). The note answers no service, as detection reads it. The self-audit read it as the
+payer's newest answer: a denial of a service the payer had just allowed, or one with the wrong reason. It is now
+left out where another answer of that payer stands, and stays counted where nothing else does.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/selfcheck.py               | 40 +++++++++++
+ tests/test_audit_gaps_with_no_item.py | 96 +++++++++++++++++++++++++++
+ 2 files changed, 136 insertions(+)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 414eef60c681fb73ac1e8fa35e283b9595b4260e..1f77ab5b838d1d54f55086c98b596e2bdb25cc78 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6283,6 +6283,7 @@ class _Facts:
+                             FROM adjustments a WHERE a.line_key IS NOT NULL AND (a.group_code = 'PR' OR a.reason_code = '209')
+                             GROUP BY a.line_key""")
+             conn.execute("CREATE INDEX temp.ix_sc_pr ON sc_pr(line_key)")
++            self._leave_out_notices()
+         self.usual = _usual_rates(conn) if self.has_835 else {}
+         # each payer group's pay share for a code over its answered 2025+ primary lines (the answer key's policy rule R9)
+         self.share: dict[tuple, tuple] = {}
+@@ -6296,6 +6297,45 @@ class _Facts:
+                 a[1] += paid_n or 0
+             self.share = {k: (v[0], v[1]) for k, v in agg.items()}
+ 
++    def _leave_out_notices(self) -> None:
++        """Takes out of the run's 835 table the payer's notes that it processed the practice's adjustment request on the
++        original claim (settled.ADJUSTMENT_NOTICE: nothing paid, reason 129 alone on the line or its claim, remark N770),
++        where another answer of that payer to the service stands (_standing). Such a note answers no service: the
++        processing it names does, as detection reads it (settled.adjustment_notice). Read as the payer's newest answer, it
++        was a denial of a service the payer had allowed, or hid the denial's own reason. One with nothing else of the
++        payer's standing (its answer taken back, or none on file) stays: the service is unpaid, and nothing else says so.
++        One pass over the remarks and, only when one is such a note, one over the adjustments (_answer_reasons: the
++        compact store keeps no index on either)."""
++        from .settled import ADJUSTMENT_NOTICE
++        conn, (carc, rarc) = self.conn, ADJUSTMENT_NOTICE
++        if not _has_table(conn, "remarks"):
++            return
++        said = conn.execute("SELECT claim_key, line_key FROM remarks WHERE code = ?", (rarc,)).fetchall()
++        on_line, on_claim = {lk for _ck, lk in said if lk}, {ck for ck, lk in said if not lk}
++        claims = {ck for ck, _lk in said if ck}
++        if not claims:
++            return
++        per: dict[tuple, list] = {}
++        for ck, b, svc, code in conn.execute("SELECT ck, bill, svc, code FROM temp.sc_svc WHERE st <> '22' AND paid = 0"):
++            if ck in claims and b:
++                per[(b, svc, code)] = []
++        for key, rows in per.items():
++            # the fields _standing reads of an answer (as _cov_takebacks holds its rows)
++            rows += [(key[2], str(d), int(p), py, cf, None, pid, st, None, ck, key[1], None, 0, 0.0, lk, int(ch))
++                     for d, p, py, cf, pid, st, ck, lk, ch in conn.execute(
++                         """SELECT paid_on, paid, payer, cfi, payer_id, st, ck, line_key, charge FROM temp.sc_svc
++                            WHERE bill = ? AND svc = ? AND code = ?""", key)]
++        why = _answer_reasons(conn, {(r[14], r[9]) for rows in per.values() for r in rows})
++        gone = []
++        for key, rows in per.items():
++            notes = [r for r in rows if r[7] != "22" and r[2] == 0 and (r[14] in on_line or r[9] in on_claim)
++                     and {c for _g, c, a in why.get(r[14], ()) if a} == {carc}]
++            if notes:
++                mine = {r[14] for r in notes}
++                stand = [_payer_key(r[3], r[6]) for r in _standing(rows, why) if r[14] not in mine]
++                gone += [(*key, r[14]) for r in notes if any(_same_payer(k, _payer_key(r[3], r[6])) for k in stand)]
++        conn.executemany("DELETE FROM temp.sc_svc WHERE bill = ? AND svc = ? AND code = ? AND line_key = ?", gone)
++
+     def policy(self, group: str, code: str) -> bool:
+         n, paid = self.share.get((group, code), (0, 0))
+         return n >= 20 and paid <= 0.05 * n
+diff --git a/tests/test_audit_gaps_with_no_item.py b/tests/test_audit_gaps_with_no_item.py
+index c1435a1a875c5e0f86b37bff76f77a731731c6c9..fa2f17f8e60a80bd1e4d111f60c69aa1ecf75ebf 100644
+--- a/tests/test_audit_gaps_with_no_item.py
++++ b/tests/test_audit_gaps_with_no_item.py
+@@ -82,3 +82,99 @@ def test_a_claim_never_answered_owes_nothing_on_a_line_under_a_dollar(kind):
+ def test_the_token_bars_are_detections_own():
+     from remitwatch import detect
+     assert sc.TOKEN_CHARGE_CENTS == 100 and detect.NO_CHARGE_CENTS == 100
++
++
++# ============================================================ 2. the payer's note that it processed an adjustment request
++def notice(c, pcn: str, paid_on: str, lines: list, *, remark: str | None = "N770", level: str = "line", **kw) -> list[str]:
++    """The payer's note on a corrected claim: each line at $0 with CO-129 alone, and remark N770 (the adjustment request was
++    processed, the original claim has been adjusted), on the lines or on the claim."""
++    keys = remit(c, paid_on, pcn, [(code, charge, 0, [("CO", "129", charge)] if level == "line" else [], svc)
++                                   for code, charge, svc in lines], status="4", **kw)
++    ck = keys[0].rsplit("-L", 1)[0]
++    tk = ck.rsplit("-C", 1)[0]
++    if level == "claim":
++        for code, charge, _svc in lines:
++            c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
++                         VALUES (?,?,NULL,'claim','CO','129',?)""", (tk, ck, int(charge * 100)))
++    if remark:
++        for lk in keys if level == "line" else [None]:
++            c.execute("""INSERT INTO remarks (transaction_key, claim_key, line_key, level, qualifier, code) VALUES (?,?,?,?,'HE',?)""",
++                      (tk, ck, lk, level, remark))
++    c.commit()
++    return keys
++
++
++def back(c, pcn: str, paid_on: str, code: str, charge: float, paid: float, adj: list, svc: str = SVC, **kw) -> None:
++    """The payer's reversal of an answer (claim status 22): its amounts negated."""
++    remit(c, paid_on, pcn, [(code, -charge, -paid, [(g, r, -a) for g, r, a in adj], svc)], status="22", **kw)
++
++
++def test_the_payers_note_of_an_adjustment_request_is_no_answer_where_another_stands(kind):
++    """The practice corrected a claim; the payer reversed its first answer, answered the corrected claim onto the patient's
++    deductible, and on the same day sent the note that it processed the request (CO-129 with remark N770). The note is no
++    denial: the answer it speaks of stands. Read as the newest answer, it was a denial of $90 that no item works."""
++    c = kind.conn
++    usual(c)
++    for n, level in ((41, "line"), (42, "claim")):
++        pcn = f"ZZ00T{n:04d}C001"
++        first = [("CO", "45", 60), ("PR", "1", 90)]
++        remit(c, "2026-10-01", pcn, [("99213", 150, 0, first, SVC)])
++        back(c, pcn, "2026-10-20", "99213", 150, 0, first)
++        remit(c, "2026-10-20", pcn, [("99213", 150, 0, first, SVC)])
++        notice(c, pcn, "2026-10-20", [("99213", 150, SVC)], level=level)
++    assert on_list(kind) == {}
++
++
++def test_a_denial_behind_the_note_is_judged_as_the_newest_answer(kind):
++    """The payer denied the claim (CO-197), and then sent only its note on the corrected claim: the denial is still the
++    payer's answer to the service, by its own reason and its own date."""
++    c = kind.conn
++    usual(c)
++    denial(c, 43)
++    notice(c, "ZZ00T0043C001", "2026-10-20", [("99213", 150, SVC)])
++    assert on_list(kind) == {f"ZZ00T0043|{SVC}|99213": ("denial_in_window", 9000)}
++    g = next(x for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0043"))
++    assert g["reason"] == "197", g
++
++
++def test_a_note_with_nothing_else_standing_stays_on_the_table(kind):
++    """The payer took back its only answer and sent the note: nothing it said about the service stands, and nobody was paid.
++    The line stays counted, never dropped with the note."""
++    c = kind.conn
++    usual(c)
++    first = [("CO", "45", 60), ("PR", "1", 90)]
++    remit(c, "2026-10-01", "ZZ00T0044C001", [("99213", 150, 0, first, SVC)])
++    back(c, "ZZ00T0044C001", "2026-10-20", "99213", 150, 0, first)
++    notice(c, "ZZ00T0044C001", "2026-10-20", [("99213", 150, SVC)])
++    # and a claim whose only 835 is the note
++    notice(c, "ZZ00T0045C001", "2026-10-20", [("99213", 150, SVC)])
++    assert on_list(kind) == {f"ZZ00T0044|{SVC}|99213": ("denial_in_window", 9000), f"ZZ00T0045|{SVC}|99213": ("denial_in_window", 9000)}
++
++
++def test_reason_129_without_the_remark_or_beside_another_reason_is_a_denial_of_its_own(kind):
++    c = kind.conn
++    usual(c)
++    allowed = [("CO", "45", 60), ("PR", "1", 90)]
++    remit(c, "2026-10-01", "ZZ00T0046C001", [("99213", 150, 0, allowed, SVC)])
++    notice(c, "ZZ00T0046C001", "2026-10-20", [("99213", 150, SVC)], remark=None)
++    remit(c, "2026-10-01", "ZZ00T0047C001", [("99213", 150, 0, allowed, SVC)])
++    keys = notice(c, "ZZ00T0047C001", "2026-10-20", [("99213", 150, SVC)])
++    c.execute("UPDATE adjustments SET amount_cents = 10000 WHERE line_key = ?", (keys[0],))
++    c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
++                 SELECT transaction_key, claim_key, line_key, level, 'CO', '252', 5000 FROM adjustments WHERE line_key = ?""", (keys[0],))
++    c.commit()
++    got = on_list(kind)
++    assert set(got) == {f"ZZ00T0046|{SVC}|99213", f"ZZ00T0047|{SVC}|99213"}, got
++
++
++def test_a_note_the_payer_took_back_leaves_the_other_answer_as_it_is(kind):
++    """The payer reversed its own note (CO-129 on a claim status 22): the reversal takes the note back, never the answer."""
++    c = kind.conn
++    usual(c)
++    allowed = [("CO", "45", 60), ("PR", "1", 90)]
++    pcn = "ZZ00T0048C001"
++    remit(c, "2026-10-01", pcn, [("99213", 150, 0, allowed, SVC)])
++    notice(c, pcn, "2026-10-20", [("99213", 150, SVC)])
++    back(c, pcn, "2026-10-25", "99213", 150, 0, [("CO", "129", 150)])
++    notice(c, pcn, "2026-10-28", [("99213", 150, SVC)])
++    assert on_list(kind) == {}
+-- 
+2.43.0
+
