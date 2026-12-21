@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 18:11:41 +0000
-Subject: [PATCH 3/7] Judge an 835 with no trace number by its claims (NP10)
+Subject: [PATCH 3/9] Judge an 835 with no trace number by its claims (NP10)
 
 C4 read only 835s with a trace, so a trace-less remittance EMA never
 posted was on no list while the audit counted it. It is now judged as

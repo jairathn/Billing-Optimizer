@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 18:46:00 +0000
-Subject: [PATCH 7/7] Count what the $25 floor for a check posted short leaves
+Subject: [PATCH 7/9] Count what the $25 floor for a check posted short leaves
  off (NP4 a)
 
 C4 dropped a check posted short by less than $25 with no count, while
