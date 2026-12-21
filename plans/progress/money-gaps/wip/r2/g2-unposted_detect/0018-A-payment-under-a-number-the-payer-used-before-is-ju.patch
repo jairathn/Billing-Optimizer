@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 22:16:57 +0000
-Subject: [PATCH 18/18] A payment under a number the payer used before is
+Subject: [PATCH 18/19] A payment under a number the payer used before is
  judged without the older one (L5)
 
 A payer used one check number twice, a year apart. EMA had posted the first

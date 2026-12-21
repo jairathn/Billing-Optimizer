@@ -1,3 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:22:51 +0000
+Subject: [PATCH 19/19] One claim paid on both remittances of a split check is
+ read line by line (NP2)
+
+A payer sent one check on two remittances, and both paid the same claim:
+one paid the visit, the other the biopsy. EMA had posted the visit alone.
+Each remittance read EMA's posting on the claim as its own, so both looked
+posted, and the biopsy's money was on no list.
+
+What EMA posted on a line only the other remittance paid is now that one's,
+at most what it paid there. The remittance whose line EMA lacks is listed.
+When EMA put the whole amount on one line, nothing is listed.
+
+The guide's long entry on shared check numbers is split into three: two
+payers under one number, one check on several remittances, and a number
+used for separate payments.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 | 36 ++++++++++++++++--------------
+ remitwatch/ema_checks.py           | 20 +++++++++++++----
+ tests/test_detect_unposted_more.py | 32 +++++++++++++++++++++++++-
+ 3 files changed, 66 insertions(+), 22 deletions(-)
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 602fadddce5f4a7f0d81dd19eb61db5e6602248c..3c4168e10de4fdef4fb1c6d2595ec30769c0d4b4 100644
 --- a/docs/OPERATIONS.md
@@ -163,3 +190,6 @@ index ce735e75ee25e0a0073d87f179e08ef119b8c468..7253e3e28e44e438f0e612f56618b546
  def _placeholder(store, *when):
      """The payer's 835s under the placeholder number 000000, one for each day of `when` (claim 1 $100, claim 2 $80, claim 3
      $70, each for a service two weeks before). EMA posted every one under the number but the last."""
+-- 
+2.43.0
+

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 21:46:11 +0000
-Subject: [PATCH 15/18] A claim partly before the report's dates no longer
+Subject: [PATCH 15/19] A claim partly before the report's dates no longer
  hides what another claim of the payment lacks (L2)
 
 An 835 paid two claims. The first had a service on each side of the first

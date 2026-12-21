@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 20:43:14 +0000
-Subject: [PATCH 10/18] A claim another 835 of the payer already carries is not
+Subject: [PATCH 10/19] A claim another 835 of the payer already carries is not
  listed again on one with no trace (N2)
 
 What the biller saw. A payer sent a remittance and sent it again with no trace number, a day later or with a claim

@@ -1,280 +1,114 @@
-diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index e3e5120577fda684b77970292f7fd10f42dad62c..903feb4efcd4d705bc72e37e7503fbf348d61611 100644
---- a/docs/OPERATIONS.md
-+++ b/docs/OPERATIONS.md
-@@ -836,8 +836,10 @@ dropped.
-   Another payer's answer after the first payer's payment answers the line, at any status, as detection reads it. When
-   that answer paid $0 (a denial, or the share put on its own deductible), the line is not counted, but its dollars are
-   named in the row's note: no other figure counts the next payer's $0 answer yet, so a wrong denial is never silent.
--  The note says how much of it an item of the next payer works (its denial) or a person decided, and how much nobody
--  works. While the last analysis's second payer rule failed, or EMA's reports or a remittance arrived after the last
-+  The note says how much of it an item of the payer that answered works (its denial of the service, or of the whole claim)
-+  or a person decided. Of the rest, it says how much is past that payer's appeal window, counted from the day it answered.
-+  The others are to check.
-+  While the last analysis's second payer rule failed, or EMA's reports or a remittance arrived after the last
-   analysis, a next payer's line no item holds is not checked: its dollars are named in the row's note and above the
-   table as money RemitWatch could not check, never counted as a gap and never as none. A line an item holds is counted
-   as before. The next good analysis counts them.
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index d9dc9afca7fc782ac3021bae3ad841bb20a9719e..1af64e29853295ba5c6301814155752ff29dba32 100644
+index 1af64e29853295ba5c6301814155752ff29dba32..02bdad397897d65dd414bcaf11be5acc6fe27157 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5493,13 +5493,14 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
- # a timely-filing denial with no proof of a timely send (filed late: lost), a service paid twice by one payer while EMA
- # holds one payment (a possible refund), a bill paid on a check EMA posted that has no EMA lines to compare (nolines), a
- # next payer's share that payer answered with $0 (second_zero: its denial no other kind counts, other finding 8; and the part
--# of it an item of the next payer works or a person decided, second_zero_held), a next payer's line no item holds while the
--# last analysis could not list it (rule_blind: its second payer step failed, or data came after it; SB21)
-+# of it an item of that payer works or a person decided, second_zero_held, and the part nobody did that is too late to
-+# appeal, second_zero_past), a next payer's line no item holds while the last analysis could not list it (rule_blind: its
-+# second payer step failed, or data came after it; SB21)
- NOTE_FIGURES = ("unchecked_n", "unchecked_cents", "part_paid_n", "part_paid_charge_cents", "filed_late_n", "filed_late_cents",
-                 "filed_late_charge_cents", "paid_twice_n", "paid_twice_cents", "nolines_n", "nolines_cents",
-                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
-                 "not_chased_n", "not_chased_cents", "second_zero_n", "second_zero_cents", "second_zero_held_n",
--                "second_zero_held_cents", "rule_blind_n", "rule_blind_cents")
-+                "second_zero_held_cents", "second_zero_past_n", "second_zero_past_cents", "rule_blind_n", "rule_blind_cents")
- PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
- PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
- WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
-@@ -7419,8 +7420,9 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
-     (_entered_again), so one share is counted once. Another payer group's answer on or after the first payer's
-     payment, at any status and paying nothing (its denial, the share put on its own deductible), answers the line, as
-     detection reads one (SB2, OB2): the line is counted apart in its row (second_zero), since no other kind counts that
--    $0 answer (other finding 8), with the part an item of the next payer works or a person decided (second_zero_held: its
--    denial item, DENIED_OTHER), so the row names the part nobody works."""
-+    $0 answer (other finding 8), with the part an item of the payer that answered works or a person decided
-+    (second_zero_held: its denial item, DENIED_OTHER, or its whole claim's) and the part nobody did that is too late to
-+    appeal (second_zero_past), so the row names the part a person can still work (_zero_answered)."""
-     conn = facts.conn
-     if not _has_table(conn, "ema_line_payments"):
-         return []
-@@ -7497,8 +7499,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
-         # 22, 23) and paying nothing (a payment is settled above): the next payer answered, as detection reads its 835
-         # (snb_second_answered_835: SB2, OB2). No other kind counts that $0 answer (other finding 8: no item works it yet,
-         # DN7), so the line is counted apart in its row with its dollars, never dropped silently
--        zero = any(str(d or "")[:10] >= str(paid_on)[:10] and not _own_payer(*_group_kind(py, cfi), own_group, own_kind)
--                   for d, _p, _st, py, cfi, _pr, _lk in ans)
-+        zero = {lk for d, _p, _st, py, cfi, _pr, lk in ans
-+                if str(d or "")[:10] >= str(paid_on)[:10] and not _own_payer(*_group_kind(py, cfi), own_group, own_kind)}
-         if e["persons"] and _paid_for_person(conn, e["persons"], e["links"], key, own_group, own_kind, paid_on):
-             # the second payer paid the service on another of the patient's EMA claims (SB11, OB4; SB20: the payment the
-             # item a person billed closed on), as detection reads one: answered
-@@ -7558,9 +7560,11 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
-                                   "month": key[1][:7], "cents": int(cents), "deadline": deadline, "basis": basis,
-                                   "second_group": sgrp, "also_keys": also})
-         if zero:
--            # counted apart, with whether an item of the next payer works its answer (its denial) or a person decided it
--            held = {"second_zero_held_n": 1, "second_zero_held_cents": int(ln["cents"])} if ln.get("held") else {}
--            facts.note(ln["category"], second_zero_n=1, second_zero_cents=int(ln["cents"]), **held)
-+            # counted apart, with whether an item works its answer (its denial) or a person decided it, and else whether it is
-+            # too late to appeal
-+            what = _zero_answered(facts, idx, ln, named, zero)
-+            part = {f"second_zero_{what}_n": 1, f"second_zero_{what}_cents": int(ln["cents"])} if what else {}
-+            facts.note(ln["category"], second_zero_n=1, second_zero_cents=int(ln["cents"]), **part)
+@@ -7433,15 +7433,32 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     medicaid: dict[str, bool] = {}          # second payer on file -> a Medicaid plan (read once a name)
+     second_groups: dict[str, str] = {}      # second payer on file -> its group by EMA's name rules and the owner's aliases
+     again = _entered_again(facts)           # a live line -> the voided line it took the place of
++    # the EMA lines a payer other than the primary answered by a payment row, as the product reads one (detect._ema_lines_for;
++    # ema_checks.answer_row_sql: a bare $0 row, no reason, allowed amount or adjustment, answers nothing). Read once, for
++    # the whole store: most claims with a second payer on file were paid by it, and none of those needs its 835s read (N5)
++    answered = {tuple(r) for r in conn.execute(f"""SELECT DISTINCT y.link, y.svc, y.cpt FROM ema_line_payments y
++                                                   WHERE COALESCE(y.role, '') <> 'primary' AND {answer_row_sql('y')}""")}
+     out = []
+     for key, e in facts.ema.items():
+         second = e["second"]
+         if e["facility"] or not second or second in ("", "None"):
              continue
-         ln = facts.dated(ln)
-         if ln:
-@@ -7568,6 +7572,30 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
-     return out
- 
- 
-+def _zero_answered(facts: _Facts, idx: dict, ln: dict, named: list, said: set) -> str | None:
-+    """What becomes of a next payer's $0 answer on a line (second_zero; N3 of the review of part B): 'held' while an item
-+    works it or once a person decided it (the line's own items, or one of a payer that answered, the second payer on file or
-+    not: its denial of the service, or of the whole claim, stakes.WHOLE_CLAIM_SIGNALS, one item with no code); 'past' when
-+    nobody did and the window of every answer has closed, each dated as a denial is (_appeal_end: its payer's window from
-+    the day it answered, with its plan facts), never by the second payer's filing limit, which its answer met; None when
-+    nobody works it and it can still be appealed. `said`: the answers' line keys, on the services `named`."""
-+    if ln.get("held"):
-+        return "held"
-+    ents = [e for k in named for e in [*(idx["service"].get(k) or ()), *((idx.get("whole") or {}).get(k[0]) or ())]]
-+    ends = []
-+    for k in named:
-+        for lk, day, payer, cfi, plan, pid in facts.conn.execute(
-+                "SELECT line_key, paid_on, payer, cfi, plan, payer_id FROM temp.sc_svc WHERE bill = ? AND svc = ? AND code = ?", k).fetchall():
-+            if lk not in said:
-+                continue
-+            grp, kind = _group_kind(payer, cfi)
-+            if _covered(_next_payers_entries(idx, ents, grp)) is not None:
-+                return "held"
-+            ends.append(_appeal_end(grp, kind, str(day)[:10], k[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid,
-+                                                                                    cfi=cfi, paid=False)))
-+    return "past" if ends and all(d and d < facts.today for d in ends) else None
-+
-+
- def _written_off_share(ans: list, pat_paid: Any) -> int:
-     """The share a next payer owes on a line EMA closed at $1 or less (other finding 5): the patient's share the 835s name
-     (_Facts.second_answers: PR 1-3 net of PR-187), less what EMA shows the patient paid on the line, as detection's owed
-@@ -8585,12 +8613,22 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
-         out.append(f"{_dollars(r['not_chased_cents'])} of G2211 or 99024 taken back on {_lines_word(r['not_chased_n'])}: RemitWatch "
-                    "does not chase these codes' takebacks; not counted.")
-     if r.get("second_zero_n"):
--        n, held_n = _num(r["second_zero_n"]), _num(r.get("second_zero_held_n"))
-+        n, held_n, past_n = _num(r["second_zero_n"]), _num(r.get("second_zero_held_n")), _num(r.get("second_zero_past_n"))
-         if held_n >= n:
-             who = "Each has an item or a person's decision."
--        elif held_n:
--            who = (f"{_dollars(r.get('second_zero_held_cents'))} of it on {_lines_word(held_n)} has an item or a person's "
--                   "decision. Check the rest: a wrong denial is still money to appeal.")
-+        elif past_n >= n:
-+            who = "All of it is past that payer's appeal window, with no item and no person's decision."
-+        elif held_n or past_n:
-+            parts = []
-+            if held_n:
-+                parts.append(f"{_dollars(r.get('second_zero_held_cents'))} of it on {_lines_word(held_n)} has an item or a "
-+                             "person's decision.")
-+            if past_n:
-+                parts.append(f"{_dollars(r.get('second_zero_past_cents'))} of it on {_lines_word(past_n)} is past that payer's "
-+                             "appeal window, with no item and no person's decision.")
-+            if held_n + past_n < n:
-+                parts.append("Check the rest: a wrong denial is still money to appeal.")
-+            who = " ".join(parts)
-         else:
-             who = "None of it has an item or a person's decision. Check each answer: a wrong denial is still money to appeal."
-         out.append(f"{_dollars(r['second_zero_cents'])} on {_lines_word(n)} the next payer answered with $0 (a denial, or the "
++        if any((link, key[1], key[2]) in answered for link in e["links"]):
++            continue
+         if _voided_line(e):
+             # EMA took the charge back (a claim voided): nothing is billed on the line, so nobody owes a share of it, the
+             # share its 835 left and the 209 money alike. A claim entered again in its place is a line of its own
+             continue
++        if second not in medicaid:
++            medicaid[second] = medicaid_payer(conn, second)
++        if medicaid[second]:
++            # a Medicaid plan by the one test detection's rule calls (ema_reports.medicaid_payer: the owner's and learned
++            # aliases, the payer name rules, the Medicaid brands), its 209 money with it as the audit has always skipped it
++            continue
++        if SELF_PAY.search(" ".join(str(second).split())):
++            # the patient named as the second payer (self pay, cash, no insurance): no payer to bill, its 209 money no
++            # one's either. Detection's rule reads the name by the same pattern, its spaces made single
++            continue
+         # the services its 835 answers name: its own, and the voided line's it took the place of
+         was = [again[key]] if key in again else []
+         named = [key] + was
+@@ -7454,16 +7471,6 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         written = _written_off_share(ans, e["pat_paid"]) if ans else 0
+         if e["balance"] <= 0 and c209 <= 0 and written <= 0:
+             continue
+-        if second not in medicaid:
+-            medicaid[second] = medicaid_payer(conn, second)
+-        if medicaid[second]:
+-            # a Medicaid plan by the one test detection's rule calls (ema_reports.medicaid_payer: the owner's and learned
+-            # aliases, the payer name rules, the Medicaid brands), its 209 money with it as the audit has always skipped it
+-            continue
+-        if SELF_PAY.search(" ".join(str(second).split())):
+-            # the patient named as the second payer (self pay, cash, no insurance): no payer to bill, its 209 money no
+-            # one's either. Detection's rule reads the name by the same pattern, its spaces made single
+-            continue
+         own_group, own_kind = e["group"], e["kind"]
+         # the day the first payer paid the service, the one day both waits and the second payer's limit count from, as
+         # detection counts them from the first payer's remittance that left the share: its newest own 835 payment that
+@@ -7474,23 +7481,14 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+         paid_on = _first_paid_on(ans, own_group, own_kind) or (e["last_paid"] if e["ins_paid"] > 0 else None)
+         if not paid_on or (_days(paid_on, facts.today) or 0) < 30:
+             continue
+-        # an answer on the line from a payer other than the primary, as the product reads one (detect._ema_lines_for): a
+-        # payment row that answers (ema_checks.answer_row_sql: a bare $0 row, no reason, allowed amount or adjustment,
+-        # answers nothing) or that payer's own reason posted on the line
+-        roles = set()
+-        for link in e["links"]:
+-            roles |= {r for (r,) in conn.execute(f"""SELECT DISTINCT y.role FROM ema_line_payments y
+-                                                     WHERE y.link = ? AND y.svc = ? AND y.cpt = ? AND {answer_row_sql('y')}""",
+-                                                 (link, key[1], key[2]))}
+-            if _has_table(conn, "ema_line_reasons"):
++        # an answer on the line from a payer other than the primary by its own reason posted there (its payment rows are
++        # `answered`'s). EMA's name is read by EMA's own name rules and the owner's aliases (payer_group_of) and matched with
++        # the line's group by ema_checks._same_payer, as detection reads the payer behind a reason on EMA's line
++        # (_ema_lines_for): never by the exact group name
++        if _has_table(conn, "ema_line_reasons") and any(
++                who != e.get("payer") and not _same_payer(payer_group_of(conn, who)[0], own_group) for link in e["links"]
+                 for (who,) in conn.execute("""SELECT DISTINCT payer FROM ema_line_reasons WHERE link = ? AND svc = ? AND cpt = ?
+-                                              AND COALESCE(grp, '') NOT IN ('', 'PR') AND payer IS NOT NULL""", (link, key[1], key[2])):
+-                    # EMA's name read by EMA's own name rules and the owner's aliases (payer_group_of) and matched with
+-                    # the line's group by ema_checks._same_payer, as detection reads the payer behind a reason on EMA's
+-                    # line (_ema_lines_for): never by the exact group name
+-                    if who != e.get("payer") and not _same_payer(payer_group_of(conn, who)[0], own_group):
+-                        roles.add("other")
+-        if roles - {"primary"}:
++                                              AND COALESCE(grp, '') NOT IN ('', 'PR') AND payer IS NOT NULL""", (link, key[1], key[2]))):
+             continue
+         if any(st in ("2", "3", "20", "21") or (p > 0 and not _own_payer(*_group_kind(py, cfi), own_group, own_kind))
+                for _d, p, st, py, cfi, _pr, _lk in ans):
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
-index 0c12f2cb73dac6dcdcc67fa5d42059a661471038..2cbaccf0b122cb6bc766f8b20f1e99f24f19db32 100644
+index 45e997a12c20deba6b6a90e79095f084c5952790..f9a9eb68a58cf04fa030364c99191cd420fd7b5d 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
-@@ -2376,6 +2376,140 @@ def test_OB2_the_supplements_zero_answer_end_to_end(w, status, adjs):
-     assert zero_figures(summ) == {"open_balance": (1, 1800)}, zero_figures(summ)
+@@ -2217,6 +2217,24 @@ def test_other5_the_written_off_share_stays_counted_once_its_item_is_gone(w):
+     assert got["gap"] == [("2026-03-02|99213", "secondary_not_billed", WO, 3000, "no_item")] and got["listed"] == [], got
  
  
-+def zero_past(summ: dict) -> dict:
-+    """The part of those nobody works and whose own window has closed: {row: (lines, cents)} where any."""
-+    return {k: (r.get("second_zero_past_n"), r.get("second_zero_past_cents")) for k, r in summ["rows"].items()
-+            if r.get("second_zero_past_n")}
-+
-+
-+def zero_answer(c, *, day: str = "2026-04-15", payer: str = "CIGNA TEST", payer_id: str = "CG001", cfi: str = "CI",
-+                plan: str | None = None) -> None:
-+    """A next payer's 835 answers bill 8's $30 with $0 on `day` (denied, CO-27), on a claim of contract class `plan`."""
-+    lk = remit(c, day, "ZZ00T0008C001", [("99213", 150, 0, [("CO", "27", 30)], SVC)], payer=payer, payer_id=payer_id, status="4",
-+               cfi=cfi)[0]
-+    c.execute("UPDATE claims SET contract_class = ? WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)", (plan, lk))
-+    c.commit()
-+
-+
-+@pytest.mark.parametrize("case,today,past", [
-+    # Cigna's 180 days from its answer of April 15 end on October 12. Its limit for a claim it gets second ended on May 31: its
-+    # answer shows it got the claim, so that day closes nothing
-+    ("cigna", "2026-06-15", False), ("cigna", "2026-10-12", False), ("cigna", "2026-10-13", True),
-+    # a second $0 answer on June 1: 180 days from it (November 28)
-+    ("again", "2026-10-13", False), ("again", "2026-11-29", True),
-+    # two payers answered (Cigna's window ends October 12, UnitedHealthcare's a year from its answer): one is still open
-+    ("two_payers", "2026-10-13", False), ("two_payers", "2027-04-16", True),
-+    # a Medicaid plan's window is its state's: the claim's plan names Kentucky (125 days: August 18, never June 14)
-+    ("plan", "2026-06-15", False), ("plan", "2026-08-18", False), ("plan", "2026-08-19", True),
-+])
-+def test_N3_a_zero_answer_is_past_its_window_by_its_own_payers_days_to_appeal(kind, case, today, past):
-+    """The review's N3: the row's note counted every $0 answer of a next payer alike and asked a biller to check each, those
-+    too late to appeal too. It now names apart the ones nobody works whose window has closed, by the window of the payer
-+    that answered, from the day it answered, as a denial is dated. They stay in the note with their dollars: in no list, never
-+    on the table, and never in the lines past their window (the second payer's filing limit is not the answer's window)."""
++def test_N5_a_line_no_second_payer_can_owe_reads_no_remittance(kind, monkeypatch):
++    """The review's N5: since the share EMA wrote off is counted, every line EMA closed at $0 with a second payer on file had
++    its remittances read one by one, and most of those the second payer had paid. Four lines the first payer left $30 on,
++    each closed at $0: paid by Cigna in EMA (bill 8), Kentucky Medicaid on file (bill 9), the patient on file (bill 10), and
++    written off with Cigna never billed (bill 11). Only bill 11's remittances are read, and it is the one line counted."""
 +    c = kind.conn
-+    first(c, 8)
-+    ema(c, 8)
-+    if case == "plan":
-+        zero_answer(c, payer="ANTHEM TEST", payer_id="AN001", cfi="MC", plan="KENTUCKY MEDICAID PLAN")
-+    else:
-+        zero_answer(c)
-+    if case == "again":
-+        zero_answer(c, day="2026-06-01")
-+    if case == "two_payers":
-+        zero_answer(c, payer="UNITEDHEALTHCARE TEST", payer_id="UH001")
-+    kind.reopen()
-+    assert lines(kind.conn, today) == EMPTY
-+    summ = sc.self_audit(kind.conn, today=today, force=True)
-+    assert zero_figures(summ) == {"second_payer": (1, 3000)} and zero_held(summ) == {}, (zero_figures(summ), zero_held(summ))
-+    assert zero_past(summ) == ({"second_payer": (1, 3000)} if past else {}), zero_past(summ)
-+    words = row_words(kind.conn, "second_payer", today)
-+    assert "$30 on 1 line the next payer answered with $0" in words, words
-+    if past:
-+        assert "All of it is past that payer's appeal window, with no item and no person's decision." in words, words
-+        assert "Check" not in words, words
-+    else:
-+        assert "Check each answer: a wrong denial is still money to appeal." in words, words
-+
-+
-+def test_N3_the_note_names_each_part_of_the_zero_answers(kind):
-+    """Three $0 answers in one row: bill 8's, which a person let go though its window has closed (a decision, whenever);
-+    bill 9's, past its window with nobody on it; and bill 10's, answered in July and still open to appeal. The note names each
-+    with its dollars and asks to check the last alone."""
-+    c = kind.conn
-+    for n, day in ((8, "2026-04-15"), (9, "2026-04-15"), (10, "2026-07-20")):
++    for n, second in ((8, CIGNA), (9, "KENTUCKY MEDICAID"), (10, "SELF PAY"), (11, CIGNA)):
 +        first(c, n)
-+        ema(c, n)
-+        remit(c, day, f"ZZ00T{n:04d}C001", [("99213", 150, 0, [("CO", "27", 30)], SVC)], payer="CIGNA TEST", payer_id="CG001",
-+              status="4")
-+    item_on(c, 8, "f" * 24, "DENIED_OTHER", "Cigna", status="dismissed", work_state="done")
++        ema(c, n, second=second, balance=0)
++    payment(c, 508, "2026-04-20", 3000, svc=SVC, cpt="99213", role="secondary", payer=CIGNA)
 +    kind.reopen()
-+    summ = sc.self_audit(kind.conn, today="2026-10-20", force=True)
-+    assert zero_figures(summ) == {"second_payer": (3, 9000)}, zero_figures(summ)
-+    assert zero_held(summ) == {"second_payer": (1, 3000)} and zero_past(summ) == {"second_payer": (1, 3000)}, zero_past(summ)
-+    words = row_words(kind.conn, "second_payer", "2026-10-20")
-+    assert ("$90 on 3 lines the next payer answered with $0 (a denial, or the share put on its own deductible): answered, so not "
-+            "counted here. $30 of it on 1 line has an item or a person's decision. $30 of it on 1 line is past that payer's appeal "
-+            "window, with no item and no person's decision. Check the rest: a wrong denial is still money to appeal.") in words, words
++    read: list = []
++    one_by_one = sc._Facts.second_answers
++    monkeypatch.setattr(sc._Facts, "second_answers", lambda self, key: read.append(key[0]) or one_by_one(self, key))
++    assert lines(kind.conn) == one(f"ZZ00T0011|{SVC}|99213", "gap", 3000, "2026-05-31", reason=WO)
++    assert read == ["ZZ00T0011"], read
 +
 +
-+@pytest.mark.parametrize("payer,signal,group,code,status,work_state,held", [
-+    # Cigna's denial of the whole claim: one item for the claim, which names no code
-+    ("CIGNA TEST", "CLAIM_DENIED_UNPAID", "Cigna", None, "open", "work_now", True),
-+    ("CIGNA TEST", "CLAIM_DENIED_UNPAID", "Cigna", None, "dismissed", "done", True),
-+    ("CIGNA TEST", "CLAIM_DENIED_UNPAID", "Cigna", None, "open", "done", False),                # closed by RemitWatch
-+    ("CIGNA TEST", "CLAIM_DENIED_UNPAID", "Testcare Health", None, "open", "work_now", False),  # the first payer's own
-+    # a payer that is not the one on file answered: its own denial item works its answer
-+    ("OTHERPLAN HEALTH", "DENIED_OTHER", "Otherplan Health", "99213", "open", "work_now", True),
-+    ("OTHERPLAN HEALTH", "DENIED_OTHER", "Otherplan Health", "99213", "dismissed", "done", True),
-+    ("OTHERPLAN HEALTH", "CLAIM_DENIED_UNPAID", "Otherplan Health", None, "open", "waiting", True),
-+    ("OTHERPLAN HEALTH", "DENIED_OTHER", "Testcare Health", "99213", "open", "work_now", False),        # the first payer's own
-+    ("OTHERPLAN HEALTH", "CLAIM_DENIED_UNPAID", "Thirdplan Health", None, "open", "work_now", False),   # another payer's
-+])
-+def test_N3_every_item_of_the_payer_that_answered_works_its_zero_answer(kind, payer, signal, group, code, status, work_state,
-+                                                                       held):
-+    """The review's N3: the note said nobody works a $0 answer when the item that works it is the denial of the whole claim
-+    (one item with no code), or the denial item of a payer that is not the second payer on file. Both are read now, by the
-+    payer that answered; an item of the first payer, or of a third, still works nothing here."""
-+    c = kind.conn
-+    first(c, 8)
-+    ema(c, 8)
-+    zero_answer(c, payer=payer)
-+    item_on(c, 8, "f" * 24, signal, group, code=code, status=status, work_state=work_state)
-+    kind.reopen()
-+    assert lines(kind.conn, "2026-05-20") == EMPTY
-+    summ = sc.self_audit(kind.conn, today="2026-05-20", force=True)
-+    assert zero_figures(summ) == {"second_payer": (1, 3000)}, zero_figures(summ)
-+    assert zero_held(summ) == ({"second_payer": (1, 3000)} if held else {}), zero_held(summ)
-+    words = row_words(kind.conn, "second_payer", "2026-05-20")
-+    want = "Each has an item or a person's decision" if held else "None of it has an item or a person's decision"
-+    assert want in words, words
-+
-+
-+@pytest.mark.parametrize("payer,group", [("CIGNA TEST", "Cigna"), ("OTHERPLAN HEALTH", "Otherplan Health")])
-+def test_N3_a_persons_decision_on_the_whole_claims_denial_end_to_end(w, payer, group):
-+    """The same with detection's own item: the payer that answered denied the whole claim (a 99213, and an 11102 no other
-+    remittance answered) with a reason on the claim alone, so detection's item names no code. Once a person lets that denial
-+    go, the 99213's $30 has a person's decision."""
-+    first_payer(w, 8)
-+    tk = WR.remit(w.s, trace=F.check_no(208), paid_on="2026-04-15", payer=payer, status="4",
-+                  claims=[{"pcn": F.claim_id(8), "last": "SAMPLE", "first": "DELTA",
-+                           "lines": [(S, "99213", 150, 0, []), (S, "11102", 200, 0, [])]}])
-+    w.conn.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
-+                      VALUES (?, ?, NULL, 'claim', 'CO', '27', 35000)""", (tk, f"{tk}-0"))
-+    w.conn.commit()
-+    w.load(ema_claim(8) + [late(D(2026, 5, 18))], [ar(8)])
-+    w.run("2026-05-20")
-+    (item,) = w.items("signal = 'CLAIM_DENIED_UNPAID'")
-+    assert (item["payer_group"], item["procedure_code"]) == (group, None), dict(item)
-+    assert actions.apply_status(w.conn, item["finding_id"], "dismissed", "Not worth an appeal", None, "Biller One",
-+                                at="2026-05-20T15:00:00+00:00")
-+    w.conn.commit()
-+    got, summ = w.audit("2026-05-20")
-+    assert got == EMPTY and zero_figures(summ) == {"second_payer": (1, 3000)}, (got, zero_figures(summ))
-+    assert zero_held(summ) == {"second_payer": (1, 3000)}, zero_held(summ)
-+
-+
- # ----------------------------------------------------------------------------- SB21: the second payer step failed, or is older
- RAN = "2026-05-09T12:00:00+00:00"   # the last analysis (meta ema:wiring's at)
- STEP_FAILED = [{"step": "secondary_not_billed", "error": "RuntimeError: invented"}]
+ # ----------------------------------------------------------------------------- SB2 and OB2: the next payer's $0 answer
+ ZERO = ("second_zero_n", "second_zero_cents")
+ ZERO_HELD = ("second_zero_held_n", "second_zero_held_cents")

@@ -1,3 +1,58 @@
+307f0b172be36a3eb4bcc932e1a5d08d4b77d658 5fb7c33e6c2e219e1ae027e88be132e759f17bd7 dedf25a57f2faa4ca8e64a1f7384ccfb0b82c393
+Merge g-denials: the weekly audit's denials, and what the states read of a claim sent again (release 2, fourth merge)
+
+Merges g-denials at dedf25a5 (built at 0a348cbd, accepted by its reviews; plans/progress/money-gaps/wip/results/
+r2c_round.json, r2b_round.json and r2a_round.json). In the weekly audit: a denial paid since on another bill of the same
+patient (DN4) or billed again under the corrected code or date (DN5) is settled; a claim's own reason never denies a line
+put on the patient's share (DN10); a repeated denial is dated from the payer's first decision where its rule counts from
+it (DN3); a denial or a takeback on a claim the practice withdrew is counted apart (DN9, TB12). In the states: an item
+that carries the payer's denial of the claim sent again is dated by that answer's window (DN3), and a charge a person took
+off after a resend is on the owner's report of staff write-offs once (DN9's follow-ups, N1 to N3, W, LDUP; the new table
+ledger_reversed, in the dashboard's copy and in Ask's list).
+
+detect.py, cloud.py, ask_query.py, settled.py and the tests merged on their own. The conflicts, resolved by intent:
+
+- selfcheck.py, NOTE_FIGURES and _row_notes. Release 1 names voided_* the write-offs on a claim EMA shows voided whose
+  charge is still on the line; the branch named voided_* the lines on a claim the practice withdrew. Two figures, two
+  sentences: the branch's are renamed withdrawn_*, in its tests too.
+- selfcheck.py, _cov_denials. The sums hold both sides: what came in on the service is read less the money of the lines
+  the same answer paid (release 1) and another payer's share under half of the worth (gate N3, _shares_beside); what came
+  in on the patient's other bills (DN4) is added after it. `said` (every reason of the denying answer, for the owner's
+  payer policy) and `seen` (every denial, for DN3's window) are both kept; an accepted policy holds the line first, then
+  the withdrawn reading.
+- selfcheck.py, _second_denials: both arguments, both docstrings, the withdrawn reading before the window.
+- selfcheck.py, _cov_takebacks. The takebacks merge rebuilt the rule. Its structure is kept, and TB12 is written into it
+  as _answers_void: each takeback is read against the payment it took back, paired as that rule pairs them (its own
+  payer by payer id, else name; its own amount, claim id or claim number first). _Facts.void_takebacks is dropped.
+- docs/OPERATIONS.md, section 8: both sides' paragraphs.
+
+Silent clashes, no textual conflict, fixed here with tests on the three store kinds:
+
+- A denial DN4, DN5 or DN9 closed was still counted by the rules that read the same denial after it: EMA's own write-off
+  of it (release 1's write-off rule) and the takeback it answered (TB10). _Facts.denials_closed says which service, and
+  whose denial, so another payer's denial is never closed with it.
+- One rule fixed twice in two ways: release 1's states date a denial from the payer's first answer of the same claim
+  whatever its reason (states.first_denial); the branch's audit read only the same reason. _window_start now reads both,
+  so the audit dates a claim the payer reprocessed as its item is dated.
+- The window of the payer's answer to the claim sent again (DN3) beside release 1's legal route: an item to appeal read
+  "Do not appeal" once the first answer's window closed, though the new answer's was open. It stays an appeal while that
+  window is open, and the words then name the day the newest one closed (states._decide, story._late_words).
+
+One expected amount moved: test_the_void_is_read_against_the_payment_taken_back ($72 to $90). Gate L2, accepted in the
+merge before this one, reads the $18 of another payer beside a takeback as the patient's coinsurance paid, never as money
+back. What the test checks (which payment the void is read against) is unchanged.
+
+No contradiction between reviewed behaviours was found. AUDIT_VERSION stays "4"; the docs commit after the merges adds
+the merged rules' words.
+
+Tests: every test file either side changed, every file that names the audit's rules or a function or signal the branch
+changed, and test_cloud, test_runlog, test_states, test_work_again, test_workable and test_docs, on Python 3.13 with
+SQLite 3.53 and on Python 3.11 with SQLite 3.40 (there, only tests that serialize a store image cannot run). Break checks
+of the resolution fail as they should, and were restored exactly.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 5fb7c33e6c2e219e1ae027e88be132e759f17bd7 001353134027035789acda464336ca43c36a41d9
 Tests: Ask's privacy sweep no longer fails by chance on the digits of a random key
 
@@ -114,6 +169,48 @@ names the same rules (tests/test_docs.py holds the two together).
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
 
+dedf25a57f2faa4ca8e64a1f7384ccfb0b82c393 bd3f46c2a842da9ddab49ca94447e3f6f66a9d01
+States: a resend's duplicate reason counts only where it is the claim's top reason over every line (LDUP)
+
+What the biller saw: the payer allowed a visit and paid nothing for it (bundled). The visit was
+sent again beside a service of another date, and the payer denied that claim as a whole: the
+visit as a duplicate (CO-18), the other date's two lines for another reason (CO-16). Detection
+reads the claim's top reason from every line of it (CO-16, two against one), so the resend is an
+item of its own. The visit's item read only its own date's lines (CO-18), carried that answer as a
+duplicate's, and was done as "a person removed the charge" beside the resend's item saying the
+same: one removal was on the owner's report of staff write-offs twice.
+
+What the rule does now: it reads every line of that claim, of every date, from the bill's answers
+(states._r835's bill_rows), as detection does, and the item's own answers only where the bill's are
+not given. The visit's item says the charge moved, its money followed on the resend's item, which
+says it was removed: on the report once. A duplicate's reason that is the claim's top reason is
+carried as before. docs/OPERATIONS.md says what "denied as a duplicate" counts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bd3f46c2a842da9ddab49ca94447e3f6f66a9d01 5a3d402076aa104eedf7a359457f69d105de27c7
+States: a whole claim's item carries another payer's denial of the resend with no service lines that detection settles (W)
+
+What the biller saw: the payer denied a whole claim and it was listed. The visit was billed again
+to another payer (or under another payer id of the same company), which denied that claim with no
+service lines, and a payment settles that denial (a payment of the bill made after it, or a
+duplicate's denial while a payment of the bill stands), so detection makes no item of it. A person
+then took the charge off in EMA. The first item read the resend's claim file as a new bill and was
+done as "its money is followed on that bill", though nothing followed it: the person's write-off was
+on no report, and the audit showed no gap, so nothing said so.
+
+What the rule does now: any item, a line's or a whole claim's, carries such a denial, whoever gave
+it, as a line's item already did. The gate on the resend's own claim file having sent the item's
+service, and the mirror of detection's conditions, are unchanged. The first item is done as a charge
+a person removed and is on the owner's report of staff write-offs once. Where detection lists that
+denial on an item of its own (another reason and no payment), nothing changes: the first item says
+the charge moved and the resend's item says it was removed. docs/OPERATIONS.md says this holds for
+a line's item and a whole claim's alike.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 e0596bd1d2228579a3acee5d426a6524358fa720 1aff1737fd8427d9cda0c7cdc5258789b7baebc8 b78142cc380fc5630b35672ee2b16ad69b52cd39
 Merge g3-second_detect: detection's second payer (release 2, second merge, second branch)
 
@@ -221,6 +318,140 @@ NEW_RULES_WORDS are as on merge/r2 (the docs commit after the merges adds the me
 
 Break checks of the resolution: giving maybe back the 0.5% share fails the new bonus test on the three stores; reading
 the decision from the service's items before _live fails the new unit test. Both restored exactly (cmp).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5a3d402076aa104eedf7a359457f69d105de27c7 05aaccc0b51d2dac519fd670bd11c92289884231
+Docs: name every case where the first item carries a resend's denial with no service lines (gate L3)
+
+The paragraph on a charge taken off after a resend named only the duplicate's denial with no
+service lines. It now names the three ways a payment settles such a denial, as the rule reads
+them: a duplicate's denial while a payment of the bill stands, of any of its dates; another
+payer's payment of that claim; or a payment of the bill made after the denial.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+05aaccc0b51d2dac519fd670bd11c92289884231 e378bdc7e65cea5b36161eeafb7089d2e719cd70
+States: a resend's duplicate denial with no service lines is read against the whole bill, as detection reads it (GD2-A)
+
+What the biller saw: the payer denied a visit's line on the bill's first submission and paid a
+biopsy of the same bill done a week later. The visit was sent again alone and denied as a whole
+claim with no service lines, as a duplicate. Detection reads the bill as a whole, so the biopsy's
+payment settles that denial and it makes no item of it. The line's item read only the answers of
+its own date of service: it found no payment, carried nothing, read the resend's claim file as a
+new bill and was done as "charge moved", while nothing followed that bill. The charge a person
+then took off was on no report, and the audit showed no gap.
+
+What the rule now does: the line's item reads every answer of the bill, every date and claim id,
+when it asks whether detection settles a whole-claim denial with no service lines. The item is
+now done as "charge removed", on the owner's report of staff write-offs once. Two smaller readings
+now match detection too: a payment sent without service lines stands until its payer reverses that
+claim, with service lines or without; and another payer's payment counts only as detection's
+ledger keeps one (a processed claim, status 1, 19, 2 or 3). Where nothing on the bill is paid,
+the denial is still its own item and the line's item still follows it there.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e378bdc7e65cea5b36161eeafb7089d2e719cd70 0d1c5b04da7deb7b12b466a4c095f58586850b72
+Docs: say how a charge taken off after a resend is read, and that it is on the report once (gate L3)
+
+docs/OPERATIONS.md said nothing about a charge a person took off in EMA after the claim was sent
+again. It now says when the first item reads the charge as moved (the resend's answer has an item
+of its own, which reads it as removed) and when it carries that answer and reads it as removed
+(a payment of the service stands, the line was denied outright, a duplicate's denial), that a
+payment stands as RemitWatch's ledger reads it, that a resend denied with no service lines reads
+only the services its own claim file sent, and that such a claim counts on the owner's report of
+staff write-offs with no dollars.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0d1c5b04da7deb7b12b466a4c095f58586850b72 88d4c39fd6cb03ad8b419e69d2cea5326c2d63d2
+States: a short payment's item reads its service paid again on another line (gate L2)
+
+What the biller saw: the payer paid a visit short (listed), then reversed that payment and paid
+it again the same day on a new line, while the short payment's item stayed on the reversed line.
+The visit was sent again and denied as a whole claim, and a person took the charge off in EMA.
+Detection's paid_cover counts the new payment, so it settled the resend's denial and made no item
+of it. The item read only its own line, found it reversed and carried nothing: it was done as
+"charge moved" while nothing followed that bill, and the removal was on no report.
+
+What the rule now does: a line's item carries the later whole-claim denial of its service where
+any primary payment of that service still stands, on its own line or another, as paid_cover
+reads it. The item is done as "charge removed", on the owner's report of staff write-offs once.
+A payment of another code or date, reversed, taken back or paid as secondary carries nothing, as
+before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+88d4c39fd6cb03ad8b419e69d2cea5326c2d63d2 1e63dbffb2d4b4d13e91a425de76622f0691c769
+States: a line's item carries a resend's denial with no service lines that detection settles (GD1-N3)
+
+What the biller saw: the payer denied a visit's line beside a paid biopsy, the visit was sent
+again alone (C002), and the payer denied that claim as a whole with no service lines as a
+duplicate (claim-level CO-18). Detection makes no item of that answer: a duplicate's denial
+while a primary payment of the bill stands. The line's item carried no claim without lines, so
+the resend's claim file read as a new bill: the item was done as "charge moved, its money is
+followed on that bill" while nothing followed that bill. A charge a person then took off was on
+no report, and the audit showed no gap, so the miss was silent.
+
+What the rule now does: a line's item also carries a later whole-claim denial sent with no
+service lines, where that claim id's claim file carried the line's service and detection settles
+the answer with no item of its own: its top reason a duplicate's while a primary payment of the
+bill stands, another payer's payment standing on that claim id, or a primary payment of the bill
+standing dated after it. The resend's claim file is then the submission that answer denied, never
+a new bill, and the item is done as "charge removed", on the owner's report of staff write-offs
+once. A denial without lines that detection lists on its own item (another reason, no payment
+since) is still followed on that item, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1e63dbffb2d4b4d13e91a425de76622f0691c769 34120d518c2d6baee17d5bcfc62cf68a2d977332
+States: a resend denied with no service lines reads only the services its own claim file sent (GD1-N2)
+
+What the biller saw: the payer denied a visit beside a paid biopsy, the visit was sent again
+alone (C002) and denied as a whole claim with no service lines, and a person took the visit's
+charge off in EMA. A resend keeps EMA's claim and its link, and that link holds every service of
+the bill, the paid biopsy too. C002's item read every line of the link, found the biopsy's charge
+standing, and stayed in Work now asking for money a person had taken off. The write-off was on no
+report.
+
+What the rule now does: a whole claim denied with no service lines reads, of EMA's lines of its
+own claim id, only the lines of the services its own claim files (837) sent, and every line when
+none of its files is on file. C002's item now reads the visit's charge taken off and is done as
+"charge removed", on the owner's report of staff write-offs once. Where the resend also sent the
+biopsy and the biopsy's charge still stands, the denial still answers money on the bill, so the
+item stays in Work now.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+34120d518c2d6baee17d5bcfc62cf68a2d977332 2cf13816bd024157bbb7d53dab837b0044a6d9bc
+States: a paid line's payment is standing or reversed as detection's ledger reads it (GD1-N1)
+
+What the biller saw: the payer paid a visit short (listed), then reversed that payment under
+another of its payer ids, by the same name. The visit was sent again and denied as a whole claim,
+and a person took the charge off in EMA. Detection's ledger joins a payer's ids and names seen
+together on the claim, so for it no payment stood and the resend's denial was an item of its own.
+The states read the reversal by payer id only, so the short payment's item carried that denial
+too. Both items were done as "charge removed", and the owner's report of staff write-offs showed
+two removals ($180) for one $90 charge taken off.
+
+What the rule now does: detection saves what each reversal took from each payment, as its ledger
+paired them (ledger_reversed, beside ledger_taken), and the states read a payment as standing
+while anything is left of it once its reversals and recoupments are taken off. That is how
+detection's paid_cover reads it. The short payment's item is now done as "charge moved", its
+money followed on the resend's item, and the removal is on the report once. A reversal the ledger
+never pairs with the payment (another name of the payer group with no payer claim number, or an
+amount no payment on file has) leaves it standing, so the item carries the resend's denial and
+the removal is on the report once; the states' own pairing by group would have lost it. The
+dashboard's copy carries the new table for its own lines, so the drawer says the same on both
+hosts. Where no detection run of this build made the table, the states' own pairing reads it.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
@@ -1042,6 +1273,465 @@ stays was paid the same day: one check split over two 835s stays one check.
 
 Tests: tests/test_audit_unposted_more.py, on the file store, the compact store and
 its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+2cf13816bd024157bbb7d53dab837b0044a6d9bc ac31b45fc8951763839668488485fda5258d5eab
+States: a short-paid line's item carries the claim sent again and denied as a whole (DN9)
+
+What the biller saw: the payer paid a visit short, the practice sent the claim
+again and it was denied as a whole claim, then a person took the charge off in
+EMA. The short payment's item closed as "billed again, its money is followed on
+that bill", pointing at the claim sent before the denial, and the write-off was
+on no report: detection makes no item of that denial (the standing payment
+settles it), so nothing followed that bill.
+
+What the rule now does: a line the payer paid as primary, its payment still
+standing (not reversed since, not all taken back), carries a later whole-claim
+denial of its service by any payer, as detection folds it. The claim sent before
+that denial is the submission it answered, never a new bill, so the item closes
+as a charge a person removed and is on the owner's report of staff write-offs
+once. A payment reversed or taken back in full carries nothing later: the
+resend's denial is its own item, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+ac31b45fc8951763839668488485fda5258d5eab a07249a8dd743b0ad2c4d1d78add63934b053437
+States: a resend denied with no service lines reads the charge taken off its own claim (DN9)
+
+The payer denied a visit's line beside a paid biopsy, the visit was sent again (C002), and the payer denied that claim as
+a whole with a claim-level reason and no service lines. Detection lists that denial on an item of its own, which names no
+service. A person then took the charge off in EMA. The first item was done as "moved, its money is followed on that
+bill", but C002's item never read the removal: it matches EMA's lines by its services and had none. It stayed in Work
+now asking for money a person had taken off, and the write-off was on no report of staff write-offs.
+
+A whole claim denied with no service lines now reads EMA's lines of its own claim id, for the charge taken off that
+claim only (settled.charge_reversed): no other rule reads them, so EMA's postings on those lines still close nothing by
+themselves. C002's item is done as charge_removed, and the write-off is on the owner's report once, with no dollars
+(detection gives a claim denied with no service lines no amount). While EMA's line still carries the charge, the item
+stays in Work now.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+a07249a8dd743b0ad2c4d1d78add63934b053437 553174adc35f6202b3f002cfb15a9163fe41273b
+States: a resend denied under the same payer id as another of its products dates the item by that product's window (DN3)
+
+The payer denied a claim, and the claim sent again was denied as a whole claim under the same payer id but as another of
+its products (a Medicare Advantage plan: filing indicator 16, another payer group by name). Detection groups a bill's
+denials by the payer id, so it listed that answer on the first item (the whole claim's carrier, or the line's denial it
+folds the resend into) and made no item of it. The states read the payer by payer group only: the new answer opened no
+window, the item expired by its first answer's window while the new one was open, and the weekly audit counted money
+nobody worked.
+
+The states now read the same payer as detection does: the item's payer group, or the payer id (else the payer's name)
+of the item's own answer. An answer the same payer id gave as another product is counted by that product's own rule, as
+the audit dates the line: the biller sees "open until Dec 19 (Medicare Advantage: ...). Counted from the payer's answer
+of Oct 15 to the claim sent again", never the first product's 180 days from it. Past that window the item expires and
+the audit counts the line past its window. Another payer's answer still opens nothing. docs/OPERATIONS.md's "Filing
+windows" says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+553174adc35f6202b3f002cfb15a9163fe41273b aee7fb18c8f01efe2f507d12a01bce27d3447ccd
+States: a line's denial reversed under another payer id of the group still carries the resend's denial (DN9)
+
+The payer denied a line, then filed a reversal of that answer under another payer id of its group; the visit was sent
+again and denied as a whole claim, and a person took the charge off in EMA. Detection keys a reversal by claim id, code,
+date and payer id (else name), so for it the line stayed denied and the resend's denial was folded into the line's
+item. The states read the reversal by payer group, carried nothing, and the item was done as "moved" with the person's
+write-off on no report of staff write-offs.
+
+The states now read "reversed since" as detection does: a status-22 row of the same claim id, code and date under the
+same payer id (else name), dated after the line. The item is done as a charge removed, on the report once. A reversal
+under the same payer id still carries nothing, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+
+aee7fb18c8f01efe2f507d12a01bce27d3447ccd 21e603213cee21d74ce11eebd557bef859e0f50d
+States: a bundled line's item carries the same payer's duplicate denial of the resend (DN9)
+
+The payer allowed a visit beside a biopsy it paid and paid nothing for the visit (bundled). The visit was sent again
+alone, the same payer denied the whole claim as a duplicate (CO-18 or B13), and a person took the charge off in EMA.
+Detection reads that duplicate denial as the service already processed on the bundled line and makes it no item of
+its own. The states carried no later answer on such a line, so the resend's claim file read as a new bill: the item
+was done as "moved, its money followed on that bill" while no item followed that bill, and the person's write-off was
+on no report of staff write-offs.
+
+A line the payer allowed or put on the patient and paid nothing for, as primary and not reversed, now carries the same
+payer's (its id, else its name) later whole-claim denial whose top reason is a duplicate's, read as detection reads
+it. It carries no other later denial: another payer's duplicate denial, or the same payer's denial for another reason,
+is an item of its own, and the write-off is on the report once.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+
+21e603213cee21d74ce11eebd557bef859e0f50d 4bc215050eb607f5f14ed33b21f9db291e9a1446
+Audit: a takeback is read against the payment under its own claim id first (TB12)
+
+void_takebacks read each takeback against its payer's newest payment of
+the service on or before it. Detection pairs a reversal with the payment
+under the reversal's own claim id first, then the newest. So when one
+payer paid a claim and a duplicate of it, the practice voided the
+duplicate, and the payer took back both payments, the takeback of the
+original (whose claim stands) was read against the duplicate's voided
+payment: the audit counted the line apart, off the table, while
+detection listed the takeback in Work now.
+
+Now the payment under the takeback's own claim id comes first, else the
+newest, as detection pairs them. Where the claim files name the payer so
+that the duplicate's void lists the service for its payer group,
+detection reads the original voided too and the audit still counts the
+line apart. The test covers both on the file store, the compact store
+and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+4bc215050eb607f5f14ed33b21f9db291e9a1446 43c6226ba7f3dea428848f8f672616df42c2c963
+States: the denial an item carries is the one detection folds into it (DN9)
+
+settled._carried_answer read the later whole-claim denial an item carries
+by payer group. Detection folds such a denial into an item by other rules
+(detect.run_claim_rules). A line's item carries a whole-claim denial of
+its service from any payer when the payer denied that line outright as
+primary: detection reads it as the line denied again. A whole claim's
+item carries the denials of the same payer id, else the same payer name.
+
+Where the two readings differed, a person's write-off was lost or counted
+twice:
+- The usual coordination of benefits: the payer denied the line (CO-22 or
+  CO-27), the visit was billed to the other payer, which denied the whole
+  claim, and a person took the charge off. The item was done as
+  charge_moved while nothing followed that bill, so the write-off was on
+  no report.
+- The same when one payer id answered the resend as another of its
+  products.
+- With another payer id of the same group, both items were done as
+  charge_removed: the report showed $180 for a $90 write-off.
+
+Checking the review's change against detection found two more. A line
+the payer reversed since, or one it allowed and paid nothing for
+(bundled), is never read as denied again: detection lists the resend's
+denial on an item of its own. The review's change still carried that
+denial into the line's item, so the write-off was on the report twice.
+
+Now a line's item carries a later whole-claim denial of its service, from
+any payer, only when its own line paid and allowed nothing, put nothing
+on the patient and was not reversed (_denied_as_line), and nothing
+otherwise. A whole claim's item carries the denials of its own claim's
+payer id, else its payer name, and the payer group's only where none of
+its own answers is on file. The tests run detection, the states and the
+audit on the file store, the compact store and its image, and read the
+rule answer by answer.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+43c6226ba7f3dea428848f8f672616df42c2c963 3c4ab13049a54d5820b296e73007afd3e067769a
+Audit: a takeback is read against its own payer's payment, never another payer's void (TB12)
+
+void_takebacks read the practice's void against the newest payment of any
+payer on or before the service's first takeback. Detection reads it
+against the payment taken back (detect._voided_services). So a real
+takeback was counted apart, off the table, when the wrong second payer's
+own claim (billed under another claim id) was voided; and a takeback that
+answers the practice's void was a gap when another payer paid between the
+void and the takeback.
+
+Now each takeback is read against its own payer's newest payment of the
+service on or before it (one payer as archive_rules._same_payer reads it:
+the same name, or one payer group that is one payer; _one_payer, now
+shared with withdrawn). The line is counted apart only when every
+takeback took back a payment whose claim the practice voided. A takeback
+of a claim that stands, which detection lists, or one with no payment of
+its payer on file to read it against, keeps the line counted. The
+review's change (any taking payer's payment voided, payers matched by
+their exact name) still hid a real takeback beside another payer's
+takeback of a voided claim, and read a payer that took its payment back
+under another of its names as a gap; the tests cover both, on the file
+store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+3c4ab13049a54d5820b296e73007afd3e067769a 9034590d173b6f187e3b7c7d7087f488b5ef9246
+States: a charge removed after a resend the first item carries is removed, never moved (DN9)
+
+The states took a claim file under another claim id as a new bill of a
+charge EMA took off when it was sent on or after the item's own answer.
+But the item of a claim's first submission carries the payer's denial of
+the claim sent again (DN3: detection folds a whole claim denied again into
+it, and a line's item carries a whole-claim denial of its service). So the
+resend's own claim file, sent before that denial, read as a new bill: a
+charge a person then removed in EMA was done as charge_moved ("its money
+is followed on that bill") while nothing followed that bill, and the
+person's write-off was on no report.
+
+Now a new bill is dated from the newest answer the item carries
+(settled._carried_answer): its own, or the same payer's later denial of
+the whole claim sent again, read as states.answered_again reads it. A
+denial with an item of its own is not carried, so the first item stays
+charge_moved and the write-off is on the owner's report once, never
+twice: a claim the payer processed since (its denied line is an item of
+its own), another payer's answer, a bare whole-claim denial beside a
+line's item, and a denial dated after a person's last change of a whole
+claim's item they worked (a note or an appeal date), which detection
+lists apart. The review's wider reading (any later answer of the same
+payer) put those write-offs on the report twice; the tests cover both
+sides on the file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+9034590d173b6f187e3b7c7d7087f488b5ef9246 0951715f039aca8cf4db50711ac41ad2c9475152
+Audit and states: a claim file sent before the denial is no new bill of a charge a person removed (DN9)
+
+The audit's reading of a charge EMA took off a denied claim (charge_off) took
+any claim file of the bill under another claim id as the service billed
+again, whatever its date. EMA gives each submission of a bill its own claim
+id (C001, C002...), so the claim's own first submission, sent before a resend
+the payer denied again, read as a move: the charge a person then removed in
+EMA was counted apart, off the table, instead of held by that person's
+decision. The states read it the same way (settled._rebill): they closed the
+item as charge_moved, citing a claim file dated before the denial, and the
+person's write-off left the owner's report of staff write-offs.
+
+Now a claim file under another claim id is the service billed again only
+when it was sent on or after the denial (the audit: the denial's day, passed
+from withdrawn to charge_off; the states: the item's answer). Before it, the
+charge a person removed is held by that decision in the audit and done as
+charge_removed, on the owner's report, in the states: the two agree. A claim
+file sent the day of the denial or later still reads as moved, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+0951715f039aca8cf4db50711ac41ad2c9475152 3c865783bd7232ab5adeca5a77a0ccc06226bedc
+Audit: a copy's denial of a service paid before on the patient's other bill is settled (DN4)
+
+The visit billed twice: paid on one bill, then denied on the other as a copy
+(CO-18, an exact duplicate; B13, paid before). The self-audit counted the
+denial at its usual amount, since it read money on the patient's other bill
+only when it came after the denial, while detection closes the duplicate's
+denial as already paid under the other claim.
+
+For a code paid once per patient and date, a copy's denial now counts the
+money a payer paid for the service on the patient's other bill before the
+denial too (its answers, or EMA's insurance money posted there), as
+detection's resolve_elsewhere reads a duplicate. A token payment there still
+leaves the rest counted ($81 of a usual $90); another patient, a code often
+paid twice a day, or a denial that is no copy (CO-16) is counted as before.
+This only takes lines out of the gaps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+3c865783bd7232ab5adeca5a77a0ccc06226bedc 8aff021bb2bd77815efa71c6faf746dc557d820b
+Tests: a service billed again as its two parts, or as the whole service, on the same bill is settled (DN5)
+
+DN5 names a service billed again as its two parts, or answered as part of a
+paid whole service. On the same bill the self-audit already settles both: the
+service's key carries no modifier, so the 26 and TC parts' money is the whole
+service's, and the whole service's money is a part's. These tests pin that
+reading, with detection closing the item the same way, on the file store, the
+compact store and its image. The same on another bill of the patient is not
+read by the audit (not reproduced; see the group's result).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+8aff021bb2bd77815efa71c6faf746dc557d820b 0c08b1c714782c8177e0cc61c8919358aa1d237a
+Audit: a denial billed again under another date and answered there is that date's money (DN5)
+
+The self-audit read a denial as billed again under another date only when the
+payer paid the new date. When the payer denied the new date too, or put it on
+the patient's share, the audit counted the first date's denial beside the new
+one: one service counted twice, the first date as a gap no item holds, since
+detection's whole-claim rule reads any such answer as the service billed again
+under its right date and makes no item of the first date.
+
+The audit now reads the move as detection does: a first payer's answer of the
+same code on another date after the denial, paid or not, where the denying
+claim had the code on that one date only and nothing was answered on the first
+date since. The new date's line carries the service's money: its payment, or
+its own denial, counted on that line. An answer before the denial, or a claim
+that had the code on two dates, leaves both counted as before. This only takes
+lines out of the gaps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+0c08b1c714782c8177e0cc61c8919358aa1d237a 7cb2fcea77df398f0bb5b7f6a9404512c0d2ebfe
+States: the window counted from the claim sent again names the payer's answer (DN3)
+
+The basis of the payer's dispute window that answered_again dates read "Counted from its answer of <day> to the claim
+sent again", where "its" could be read as the item's. It now reads "Counted from the payer's answer of <day> to the
+claim sent again", and the DN3 states tests check those words and the day they name (Oct 15, Nov 10 for a reprocessed
+claim, Jan 20 across a year end), and that no such words are added where no answer came since.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+7cb2fcea77df398f0bb5b7f6a9404512c0d2ebfe 2b9d8dddb586d9fc440a9933a51cfdff813f5fe5
+States: a denial the payer denied again as a whole claim after a resend stays in Work now under that answer's window (DN3)
+
+A first analysis lists a whole claim's denial on the bill's first claim id, and detection keeps that item as the carrier
+of the payer's later denials of the bill. A line's denial carries the claim sent again and denied whole in the same way
+(denied again as a line). The item was dated by its own first answer only, so it expired while the new answer's window
+was open, and the weekly audit counted the money nobody worked.
+
+states.answered_again now dates the payer's dispute window of such an item (a whole claim's denial, or a line's $0
+denial) from the newest whole-claim denial (claim status 4) of its services by the same payer since, where the payer's
+window runs from each remittance, and the window's basis says so. One analysis that reads every answer already lists the
+claim that way, on the newest submission. A payer that counts from its original or initial decision keeps the start
+first_denial gives. A reversal, another payer's answer, a claim the payer processed since and a line the payer paid date
+nothing. Where another payer denied the whole claim since, the item now waits under that payer's newer item (K15, one
+claim-level item per bill) instead of expiring, as one analysis lists it.
+
+Tests: tests/test_audit_more_denials.py (two analyses and one, a new service beside the visit, a year end, another payer,
+a reversal and a reprocessing, the payer that counts from its initial decision, and the rule's limits), on the three
+store kinds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+2b9d8dddb586d9fc440a9933a51cfdff813f5fe5 e013b0df9c05c2cca90b66cda3a75d8e3f247071
+Audit: a repeated denial is dated from the payer's first decision where its rule says so (DN3)
+
+The denial rule dated every denial from the payer's newest answer. A payer whose
+appeal rule counts from its original or initial determination (Aetna's 180 days
+from the initial claim decision, UnitedHealthcare's 12 months from the original
+EOB, Humana, Cigna) does not open a new window when it denies a claim sent again
+the same way. The product's own windows already count those from the first
+denial (states.first_denial), so the audit counted a gap for an item the
+product had rightly expired.
+
+The rule now opens the window on the first denial of the same service by the
+same payer with the same reason, for those payers only (the rule's own words,
+read as states.first_denial reads them). A denial the payer reversed since is
+no decision that stands: after a reversal of the service by the same payer,
+only the denials from that day on count. A payer whose window runs from each
+remittance is dated by the newest answer, as before. The second payer's denial
+rule is dated the same way.
+
+This only moves lines from the gaps to past their window (still counted, in
+dollars) or gives an open line an earlier last day. Tests run on the file
+store, the compact store and its image: whole claim and line, an open and a
+closed window, a year's end, a second payer, a reprocessed claim, and guards
+for another reason, another payer, another payer's reversal and a copy on the
+same remittance. The detection side of DN3 (dating a whole claim's carrier by
+the newest denial) is the detection group's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+e013b0df9c05c2cca90b66cda3a75d8e3f247071 52e9e74002a2af1e1012ea1d2659d344d19c160a
+Audit: a denial billed again under the corrected code or date and paid is settled (DN5)
+
+The self-audit read a denied service by its code and date only. When the
+practice billed the visit again on the same bill under the corrected code
+(an office visit's level, a lesion's size or method) or under the right
+date, and the payer paid that, the audit still counted the denied code at
+its full usual amount, while detection rightly made no item of it ("billed
+again as", "billed again under another date") or closed it as recoded.
+
+Before counting a denial, the audit now looks on the bill for a first
+payer's payment after the denial that still stands (_Facts.rebilled):
+- the same date paid under another code of the same kind (an office visit,
+  a biopsy, destruction, excision, repair or Mohs code) that no claim or
+  claim file of the bill billed beside the denied code that day;
+- the same code paid on another date, where the denying claim had the code
+  on that one date only.
+Nothing may be answered for the denied code on its date since the denial
+(the practice sent it again: that answer is the work). The new line's
+money is its own, so nothing is left on the denied one.
+
+A payment before the denial or taken back since, another kind of service
+(a biopsy beside a visit, another drug), a code billed beside the denied
+one, a code the claim had on two dates, a recode a second payer paid, or a
+recode sent and not answered yet (the denial's own item keeps it listed)
+leaves the denial counted as before. This never counts a line the audit
+did not count before. Not here: a service billed again as its two parts,
+or answered as part of a paid global service (not reproduced yet).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+52e9e74002a2af1e1012ea1d2659d344d19c160a a84df804aae306e5fa22aab31bb48a4d4fbc033a
+Audit: a denial paid on another bill of the same patient counts that money (DN4)
+
+The self-audit read a service's answers and EMA's lines by bill only. When
+the practice made the claim again under a new bill, or sent it to the right
+payer, and that bill was paid, the audit still counted the first bill's
+denial at its full usual amount, while detection rightly closed it.
+
+For a code paid once per patient and date (at least 20 patient-dates paid,
+at most 1.5% of them on two lines or more, counted as detection's
+resolve_elsewhere counts them), the audit now counts as money that came in
+what a payer paid for the same service on another bill of the same patient
+after the denial (_paid_elsewhere):
+- the other bill is one an 835 answers for the same patient (the member
+  id's core and the name, the middle initial too where both carry one), or
+  one EMA keeps under the same patient;
+- on each such bill the money counts once: its answers' net money when a
+  primary payment came after the denial, or EMA's insurance money posted
+  after the denial, whichever is larger.
+
+A token payment there ($9 of a usual $90) leaves $81 counted. A payment
+before the denial, another patient, a code often paid twice a day, or a
+payment taken back since settles nothing. The money is read in one pass of
+the answers, and a store that cannot be read so counts nothing elsewhere
+(logged). This never counts a line the audit did not count before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+a84df804aae306e5fa22aab31bb48a4d4fbc033a d8211a69f5ffd709c07f4a76e9f2a48b84c1dce3
+Audit: a claim's reason never denies a line put on the patient's share (DN10)
+
+A payer can write a reason at the claim's level only (CO-16, say) on an
+answer that allowed a line and put it on the deductible, coinsurance or
+copay. The self-audit gave that claim-level reason to every line paid
+nothing with no reason of its own, so it counted the line at its usual
+amount as a denial, though the payer owes nothing on it.
+
+The audit now gives a claim-level reason only to a line the same answer
+put nothing on the patient for (PR 1-3 above zero). Such a line's PR 1-3 is
+the patient's share of an allowed service, never a denial of it. The line
+beside it with nothing on the patient still takes the claim's reason, and a
+line's own reason (a capitation denial beside a copay, the owner's question)
+is counted as before. This only removes gaps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+d8211a69f5ffd709c07f4a76e9f2a48b84c1dce3 0a348cbde803af6ba5895dfbc38ae27afd7ca387
+Audit: a denial or takeback of a claim the practice voided is counted apart (DN9, TB12)
+
+The weekly self-audit counted a denial as money on the table when the practice
+had withdrawn the claim since: it voided the claim with an 837 (frequency 8,
+nothing sent after), the denying answer is the payer's answer to a void
+(CLP09 8), a later void answer of the same claim id from the same payer has
+nothing answered after it, or EMA voided the charge or moved it to another
+claim. Nothing is left to recover on such a line.
+
+The audit now reads what the practice withdrew once per bill, the way
+detection's void reading does (_Facts.withdrawn, void_of, charge_off), and:
+- counts a voided or moved line apart in its row (voided_n, voided_cents and,
+  for a line no usual payment sizes, voided_charge_cents), never as a gap;
+- holds a charge a person removed in EMA (charge 0, units 0, no money on it,
+  not rebilled) by that person's decision;
+- reads a takeback of a voided claim's payment the same way (TB12: one call
+  at the top of _cov_takebacks; the takeback is counted apart).
+
+A void before the denial, a claim sent again after the void, another payer's
+void or another service's void leaves the line counted as before. This only
+removes gaps or holds them; it never counts a line the audit did not count.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 20:20:37 +0000
-Subject: [PATCH 17/25] Tests: the money review's figures hold the second
+Subject: [PATCH 17/26] Tests: the money review's figures hold the second
  payer's share by second payer items (other finding 2)
 
 The money review's test of each figure's own lines held the second payer's share by a first payer's
