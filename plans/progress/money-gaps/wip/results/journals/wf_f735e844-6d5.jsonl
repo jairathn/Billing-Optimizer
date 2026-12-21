@@ -1,0 +1,3 @@
+{"type":"launched","inputSha256":"f1b25de9b354f08a918cb4abae8b81a96b844914333ade6c350bbcacbaedd7d4"}
+{"type":"started","key":"v2:adcdfd2f34b1b016ad91d7190566a53300fc2d34abe1e116f5b24674d911ae1e","agentId":"aadf89f7072237dc6","label":"merge","phase":"Merge"}
+{"type":"started","key":"v2:85468296a1695a4fe90bbb19dde03ac6e81fead4977a5fdbde87badfcbdb6112","agentId":"a779ba56cfb81caf9","worktree":"wf_f735e844-6d5-2","spots":["v2:901c1f4cea0188cb45dd522e7329570be5f3164fac8a93f748f8281685f945e5","v2:d4ae388079de32d98a3e11a4336534a2ad64a26d6360369d869efa0c6063d4cf",".0[1].0#2"],"label":"review:pre","phase":"Review"}

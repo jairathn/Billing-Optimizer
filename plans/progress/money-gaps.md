@@ -58,6 +58,36 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
+## Resume here, 21 Dec (release 2, session on `claude/epic-davinci-imb6tj`): what is merged, what is running, the steps left
+
+The owner, 21 Dec: "I want you to finish all of your work now." So the session carries release 2 to main without a stop, as
+soon as every check passes (the owner's standing release rule). A new container starts from the 17 Dec block below (save first,
+apply.sh and apply_r2.sh), then this one.
+
+**Where each group stands** (heads move: the newest is in its saved folder; what every review said is in `wip/results/`,
+r2b_round.json, r2c_round.json and r2rest_round.json, and in results/journals/ for the runs after them):
+- Merged into merge/r2 (from release 1's code 5a4e0ae9): takebacks, g2-unposted, g3-second_detect, g-detection.
+- At their gate, in the fourth merge (`wf_f735e844-6d5`, merge_r2_m5.js): denials (dedf25a5), never answered (e200996c),
+  critic5 (33f08d9d). The same run reviews the detection merge.
+- Being answered and reviewed (`wf_55895a6f-8d5`, r2_round_d1.js; `wf_0be4d4ca-200`, r2_round_d2.js): unposted_detect (N3 and N1
+  committed, N2 and lows L1 to L5 left), unanswered_detect (NEW-1, lows, then NA1: the never-answered rule by line, as its last
+  commits, so that it can be left out), second_audit part B (N1 in both halves, lows), release 1's leftovers (first review).
+
+**The steps left:**
+1. The last merge (merge_r2_1221.js with a new args file): those four groups, then one commit that raises AUDIT_VERSION to "5" and moves
+   release 2's words from NEW_RULES_WORDS["4"] to a "5" entry (`wip/results/release_todo.md` has the list).
+2. Measure the merged head on the private copy (plans/tools/world3/measure.sh) against release 1's, and once more from release 1's
+   own measured copy: that run is what the live server will see on its first cycle.
+3. The release review: `wip/scratch/workflows/release_review_r2.js` (args `{main, head, out, critic, areas}`; one verifier per
+   area), then a fix round with r2_round_1221.js. A commit with an open high or medium the release adds stays out.
+4. The checks and the release, as in the 14 Dec section's step 6, with the 21 Dec changes: the save commits carry [skip ci], and a
+   push without it runs the suite on GitHub (Python 3.12), which can stand for that environment (`wip/conftest.py` keeps the
+   saved probes out of it).
+5. The owner's open questions (15 Dec), in plain text, never holding the work: each keeps today's behaviour until answered.
+
+Release 1's measure on the private copy, the figures to beat: 64.7% of the lines with money still recoverable are on the lists
+(1,913 of 2,958), 97.7% of Work now shows no sign of being settled (51 of 2,178 may be).
+
 ## Resume here, 17 Dec (release 2's redo, session on `claude/epic-davinci-imb6tj`): save first, every time
 
 **The rule (after a loss):** the session of 16 and 17 Dec restored the 15 Dec save, ran round B, the rest of the list and

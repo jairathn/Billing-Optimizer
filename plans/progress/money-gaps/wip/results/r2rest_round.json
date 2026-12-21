@@ -1,0 +1,1108 @@
+{
+ "script": "scratch/workflows/r2_round_resume_rest.js (r2_round_1217.js with r2rest3_args.json)",
+ "run": "wf_d760eb14-afe",
+ "note": "The rest of the list, 17 and 18 Dec: every first answer done; review1: critic5 ACCEPT; unposted_detect, unanswered_detect and second_audit_b fix; r1_leftovers' review and the second answers were cut off by the usage limit on 18 Dec.",
+ "result": [
+  {
+   "name": "unposted_detect",
+   "answers": [
+    {
+     "commits": [
+      {
+       "sha": "d5c15249",
+       "subject": "A payment EMA never posted more than 365 days ago is listed while Production covers it",
+       "answers": [
+        "NP1"
+       ]
+      },
+      {
+       "sha": "177779ec",
+       "subject": "One check number on several 835s is judged as one check, and another payer's 835 under it as its own",
+       "answers": [
+        "NP2"
+       ]
+      },
+      {
+       "sha": "7ab668ea",
+       "subject": "Judge an 835 with no trace number by its claims (NP10)",
+       "answers": [
+        "NP10"
+       ]
+      },
+      {
+       "sha": "746b643b",
+       "subject": "Read a large check short inside the rounding claim by claim (NP12)",
+       "answers": [
+        "NP12"
+       ]
+      },
+      {
+       "sha": "72e79d93",
+       "subject": "Judge a payment on the claims Production covers (NP6)",
+       "answers": [
+        "NP6"
+       ]
+      },
+      {
+       "sha": "94bfe1fd",
+       "subject": "Fingerprint a payment's item by its own claims; keep worked ones (NP5, NP11)",
+       "answers": [
+        "NP5",
+        "NP11"
+       ]
+      },
+      {
+       "sha": "9c552ee5",
+       "subject": "Count what the $25 floor for a check posted short leaves off (NP4 a)",
+       "answers": [
+        "NP4"
+       ]
+      }
+     ],
+     "outcomes": [
+      {
+       "id": "NP1",
+       "status": "fixed",
+       "how": "Release 1 did not do this: the new tests failed at 5a4e0ae9 (5 failed, 4 passed). ema_checks._unposted_since now starts C4 at Production's first posting (MIN(ema_checks.first_posted)) when that is older than 365 days, and never before UNPOSTED_FROM = 2025-01-01. That is the audit's own population. Tests: test_a_payment_older_than_365_days_inside_productions_span_is_listed, test_a_payment_paid_before_productions_first_posting_is_not_judged, test_productions_span_never_reaches_before_2025, test_c4s_floor_is_the_population_the_audit_measures. Break checks: dropping the span gives 4 failures, dropping the 2025 floor gives 2."
+      },
+      {
+       "id": "NP2",
+       "status": "fixed",
+       "how": "Release 1 did not do this: 16 new tests failed at its head. Before the fix, a split check had no item, a phantom over-posting of $80 was counted, and another payer's 835 under the same number was skipped. New _shared_numbers: EMA's checks of a number count only for 835s of their own payer family. An alias check goes to the one orphan family. One payer's 835s under one number are judged as one check: K8 runs with own_checks, and the group is never listed for more than the whole check lacks (the rest is 'moved', a posting to move). Members of a check EMA holds in full retire on purpose (unposted_explained). The title says 'one of N remittances under this number', and story._shared_check_words gives the step's words. Four break checks failed as expected (18, 2, 4 and 6 failures)."
+      },
+      {
+       "id": "NP3",
+       "status": "not_done",
+       "how": "Skipped on purpose. Release 1's list/unposted fix (its A9) already does this: the offset loop's `near` set requires s['tk'] in mine from _offset_touches, so another patient's over-posting never offsets a shortfall. tests/test_unposted_list_fixes.py::test_another_patients_over_posting_never_offsets_a_payment_ema_never_posted shows it. The fix_risk's exact-amount variant (keep the offset or raise a move item) is not this group's item."
+      },
+      {
+       "id": "NP10",
+       "status": "fixed",
+       "how": "Release 1 did not do this: 14 new tests failed. C4's rows query no longer needs a trace. A trace-less 835 is judged as one EMA never posted, by its claims (K8). It is listed only for what claims EMA has a claim for lack. The no_ema_claim part, and all of an informational trace-less 835, are counted in no_trace_n/no_trace_cents (evidence no_trace_unlinked_cents), never listed. _no_trace_copies counts a copy of another standing 835 (same payer, date, totals, deposit and claims; a traced twin is judged first) in no_trace_copy_n/cents. The title says 'no trace number'. The story step says to find the deposit by its date and amount and post it under the deposit's own number, and names the unlinked part. The drawer sentence says 'with no trace number'. Break checks: rows filter 18 failures, unlinked cut 6, copies 4, story words 6."
+      },
+      {
+       "id": "NP12",
+       "status": "fixed",
+       "how": "Release 1 did not do this: 4 tests failed. A matched, non-informational check short by at least SHORT_MIN but inside max($1, 0.5%) is now 'inside'. It goes through K8 and is listed as posted short only for what its claims lack (at least $25), never more than the check lacks. Nothing of it is counted in accounted_* (the counters stay as they were). One with no claims on file stays rounding. Guards: a $10,000 check short $0.80 gives no item; 40 claims each 75 cents short give no item; a vendor fee (PLB CS) gives no item. A claim the payer paid twice inside the rounding becomes an 'Overpaid' item (overpaid_wait), as on any other check. Detection side only: the audit's _whole_checks part is g2-unposted's. Break checks failed as expected (4 and 2 failures; the no-claims skip was checked through a test that patches _remit_covered)."
+      },
+      {
+       "id": "NP6",
+       "status": "fixed",
+       "how": "Release 1 did not do this: 8 tests failed. Coverage is now read claim by claim (_claim_dates_of returns each claim's dates and paid amount). A payment some of whose claims fall in a Production service box is judged on those claims. Its left starts at diff minus the uncovered claims' paid, and K8's missing counts only covered bills. Missing claims on uncovered bills are never named. outside_box_n/outside_box_cents (evidence outside_box) count the uncovered money. The step names that money (_outside_box_words), and _short_gap reconciles it to the cent in the drawer. A payment whose every claim is outside the box is still not judged. Tests include EMA posted both claims (no item, no false short) and covered claim posted elsewhere (no item). Break checks failed as expected (8, 2, 2, 2, 2 and 2 failures)."
+      },
+      {
+       "id": "NP5",
+       "status": "fixed",
+       "how": "Release 1 did not do this: the unrelated-835 test failed with route facts_changed. selfcheck._facts_of now fingerprints an item about a payment that names no bill by the 835 answers on the bills of the payment's own claims (new _payment_bills), plus EMA's checks of it (by_trace, as before), in place of the remittance feed. FACTS_PAYMENT_VERSION goes from 1 to 2 under its own meta key (selfcheck:facts_payment_version), so the build's first run never compares a feed fingerprint the build before stored. The audit's rules are not touched. Tests: the item is kept when an unrelated 835 arrives; a control leaves by new facts on its own claim; a first-run test uses a stored feed fingerprint. Break checks: no own-bills gives 2 failures, version left at 1 gives 2."
+      },
+      {
+       "id": "NP11",
+       "status": "fixed",
+       "how": "Self-check part. Release 1 (f30b6717, fc0b29cf) covered decided items only; the worked-item test failed (stale 1, facts_changed). In selfcheck._no_route, a REMIT_NOT_POSTED item whose status is in WORKED_STATUSES (in_progress, appealed) no longer leaves by facts_changed. Only superseded, posted_in_ema or a person's decision lets it go, so _keep_vanished lists it again. Control: a worked item still leaves once EMA posts it in full. Break check: 2 failures. NP11 (P4 done) is the audit's (_cov_unposted), not this group's."
+      },
+      {
+       "id": "NP4",
+       "status": "fixed",
+       "how": "Part (a) only, and the floor values stay as they are. Release 1 did not count it: the new test failed with a KeyError. In C4's posted-short branch, a left of 0 < left < SHORT_MIN is now counted in short_small_n/short_small_cents in meta ema:unposted. This includes an NP12 inside check whose claims lack under $25. The Data tab's unposted line (static/data.js dtUnpostedHtml) says 'N payments posted short by less than $25, $X, not listed', and the panel shows even when that is all there is. A $0.50 short stays silent. Part (b) is the audit's. Break checks: counter 2 failures, page line 1 failure. Both node checks pass."
+      }
+     ],
+     "tests_run": "Python 3.13 (python3, SQLite 3.5x), all green. Every file was run after the commit that last touched what it covers.\n- tests/test_detect_unposted_more.py (45 tests x file/compact, 91 cases), test_ema_checks, test_guard_unposted_claims, test_unposted_list_fixes, test_ema_pages, test_ema_pages2, test_docs: 595 passed, 1 skipped (the skip is test_docs' own).\n- Group A: test_archive, test_audit_money_rules, test_audit_review_holdings, test_code_policy, test_day_ranking, test_ema_wiring, test_fx_people, test_guard_a, test_guard_b_ema_side, test_guard_jlm, test_imap_r4_review_heirs, test_imap_r5_check4, test_left_record_retired_on_purpose, test_m1_exports, test_merge_vanished_policy: 1580 passed.\n- Group B: test_money_review_fixes, test_money_review_fixes2, test_money_review_fixes2_words, test_owner_work, test_replay_selfcheck, test_results, test_review_e7_posting_is_never_recovered, test_selfcheck, test_skin_label, test_skin_subs, test_states, test_story, test_sweep_fix2, test_vanished_posted_or_sent_again, test_work_again, test_workable: 1554 passed.\n- test_cloud, test_runlog: 97 passed.\n- node tests/calc_model_check.js and node tests/lab_review_check.js: exit 0, no false results.\n\nPython 3.11.1 (/root/rw-envs/py311, SQLite 3.40.0), same files:\n- Core group: 595 passed, 1 skipped.\n- Group A: 1275 passed, 289 skipped, 16 failed.\n- Group B: 1320 passed, 164 skipped, 4 failed, 66 errors.\n- test_cloud + test_runlog: 64 passed, 21 failed, 12 errors.\n- Every failure and error is the missing Connection.serialize/deserialize in that build, checked with --tb=line. That includes test_cloud's self-test case: runtime.selftest itself reports that AttributeError there. No other failure.",
+     "head": "9c552ee5616fa4f34551ef17a0c712e32a860134",
+     "notes": "Worktree: /home/user/Billing-Optimizer/.claude/worktrees/g2-unposted_detect, branch g2-unposted_detect, 7 commits on top of 5a4e0ae9. Nothing pushed, no earlier commit amended, nothing in plans/ edited. The audit's rules in selfcheck.py are untouched; only the vanished-check fingerprint and route changed (_facts_of, _payment_bills, _no_route, FACTS_PAYMENT_VERSION). Every new count is in meta ema:unposted: no_trace_*, no_trace_copy_*, outside_box_*, short_small_*. Only short_small appears on the Data tab; the others are named in docs/OPERATIONS.md (the new section 'Which payments the \"Post the payment\" check judges') and in the item's evidence and step. docs/TROUBLESHOOTING.md describes the new fingerprint and the worked-item rule. The new tests are all in tests/test_detect_unposted_more.py, except one Data-tab page test added beside its siblings in tests/test_ema_pages2.py. Every case uses invented data and runs on the file store and the compact image.\n\nRelease 1's tests/test_scratch_isolation.py is tracked in the repo and was left alone. No scratch file was committed.\n\nThings for the session to know:\n1. FACTS_PAYMENT_VERSION rising to 2 means the first run after deploy compares no stored fingerprint of any item about a payment (REMIT_NOT_POSTED, TAKEBACK). Any such item that leaves on that run by new facts alone is kept once, by design.\n2. NP2, NP6, NP10 and NP12 put more payments in front of K8. On a large real store this adds cost to detection; it was measured only on invented data.\n3. Private data is not available here. Counts on real data are for the session to measure on the private copy: how many items each fix adds, and the no_trace, outside_box and short_small dollars.\n4. NP3, and the audit sides of NP4(b), NP6b, NP11 (P4) and NP12, were not done here; they belong to other groups."
+    },
+    null
+   ],
+   "reviews": [
+    {
+     "verdict": "fix",
+     "head": "9c552ee5616fa4f34551ef17a0c712e32a860134",
+     "answered": [
+      {
+       "id": "NP1",
+       "severity": "high",
+       "status": "fixed",
+       "why": "d5c15249: C4 now judges back to Production's first check posting when that is older than today-365, never before UNPOSTED_FROM 2025-01-01. Break check: with its remitwatch/ change reversed, tests/test_detect_unposted_more.py goes from 9 passed to 5 failed; restoring it brings it back to passing. The old np1 pin now fails, as expected."
+      },
+      {
+       "id": "NP2",
+       "severity": "high",
+       "status": "fixed",
+       "why": "177779ec: a check number carried by several 835s of one payer family is judged as one check (_shared_numbers, splits), and a member is listed only for what the check is really short. Break check: 33 passed, then 20 failed with the change reversed. The three np2 pins now fail as expected. The fix brings in a regression across payer families: see new finding N1. Split members a person has worked also have no way off Work now: see N3."
+      },
+      {
+       "id": "NP3",
+       "severity": "medium",
+       "status": "refuted",
+       "why": "The branch makes no NP3 change, and it needs none. The base already offsets a short only against an over-posting that touches it (release 1's A9: `s[\"tk\"] in mine` in the near loop, _offset_touches). The catalog's case is built with the fixture's default patient=0 on both claims, and A9 counts a shared patient as touching on purpose. A probe of the same case with claim 5 on another patient lists E at the head: REMIT_NOT_POSTED post_payment $250, offset_n 0, on both store kinds. The NP3 pins pass at both the base and the head."
+      },
+      {
+       "id": "NP10",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "7ab668ea: an 835 with no trace number is now judged by its claims (K8), its exact copies are dropped (_no_trace_copies), and the part with no EMA claim is counted apart (no_trace_n/cents). Break check: 51 passed, then 18 failed. The np10 pin now fails as expected. This covers the main case; versions and re-dated copies are still counted twice or turned into a false Overpaid item (N2)."
+      },
+      {
+       "id": "NP12",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "746b643b: K8 now runs on a check whose difference is inside the rounding, so a claim missing under a large check is listed. Break check: 65 passed, then 6 failed. A probe with the inside claim posted under a paper check number gives no item and no stray counter."
+      },
+      {
+       "id": "NP6",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "72e79d93: coverage is judged claim by claim. Claims outside Production's box are counted apart (outside_bills, outside_claims, outside_cents), only the covered part is listed (left = max(0, diff - outside)), and K8's missing claims are limited to covered bills. Break check: 77 passed, then 12 failed. The np6 pin now fails as expected. One low remains: a box that covers a claim only partly can understate what is left."
+      },
+      {
+       "id": "NP5",
+       "severity": "high",
+       "status": "fixed",
+       "why": "94bfe1fd: _facts_of now fingerprints an item about a payment by that payment's own bills (_payment_bills, FACTS_PAYMENT_VERSION 2), not the whole feed. A listed payment with several claims no longer leaves as 'facts changed' every time new data arrives. Break check: 87 passed, then 6 failed. The np5 and np9(b) pins now fail as expected."
+      },
+      {
+       "id": "NP11 (worked, stale)",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "The original case is fixed: a worked payment item no longer leaves just because new data arrived. NP5 does most of that work. The extra branch in _no_route goes too far: it keeps every worked REMIT_NOT_POSTED item whose facts changed, even when the change is the biller posting the money (N3). With only that branch switched off, the only failures in test_detect_unposted_more, test_selfcheck, test_merge_vanished_policy and test_vanished_posted_or_sent_again are the 2 NP11 tests (321 passed), and worked NP6 and K8-partial items leave as done again."
+      },
+      {
+       "id": "NP4 (a)",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "9c552ee5: checks posted short by less than the $25 floor are now counted in the check's meta (short_small_n, short_small_cents) and shown on the Data tab (dtUnpostedHtml, using money2, which exists). The floor itself is unchanged, as the round asked. Break check: 91 passed, then 5 failed, including the page test in test_ema_pages2.py. Low: the count can include a remainder of $1 or less after offsets, while the docs say amounts of $1 or less are not counted."
+      }
+     ],
+     "new_findings": [
+      {
+       "id": "N3",
+       "severity": "medium",
+       "commit": "94bfe1fd (the NP11 branch in selfcheck._no_route); 177779ec and 7ab668ea (their item kinds have no way to leave)",
+       "summary": "An unposted-payment item a biller has set to In progress stays on Work now after the biller posts the money in EMA. It leaves only when a person closes it. This affects multi-claim (NP6) items, partly posted (K8) items, split-check members and items from 835s with no trace number. _posted_in_ema compares EMA's checks on the trace with the 835's whole claim_paid_total, so none of these kinds can ever qualify. The NP11 branch then blocks facts_changed, the route that let the NP6 and partial items leave at 72e79d93. Items nobody worked leave correctly (retired:unposted_explained). The OPERATIONS.md text, which says a worked item leaves when EMA posts the payment, is not true for these kinds.",
+       "scenario": "Invented data, file store. Check 880000xxx pays claim 1 $100 and claim 2 $50. EMA posted claim 1 only, so there is a $50 item. A biller sets it to In progress, then posts the $50 under the check. On the next run C4 no longer lists it, but the self-check keeps it on Work now with no route (vanished by_signal REMIT_NOT_POSTED 1). At 72e79d93 the same case went to done by facts_changed. The same happens to a split member ($80 on the second 835 under a shared number, later posted under that number), an 835 with no trace ($90, later posted under check EFT0000777) and an NP6 item. A one-claim item still leaves through posted_in_ema. Suggested fix: in the branch, and for split and trace-less items, let a worked item go to done with its proof rows when C4 reports it explained now (unposted_explained: EMA's postings on its claims, or under its own checks, cover the shortfall). Keep it while C4 still sees the money missing. Test each kind on both store kinds."
+      },
+      {
+       "id": "N1",
+       "severity": "medium",
+       "commit": "177779ec",
+       "summary": "Regression: when payers of two different families share one check number, a posting EMA files under one family's plan name is not counted for the other family's 835. The result is a false 'not posted' item. K8 and _posted_elsewhere cannot catch it, because both ignore postings under a number an 835 carries (in_835=1).",
+       "scenario": "Invented data. A BCBS 835 under PAPER0001 pays claim 1 $100. A 'TESTCARE ADMINISTRATORS' 835 (the Self-funded plan TPAs family) under PAPER0001 pays claim 2 $70. EMA posted both under PAPER0001, filed under the BCBS plan name (the plan the TPA administers). Head: item 'Paid $70.00 by TESTCARE ADMINISTRATORS ... not posted in EMA' on Work now for $70, and the BCBS 835 counted over by $70 (over_n 1, 7000). Base: no item. Suggested fix: before listing an 835 from a family with no EMA check of its own on the shared number, count as its own the postings under that number on its own bills that no other 835 of the number paid, and take them out of the other family's posted total."
+      },
+      {
+       "id": "N2",
+       "severity": "medium",
+       "commit": "7ab668ea",
+       "summary": "_no_trace_copies drops only exact copies, and Store.mark_superseded handles only 835s with a trace number. So a re-dated trace-less copy of a traced 835, or a second version of a trace-less 835, is judged as a separate payment. The same money is listed twice, or a false 'Overpaid ... paid the same lines twice' item is raised. Before NP10, trace-less 835s were not judged at all.",
+       "scenario": "Invented data. (1) A traced 835 dated 03-20 and a trace-less copy dated 03-21 both pay claim 1 $90; EMA posted neither. Two items for $180, against $90 of money. (2) The same, but EMA posted the traced one: a false 'Overpaid $90.00 ... paid the same lines twice' item is raised on the trace-less copy, which could lead a biller to refund money that was paid only once. (3) Trace-less v1 (claim 1 $90) and v2 (claims 1 and 2, $160) from one payer on one day, EMA posted neither: $250 listed against $160. Suggested fix: treat trace-less 835s of one payer and date that share a claim as versions (keep the newest), and treat a trace-less 835 whose claims a traced 835 of the payer paid identically within a few days as a copy."
+      },
+      {
+       "id": "L1",
+       "severity": "low",
+       "commit": "177779ec",
+       "summary": "story._short_gap reads outside_box but not 'moved'. A split member posted short gets a drawer whose figures do not add up to the listed amount.",
+       "scenario": "A split check: member B is posted $20 short after part of the check's room is moved to member A. The drawer's sentence leaves out the moved amount, so its figures do not reconcile to the $20 listed."
+      },
+      {
+       "id": "L2",
+       "severity": "low",
+       "commit": "72e79d93",
+       "summary": "NP6: when Production's posted-date box covers a claim only partly, left = diff - outside can understate what is still missing. The same thing happened before the change, so this is not a regression.",
+       "scenario": "A check with 3 claims, one of them posted on the edge of Production's box; the outside amount is taken off in full although part of that claim is inside the box."
+      },
+      {
+       "id": "L3",
+       "severity": "low",
+       "commit": "9c552ee5",
+       "summary": "short_small can count a remainder of $1 or less left after offsets, while docs/OPERATIONS.md says '$1 or less is not counted'.",
+       "scenario": "A check $30 short with $29.40 offset: 60 cents is counted in short_small_cents."
+      },
+      {
+       "id": "L4",
+       "severity": "low",
+       "commit": "94bfe1fd and 177779ec (docs and wording)",
+       "summary": "OPERATIONS.md says a worked item 'leaves only when EMA posts the payment, its remittance is replaced, or a person decides', which N3 shows is not true for some kinds. The phrase 'one of N remittances under this number' reads wrongly for placeholder or reused numbers. A trace made only of punctuation reads as 'no trace number'.",
+       "scenario": "An item under a placeholder number such as 000000 shows 'one of 3 remittances under this number' for 835s from three unrelated months."
+      },
+      {
+       "id": "L5",
+       "severity": "low",
+       "commit": "present before the branch",
+       "summary": "A payer reusing a check number: if the older 835 was paid before Production's first check posting (outside 'since'), the newer 835 under that number, never posted, is compared against the old posting and reads as over-posted, so it is hidden.",
+       "scenario": "The same payer uses 880000555 on 2025-04-10 (claim 1 $100, posted) and again on 2026-03-20 (claim 2 $80, never posted), and Production starts after the first one. The $80 is not listed."
+      }
+     ],
+     "leave_out": [],
+     "tests_run": "Reviewed head 9c552ee5 in a detached worktree. The worktree was clean after every temporary change, and nothing was committed or pushed.\n\nWhich commits to leave out: none. Fixing in place is better. git revert --no-commit at the head gave these results:\n- 94bfe1fd conflicts only in tests/test_detect_unposted_more.py. Reversing only its code leaves test_selfcheck plus the new file at 273 passed and 6 failed (its own NP5/NP11 tests). Leaving it out would lose NP5 (high). Narrowing the NP11 branch is the fix.\n- 177779ec and 7ab668ea do not revert cleanly (conflicts in ema_checks.py, story.py, OPERATIONS.md and the test file), because later commits build on them.\n\nBreak checks (each commit's remitwatch/ change reversed at that commit, the test file run, then restored exactly; counts are fixed / broken):\n- d5c15249: 9 passed / 5 failed.\n- 177779ec: 33 passed / 20 failed.\n- 7ab668ea: 51 passed / 18 failed.\n- 746b643b: 65 passed / 6 failed.\n- 72e79d93: 77 passed / 12 failed.\n- 94bfe1fd: 87 passed / 6 failed.\n- 9c552ee5: 91 passed / 5 failed, including the test_ema_pages2 page test.\n\nThe catalog's own pins: 78 passed at the base. At the head, 24 fail (the expected NP1, 2, 5, 6, 9b, 10, 11 and 12 fixes) and 54 pass.\n\nProbes (invented data, in scratch copies under tests/zz_*, deleted after):\n- CROSS, worked-item and trace-less copy/version probes at the head.\n- The trace-less probes at the base.\n- NP3 with another patient, on both store kinds.\n- The NP11 branch switched off alone.\n\nTest groups (the files in /tmp/claude-0/s/878973820359/scratchpad/gate_unposted_detect_1/files.txt), with the REMITWATCH_/DROPBOX_/TRIZETTO_/SMTP_/MODMED_/SRFAX_/CRON_/ANTHROPIC_BASE_URL variables unset:\n1. detect_unposted_more, ema_pages2, guard_unposted_claims, unposted_list_fixes, unposted_bonus_audit, ema_checks, ema_pages, ema_wiring\n2. selfcheck, replay_selfcheck, merge_vanished_policy, vanished_posted_or_sent_again, left_record_retired_on_purpose, imap_r4_review_heirs, imap_r5_check4, sweep_fix2\n3. story, states, rv_b_states, taken_back_states, docs, money_review_fixes, money_review_fixes2, money_review_fixes2_words\n4. 837_sends, archive, audit_money_rules, audit_review_holdings, code_policy, day_ranking, fx_people, guard_b_ema_side, guard_jlm\n5. m1_exports, owner_work, postop_resend_denied, recovered_review, reprocess_answered, results, review_e7, review_sf3_B, skin_label, skin_subs, work_again, workable\n\nResults:\n- Python 3.13 / SQLite 3.53: 663, 540, 542 (1 skipped: REMITWATCH_PRIVATE_WORDS unset), 1391 and 781 passed. 0 failures.\n- Python 3.12 / SQLite 3.45: the same counts. 0 failures.\n- Python 3.11 / SQLite 3.40: group 1: 651 passed, 12 skipped. Group 2: 465 passed, 2 failed. Group 3: 443 passed. Group 4: 1095 passed, 15 failed. Group 5: 711 passed, 4 failed, 66 errors. Re-run with --tb=line, every failure and error is AttributeError: 'sqlite3.Connection' object has no attribute 'serialize' or 'deserialize', the known limit of the 3.11.1 build.\n- Node: calc_model_check 79/79, lab_review_check 143/143, node --check data.js passed.\n\nReal-data counts (items per fix, and the no_trace, outside_box, short_small and split dollars) could not be measured here. The session must measure them on the private copy."
+    }
+   ],
+   "gate": {
+    "verdict": "fix",
+    "open": [
+     {
+      "id": "N3",
+      "severity": "medium",
+      "commit": "94bfe1fd (the NP11 branch in selfcheck._no_route); 177779ec and 7ab668ea (their item kinds have no way to leave)",
+      "summary": "An unposted-payment item a biller has set to In progress stays on Work now after the biller posts the money in EMA. It leaves only when a person closes it. This affects multi-claim (NP6) items, partly posted (K8) items, split-check members and items from 835s with no trace number. _posted_in_ema compares EMA's checks on the trace with the 835's whole claim_paid_total, so none of these kinds can ever qualify. The NP11 branch then blocks facts_changed, the route that let the NP6 and partial items leave at 72e79d93. Items nobody worked leave correctly (retired:unposted_explained). The OPERATIONS.md text, which says a worked item leaves when EMA posts the payment, is not true for these kinds.",
+      "scenario": "Invented data, file store. Check 880000xxx pays claim 1 $100 and claim 2 $50. EMA posted claim 1 only, so there is a $50 item. A biller sets it to In progress, then posts the $50 under the check. On the next run C4 no longer lists it, but the self-check keeps it on Work now with no route (vanished by_signal REMIT_NOT_POSTED 1). At 72e79d93 the same case went to done by facts_changed. The same happens to a split member ($80 on the second 835 under a shared number, later posted under that number), an 835 with no trace ($90, later posted under check EFT0000777) and an NP6 item. A one-claim item still leaves through posted_in_ema. Suggested fix: in the branch, and for split and trace-less items, let a worked item go to done with its proof rows when C4 reports it explained now (unposted_explained: EMA's postings on its claims, or under its own checks, cover the shortfall). Keep it while C4 still sees the money missing. Test each kind on both store kinds."
+     },
+     {
+      "id": "N1",
+      "severity": "medium",
+      "commit": "177779ec",
+      "summary": "Regression: when payers of two different families share one check number, a posting EMA files under one family's plan name is not counted for the other family's 835. The result is a false 'not posted' item. K8 and _posted_elsewhere cannot catch it, because both ignore postings under a number an 835 carries (in_835=1).",
+      "scenario": "Invented data. A BCBS 835 under PAPER0001 pays claim 1 $100. A 'TESTCARE ADMINISTRATORS' 835 (the Self-funded plan TPAs family) under PAPER0001 pays claim 2 $70. EMA posted both under PAPER0001, filed under the BCBS plan name (the plan the TPA administers). Head: item 'Paid $70.00 by TESTCARE ADMINISTRATORS ... not posted in EMA' on Work now for $70, and the BCBS 835 counted over by $70 (over_n 1, 7000). Base: no item. Suggested fix: before listing an 835 from a family with no EMA check of its own on the shared number, count as its own the postings under that number on its own bills that no other 835 of the number paid, and take them out of the other family's posted total."
+     },
+     {
+      "id": "N2",
+      "severity": "medium",
+      "commit": "7ab668ea",
+      "summary": "_no_trace_copies drops only exact copies, and Store.mark_superseded handles only 835s with a trace number. So a re-dated trace-less copy of a traced 835, or a second version of a trace-less 835, is judged as a separate payment. The same money is listed twice, or a false 'Overpaid ... paid the same lines twice' item is raised. Before NP10, trace-less 835s were not judged at all.",
+      "scenario": "Invented data. (1) A traced 835 dated 03-20 and a trace-less copy dated 03-21 both pay claim 1 $90; EMA posted neither. Two items for $180, against $90 of money. (2) The same, but EMA posted the traced one: a false 'Overpaid $90.00 ... paid the same lines twice' item is raised on the trace-less copy, which could lead a biller to refund money that was paid only once. (3) Trace-less v1 (claim 1 $90) and v2 (claims 1 and 2, $160) from one payer on one day, EMA posted neither: $250 listed against $160. Suggested fix: treat trace-less 835s of one payer and date that share a claim as versions (keep the newest), and treat a trace-less 835 whose claims a traced 835 of the payer paid identically within a few days as a copy."
+     }
+    ],
+    "leave_out": [],
+    "head": "9c552ee5616fa4f34551ef17a0c712e32a860134"
+   }
+  },
+  {
+   "name": "unanswered_detect",
+   "answers": [
+    {
+     "commits": [
+      {
+       "sha": "fc2a7ad554c906a7afc514546d02dfa37e05917c",
+       "subject": "A claim EMA last called Rejected or unsent weeks ago is listed as never answered",
+       "answers": [
+        "NA7"
+       ]
+      },
+      {
+       "sha": "d189d4bfb570fdafa442547b768f33334f9cd129",
+       "subject": "A claim the payer answered on one line keeps its other lines on the list",
+       "answers": [
+        "NA9"
+       ]
+      },
+      {
+       "sha": "31eb3d7c8c89b7764af900d3ec9276a0921bb127",
+       "subject": "A claim only Production shows is counted when Production cannot judge it",
+       "answers": [
+        "NA4"
+       ]
+      }
+     ],
+     "outcomes": [
+      {
+       "id": "NA7",
+       "status": "fixed",
+       "how": "Release 1 did not have this. Before, G8 (ema_checks.unanswered_claims) skipped a claim whose status was rejected or not sent, even when that status was older than the rejected check (C3f) and the not-sent check (C3b) read. Nothing listed it. Now a status those checks no longer list (the new status_listed helper) makes G8 list the claim as never answered, from the day those checks let it go (due no later than the status's as_of + 15). The item carries never_reached evidence, a title, a hint and a basis that say what EMA last called the claim. story.py gives it its own next step: check whether the claim reached the payer, then send it. Tests in tests/test_detect_unanswered_more.py run on the file store and the compact image. Break check done (the test failed with the fix undone; restored exactly). Paragraph added in docs/OPERATIONS.md."
+      },
+      {
+       "id": "NA9",
+       "status": "fixed",
+       "how": "Release 1 covered this only in part: E2/guard-ML lists a pending line after another line was paid. Before, G8 needed every line unanswered (MIN(line_answered)=0). A claim the payer answered on one line therefore dropped its other open lines. New ema_checks.answered_in_part finds a claim's open lines: answered nowhere (no line answer, no $0 answer row, no reason code), charge of at least $1, balance above $0, nothing on the patient's side, and not a policy code (G2211, 99024). It skips a claim with any negative balance. G8 keeps such a claim for its open lines only, with a title and hint saying what was answered, on which day and on which check ('read that answer (the EOB) first'), and a story step. _answered_rule narrows the 837 path and the exports path the same way. While the partial answer is under 60 days old (UNPAID_WAIT_DAYS, the same wait E2 uses), the claim waits and is counted (unanswered_claims_in_part_waits, 837_in_part_waits, export_in_part_waits). The exception: an item already on record stays listed. When E2 lists the same line, once.listed_once puts the NO_ANSWER under the EMA_DENIED item (control test). Guard tests: a line written down, CO-97 on its own row, CO-97 under the check, a bare $0 under the check, paid later, paid by the patient, the whole payment on one line, G2211. All run on both store kinds. Break checks done for the whole fix and for each guard and the wait; each restored exactly."
+      },
+      {
+       "id": "NA4",
+       "status": "fixed",
+       "how": "Release 1 did not have this. Before, G8 returned nothing while Production was more than 14 days old. It also silently skipped a payer group with no EMA posting in the 30 days before Production's date. Those claims were on no list and in no count. Now G8, when the caller asks (the new keyword unseen=True, passed only by Detector.run_ema_report_claims), returns them marked unseen='production_stale' or 'payer_quiet'. Production_stale covers every claim due by today; payer_quiet covers claims due by Production's date. Every other caller gets the old result. That kept test_ema_checks::test_unanswered_claims_from_production unchanged and green. The new Detector._g8_unseen counts each one in the unseen count (meta ema:unanswered_unseen, through _count_unseen) with its dollars, after the one answered rule. It leaves out claims the weekly exports list and claims on the waiting view. It never lists or retires them: the two reasons are not in UNSEEN_RETIRES. New UNSEEN_REASONS entries, with words in insights.UNSEEN_WORDS that the Data tab shows. An item already on record stays listed. Tests on both store kinds: payer_quiet counted at $150; a control where the payer posted within 30 days, so the claim is listed; production_stale counted at $150, plus direct-call assertions for the default and unseen=True; an item listed before the payer went quiet stays listed and is not counted. Break checks: the fix undone failed 4; the listed-before exception undone failed 2; dropping unseen=True in detect failed 4. All restored exactly. Not decided here, because it is the owner's question: whether an unseen claim counts as held for the 95% coverage figure. selfcheck.py was not changed. Also not built: listing a group that only pays rarely, instead of counting it unseen. That could fill Work now with claims that only need the feed fixed (fix_risk); it is left as a design note."
+      },
+      {
+       "id": "NA1",
+       "status": "not_done",
+       "how": "Not built. G8 and P2 have no per-line signal for a bill that has an 835, so building this needs a new rule rather than an extension of theirs, and its fix_risk guards need design first. Design, as an extension of G8: (1) Replace G8's bill-level skip ('its bill has an 835 claim', bills835 or _name_day_codes_835) with a per-line check. Keep an EMA line when all hold: it is open as answered_in_part reads it (balance above $0, no EMA answer row, no reason code, nothing on the patient's side, not G2211 or 99024); no 835 line exists for its bill, or for its patient, date and code, matched by original_procedure_code (not the adjudicated code) and dated by archive.LINE_DAY_SQL, where a one-day service period counts as a date (today _name_day_codes_835 reads l.service_date only: the NA10 risk); the payer's 835 answer to the bill is at least 60 days old (UNPAID_WAIT_DAYS, the same wait as NA9 and E2); it is inside the payer's first-filing limit. (2) Skip: a G2211 beside a visit billed with modifier 25 that day; 99024; a code the payer never pays (PAYER_POLICY_KEY); a line an 835 answered with CO-97 (bundled); a line a later 835 answers. (3) Emit it as G8's NO_ANSWER for those lines only, with the answered_in_part words naming the 835's date and check, and go through _answered_rule and listed_once, so E2 and NA9 items of the same line nest. (4) Do the same in the 837 pass (_run_837/P2) for an 837 claim an 835 answered as primary with a line missing: today P2 treats any answer to the claim as answering every line. Guard tests to write first, on both store kinds: the remainder answered by a later 835 gives no item; a line under CO-97 gives no item; dating by DTM*472 and by a one-day period both match; a period of several days stays undated (no match, no item); G2211 with a modifier-25 visit gives no item; the answer under 60 days old waits. Audit side (NA1c: skip G2211 beside a modifier-25 visit in _cov_unanswered) belongs to selfcheck, which the g2-unanswered branch owns."
+      }
+     ],
+     "tests_run": "Python 3.13.x (python3, SQLite 3.53): the 91 test files that name a changed function, signal or rule, plus states, story, insights, cloud, runlog and docs, run in groups of 8 at the NA4 head: 5430 passed, 1 skipped, 0 failed. For NA9, the 87 related files had passed earlier: 5162 passed, 1 skipped. tests/test_detect_unanswered_more.py alone: 58 passed. Python 3.11.1 (/root/rw-envs/py311, SQLite 3.40.0): the same 91 files: 5129 passed, 188 skipped, 82 failed and 21 errors. I re-ran all 103 with --tb=line and every one traces to sqlite3.Connection having no serialize or deserialize (store.py:520 and 540), which this build lacks and which is allowed. No other failure. tests/test_detect_unanswered_more.py passes in full on 3.11, compact cases included.",
+     "head": "31eb3d7c8c89b7764af900d3ec9276a0921bb127",
+     "notes": "Worktree: /home/user/Billing-Optimizer/.claude/worktrees/g2-unanswered_detect, branch g2-unanswered_detect, three commits on top of 5a4e0ae9. Nothing pushed. The working tree is clean; my scratch tests/test_scratch_na.py was deleted and never committed. selfcheck.py and plans/ were not touched. Real-data counts (how many claims each rule adds or moves on the practice's data) are not available here because the private data is not available to me; the session measures the merged head on the private copy. Points for the reviewer: (a) NA9: a claim paid above its charge on one line, with a $0 line beside it, is left to CREDIT_BALANCE and E2. The negative-balance guard skips it. (b) NA9 on the 837 and exports paths narrows a claim to its open lines at once only when the partial answer is 60 days old or the item is already on record; otherwise the claim waits and is counted, never retired. (c) A NO_ANSWER a person started stays beside E2's EMA_DENIED for the same line, by once.py's existing rule that a person's item is never put under another. (d) NA4 is opt-in through ema_checks.unanswered_claims(unseen=True); every other caller, including test_payer_windows and test_fx_windows, sees the old output. (e) NA4: a claim already listed is re-emitted while Production is stale or its payer is quiet, so it keeps fresh evidence. Before, the vanished check kept it with KEPT_HINT. Owner question left open: whether unseen claims (production_stale, payer_quiet) count as held in the 95% coverage figure. The plan for this tree is in /tmp/claude-0/s/878973820359/scratchpad/na/."
+    },
+    null
+   ],
+   "reviews": [
+    {
+     "verdict": "fix",
+     "head": "31eb3d7c8c89b7764af900d3ec9276a0921bb127",
+     "answered": [
+      {
+       "id": "NA7",
+       "severity": "high",
+       "status": "fixed",
+       "why": "Release 1 did not do this: G8 skipped the rejected and not-sent classes at any age. fc2a7ad5 lists an old status (no longer listed by C3f or C3b, through the shared status_listed test) as NO_ANSWER under the same EMA_OPEN_CLAIM id. The item carries never_reached evidence, is dated by file_by (no appeal window), and its due day is at most the status date + 15. Break check: I replaced the NA7 branch in ema_checks.unanswered_claims with `continue`. 10 tests in tests/test_detect_unanswered_more.py failed on both stores (old Rejected or unsent listed, past the limit and expired, a person's Started kept across the change from REJECTED_PRE_PAYER, no wait for the payer's usual answer time). Restored with git checkout. The per-run self-checks stay green, and the self-audit holds the line as 'listed' by the new item. What is left is low (NEW-2: the quiet-payer case is counted unseen, not listed). One more low: a not-sent claim is listed once its status is 15 days old, which can be before C3b's 30 days from the bill."
+      },
+      {
+       "id": "NA9",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "Release 1 covered this only through E2. d189d4bf keeps the open lines through answered_in_part, in G8 (HAVING MIN) and in _answered_rule (the 837 and exports paths), with the 60-day wait and the guards. Break checks: putting the HAVING back to MAX failed 10 tests; forcing left=[] in _answered_rule failed 12, including the 837 and exports tests. Both restored exactly. The guard tests pass on both stores. The finding itself is fixed, but the same commit adds NEW-1 (medium): once a person lets E2's item for the line go, or marks it lost, the NO_ANSWER for that line comes back on Work now. That is why d189d4bf is on the leave-out list."
+      },
+      {
+       "id": "NA4",
+       "severity": "high",
+       "status": "fixed",
+       "why": "Fixed as this round scoped it ('counted, visible'). With unseen=True (passed only by run_ema_report_claims), G8 returns the claims marked production_stale or payer_quiet. Detector._g8_unseen counts them in ema:unanswered_unseen with their dollars, and UNSEEN_WORDS gives the Data tab its words. Nothing is listed or retired, and an item already on record stays listed. Break checks: dropping unseen=True failed 4 tests; dropping the listed-before exception failed 2. Restored exactly. Other callers get the old result (test_ema_checks, test_payer_windows and test_fx_windows pass). Not built, and left as the builder's design note: listing a group that pays only rarely instead of counting it unseen (the catalog's headline). What is left is low (NEW-3: a service on two EMA claims is counted twice). Whether unseen counts as held is the owner's question; nothing decided it here."
+      },
+      {
+       "id": "NA1",
+       "severity": "high",
+       "status": "not_fixed",
+       "why": "Nothing built; the builder returned the design, as this round allowed. The design is precise and extends G8 and P2 under their own signals. It replaces G8's bill-level 835 skip (bills835, _name_day_codes_835) with a per-line check, matched on original_procedure_code and dated by LINE_DAY_SQL with one-day periods (the NA10 risk). It keeps the 60-day wait and the first-filing limit. It skips G2211 beside a modifier-25 visit, 99024, payer-policy codes, CO-97 and a later 835. It does the same in P2, and lists the guard tests to write first on both stores. No commit is about NA1, so nothing leaves the release for it. The audit part (NA1c) belongs to selfcheck, on the g2-unanswered branch."
+      }
+     ],
+     "new_findings": [
+      {
+       "id": "NEW-1",
+       "commit": "d189d4bf",
+       "severity": "medium",
+       "summary": "A person's decision on E2's item is bypassed. NA9's claim-level NO_ANSWER for the same line waits under E2's EMA_DENIED (once.listed_once C10) only while that item is listed. Once a biller lets the E2 item go (dismissed) or marks it lost, the next run puts the NO_ANSWER for the same line on Work now, for money the person just decided on. If marked lost, the same dollars sit both under lost and as recoverable. Release 1 gave no item, because G8 skipped any claim with an answered line. C10's decided_on path only covers remainder_also_on items decided by the clock or the payer, so nothing holds the line. Deploying release 2 would also bring back every E2 line already let go.",
+       "scenario": "Invented EMA claim 327 (tests' _partial_world, status Payment Pending): Blue Cross visit of 2026-03-02, a 99213 for $150 paid $80 plus CO-45 on 2026-04-01, and a 17000 for $120 with nothing posted. Run on 2026-06-10: EMA_DENIED 17000 is work_now and NO_ANSWER is listed_under. apply_status(EMA_DENIED, 'dismissed' or 'lost'). Run on 2026-06-11: NO_ANSWER is open, work_now, state_rule open, procedure_code 17000, beside EMA_DENIED accepted/person_let_go. Same result on the file store and the compact image. Probe: /tmp/claude-0/s/878973820359/scratchpad/gate_unanswered_detect_1/test_probe_gate1.py::test_probe_person_lets_the_left_unpaid_item_go_then_never_answered_item_surfaces. With remitwatch/ from 5a4e0ae9 the same probe passes (no NO_ANSWER)."
+      },
+      {
+       "id": "NEW-2",
+       "commit": "fc2a7ad5",
+       "severity": "low",
+       "summary": "An old Rejected status for a quiet payer group is counted unseen as 'payer_quiet', not listed. The Data tab's words say EMA cannot show whether the payer answered, for a claim EMA says never reached the payer. A fresh Rejected status for the same payer is listed by C3f whatever the payer's postings. The claim is counted with its dollars and is not silent, and the quiet logic is defensible (a resend's answer may be unposted), so this is low. It needs a claim whose status was already more than 14 days old when first read (late Production, first install), or whose C3f item is no longer open.",
+       "scenario": "Invented: Testcare Health last posted 2026-03-15. EMA claim 340, a 99213 of 2026-04-06, called Rejected in a Production of 2026-04-20, no A/R row. Run on 2026-06-10: no item; ema:unanswered_unseen by_reason payer_quiet is n 1, 15000 cents. Control: an A/R of 2026-06-01 calling it Rejected gives REJECTED_PRE_PAYER. Probes: test_probe_old_rejected_status_quiet_payer and test_probe_fresh_rejected_status_quiet_payer_control."
+      },
+      {
+       "id": "NEW-3",
+       "commit": "31eb3d7c",
+       "severity": "low",
+       "summary": "The unseen protos are removed before _g8_one_service, so one patient's service billed on two EMA claims is counted twice in the unseen figure. In listing mode the newer charge carries it as one item. While Production is stale, every rebilled pair is counted twice. Only a count's dollars are wrong; no item moves.",
+       "scenario": "Invented: the same patient's 99213 of 2026-02-02 on EMA claims 342 (charged 02-04) and 343 (charged 02-20), Testcare, neither answered. Payer quiet: unseen payer_quiet is n 2, 30000 cents. Payer not quiet: one NO_ANSWER (claim 343). Probe: test_probe_same_service_on_two_ema_claims_unseen_counts_once."
+      },
+      {
+       "id": "NEW-4",
+       "commit": "d189d4bf",
+       "severity": "low",
+       "summary": "This is the reproducer's named fix_risk, and only its overpaid variant is guarded. Say EMA posts the payer's whole check on one line, below that line's charge and with no write-down. No balance goes negative, so the other line is listed as never answered though the payer paid it. The item's step (read the EOB first, then post it) is right for fixing EMA's books, so this is low.",
+       "scenario": "Invented claim 344: 99213 for $150 posted $130 paid, no CO-45; 17000 for $120 with nothing posted. Run on 2026-06-10: NO_ANSWER for 17000. Probe: test_probe_whole_check_on_one_line_under_its_charge."
+      },
+      {
+       "id": "NEW-5",
+       "commit": "d189d4bf",
+       "severity": "low",
+       "summary": "answered_in_part dates the claim by its first answer, not its newest. An old denial followed by a recent payment skips the 60-day wait, and the hint and the drawer's step point to the old EOB and its check.",
+       "scenario": "Invented claim 345: 99213 given a $0 CO-16 row on 2026-03-20, then paid on 2026-05-25; nothing on the 17000. Run on 2026-06-10, when the newest answer is 16 days old: listed now, and the hint says 'answered 99213 on 2026-03-20 (check ending 1345)'. Probe: test_probe_first_answer_old_newest_answer_new."
+      },
+      {
+       "id": "NEW-6",
+       "severity": "low",
+       "summary": "The self-audit and detection disagree on NA9's claims that EMA calls paid. selfcheck._cov_unanswered skips any EMA line whose claim status is paid, settled, void or gave_up. On a Resolved/Paid claim, NA9 lists the open 17000 but the audit has no row for it, so it is outside the audit's 95% coverage figure (an undercount, not a gap). selfcheck belongs to the g2-unanswered branch; nothing to change here.",
+       "scenario": "Invented claim 320 (Resolved/Paid, 99213 paid, 17000 open). After detection and selfcheck.self_audit(force=True): no selfcheck_audit_items row for the claim, while NO_ANSWER 17000 is work_now. For contrast, NA7's line shows as 'listed' by its item and NA4's quiet claim as a 'gap' with no item. Probe: test_probe_audit_agrees."
+      }
+     ],
+     "leave_out": [
+      {
+       "commit": "d189d4bf",
+       "subject": "A claim the payer answered on one line keeps its other lines on the list",
+       "why": "NEW-1 (medium): after a person lets an E2 item go or marks it lost, NA9's NO_ANSWER brings the same line back to Work now. Reverting it alone does not apply cleanly at the head: 31eb3d7c edits the lines it added (conflicts in docs/OPERATIONS.md, remitwatch/detect.py, remitwatch/ema_checks.py and tests/test_detect_unanswered_more.py). Reverting 31eb3d7c and d189d4bf together applies cleanly, and the six test groups pass on Python 3.13 (2,200 passed, 1 skipped, as before). The better course is a small fix on top: in once.listed_once C10, or in G8 and _answered_rule, treat a person's decision on a denial item of the same service as carrying the line. Then neither commit needs to leave.",
+       "reverts_cleanly": false
+      },
+      {
+       "commit": "31eb3d7c",
+       "subject": "A claim only Production shows is counted when Production cannot judge it",
+       "why": "Right on its own (lows only: NEW-3). It is listed only because it is built on d189d4bf's lines. Leaving out d189d4bf takes it along unless it is rebased onto fc2a7ad5 (cherry-picking it there conflicts in the same four files). It is the branch's tip, so reverting it alone is clean. Keep it if NEW-1 is fixed on top.",
+       "reverts_cleanly": true
+      }
+     ],
+     "tests_run": "I reviewed 31eb3d7c (branch g2-unanswered_detect, unchanged). My worktree is reset clean at the head; nothing committed or pushed. Every run unset the live switches (env -u for ANTHROPIC_BASE_URL, SRFAX_, DROPBOX_, TRIZETTO_, SMTP_, MODMED_, REMITWATCH_, CRON_).\n\nSix groups (2,200 tests): tests/test_detect_unanswered_more.py, test_ema_checks, test_ema_wiring, test_gap_unseen, test_gap_print_batch, test_gap_one_claim, test_docs | test_837_sends, test_837_sends_check, test_837_sends_older, test_answer_needs_proof, test_day_ranking, test_fx_837 | test_fx_exports, test_fx_passes, test_fx_windows, test_payer_windows, test_m1_exports, test_guard_b_ema_side | test_left_record_retired_on_purpose, test_list_amounts_rates, test_review_A, test_rv_a_answered_rule_own_patient, test_rv_a_content_bridge_patient, test_rv_check_r2_level_adjustment, test_rv_check_setting_price, test_rv_d_needs, test_sweep_fix2 | test_states, test_story, test_insights, test_list_never_answered, test_never_answered_file_by, test_rv_a_837_claim_and_its_ema_denial, test_guard_jlm, test_vanished_posted_or_sent_again, test_money_falls_off | test_runlog, test_ema_pages, test_selfcheck, test_rv_f_hosts, test_handoff_started_is_judged_by_the_rules, test_list_paid_by_patient, test_guard_paid_elsewhere.\n- python3 3.13.18 with SQLite 3.53.1: 367+346+294+238+567+430 passed, 1 skipped.\n- /root/rw-envs/py312 3.12.3 with SQLite 3.45.1: the same counts, all passed, 1 skipped.\n- /root/rw-envs/py311 3.11.1 with SQLite 3.40.0: 10 failed and 1 error. Every one is \"'sqlite3.Connection' object has no attribute 'serialize'\" (store.py:540), the known limit of that build: test_sweep_fix2 store image, test_runlog compact x3 plus the serverless planted-identifier test, test_rv_f_hosts x5 plus 1 error. Everything else passed.\n\nBreak checks (each restored exactly with git checkout):\n- NA7 branch turned to `continue`: 10 failed.\n- G8 HAVING back to MAX: 10 failed.\n- _answered_rule left=[]: 12 failed.\n- unseen=True dropped: 4 failed.\n- Listed-before exception dropped: 2 failed.\n\nReverting 31eb3d7c and d189d4bf together: the six groups pass on 3.13 (325+346+294+238+567+430, 1 skipped). Reverting d189d4bf alone conflicts.\n\nProbes on invented data, both stores, in /tmp/claude-0/s/878973820359/scratchpad/gate_unanswered_detect_1/test_probe_gate1.py:\n- NEW-1 fails at the head and passes with release 1's remitwatch/.\n- Per-run self-checks are green for NA7, NA9, NA9 wait-then-list and NA4 quiet. With a stale Production, only feed_ema fails, which is expected for a stale feed.\n- No em or en dashes in the diff; test data is invented.\n\nThe practice's private data was not available, so how many claims each rule adds on real data is not measured; the session measures the merged head on the private copy."
+    }
+   ],
+   "gate": {
+    "verdict": "fix",
+    "open": [
+     {
+      "id": "NA1",
+      "severity": "high",
+      "status": "not_fixed",
+      "why": "Nothing built; the builder returned the design, as this round allowed. The design is precise and extends G8 and P2 under their own signals. It replaces G8's bill-level 835 skip (bills835, _name_day_codes_835) with a per-line check, matched on original_procedure_code and dated by LINE_DAY_SQL with one-day periods (the NA10 risk). It keeps the 60-day wait and the first-filing limit. It skips G2211 beside a modifier-25 visit, 99024, payer-policy codes, CO-97 and a later 835. It does the same in P2, and lists the guard tests to write first on both stores. No commit is about NA1, so nothing leaves the release for it. The audit part (NA1c) belongs to selfcheck, on the g2-unanswered branch."
+     },
+     {
+      "id": "NEW-1",
+      "commit": "d189d4bf",
+      "severity": "medium",
+      "summary": "A person's decision on E2's item is bypassed. NA9's claim-level NO_ANSWER for the same line waits under E2's EMA_DENIED (once.listed_once C10) only while that item is listed. Once a biller lets the E2 item go (dismissed) or marks it lost, the next run puts the NO_ANSWER for the same line on Work now, for money the person just decided on. If marked lost, the same dollars sit both under lost and as recoverable. Release 1 gave no item, because G8 skipped any claim with an answered line. C10's decided_on path only covers remainder_also_on items decided by the clock or the payer, so nothing holds the line. Deploying release 2 would also bring back every E2 line already let go.",
+      "scenario": "Invented EMA claim 327 (tests' _partial_world, status Payment Pending): Blue Cross visit of 2026-03-02, a 99213 for $150 paid $80 plus CO-45 on 2026-04-01, and a 17000 for $120 with nothing posted. Run on 2026-06-10: EMA_DENIED 17000 is work_now and NO_ANSWER is listed_under. apply_status(EMA_DENIED, 'dismissed' or 'lost'). Run on 2026-06-11: NO_ANSWER is open, work_now, state_rule open, procedure_code 17000, beside EMA_DENIED accepted/person_let_go. Same result on the file store and the compact image. Probe: /tmp/claude-0/s/878973820359/scratchpad/gate_unanswered_detect_1/test_probe_gate1.py::test_probe_person_lets_the_left_unpaid_item_go_then_never_answered_item_surfaces. With remitwatch/ from 5a4e0ae9 the same probe passes (no NO_ANSWER)."
+     }
+    ],
+    "leave_out": [
+     {
+      "commit": "d189d4bf",
+      "subject": "A claim the payer answered on one line keeps its other lines on the list",
+      "why": "NEW-1 (medium): after a person lets an E2 item go or marks it lost, NA9's NO_ANSWER brings the same line back to Work now. Reverting it alone does not apply cleanly at the head: 31eb3d7c edits the lines it added (conflicts in docs/OPERATIONS.md, remitwatch/detect.py, remitwatch/ema_checks.py and tests/test_detect_unanswered_more.py). Reverting 31eb3d7c and d189d4bf together applies cleanly, and the six test groups pass on Python 3.13 (2,200 passed, 1 skipped, as before). The better course is a small fix on top: in once.listed_once C10, or in G8 and _answered_rule, treat a person's decision on a denial item of the same service as carrying the line. Then neither commit needs to leave.",
+      "reverts_cleanly": false
+     },
+     {
+      "commit": "31eb3d7c",
+      "subject": "A claim only Production shows is counted when Production cannot judge it",
+      "why": "Right on its own (lows only: NEW-3). It is listed only because it is built on d189d4bf's lines. Leaving out d189d4bf takes it along unless it is rebased onto fc2a7ad5 (cherry-picking it there conflicts in the same four files). It is the branch's tip, so reverting it alone is clean. Keep it if NEW-1 is fixed on top.",
+      "reverts_cleanly": true
+     }
+    ],
+    "head": "31eb3d7c8c89b7764af900d3ec9276a0921bb127"
+   }
+  },
+  {
+   "name": "second_audit_b",
+   "answers": [
+    {
+     "commits": [
+      {
+       "sha": "ca76864eae97f607d1d8108b7be343785fea1c2e",
+       "subject": "Audit: a second payer's payment of the whole claim on another line settles the share, as the item closes (SB5, OB3)",
+       "answers": [
+        "SB5",
+        "OB3"
+       ]
+      },
+      {
+       "sha": "c6ade986924e434c45e9379ba17a3aeadc77ca01",
+       "subject": "Audit: another payer's payment on the patient's other EMA claim answers the second payer's line (SB11, OB4, SB20)",
+       "answers": [
+        "SB11",
+        "OB4",
+        "SB20"
+       ]
+      },
+      {
+       "sha": "d0cc64da17d77fb835e189a6b95c85719b8a7a92",
+       "subject": "Audit: only an item that works the next payer holds a second payer's line (other finding 2)",
+       "answers": [
+        "other2"
+       ]
+      },
+      {
+       "sha": "67da1d710d80abca3fa04435c6dffc6c72b62f47",
+       "subject": "Audit: the second payer's open claim item holds every line it lists (SB19)",
+       "answers": [
+        "SB19"
+       ]
+      },
+      {
+       "sha": "f169610181ad5ccf26f1f3f0bd633532be44963d",
+       "subject": "Audit: a G2211 beside an E/M is held by the E/M's listed second payer item (SB8, OB5)",
+       "answers": [
+        "SB8",
+        "OB5"
+       ]
+      },
+      {
+       "sha": "bb30efcecf44d3348114a02694037f6647f33709",
+       "subject": "Tests: the money review's figures hold the second payer's share by second payer items (other finding 2)",
+       "answers": [
+        "other2"
+       ]
+      },
+      {
+       "sha": "a0bd14192651ff7eeb9d1128d27f1fd1376d4bf9",
+       "subject": "Audit: a second payer's share EMA wrote off is counted, as detection lists it (other finding 5)",
+       "answers": [
+        "other5"
+       ]
+      },
+      {
+       "sha": "603e6733318ff9565cf5d5f774123676952d8d3a",
+       "subject": "Audit: a next payer's $0 answer answers its share and is counted apart, with the part an item works (SB2, OB2)",
+       "answers": [
+        "SB2",
+        "OB2",
+        "other8"
+       ]
+      },
+      {
+       "sha": "a5910eb219e48b326404ba91e470259e65662d27",
+       "subject": "Audit: a next payer's lines the last analysis could not check are counted as not checked, not as gaps (SB21)",
+       "answers": [
+        "SB21"
+       ]
+      }
+     ],
+     "outcomes": [
+      {
+       "id": "SB5",
+       "status": "fixed",
+       "how": "Cut-off commit ca76864e, kept after review. The audit treats the second payer's whole-claim posting on another line of the claim as settling the share when that line's credit covers what this line shows open and the claim has nothing open. This matches states._second_paid_on_claim. A credit the second payer did not make settles nothing. Break check: turning off _paid_on_claims_other_line makes 12 tests fail (all three store kinds, plus end to end); 24 guards still pass. Restored exactly (cmp)."
+      },
+      {
+       "id": "OB3",
+       "status": "fixed",
+       "how": "Same commit and break check as SB5 (ca76864e): the OB3 tests on all three store kinds and end to end fail without the fix and pass with it."
+      },
+      {
+       "id": "SB11",
+       "status": "fixed",
+       "how": "Cut-off commit c6ade986, kept after review. Another payer's payment on the same patient's other EMA claim (same name and birth date, same date and code, posted on or after the first payer's payment, flags&17=0) now answers the second payer's line. A patient who only shares the name answers nothing. Break check: turning off _paid_for_person makes 15 tests fail; 33 pass. Reviewer note: the audit is a little stricter than detection's elsewhere join (it also requires the posting date and the flags). That errs toward counting a gap, which is the loud side. Restored exactly."
+      },
+      {
+       "id": "OB4",
+       "status": "fixed",
+       "how": "Same commit and break check as SB11 (c6ade986): the join is on the patient (name and birth date), never the name alone."
+      },
+      {
+       "id": "SB20",
+       "status": "fixed",
+       "how": "Same commit and break check as SB11 (c6ade986): the same date and code on the patient's other EMA claim answers the line."
+      },
+      {
+       "id": "other2",
+       "status": "fixed",
+       "how": "Cut-off commits d0cc64da (the rule) and bb30efce (test_money_review_fixes2 gives each service its own second payer item), kept after review. Only an item that works the next payer now holds a next payer's line: the second payer item, the item expecting the carrier's payment, or an item of the second payer on file. A first payer's item on the service does not, and neither does a person's decision on one. Break check: letting every item on the service hold makes 21 tests fail; 167 pass. Restored exactly."
+      },
+      {
+       "id": "SB19",
+       "status": "fixed",
+       "how": "Cut-off commit 67da1d71, kept after review. The next payer's claim items (NOT_SENT, REJECTED_PRE_PAYER, NO_ANSWER) hold every line they list while open or decided by a person. Once the rules close one, it holds only its own code's line, so a wrong closure never hides the claim's other lines. Break checks: dropping claim_lines makes 24 tests fail; letting rule-closed items hold makes 15 fail. Restored exactly. This depends on detection's NEW1 fix on g3-second_detect; the tests pin both the open and the closed state."
+      },
+      {
+       "id": "SB8",
+       "status": "fixed",
+       "how": "Cut-off commit f1696101, kept after review. This is an interim rule until the owner decides how G2211 is worked: a G2211's share is held by the listed second payer item on an E/M of the same bill and date while that item is in Work now or Waiting. Once the E/M's item closes, or a person lets its share go, the G2211 is a gap again. Break checks: dropping _g2211_em_items makes 18 tests fail; letting any state hold makes 12 fail. Restored exactly."
+      },
+      {
+       "id": "OB5",
+       "status": "fixed",
+       "how": "Same commit and break checks as SB8 (f1696101)."
+      },
+      {
+       "id": "other5",
+       "status": "fixed",
+       "how": "Cut-off commit a0bd1419, kept after review. A share EMA wrote off (balance $1 or less, no 209) is counted the way detection lists it ('EMA wrote the share off'), worth the share less what the patient paid. Break check: setting written=0 makes 33 tests fail. Restored exactly. Cost note: it queries second_answers for every line of $1 or less that has a second payer."
+      },
+      {
+       "id": "SB2",
+       "status": "fixed",
+       "how": "Commit 603e6733 (finishes the cut-off try's uncommitted work). Another payer's answer dated on or after the first payer's payment, at any status, answers the line. A $0 answer (a denial, or the share put on its own deductible) is not counted as a gap. Its lines and dollars go in second_zero_n/second_zero_cents and the row's note. The cut-off try's note only said vaguely that some had an item. It now says exactly how much of it an item of the next payer works or a person decided (second_zero_held_*), and how much nobody works. I wrote the tests first: 27 failed before the fix. Break checks: zero=False makes 54 fail; dropping the held part makes 9 fail. Restored exactly. Two part A tests changed their expected results, and the SB2 tests show why: in test_SB1_..._dates_it the 'other' case date moved to 2026-03-25, because another payer's $0 after the payment now answers the share; test_other2_the_second_payers_own_denial_holds_its_line now expects the line answered and counted apart."
+      },
+      {
+       "id": "OB2",
+       "status": "fixed",
+       "how": "Same commit as SB2 (603e6733). A supplement's $0 answer after a crossover answers the open balance and is counted apart. Tests cover all three store kinds and end to end."
+      },
+      {
+       "id": "other8",
+       "status": "fixed",
+       "how": "603e6733. No other figure counts the next payer's $0 answer yet, so second_zero names those dollars in the row note and NEW_RULES_WORDS['4'] instead of dropping them. The detection item for a wrong denial (DN7) is still needed; until it exists, this figure keeps the money visible. Not done here: it is detection scope."
+      },
+      {
+       "id": "SB21",
+       "status": "fixed",
+       "how": "Commit a5910eb2. New selfcheck._second_rule_blind reads meta ema:wiring. It returns 'failed' when the errors name secondary_not_billed. It returns 'stale' when MAX(ema_report_files.applied_at) or MAX(files.ingested_at) for status-ok 835s is later than wiring.at; all three are second-precision ISO times, as cloud.read_since_analysis compares them. While it returns either, a next payer's line no item holds is counted as rule_blind_n/rule_blind_cents in its row: named in the row note and above the money table, kept out of the gaps, coverage and the week's figure, never shown as none. Lines an item holds stay listed. Another step's failure, a duplicate file, the same second, and no analysis on file change nothing. NEW_RULES_WORDS['4'] and the second payer bullet of docs/OPERATIONS.md are extended. Tests first: 24 failed before the fix. Break checks (each restored exactly, cmp): rule off, 18 fail; failed branch off, 12; stale branch off, 6; blinding held lines too, 3; ignoring the file status, 3; counting the same second as newer, 5. A timing probe found no test that reads data after its analysis. With a temporary 1.05 s sleep after detection (removed, detect.py back to its committed text), all 201 same-second tests still pass, so the rule is not flaky on a slow machine."
+      }
+     ],
+     "tests_run": "At head a5910eb2, all 21 files that match self_audit|_cov_|short_payments|SHORT_PAY|AUDIT_VERSION, plus tests/test_docs.py, run in one pytest invocation per Python with the hosts' variables unset: Python 3.13 / SQLite 3.53 (python3): 2816 passed, 1 skipped. Python 3.11 / SQLite 3.40 (/root/rw-envs/py311): 2026 passed, 641 skipped, 62 failed, 88 errors. All 150 failures and errors are \"'sqlite3.Connection' object has no attribute 'serialize'\" (store-image tests, allowed in that build); there are no assertion failures. Python 3.12 was not run (no 3.12 environment was named for this task). Earlier on python3: the same 21 files with the SB21 code plus a log-only timing probe, 2775 passed; the 201 same-second tests with a 1.05 s delay after detection, 201 passed; the SB21 and SB2 tests with test_docs, 131 passed, 1 skipped; test_docs, 41 passed, 1 skipped. Break checks for each commit are listed under its finding. Real-data counts were not measured: the private copy is not available to this agent, so the session needs to measure the merged head there.",
+     "head": "a5910eb219e48b326404ba91e470259e65662d27",
+     "notes": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/g3-second_audit, branch g3-second_audit, clean at head. Nothing was pushed or amended. No scratch probe tests were made; /tmp/claude-0/s/878973820359/scratchpad/gsa_scratch/ is empty. tests/test_scratch_isolation.py is a tracked test from base e25a0385 and was left alone. Temporary probes in remitwatch/selfcheck.py and remitwatch/detect.py were removed and checked with cmp and git diff. Open items: SB8 is interim until the owner's G2211 decision; SB19's closed-item case relies on detection's NEW1 (g3-second_detect); the detection item DN7 is still needed for a next payer's wrong $0 denial; and the counts on real data need the session's private-copy run."
+    },
+    null
+   ],
+   "reviews": [
+    {
+     "verdict": "fix",
+     "head": "a5910eb2",
+     "answered": [
+      {
+       "id": "SB5",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "ca76864e: _paid_on_claims_other_line (remitwatch/selfcheck.py:7245) counts a second payer's whole-claim posting on another line of the same claim as the share paid. Break check: with the helper forced to return False, 12 of 36 SB5/OB3 tests in tests/test_audit_second_payer_more.py fail. Restored exactly (cmp). It leaves one low gap, new finding N2."
+      },
+      {
+       "id": "OB3",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "ca76864e, with SB5: the same break check (12 failed) covers the other-line posting on all three store kinds."
+      },
+      {
+       "id": "SB11",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "c6ade986: _paid_for_person (selfcheck.py:7282) reads the person's other EMA lines on the same day and code, paid by a payer that is not the line's own. Break check: with it forced to return False, 15 of 48 selected tests fail. Restored exactly. It is stricter than detection (posted on or after the first payment, flags&17 = 0), so it errs loud, not silent."
+      },
+      {
+       "id": "OB4",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "c6ade986, with SB11: covered by the same 15 failing tests, on file, compact and image stores."
+      },
+      {
+       "id": "SB20",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "c6ade986, with SB11: the facility and own-link exclusions are covered by the same break check."
+      },
+      {
+       "id": "other2",
+       "severity": "high",
+       "status": "fixed",
+       "why": "d0cc64da: _next_payers_entries keeps only next-payer signals (SECONDARY_NOT_BILLED, FORWARDED_TO_CARRIER) or items of the second payer's own group. Before this, a first payer's denial item could hold a next payer's line and hide it. Break check: with the filter removed, 21 of 39 tests fail. bb30efce adds sensible SNB items F-808S and F-816S to tests/test_money_review_fixes2.py."
+      },
+      {
+       "id": "SB19",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "67da1d71: the claim items NOT_SENT, REJECTED_PRE_PAYER and NO_ANSWER hold their listed lines while open (_item_index claim_lines). Break checks: without claim_lines, 24 of 42 fail. Letting rule-closed claim items hold the line makes 15 fail."
+      },
+      {
+       "id": "SB8",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "f1696101: _g2211_em_items lets a listed SNB item on the E/M of the same bill and date hold a G2211. Break checks: with it returning [], 18 of 48 fail. Letting an item in any state hold the line makes 12 fail."
+      },
+      {
+       "id": "OB5",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "f1696101, with SB8: covered by the same break checks."
+      },
+      {
+       "id": "other5",
+       "severity": "high",
+       "status": "fixed",
+       "why": "a0bd1419: a second payer's share that EMA wrote off (balance at $1 or less, no 209) is now counted as share_written_off, matching detection. Break check: with written forced to 0, 33 tests fail. But the new branch has no voided-claim guard, so a voided EMA claim is counted as a written-off share (new finding N1, medium)."
+      },
+      {
+       "id": "SB2",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "603e6733: another group's later answer at any status settles the waiting. A $0 answer (zero) is counted apart in second_zero_n and second_zero_cents, not dropped. Break checks: zero forced False makes 54 fail; dropping the held part makes 9 fail. Probe P1: a second payer's status 2 or 3 answer of $0 is still counted, as a denial_in_window gap of $30, not silent. Low leftovers are in N3."
+      },
+      {
+       "id": "OB2",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "603e6733, with SB2: the same 54 and 9 failing tests cover it on all three store kinds."
+      },
+      {
+       "id": "other8",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "603e6733: the note figures, row notes and table words name the $0 answers, so they are on the page, not silent. Covered by the SB2 break checks (zero_figures assertions)."
+      },
+      {
+       "id": "SB21",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "a5910eb2: _second_rule_blind reads meta ema:wiring. It is 'failed' when the errors name secondary_not_billed. It is 'stale' when an EMA report was applied, or an ok 835 was ingested, after the last analysis. Unheld NEXT_PAYER lines then count as rule_blind, not as gaps. Break checks: never blind makes 18 of 36 fail; stale branch off makes 6 fail. Timestamp formats match (second-precision ISO +00:00 in store.utcnow, ema_reports._now and Detector.now). The server reads before it detects in the same cycle, so 'stale' does not fire in normal runs."
+      }
+     ],
+     "new_findings": [
+      {
+       "id": "N1",
+       "severity": "medium",
+       "commit": "a0bd1419",
+       "summary": "The share_written_off branch (remitwatch/selfcheck.py:7357-7359) reads facts.second_answers for any line with balance <= $1 and has no voided-claim guard. The audit's own denial rule at selfcheck.py:6437 has one: skip when charges < 0, or charges == 0 after a charge posting. So when EMA voids a claim (charge, payment and write-down reversed to $0) while the first payer's 835 still shows patient responsibility on that bill, the audit counts a second payer share EMA 'wrote off' that does not exist. When the claim was rebilled, the audit counts the same share twice. Detection already lists the voided claim (SECONDARY_NOT_BILLED 'EMA wrote the share off'; detection is not changed by part B), so a wrong item is counted as listed coverage. Suggested fix: skip `e[\"charges\"] < 0 or (e[\"charges\"] == 0 and e[\"first_charge\"])`, or status_class 'void', before the second_answers read. Add the same guard in detection's rule, with tests on file, compact and image. Leaving the commit out is not advised: git revert of a0bd1419 on a5910eb2 conflicts in docs/OPERATIONS.md, remitwatch/selfcheck.py and tests/test_audit_second_payer_more.py (603e6733 and a5910eb2 build on it), and it would reopen the high other5.",
+       "scenario": "Invented case, probes in /tmp/claude-0/s/878973820359/scratchpad/gate_second_audit_b_1/test_probe_b1.py (P3, P3b, P3e2e). EMA bill 8: 99213 for $100, second payer TEST MEDIGAP LIFE on file. The first payer's 835 pays $70 and leaves PR-2 $30. EMA then voids bill 8 on April 20: charge, payment and write-down reversed, so charges $0, ins_paid $0, balance $0, with or without status_class 'void'. Audit: a share_written_off gap of $30 on all three store kinds when no item exists. End to end, detection lists SECONDARY_NOT_BILLED work_now $30 and the audit counts it as listed $30. Variant P3b: EMA rebills as bill 9 (same person, date and code, $30 open, basis ema). The audit counts $60 recoverable for one $30 share. Expected: the voided bill counts nothing and the replacement counts $30."
+      },
+      {
+       "id": "N2",
+       "severity": "low",
+       "commit": "ca76864e",
+       "summary": "_paid_on_claims_other_line (selfcheck.py:7245) settles a line when the second payer's credit on another line of the claim is at least this line's share (cents >= mine) and the claim's balances sum to $0 or less. That test also passes when the second payer paid only the other line's own share and the other line's credit comes from a first payer duplicate. states._second_paid_on_claim has the same weakness, so the audit and detection agree on the miss.",
+       "scenario": "Probe P2 (invented). Claim with 99213 ($30 share to Cigna) and 11102 ($30 share). CIGNA TEST PLAN pays only $30, on 11102. A first payer duplicate payment of $50 also sits on 11102 (balance -$50). The 99213's $30 is read as paid on the other line, so the audit shows no line. Expected: a secondary_not_billed gap of $30 on 99213. A patient overpayment on 11102 gives an ambiguous variant."
+      },
+      {
+       "id": "N3",
+       "severity": "low",
+       "commit": "603e6733",
+       "summary": "Three loose ends in SB2's zero rule. First, it counts any other group's $0 answer after the first payment as zero, including a payer that is not the second payer on file (this follows the spec and detection, and the note names it). Second, second_zero_n and second_zero_cents count lines before the past-window check, so lines past their window are included. Third, second_zero_held misses a holder that is a whole-claim item, or a denial item from a group other than the second payer's.",
+       "scenario": "Invented: the second payer on file is CIGNA TEST PLAN, never billed. A TESTCARE HEALTH Medicaid plan answers CO-22 $0 after the first payer paid. The $30 line moves to second_zero (on the page) instead of a secondary_not_billed gap, although Cigna was never billed. A second line whose window closed last year is also added to second_zero_cents."
+      },
+      {
+       "id": "N4",
+       "severity": "low",
+       "commit": "a5910eb2",
+       "summary": "_save_ema_wiring keeps only errors[:20]. A run with more than 20 EMA step errors can cut off the secondary_not_billed error, so _second_rule_blind reads the step as not failed and counts the unheld next-payer lines as gaps, not as rule_blind. Loud in the wrong direction (gaps), not silent.",
+       "scenario": "Invented: 25 EMA wiring steps fail in one run, secondary_not_billed among the last five. meta ema:wiring keeps the first 20 errors. The weekly audit shows next-payer gaps instead of 'not checked'."
+      },
+      {
+       "id": "N5",
+       "severity": "low",
+       "commit": "a0bd1419",
+       "summary": "Smaller points on other5. It adds one second_answers query for each line at $1 or less with a second payer (cost on a large store). A written-off share whose second payer later paid a lump on another line after EMA wrote this line off is listed by detection and counted by the audit (rare). AUDIT_VERSION stays at 4 while NEW_RULES_WORDS['4'] grows; plans/progress/money-gaps/wip/results/release_todo.md tracks the move to 5 at release.",
+       "scenario": "Invented: 40,000 EMA lines at $0 balance with a second payer on file means 40,000 extra second_answers reads in the weekly audit."
+      },
+      {
+       "id": "N6",
+       "severity": "low",
+       "commit": "603e6733",
+       "summary": "Pre-existing, not added by part B: _past_window names holders from idx['service'] unfiltered. So a past next-payer line can name a first payer's item as its holder, while the live branch now filters by _next_payers_entries.",
+       "scenario": "Invented: a next-payer line past its window, with a first payer's CO-45 denial item on the same service. The past-window note names the denial item as the holder."
+      }
+     ],
+     "leave_out": [],
+     "tests_run": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/wf_d760eb14-afe-09, detached at a5910eb2. Run in groups with the task's env -u list. Every group ran in all three environments.\n\nGroups:\nG1 tests/test_audit_second_payer_more.py.\nG2 test_audit_money_rules, test_fx_ema, test_money_review_fixes2.\nG3 test_ask_status, test_audit_holdings, test_audit_holdings_ema, test_flags, test_hook_review, test_hooks, test_medicare_window_review.\nG4 test_money_review_fixes, test_money_review_fixes2_hosts, test_money_review_fixes2_words, test_money_review_fixes_hosts, test_money_review_fixes_privacy, test_money_table.\nG5 test_recovered_review2, test_runlog, test_selfcheck, test_skin_subs, test_docs.\nG6 test_ema_wiring, test_billed_second_payer_closes_or_stays_listed, test_review_e1_second_payer_routine_share, test_payer_windows, test_payer_windows_review.\n\npython3 (3.13, SQLite 3.53): G1 823 passed. G2 658 passed. G3 568 passed. G4 260 passed. G5 507 passed, 1 skipped (test_docs.py:616 needs REMITWATCH_PRIVATE_WORDS, which the env -u list unsets). G6 230 passed.\n\npy312 (3.12, SQLite 3.45): the same counts. G1 823, G2 658, G3 568, G4 260, G5 507 with 1 skipped, G6 230.\n\npy311 (3.11, SQLite 3.40):\n- G1 549 passed, 274 skipped.\n- G2 1 failed.\n- G3 43 failed, 27 errors.\n- G4 10 failed.\n- G5 8 failed, 61 errors.\n- G6 213 passed.\nI reran the failing files with wide summaries: 62 failed, 88 errors, and all 150 are AttributeError: 'sqlite3.Connection' object has no attribute 'serialize'. That is the store-image case CLAUDE.md allows on that build. No other failure.\n\nNode: tests/calc_model_check.js and tests/lab_review_check.js exit 0. tests/ops_page.js was not run: it needs the live site's credentials.\n\nBreak checks: 12 mutations of remitwatch/selfcheck.py, each run against a -k subset on python3 and restored exactly (cmp, git status clean). All failed as expected:\n- SB5: 12 failed.\n- SB11: 15 failed.\n- other2: 21 failed.\n- SB19: 24 failed; closed-holder variant 15 failed.\n- SB8: 18 failed; any-state variant 12 failed.\n- other5: 33 failed.\n- SB2: 54 failed; held variant 9 failed.\n- SB21: 18 failed; stale variant 6 failed.\n\nProbes P1, P2, P3, P3b and P3e2e are in /tmp/claude-0/s/878973820359/scratchpad/gate_second_audit_b_1/test_probe_b1.py, outside the repository.\n\nRevert try: git revert --no-commit a0bd1419 on a5910eb2 conflicts in docs/OPERATIONS.md, remitwatch/selfcheck.py and tests/test_audit_second_payer_more.py. I aborted, ran git reset --hard a5910eb2, and the tree is clean. Nothing was committed or pushed.\n\nThe practice's private data is not available here, so N1's count on real data (voided EMA claims with a second payer on file and an 835 patient share) is not measured. The session should measure it on the private copy at the merged head."
+    }
+   ],
+   "gate": {
+    "verdict": "fix",
+    "open": [
+     {
+      "id": "N1",
+      "severity": "medium",
+      "commit": "a0bd1419",
+      "summary": "The share_written_off branch (remitwatch/selfcheck.py:7357-7359) reads facts.second_answers for any line with balance <= $1 and has no voided-claim guard. The audit's own denial rule at selfcheck.py:6437 has one: skip when charges < 0, or charges == 0 after a charge posting. So when EMA voids a claim (charge, payment and write-down reversed to $0) while the first payer's 835 still shows patient responsibility on that bill, the audit counts a second payer share EMA 'wrote off' that does not exist. When the claim was rebilled, the audit counts the same share twice. Detection already lists the voided claim (SECONDARY_NOT_BILLED 'EMA wrote the share off'; detection is not changed by part B), so a wrong item is counted as listed coverage. Suggested fix: skip `e[\"charges\"] < 0 or (e[\"charges\"] == 0 and e[\"first_charge\"])`, or status_class 'void', before the second_answers read. Add the same guard in detection's rule, with tests on file, compact and image. Leaving the commit out is not advised: git revert of a0bd1419 on a5910eb2 conflicts in docs/OPERATIONS.md, remitwatch/selfcheck.py and tests/test_audit_second_payer_more.py (603e6733 and a5910eb2 build on it), and it would reopen the high other5.",
+      "scenario": "Invented case, probes in /tmp/claude-0/s/878973820359/scratchpad/gate_second_audit_b_1/test_probe_b1.py (P3, P3b, P3e2e). EMA bill 8: 99213 for $100, second payer TEST MEDIGAP LIFE on file. The first payer's 835 pays $70 and leaves PR-2 $30. EMA then voids bill 8 on April 20: charge, payment and write-down reversed, so charges $0, ins_paid $0, balance $0, with or without status_class 'void'. Audit: a share_written_off gap of $30 on all three store kinds when no item exists. End to end, detection lists SECONDARY_NOT_BILLED work_now $30 and the audit counts it as listed $30. Variant P3b: EMA rebills as bill 9 (same person, date and code, $30 open, basis ema). The audit counts $60 recoverable for one $30 share. Expected: the voided bill counts nothing and the replacement counts $30."
+     }
+    ],
+    "leave_out": [],
+    "head": "a5910eb2"
+   }
+  },
+  {
+   "name": "critic5",
+   "answers": [
+    {
+     "commits": [
+      {
+       "sha": "15246e71a3d0924f6b02c9d5c70a3d6cf000c68a",
+       "subject": "Money on the table: a G2211 denial detection never lists is counted apart, never a gap (critic-1)",
+       "answers": [
+        "critic-1"
+       ]
+      },
+      {
+       "sha": "b84a06555e036fd4408de670b7b79f612a53a0a2",
+       "subject": "Money on the table: a payment the payer reversed is never judged short, its new answer is (critic-2)",
+       "answers": [
+        "critic-2"
+       ]
+      },
+      {
+       "sha": "225a474783bb80251d37204cf271a331fb904d16",
+       "subject": "Money on the table: a second payer's denial is that payer's own line, beside the first payer's money (critic-4)",
+       "answers": [
+        "critic-4"
+       ]
+      },
+      {
+       "sha": "51f7b2da27de4faa8da09a88e5ffa89216349414",
+       "subject": "Money on the table: a second lesion denied as the first's copy is counted as detection counts it (critic-3)",
+       "answers": [
+        "critic-3"
+       ]
+      },
+      {
+       "sha": "71a1eed4b46f465378beb65e61380162c16408c6",
+       "subject": "ARCHITECTURE.md names audit version 4 and what it counts (critic-5)",
+       "answers": [
+        "critic-5"
+       ]
+      },
+      {
+       "sha": "33f08d9d30aeacc1a791500c424205dfbe706f6f",
+       "subject": "Money on the table: a G2211 on a claim denied as a whole is read as detection's claim item reads it (critic-1)",
+       "answers": [
+        "critic-1"
+       ]
+      }
+     ],
+     "outcomes": [
+      {
+       "id": "critic-1",
+       "status": "fixed",
+       "how": "Real. Fixed by the first try's 15246e71, which I kept after checking it, plus my follow-up 33f08d9d. 15246e71: the audit now uses detection's own test for a G2211 claim to correct (selfcheck._g2211_correctable, mirroring detect._g2211_correctable: an information reason, a payer that paid G2211 on more than half of at least 10 answers that year, a visit that day, no modifier 25 on the patient's other claims either). Any other G2211 denial, or EMA write-off of one, that nothing holds is counted apart (g2211_policy_n/cents, with words under the denials row), never a gap. Break check: with g2211_listed made to always say yes, 27 tests failed on all 3 store kinds. Restored, and the staged diff matched its backup byte for byte. My own review found a gap the commit left in the direction that hides money. Its mirror read only status 1/19 answers and only the line's own reason. So a G2211 on a claim denied as a whole (status 4) for missing information was counted apart with no item. Detection's CLAIM_DENIED_UNPAID lists that G2211 and pursues it on its own (detect._not_pursued_alone: the line's reason, else the claim's top_of reason). 33f08d9d reads status-4 G2211 lines that way and still never counts them among the payer's G2211 answers. CO-97 stays counted apart. New test test_a_g2211_on_a_claim_denied_as_a_whole_is_read_as_detections_claim_rule_reads_it covers 4 cases x detect/no-detect x 3 store kinds. Before the fix, 6 failed. Break 1 (whole fix undone): 6 failed. Break 2 (claim-reason part only): 3 failed. Restored exactly (diff compared with cmp). docs/OPERATIONS.md updated."
+      },
+      {
+       "id": "critic-2",
+       "status": "fixed",
+       "how": "Real. Fixed by the first try's b84a0655, which I kept. _reversed_payments pairs status-22 reversals as states._pair_reversals does. The short-payment rule skips a payment a reversal took back and judges the payer's new answer on its own line. Case (a), reprocessed onto the deductible, now has no short line, and detection's item is done. Case (b), paid again $64 of $80, holds $10, matching detection's work_now $10. A reversal with no new answer leaves no short line; the takeback carries the service. The test test_a_payment_the_payer_reversed_is_never_judged_short_its_new_answer_is runs 4 cases x detect/no-detect x 3 store kinds. Break check: without the skip, 12 failed. Restored exactly. Re-adjudication onto the patient's share with no status-22 reversal on file is not handled. That is an incoherent pattern (the old payment still stands), and I did not build for it."
+      },
+      {
+       "id": "critic-3",
+       "status": "fixed",
+       "how": "Real in all three of its cases. I finished the first try's staged work, re-verified it, and committed it as 51f7b2da. A CO-18/B13 copy is now a unit the way detection's D1 duplicate rule reads one. It counts while the lines the payer allowed (paid or on the patient's share) are fewer than the units it is about: the copies plus the lines of the code the same claim paid, or what the claim file billed (archive_rules.claim_file_units: 2+ lines, parts and units, no drugs or skin substitutes). The first lesion's payment no longer pays the copy. A code paid at most once a day (_Facts.once_codes, as detect.once_codes) is never a second lesion. The old billed_lines, which read lines of any code, is replaced. Tests: test_a_second_lesion_denied_as_the_firsts_copy_is_counted_as_detections_duplicate_rule_counts_it (5 cases x detect x 3 kinds), test_an_office_visit_denied_as_a_copy_is_never_a_second_lesion, the existing 837 test moved from 99213 to 17311, and the 11402 copy_18 case now $100. Break check: with the staged selfcheck diff reversed, 33 failed. Restored, and the staged diff matched its backup. NEW_RULES_WORDS['4'], docs/OPERATIONS.md and docs/TROUBLESHOOTING.md updated. Two leftovers, both detection's and loud. (1) A copy on another claim after the first lesion was paid: detection's archive rule (paid_before, 'Already paid by this payer, denied again') closes it as done without reading the claim file, so the audit shows a $600 gap naming that done item. The test pins this, and it is a detection/state fix for the lists. (2) Pre-existing: the audit sizes each denied unit at the usual amount ($600), while detection sizes a second procedure at the payer's share ($300)."
+      },
+      {
+       "id": "critic-4",
+       "status": "fixed",
+       "how": "Real. Fixed by the first try's 225a4747, which I kept. A second payer's denial now has its own category, second_payer_denied: in the denials row, in NEXT_PAYER, with its words in CATEGORY_WORDS and ops.js. The first payer's short payment, takeback or write-off on the service stays its own line beside it. Test: test_a_second_payers_denial_and_the_first_payers_own_money_are_two_lines (3 cases x detect x 3 kinds). Break check: with second_payer_denied taken out of NEXT_PAYER, 12 failed. Restored exactly. Merge warning for g3-second_audit: its d0cc64da ('only an item that works the next payer holds a second payer's line') filters every NEXT_PAYER line by ln['second_group']. The second payer's denial line carries no second_group, so after that merge the second payer's own denial item would stop holding its line. The merge must set second_group to the second payer's group on that line, or leave second_payer_denied out of that filter. g-writeoffs 230bc64f also edits _second_denials (Medicaid cap), so expect a textual conflict there."
+      },
+      {
+       "id": "critic-5",
+       "status": "fixed",
+       "how": "Real. Commit 71a1eed4. ARCHITECTURE.md's audit_version sentence now names version 4 in the words of NEW_RULES_WORDS and points to it for each version's rules. I added tests/test_docs.py::test_architecture_names_every_audit_version (every NEW_RULES_WORDS version appears as 'N since' in that sentence). It failed with the old ARCHITECTURE.md (missing ['4']) and passes now on both Pythons."
+      }
+     ],
+     "tests_run": "All runs unset ANTHROPIC_BASE_URL and the SRFAX_, DROPBOX_, TRIZETTO_, SMTP_, MODMED_, REMITWATCH_ and CRON_ variables, and used -p no:cacheprovider -o tmp_path_retention_policy=failed. They ran in groups. The 25 files from the grep for self_audit, _cov_, short_payments, SHORT_PAY and AUDIT_VERSION (scratch files left out) made 3 groups: G1 = test_audit_money_rules, test_audit_holdings, test_audit_holdings_ema, test_audit_review_holdings, test_audit_more_writeoffs, test_audit_more_short_payments, test_audit_review_fixes_denials_writeoffs; G2 = test_money_table, test_selfcheck, test_runlog, test_hooks, test_hook_review, test_docs, test_flags, test_ask_status; G3 = test_fx_ema, test_medicare_window_review, test_money_review_fixes, test_money_review_fixes2, test_money_review_fixes2_hosts, test_money_review_fixes2_words, test_money_review_fixes_hosts, test_money_review_fixes_privacy, test_recovered_review2, test_skin_subs.\n\nAt head 33f08d9d:\n- python3 3.13.18 with SQLite 3.53.1: G1 1815 passed; G2 580 passed, 1 skipped; G3 698 passed.\n- py311 3.11.1 with SQLite 3.40.0:\n  - G1: 1216 passed, 592 skipped, 1 failed, 6 errors.\n  - G2: 473 passed, 33 skipped, 48 failed, 27 errors.\n  - G3: 520 passed, 104 skipped, 13 failed, 61 errors.\n  - Every py311 failure and error is AttributeError: 'sqlite3.Connection' object has no attribute 'serialize' (store.py:540), which CLAUDE.md allows in that build.\n- Before the last commit: test_audit_holdings, test_audit_review_fixes_denials_writeoffs and test_docs gave python3 530 passed, 1 skipped, and py311 374 passed, 157 skipped. test_docs alone gave 43 passed, 1 skipped on both Pythons.\n- static/ops.js changed in 225a4747, so I ran node tests/calc_model_check.js and node tests/lab_review_check.js: both exit 0, no false checks.\n\nBreak checks:\n- 15246e71: 27 failed.\n- b84a0655: 12 failed.\n- 225a4747: 12 failed.\n- 51f7b2da: 33 failed.\n- 33f08d9d: 6 failed with the whole fix undone, 3 with only the claim-reason part undone.\n- critic-5's docs test: failed with the old ARCHITECTURE.md.\n- After each check the code was restored. The match was confirmed with cmp: on the staged diff for the checks made before the critic-3 commit, and on git diff remitwatch/selfcheck.py for the 33f08d9d checks.",
+     "head": "33f08d9d30aeacc1a791500c424205dfbe706f6f",
+     "notes": "Worktree /home/user/Billing-Optimizer/.claude/worktrees/g4-critic5, branch g4-critic5, base 5a4e0ae9. Commits since the base, oldest first: 15246e71, b84a0655, 225a4747 (the first try's, each reviewed and kept), then 51f7b2da (the first try's staged critic-3 work, checked and finished), 71a1eed4 (critic-5) and 33f08d9d (a critic-1 gap I found while reviewing 15246e71). Nothing was pushed, rebased or amended, and git status is clean. One wording slip I left in place: 51f7b2da's message says \"two Mohs stages of 17311\" where it means two Mohs lesions. I did not amend it, because amending earlier commits is not allowed.\n\nThe four scratch probes the first try left, plus mine (tests/test_scratch_c5_g2211.py, _g2211_wc.py, _lesion.py, _second.py, _short.py), were moved to /tmp/claude-0/s/878973820359/scratchpad/gc5_scratch/ and never committed. Backups of the first try's uncommitted work: /tmp/claude-0/s/878973820359/scratchpad/gc5/backup/.\n\nIn-flight branches: none of g-short_payments, g-writeoffs or g3-second_audit fixes any of the five findings (read with git log 0a348cbd..<branch>).\n\nMerge warnings:\n- (a) g3-second_audit d0cc64da filters NEXT_PAYER lines by 'second_group', and second_payer_denied (critic-4) is now in NEXT_PAYER with no second_group. The merge must give that line its payer group, or the second payer's own denial items stop holding it.\n- (b) g-writeoffs 230bc64f edits _second_denials, so expect a textual conflict with the category change.\n\nLeft open, both loud in the audit and both detection's:\n- An office-visit or lesion copy on another claim after a payment: archive_rules paid_before closes it as done without reading the claim file.\n- A status 1 claim denied only at claim level: detection makes no item, because its claim rules read status 4 only. The audit counts the visit as a gap and the G2211 apart.\n\nAUDIT_VERSION stays 4. NEW_RULES_WORDS['4'] names critic-4's and critic-3's rules, which add lines. critic-1, critic-1's follow-up and critic-2 only take lines out or count them apart.\n\nCounts for the session to take on the private copy, which is not available here:\n- G2211 lines moved from gaps to g2211_policy, split into status 1/19 and status 4.\n- Short lines removed because their payment was reversed.\n- Copies newly counted: on the same answer, and on another answer with the claim file billing 2+ lines.\n- Office-visit copies dropped.\n- Second-payer denials now beside a first payer's short payment, takeback or write-off, with the dollars that each side had been hiding."
+    }
+   ],
+   "reviews": [
+    {
+     "verdict": "accept",
+     "head": "33f08d9d30aeacc1a791500c424205dfbe706f6f",
+     "answered": [
+      {
+       "id": "critic-1",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "Fixed for every case the finding named. On the first payer's 835 denial and on EMA's write-off, the audit now uses detection's own G2211 test: an information reason, a payer that paid G2211 on more than half of at least 10 answers, a visit that day, and no 25 on that visit, the patient's other claims included. Status 4 is read through the claim's top reason, as detect._not_pursued_alone reads it. A G2211 that fails the test is counted apart (g2211_policy), never a gap. Break checks in a copy of the head: with the working parts of 15246e71 and 33f08d9d reversed, 33 G2211 tests fail on the file, compact and image stores. With only 33f08d9d reversed, the 6 status-4 information cases fail. Probes with the real Detector: the first-payer cases agree with detection. A G2211 both denied on the 835 and written off by EMA is counted once. Two lows are left (new findings g4c5-1 and g4c5-2): a status-4 G2211 that is the claim's only unpaid code, and a second payer's G2211 denial. Counts on the private copy are not available here."
+      },
+      {
+       "id": "critic-2",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "Fixed. _reversed_payments pairs status-22 reversals with states._pair_reversals, on the same fields and query shape as states. The short-payment rule skips a payment a reversal took back and judges the new answer on its own line. Break check: with b84a0655's selfcheck change reversed, 12 tests fail (both cases, with and without detection, on 3 store kinds). Probe: a reversal with no new answer leaves no short line, and the takeback line carries $56 (listed with detection's TAKEBACK item). The part the fix left out is a supplement or replacement with no reversal that allows the rest onto the patient's share. It is not a disagreement: the real Detector also lists UNDERPAID_VS_OWN_RATE at $20 in Work now, so the audit and the list agree."
+      },
+      {
+       "id": "critic-3",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "Fixed in all three of its cases. (i) A copy on the same answer that paid the other lesion is now a unit: allows counts what the payer allowed, against the copies plus the lines of the code the same claim paid, or the claim file's units. (ii) The first lesion's payment no longer pays the copy (paid_for). (iii) A once-a-day code (once_codes, as in detection) is never a second lesion. Break check: with 51f7b2da's selfcheck change reversed, 33 tests fail. The logic matches detection's D1 (dup_units, _billed_on_837). Two things are left, both loud and not this branch's doing. First, detection's paid_before archive rule closes a copy on another claim as done without reading the 837, so the audit's $600 gap names a done item: detection hides that money, and the audit shows it. Second, existing behavior: each denied unit is sized at the usual amount ($600) where detection sizes a second procedure at the payer's share ($300). Also existing: got counts a second payer's payment on the first lesion against the copy."
+      },
+      {
+       "id": "critic-4",
+       "severity": "medium",
+       "status": "fixed",
+       "why": "Fixed. second_payer_denied is its own category, in the denials row, in NEXT_PAYER, LINE_WORKS and DENIAL_CATEGORIES (so whole-claim items and stale decisions hold it as before), and in CATEGORY_WORDS and ops.js. The first payer's short payment or takeback stays a line beside it. Break check: with 225a4747's code reversed, 18 tests fail. No double count: _cov_auto_writeoffs reaches only denials posted on the first answer's day, so a second payer's write-off is never a second line. Merge warning confirmed by reading d0cc64da: its _next_payers_entries keeps only SECONDARY_NOT_BILLED or FORWARDED_TO_CARRIER items, or items of ln['second_group'], for every NEXT_PAYER line. When that merges, the second payer's denial line must carry second_group = that payer's group, or that payer's own denial item stops holding it. Also: re-keying these lines from the first payer's turn to the next payer's makes old gaps new under _line_id. The planned AUDIT_VERSION 5 at release explains them."
+      },
+      {
+       "id": "critic-5",
+       "severity": "low",
+       "status": "fixed",
+       "why": "Fixed. ARCHITECTURE.md names version 4. With the old ARCHITECTURE.md, the new test test_architecture_names_every_audit_version fails (missing ['4']). See g4c5-3 for the version label at release."
+      }
+     ],
+     "new_findings": [
+      {
+       "id": "g4c5-1",
+       "commit": "33f08d9d",
+       "severity": "low",
+       "summary": "Status 4 now reads a G2211 with an information reason as a claim to correct even when it is the claim's only unpaid service. Detection's claim rule makes no item then (detect.py: `if unpaid_codes and all(trivial(code) for code in unpaid_codes): continue`), so the audit counts a $16 gap the lists can never hold. Before 33f08d9d these were counted apart. The common case (a visit and a G2211 denied together) is right, and the commit should stay.",
+       "scenario": "Invented case, probed with the real Detector on 3 store kinds. Rates: 99213 at $90, G2211 at $16, paid on 12 answers. (a) Bill ZZ00T0501: C001 pays the 99213 on Oct 1, and C002 (status 4) holds only the G2211, CO-16. (b) The whole claim (99213 and G2211) is denied status 4, CO-16 on its lines or at claim level, and resent on Oct 20 as C002 with the 99213 only, paid $90. Either way detection lists nothing, and the audit has gap ('ZZ00T0501|2026-09-20|G2211', denial_in_window, 1600, no item). Fix: in _g2211_correctable's status-4 path, require the claim to have another unpaid service that is not trivial and not settled elsewhere."
+      },
+      {
+       "id": "g4c5-2",
+       "severity": "low",
+       "summary": "_second_denials applies no G2211 reading. A second payer's G2211 denial is a second_payer_denied gap even where detection's G2211 test would never list it. This is the critic-1 class, on the path the fix did not reach. It was already there (it was a denial_in_window gap before 225a4747). In this base, detection lists no second payer's denial at all, so it is part of a wider second-payer gap that g3-second_detect and g3-second_audit are working on. g-writeoffs 677c8e1a and 230bc64f may cover the Medicaid case through the Medicaid cap in _second_denials.",
+       "scenario": "Primary TESTCARE pays G2211 $12.80 on Oct 1, allowed $16, PR-2 $3.20. On Oct 20 AETNA (status 2) denies its $3.20 with CO-96 or CO-16. AETNA has no G2211 answers of its own as first payer. Detector.run makes no item, and the audit has gap ('ZZ00T0501|2026-09-20|G2211', second_payer_denied, 320, no item). The same happens with CO-27 (coverage ended) beside the visit's $18 share. Fix: read a G2211 in _second_denials with the denying payer's G2211 test (status 2/3 answers), and count it apart when the test fails."
+      },
+      {
+       "id": "g4c5-3",
+       "severity": "low",
+       "summary": "Docs and versioning at release. NEW_RULES_WORDS['4'] and ARCHITECTURE.md's '4 since ...' now name the critic-3 and critic-4 rules, but version 4 has been live since release 1 without them. results/release_todo.md says release 2 raises AUDIT_VERSION to 5 and moves the release-2 words into a '5' entry. This branch's words and the ARCHITECTURE sentence must move with them, or the first audit after release raises AUDIT_GAPS for the newly counted lines and the re-keyed second-payer denials without naming any rule.",
+       "scenario": "Deploy release 2 with AUDIT_VERSION still '4'. The second-payer denial gaps release 1 stored under the first payer's turn come back under the next payer's turn (_line_id), and second-lesion copies are newly counted. All show as new gaps in AUDIT_GAPS, and version 4's live words never name these rules."
+      }
+     ],
+     "leave_out": [],
+     "tests_run": "Worktree at g4-critic5 (33f08d9d), left clean. The files: the 5 test files the branch changes plus every file that names self_audit, _cov_, short_payments, SHORT_PAY or AUDIT_VERSION (25 files with test_docs.py), run in 5 groups. Python 3.13 (SQLite 3.53): 3093 passed, 1 skipped. Python 3.12 (SQLite 3.45): 3093 passed, 1 skipped. Python 3.11.1 (SQLite 3.40.0): 2575 passed; every failure and error (62 failed, 94 errors in total) is AttributeError: Connection has no serialize. A rerun with --tb=line confirmed it: 143 of 143 in groups 3 to 5, and the 13 in groups 1 and 2 are the same. CLAUDE.md allows these on that build. Node checks, since ops.js changed: calc_model_check.js passes 79 of 79, lab_review_check.js 143 of 143. Break checks in a separate copy of the head (outside the repository): critic-1 both commits reversed, 33 failed; 33f08d9d alone, 6 failed; critic-2, 12 failed; critic-4, 18 failed; critic-3, 33 failed; critic-5's ARCHITECTURE.md reversed, 1 failed. Probes, saved in /tmp/claude-0/s/878973820359/scratchpad/gate_critic5_1/probes/: test_probe_c1.py (G2211: a second payer's denial, a status-4 claim with only the G2211, a whole claim resent without the G2211, denied and written off counted once) and test_probe_c2.py (no-reversal supplement and replacement, a reversal with no new answer). The private copy was not available, so none of the real-data counts were taken; the session measures them."
+    }
+   ],
+   "gate": {
+    "verdict": "accept",
+    "open": [],
+    "leave_out": [],
+    "head": "33f08d9d30aeacc1a791500c424205dfbe706f6f"
+   }
+  },
+  {
+   "name": "r1_leftovers",
+   "answers": [
+    {
+     "commits": [
+      {
+       "sha": "db5b9474",
+       "subject": "An appeal past our target is due by its own last day in the row, the export and Ask",
+       "answers": [
+        "story_export-1"
+       ]
+      },
+      {
+       "sha": "14f57493",
+       "subject": "The fax from an appeal's panel goes until the appeal's own last day, never the corrected claim's",
+       "answers": [
+        "story_export-1"
+       ]
+      },
+      {
+       "sha": "fdac4e1e",
+       "subject": "A Started on an item open only under a later window keeps that window's words and day in its step",
+       "answers": [
+        "story_export-2"
+       ]
+      },
+      {
+       "sha": "187359d3",
+       "subject": "A denial is never sized at the highest of tied amounts when the payer's lines agree on none",
+       "answers": [
+        "amounts-3",
+        "N1",
+        "N2"
+       ]
+      },
+      {
+       "sha": "5625bc93",
+       "subject": "A Sent recorded in the same second as a To do still ends the check a later Started would show",
+       "answers": [
+        "G1"
+       ]
+      },
+      {
+       "sha": "17a621f5",
+       "subject": "A patient's credit on a skin substitute claim stays on Work now under the owner's skin policy",
+       "answers": [
+        "critic-4"
+       ]
+      },
+      {
+       "sha": "4a07f12f",
+       "subject": "A change to any module whose rules decide what detection stores analyses the archive again",
+       "answers": [
+        "critic-5"
+       ]
+      },
+      {
+       "sha": "e0322262",
+       "subject": "A denial sized by the patient's own visit says whether the payer's usual rate is thin or missing",
+       "answers": [
+        "amounts-6"
+       ]
+      },
+      {
+       "sha": "721e2d2f",
+       "subject": "The self-audit counts Medicaid's second-payer denial in an 835 only up to Medicaid's own rate",
+       "answers": [
+        "audit-2"
+       ]
+      },
+      {
+       "sha": "804e1752",
+       "subject": "The Data tab and Ask count the Medicaid claims kept for a check only while they are on Work now",
+       "answers": [
+        "patient-2"
+       ]
+      },
+      {
+       "sha": "dfc4db1b",
+       "subject": "A decision not to appeal on Work now says to confirm it or appeal in the export and Ask, as the item does",
+       "answers": [
+        "story_export-3"
+       ]
+      },
+      {
+       "sha": "dc401aef",
+       "subject": "The corrected claim named in a dispute's or Medicare's step keeps its \"if the claim already did, let it go\"",
+       "answers": [
+        "story_export-4"
+       ]
+      },
+      {
+       "sha": "a9f1fba6",
+       "subject": "A denial the payer priced without the contract is worth the contract rate, not that price",
+       "answers": [
+        "amounts-4"
+       ]
+      },
+      {
+       "sha": "868040ad",
+       "subject": "A denial sized by the middle of an even number of the payer's lines takes the lower middle amount",
+       "answers": [
+        "amounts-5"
+       ]
+      }
+     ],
+     "outcomes": [
+      {
+       "id": "story_export-1",
+       "status": "fixed",
+       "how": "states.row_legal/row_legal_sql now give an appeal past our target its own last day (legal_route's own_limit), never the later corrected-claim limit, in the row, api._finding_cols, the export and Ask (api_chat due_words/day_fields). The fax gate in api.appeals_send uses the same day. OPERATIONS.md updated. Test: tests/test_appeal_own_limit_row.py, on server and serverless. Break checked."
+      },
+      {
+       "id": "story_export-2",
+       "status": "fixed",
+       "how": "story.LATE_RULES is now states.LATE_KIND_RULES, so a Started (and the other Work-now rules) on an item open only under a later window keeps that window's words and day in its step. Test: tests/test_late_started_step.py, on file and compact. Break checked."
+      },
+      {
+       "id": "amounts-3",
+       "status": "fixed",
+       "how": "Detector.denial_sizing() with _usual_record: a rate record of 5+ lines below FULL_SHARE counts as no usual rate, but only while a denial is sized. Such a denial takes the year before's or after's usual rate, else the lines' middle, never the highest tie. archive_rules._det_rate wraps both of its readers in the same context. That includes the gated Medicaid copy (own_only), so five disagreeing Medicaid lines now act like one to four lines, as OPERATIONS.md already said. Tests: tests/test_no_majority_paid_lines.py, tests/test_expected_amounts.py (four/five/six lines, the clear-majority guard, list/drawer/export/Ask on both hosts), tests/test_medicaid_plan_own_few_amounts.py ('five'). Break check: 12 failed on head code; gated copy reverted gives 4 failed."
+      },
+      {
+       "id": "N1",
+       "status": "fixed",
+       "how": "The paid-line readers (DOWNCODE_RATE's own_r, CODE_CHANGED/N22's short_n22, the underpayment rule, the facility check) run outside denial_sizing. They still read the year's own record, as on head, so the downcode and code-change items are listed and sized as before 521ddced. tests/test_no_majority_paid_lines.py covers the reviewer's cases (a) and (b) on file and compact."
+      },
+      {
+       "id": "N2",
+       "status": "fixed",
+       "how": "UNDERPAID_VS_OWN_RATE and the facility-priced check no longer borrow another year's rate when the year's 5+ lines show no majority. They read as on head and as selfcheck._short_pay_lines reads, so detection and the self-audit agree again. tests/test_no_majority_paid_lines.py covers the reviewer's cases (a), (b) and (c): no new underpayment items."
+      },
+      {
+       "id": "G1",
+       "status": "fixed",
+       "how": "states._started_check now ends the check on any manual Sent/Billed event that comes after the newest To do in the ordered event list (events[cut+1:]). It no longer compares moments as text, so a Sent recorded in the To do's own second counts. Faxes, and a Sent kept on the item alone, are still read by day. Test: tests/test_same_second_sent.py (p1_world: To do then Sent at the same second, then Started gives person_started at 11000 with drawer route appeal), on file and compact. Break check: 2 failed (preop_visit at 0)."
+      },
+      {
+       "id": "critic-4",
+       "status": "fixed",
+       "how": "PATIENT_SIDE_CREDIT_RULE added to states.SKIN_OWE_RULES. With the skin policy on, the product's patient credit stays work_now patient_side_credit, with its refund-or-apply step, and flags/skin_owed read it as owed. OPERATIONS.md updated. Test: tests/test_skin_policy_patient_credit.py (Q4186 and the 99214 control, file and compact). Break check: 2 failed (accepted as skin_substitute_policy). The finding's other part, post_backed_out and post_charge_voided, does not hold on 5a4e0ae9. Both are REMIT_NOT_POSTED items, and REMIT_NOT_POSTED is in SKIN_NOT_RECOVERY and SKIN_OWED_SIGNALS, so the policy never takes them and the label already says owed. Existing tests show this: tests/test_skin_subs.py::test_credits_takebacks_postings_and_fees_on_a_product_line_stay_where_they_are[REMIT_NOT_POSTED] and tests/test_skin_label.py (REMIT_NOT_POSTED with any rule gives owed True)."
+      },
+      {
+       "id": "critic-5",
+       "status": "fixed",
+       "how": "Added hindsight.py, mistakes.py, selfcheck.py, x12_837.py, mpfs.py, fax.py, actions.py and results.py to detect.RULE_FILES, and updated the _rules_hash docstring and ARCHITECTURE.md. New test tests/test_rule_files_cover_the_deciding_modules.py requires every module that detect.py or states.py imports to be a rule file or named as deciding nothing stored (store, runtime, runlog, repair, activity). Break check: 2 failed."
+      },
+      {
+       "id": "amounts-6",
+       "status": "fixed",
+       "how": "_sibling_size's basis now depends on the case. With a thin usual rate it says 'its usual rate rests on only N lines (...)'. With none it says 'it has no usual rate of its own for <code> (...)'. Test: tests/test_sibling_size_words.py (thin rate on 6 lines; no rate), file and compact. Break check: failed on the old wording."
+      },
+      {
+       "id": "audit-2",
+       "status": "fixed",
+       "how": "selfcheck._second_denials: when the second payer is Medicaid, the line is capped at Medicaid's usual payment less what the first payer and any later payer paid, and dropped at 0. With no Medicaid rate it is counted apart in the denials row (medicaid_second_n and medicaid_second_charge_cents, inside its window, with no item holding it), as _cov_auto_writeoffs does. Lines carry sized and charge_cents. AUDIT_VERSION is not bumped: its words already say Medicaid's second-payer denial counts up to Medicaid's rate. Test: tests/test_audit_medicaid_second_denial.py (rates $50, $105, $150 give 0, 1500, 3000; no rate gives counted apart (1, 15000)), on file, compact and image. Break check: 9 failed."
+      },
+      {
+       "id": "patient-2",
+       "status": "fixed",
+       "how": "selfcheck.medicaid_nothing_owed now reads the findings: work_state work_now, status not resolved, lost or dismissed, not stale, evidence medicaid_check_first with owed_cents <= 0. It sums share_cents, else size_cents. The panel and Ask (ask_status._money) follow. The serving copy holds findings, so both hosts agree. Detection's meta count stays for the maintainers. OPERATIONS.md updated. Test: tests/test_medicaid_kept_count_after_states.py (let go: the panel, Ask and the line show nothing; Started: still {n:1, cents:4300}), file and compact. Break check: 2 failed."
+      },
+      {
+       "id": "story_export-3",
+       "status": "fixed",
+       "how": "New insights.decided_no_appeal_step(basis, by). due_now takes state and by, and gives that sentence for decided_no_appeal in work_now. The export (by=file_by), Ask's _base (by=file_by_day, today from practice_today) and the finding page's What to do box (by=file_by_day) pass them. The drawer's decide step uses the same helper. Kind of work stays the signal's. OPERATIONS.md updated. Test: tests/test_decided_no_appeal_words.py: unit checks, plus export and Ask on server and serverless. Ask shows the days as days from today. Break check (callers reverted): 2 failed ('Appeal with the note ...')."
+      },
+      {
+       "id": "story_export-4",
+       "status": "fixed",
+       "how": "_corrected_change(tail=False) now removes only the sending words (tail_ in both forms, '; repeat every other line unchanged', '; repeat every line unchanged'). The conditions after them stay ('if the claim already did, a corrected claim changes nothing: let it go'). Test: tests/test_corrected_change_alone.py (MOD24 post-op visit on file and compact; MOD25, MOD57_MAJOR, MOD57_MINOR units). Break check: 4 failed."
+      },
+      {
+       "id": "amounts-4",
+       "status": "fixed",
+       "how": "New detect.PRICED_OFF_CONTRACT = {147, 242}. answer_price returns None when a CO/OA/PI row carries one of them, so the list and the drawer (story._expected uses the same function) size the line at the usual rate. OPERATIONS.md and ARCHITECTURE.md updated. Test: tests/test_priced_without_the_contract.py (unit, and a priced biopsy with CO-147 or CO-242 at the usual $120 in the list and the drawer, file and compact). Break check: 6 failed (9540 instead of 12000)."
+      },
+      {
+       "id": "amounts-5",
+       "status": "fixed",
+       "how": "_own_median takes sorted(...)[(n - 1) // 2], the lower middle. For an even count the basis says '(the lower of the two middle amounts)'. OPERATIONS.md updated. Test: tests/test_even_count_middle.py (four lines 6000, six 7000, five 7000), file and compact. test_expected_amounts' SPREAD expectations moved from $70 and $80 to $60 and $70. Break check: 4 failed."
+      },
+      {
+       "id": "patient-3",
+       "status": "not_done",
+       "how": "Not quick, so left open. An honest image-store case needs the serverless cycle, where Production is never read (REMITWATCH_EMA_REPORTS: A/R only) and ema_lines and the ledger are absent. The m1 and SNB-wait worlds rest on Production rows, so each would need its own world design. A file vs compact plus image parametrization would not test what the finding asks."
+      },
+      {
+       "id": "gate1-bonus-room",
+       "status": "not_done",
+       "how": "Per-claim EMA holdings under a bonus check are not available in the unposted_remits loop. The author documented choice (a) in OPERATIONS.md ('off by up to the bonus'), and the judge found this practice never posts a bonus to a claim. Left as documented."
+      },
+      {
+       "id": "amounts-1",
+       "status": "not_done",
+       "how": "Left alone as instructed: it waits on the owner's choice. amounts-3's uniform reading of the gated Medicaid copy is one input to it (see notes)."
+      }
+     ],
+     "tests_run": "Every test file was run in python3 (3.13, SQLite 3.53) and in /root/rw-envs/py311/bin/python (3.11, SQLite 3.40), with the given env unset. In 3.11 the only failures and errors were \"'sqlite3.Connection' object has no attribute 'serialize'\", checked by error type each time.\n\nFinal regression after the last commit, groups G1 to G6:\n- python3: 905, 691, 359, 599 (+1 skipped), 467 and 176 passed.\n- py311: G1 811 passed, 93 skipped, 1 failed (serialize: test_code_policy journal). G2 691 passed. G3 347 passed, 12 errors (serialize: ratebook compact). G4 566 passed, 33 skipped, 1 failed (serialize: money_table on Vercel). G5 467 passed. G6 175 passed, 1 failed (serialize in subprocess: imap_r5_check4 image-777).\n\nPer-fix neighbour runs (python3 / py311):\n- amounts-3, 6 groups: same counts as above.\n- G1, 19 states files: 1436 passed / 1323 passed + 72 serialize.\n- critic-4, skin files: 398 passed / 282 passed + 74 serialize.\n- critic-5: 282 passed / 281 passed + 1 serialize.\n- amounts-6 with list_amounts: 68 + 4 passed / 72 passed.\n- audit-2, 7 audit files: 1600 passed / 1121 passed, 472 skipped, 7 serialize.\n- patient-2: 242 passed / 242 passed.\n- story_export-3, 26 files: 1271 passed / 1262 passed + 9 serialize.\n- story_export-4, 10 files: 534 passed / 534 passed.\n- amounts-4, 10 files: 878 passed / 877 passed + 1 serialize.\n- amounts-5 neighbours: 239 + 162 passed / passed apart from serialize.\n\nBefore this context: story_export groups in python3 passed (140, 469, 499, 373, 42, 110, 351, 182, 665). py311: 497 passed + 2 serialize, 70 passed, 144 passed.\n\ntest_docs ran after every docs change. static/ did not change, so the node checks were not needed.",
+     "head": "868040ad3e93408d449d100cbbcd8cdee4145057",
+     "notes": "1. amounts-3 reads the gated Medicaid copy (own_only) the same way as everything else, which matches OPERATIONS.md's words (\"size nothing, however many there are\"). One effect: five or more disagreeing Medicaid lines with no agreeing amounts in another year now leave the item at the charge (for example $210). On head the item was sized at the highest tie ($62) and called a \"usual rate\". That charge case is amounts-1's open question, so the owner's choice on amounts-1 should cover all line counts together.\n\n2. Outside these findings: archive_rules.OWED_BACK_RULES is a copy of states.SKIN_OWE_RULES, used by the owner's every-payer code rule. It lacks patient_side_credit, overpaid_wait and overpaid_refund, so that rule could still take a patient's credit or a refund to decide on its codes. Not changed here.\n\n3. AUDIT_VERSION was not bumped for audit-2, because its alert words already describe the Medicaid cap.\n\n4. critic-5 puts selfcheck.py, actions.py and results.py among the rule files. Any change to them now analyses the archive again once on each host, which is the intent.\n\n5. story_export-3: the drawer still dates its decide sentence by our target (st.deadline). The export and Ask use the row's day (file_by_day). The two agree while the target is open, which is what the test covers. After the target passes, the drawer keeps naming the passed target, as it did before.\n\n6. Everything is committed and the worktree is clean. No scratch test files were added."
+    }
+   ],
+   "reviews": [
+    null
+   ],
+   "gate": null
+  }
+ ]
+}

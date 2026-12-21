@@ -1,0 +1,96 @@
+# Work branch only, never on main: the whole suite on a release candidate, in three of the four test environments
+# (CLAUDE.md, "Tests: four environments"), split into parts so that it takes minutes and not hours. The candidate is the
+# commit plans/progress/money-gaps/ci/ref.txt names: one of this branch, or one a saved worktree's bundle holds. The fourth
+# environment (python3 of the development machine) runs there. Tests hold invented data only.
+name: release checks
+on:
+  push:
+    branches: [claude/epic-davinci-imb6tj]
+    paths: [plans/progress/money-gaps/ci/ref.txt]
+permissions:
+  contents: read
+concurrency:
+  group: release-checks
+  cancel-in-progress: false
+jobs:
+  suite:
+    name: ${{ matrix.env }} part ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [pinned, py312, py311]
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: The code under test
+        run: |
+          set -eu
+          REF=$(head -1 plans/progress/money-gaps/ci/ref.txt | tr -d '[:space:]')
+          n=0
+          for b in plans/progress/money-gaps/wip/r2/*/*.bundle; do
+            n=$((n+1)); git fetch -q "$b" "+refs/heads/*:refs/bundles/$n/*" || echo "not read: $b"
+          done
+          git cat-file -e "$REF^{commit}"
+          git worktree add --detach /tmp/code "$REF"
+          git -C /tmp/code log --oneline -1
+      - name: The environment
+        run: |
+          set -eu
+          pipx install uv > /dev/null
+          case "${{ matrix.env }}" in
+            pinned) uv python install 3.13; PY=3.13 ;;
+            py312)  PY=/usr/bin/python3.12 ;;                  # Ubuntu 24.04's own: SQLite 3.45
+            py311)  uv python install 3.11.1; PY=3.11.1 ;;     # Vercel's SQLite, 3.40.0
+          esac
+          uv venv -q --python "$PY" /tmp/env
+          uv pip install -q --python /tmp/env/bin/python -r /tmp/code/requirements-dev.txt
+          /tmp/env/bin/python - "${{ matrix.env }}" <<'PY'
+          import sqlite3, sys
+          v = sqlite3.sqlite_version
+          print("Python", sys.version.split()[0], "SQLite", v)
+          want = {"pinned": ("3.5",), "py312": ("3.45.",), "py311": ("3.40.0",)}[sys.argv[1]]
+          sys.exit(0 if v.startswith(want) else f"SQLite {v} is not the one this environment stands for")
+          PY
+      - name: The tests
+        run: |
+          cd /tmp/code; mkdir -p /tmp/out
+          find tests -name 'test_*.py' | LC_ALL=C sort | xargs wc -l | grep -v ' total$' | sort -nr -s -k1,1 \
+            | awk -v n=12 -v o=/tmp/out '{print $2 > (o "/files_" (NR-1)%n)}'
+          for p in 0 1 2; do
+            i=$(( ${{ matrix.part }} * 3 + p ))
+            ( timeout 5400 /tmp/env/bin/python -m pytest -q -p no:cacheprovider -o addopts="" -o tmp_path_retention_policy=failed \
+                $(cat /tmp/out/files_$i) > /tmp/out/log_$i.txt 2>&1; echo "exit=$?" >> /tmp/out/log_$i.txt ) &
+          done
+          wait
+          if [ "${{ matrix.env }}" = pinned ] && [ "${{ matrix.part }}" = 0 ]; then
+            { node tests/calc_model_check.js && node tests/lab_review_check.js; echo "node exit=$?"; } > /tmp/out/node.txt 2>&1; tail -n 3 /tmp/out/node.txt
+          fi
+          /tmp/env/bin/python - "${{ matrix.env }}" <<'PY'
+          # every failure is shown; in py311 one that names serialize or deserialize is allowed (that build has no
+          # Connection.serialize; Vercel has it)
+          import glob, re, sys
+          env, bad = sys.argv[1], 0
+          for f in sorted(glob.glob("/tmp/out/log_*.txt")):
+              t = open(f, encoding="utf-8", errors="replace").read()
+              tail = [l for l in t.splitlines()[-4:] if re.search(r"passed|failed|error|exit=", l)]
+              print(f.rsplit("/", 1)[1], " | ".join(tail))
+              names = re.findall(r"^(?:FAILED|ERROR) (\S+)", t, re.M)
+              secs = re.split(r"^_{5,} (?=\S)", t.split("= short test summary info =")[0], flags=re.M)[1:]
+              for n in names:
+                  leaf = n.split("::")[-1]
+                  mine = [s for s in secs if s.split(" _", 1)[0].strip().endswith(leaf)]
+                  allowed = env == "py311" and mine and all(re.search(r"(de)?serialize", s) for s in mine)
+                  if allowed:
+                      print("  allowed (no serialize in this build):", n); continue
+                  bad += 1; print("  FAILED", n)
+                  for s in mine[:1]:
+                      print("\n".join("    " + l for l in s.splitlines()[-45:]))
+              if not names and not re.search(r"exit=0\s*$", t):
+                  bad += 1; print("  the run did not finish:", t[-1500:])
+          n = glob.glob("/tmp/out/node.txt")
+          if n and "node exit=0" not in open(n[0]).read(): bad += 1; print("NODE CHECKS FAILED", open(n[0]).read()[-1500:])
+          print("RESULT", env, "failures not allowed:", bad); sys.exit(1 if bad else 0)
+          PY

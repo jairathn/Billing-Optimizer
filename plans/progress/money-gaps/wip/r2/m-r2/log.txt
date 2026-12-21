@@ -1,3 +1,25 @@
+5fb7c33e6c2e219e1ae027e88be132e759f17bd7 001353134027035789acda464336ca43c36a41d9
+Tests: Ask's privacy sweep no longer fails by chance on the digits of a random key
+
+The sweep looks for the planted birth year, 1960, in everything the model is shown. The ledger's person and name keys are
+keyed hashes of up to 19 digits, new in every store, so the four digits turned up inside one now and then and the test
+failed with nothing leaked. The year is now read as a number of its own, or in the birth date written in digits
+(19600229), and a test pins both sides.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+001353134027035789acda464336ca43c36a41d9 c19f317d10909208dd70d4950a036b576b58ff9d
+Docs: detection's rules merged from g-detection, in OPERATIONS and the audit's new-rules words
+
+OPERATIONS' daily routine says how a payment after a denial settles it or leaves the rest (DN2), when a second payer's $0
+answer is a denial of the share (DN7), when a changed code paid nothing is a denial of its own (DN13), and that a payment
+taken back answers nothing (TB7). NEW_RULES_WORDS["4"], the comment above AUDIT_VERSION and TROUBLESHOOTING's AUDIT_GAPS
+entry name the audit's two gates of that merge (N3, L2). The release raises the version for every release 2 rule.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 c19f317d10909208dd70d4950a036b576b58ff9d 17164c4cd56853034d9bd66b72e4492b6473b813 73a0acc449266621f7cece8b27851dd264b20044
 Merge g-detection: detection's money gaps (release 2, third merge)
 

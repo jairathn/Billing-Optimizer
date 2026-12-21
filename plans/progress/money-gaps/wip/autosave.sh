@@ -8,7 +8,7 @@
 #   names and em dashes in the added lines (0); ids of the store in the added lines (0, but a token main's own files
 #   or the work branch already use is public, not an id: "unknown" is in an id list); standalone runs of 7 or more digits (0, but the
 #   numbers of this session's scratch path are allowed; digits inside a hash are part of the hash); the judge read's
-#   task-file amounts (0); tests/test_docs.py with the private words (passes).
+#   task-file amounts (0); the private words in every tracked file (0: private_words.py) and tests/test_docs.py (passes).
 # usage, from the checkout: RW_PRIV=/root/rw-priv RW_MAIN=<main worktree> RW_TASKS=/root/rw-priv/tasks JOURNALS=<the
 #   session's subagents/workflows folder> RUNS=<the run ids whose journals to keep> FLAG=<file> ALLOW_DIGITS=<digits> nohup bash plans/progress/money-gaps/wip/autosave.sh
 set -u
@@ -61,15 +61,17 @@ print(hit, digits)' "$RW_MAIN")
   if [ -d "${RW_TASKS:-/nonexistent}" ]; then
     git diff --cached | RW_MAIN="$RW_MAIN" python3 -I -B $PW/taskvals_check.py diff | head -1 | grep -q 'found: 0 distinct' || bad="$bad task-amounts"
   fi
-  dt=$(env $UNSET REMITWATCH_PRIVATE_WORDS="$RW_PRIV/words/core_small_ok.txt" timeout 1200 python3 -m pytest -q -p no:cacheprovider tests/test_docs.py 2>&1 | tail -1)
+  # the docs test's private-words check takes 5 minutes a run (every word on every file): the same rule in one pass, 7 seconds
+  python3 -I -B $PW/private_words.py "$RW_PRIV/words/core_small_ok.txt" > /dev/null || bad="$bad private-words"
+  dt=$(env $UNSET timeout 1200 python3 -m pytest -q -p no:cacheprovider tests/test_docs.py --deselect tests/test_docs.py::test_private_words_stay_out_of_the_repository 2>&1 | tail -1)
   case "$dt" in *failed*|*error*) bad="$bad docs-test";; *passed*) ;; *) bad="$bad docs-test";; esac
   if [ -n "$bad" ]; then
     git reset -q
     echo "$(date -u +%FT%TZ) NOT PUSHED:$bad (docs test: $dt)" >> "$FLAG"; echo "blocked:$bad"; return 1
   fi
-  git commit -q -m "Release 2's redo: the worktrees and the runs' journals saved ($(date -u +'%d %b %H:%M') UTC)
+  git commit -q -m "Release 2's redo: the worktrees and the runs' journals saved ($(date -u +'%d %b %H:%M') UTC) [skip ci]
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG" || return 1
   for i in 1 2 3 4; do git push -q origin "HEAD:$BR" && { echo "pushed $(git rev-parse --short HEAD)"; return 0; }; sleep $((i * 10)); done
   echo "$(date -u +%FT%TZ) PUSH FAILED" >> "$FLAG"; return 1

@@ -1,0 +1,41 @@
+{
+ "tag": "m5",
+ "maxReviews": 3,
+ "branches": [
+  {
+   "branch": "g-denials",
+   "group": "denials (the weekly audit's denials and what the states and the owner's report of staff write-offs read of a claim sent again: DN3, DN9 and its follow-ups, N1 to N3, W, LDUP)",
+   "base": "0a348cbd",
+   "results": "/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2c_round.json",
+   "key": "stream 'denials' (ACCEPT at dedf25a5 on 18 Dec; earlier rounds: r2b_round.json and r2a_round.json in the same folder)",
+   "detection": true
+  },
+  {
+   "branch": "g2-unanswered",
+   "group": "unanswered (the weekly audit's never answered inside the filing limit: NA2, NA3, NA5, NA6, NA1c and their reviews; ema_checks' shared readings)",
+   "base": "0a348cbd",
+   "results": "/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2c_round.json",
+   "key": "stream 'unanswered' (ACCEPT at e200996c on 18 Dec; earlier rounds: r2b_round.json, r2a_round.json, round2a.json)",
+   "detection": true
+  },
+  {
+   "branch": "g4-critic5",
+   "group": "critic5 (the weekly audit's figure: a G2211 read as detection reads it, short payments that a reversal or the patient's share settled, a second lesion denied as a copy, a second payer's denial filed under that payer's own turn)",
+   "base": "5a4e0ae9",
+   "results": "/home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2rest_round.json",
+   "key": "stream 'critic5' (ACCEPT at 33f08d9d on 18 Dec, with three lows)",
+   "detection": false
+  }
+ ],
+ "holds": "merge/r2 is release 1 (5a4e0ae9: the write-offs, short payments, holdings and states groups and the list fixes) with four release 2 groups merged on top. (1) takebacks: merge 92e8a68a, docs b588ab50. (2) g2-unposted (the audit's money to post): merge 1aff1737. (3) g3-second_detect (detection's second payer): merge e0596bd1, docs 17164c4c. (4) g-detection (detection's money gaps and the audit's gates N3 and L2): merge c19f317d, docs 00135313, and a test fix 5fb7c33e. Read their resolutions with git show --remerge-diff <merge>, and the record of the first three in /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2a_merge.json and r2m3_merge.json. Every behaviour of release 1 and of each branch merged here must hold after your merges.",
+ "notes": "This is release 2's fourth merge into merge/r2; the last batch merges second_audit (parts A and B), round 2's two detection groups and release 1's leftovers on top. What the three branches change: g-denials changes selfcheck's _cov_denials and what holds a denial's line, settled.py (_carried_answer, _bare_settled, _dup_of_processed, _rebill), states.py (_r835 reads ledger_reversed and bill_rows, answered_again), detect.py, cloud.py (SERVING_TABLES and RUN_MADE carry ledger_reversed) and ask_query.py. g2-unanswered changes selfcheck's _cov_unanswered and _Facts (sends, export_statuses, claim_statuses) and ema_checks.py. g4-critic5 changes selfcheck's _g2211_correctable, SHORT_PAY_SQL, the second lesion's copy and _second_denials (their line id moves to the denying payer's own turn), ARCHITECTURE.md, TROUBLESHOOTING.md and static/ops.js. Takebacks and g-detection, both merged, also changed _cov_denials (_refused_by_cut, _shares_beside, _others_shares), and release 1's write-offs changed _second_denials (Medicaid's cap): read both sides' intent and tests there. AUDIT_VERSION stays \"4\" in this merge: the release raises it to \"5\" for every release 2 rule at once. Add the merged rules' words to NEW_RULES_WORDS[\"4\"] as the earlier merges did. An independent reviewer reads merge c19f317d and the two commits after it while you work; if it finds something, you or another agent fix it after your merges: do not stop for it.",
+ "pre": {
+  "head": "5fb7c33e",
+  "commits": [
+   "c19f317d Merge g-detection: detection's money gaps (release 2, third merge)",
+   "00135313 Docs: detection's rules merged from g-detection",
+   "5fb7c33e Tests: Ask's privacy sweep no longer fails by chance on the digits of a random key"
+  ],
+  "context": "c19f317d merges branch g-detection (at 73a0acc4, built at 0a348cbd and accepted by its reviews: /home/user/Billing-Optimizer/plans/progress/money-gaps/wip/results/r2b_round.json, stream 'detection') into merge/r2, which held release 1, takebacks (92e8a68a), g2-unposted (1aff1737) and g3-second_detect (e0596bd1). Its merger was cut off after its tests (Python 3.13: one failure, the random one 5fb7c33e fixes; Python 3.11: failures only for want of serialize), so nobody has reviewed it. Its message lists every resolution: check each with git show --remerge-diff c19f317d. Two resolutions deserve the hardest look. First, _zero_paid_worth in detect.py, which now has to hold release 1's sizing (_sibling_size, _priced_size) for both the rule and gate M1's _settled_on. Second, _cov_takebacks in selfcheck.py, where the merger says two reviewed behaviours contradict (takebacks-3, TB14, takebacks-2 and the takebacks merge's own test counted another payer's second-payer share as money come back; gate L2 reads it as the patient's coinsurance paid) and changed the expected dollars of tests in tests/test_audit_more_takebacks.py ($60 to $80, $42 to $50, $40 to $50, $85 to $90, $70 to $90): is each new figure what detection lists for the same world and right by the money, and was no takebacks finding reopened? Look for silent clashes with g3-second_detect as well: both changed detection's reading of a second payer's answer."
+ }
+}
