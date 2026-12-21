@@ -1,0 +1,372 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:16:57 +0000
+Subject: [PATCH 18/18] A payment under a number the payer used before is
+ judged without the older one (L5)
+
+A payer used one check number twice, a year apart. EMA had posted the first
+payment, and the second was never posted. A number's check in EMA is given
+to its newest remittance, and the first remittance was too old to be judged,
+so the first payment's posting read as the second one's: posted, with too
+much money under it. The second payment was on no list. When the older
+payment was another payer's, the newer one was skipped altogether.
+
+The older remittances under a number now take part, though they are never
+judged. What EMA posted under the number on a claim they paid is theirs, at
+most what they paid there. On a claim both paid, the newer payment has
+EMA's money first, so one sent again is not listed to post twice.
+
+The item is listed for what EMA lacks of the newer payment. Its step says
+the payer used the number before, and that EMA holds the older payment's
+money there. Once EMA posts the newer one it leaves, worked or not.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |   5 +-
+ remitwatch/ema_checks.py           |  74 ++++++++++++++++---
+ remitwatch/story.py                |  19 +++++
+ tests/test_detect_unposted_more.py | 111 +++++++++++++++++++++++++++++
+ 4 files changed, 198 insertions(+), 11 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 60b5f9e251b7624031e85745b853d522120a1098..602fadddce5f4a7f0d81dd19eb61db5e6602248c 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -651,7 +651,10 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+   title says "one of 2 remittances under this number", and its step says what the whole check paid and what EMA holds
+   under it. A payer can also use one number for separate payments, such as the placeholder 000000. When the first and the
+   last remittance are more than 7 days apart, the title says "a number this payer used on 3 remittances" instead. The step
+-  gives their first and last dates, and says to find the deposit by its date and amount.
++  gives their first and last dates, and says to find the deposit by its date and amount. The number may also have been
++  used on an older remittance, one too old to be judged. What EMA posted under the number on that one's own claims is its
++  own, so it never makes the newer payment read as posted. The step says that EMA holds that money for the older payment.
++  On a claim both remittances paid, EMA's money counts for the newer one first.
+ - An 835 with no trace number, or with one made of punctuation alone. Such a file is malformed, but its money is real.
+   No EMA check can be matched to it, so it is judged by its claims alone. It is listed only for what the claims EMA
+   has a claim for lack. Its title says "no trace number", and its step says to find the deposit by its date and amount
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 6d07c0ab510fe4ddf5f5d768b8f6564b7fdaefb3..b8949baf02a6ac03f9e0ef21c26cc355972a6eca 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1052,7 +1052,25 @@ def _unposted_since(conn: sqlite3.Connection, t: str) -> str:
+     return since
+ 
+ 
+-def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[dict, dict]:
++def _earlier_under(conn: sqlite3.Connection, rows: Sequence[tuple], since: str) -> list[tuple]:
++    """The standing 835s paid before the first day C4 judges (`since`) under a check number one of its payments (`rows`)
++    carries, shaped as `rows` are for _shared_numbers: (key, payment date, group, None, payer, claims paid, check key). A
++    payer can use a number again (the review of this branch, L5): EMA's posting of the earlier payment, which the ledger
++    gives to the newest 835 of the number, is never the newer one's."""
++    keys = sorted({str(r[-1]) for r in rows if r[-1] and _tail(r[-1])})
++    if not keys:
++        return []
++    _temp(conn, "ec_se", ["k TEXT PRIMARY KEY"], [(k,) for k in keys])
++    got = conn.execute("""SELECT t.transaction_key, t.payment_date, rw_payer_group(t.payer_name), NULL, t.payer_name,
++                                 COALESCE(t.claim_paid_total_cents, 0), rw_ckey(t.trace_number)
++                          FROM transactions t WHERE COALESCE(t.superseded, 0) = 0 AND t.payment_date < ?
++                            AND rw_ckey(t.trace_number) IN (SELECT k FROM temp.ec_se)
++                          ORDER BY t.payment_date, t.transaction_key""", (since,)).fetchall()
++    _drop(conn, "ec_se")
++    return got
++
++
++def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple], earlier: Sequence[tuple] = ()) -> tuple[dict, dict]:
+     """The money-gaps catalog's NP2: the payments among C4's `rows` (unposted_remits' query: key first, payment date, group,
+     kind, payer, claims paid, ..., the trace's check key last) whose check number another of them carries too. The ledger
+     gives each EMA check (number, payer) to one 835 of the number (its trace_key: the one of its payer group, then the
+@@ -1064,15 +1082,21 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+     are missing there, when exactly one is; else it stays with the payment the ledger gave it to. EMA files some of a
+     payer's money under another payer's name, so each payer also has as its own what EMA posted under the number, whatever
+     the name, on the bills only its own 835s of the number paid: at most what they paid there beyond what its own checks
+-    hold, taken off the holder's (_held_on_own_bills, the review of this branch, N1). Returns (own, splits):
++    hold, taken off the holder's (_held_on_own_bills, the review of this branch, N1). `earlier` (_earlier_under): 835s under
++    these numbers too old to be judged. Each takes part with its payer, and what EMA posted under the number on a bill they
++    paid is theirs, at most what they paid there, once the judged 835s of the payer have what they paid there (L5).
++    Returns (own, splits):
+     own {transaction key: {'checks': {(check, EMA payer): None, or the only bills a check of another payer's is its own
+-    on}, 'posted': cents, 'zero_only': bool, 'split': key or None}} for each payment of such a number; splits {key:
++    on}, 'posted': cents, 'none': whether all EMA holds there is another payment's, 'zero_only': bool, 'split': key or None,
++    'before': the payer's earlier use of the number, {'remittances', 'last', 'cents': EMA's postings of it} or None}} for
++    each payment of such a number, `earlier` never among them; splits {key:
+     {'members': [transaction keys, oldest first], 'paid', 'posted', 'apart'}} for the payers with two or more 835s under one
+     number: one check, judged together (unposted_remits). 'apart': their first and last day, when more than ONE_CHECK_DAYS
+     lie between them: the payer used one number for several payments (a placeholder, say), and the item says so (the review
+     of this branch, L4); None for one check. A key of punctuation alone is no number: its 835s are never one check."""
++    old = {r[0] for r in earlier}
+     by_key: dict[str, list] = defaultdict(list)
+-    for r in rows:
++    for r in (*rows, *earlier):
+         if r[-1]:
+             by_key[str(r[-1])].append(r)
+     keys = {k: v for k, v in by_key.items() if len(v) > 1}
+@@ -1118,10 +1142,13 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+     # payer's own 835s of the number paid is that payer's, at most what they paid there beyond what its own checks hold; it
+     # leaves the posted total of the payer whose check holds it, which never paid those bills under the number
+     many = {k for k, (fams, _mine) in plan.items() if len(fams) > 1 and checks.get(k)}
+-    paid_of, posts = _held_on_own_bills(conn, sorted({r[0] for k in many for r in keys[k]}), many) if many else ({}, {})
++    again = {k for k in plan if checks.get(k) and any(r[0] in old for r in keys[k])}       # L5: a number used before
++    read = many | again
++    paid_of, posts = _held_on_own_bills(conn, sorted({r[0] for k in read for r in keys[k]}), read) if read else ({}, {})
+     for k, (fams, mine) in plan.items():
+         holder = {c: g for g, cs in mine.items() for c in cs}       # the payer each EMA check of the number went to
+         only: dict[str, dict] = defaultdict(lambda: defaultdict(set))   # payer -> {another payer's check: its bills there}
++        off: dict[str, int] = defaultdict(int)                          # payer -> what of its checks is another payment's
+         for f in (list(fams) if k in many else ()):
+             others = {b for g, v in fams.items() if g != f for r in v for b in paid_of.get(r[0], {})}
+             on: dict[str, int] = defaultdict(int)          # what the payer's own 835s of the number paid on each bill
+@@ -1142,13 +1169,34 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+                     if g is not None:
+                         x = mine[g][c]
+                         mine[g][c] = (x[0] - take, x[1], x[2])
++                        off[g] += take
+                     x = mine[f].get(c, (0, 0, 0))
+                     mine[f][c] = (x[0] + take, x[1] + 1, x[2])
+                     only[f][c].add(b)
+-        for f, v in fams.items():
++        for f, all_ in fams.items():
++            v = [r for r in all_ if r[0] not in old]
++            if not v:
++                continue
+             cs = mine.get(f) or {}
+             posted = sum(x[0] for x in cs.values())
+             n_rows, n_zero = sum(x[1] for x in cs.values()), sum(x[2] for x in cs.values())
++            before = None
++            if len(v) < len(all_) and k in again:
++                # L5: the number was the payer's before. EMA's postings on a bill are the judged 835s' first, at most what they
++                # paid there, then the earlier ones'
++                here, there = defaultdict(int), defaultdict(int)
++                for r in all_:
++                    for b, cents in paid_of.get(r[0], {}).items():
++                        (there if r[0] in old else here)[b] += cents
++                cents = sum(max(0, min(paid, sum(amt for c, amt in (posts.get((k, b)) or {}).items() if c in cs)
++                                       - max(0, here.get(b, 0)))) for b, paid in there.items())
++                if cents > 0:
++                    posted -= cents
++                    off[f] += cents
++                    before = {"remittances": len(all_) - len(v), "last": max(str(r[1] or "")[:10] for r in all_ if r[0] in old),
++                              "cents": cents}
++            if len(fams) == 1 and len(v) == 1 and before is None:
++                continue                # nothing to tell apart: the payment keeps the checks the ledger gave its trace
+             split = f"{k}|{f}" if len(v) > 1 and _tail(k) else None         # punctuation alone is no number they share (L4)
+             if split:
+                 days = sorted(str(r[1] or "")[:10] for r in v)
+@@ -1157,7 +1205,8 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+                                  "apart": (days[0], days[-1]) if (_days(days[0], days[-1]) or 0) > ONE_CHECK_DAYS else None}
+             for r in v:
+                 own[r[0]] = {"checks": {c: frozenset(only[f][c]) if c in only[f] else None for c in cs}, "posted": posted,
+-                             "zero_only": n_rows > 0 and n_rows == n_zero, "split": split}
++                             "none": off[f] > 0 and posted <= 0, "zero_only": n_rows > 0 and n_rows == n_zero, "split": split,
++                             "before": before}
+     return own, splits
+ 
+ 
+@@ -1332,7 +1381,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+         copies_of[k].append(("REMIT_NOT_POSTED", tk))
+     # a check number several standing 835s carry (NP2): EMA's checks of the number are each payment's only as far as they
+     # are of its payer, and one payer's 835s under one number are one check, judged claim by claim
+-    own, splits = _shared_numbers(conn, rows)
++    own, splits = _shared_numbers(conn, rows, _earlier_under(conn, rows, since))
+     pre = _claims_unposted(conn, [{"tk": r[0], "paid_on": r[1]} for r in rows if (own.get(r[0]) or {}).get("split")], taken,
+                            own_checks={tk: o["checks"] for tk, o in own.items()}) if splits else {}
+     shared_done: list[str] = []         # the payments of a shared number EMA holds in full: an item listed before leaves on purpose
+@@ -1354,7 +1403,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             if split is None:
+                 # the only payment of its payer under a number another payer's 835 carries too: the checks of its own payer
+                 # under the number (or of a payer no other 835 there has) are its, and with none it is never posted there
+-                unmatched = not sh["checks"]
++                # (or all EMA holds there is another payment's: N1, L5)
++                unmatched = not sh["checks"] or sh["none"]
+                 ema = None if unmatched else sh["posted"]
+             else:
+                 g = split["paid"] - split["posted"]
+@@ -1445,7 +1495,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                       "trace": trace, "posted": posted, "diff": diff, "unmatched": bool(unmatched), "left": diff, "bonus": beside,
+                       "bonus_held": 0, "bonus_maybe": maybe, "zero_only": bool(zero_only) and not unmatched,
+                       "informational": bool(informational) and diff > 0, "split": sh.get("split") if sh else None,
+-                      "own": sh["checks"] if sh else None, "blank": tk in blank, "inside": inside})
++                      "own": sh["checks"] if sh else None, "before": sh["before"] if sh else None, "blank": tk in blank,
++                      "inside": inside})
+     dates = _claim_dates_of(conn, [d["tk"] for d in diffs])
+     for d in diffs:
+         info = dates.get(d["tk"]) or {"svcs": [], "pcns": []}
+@@ -1695,6 +1746,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                 ev["shared_check"]["first"], ev["shared_check"]["last"] = sp["apart"]
+             if moved:
+                 ev["shared_check"]["on_other_claims_cents"] = moved
++        if d.get("before"):
++            # the payer used the number on an earlier payment too (L5): EMA's posting of that one is not this one's
++            ev["number_before"] = d["before"]
+         j = d.get("judged")
+         named = [m for m in (j or {}).get("missing_claims") or () if not (d.get("blank") and m.get("how") == "no_ema_claim")
+                  and _bill(m.get("claim")) not in (d.get("outside_bills") or ())]
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 40b5bf38437dee66eeebcd915481acf83373a838..280a32d062df0dc0b93054b815467d459ddc9e79 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -3793,6 +3793,9 @@ def _post_step(f: dict, fx: dict, st: dict):
+     shared = _shared_check_words(ev, _payer_words(f), f.get("shortfall_cents")) if f.get("signal") == "REMIT_NOT_POSTED" else None
+     if shared:
+         steps.insert(0, shared)
++    before = _number_before_words(ev) if f.get("signal") == "REMIT_NOT_POSTED" else None
++    if before:
++        steps.insert(0, before)
+     bonus = int(ev.get("bonus_cents") or 0) if f.get("signal") == "REMIT_NOT_POSTED" else 0
+     if bonus:
+         # ema_checks: a payer's bonus beside the claims is never part of the money to post, but it moves the deposit
+@@ -3948,6 +3951,9 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
+     shared = _shared_check_words(ev, payer)
+     if shared:
+         steps.insert(0, shared)
++    before = _number_before_words(ev)
++    if before:
++        steps.insert(0, before)
+     outside = _outside_box_words(ev)
+     if outside:
+         steps.append(outside)
+@@ -4020,6 +4026,19 @@ def _shared_check_words(ev: dict, payer: str, left: Any = None) -> str | None:
+     return words
+ 
+ 
++def _number_before_words(ev: dict) -> str | None:
++    """A check number the payer used on an earlier remittance too, one too old to be judged (ema_checks 'number_before', the
++    review of the unposted work, L5): a biller who looks the number up in EMA finds the earlier payment there, so the step
++    says whose that money is. None for any other payment."""
++    nb = ev.get("number_before") if isinstance(ev.get("number_before"), dict) else {}
++    n, cents = int(nb.get("remittances") or 0), int(nb.get("cents") or 0)
++    if n <= 0 or cents <= 0:
++        return None
++    when = f"on its remittance of {day(nb.get('last'))}" if n == 1 else f"on {n} earlier remittances, the last of {day(nb.get('last'))}"
++    return (f"The payer used this number before, {when}. EMA holds {usd(cents)} under the number for "
++            + ("that payment" if n == 1 else "those payments") + ", not for this one.")
++
++
+ def _short_paid(ev: dict) -> tuple[int, str]:
+     """What the 835 paid under a payment EMA posted short, as its remittance shows it: (cents, the parts in words). The
+     claims' money (ema_checks 'claim_paid_cents'); when the rules left the payer's bonus beside them out of it
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index 3c49ce3a9ead5fb50c3ca60961b24d6eec0984f9..ce735e75ee25e0a0073d87f179e08ef119b8c468 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -622,6 +622,117 @@ def test_two_835s_whose_trace_is_the_same_punctuation_are_not_one_check(world, t
+         assert "remittances" not in f["title"] and "shared_check" not in json.loads(f["evidence"]), f["title"]
+ 
+ 
++AGAIN = "880000555"
++
++
++def _used_before(store, posted, *, first_payer="BLUE CROSS TEST", first_posted=100, newer=((2, 80),)):
++    """The number 880000555 on a remittance of 2025-04-10 (claim 1, $100, for a service of 2025-03-24) and again on 2026-03-20,
++    on one 835 for each (claim, dollars) of `newer`. EMA posted the first on 2025-04-15, the day of Production's first check,
++    so the first 835 is older than the days C4 judges. `posted`: what EMA posted of the newer claims under the number.
++    Returns the first 835, the newer ones, EMA's rows and the A/R's."""
++    svc = D(2025, 3, 24)
++    a = remit(store, trace=AGAIN, paid_on="2025-04-10", payer=first_payer,
++              claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)], svc=svc.isoformat())]}])
++    tks = [remit(store, trace=AGAIN, paid_on="2026-03-20", claims=[_cl(n, d)]) for n, d in newer]
++    rows = [charge(F.link_no(1), svc=svc), later()] + [charge(F.link_no(n), patient=n - 1) for n, _d in newer]
++    rows += [pay(F.link_no(1), AGAIN, first_posted, svc=svc, posted=D(2025, 4, 15),
++                 payer=P["bcbs"] if first_payer == "BLUE CROSS TEST" else P["commercial"])]
++    rows += [pay(F.link_no(n), AGAIN, d, patient=n - 1) for n, d in sorted(posted.items())]
++    ar = [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=svc, current=0, aging=D(2026, 4, 25))]
++    for n, _d in newer:
++        ar += pairs(n, patient=n - 1)
++    return a, tks, rows, ar
++
++
++@pytest.mark.parametrize("posted,listed_for", [(None, 8000), (50, 3000), (80, 0)], ids=["never_posted", "posted_short", "posted"])
++def test_a_number_the_payer_used_before_the_days_judged_never_hides_the_newer_payment(world, tmp_path, posted, listed_for):
++    """L5 (the review of this branch). The payer used one check number twice, a year apart. EMA posted the first payment's
++    $100, and the ledger gives a number's check to its newest 835: the second payment ($80, never posted) read as posted with
++    $20 too much, and was on no list, because the first 835 is too old to be judged and took no part. EMA's posting on the
++    first one's claim is its own now. The second is listed for what EMA lacks, and its step says whose the $100 is."""
++    store, lg = world
++    a, (b,), rows, ar = _used_before(store, {2: posted} if posted else {})
++    load(store, lg, tmp_path, rows, ar)
++    assert ec._unposted_since(store.conn, "2026-05-03") == "2025-04-15"
++    run(store)
++    assert listed(store, a) == [] and got(store, b) == ([("post_payment", listed_for)] if listed_for else []), said(store, b)
++    s = summary(store)
++    assert (s["n"], s["short_n"], s["over_n"]) == (int(not posted), int(posted == 50), 0), s
++    if not listed_for:
++        return
++    f = listed(store, b)[0]
++    ev = json.loads(f["evidence"])
++    assert ev["number_before"] == {"remittances": 1, "last": "2025-04-10", "cents": 10000}, ev
++    assert ev["ema_posted_cents"] == (posted or 0) * 100 and [m["claim"] for m in ev["missing_claims"]] == [F.claim_id(2)], ev
++    assert ("$30.00 short" if posted else "not posted in EMA") in f["title"], f["title"]
++    d = _drawer(store, f, "2026-05-03")
++    assert d["expected"] == listed_for and "on its remittance of Apr 10, 2025. EMA holds $100.00 under the number for that payment, not " \
++        "for this one" in d["text"], d["text"]
++
++
++def test_another_payers_older_payment_under_the_number_never_hides_the_newer_one(world, tmp_path):
++    """L5, across payers: the first payment under the number was another payer's. The ledger gives EMA's check of the number
++    to that payer's 835, too old to be judged, so C4 skipped the newer payment as another payment of that trace: its $80 was
++    on no list. It is listed as never posted."""
++    store, lg = world
++    a, (b,), rows, ar = _used_before(store, {}, first_payer="TESTCARE HEALTH")
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert listed(store, a) == [] and got(store, b) == [("post_payment", 8000)], (said(store, a), said(store, b))
++    assert "not posted in EMA" in listed(store, b)[0]["title"], said(store, b)
++
++
++def test_a_check_split_over_two_835s_under_a_number_used_before_is_judged_without_the_older_payment(world, tmp_path):
++    """L5 with NP2: the number was used in 2025, then for one check on two 835s (claim 2 $80, claim 3 $70). EMA posted the
++    first payment's $100 and claim 2's $80. The two 835s read as a $150 check with $180 under it: over-posted, so claim 3's $70
++    was on no list. It is listed, and the step's figures leave the older payment's $100 out."""
++    store, lg = world
++    _a, (b, c), rows, ar = _used_before(store, {2: 80}, newer=((2, 80), (3, 70)))
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert (got(store, b), got(store, c)) == ([], [("post_payment", 7000)]), (said(store, b), said(store, c))
++    f = listed(store, c)[0]
++    ev = json.loads(f["evidence"])
++    assert ev["shared_check"] == {"remittances": 2, "paid_cents": 15000, "ema_posted_cents": 8000}, ev
++    d = _drawer(store, f, "2026-05-03")
++    assert "came on 2 remittances" in d["text"] and "on its remittance of Apr 10, 2025" in d["text"], d["text"]
++    assert summary(store)["over_n"] == 0, summary(store)
++
++
++def test_a_worked_payment_under_a_number_used_before_leaves_once_ema_posts_it(world, tmp_path):
++    """L5 with N3: the biller works the second payment's item and posts its $80 under the number. EMA then holds $180 there,
++    $100 of it the first payment's. The item leaves on purpose, posted in full, and nothing reads as over-posted."""
++    from remitwatch.detect import _fid
++    store, lg = world
++    _a, (b,), rows, ar = _used_before(store, {})
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    _start(store, listed(store, b)[0]["finding_id"])
++    load(store, lg, tmp_path, rows + [pay(F.link_no(2), AGAIN, 80, patient=1, posted=D(2026, 5, 2)), later(posted=D(2026, 5, 3))])
++    det = run(store, today="2026-05-04")
++    assert listed(store, b) == [] and det.retired.get(_fid("REMIT_NOT_POSTED", b)) == "unposted_explained", (said(store, b), det.retired)
++    assert not _vanished(store).get("keys") and summary(store)["over_n"] == 0, (_vanished(store), summary(store))
++
++
++@pytest.mark.parametrize("posted", [[100], [100, 100]], ids=["ema_holds_it_once", "ema_holds_both"])
++def test_a_claim_paid_under_the_number_before_and_again_keeps_emas_posting_with_the_newer_payment(world, tmp_path, posted):
++    """L5's guard: the older 835 under the number paid the very claim the newer one pays. Where EMA holds $100 once, nothing
++    shows whose it is (one payment, sent again a year on): it stays the newer one's, and nothing is listed to post a second
++    time. Where EMA holds both payments, the check read as posted $100 too much: it is not, and the older $100 is its own."""
++    store, lg = world
++    svc = D(2025, 3, 24)
++    cl = {"pcn": F.claim_id(1), "lines": [ln("99213", 150, 100, [("CO", "45", 50)], svc=svc.isoformat())]}
++    a = remit(store, trace=AGAIN, paid_on="2025-04-10", claims=[cl])
++    b = remit(store, trace=AGAIN, paid_on="2026-03-20", claims=[cl])
++    rows = [pay(F.link_no(1), AGAIN, d, svc=svc, posted=on) for d, on in zip(posted, (D(2025, 4, 15), D(2026, 3, 31)))]
++    load(store, lg, tmp_path, [charge(F.link_no(1), svc=svc), later()] + rows,
++         [F.ar_row(claim=F.claim_id(1), link=F.link_no(1), svc=svc, current=0, aging=D(2026, 4, 25))])
++    run(store)
++    assert (said(store, a), said(store, b)) == ([], []), (said(store, a), said(store, b))
++    s = summary(store)
++    assert (s["over_n"], s["accounted_n"], s["short_small_n"]) == (0, 0, 0), s
++
++
+ # ----------------------------------------------------------------------------------- NP10: an 835 with no trace number
+ def _no_trace(store, trace="", *, claim=1, paid=90, method="ACH", deposit=None, paid_on="2026-03-20"):
+     return remit(store, trace=trace, paid_on=paid_on, method=method, deposit=deposit,
+-- 
+2.43.0
+

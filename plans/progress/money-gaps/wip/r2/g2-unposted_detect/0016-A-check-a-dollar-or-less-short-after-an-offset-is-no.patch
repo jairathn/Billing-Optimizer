@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 21:46:35 +0000
-Subject: [PATCH 16/16] A check a dollar or less short after an offset is not
+Subject: [PATCH 16/18] A check a dollar or less short after an offset is not
  counted under the $25 floor (L3)
 
 The guide says a check short by $1 or less is rounding and is not counted

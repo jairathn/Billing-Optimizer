@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 19:46:32 +0000
-Subject: [PATCH 13/22] Audit: another payer's payment on the patient's other
+Subject: [PATCH 13/25] Audit: another payer's payment on the patient's other
  EMA claim answers the second payer's line (SB11, OB4, SB20)
 
 The biller saw no second payer item (detection read Cigna's payment on the patient's other EMA claim for the same day

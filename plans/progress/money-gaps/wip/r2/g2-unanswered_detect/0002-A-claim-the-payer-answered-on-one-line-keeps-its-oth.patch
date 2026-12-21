@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 18:28:41 +0000
-Subject: [PATCH 02/10] A claim the payer answered on one line keeps its other
+Subject: [PATCH 02/11] A claim the payer answered on one line keeps its other
  lines on the list
 
 What the biller saw: a claim whose 99213 EMA showed paid while its 17000 had nothing posted at all

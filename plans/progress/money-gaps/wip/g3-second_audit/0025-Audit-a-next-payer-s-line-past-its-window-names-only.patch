@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:09:19 +0000
+Subject: [PATCH 25/25] Audit: a next payer's line past its window names only
+ an item that works that payer (N6)
+
+The review's N6, there before part B. The Data tab lists the lines past their
+window of the last 90 days, each with the item that holds it. For a second
+payer's share it named any item on the service: a biller who opened it found the
+first payer's own denial, or a downcode a person had let go, and nothing about
+the second payer.
+
+The list now reads a next payer's line as the lists of lines inside their window
+do: only an item that asks someone to bill or chase that payer, or an item of the
+second payer on file itself, is named, with the items on a claim EMA voided for
+the claim entered in its place. With none of them, no item is named. The lines,
+their dollars and the first payer's own lines are as before.
+
+Tests: the first payer's denial and downcode are not named, the second payer's
+own item is (beside a first payer's too), the item on the voided claim's
+remittance is, and a first payer's denial past its window still names its item.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                    |  3 +-
+ remitwatch/selfcheck.py               | 16 +++++---
+ tests/test_audit_second_payer_more.py | 57 +++++++++++++++++++++++++++
+ 3 files changed, 70 insertions(+), 6 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 5bfb1d2036152e71421b38bfb58c660d56ccd15e..e3e5120577fda684b77970292f7fd10f42dad62c 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -819,7 +819,8 @@ dropped.
+   someone to bill or chase the next payer holds the line: the second payer item, the item that expects the carrier's
+   payment, or an item of the second payer on file itself (its denial, its claim). A first payer's item on the same
+   service (a downcode, its denial) does not, and a person's decision on such an item is no decision about the next
+-  payer's money. The second payer's claim item (a claim to it never sent, rejected, or never answered) names one code
++  payer's money. The list of lines past their window names a line's item by the same rule.
++  The second payer's claim item (a claim to it never sent, rejected, or never answered) names one code
+   and holds every line of the claim it lists, but only while it is open or a person decided it: once the rules close
+   it, it holds nothing but its own code's line, so a wrong closure never hides the claim's other lines. A G2211 has no
+   second payer item of its own (detection leaves G2211 out). Until the owner decides how G2211 is worked, the second
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 4a62e7fb87394bb717f3718789a3a82a90871cda..d9dc9afca7fc782ac3021bae3ad841bb20a9719e 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5620,7 +5620,7 @@ def _past_window(past: list[tuple], inwin: set, idx: dict, today: str) -> tuple[
+     stored: set[str] = set()
+     rows: dict[str, dict] = {}
+     recent: list[dict] = []
+-    for key, cat, reason, grp, month, cents, deadline, sized, charge in sorted(
++    for key, cat, reason, grp, month, cents, deadline, sized, charge, (second, also) in sorted(
+             past, key=lambda x: (CATEGORY_ORDER.index(x[1]) if x[1] in CATEGORY_ORDER else 99, str(x[0]))):
+         ident = (key, ROWS[row_of(cat)]["kind"], _turn_of(cat))
+         if ident in inwin or ident in seen:
+@@ -5638,8 +5638,12 @@ def _past_window(past: list[tuple], inwin: set, idx: dict, today: str) -> tuple[
+             if not sized:
+                 r["recent_unsized_n"] += 1
+                 r["recent_unsized_charge_cents"] += int(charge or 0)
+-            ents = _key_entries(idx, key)
+-            ents = idx["service"].get(tuple(str(key).split("|"))) if ents is None else ents
++            if cat in NEXT_PAYER:
++                # only an item that works that next payer, as a line inside its window is held (never the first payer's)
++                ents = _line_entries(idx, {"key": key, "category": cat, "second_group": second, "also_keys": also})
++            else:
++                ents = _key_entries(idx, key)
++                ents = idx["service"].get(tuple(str(key).split("|"))) if ents is None else ents
+             _how, fid = _held_as(ents or [])
+             recent.append({"key": key if key not in stored else f"{key}|{row_of(cat)}", "category": cat, "reason": reason,
+                            "payer_group": grp, "month": month, "cents": int(cents or 0), "deadline": deadline,
+@@ -5934,7 +5938,8 @@ class _Facts:
+     def __init__(self, conn: sqlite3.Connection, today: str):
+         self.conn, self.today = conn, today
+         self.ema: dict[tuple, dict] = {}
+-        self.past: list[tuple] = []          # (key, category, reason, payer group, month, cents, deadline, sized, charge)
++        # (key, category, reason, payer group, month, cents, deadline, sized, charge, (second payer's group, also_keys))
++        self.past: list[tuple] = []
+         self.timely: list[dict] = []         # timely-filing lines inside their window, waiting for _cov_timely's proof
+         self.counted: dict[str, Counter] = {}    # {category: NOTE_FIGURES}: counted apart, never a line
+         self.part_paid: set[str] = set()     # the services counted apart as part paid (once each, whichever rule saw it)
+@@ -6169,7 +6174,8 @@ class _Facts:
+             return ln
+         sized = ln.get("sized", True) is not False
+         self.past.append((ln["key"], ln["category"], ln.get("reason"), ln.get("payer_group"), ln.get("month"),
+-                          int(ln.get("cents") or 0) if sized else 0, d, sized, _charge_of(ln)))
++                          int(ln.get("cents") or 0) if sized else 0, d, sized, _charge_of(ln),
++                          (ln.get("second_group"), ln.get("also_keys"))))
+         return None
+ 
+     def close(self) -> None:
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index d593bdec2064f65de3833f7506fa3350ba8fac79..0c12f2cb73dac6dcdcc67fa5d42059a661471038 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -1801,6 +1801,63 @@ def test_other2_the_second_payers_own_denial_holds_its_line(w):
+     assert zero_held(summ) == {"open_balance": (1, 3000)}, zero_held(summ)      # Cigna's denial item works it
+ 
+ 
++def past_held(c, today: str = "2026-06-15") -> list:
++    """The next payer's lines past their window with the item each names: (key, cents, the item or None)."""
++    sc.self_audit(c, today=today, force=True)
++    return sorted((x["key"], int(x["cents"]), x["finding_id"]) for x in sc.audit_lists(c, "past_window", limit=10_000)
++                  if x["category"] in NEXT)
++
++
++@pytest.mark.parametrize("items,want", [
++    ([], None),
++    # the first payer's own items on the service, open or decided by a person: they ask nobody to bill the second payer
++    ([("DENIED_AUTH", "Testcare Health", "open", "work_now")], None),
++    ([("DOWNCODE_SVC06", "Testcare Health", "dismissed", "done")], None),
++    # the second payer's own, alone and beside the first payer's (whose id sorts first)
++    ([("SECONDARY_NOT_BILLED", "Testcare Health", "open", "expired")], 0),
++    ([("DENIED_OTHER", "Cigna", "open", "expired")], 0),
++    ([("DENIED_AUTH", "Testcare Health", "open", "work_now"), ("SECONDARY_NOT_BILLED", "Testcare Health", "open", "expired")], 1),
++])
++def test_N6_a_line_past_its_window_names_only_an_item_that_works_the_next_payer(kind, items, want):
++    """The review's N6: Cigna's $30 is past its window (May 31), and the service has the first payer's own denial item. The
++    list of lines past their window named that denial as the item that holds Cigna's money, so a person who opened it found
++    nothing about Cigna. It now names only an item that works the next payer, as the lines inside their window do, and no
++    item where there is none."""
++    c = kind.conn
++    first(c, 8)
++    ema(c, 8)
++    for i, (signal, group, status, work_state) in enumerate(items):
++        item_on(c, 8, "ab"[i] * 24, signal, group, status=status, work_state=work_state)
++    kind.reopen()
++    assert past_held(kind.conn) == [(K8, 3000, None if want is None else "ab"[want] * 24)]
++
++
++def test_N6_a_line_past_its_window_on_a_claim_entered_again_names_the_item_on_the_voided_claim(kind):
++    """EMA voided bill 8 and entered the claim again as bill 9: detection's item names bill 8, whose remittance it bills. Past
++    the window the new claim's line names that item too, never the first payer's denial item on the new claim."""
++    c = kind.conn
++    first(c, 8)
++    voided(c, 8, person=7)
++    ema(c, 9, balance=3000, person=7, posted="2026-04-20")
++    item_on(c, 8, "b" * 24, "SECONDARY_NOT_BILLED", work_state="expired")
++    item_on(c, 9, "a" * 24, "DENIED_AUTH")
++    kind.reopen()
++    assert past_held(kind.conn) == [(f"ZZ00T0009|{SVC}|99213", 3000, "b" * 24)]
++
++
++def test_N6_the_first_payers_line_past_its_window_still_names_its_item(kind):
++    """The guard: a first payer's denial past its window names the first payer's item, as before."""
++    c = kind.conn
++    remit(c, "2025-09-20", "ZZ00T0008C001", [("99213", 150, 0, [("CO", "197", 150)], "2025-09-10")], status="1")
++    item_on(c, 8, "a" * 24, "DENIED_AUTH", work_state="expired")
++    c.execute("UPDATE findings SET service_date = '2025-09-10'")
++    c.commit()
++    kind.reopen()
++    sc.self_audit(kind.conn, today="2026-04-15", force=True)
++    got = [(x["key"], x["category"], x["finding_id"]) for x in sc.audit_lists(kind.conn, "past_window", limit=10_000)]
++    assert got == [("ZZ00T0008|2025-09-10|99213", "denial_in_window", "a" * 24)], got
++
++
+ # ----------------------------------------------------------------------------- SB19: the second payer's claim item
+ K8G = f"ZZ00T0008|{SVC}|G2211"
+ CLAIM_LINES = {"lines": [["99213", SVC, 3000], ["G2211", SVC, 300]]}
+-- 
+2.43.0
+

@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:01:43 +0000
+Subject: [PATCH 24/25] Every EMA step that failed is kept, so the second payer
+ step's failure is always seen (N4)
+
+When the second payer step of the analysis fails, the weekly check counts
+its lines as "could not check", not as missed money (SB21). It learns of
+the failure from the list of failed steps the analysis keeps. That list
+held the first 20 errors only. A step that runs once for each payer can
+fail 20 times by itself, and the second payer step's failure was then cut
+off: the check counted its lines as gaps, and the Data tab named one step
+20 times and never the other.
+
+Now the analysis keeps every step that failed, each once, with its first
+error. The Data tab's "could not finish N EMA steps" is then the number of
+steps, and the check always sees the second payer step's failure. Every
+error is still in the log.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/detect.py                  |  8 +++++++-
+ tests/test_audit_second_payer_more.py | 28 +++++++++++++++++++++++++++
+ 2 files changed, 35 insertions(+), 1 deletion(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 1fffc7e89aae87a145bdd91a4ace1b59fdbaf23e..f5bb910d04420ac11cfdd5a2ffc826e46b7a57cf 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -16336,10 +16336,16 @@ class Detector:
+     def _save_ema_wiring(self) -> None:
+         """What the run did with EMA's reports, for the Data tab and the maintainers: counts by step, and any step that failed;
+         and the unanswered claims no source can show the answer to yet (meta ema:unanswered_unseen, with their dollars)."""
++        # every step that failed, each once with its first error (each error is logged where it is caught): a step that runs
++        # once for each payer may fail many times, and never pushes another step's failure out of the record (the weekly
++        # self-audit reads the second payer step's: selfcheck._second_rule_blind)
++        failed: dict[str, dict] = {}
++        for e in self.ema_errors:
++            failed.setdefault(e["step"], e)
+         try:
+             self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                               (EMA_WIRING_KEY, json.dumps({"at": self.now, "on": self.ema_on, "counts": dict(self.ema_counts),
+-                                                           "errors": self.ema_errors[:20]}, sort_keys=True)))
++                                                           "errors": list(failed.values())}, sort_keys=True)))
+             unseen = self._finish_unseen()
+             # the day the never-answered passes judged these claims against: the feed date (answers-2), not one stray file
+             newest = feed_date(self.conn) or self.conn.execute(
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index 6d0282efb3e2b9afa5eeb77477e412c6ab6e4973..d593bdec2064f65de3833f7506fa3350ba8fac79 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -2472,6 +2472,34 @@ def test_SB21_the_step_fails_then_a_good_run_lists_the_line_end_to_end(w, monkey
+     assert blind_figures(summ) == {} and not summ["rule_blind"], summ["rule_blind"]
+ 
+ 
++def test_N4_the_second_payer_steps_failure_is_seen_behind_many_others(w, monkeypatch):
++    """N4 of the review of part B: a step that runs once for each payer failed 25 times, then the second payer step
++    failed. The analysis keeps every step that failed, each once with its first error, so the Data tab names both and the
++    audit counts the $30 blind (before: the first 20 errors only, the second payer step's cut off: a gap)."""
++    first_payer(w, 8)
++    w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
++    monkeypatch.delenv("REMITWATCH_EMA_STRICT", raising=False)
++
++    def one_payer(i):
++        raise RuntimeError(f"invented failure {i}")
++
++    def boom(self):
++        for i in range(25):
++            self._ema_step("turnaround_days", one_payer, i)
++        raise RuntimeError("invented failure")
++    monkeypatch.setattr(Detector, "run_secondary_not_billed", boom)
++    w.reopen()
++    det = Detector(w.s, run_id=f"r{next(_N)}", today=TODAY)
++    det.run()
++    assert len(det.ema_errors) == 26 and w.snb() == [], det.ema_errors
++    got, summ = w.audit(TODAY)
++    assert got == EMPTY, got
++    assert blind_figures(summ) == {"second_payer": (1, 3000)} and summ["rule_blind"]["why"] == "failed", summ["rule_blind"]
++    kept = json.loads(w.conn.execute("SELECT value FROM meta WHERE key = 'ema:wiring'").fetchone()[0])["errors"]
++    assert [(e["step"], e["error"]) for e in kept] == [("turnaround_days", "RuntimeError: invented failure 0"),
++                                                       ("secondary_not_billed", "RuntimeError: invented failure")], kept
++
++
+ # ============================================================ the review of part B (18 Dec 2026)
+ # ----------------------------------------------------------------------------- N1: a claim EMA voided owes no share
+ K9 = f"ZZ00T0009|{SVC}|99213"
+-- 
+2.43.0
+
