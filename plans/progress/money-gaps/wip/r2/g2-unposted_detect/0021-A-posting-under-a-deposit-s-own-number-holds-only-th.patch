@@ -1,3 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 23:23:27 +0000
+Subject: [PATCH 21/21] A posting under a deposit's own number holds only the
+ payment that paid its line
+
+A payer paid one claim on two remittances: $90 for the visit on one, $80
+for the biopsy on the other. EMA posted the visit's money under the
+deposit's own number, a number no remittance carries, and never posted the
+biopsy. That one posting stood for both payments, whatever line it was on,
+so the $80 read "posted under another number" and was on no list. An 835
+with no trace number is always posted that way.
+
+What EMA posted under such a number on a line only another payment of the
+claim paid is now that payment's, up to what EMA lacks of it. The payment
+EMA never posted is listed. A payment posted under its own number, or one
+the payer took back, keeps nothing for itself, and a line both payments
+paid still counts for both, because nothing tells them apart.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |  4 +++
+ remitwatch/ema_checks.py           | 41 +++++++++++++++++-----
+ tests/test_detect_unposted_more.py | 56 +++++++++++++++++++++++++++++-
+ 3 files changed, 91 insertions(+), 10 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index c449d4968992b3bbb2bc1977b30a01af9848210b..25bb0fe624497028da1a802c38f2c8487e9eb949 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -684,6 +684,10 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+   claim was never paid twice: what the correction left on it, and EMA lacks, is now listed to post. When the takeback
+   came on a remittance of its own, what EMA still holds of the first payment counts for the new one. Only two payments
+   that both stand are a claim paid twice.
++- A claim two payments paid, with one of them posted under a number no 835 carries (the deposit's own number, say).
++  That posting used to count for both payments, so the one EMA never posted was on no list. What EMA posted on a line
++  only one of the two paid is now that payment's, up to what it paid there. A line both paid cannot be told apart, so
++  a posting on it still counts for both.
+ - A payment some of whose claims are for services before Production's service dates. The report cannot show EMA's
+   postings of those claims, so the payment used to be skipped whole. It is now judged on the claims the report covers.
+   It is listed only for what those claims lack, and it is never read as short because of the others. What the report
 diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index eca32dd13eccd59eac0f6779ae5e0aa91938aa73..892d3c328996376ede7aa0b1c86d8992df583f38 100644
 --- a/remitwatch/ema_checks.py
@@ -65,10 +107,21 @@ index eca32dd13eccd59eac0f6779ae5e0aa91938aa73..892d3c328996376ede7aa0b1c86d8992
              used: set = set()
              undone: dict[str, str] = {}     # the payments of these lines the payer took back since -> the takeback's payment
 diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
-index d15d1643ef99c654673b857ac088e883dedb0580..440a8cb6ddf538fe378a68c938753ffd74f63ac5 100644
+index d15d1643ef99c654673b857ac088e883dedb0580..89282799a685358c0e30233473fb06d4b2c08ef5 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -1921,3 +1921,36 @@ def test_a_payment_made_twice_beside_a_takeback_of_other_money_is_still_an_overp
+@@ -51,7 +51,9 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+         newer payment EMA never posted is listed (L5).
+   K8    A claim the payer took back and paid again (often corrected, on one remittance) read as "paid the same lines twice":
+         the money the correction added, never posted, was an overpayment to wait on. A payment the payer took back is not
+-        one of two: what EMA still holds of it, net of the takeback, is all that counts for the new one.
++        one of two: what EMA still holds of it, net of the takeback, is all that counts for the new one. And what EMA
++        posted on a claim under a number no 835 carries stood for each payment of the claim: a line only one of them paid
++        now holds that one's money alone.
+ 
+ Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
+ (the server's file store and the serverless compact image) run the same detection.
+@@ -1921,3 +1923,55 @@ def test_a_payment_made_twice_beside_a_takeback_of_other_money_is_still_an_overp
      assert got(store, tk) == [("overpaid_wait", 9000)], said(store, tk)
      s = summary(store)
      assert (s["twice_n"], s["twice_cents"], s["overpaid_n"]) == (1, 9000, 1), s
@@ -96,12 +149,34 @@ index d15d1643ef99c654673b857ac088e883dedb0580..440a8cb6ddf538fe378a68c938753ffd
 +
 +def test_a_posting_under_a_deposits_number_still_holds_a_payment_whose_own_line_ema_put_elsewhere(world, tmp_path):
 +    """Guard: the first payment is posted under its own number, so what EMA holds under the deposit's number is not its
-+    money: the second payment's $80, which EMA put on the visit's line, is posted, and nothing is listed."""
++    money. The second payment's $80 for the biopsy, which EMA put on the visit's line, is posted. Only the $60 it paid on
++    another claim, which EMA holds nowhere, is listed."""
 +    store, lg = world
 +    a = remit(store, trace=F.check_no(1), paid_on="2026-03-20", claims=[_cl(1, 90)])
-+    b = remit(store, trace=F.check_no(2), paid_on="2026-03-24", claims=[_cl(1, 80, code="11102")])
-+    rows = [charge(F.link_no(1)), charge(F.link_no(1), cpt="11102"), later(), pay(F.link_no(1), F.check_no(1), 90),
-+            pay(F.link_no(1), "DEP00001", 80)]
++    b = remit(store, trace=F.check_no(2), paid_on="2026-03-24", claims=[_cl(1, 80, code="11102"), _cl(2, 60)])
++    rows = [charge(F.link_no(1)), charge(F.link_no(1), cpt="11102"), charge(F.link_no(2), patient=1), later(),
++            pay(F.link_no(1), F.check_no(1), 90), pay(F.link_no(1), "DEP00001", 80)]
++    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
++    run(store)
++    assert said(store, a) == [] and got(store, b) == [("post_payment", 6000)], (said(store, a), said(store, b))
++    ev = json.loads(listed(store, b)[0]["evidence"])
++    assert [(m["claim"], m["cents"]) for m in ev["missing_claims"]] == [(F.claim_id(2), 6000)], ev
++
++
++def test_a_payment_the_payer_took_back_lends_its_posting_under_a_deposits_number_to_the_new_one(world, tmp_path):
++    """Guard, the claim by claim reading alone: the payer paid the visit $90, took it back, and paid the biopsy $80 instead.
++    EMA posted $85 of the first payment under the deposit's number and never posted the takeback, so it holds more than the
++    payer left on the claim: the $80 is not missing. Only a payment that still stands keeps a posting on its own line for
++    itself. (A posting of the exact $90 is set aside with the takeback: _unfiled_reversals.)"""
++    store, lg = world
++    remit(store, trace=F.check_no(1), paid_on="2026-03-20", claims=[_cl(1, 90)])
++    remit(store, trace=F.check_no(2), paid_on="2026-03-24", claims=[_cl(1, -90, "22")])
++    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-27", claims=[_cl(1, 80, code="11102")])
++    rows = [charge(F.link_no(1)), charge(F.link_no(1), cpt="11102"), later(), pay(F.link_no(1), "DEP00001", 85)]
 +    load(store, lg, tmp_path, rows, pairs(1))
 +    run(store)
-+    assert said(store, a) == [] and said(store, b) == [], (said(store, a), said(store, b))
++    j = ec._claims_unposted(store.conn, [{"tk": tk, "paid_on": "2026-03-27"}])[tk]
++    assert (j["missing"], j["elsewhere"]) == (0, 8000), j
+-- 
+2.43.0
+

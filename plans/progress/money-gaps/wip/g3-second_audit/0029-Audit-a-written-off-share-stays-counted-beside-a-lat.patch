@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 22:49:19 +0000
-Subject: [PATCH 29/29] Audit: a written-off share stays counted beside a later
+Subject: [PATCH 29/30] Audit: a written-off share stays counted beside a later
  payment on another line of the claim, now pinned (N5)
 
 No rule changes. The review noted a rare case: a person wrote a line's share off

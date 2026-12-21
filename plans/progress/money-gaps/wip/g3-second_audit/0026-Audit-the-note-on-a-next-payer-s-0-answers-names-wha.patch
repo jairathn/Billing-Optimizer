@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 22:22:26 +0000
-Subject: [PATCH 26/29] Audit: the note on a next payer's $0 answers names what
+Subject: [PATCH 26/30] Audit: the note on a next payer's $0 answers names what
  an item works and what is too late to appeal (N3)
 
 The review's N3. The second payer row names apart the dollars a next payer

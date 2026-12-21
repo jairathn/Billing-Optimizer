@@ -1,3 +1,49 @@
+164b4cdbe5b126d31c5bca1c57b1fe0a912c7fec 307f0b172be36a3eb4bcc932e1a5d08d4b77d658 e200996c847aded05454458e951fd1603f3d74f4
+Merge g2-unanswered: the weekly audit's claims never answered (release 2, fourth merge)
+
+Merges g2-unanswered at e200996c (built at 0a348cbd, accepted by its reviews; plans/progress/money-gaps/wip/results/
+r2c_round.json, r2b_round.json, r2a_round.json and round2a.json). A line no payer answered is dated as detection dates its
+item, by its claims' newest status and its bill's sends (NA2: ema_checks.never_answered_dates, which G8 now calls too),
+waits for its answer by detection's clock (NA3: g8_due, sent_due), is held by the item that names its EMA claim (NA5), and
+is counted apart when it copies a service its payer answered on another of EMA's claims (NA6); a G2211 beside a visit
+billed with modifier 25 is no money there either (NA1c); and a remittance line with no date of its own is read on the day
+detection gives it (NA10).
+
+ema_checks.py merged on its own. Six conflicts, all in remitwatch/selfcheck.py, resolved by intent:
+
+- _item_index, docstring: release 1's whole-claim entries and NA5's EMA claim key.
+- NOTE_FIGURES and its comment: withdrawn_* (merge before this one), waiting_* and copy_*.
+- _cov_unanswered: the items are read as release 1's readers read them (_covered of _line_entries), then the branch's
+  note for a line not yet due.
+- _cov_unposted, docstring, and its line read: the branch's day (archive.LINE_DAY_SQL) and release 1's bonus claims kept
+  out (bonus_claim_sql), on one alias of the claim.
+- _row_notes: the sentences of both sides.
+
+Silent clashes, no textual conflict, fixed here:
+
+- Two caches of one name: the denials branch's sends_of() and this branch's sends() both kept theirs in _Facts._sends, in
+  different shapes. The first is now _claim_files.
+- DN5 beside NA10: the reading of a service billed again under another date took the denying claim's dates from the lines'
+  own date alone, so a denied line dated by its service period or its claim's statement stayed a gap beside the payment of
+  the same visit. It reads LINE_DAY_SQL too.
+- NA6 beside DN9 and TB12: a claim still open was a copy of an answered claim even when the practice had withdrawn that
+  one, whose denial or takeback is counted apart. The visit's money was then in no row. A withdrawn claim, with nothing its
+  payer paid standing on it, is no answered service (_Facts._withdrawn_since): the claim sent in its place stays money
+  never answered.
+
+Tests added on the three store kinds: test_a_denied_line_dated_by_its_period_and_billed_again_under_another_date_is_settled
+and test_NA6_a_claim_sent_in_place_of_one_the_practice_withdrew_is_never_its_copy. Each fix undone makes them fail.
+
+No contradiction between reviewed behaviours was found. AUDIT_VERSION stays "4"; the docs commit after the merges adds
+the merged rules' words.
+
+Tests: every test file either side changed, every file that names the audit's rules or a function or signal the branch
+changed, and test_cloud, test_runlog, test_states, test_work_again, test_workable and test_docs, on Python 3.13 with
+SQLite 3.53 and on Python 3.11 with SQLite 3.40 (there, only tests that serialize a store image cannot run).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 307f0b172be36a3eb4bcc932e1a5d08d4b77d658 5fb7c33e6c2e219e1ae027e88be132e759f17bd7 dedf25a57f2faa4ca8e64a1f7384ccfb0b82c393
 Merge g-denials: the weekly audit's denials, and what the states read of a claim sent again (release 2, fourth merge)
 
@@ -189,6 +235,24 @@ carried as before. docs/OPERATIONS.md says what "denied as a duplicate" counts.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
 
+e200996c847aded05454458e951fd1603f3d74f4 d6c559b0636818b1d71a56ff30df5f10b34f7bbd
+Money on the table: test with detection that a rejection older than the claim's own submission date stays on the table (NA2, NEW-4)
+
+The review read from the code that a claim EMA's charge export gives a submission date of Feb 1 and no status word, beside
+an A/R and Production that called it Rejected on Jan 25, is read two ways. A probe with real detection confirms it on the
+file store, the compact store and its image. Detection's exports' path finds no export status to compare, so it takes the
+A/R's Rejected for the newest word and lists the claim rejected before the payer, dated by the limit: on Jun 10 its item
+has expired. The audit reads the rejection as older than the claim's own send of Feb 1, inside the limit, so the payer
+has the claim: a gap of $80 to Apr 5, 2028 that names the expired item.
+
+The audit's reading is the one that keeps money the payer still owes in sight, so it stays, and the test now holds it:
+the line runs to 2028 and names detection's item, a gap while that item has expired and listed once detection's report
+check reads the claim's own submission date. With a status word in the export (Payment Pending) both agree and the line
+is listed by its NO_ANSWER item. The lasting fix is detection's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 bd3f46c2a842da9ddab49ca94447e3f6f66a9d01 5a3d402076aa104eedf7a359457f69d105de27c7
 States: a whole claim's item carries another payer's denial of the resend with no service lines that detection settles (W)
 
@@ -207,6 +271,25 @@ a person removed and is on the owner's report of staff write-offs once. Where de
 denial on an item of its own (another reason and no payment), nothing changes: the first item says
 the charge moved and the resend's item says it was removed. docs/OPERATIONS.md says this holds for
 a line's item and a whole claim's alike.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d6c559b0636818b1d71a56ff30df5f10b34f7bbd b313c5221e7e3ee2bea939ed78a6893c814c4264
+Money on the table: a print batch of the claim the exports chase is never sent unless that claim itself went out (NA2, NEW-3)
+
+The review found that the never-answered rule read a print batch in EMA's exports as never sent only when the whole bill
+had no send on file. Detection's exports' path (P1) reads it claim by claim: the claim it chases, in the print batch with
+no submission date of its own and no 837 of its own claim id, was never sent, and it is listed "In EMA's print batch,
+never sent", dated by the first-filing limit. So when a bill's first claim went out on Jan 8 and the bill made again sat
+in the print batch, the audit read the line as reached. After Apr 5 the owner saw a gap of $80 to 2028 that named P1's
+expired item: money counted as recoverable that detection treats as lost.
+
+The audit now records, for the claim P1 chases, whether that claim id has a send of its own (a submission date the
+exports give it, or an 837 of it that is not a void), and reads a print batch as never sent where it has none, whatever
+an older submission of the bill did. A print batch with a submission date or an 837 of its own still went out, and the
+rest of the exports' reading is unchanged (a Payment Pending export newer than an A/R Rejected still reached the payer).
+Tested rule by rule and side by side with real detection on the file store, the compact store and its image.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
@@ -322,6 +405,38 @@ the decision from the service's items before _live fails the new unit test. Both
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
 
+b313c5221e7e3ee2bea939ed78a6893c814c4264 d736c1847c197afcc002b74f1e7771689b95c51c
+Money on the table: test with detection that a claim of the exports' path EMA calls not sent keeps the limit (NA2, NEW-1)
+
+The review of the 837 pass's rule read, without a probe, that the exports' path lists a claim a newer report calls not
+sent as never sent, dated by the first-filing limit, so the audit's reading there was right and the change should
+cover only the 837 pass's claims. A test now runs real detection on that claim on the file store, the compact store
+and its image: with a status of Jun 5, EMA's own check lists it NOT_SENT; with one of Jan 25, too old for that check,
+it is listed never sent all the same. Either item has expired on Jun 10, and the audit's line is past its window on
+Apr 5, 2026, never a gap. The test fails if the audit took such a bill for one the 837 pass chases.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d736c1847c197afcc002b74f1e7771689b95c51c a716081da06090fb73615a01f04dc029fb7fc962
+Money on the table: a claim the exports' path chases is read by the exports' own status (NA2, NEW-2)
+
+The review found that the never-answered rule compared each claim's A/R or Production status with the bill's newest
+send, which counts the submission dates EMA's weekly exports give, but never read the status those exports give. A
+claim the exports call Rejected in the export of Feb 5, with a submission date of Feb 1, beside an A/R of Jan 25 that
+also says Rejected, was read as sent again since: the line ran the appeal window to 2028. Detection's exports' path
+(P1) reads the export's own status and lists the claim as rejected before the payer, dated by the first-filing limit.
+So after Apr 5 the owner saw a gap of $80 that no live item works, its item expired.
+
+For a bill whose newest submission the exports list (not the 837 pass's), the audit now reads the status the exports
+give that submission, where no A/R or Production status is newer, as P1 reads it: Rejected stays rejected unless an
+837 went out after that export; a print batch was never sent only where no send is on file; a word P1 reads as an
+answer or a settlement leaves the claim to the reports, as G8 reads it; any other word reached the payer. Tested side
+by side with real detection on the file store, the compact store and its image, and rule by rule on all three.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 5a3d402076aa104eedf7a359457f69d105de27c7 05aaccc0b51d2dac519fd670bd11c92289884231
 Docs: name every case where the first item carries a resend's denial with no service lines (gate L3)
 
@@ -351,6 +466,40 @@ now match detection too: a payment sent without service lines stands until its p
 claim, with service lines or without; and another payer's payment counts only as detection's
 ledger keeps one (a processed claim, status 1, 19, 2 or 3). Where nothing on the bill is paid,
 the denial is still its own item and the line's item still follows it there.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a716081da06090fb73615a01f04dc029fb7fc962 94fd20981564bd12bc49ae1b08b0b65b8745f18b
+Money on the table: a claim EMA calls resolved with no answer and its balance open is money never answered (NA2)
+
+The review noted that the never-answered rule dropped every line whose claim EMA's Production calls Resolved/Paid or
+Resolved/Other, before it looked at anything else. A probe with real detection showed that G8 lists such a claim when
+no payer answered it and its balance is open: it drops only a claim not sent, rejected or voided, and the 837 and
+exports' passes keep the status as context. So $80 a biller was working (a Blue Cross visit EMA called Resolved/Other
+or Resolved/Paid, never answered, $150 open) was in no row of Money on the table and in no gap.
+
+The rule now leaves out only a voided claim. Such a line is dated, waited for and held by its item as any other line
+never answered: listed by G8's item where G8 lists it, a gap where no item does. Tested side by side with real
+detection on the file store, the compact store and its image, with and without a newer A/R.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+94fd20981564bd12bc49ae1b08b0b65b8745f18b 472406b187a1d8ae150cfe3b3f6a055a81be6748
+Money on the table: a claim the 837s show sent that EMA calls not sent is lost only where EMA's own check lists it (NA2)
+
+The review found a claim the 837s show sent, which EMA's weekly exports do not list, and which EMA's newest report
+called Batched for Printing a few days after the send. Detection hands such a claim to EMA's own check (C3b), which
+lists it as never sent only where the status is at most 14 days old and 14 days (3 for Invalid) have passed from the
+first charge to the status's day. Where C3b leaves it, detection lists it as the 837 pass lists any claim that went
+out: never answered, on Work now, its date running the appeal window past the first-filing limit. The audit dated
+every such line by the limit, so after it the owner saw the money as lost while a biller worked its item.
+
+The audit now reads a "not sent" status newer than the send of a bill the 837 pass chases (the 837s show a submission
+newer than any EMA's exports name, and no remittance answered the bill as its primary payer) as a claim that went out,
+unless C3b would list the claim on the audit's day. A claim of the exports' path, and one C3b lists, is dated by the
+limit as before. Tested side by side with real detection on the file store, the compact store and its image.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
@@ -1215,6 +1364,26 @@ no longer hides another bill's short posting.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
 
+472406b187a1d8ae150cfe3b3f6a055a81be6748 d10ca285677a8e54230b6cde51c8a96103a05132
+Money on the table: a copy needs a payment of its claim's own payer, or a line EMA shows settled (NA6)
+
+The review of the copy rule found two cases where the audit and detection disagreed on the same visit. EMA's side
+read the insurance money on the other claim's line, which is money from any payer, and compared it with the group of
+the claim's first payer. So where Blue Cross paid nothing and the second payer paid $20 on one claim, the open claim
+for the same visit, which G8 lists as never answered, was counted apart as "a balance to take off in EMA, not money
+to recover", and the money was on no list and in no gap. The other way round, a visit EMA shows settled by the
+patient's deductible payment left its copy a gap of $80 that no rule lists, since detection's answered rule reads the
+settled line as the answer.
+
+The other claim is now the answered service where a payment of its own payer group still stands on its line (the
+payments' table, by payer group, net of what was taken back, as G8 reads a service paid on another of EMA's claims;
+no payment is a group's own when EMA names no group), or where EMA shows the line settled, as detection reads it
+(nothing open, the write-down posted, no write-off of the practice's own, money paid by insurance or the patient).
+A line with no payment row on file is still read by the insurance money it holds. The 835 side is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
 3b95670de792cb94a17769d78661c563676fb7a9 2758f38bf2c408ab412d1e875a5a958b89cb3688
 Money on the table: only an item that asks for the posting lists or names money to post (NP-L)
 
@@ -1231,6 +1400,25 @@ show). Other kinds of money are read as before.
 
 Tests: tests/test_audit_unposted_more.py, on the file store, the compact store and
 its image.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+d10ca285677a8e54230b6cde51c8a96103a05132 169169eab833636526e1730d56f881e3560989a9
+Money on the table: a rejection older than the bill's newest send no longer dates a line never answered (NA2)
+
+The review of the newest-status change found that the audit counted a claim's Rejected or "not sent" status even
+when the bill went out again after it. Detection reads a claim's status only when it is newer than the claim's
+newest send (P2), and P1 drops a rejection the 837s show sent again after it. So a claim EMA called rejected in
+January and sent again in February, which P2 lists as never answered to 2028, was counted past its window on the
+first-filing limit: the owner saw that money as lost while a biller worked its item. A claim sent again recently
+was counted lost instead of waiting for its answer.
+
+The audit now reads each claim's status with its day (the report's as_of, or the line's own as_of for Production's
+class), and where the bill has a send on file, a rejection or "not sent" no newer than the newest send counts as a
+claim that went out: it reached the payer, waits by the newest send's clock, and runs the appeal window past the
+limit as P2 dates its item. A status newer than the newest send still counts, and a claim EMA alone knows (no send
+on file) is read as before.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
@@ -1255,6 +1443,18 @@ its image.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
 
+169169eab833636526e1730d56f881e3560989a9 6316d711acfe1179aac3a05dd4d1dbb3f44fcf14
+Money on the table: test a copy beside a payment EMA shows taken back, with detection (NA6)
+
+EMA keeps the allowed amount and the write-down it posted with a payment after the payment is taken back, so a claim
+whose payment no longer stands still shows them. G8 lists the open claim of the same visit (nothing paid stands on
+another claim), and the audit now lists its line by that item: an allowed amount or a write-down taken for payment
+would count the line apart as a copy while G8 works it. On the file store, the compact store and its image, with
+invented data, the rule's own figures and the real detection side by side.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
 b9f6049730d6d55ba5c86edd0f6555f28cc29f8e 0a348cbde803af6ba5895dfbc38ae27afd7ca387
 Money on the table: a check is one payer's when the audit judges it whole (NP7)
 
@@ -1277,6 +1477,210 @@ its image.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
 
+6316d711acfe1179aac3a05dd4d1dbb3f44fcf14 9729b90ac325636249b68607d4b5dd83ffca451d
+Money on the table: the never-answered rule's comments name their items, and its status read keeps a temp table of its own (NA2, NA3, NA6)
+
+The comments of the three fixes named the commits they mended, which a patch applied elsewhere renames: they now name
+the items (NA2, NA3, NA6), as the rest of the rule does. The claims' status read (_Facts.claim_classes) builds its
+temporary table under a name no other rule uses (sc_nastat): the conservation check's sc_cls lives on the ledger's
+connection, so nothing clashed, but one name for two shapes reads as one table. No figure changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+9729b90ac325636249b68607d4b5dd83ffca451d 8bf5743b66d033f3c33d7d6a33e72ed604e5f6c0
+Money on the table: a copy needs a claim its payer paid in EMA or answered in an 835 (NA6)
+
+The review of 032c6f7 found that EMA's side of the copy rule took any answer EMA showed as the answered service: a
+denial, a lone reason or an adjustment with nothing paid. G8 skips a claim only for money its payer paid on another
+of EMA's claims, so the claim sent again for a visit denied in EMA alone, which G8 lists, was counted apart as a copy,
+'not money to recover', and where G8 does not run it was on no list and in no gap.
+
+EMA's answer now makes the other claim the answered service only where its payer paid it there, as G8 and P1 and P2
+read a service paid under another claim or bill. An 835 answer is still read, posted by EMA or not, so a visit an 835
+denied stays counted once, by its denial, with its other claim a copy. A claim EMA shows answered with nothing paid
+and no 835 answer is neither the answered service nor an open line. An allowed amount or a write-down with nothing
+paid is not taken as payment: G8 lists the claim beside it, and a write-down alone can be a denial whose corrected
+claim is live money.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+8bf5743b66d033f3c33d7d6a33e72ed604e5f6c0 c694f01b584dee8334c034b3b6846247a9730b14
+Money on the table: a line whose claims EMA shows rejected waits for no answer (NA3)
+
+The review of 7bf4028 found that the audit's waiting branch also held a claim EMA shows rejected before the payer
+as billed and not yet due an answer. Detection never waits on a rejected claim: P1 and C3f list it at once, and G8
+leaves it to them. So a rejected claim no item listed (its status too old for C3f, NA7) was counted apart as waiting,
+on no list and in no gap.
+
+A line every one of whose claims is rejected, by each claim's newest status, is now never counted apart as waiting,
+and never named as a gap the feeds cannot check yet (no answer is awaited): it is a gap dated by the limit, or listed
+by its item. A claim EMA shows never sent keeps waiting, as P1 waits for it against the day the exports reach.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+c694f01b584dee8334c034b3b6846247a9730b14 263a7b55a6929e2d2e3794eaf3d51964bfaf655d
+Money on the table: a line never answered is dated by its claims' newest status, as detection routes them (NA2)
+
+The review of 7574823 found that the audit read whether a claim reached the payer from Production's line status,
+while G8 and C3f route a claim by its newest status (ema_checks.claim_statuses: the A/R's word first on a tie). So
+a claim Production called rejected and the A/R, as new, pending was counted past its window while G8 worked its item
+to 2028, and one the A/R called rejected stayed a gap to 2028 after C3f's item had expired.
+
+The audit now reads each EMA claim's newest status once, for the claims of the lines its first filters leave
+(_Facts.claim_classes, one claim_statuses call), and a line's own Production class only where nothing names its
+claim's status. A line reached the payer unless every one of its claims is rejected or never sent.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+263a7b55a6929e2d2e3794eaf3d51964bfaf655d 42167c98fd15998d6b63ccd9be744338e618b510
+Money on the table: a line never answered is dated by its plan's limit as well as its payer's (NA2)
+
+The review of 7574823 found that dating a line by G8's call dropped the plan the audit read before: a plan whose
+name says its state (Anthem Kentucky Medicaid, or EMA's '<plan> Medicaid of Ky') was given the payer's 90 days instead
+of the plan's year, so a claim the plan still takes was counted past its window, the money lost.
+
+ema_checks.never_answered_dates now takes the plan beside the payer's name, and both the first-filing limit and the
+appeal window are looked up by both (those known only). The self-audit passes EMA's plan, as it did before. G8 still
+passes the payer's name only, so its dates are unchanged; an item it ends early now shows as a gap held as expired.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+42167c98fd15998d6b63ccd9be744338e618b510 96c8a519f38b496c07c43d7be08badb3ca1a32fd
+Money on the table: test a copy of a visit an 835 answered beside its payment to post, with detection (NA6)
+
+A world where Blue Cross's 835 answered one of two EMA claims of one visit
+and EMA posted neither: detection lists the payment to post and no claim
+no payer answered, and the audit now agrees, the one service counted once
+(the $80 to post, listed by that item, and the other claim's $150 apart as
+a copy). It fails without the reading of the 835 in the copy rule.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+96c8a519f38b496c07c43d7be08badb3ca1a32fd d2998dc426060b2a4de488caf6272dd4c7fe9b10
+Money on the table: test detection and the audit side by side for money never answered (NA2, NA3, NA5, NA6, NA10, NA1c)
+
+The reproductions of the never-answered catalog are now tests of the fixed
+behaviour: each world runs the real detection, then the weekly self-audit,
+on the file store, the compact store and its image opened again after
+detection, and checks that the two agree on the same money. A line never
+answered ends with the item detection dates for it (Medicare's year, a
+claim first charged late, a rejected claim, a payer whose limit is not
+known), and a claim charged on time stays listed to its item's last day
+(NA2). A claim sent again, or first sent late, waits as detection waits or
+is past its window; a claim due after Production's last day is a gap the
+feeds cannot check until detection lists it; a claim EMA alone knows waits
+G8's time from its charge (NA3). The 837 claim's item lists its EMA claim's
+line with or without an A/R row (NA5). A copy of a visit its payer answered
+is counted apart, and one of another charge stays a gap (NA6). A payment
+dated by its service period is read on that day, and is money to post
+(NA10). A G2211 beside a visit billed with modifier 25 is on no list
+(NA1c). On the code before these fixes twelve of the fourteen fail.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+d2998dc426060b2a4de488caf6272dd4c7fe9b10 91d180de27ec6b2c2aa8b969885d05060946e7ea
+Money on the table: a copy of a service an 835 answered on its other claim is counted apart (NA6)
+
+The audit's rule for money never answered reads the answer to a service's
+other EMA claim in the 835s too: where EMA never posted the payer's answer
+to that claim, the first payer's answer to its own bill, date and code,
+from a payer of its group, makes the open claim beside it a copy. It is
+counted apart at its open balance, a balance to take off in EMA, never a
+gap. Before, only EMA's answers were read, so one service was counted
+twice: as a payment to post on the claim the payer answered, and as money
+no payer answered on its copy.
+
+An answer from another payer, one for another code, one a payer made as a
+later payer (status 2), or an open claim billed for two units beside a
+one-unit answer leaves the line a gap, as before; of two open claims beside
+one answered, the second stays a gap.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+91d180de27ec6b2c2aa8b969885d05060946e7ea d86fc9c14f8d0101bb63ea7dc1a7b15899cfbb1a
+Money on the table: test the never-answered rule where no feed can show an answer (NA3)
+
+Two parts of the rule that waits for a payer's answer by detection's clock
+had no test that failed when they were broken. A claim sent with no
+remittance and no Production report on file is now tested to be a gap the
+feeds cannot check, with its charge, never waiting and never an error (the
+rule's guard for answers known through no day). And a line due after the
+feeds' last day whose own item RemitWatch set aside (can't be checked, or
+expired) is tested to keep that item's holding and id: only a line no item
+works is named by the feeds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015emqhoDfQeAET3ePexbv2w
+
+d86fc9c14f8d0101bb63ea7dc1a7b15899cfbb1a 8b7416c8cc5a0fd3ab59caa426315563784cc16d
+Money on the table: test that a claim item holds the lines of its bill it does not name (NA5)
+
+The rule that files a claim item under its bill and under the EMA claim it
+names had no test that failed when the bill was dropped. A never-answered
+item naming a claim's visit is now tested to hold the claim's other line
+that no item names (a biopsy never answered either) through its bill:
+both lines listed, each once, never a gap.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+8b7416c8cc5a0fd3ab59caa426315563784cc16d 8b33c5793389189321062446f1e640cd2e92a504
+Money on the table: a G2211 beside a visit billed with modifier 25 is no money never answered (NA1c)
+
+The audit's rule for money never answered now reads a G2211 as the denial
+and write-off rules read it: beside a visit its payer answered billed with
+modifier 25 that day (same bill, same payer group), a G2211 is never paid
+(MLN Matters MM13473), so it is no money to chase and never a gap. Before,
+a G2211 the payer never answered beside such a visit was a gap of its
+usual payment. A visit billed with another modifier or none, a visit with
+25 another payer answered, another day's G2211 or another patient's visit
+leaves the G2211 a gap, and the claim's other lines are untouched.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+8b33c5793389189321062446f1e640cd2e92a504 78462e7102abeb808736218809242372ac511fdc
+Money on the table: test a copy's open balance and a bill with one copy of two claims (NA6)
+
+Two parts of the rule for a copy of a service its payer answered had no
+test that failed when they were broken. A copy is now tested to count its
+open balance (a claim holding $120 of a $150 charge counts $120), and a
+bill with two open EMA claims beside one answered claim of another bill
+to stay a gap of one usual payment: only a line all of whose EMA claims
+are copies is counted apart.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+78462e7102abeb808736218809242372ac511fdc 80ea12cc330b069fff78a3b806b4b02cca3f7bac
+Money on the table: a bill that went out is on time by its first send (NA2)
+
+The audit now judges whether a line never answered was filed on time by
+the day its bill first went out, where an 837 or EMA's weekly exports show
+a send, as detection's open-claim passes (P1, P2) judge a claim that went
+out. A charge EMA posted on time proves no filing: a claim first sent past
+the first-filing limit is dated by that limit and is past its window once
+the limit has gone by. A void is no send. A claim EMA alone knows is still
+judged by its first charge, as G8 judges it. The answer stays due from the
+newest send (NA3).
+
+Before, every line was judged by its first charge, so a claim charged on
+time but first sent months later stayed on the table for two years after
+its item had expired. Two NA3 tests are corrected to match: a claim of Jan 5
+first sent in late May went out past its limit and is past its window, and
+the waiting claims they stand for are now ones sent on time.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
 2cf13816bd024157bbb7d53dab837b0044a6d9bc ac31b45fc8951763839668488485fda5258d5eab
 States: a short-paid line's item carries the claim sent again and denied as a whole (DN9)
 
@@ -1294,6 +1698,99 @@ that denial is the submission it answered, never a new bill, so the item closes
 as a charge a person removed and is on the owner's report of staff write-offs
 once. A payment reversed or taken back in full carries nothing later: the
 resend's denial is its own item, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+80ea12cc330b069fff78a3b806b4b02cca3f7bac 7c96ad4dc5dfdd7672571b357ec1bd9ec9d1cc01
+Money on the table: a service any of whose EMA claims has no status reached the payer (NA2)
+
+The audit now dates a line never answered as one that reached the payer
+unless every one of its EMA claims is rejected before the payer or never
+sent. Detection's never-answered pass (G8) lists a claim EMA shows with no
+status, or with a status word EMA's dictionary does not know, as a claim
+the payer has, and runs the appeal window past the first-filing limit.
+Before, the audit read only the rejected claim beside it, so the line was
+past its window while its item was still worked.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+7c96ad4dc5dfdd7672571b357ec1bd9ec9d1cc01 8d2519d6e3a221d7a5715251056c87920a666ff7
+Money on the table: an 835 line dated by its service period is read as detection reads it (NA10)
+
+The self-audit now dates an 835 line with no date of service of its own by
+its one-day service period, else its claim's one-day statement, as detection
+does (archive.LINE_DAY_SQL). It does so in the answers it reads, in the
+lines of a check EMA may have left short, and in never posted's line read.
+Such a line now answers its EMA line, and a payment of it that EMA never
+posted is money to post on its own day. Before, the answer was never read,
+so the service was counted as a claim no payer answered. A period of
+several days still names no one day and stays undated, as in detection.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+8d2519d6e3a221d7a5715251056c87920a666ff7 ec4be98bb0bd0d3f6ef1d8e9feefa4fab7686bfb
+Money on the table: a copy of a service its payer answered is counted apart (NA6)
+
+A line no payer answered on one of EMA's claims is now counted apart, never as a gap,
+when another of EMA's claims holds the same service for the same patient, date and code
+and a payer of the same group answered it there: the charge within 2% and the same part
+of the service (26, TC or the whole). It is a balance to take off in EMA, counted with
+EMA's open balance at any age and said in the row's words. Each answered line takes one
+copy, so of two open claims beside one answered, the second (a second service that day)
+stays a gap, as do a line of another charge, one another payer answered and a part the
+other claim did not bill. The rule's docstring now also says how NA3 waits.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+ec4be98bb0bd0d3f6ef1d8e9feefa4fab7686bfb 3f5d6ead54d7bf030ae79028673bbc54ef700284
+Money on the table: a claim item lists the EMA claim it names (NA5)
+
+The self-audit's item index now files an item for a claim no payer answered under the
+EMA claim it names as well as under its own claim id. An EMA claim whose bill is not on
+file (no A/R row, no 835) has its lines keyed by its EMA claim number, so the item
+detection raised for the 837 claim of that service never held them: the line was a gap
+with no item while an item listed it, and a gap named as one no item works when that
+item had expired. A denial or other item that is not about a claim no payer answered
+still holds no such line.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+3f5d6ead54d7bf030ae79028673bbc54ef700284 aad9b04827ca0805a7fa921ea725eb964d16f075
+Money on the table: a line never answered waits by detection's clock (NA3)
+
+The self-audit now works out when a payer's answer is due as detection does: a bill that
+went out (an 837 that is not a void, or the submission date EMA's weekly exports give)
+is due its newest send's answer 30 days after that send, or the payer's time from
+service to answer if later (ema_checks.sent_due, P1 and P2's wait), judged against the
+day the payer's answers are known through (answers_through); a claim EMA alone knows is
+due G8's wait after its first charge, judged against Production's as_of. A line not yet
+due, that no item lists, is counted apart with its dollars as not yet due (a row note,
+never a gap and never dropped). A line due by today whose due day the feeds on file do
+not reach stays a gap with its dollars, named as one the feeds cannot check yet
+(feed_behind), so a stalled feed never hides it. Before, the audit waited the 835s'
+service-to-answer time from EMA's first charge and judged it against today, so a claim
+sent again, sent late or slow to answer was a gap detection would not list yet.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+
+aad9b04827ca0805a7fa921ea725eb964d16f075 0a348cbde803af6ba5895dfbc38ae27afd7ca387
+Money on the table: a line never answered is dated as detection dates its item (NA2)
+
+The self-audit's rule for money never answered now dates each line by the call G8 dates
+its item by (ema_checks.never_answered_dates, with G8's own wait, g8_due): Medicare's
+year from the date of service is firm and moves off a weekend to the payer's own last
+day; a claim first charged after the first-filing limit, or one EMA shows rejected before
+the payer or never sent, ends with the limit; a claim charged on time runs the payer's
+appeal window past the limit, as before. The line is on the table up to the last day its
+item is worked (states.windows), then counted past its window. Before, every line added
+the appeal window to the limit, so these lines stayed gaps for months after their items
+had expired. G8 calls the same helper, with the results it gave before.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN

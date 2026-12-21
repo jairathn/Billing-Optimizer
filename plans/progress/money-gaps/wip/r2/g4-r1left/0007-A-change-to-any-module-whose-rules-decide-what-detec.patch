@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 20:23:15 +0000
-Subject: [PATCH 07/15] A change to any module whose rules decide what
+Subject: [PATCH 07/16] A change to any module whose rules decide what
  detection stores analyses the archive again
 
 A release that changed only how items are ranked (selfcheck), the states' last fallback (hindsight), a person's report in

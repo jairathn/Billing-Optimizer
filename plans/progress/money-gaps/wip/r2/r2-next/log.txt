@@ -1,3 +1,59 @@
+9c808021104a7a11ca72e548240bc44fa5e3767a fe7036552219a476d677770229376bfc032c5f82
+Payments to post: a split check lacks what EMA shows missing before a claim nobody can read
+
+One check sent on two 835s is judged as one, and its items together never come
+to more than the check lacks (NP2). That amount went to the remittance with the
+most money still open. A claim with no EMA claim to read (its link in conflict,
+say) always looks wholly open, so it came first: on a check $40 short, the item
+sent the biller to a claim EMA had posted in full, and the claim EMA shows $40
+short was on no item. The weekly self-audit reads the linked payments first, so
+the same $40 was also a gap no item holds.
+
+What EMA's own claims show missing now comes first on every remittance of the
+check, and only what is left goes to the claims nobody can read. A check whose
+every claim is linked is shared out as before.
+
+Found by the last merge of release 2, where detection's rule and the audit's rule
+for the same check meet for the first time.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+fe7036552219a476d677770229376bfc032c5f82 089b86e02ee9fda99968c14b6c9a974d39a6521f
+Money on the table: a next payer's denied share is one line, whichever payers denied it, held by the item that works it
+
+The merge put a next payer's $0 answers under two reviewed rules: the denials
+row counts a denial of the share on a claim EMA has open (critic-4), and the
+note of the second payer rows counts the rest (SB2, OB2, N3). Four things of
+the note's rules were lost for the denials the other row now counts:
+
+- Two next payers denied the share (N3). Only the newest denial was read, so the
+  $30 went past its window when that payer's window closed, though the other
+  payer's was open for months; the other payer's own item in Work now was no
+  item; and a claim voided to one of them took the other's off the table. Each
+  payer's newest denial is read now. The line is the one an item lists, else the
+  newest whose payer can still be asked, and it is past its window only once
+  every payer's has closed. EMA's write-off of either is the same $30.
+- The denial of the whole claim (N3). Detection makes one item for it: it lists
+  the services nobody paid, names the paid ones apart and is worth the share left
+  on them. The audit read the first list alone, so the share was a gap with no
+  item beside the item worth exactly that much. It holds the share now, and EMA's
+  write-off of it, for the payer that denied the claim only.
+- The blind rule (SB21). "The second payer rule failed" covered every line of a
+  next payer's money, the denials too, once critic-4 made them one. The denial
+  rule lists those, so one no item lists is a gap again, whatever became of the
+  second payer step.
+- Counted once. A share counted apart as withdrawn was in the note as well, and
+  one that is the patient's to pay was in neither once its window had closed. The
+  note leaves out what the denials row counts, and has the rest.
+
+The tests of second_audit's file now run on both of EMA's statuses, and say what
+detection lists since the merge: the first payer's downcode and the claim items
+stand beside a second payer item of their own (SB13, SB10).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 089b86e02ee9fda99968c14b6c9a974d39a6521f 36f069bc4687989f4c5eccfc9c24761061d36cb9
 Tests: a stale decision holds a next payer's line to that payer's last day, and names it after it
 

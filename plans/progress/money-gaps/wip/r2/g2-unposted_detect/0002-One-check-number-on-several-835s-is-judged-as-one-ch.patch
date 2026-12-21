@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 17:52:02 +0000
-Subject: [PATCH 02/20] One check number on several 835s is judged as one
+Subject: [PATCH 02/21] One check number on several 835s is judged as one
  check, and another payer's 835 under it as its own
 
 The billers saw no item when a payer split one check over two 835s and EMA posted only one part, or when two payers

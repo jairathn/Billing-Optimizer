@@ -1,3 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 23:20:05 +0000
+Subject: [PATCH 30/30] Audit: the denial of a whole claim holds a next payer's
+ $0 answer only on the services its item lists (N3)
+
+633d16b1 read the item for a whole claim's denial as working the next payer's $0
+answer on every line of the claim. That item lists only the services nobody paid.
+Where the first payer had paid the 99213 and the next payer denied the claim as a
+whole, the item said "never paid: 11102", and the weekly self-audit's note still
+said the 99213's $30 "has an item or a person's decision". No item names that $30,
+so a wrong denial of it could go unseen.
+
+The note now reads the services the item lists. An item that lists the line, or
+that lists no service at all, works it. One that lists only the claim's other
+lines does not, whatever a person decided on it, and the note asks to check the
+answer. The services are read by the release branch's own reader
+(_whole_services), word for word, so the two branches keep one definition.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                    |  7 ++--
+ remitwatch/selfcheck.py               | 44 ++++++++++++++++++++++--
+ tests/test_audit_second_payer_more.py | 48 ++++++++++++++++++++++++---
+ 3 files changed, 89 insertions(+), 10 deletions(-)
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 7005a1340af72baefbf1b47175a27e6e02d624f6..a517c2a2ccd0ededeade28a4efa39e0f746084ac 100644
 --- a/docs/OPERATIONS.md
@@ -163,3 +190,6 @@ index 3db2d454ac62e8797c66a7bf5ee8070c015e04cd..a64dcd38eac9eca3700fd3330046f7e2
  
  
  # ----------------------------------------------------------------------------- SB21: the second payer step failed, or is older
+-- 
+2.43.0
+
