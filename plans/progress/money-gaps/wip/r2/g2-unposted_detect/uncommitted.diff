@@ -1,59 +1,219 @@
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 3dfb4469b990463979dff82874e8e4c5f4c8bbae..6d07c0ab510fe4ddf5f5d768b8f6564b7fdaefb3 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -123,6 +123,7 @@ UNPOSTED_HIGH = 100_000
+ DIFF_MIN, DIFF_SHARE, SHORT_MIN = 100, 0.005, 2_500
+ OFFSET_DAYS = 60                    # a payer's over- and under-postings this close offset
+ NO_TRACE_COPY_DAYS = 7              # an 835 with no trace this close to another of its payer paying its claims the same is a copy
++ONE_CHECK_DAYS = 7                  # a payer's 835s under one check number, the first and the last this close, are one check
+ # the claims whose money EMA lacks that an item names in its evidence (largest first; the count says how many in all)
+ MISSING_NAMED = 20
+ # PLB reasons by which a payer keeps money it owes (a recovery, a return, a balance carried forward, a levy): a remittance
+@@ -1066,8 +1067,10 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+     hold, taken off the holder's (_held_on_own_bills, the review of this branch, N1). Returns (own, splits):
+     own {transaction key: {'checks': {(check, EMA payer): None, or the only bills a check of another payer's is its own
+     on}, 'posted': cents, 'zero_only': bool, 'split': key or None}} for each payment of such a number; splits {key:
+-    {'members': [transaction keys, oldest first], 'paid', 'posted'}} for the payers with two or more 835s under one
+-    number: one check, judged together (unposted_remits)."""
++    {'members': [transaction keys, oldest first], 'paid', 'posted', 'apart'}} for the payers with two or more 835s under one
++    number: one check, judged together (unposted_remits). 'apart': their first and last day, when more than ONE_CHECK_DAYS
++    lie between them: the payer used one number for several payments (a placeholder, say), and the item says so (the review
++    of this branch, L4); None for one check. A key of punctuation alone is no number: its 835s are never one check."""
+     by_key: dict[str, list] = defaultdict(list)
+     for r in rows:
+         if r[-1]:
+@@ -1146,10 +1149,12 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+             cs = mine.get(f) or {}
+             posted = sum(x[0] for x in cs.values())
+             n_rows, n_zero = sum(x[1] for x in cs.values()), sum(x[2] for x in cs.values())
+-            split = f"{k}|{f}" if len(v) > 1 else None
++            split = f"{k}|{f}" if len(v) > 1 and _tail(k) else None         # punctuation alone is no number they share (L4)
+             if split:
++                days = sorted(str(r[1] or "")[:10] for r in v)
+                 splits[split] = {"members": [r[0] for r in sorted(v, key=lambda r: (r[1] or "", r[0]))],
+-                                 "paid": sum(int(r[5] or 0) for r in v), "posted": posted}
++                                 "paid": sum(int(r[5] or 0) for r in v), "posted": posted,
++                                 "apart": (days[0], days[-1]) if (_days(days[0], days[-1]) or 0) > ONE_CHECK_DAYS else None}
+             for r in v:
+                 own[r[0]] = {"checks": {c: frozenset(only[f][c]) if c in only[f] else None for c in cs}, "posted": posted,
+                              "zero_only": n_rows > 0 and n_rows == n_zero, "split": split}
+@@ -1318,8 +1323,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+     # an 835 with no trace number (NP10: TRN02 is required, so a malformed file, but its money is real): no EMA check can be
+     # its, so it is judged by its claims alone (K8), and listed only for what claims EMA has a claim for lack. What another
+     # 835 of the payer carries too (a copy, or another version: the store hides one only by its trace) is counted apart,
+-    # never judged twice
+-    blank = {r[0] for r in rows if not str(r[7] or "").strip()}
++    # never judged twice. A trace of punctuation alone ("---") names nothing either (the review of this branch, L4)
++    blank = {r[0] for r in rows if not _tail(r[7])}
+     copies, copied = _no_trace_copies(conn, rows, blank) if blank else ({}, {})
+     others = {r[0]: (str(r[1] or "")[:10], None if r[0] in blank else _tail(r[7])) for r in rows} if copied else {}
+     copies_of: dict[str, list] = defaultdict(list)      # an 835 -> its copies: what a person did on theirs comes to its item
+@@ -1344,7 +1349,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             unmatched, ema, zero_only = True, None, False
+         sh = own.get(tk)
+         split = splits.get(sh["split"]) if sh and sh.get("split") else None
+-        if sh is not None:
++        if sh is not None and tk not in blank:
+             zero_only = sh["zero_only"]
+             if split is None:
+                 # the only payment of its payer under a number another payer's 835 carries too: the checks of its own payer
+@@ -1656,7 +1661,11 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             summary["offset_n"] += 1
+             summary["offset_cents"] += d["diff"] - accounted - moved - unlinked - d["left"]
+         left = d["left"]
+-        of_n = f", one of {len(splits[d['split']]['members'])} remittances under this number" if d.get("split") else ""
++        of_n = ""
++        if d.get("split"):
++            n = len(splits[d["split"]]["members"])
++            of_n = (f", a number this payer used on {n} remittances" if splits[d["split"]]["apart"] else
++                    f", one of {n} remittances under this number")
+         svc0 = min(d["svcs"]) if d["svcs"] else None
+         claim = {"transaction_key": d["tk"], "payment_date": d["paid_on"], "payer_name": d["payer"], "payer_group": d["grp"],
+                  "payer_kind": d["kind"], "patient_control_number": d["pcns"][0] if len(d["pcns"]) == 1 else None,
+@@ -1681,6 +1690,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             sp = splits[d["split"]]
+             # one check of the payer on several remittances: the drawer says so, with what the check paid and EMA holds
+             ev["shared_check"] = {"remittances": len(sp["members"]), "paid_cents": sp["paid"], "ema_posted_cents": sp["posted"]}
++            if sp["apart"]:
++                # a number the payer used for payments weeks or months apart (a placeholder, say): not one check (L4)
++                ev["shared_check"]["first"], ev["shared_check"]["last"] = sp["apart"]
+             if moved:
+                 ev["shared_check"]["on_other_claims_cents"] = moved
+         j = d.get("judged")
 diff --git a/remitwatch/story.py b/remitwatch/story.py
-index a84e48dda473149005c3e0d76a79300b5484e486..86e0a4e690d6d265c9161b03c21346c004bd5ac3 100644
+index 86e0a4e690d6d265c9161b03c21346c004bd5ac3..40b5bf38437dee66eeebcd915481acf83373a838 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -4037,19 +4037,24 @@ _EXPLAINED = (("taken_back", "taken back by the payer since"), ("elsewhere", "po
- 
- def _short_gap(f: dict, ev: dict, payer: str) -> str | None:
-     """Why a payment EMA posted short is short by less than what its claims paid less what EMA holds under it: what its
--    claims explain ('claims_explained_cents') and what EMA holds under another check of the payer ('offset_cents'), so the
--    figures reconcile to the cent (the release review of 14 Dec 2026: 'paid $500.00, EMA holds $150.00: $150.00 short'
--    left $200 unexplained). The words after 'EMA holds $X under it', or None when nothing explains part of it (or the
--    evidence does not add up, an older item: its words stay as they were)."""
-+    claims explain ('claims_explained_cents'), what EMA holds under another check of the payer ('offset_cents') and, on a
-+    check that came on several remittances, on the other ones' claims ('on_other_claims_cents'), so the figures reconcile
-+    to the cent (the release review of 14 Dec 2026: 'paid $500.00, EMA holds $150.00: $150.00 short' left $200
-+    unexplained). The words after 'EMA holds $X under it', or None when nothing explains part of it (or the evidence does
-+    not add up, an older item: its words stay as they were)."""
-     diff = int(ev.get("claim_paid_cents") or 0) - int(ev.get("ema_posted_cents") or 0)
-     short = int(f.get("shortfall_cents") or 0)
-     explained = max(0, int(ev.get("claims_explained_cents") or 0))
-     off = max(0, int(ev.get("offset_cents") or 0))
-+    sc = ev.get("shared_check") if isinstance(ev.get("shared_check"), dict) else {}
-+    moved = max(0, int(sc.get("on_other_claims_cents") or 0))
-     ob = ev.get("outside_box") if isinstance(ev.get("outside_box"), dict) else {}
--    outside = max(0, min(int(ob.get("cents") or 0), diff - explained - off - short))    # NP6: claims the report cannot show
--    if not (explained or off or outside) or diff != explained + off + outside + short:
-+    outside = max(0, min(int(ob.get("cents") or 0), diff - explained - off - moved - short))    # NP6: claims the report cannot show
-+    if not (explained or off or outside or moved) or diff != explained + off + outside + moved + short:
+@@ -3999,13 +3999,21 @@ def _shared_check_words(ev: dict, payer: str, left: Any = None) -> str | None:
+     catalog's NP2): what the check paid in all and what EMA holds under the number, so the poster posts this remittance's
+     part under the same number. With `left` (a payment EMA never posted, whose step names no claim), what of it EMA holds
+     on the other remittances' claims is said too, to move rather than post again (a payment posted short names it in its
+-    claims' steps). None for any other payment."""
++    claims' steps). Remittances weeks or months apart ('first' and 'last') are not one check: the payer used one number for
++    several payments (a placeholder, say), so the words say that, and that the deposit is found by its date and amount (the
++    review of the unposted work, L4). None for any other payment."""
+     sc = ev.get("shared_check")
+     if not isinstance(sc, dict) or not sc.get("remittances"):
+         return None
+-    words = (f"This check number came on {sc['remittances']} remittances from {payer}: together they paid {usd(sc.get('paid_cents'))}, "
+-             f"and EMA holds {usd(sc.get('ema_posted_cents'))} under the number. What is listed here is what this remittance's "
+-             "claims lack: post it under the same number.")
++    if sc.get("first") and sc.get("last"):
++        words = (f"The payer used this number on {sc['remittances']} remittances, from {day(sc['first'])} to {day(sc['last'])}, so the "
++                 f"number alone does not say which payment this is. Together they paid {usd(sc.get('paid_cents'))}, and EMA holds "
++                 f"{usd(sc.get('ema_posted_cents'))} under the number. What is listed here is what this remittance's claims lack: find "
++                 "its deposit by its date and amount, and post it under the same number.")
++    else:
++        words = (f"This check number came on {sc['remittances']} remittances from {payer}: together they paid {usd(sc.get('paid_cents'))}, "
++                 f"and EMA holds {usd(sc.get('ema_posted_cents'))} under the number. What is listed here is what this remittance's "
++                 "claims lack: post it under the same number.")
+     if left is not None and sc.get("on_other_claims_cents"):
+         words += (f" EMA holds {usd(sc['on_other_claims_cents'])} of this remittance's money on the other remittances' claims, more "
+                   f"than they were paid: move that to this remittance's claims, then post the {usd(left)} left.")
+@@ -4054,7 +4062,9 @@ def _short_gap(f: dict, ev: dict, payer: str) -> str | None:
          return None
      bits = []
-+    if moved:
-+        bits.append(f"EMA holds {usd(moved)} on the claims of this check's other remittances, more than they were paid")
+     if moved:
+-        bits.append(f"EMA holds {usd(moved)} on the claims of this check's other remittances, more than they were paid")
++        bits.append(f"EMA holds {usd(moved)} on the claims of "
++                    + ("the payer's other remittances under this number" if sc.get("first") else "this check's other remittances")
++                    + ", more than they were paid")
      if outside:
          bits.append(f"{usd(outside)} is on claims for services before EMA's Production report starts, which RemitWatch cannot check")
      if explained:
 diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
-index e719298d7cdeb6d34be819c6150dcc60751fd5a0..13c0a8eafec43b67c4250f01943fd5400ab58bf5 100644
+index 81551948261fe99ec362f7c75fe2d517f6e11b68..3c49ce3a9ead5fb50c3ca60961b24d6eec0984f9 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -217,6 +217,19 @@ def test_a_split_check_whose_money_ema_put_on_the_other_claim_lists_only_what_th
-     assert d["expected"] == 3000 and "Only $30.00 is left to post" in d["text"], d["text"]
+@@ -538,6 +538,90 @@ def test_a_second_payers_share_ema_posted_under_another_number_is_posted_whateve
+     assert said(store, a) == [] and said(store, b) == []
  
  
-+def test_the_drawer_of_a_split_check_posted_short_adds_up_when_some_of_its_money_is_on_another_claim(world, tmp_path):
-+    """L1 (the review of this branch). The same check: the second 835 paid $80, EMA holds $30 on its claim, and the item is
-+    $30. The drawer said "paid $80.00, and EMA holds $30.00 under it: $30.00 short", with $20 nowhere: the $20 EMA holds on
-+    the first 835's claim, more than it was paid. The sentence now names it, so the figures add up to the listed amount."""
++def _placeholder(store, *when):
++    """The payer's 835s under the placeholder number 000000, one for each day of `when` (claim 1 $100, claim 2 $80, claim 3
++    $70, each for a service two weeks before). EMA posted every one under the number but the last."""
++    tks, rows, ar = [], [later()], []
++    for i, day in enumerate(when):
++        n, paid, svc = i + 1, (100, 80, 70)[i], day - dt.timedelta(days=14)
++        who = {} if n == 1 else {"last": F.x12_name(i)[0], "first": F.x12_name(i)[1]}
++        tks.append(remit(store, trace="000000", paid_on=day.isoformat(),
++                         claims=[{"pcn": F.claim_id(n), **who,
++                                  "lines": [ln("99213", 150, paid, [("CO", "45", 150 - paid)], svc=svc.isoformat())]}]))
++        rows.append(charge(F.link_no(n), patient=i, svc=svc))
++        ar.append(F.ar_row(claim=F.claim_id(n), link=F.link_no(n), patient=i, svc=svc, current=0, aging=D(2026, 4, 25)))
++        if n < len(when):
++            rows.append(pay(F.link_no(n), "000000", paid, patient=i, svc=svc, posted=day + dt.timedelta(days=6)))
++    return tks, rows, ar
++
++
++def test_remittances_months_apart_under_one_number_are_not_called_one_check(world, tmp_path):
++    """L4 (the review of this branch). The payer sent the placeholder number 000000 on three remittances of three months,
++    and EMA never posted the last one's $70. Its item read "one of 3 remittances under this number", and its step "this
++    check number came on 3 remittances", as if they were one check. The title now says the payer used the number on 3
++    remittances; the step gives their first and last day, and says to find the deposit by its date and amount."""
 +    store, lg = world
-+    a, b, rows, ar = _split(store, {1: 120, 2: 30})
++    tks, rows, ar = _placeholder(store, D(2026, 1, 20), D(2026, 2, 17), D(2026, 3, 20))
 +    load(store, lg, tmp_path, rows, ar)
 +    run(store)
-+    d = _drawer(store, listed(store, b)[0], "2026-05-03")
-+    assert "$50.00 less. Of that, EMA holds $20.00 on the claims of this check's other remittances" in d["text"], d["text"]
-+    assert "$30.00 short" in d["text"] and "EMA holds $30.00 under it: $30.00 short" not in d["text"], d["text"]
++    assert [got(store, tk) for tk in tks] == [[], [], [("post_payment", 7000)]], [said(store, tk) for tk in tks]
++    f = listed(store, tks[2])[0]
++    assert "(trace ending 0000, a number this payer used on 3 remittances)" in f["title"], f["title"]
++    d = _drawer(store, f, "2026-05-03")
++    assert "used this number on 3 remittances, from Jan 20, 2026 to Mar 20, 2026" in d["text"], d["text"]
++    assert "by its date and amount" in d["text"] and "came on 3 remittances" not in d["text"], d["text"]
++    assert d["expected"] == 7000 and "$250.00" in d["text"] and "$180.00" in d["text"], d["text"]
 +
 +
- def test_a_split_check_whose_money_ema_put_on_the_other_claim_says_to_move_it_when_none_is_under_this_part(world, tmp_path):
-     """EMA posted $150 under the number, all on claim 1 (paid $100): the check lacks $30, and $50 of claim 2's money sits on
-     claim 1. Claim 2's item is $30, and its step says to move the $50 and post the $30 left, never to post all $80."""
++def test_remittances_of_one_week_under_one_number_are_still_called_one_check(world, tmp_path):
++    """L4's guard: a check whose remittances come within a week of one another is still one check, in the words as before."""
++    store, lg = world
++    tks, rows, ar = _placeholder(store, D(2026, 3, 13), D(2026, 3, 20))
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert [got(store, tk) for tk in tks] == [[], [("post_payment", 8000)]], [said(store, tk) for tk in tks]
++    f = listed(store, tks[1])[0]
++    assert "(trace ending 0000, one of 2 remittances under this number)" in f["title"], f["title"]
++    d = _drawer(store, f, "2026-05-03")
++    assert "came on 2 remittances" in d["text"] and "used this number" not in d["text"], d["text"]
++
++
++def test_a_trace_of_punctuation_alone_is_no_trace_number(world, tmp_path):
++    """L4: an 835 whose trace is "---" named no number to look for, and its title said so ("no trace number"), while the rest
++    of its item treated it as a check with a number: listed for all it paid, "post it under that trace". It is judged as one
++    with no trace (NP10): listed for claim 1, which EMA has a claim for, and the step says to find the deposit by its date."""
++    store, lg = world
++    tk = remit(store, trace="---", paid_on="2026-03-20", claims=[_cl(1, 90), _cl(2, 70)])
++    load(store, lg, tmp_path, [charge(F.link_no(1)), later()], pairs(1))
++    run(store)
++    assert got(store, tk) == [("post_payment", 9000)], said(store, tk)
++    f = listed(store, tk)[0]
++    assert "(no trace number)" in f["title"], f["title"]
++    d = _drawer(store, f, "2026-05-03")
++    assert "the 835 carries no trace number" in d["text"] and "under that trace" not in d["text"], d["text"]
++    assert "$70.00 on claims RemitWatch finds no EMA claim for" in d["text"], d["text"]
++    s = summary(store)
++    assert (s["n"], s["cents"], s["no_trace_n"], s["no_trace_cents"]) == (1, 9000, 1, 7000), s
++
++
++@pytest.mark.parametrize("ema_posted_a", [False, True], ids=["ema_posted_neither", "ema_posted_the_first"])
++def test_two_835s_whose_trace_is_the_same_punctuation_are_not_one_check(world, tmp_path, ema_posted_a):
++    """L4's other half: two 835s with the trace "---" share no number, so they are not one check either. Each is listed for its
++    own claim, with no word on a shared number. One EMA posted, under the "---" a person typed there, is not listed."""
++    store, lg = world
++    a = remit(store, trace="---", paid_on="2026-03-20", claims=[_cl(1, 90)])
++    b = remit(store, trace="---", paid_on="2026-03-24", claims=[_cl(2, 70)])
++    rows = [charge(F.link_no(1)), charge(F.link_no(2), patient=1), later()]
++    rows += [pay(F.link_no(1), "---", 90)] if ema_posted_a else []
++    load(store, lg, tmp_path, rows, pairs(1) + pairs(2, patient=1))
++    run(store)
++    assert (got(store, a), got(store, b)) == ([] if ema_posted_a else [("post_payment", 9000)], [("post_payment", 7000)]), \
++        (said(store, a), said(store, b))
++    for tk in (b,) if ema_posted_a else (a, b):
++        f = listed(store, tk)[0]
++        assert "remittances" not in f["title"] and "shared_check" not in json.loads(f["evidence"]), f["title"]
++
++
+ # ----------------------------------------------------------------------------------- NP10: an 835 with no trace number
+ def _no_trace(store, trace="", *, claim=1, paid=90, method="ACH", deposit=None, paid_on="2026-03-20"):
+     return remit(store, trace=trace, paid_on=paid_on, method=method, deposit=deposit,

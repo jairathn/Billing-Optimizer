@@ -12,19 +12,20 @@ ended (the item itself had expired, as it should).
 The window now reads the payer's own remittance: the one whose check EMA
 posted that day, else the bill's newest answer of the payer that denied, on
 or before EMA's posting. A second payer's answer never dates the first
-payer's denial, nor another company's. EMA's name for the payer decides
-where no remittance is on file. Only the window changes: what the line is
-worth stays as it was.
+payer's denial, nor another company's. Where no remittance is on file the
+plan EMA's claim names decides: a denial posted under the company's general
+name is that plan's denial, not a next payer's. Only the window changes:
+what the line is worth stays as it was.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
 ---
- remitwatch/selfcheck.py               |  56 ++++++++++++---
- tests/test_audit_gaps_with_no_item.py | 100 +++++++++++++++++++++++++-
- 2 files changed, 145 insertions(+), 11 deletions(-)
+ remitwatch/selfcheck.py               |  60 ++++++++++++--
+ tests/test_audit_gaps_with_no_item.py | 113 +++++++++++++++++++++++++-
+ 2 files changed, 163 insertions(+), 10 deletions(-)
 
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index c1108889e73542e002284a671e205ec6cb34a956..91274f8506d28f71de1b817decd205ca4ada550b 100644
+index c1108889e73542e002284a671e205ec6cb34a956..0009d7bddefb5e492dc7a7e6b7119a87b64db7c3 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -6519,6 +6519,38 @@ class _Facts:
@@ -66,17 +67,26 @@ index c1108889e73542e002284a671e205ec6cb34a956..91274f8506d28f71de1b817decd205ca
      def patient_share(self, key: tuple, group: str) -> int:
          """What a payer group's answers to a service put on the patient's share (PR 1-3, a reversal's own taken back), as
          the run's 835 table keys it: the patient's to pay, never the payer's."""
-@@ -7056,7 +7088,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7026,6 +7058,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+     claim EMA shows voided (its newest status) while its charge stays, with no item that holds it, is counted apart
+     (voided: its count, its usual payment and the charge of one no usual payment sizes), never a gap with no item and
+     never dropped."""
++    from .detect import payer_company
+     from .ema_checks import _same_payer
+ 
+     def reached(e: dict) -> bool:
+@@ -7056,6 +7089,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
          by = facts.denier(key, e["den_first"])
          dgrp, dkind = facts.group_of(by)
          second_medicaid = False
--        if dgrp and not _same_payer(dgrp, grp):
-+        next_payer = bool(dgrp) and not _same_payer(dgrp, grp)      # a payer after the claim's first one denied it
-+        if next_payer:
++        # the claim's payer as EMA names it, and whether another company than its own denied the line. EMA often posts a
++        # company's plan's denial under the company's general name: one payer, whose plan the claim names
++        on_claim = (grp, kind, {"plan": plan, "payer_name": payer})
++        next_payer = bool(dgrp) and not _same_payer(dgrp, grp) and payer_company(dgrp) != payer_company(grp)
+         if dgrp and not _same_payer(dgrp, grp):
              sgrp, skind = facts.group_of(e.get("second"))
              # Medicaid, the second payer on file, denied the share the first payer left: it owes nothing beyond its own
-             # rate (the answer key's R3). Detection's C5 leaves out every such line whatever that rate (second_payer_medicaid)
-@@ -7097,11 +7130,19 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7097,11 +7134,21 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
          # payer's when no reason names one), is matched exactly to an 835 that answered the service (its own line, or the
          # same patient's under another bill), the newest of two such answers as the denial rule dates a service; another
          # payer's 835 posted that day (a supplement's crossover) never dates it; EMA's posting otherwise
@@ -92,16 +102,18 @@ index c1108889e73542e002284a671e205ec6cb34a956..91274f8506d28f71de1b817decd205ca
 +        # the same service under the bill of the 835 EMA posted on the line (its A/R names another claim id): never another
 +        # patient's line on the same check
 +        alt_bills = sorted({b for b, _p, _d, same, _py in posted.get(key, ()) if same and b != key[0]})
-+        # the window is the plan's that denied, as its own remittance names it (EMA files a company's plans under one name),
-+        # and EMA's name for the payer where no remittance of it is on file. Only the window: the usual payment stays EMA's
++        # the window is the plan's that denied, as its own remittance names it (EMA files a company's plans under one name);
++        # where no remittance of it is on file, the plan EMA's claim names, or the next payer by EMA's name for it. Only
++        # the window: the usual payment stays that of the name the denial was posted under
 +        wgrp, wkind, who_denied = facts.denied_by(key, (key[0], *alt_bills), grp, payer, str(e["den_first"])[:10], matched,
-+                                                  next_payer) or (grp, kind, {"plan": plan, "payer_name": payer})
++                                                  next_payer) or ((grp, kind, {"plan": plan, "payer_name": payer}) if next_payer
++                                                                  else on_claim)
 +        deadline = _appeal_end(wgrp, wkind, answered, key[1], **_rule_facts(
 +            **who_denied, carc=top[0] if len(top) == 1 else None, paid=e["ins_paid"] > 0))
          if not deadline or amount <= 0:
              continue
          if not usual and r835 > int(e["ins_paid"]):
-@@ -7115,9 +7156,6 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7115,9 +7162,6 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
          cents = max(0, min(amount, int(usual) - max(0, got) - moved)) if usual else 0
          if usual and cents <= 0:
              continue
@@ -112,7 +124,7 @@ index c1108889e73542e002284a671e205ec6cb34a956..91274f8506d28f71de1b817decd205ca
          # held as every reader of the audit reads the line (_line_entries): a whole claim's denial item holds it too, and
          # the owner's G2211 question its payer's G2211
 diff --git a/tests/test_audit_gaps_with_no_item.py b/tests/test_audit_gaps_with_no_item.py
-index 046a128ca80fc646e0e3e7872c3fe2ab143a7ff7..9cc74d65957cb20401e2a1894fe977606a763ae8 100644
+index 046a128ca80fc646e0e3e7872c3fe2ab143a7ff7..80d856eb8ba77aaab0f8d3f839cde0e68dae4d5c 100644
 --- a/tests/test_audit_gaps_with_no_item.py
 +++ b/tests/test_audit_gaps_with_no_item.py
 @@ -8,7 +8,9 @@ read it right. Each rule here is the audit reading such a line as the lists do:
@@ -135,7 +147,7 @@ index 046a128ca80fc646e0e3e7872c3fe2ab143a7ff7..9cc74d65957cb20401e2a1894fe97760
  from tests.test_selfcheck import ema_line, remit  # noqa: E402
  
  SVC = "2026-09-20"
-@@ -276,3 +278,97 @@ def test_a_first_payer_that_cut_a_later_procedure_is_not_a_takeback(kind):
+@@ -276,3 +278,110 @@ def test_a_first_payer_that_cut_a_later_procedure_is_not_a_takeback(kind):
      back(c, "ZZ00T0063C001", "2026-10-28", "99213", 150, 44, cut)
      assert takebacks(kind) == {f"ZZ00T0062|{SVC}|99213": 4600, f"ZZ00T0063|{SVC}|99213": 9000}
      assert apart(kind) == {"repriced_n": 1, "repriced_cents": 4600}
@@ -233,6 +245,19 @@ index 046a128ca80fc646e0e3e7872c3fe2ab143a7ff7..9cc74d65957cb20401e2a1894fe97760
 +        refused(c, n, "2026-05-10", cfi="16", status=status)
 +        off(c, n, group="Testcare Health", kind="other", payer="TESTCARE HEALTH", secondary_payer="Blue Cross Test", reasons=by_blue)
 +    assert windows(kind) == {"ZZ00T0093": "2028-05-20"}
++
++
++def test_one_companys_two_names_in_ema_are_one_payer(kind):
++    """EMA's claim names the company's Medicare Advantage plan, and its denial is posted under the company's general name:
++    one payer, never a next one. The plan's window decides by the plan's remittance (bill 94), and by EMA's own claim where
++    no remittance is on file (95). A denial posted in September (96) is still inside it."""
++    c = kind.conn
++    usual(c, **BC)
++    plan = dict(group="Anthem Medicare Advantage", kind="medicare_advantage", payer="BLUE CROSS MEDICARE ADVANTAGE TEST")
++    refused(c, 94, "2026-05-10", cfi="16")
++    for n, day in ((94, POSTED), (95, POSTED), (96, "2026-09-20")):
++        off(c, n, posted=day, reasons=(("CO", "197", "other", "BLUE CROSS TEST", 15000, day),), **plan)
++    assert windows(kind) == {"ZZ00T0096": "2027-01-18"}
 -- 
 2.43.0
 

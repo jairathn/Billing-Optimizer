@@ -1,5 +1,19 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 2cdfd26c60dd6dcfa23661bed05961d9141ef2d6..5bfb1d2036152e71421b38bfb58c660d56ccd15e 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -810,6 +810,9 @@ dropped.
+   item. The second payer's payment of the whole claim's share in one posting on another line of the claim settles the
+   line, as the item closes: that line's credit covers what this line shows open, and the claim has nothing open. A
+   credit the second payer did not make (the first payer's duplicate payment, the patient's overpayment) settles nothing.
++  The payment must also be large enough for both lines: the share the first payer left on the line it was posted on (less
++  what the patient paid and EMA wrote off there), and what this line shows open. A payment of that other line's own
++  share, beside the first payer's duplicate payment, settles nothing either: the item stays in Work now and is counted.
+   Another payer's payment on the patient's other EMA claim for the same date and code (a second claim EMA keeps apart),
+   posted on or after the first payer's payment, answers the line, as detection reads it. The patient is the same name
+   and date of birth together: a payment to another patient of the same name answers nothing. Only an item that asks
 diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
-index f392426cb903dbd3f25f8f9459d20b98a19f2c73..2345d1e27f2f56988fb1db4f0f5e81a1231e84be 100644
+index f392426cb903dbd3f25f8f9459d20b98a19f2c73..03b32ec107c5d4753df16c04dac79b75b23afb1d 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
 @@ -354,6 +354,25 @@ def _same_payer_named(group: Any, name: Any, other: Any) -> bool:
@@ -10,15 +24,15 @@ index f392426cb903dbd3f25f8f9459d20b98a19f2c73..2345d1e27f2f56988fb1db4f0f5e81a1
 +    """What one line of a claim needed from the next payer for itself, in cents: the share the first payer's answers left on
 +    it, less what EMA shows the patient paid there (`pat_paid`) and what EMA wrote off there beyond the first payer's own
 +    write-down (`written`: contractual and not; the next payer's own, a person's). answers: the first payer's own 835
-+    answers to the line, as (day, claim status, the share it left, its own write-down), a reversal's below zero: a reversal
-+    takes its answer's share back, and an answer sent twice left its share once (never more than one day's answers left). 0
-+    where no remittance answers the line. A next payer's posting on the line pays another line's share only with what is
-+    over this need (states._second_paid_on_claim, selfcheck._paid_on_claims_other_line)."""
++    answers to the line, as (day, claim status, charge, paid, the share it left), a reversal's below zero: a reversal takes
++    its answer's share back, and an answer sent twice left its share once (never more than one day's answers left). 0 where
++    no remittance answers the line. A next payer's posting on the line pays another line's share only with what is over
++    this need (states._second_paid_on_claim, selfcheck._paid_on_claims_other_line)."""
 +    share = own = 0
 +    days: Counter = Counter()
-+    for day, status, left, down in answers:
++    for day, status, charge, paid, left in answers:
 +        share += int(left or 0)
-+        own += int(down or 0)
++        own += int(charge or 0) - int(paid or 0) - int(left or 0)      # what the remittance neither paid nor left
 +        if status != "22":
 +            days[day] += int(left or 0)
 +    share = min(share, max(days.values(), default=0))
@@ -29,7 +43,7 @@ index f392426cb903dbd3f25f8f9459d20b98a19f2c73..2345d1e27f2f56988fb1db4f0f5e81a1
      if not d:
          return default
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 644d568ae0551a4b595097ff95cdd544d62160f5..adceb982b2e2181ad09c4e9429cc485cb7cc05a5 100644
+index 644d568ae0551a4b595097ff95cdd544d62160f5..4a62e7fb87394bb717f3718789a3a82a90871cda 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -7247,24 +7247,31 @@ def _first_paid_on(ans: list, own_group: Any, own_kind: Any) -> str | None:
@@ -73,7 +87,7 @@ index 644d568ae0551a4b595097ff95cdd544d62160f5..adceb982b2e2181ad09c4e9429cc485c
          for svc, cpt, payer, grp, c, posted in conn.execute(
                  """SELECT svc, cpt, payer, payer_group, COALESCE(ins_paid, 0), posted FROM ema_line_payments
                     WHERE link = ? AND COALESCE(ins_paid, 0) > 0""", (lk,)):
-@@ -7281,7 +7288,25 @@ def _paid_on_claims_other_line(conn: sqlite3.Connection, links: list, key: tuple
+@@ -7281,7 +7288,24 @@ def _paid_on_claims_other_line(conn: sqlite3.Connection, links: list, key: tuple
                  cents += int(c)
      mine = sum(max(0, v) for k, v in bal.items() if k in own)
      credit = -sum(min(0, v) for k, v in bal.items() if k in paid_on)
@@ -89,18 +103,17 @@ index 644d568ae0551a4b595097ff95cdd544d62160f5..adceb982b2e2181ad09c4e9429cc485c
 +    the line's bill or the bill of the claim it was entered again for (`named`), less what the patient paid on it and what
 +    EMA wrote off there beyond the first payer's own write-down."""
 +    from .ema_checks import next_payer_need
-+    said = []
-+    for b in sorted({k[0] for k in named}):
-+        for d, _p, st, py, cfi, sh, lk in facts.second_answers((b, at[1], at[2])):
-+            if _own_payer(*_group_kind(py, cfi), e["group"], e["kind"]):
-+                (down,) = facts.conn.execute("""SELECT SUM(amount_cents) FROM adjustments WHERE line_key = ?
-+                                                AND group_code <> 'PR'""", (lk,)).fetchone()
-+                said.append((d, st, sh, down))
++    if not facts.has_835:
++        return 0
++    said = [r[2:] for b in sorted({k[0] for k in named}) for r in facts.conn.execute(
++                """SELECT s.payer, s.cfi, s.paid_on, s.st, s.charge, s.paid, COALESCE(p.snb, 0) FROM temp.sc_svc s
++                   LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key WHERE s.bill = ? AND s.svc = ? AND s.code = ?""", (b, at[1], at[2]))
++            if _own_payer(*_group_kind(r[0], r[1]), e["group"], e["kind"])]
 +    return next_payer_need(said, (facts.ema.get((named[0][0], at[1], at[2])) or {}).get("pat_paid"), written)
  
  
  def _paid_for_person(conn: sqlite3.Connection, persons: set, links: list, key: tuple, own_group: Any, own_kind: Any,
-@@ -7483,7 +7508,7 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7483,7 +7507,7 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
          if _same_payer(sgrp, own_group) or any(p > 0 and st in ("1", "19") and _same_payer(sgrp, _group_kind(py, cfi)[0])
                                                 for _d, p, st, py, cfi, _pr, _lk in ans):
              continue
@@ -110,7 +123,7 @@ index 644d568ae0551a4b595097ff95cdd544d62160f5..adceb982b2e2181ad09c4e9429cc485c
              # as the state closes detection's item done (states._second_paid_on_claim)
              continue
 diff --git a/remitwatch/states.py b/remitwatch/states.py
-index be6762227be570808f9dc3bff46a94ecb587ccde..dab01f2b1a6ca1f154c74478510d6c233abc6684 100644
+index be6762227be570808f9dc3bff46a94ecb587ccde..d9890d59445f75c7241ef0745a877173f318aef3 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
 @@ -946,6 +946,9 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
@@ -156,20 +169,19 @@ index be6762227be570808f9dc3bff46a94ecb587ccde..dab01f2b1a6ca1f154c74478510d6c23
      e = fx["ema"]
      lines = e.get("claim_lines") or []
      own = {(ln["link"], ln["svc"], ln["cpt"]) for ln in e["lines"]}
-@@ -7857,7 +7867,18 @@ def _second_paid_on_claim(fx: dict, second: Any, since: str) -> dict | None:
+@@ -7857,7 +7867,17 @@ def _second_paid_on_claim(fx: dict, second: Any, since: str) -> dict | None:
      credit = -sum(min(0, ln["balance"]) for ln in lines if (ln["link"], ln["svc"], ln["cpt"]) in on)
      whole = sum(ln["balance"] for ln in lines)
      cents = sum(p["cents"] for p in pays)
 -    if mine <= 0 or credit < mine or whole > 0 or cents < mine:
 +    if mine <= 0 or credit < mine or whole > 0:
 +        return None
-+    # the first payer's own answers to the bill's services, as (day, status, the share it left, its own write-down)
++    # the first payer's own answers to the bill's services, as (day, status, charge, paid, the share it left)
 +    said: dict[tuple, list] = {}
 +    for x in fx["r835"].get("bill_rows") or []:
 +        if _same_payer(row_group(x)[0], fx["item"].get("payer_group")):
-+            said.setdefault((x["svc"], x["ocode"] or x["code"]), []).append(
-+                (x["date"], x["status"], sum(a for g, rc, a in x["adj"] if g == "PR" and rc in SHARE_CODES + ("187",)),
-+                 sum(a for g, _rc, a in x["adj"] if g != "PR")))
++            share = sum(a for g, rc, a in x["adj"] if g == "PR" and rc in SHARE_CODES + ("187",))
++            said.setdefault((x["svc"], x["ocode"] or x["code"]), []).append((x["date"], x["status"], x["charge"], x["paid"], share))
 +    need = sum(next_payer_need(said.get((ln["svc"], ln["cpt"]), ()), ln["pat_paid"], ln["written"]) for ln in lines
 +               if (ln["link"], ln["svc"], ln["cpt"]) in on)
 +    if cents - need < mine:
@@ -177,10 +189,10 @@ index be6762227be570808f9dc3bff46a94ecb587ccde..dab01f2b1a6ca1f154c74478510d6c23
      p0 = pays[0]
      codes = sorted({str(p["cpt"]) for p in pays if p.get("cpt")}) or ["other"]
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
-index 7e29572432479092c14db599076ab14154623452..a6d67a360d99b3f0e8d495f8b09e8f1835bcd2ff 100644
+index 7e29572432479092c14db599076ab14154623452..6d0282efb3e2b9afa5eeb77477e412c6ab6e4973 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
-@@ -1450,6 +1450,80 @@ def test_OB3_the_supplements_lump_on_the_other_line_is_done_on_both_sides(w):
+@@ -1450,6 +1450,133 @@ def test_OB3_the_supplements_lump_on_the_other_line_is_done_on_both_sides(w):
      assert got == EMPTY, got
  
  
@@ -196,14 +208,15 @@ index 7e29572432479092c14db599076ab14154623452..a6d67a360d99b3f0e8d495f8b09e8f18
 +    assert lines(kind.conn) == one("ZZ00T0016|2026-03-02|99213", "gap", 3000, "2026-05-31")
 +
 +
-+@pytest.mark.parametrize("case", ["first_payers_duplicate_beside_it", "its_own_write_down", "a_write_off_in_ema", "patient_paid_the_other",
-+                                  "the_other_answered_twice", "the_other_reversed_and_paid_again", "a_deductible_with_no_payment",
-+                                  "no_835_of_the_other"])
++@pytest.mark.parametrize("case", ["first_payers_duplicate_beside_it", "its_own_write_down", "its_own_835_of_the_other", "a_write_off_in_ema",
++                                  "patient_paid_the_other", "the_other_answered_twice", "the_other_reversed_and_paid_again",
++                                  "a_deductible_with_no_payment", "no_835_of_the_other"])
 +def test_N2_the_second_payers_payment_of_both_shares_still_settles_the_line(kind, case):
 +    """The other direction: a payment that covers what the 11102 still owed the second payer and the 99213's $30 settles
 +    the 99213, whatever else is on the 11102. first_payers_duplicate_beside_it: Cigna's $60, and the first payer's $50 too
-+    much. its_own_write_down: Cigna allowed $10 less on the 11102 and paid $50. a_write_off_in_ema: the same $10 written off
-+    by a person as non-contractual. patient_paid_the_other: the patient paid the 11102's $30, so Cigna's $30 there is the
++    much. its_own_write_down: Cigna allowed $10 less on the 11102 and paid $50. its_own_835_of_the_other: the same, with
++    Cigna's remittance of the 11102 on file. a_write_off_in_ema: the same $10 written off by a person as non-contractual.
++    patient_paid_the_other: the patient paid the 11102's $30, so Cigna's $30 there is the
 +    99213's. the_other_answered_twice: the first payer sent the same answer of the 11102 again (one share, never two).
 +    the_other_reversed_and_paid_again: it took its answer back and left $20 in the new one. a_deductible_with_no_payment:
 +    it put the 11102's whole $120 on the deductible, and Cigna paid $150. no_835_of_the_other: no remittance answers the
@@ -218,12 +231,16 @@ index 7e29572432479092c14db599076ab14154623452..a6d67a360d99b3f0e8d495f8b09e8f18
 +    else:
 +        kw, cents = {"first_payers_duplicate_beside_it": (dict(ins_paid=20000, balance=-8000, contractual=3000), 6000),
 +                     "its_own_write_down": (dict(ins_paid=14000, balance=-3000, contractual=4000), 5000),
++                     "its_own_835_of_the_other": (dict(ins_paid=14000, balance=-3000, contractual=4000), 5000),
 +                     "a_write_off_in_ema": (dict(ins_paid=14000, balance=-3000, contractual=3000, noncontractual=1000), 5000),
 +                     "patient_paid_the_other": (dict(ins_paid=12000, balance=-3000, contractual=3000, pat=3000), 3000),
 +                     "the_other_answered_twice": (dict(ins_paid=15000, balance=-3000, contractual=3000), 6000),
 +                     "the_other_reversed_and_paid_again": (dict(ins_paid=15000, balance=-3000, contractual=3000), 5000)}[case]
 +        remit(c, "2026-04-01", "ZZ00T0016C001", TWO)
-+        if case == "the_other_answered_twice":
++        if case == "its_own_835_of_the_other":
++            remit(c, "2026-04-18", "ZZ00T0016C001", [("11102", 150, 50, [("OA", "23", 90), ("CO", "45", 10)], SVC)], payer="CIGNA TEST",
++                  payer_id="CG001", status="2")
++        elif case == "the_other_answered_twice":
 +            remit(c, "2026-04-02", "ZZ00T0016C001", TWO[1:])
 +        elif case == "the_other_reversed_and_paid_again":
 +            remit(c, "2026-04-02", "ZZ00T0016C001", [("11102", -150, -90, [("CO", "45", -30), ("PR", "2", -30)], SVC)], status="22")
@@ -237,21 +254,69 @@ index 7e29572432479092c14db599076ab14154623452..a6d67a360d99b3f0e8d495f8b09e8f18
 +    assert lines(kind.conn) == EMPTY
 +
 +
-+@pytest.mark.parametrize("cigna,settled", [(30, False), (59, False), (60, True)])
-+def test_N2_the_second_payers_payment_beside_the_first_payers_duplicate_on_both_sides(w, cigna, settled):
-+    """N2 end to end: the first payer paid the 11102 again ($50 of a duplicate), and Cigna paid that line's own $30, $59 or
-+    both lines' $60 there. Only the $60 pays the 99213: the state closes detection's item done and the audit counts no
-+    line. With less, the item stays in Work now and the audit counts its $30 with it (before: the $30 closed the item as
-+    paid by Cigna, and the audit counted nothing)."""
++@pytest.mark.parametrize("case,settled", [
++    ("its_own_share", False),               # Cigna's $30 is the 11102's; the credit is the first payer's $50 too much
++    ("a_dollar_short", False),              # $59 beside the same $50: $29 is left for the 99213's $30
++    ("both_shares", True),                  # $60 beside the same $50
++    ("its_own_write_down", True),           # $50, and the $10 Cigna did not allow on the 11102 written off
++    ("its_own_835_of_the_other", True),     # the same, with Cigna's remittance of the 11102 on file
++    ("patient_paid_the_other", True),       # the patient paid the 11102's $30 before Cigna's $30 came
++    ("a_new_answer_left_less", True),       # the first payer took its answer back and left $20 on the 11102: Cigna's $50
++])
++def test_N2_what_the_second_payer_paid_on_the_other_line_is_read_the_same_on_both_sides(w, case, settled):
++    """N2 end to end. Where Cigna's posting on the 11102 covers that line's own share and the 99213's $30, the state closes
++    detection's item done and the audit counts no line. Where it does not, the item stays in Work now and the audit counts
++    its $30 with it (before: the first payer's money closed the item as paid by Cigna, and the audit counted nothing)."""
 +    first_payer(w, 16, lines_=TWO_E2E)
 +    kk = dict(patient=2, secondary=CIGNA, primary=P["bcbs"])
-+    rows = ema_claim(16) + ema_claim(16, cpt="11102") + [
-+        WR.pay(F.link_no(16), "PAPER-C16", cigna, cpt="11102", posted=D(2026, 4, 20), payer=CIGNA, **kk),
-+        WR.pay(F.link_no(16), "PAPER-B16", 50, cpt="11102", posted=D(2026, 4, 21), payer=P["bcbs"], **kk)]
-+    w.load(rows + [late(D(2026, 5, 8))], [ar(16, current=0)])
-+    w.run(TODAY)
++    on = dict(cpt="11102", posted=D(2026, 4, 20))
++    cigna = lambda usd: WR.pay(F.link_no(16), "PAPER-C16", usd, payer=CIGNA, **on, **kk)       # noqa: E731
++    twice = WR.pay(F.link_no(16), "PAPER-B16", 50, payer=P["bcbs"], **on, **kk)
++    less = WR.adj(F.link_no(16), "CO-45", 10, contractual=True, payer=CIGNA, **on, **kk)
++    more = {"its_own_share": [cigna(30), twice], "a_dollar_short": [cigna(59), twice], "both_shares": [cigna(60), twice],
++            "its_own_write_down": [cigna(50), less], "its_own_835_of_the_other": [cigna(50), less],
++            "patient_paid_the_other": [cigna(30), F.production_row(payer="Patient", link=None, cpt="11102", patient=2,
++                                                                   svc=D(2026, 3, 2), posted=D(2026, 4, 5), pat_paid=30)],
++            "a_new_answer_left_less": [cigna(50)] + [WR.pay(F.link_no(16), F.check_no(260), usd, cpt="11102", posted=D(2026, 4, 12),
++                                                            payer=P["bcbs"], **kk) for usd in (-90, 100)]}[case]
++    if case == "its_own_835_of_the_other":
++        first_payer(w, 16, payer="CIGNA TEST", status="2", paid_on="2026-04-18", trace=F.check_no(270),
++                    lines_=[(S, "11102", 150, 50, [("OA", "23", 90), ("CO", "45", 10)], {"allowed_cents": 14000})])
++    if case == "a_new_answer_left_less":
++        back = [(S, c, -150, -90, [("CO", "45", -30), ("PR", "2", -30)], {"allowed_cents": -12000}) for c in ("99213", "11102")]
++        first_payer(w, 16, lines_=back, status="22", paid_on="2026-04-10", trace=F.check_no(260))
++        first_payer(w, 16, lines_=[TWO_E2E[0], (S, "11102", 150, 100, [("CO", "45", 30), ("PR", "2", 20)], {"allowed_cents": 12000})],
++                    paid_on="2026-04-10", trace=F.check_no(261))
++    w.load(ema_claim(16) + ema_claim(16, cpt="11102") + more + [late(D(2026, 5, 15))], [ar(16, current=0)])
++    today = "2026-05-15"
++    w.run(today)
 +    snb = [(f["procedure_code"], f["work_state"], f["state_rule"] == "second_payer_paid")
 +           for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
++    assert snb == [("99213", "done", True) if settled else ("99213", "work_now", False)], snb
++    got, _ = w.audit(today)
++    mine = {lst: [x[:4] for x in v] for lst, v in got.items()}
++    assert mine == (EMPTY if settled else {**EMPTY, "listed": [("2026-03-02|99213", "secondary_not_billed", "second_payer", 3000)]}), got
++
++
++@pytest.mark.parametrize("cigna,settled", [(30, False), (60, True)])
++def test_N2_on_a_claim_entered_again_the_other_lines_share_is_on_the_voided_claims_remittance(w, cigna, settled):
++    """N2 on a claim EMA voided and entered again (N1): the only remittance that says what the 11102 needed names the voided
++    claim. Cigna pays the new claim's 11102 $30, its own share, beside $50 the first payer paid too much: the new claim's
++    99213 keeps its $30 on both sides. Its $60 for both lines closes the item done."""
++    first_payer(w, 8, lines_=TWO_E2E)
++    codes = ("99213", "11102")
++    void = [r for c in codes for r in (
++        WR.charge(F.link_no(8), cpt=c, amount=-150, posted=D(2026, 4, 10), **KK),
++        WR.pay(F.link_no(8), F.check_no(108), -90, cpt=c, posted=D(2026, 4, 10), payer=P["bcbs"], **KK),
++        WR.adj(F.link_no(8), "CO-45", -30, cpt=c, posted=D(2026, 4, 10), contractual=True, payer=P["bcbs"], **KK))]
++    new = [r for c in codes for r in ema_claim(9, cpt=c, posted=D(2026, 4, 10), check=F.check_no(108))]
++    w.load([r for c in codes for r in ema_claim(8, cpt=c)] + void + new + [
++        WR.pay(F.link_no(9), "PAPER-C9", cigna, cpt="11102", posted=D(2026, 4, 20), payer=CIGNA, **KK),
++        WR.pay(F.link_no(9), "PAPER-B9", 50, cpt="11102", posted=D(2026, 4, 21), payer=P["bcbs"], **KK),
++        late(D(2026, 5, 8))], [ar(8, current=0), ar(9, current=0)])
++    w.run(TODAY)
++    snb = [(f["procedure_code"], f["work_state"], f["state_rule"] == "second_payer_paid")
++           for f in w.items("signal = 'SECONDARY_NOT_BILLED' AND COALESCE(stale, 0) = 0")]
 +    assert snb == [("99213", "done", True) if settled else ("99213", "work_now", False)], snb
 +    got, _ = w.audit(TODAY)
 +    mine = {lst: [x[:4] for x in v] for lst, v in got.items()}

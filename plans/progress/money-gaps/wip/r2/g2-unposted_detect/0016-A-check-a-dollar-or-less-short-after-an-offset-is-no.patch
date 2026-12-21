@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:46:35 +0000
+Subject: [PATCH 16/16] A check a dollar or less short after an offset is not
+ counted under the $25 floor (L3)
+
+The guide says a check short by $1 or less is rounding and is not counted
+among those posted short by less than $25. A check whose missing money EMA
+holds under another check of the payer, all but some cents, was counted all
+the same: 60 cents read as one check posted short on the Data tab's line.
+
+The count now starts above $1, as the guide says and as the list does.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/ema_checks.py           |  4 ++--
+ tests/test_detect_unposted_more.py | 18 ++++++++++++++++++
+ 2 files changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 4f64e62e28829c2148c3f98e24db9721313ac9e6..3dfb4469b990463979dff82874e8e4c5f4c8bbae 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1772,9 +1772,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             m["cents"] += left
+         else:
+             if left < SHORT_MIN:
+-                if left > 0:
++                if left > UNPOSTED_MIN_CENTS:
+                     # NP4 (a): what the floor for a check posted short leaves off the list, counted with its dollars so the
+-                    # floor is visible (its value is the owner's to set)
++                    # floor is visible (its value is the owner's to set). $1 or less is rounding, however little is left (L3)
+                     summary["short_small_n"] += 1
+                     summary["short_small_cents"] += left
+                 continue
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index 8fbc007bfd37a31d761b9053008cd23ba86aa908..81551948261fe99ec362f7c75fe2d517f6e11b68 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -1539,3 +1539,21 @@ def test_a_check_posted_50_cents_short_stays_silent(world, tmp_path):
+     assert said(store, tk) == [], said(store, tk)
+     s = summary(store)
+     assert (s["short_small_n"], s["short_small_cents"]) == (0, 0), s
++
++
++@pytest.mark.parametrize("held,small", [(99.40, (0, 0)), (98.50, (1, 150))], ids=["60_cents", "1_dollar_50"])
++def test_a_dollar_or_less_left_once_another_check_holds_the_rest_is_not_counted_under_the_floor(world, tmp_path, held, small):
++    """L3 (the review of this branch). EMA filed claim 1's $100 under the payer's next check, 60 cents short. The guide says
++    a check short by $1 or less is not counted under the $25 floor, but those 60 cents were, as one check posted short. They
++    are rounding now. Guard: $1.50 left is counted."""
++    store, lg = world
++    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", claims=[_cl(1, 100), _cl(3, 40)])
++    tk2 = remit(store, trace=F.check_no(2), paid_on="2026-03-21", claims=[_cl(2, 80)])
++    load(store, lg, tmp_path, [charge(F.link_no(1)), charge(F.link_no(2), patient=1), charge(F.link_no(3), patient=2),
++                               pay(F.link_no(3), F.check_no(1), 40, patient=2), pay(F.link_no(2), F.check_no(2), 80, patient=1),
++                               pay(F.link_no(1), F.check_no(2), held), later()],
++         pairs(1) + pairs(2, patient=1) + pairs(3, patient=2))
++    run(store)
++    assert said(store, tk) == [] and said(store, tk2) == [], (said(store, tk), said(store, tk2))
++    s = summary(store)
++    assert (s["short_small_n"], s["short_small_cents"]) == small and s["offset_n"] == 1, s
+-- 
+2.43.0
+

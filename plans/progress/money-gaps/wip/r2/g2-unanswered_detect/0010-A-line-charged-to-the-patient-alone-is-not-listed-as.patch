@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:48:13 +0000
+Subject: [PATCH 10/10] A line charged to the patient alone is not listed as
+ never answered by the payer
+
+A claim its payer answered on one line stays listed for its other open lines
+(NA9). The rule read every open charge of the claim that way, also a line EMA
+charged to the patient alone (insurance charges of $0: a cosmetic service, say).
+The biller saw "no answer from Blue Cross for the rest", with a call to make
+about a service no claim to the payer ever named.
+
+A line is now left open by the payer only when it was billed to insurance. The
+same line billed to insurance is still listed. docs/OPERATIONS.md says so.
+
+Found while building NA1, which reads its lines the same way.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   |  3 ++-
+ remitwatch/ema_checks.py             | 18 ++++++++++--------
+ tests/test_detect_unanswered_more.py | 20 ++++++++++++++++++++
+ 3 files changed, 32 insertions(+), 9 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 00398e0baab248b9349cb39176cacf40405b034f..0947691dfefcc340ac93304342a37f647fd9b8c9 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -223,7 +223,8 @@ answered more than once (a denial in March, a payment in May), the item names it
+ (Dec 21, 2026); a second payer's later payment is not the first payer's answer. A claim no list held waits 60 days after
+ the newest answer, as the check for a line left unpaid does, since EMA posts the rest of an answer within weeks. A line
+ is not listed when its balance is $0, when a reason code is posted on it, when a $0 row is posted on
+-it under the check that paid the visit, when it is a code payers fold into the visit (G2211, 99024), or when any line of
++it under the check that paid the visit, when it is a code payers fold into the visit (G2211, 99024), when EMA charged it
++to the patient alone (insurance charges of $0: no claim to the payer names it; Dec 21, 2026), or when any line of
+ the claim is paid above its charge (the whole check was likely posted on one line; the credit check reads that claim).
+ A payment below the line's charge, posted with no write-down and no patient share beside it, may be the whole check too,
+ and EMA cannot show it: the open line stays listed, and the item says that check may have paid it (Dec 21, 2026).
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 8142940dc053e89423c6b051e9536be038ebdbc7..26e2f3ef11c33180a60298ab813f422a196dbb86 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -3658,9 +3658,11 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+     as the check for a line left unpaid dates it (E2, _left_unpaid).
+     A line is answered when line_answered_sql reads it so, or an answer row (answer_row_sql: a $0 row under the check that
+     paid another line of the claim is that payer's answer for this one) or the payer's reason (a CARC of any group, a
+-    remark code) is posted on it. A line is left unanswered when none of that is on it, it was charged $1 or more, its
+-    balance is above $0, nothing is paid or adjusted on the patient's side of it (the payer's answer may have put it on
+-    the patient: E2's guard), and its code is not one payers fold into another or leave off by policy (POLICY_CODES). The
++    remark code) is posted on it. A line is left unanswered when none of that is on it, it was charged $1 or more and
++    billed to insurance (a line EMA charged to the patient alone, a cosmetic one say, is no insurer's to answer: it was
++    listed for the payer), its balance is above $0, nothing is paid or adjusted on the patient's side of it (the payer's
++    answer may have put it on the patient: E2's guard), and its code is not one payers fold into another or leave off by
++    policy (POLICY_CODES). The
+     caller waits UNPAID_WAIT_DAYS after that answer before it lists a claim no list held (EMA posts the rest of an
+     answer within weeks, and a payer may hold one line for its records: E2's wait). A claim
+     with a line whose balance is below $0 is never read in part: a payment above its line's charge most likely covers the
+@@ -3673,13 +3675,13 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+     for part in _chunks(lks):
+         _temp(conn, "ec_ip", ["link INTEGER PRIMARY KEY"], [(x,) for x in part])
+         lines: dict[int, list] = defaultdict(list)
+-        for lk, svc, cpt, chg, bal, paid, ans, first, pat, cut in conn.execute(
++        for lk, svc, cpt, chg, bal, paid, ans, first, pat, cut, ins in conn.execute(
+                 f"""SELECT l.link, l.svc, l.cpt, COALESCE(l.charges, 0), COALESCE(l.balance, 0), COALESCE(l.ins_paid, 0),
+                            {line_answered_sql('l')}, l.first_ins_posting,
+                            COALESCE(l.pat_paid_joined, 0) <> 0 OR COALESCE(l.pat_adj_joined, 0) <> 0,
+-                           COALESCE(l.contractual, 0) <> 0 OR COALESCE(l.noncontractual, 0) <> 0
++                           COALESCE(l.contractual, 0) <> 0 OR COALESCE(l.noncontractual, 0) <> 0, COALESCE(l.ins_charges, 0) > 0
+                     FROM temp.ec_ip x JOIN ema_lines l ON l.link = x.link"""):
+-            lines[lk].append((svc, cpt, int(chg or 0), int(bal or 0), int(paid or 0), bool(ans), first, bool(pat), bool(cut)))
++            lines[lk].append((svc, cpt, int(chg or 0), int(bal or 0), int(paid or 0), bool(ans), first, bool(pat), bool(cut), bool(ins)))
+         # (link, date, code): each answer posted on the line, (its day, its check, whether it is the second payer's)
+         posts: dict[tuple, list] = defaultdict(list)
+         reasoned: set[tuple] = set()
+@@ -3702,14 +3704,14 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+             if any(ln[3] < 0 for ln in ls) or sum(ln[3] for ln in ls) <= 0:
+                 continue
+             answered, open_, answers, whole = [], {}, [], set()
+-            for svc, cpt, chg, bal, paid, ans, first, pat, cut in ls:
++            for svc, cpt, chg, bal, paid, ans, first, pat, cut, ins in ls:
+                 got = posts.get((lk, svc, cpt)) or []
+                 if ans or got:
+                     answered.append((cpt, svc))
+                     answers += got or [(str(first or "")[:10], "", False)]
+                     if 0 < paid < chg and bal > 0 and not cut and not pat and (lk, svc, cpt) not in reasoned:
+                         whole.add(cpt)
+-                elif chg >= 100 and bal > 0 and not pat and str(cpt or "").strip().upper() not in POLICY_CODES:
++                elif chg >= 100 and bal > 0 and ins and not pat and str(cpt or "").strip().upper() not in POLICY_CODES:
+                     open_[(svc, cpt)] = bal
+             if not answered or not open_:
+                 continue
+diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered_more.py
+index 57fc1a9474952fa62cec53879b20f44e32264b23..0381a2fd4313d3947742ce587c125c48e5f7bc04 100644
+--- a/tests/test_detect_unanswered_more.py
++++ b/tests/test_detect_unanswered_more.py
+@@ -390,6 +390,26 @@ def test_NA9_guard_a_whole_payment_posted_on_one_line_lists_no_line_as_never_ans
+     s.close()
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA9_guard_a_line_billed_to_the_patient_alone_is_never_the_payers_to_answer(tmp_path, kind, monkeypatch):
++    """Guard: the visit's 17110 ($120) is one EMA charged to the patient alone (insurance charges $0: a cosmetic service),
++    still unpaid. Blue Cross paid the 99213 and never saw the 17110: it was listed as "no answer from Blue Cross for the
++    rest", a call about a service no claim to the payer names. Billed to insurance, the same line is listed."""
++    for n, ins, listed in ((362, 0, False), (363, 120, True)):
++        s, lg = _world(tmp_path / str(n), kind, monkeypatch)
++        lk = F.link_no(n)
++        rows = [charge(lk, cpt="99213", amount=150, patient=_name(n), svc=SVC9, posted=D(2026, 3, 4), status="Resolved/Paid"),
++                charge(lk, cpt="17110", amount=120, patient=_name(n), svc=SVC9, posted=D(2026, 3, 4), status="Resolved/Paid", ins_charges=ins),
++                pay(lk, f"PAPER-{n}", 80, cpt="99213", patient=_name(n), svc=SVC9, posted=D(2026, 4, 1), status="Resolved/Paid"),
++                adj(lk, "CO-45", 70, cpt="99213", patient=_name(n), svc=SVC9, posted=D(2026, 4, 1), contractual=True, status="Resolved/Paid")]
++        load(s, lg, tmp_path / str(n), rows + activity(D(2026, 6, 5), n + 50) + activity(D(2026, 5, 20), n + 60))
++        run(s, lg)
++        got = [f for f in chases(s).values() if f["ema_link"] == lk]
++        assert [f["procedure_code"] for f in got] == (["17110"] if listed else []), (n, [(f["signal"], f["title"]) for f in got])
++        lg.close()
++        s.close()
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ def test_NA9_guard_an_add_on_code_payers_fold_into_the_visit_is_no_item(tmp_path, kind, monkeypatch):
+     """Guard: the visit's G2211 ($40) has nothing posted on it while the 99213 was paid: payers fold it into the visit or
+-- 
+2.43.0
+

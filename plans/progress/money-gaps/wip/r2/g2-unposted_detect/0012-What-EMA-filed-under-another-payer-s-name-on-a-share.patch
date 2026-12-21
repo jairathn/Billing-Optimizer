@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 21:15:37 +0000
-Subject: [PATCH 12/13] What EMA filed under another payer's name on a shared
+Subject: [PATCH 12/16] What EMA filed under another payer's name on a shared
  number is read claim by claim, for every payer (N1)
 
 What the biller saw. Two payers used one paper number, and EMA filed one of them's money partly under its own name and

@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:29:39 +0000
+Subject: [PATCH 14/16] The drawer of a split check posted short names the
+ money EMA holds on the check's other claims (L1)
+
+What the biller saw. A payer split one check over two remittances. EMA held $30 of the second one's $80 on its claim,
+and $20 of it on a claim of the first. The drawer said "it paid $80.00, and EMA holds $30.00 under it, $30.00 short":
+the $20 was nowhere in the sentence, so the figures did not add up to the $30 listed.
+
+What it says now: "$50.00 less. Of that, EMA holds $20.00 on the claims of this check's other remittances, more than
+they were paid: $30.00 short." The amount listed and the steps are the same as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/story.py                | 17 +++++++++++------
+ tests/test_detect_unposted_more.py | 13 +++++++++++++
+ 2 files changed, 24 insertions(+), 6 deletions(-)
+
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index a84e48dda473149005c3e0d76a79300b5484e486..86e0a4e690d6d265c9161b03c21346c004bd5ac3 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -4037,19 +4037,24 @@ _EXPLAINED = (("taken_back", "taken back by the payer since"), ("elsewhere", "po
+ 
+ def _short_gap(f: dict, ev: dict, payer: str) -> str | None:
+     """Why a payment EMA posted short is short by less than what its claims paid less what EMA holds under it: what its
+-    claims explain ('claims_explained_cents') and what EMA holds under another check of the payer ('offset_cents'), so the
+-    figures reconcile to the cent (the release review of 14 Dec 2026: 'paid $500.00, EMA holds $150.00: $150.00 short'
+-    left $200 unexplained). The words after 'EMA holds $X under it', or None when nothing explains part of it (or the
+-    evidence does not add up, an older item: its words stay as they were)."""
++    claims explain ('claims_explained_cents'), what EMA holds under another check of the payer ('offset_cents') and, on a
++    check that came on several remittances, on the other ones' claims ('on_other_claims_cents'), so the figures reconcile
++    to the cent (the release review of 14 Dec 2026: 'paid $500.00, EMA holds $150.00: $150.00 short' left $200
++    unexplained). The words after 'EMA holds $X under it', or None when nothing explains part of it (or the evidence does
++    not add up, an older item: its words stay as they were)."""
+     diff = int(ev.get("claim_paid_cents") or 0) - int(ev.get("ema_posted_cents") or 0)
+     short = int(f.get("shortfall_cents") or 0)
+     explained = max(0, int(ev.get("claims_explained_cents") or 0))
+     off = max(0, int(ev.get("offset_cents") or 0))
++    sc = ev.get("shared_check") if isinstance(ev.get("shared_check"), dict) else {}
++    moved = max(0, int(sc.get("on_other_claims_cents") or 0))
+     ob = ev.get("outside_box") if isinstance(ev.get("outside_box"), dict) else {}
+-    outside = max(0, min(int(ob.get("cents") or 0), diff - explained - off - short))    # NP6: claims the report cannot show
+-    if not (explained or off or outside) or diff != explained + off + outside + short:
++    outside = max(0, min(int(ob.get("cents") or 0), diff - explained - off - moved - short))    # NP6: claims the report cannot show
++    if not (explained or off or outside or moved) or diff != explained + off + outside + moved + short:
+         return None
+     bits = []
++    if moved:
++        bits.append(f"EMA holds {usd(moved)} on the claims of this check's other remittances, more than they were paid")
+     if outside:
+         bits.append(f"{usd(outside)} is on claims for services before EMA's Production report starts, which RemitWatch cannot check")
+     if explained:
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index e719298d7cdeb6d34be819c6150dcc60751fd5a0..13c0a8eafec43b67c4250f01943fd5400ab58bf5 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -217,6 +217,19 @@ def test_a_split_check_whose_money_ema_put_on_the_other_claim_lists_only_what_th
+     assert d["expected"] == 3000 and "Only $30.00 is left to post" in d["text"], d["text"]
+ 
+ 
++def test_the_drawer_of_a_split_check_posted_short_adds_up_when_some_of_its_money_is_on_another_claim(world, tmp_path):
++    """L1 (the review of this branch). The same check: the second 835 paid $80, EMA holds $30 on its claim, and the item is
++    $30. The drawer said "paid $80.00, and EMA holds $30.00 under it: $30.00 short", with $20 nowhere: the $20 EMA holds on
++    the first 835's claim, more than it was paid. The sentence now names it, so the figures add up to the listed amount."""
++    store, lg = world
++    a, b, rows, ar = _split(store, {1: 120, 2: 30})
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    d = _drawer(store, listed(store, b)[0], "2026-05-03")
++    assert "$50.00 less. Of that, EMA holds $20.00 on the claims of this check's other remittances" in d["text"], d["text"]
++    assert "$30.00 short" in d["text"] and "EMA holds $30.00 under it: $30.00 short" not in d["text"], d["text"]
++
++
+ def test_a_split_check_whose_money_ema_put_on_the_other_claim_says_to_move_it_when_none_is_under_this_part(world, tmp_path):
+     """EMA posted $150 under the number, all on claim 1 (paid $100): the check lacks $30, and $50 of claim 2's money sits on
+     claim 1. Claim 2's item is $30, and its step says to move the $50 and post the $30 left, never to post all $80."""
+-- 
+2.43.0
+

@@ -1,0 +1,204 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:46:11 +0000
+Subject: [PATCH 15/16] A claim partly before the report's dates no longer
+ hides what another claim of the payment lacks (L2)
+
+An 835 paid two claims. The first had a service on each side of the first
+day EMA's Production report covers, and EMA had posted the part the report
+shows. The second was never posted. RemitWatch took the first claim's whole
+payment off what the check lacks, though EMA's posting of part of it was in
+the check's total already, so the second claim's money was on no list.
+
+Now only what the report does not show posted of such a claim is taken off,
+as the claim by claim reading finds it. The item is listed for the other
+claim's money, and the figures in the drawer add up.
+
+The same money was also taken off twice on an 835 with no trace number,
+when no report holds an EMA claim for the older claim: as money the report
+cannot show, then as money with no EMA claim on file. It is counted once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |  9 +++--
+ remitwatch/ema_checks.py           | 31 +++++++-------
+ tests/test_detect_unposted_more.py | 65 ++++++++++++++++++++++++++++++
+ 3 files changed, 87 insertions(+), 18 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index ebb1b96056a76436d8656daaa4704432c2290158..4730799202cb528cfc61f27589e796d13720c6ea 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -673,10 +673,11 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+   other payment, is an "Overpaid" item to wait on, as on any other check.
+ - A payment some of whose claims are for services before Production's service dates. The report cannot show EMA's
+   postings of those claims, so the payment used to be skipped whole. It is now judged on the claims the report covers.
+-  It is listed only for what those claims lack, and it is never read as short because of the others. What it paid on
+-  the others is counted apart with its dollars (outside_box_n, outside_box_cents in meta ema:unposted), and the step
+-  names that money so the biller checks it while posting. A payment whose every claim is before the report's dates is
+-  still not judged.
++  It is listed only for what those claims lack, and it is never read as short because of the others. What the report
++  does not show posted on the others is counted apart with its dollars (outside_box_n, outside_box_cents in meta
++  ema:unposted), and the step names that money so the biller checks it while posting. A claim can have a service on each
++  side of the report's first date. What EMA shows posted of it is not taken off a second time, so it never hides what
++  another claim of the payment lacks. A payment whose every claim is before the report's dates is still not judged.
+ - A check posted short by less than $25. It is not listed: $25 is the floor for "posted short", and the owner sets it.
+   What the floor leaves off the list is counted with its dollars (short_small_n, short_small_cents in meta
+   ema:unposted), and the Data tab's line says "posted short by less than $25, not listed". A check short by $1 or less
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index ec4f75d8f8bf8f0cfde3030c3bf60429a8f5abb0..4f64e62e28829c2148c3f98e24db9721313ac9e6 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1202,8 +1202,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+     days, or since Production's first posting when that is older (never before 2025: _unposted_since), that Production
+     covers (a current service-date box holding every claim's service date with an as_of at least 21 days after the
+     payment, or posted-date boxes covering 3 days before to 21 days after it; or, NP6, such a box holding some of its
+-    claims: it is then judged on those claims alone, and what it paid on the others is counted apart, outside_box_n and
+-    outside_box_cents, the evidence's 'outside_box'), when either:
++    claims: it is then judged on those claims alone, and what the report does not show posted of the others is counted
++    apart, outside_box_n and outside_box_cents, the evidence's 'outside_box'), when either:
+       - its trace matches no EMA check exactly or loosely, its claims paid over $1, and C1 did not pair it with a
+         misnumbered EMA check ("not posted in EMA"); or
+       - EMA posted less under it than its claims paid (CLP04, never the deposit) by $25 or more ("posted short"; what is
+@@ -1464,12 +1464,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                 d["covered"] = "service"
+                 d["svcs"] = [x for c in inn for x in c[1]]
+                 d["pcns"] = sorted({c[0] for c in inn if c[0]})
+-                d["outside_bills"] = {_bill(c[0]) for c in out_} - {None}
+-                d["outside_claims"] = len(out_)
+-                d["outside_cents"] = sum(max(0, c[2]) for c in out_)
+-                d["left"] = max(0, d["left"] - d["outside_cents"])
+-                summary["outside_box_n"] += 1
+-                summary["outside_box_cents"] += d["outside_cents"]
++                d["outside_bills"] = {_bill(c[0]) for c in out_}        # what the report cannot show of them: K8 says, below
+     diffs = [d for d in diffs if d["covered"]]
+     judged_tks = [d["tk"] for d in diffs]       # the payments this run judges: one it no longer lists left on purpose
+     # an informational remittance whose every paid claim another, funded 835 also paid (the plan's own payment beside its
+@@ -1541,9 +1536,16 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+         d["judged"] = j
+         missing = j["missing"]
+         if d.get("outside_bills"):
+-            # only the claims Production covers (NP6): K8 cannot see EMA's postings of the others
+-            missing = sum(int(m.get("cents") or 0) for m in j.get("missing_claims") or ()
+-                          if m.get("claim") and _bill(m["claim"]) not in d["outside_bills"])
++            # NP6: only the claims Production covers are judged. What the others lack is what the report cannot show: counted
++            # apart, never listed. Never all they paid (the review of this branch, L2): what EMA shows posted of a claim only
++            # partly in the box is in the check's total already, and taking it off again hid what another claim lacks
++            unseen = [int(m.get("cents") or 0) for m in j.get("missing_claims") or () if _bill(m.get("claim")) in d["outside_bills"]]
++            d["outside_claims"], d["outside_cents"] = len(unseen), sum(unseen)
++            missing -= d["outside_cents"]
++            d["left"] = max(0, d["left"] - d["outside_cents"])
++            if d["outside_cents"] > 0:
++                summary["outside_box_n"] += 1
++                summary["outside_box_cents"] += d["outside_cents"]
+         if missing < d["left"]:
+             d["accounted"] = d["left"] - missing
+             d["left"] = missing
+@@ -1571,7 +1573,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             continue
+         j = d.get("judged")
+         cut = d["left"] if d["informational"] or j is None else min(d["left"], sum(
+-            int(m.get("cents") or 0) for m in j.get("missing_claims") or () if m.get("how") == "no_ema_claim"))
++            int(m.get("cents") or 0) for m in j.get("missing_claims") or () if m.get("how") == "no_ema_claim"
++            and _bill(m.get("claim")) not in (d.get("outside_bills") or ())))       # those are off already (NP6)
+         if cut > 0:
+             d["left"] -= cut
+             d["no_trace"] = cut
+@@ -1661,7 +1664,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+         ev = {"trace_tail": _tail(d["trace"]), "claims": len(d["pcns"]), "claim_paid_cents": d["paid"], "deposit_cents": d["deposit"],
+               "ema_posted_cents": d["posted"], "payment_date": d["paid_on"], "production_as_of": fr["production_as_of"],
+               "covered_by": d["covered"], "offset_cents": d["diff"] - accounted - moved - unlinked - left}
+-        if d.get("outside_bills"):
++        if d.get("outside_cents"):
+             # NP6: what it paid on claims for services before Production's box, which the item leaves out: the step says so
+             ev["outside_box"] = {"claims": d["outside_claims"], "cents": d["outside_cents"]}
+         if d.get("blank"):
+@@ -1682,7 +1685,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+                 ev["shared_check"]["on_other_claims_cents"] = moved
+         j = d.get("judged")
+         named = [m for m in (j or {}).get("missing_claims") or () if not (d.get("blank") and m.get("how") == "no_ema_claim")
+-                 and not (d.get("outside_bills") and (not m.get("claim") or _bill(m["claim"]) in d["outside_bills"]))]
++                 and _bill(m.get("claim")) not in (d.get("outside_bills") or ())]
+         if named:
+             # the claims EMA lacks this payment's money on, each with how (the judge read of 11 Dec 2026: an item that named
+             # no claim on a check of many claims, and back-outs read as money never posted): the drawer's step names them.
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index 13c0a8eafec43b67c4250f01943fd5400ab58bf5..8fbc007bfd37a31d761b9053008cd23ba86aa908 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -1117,6 +1117,71 @@ def test_a_payment_beside_a_claim_before_productions_box_whose_covered_claim_ema
+     assert (s["accounted_n"], s["accounted_cents"], s["outside_box_cents"]) == (1, 7000, 9000), s
+ 
+ 
++def _edge(store, *, b_posted=None, a_posted=50):
++    """One 835 paying claim 1 $90, $40 of it for a service of 2024-12-18, before Production's box, and $50 for one of
++    2026-03-02, in it; and claim 2 $70 for 2026-03-02. EMA posted `a_posted` of claim 1's line in the box under the check, and
++    `b_posted` of claim 2."""
++    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
++               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 40, [("CO", "45", 110)], svc=OLD.isoformat()),
++                                                        ln("99212", 120, 50, [("CO", "45", 70)])]}, _cl(2, 70)])
++    rows = [charge(F.link_no(1), cpt="99212", amount=120), charge(F.link_no(2), patient=1), later()]
++    rows += [pay(F.link_no(1), F.check_no(1), a_posted, cpt="99212")] if a_posted else []
++    rows += [pay(F.link_no(2), F.check_no(1), b_posted, patient=1)] if b_posted else []
++    return tk, rows, pairs(1) + pairs(2, patient=1)
++
++
++def test_what_ema_shows_posted_of_a_claim_partly_before_productions_box_never_hides_what_another_claim_lacks(world, tmp_path):
++    """L2 (the review of this branch). Claim 1 has a service on each side of the box's first day, so Production covers it
++    only in part, and EMA shows $50 of its $90 posted. Claim 2's $70 was never posted. The claim's whole $90 was taken off
++    what the check lacks ($110), though $50 of it is in EMA's total already: $20 was left, under the $25 floor, and claim
++    2's $70 was on no list. Only the $40 the report cannot show is taken off: listed $70 short, and the figures add up."""
++    store, lg = world
++    tk, rows, ar = _edge(store)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert got(store, tk) == [("post_payment", 7000)], said(store, tk)
++    f = listed(store, tk)[0]
++    ev = json.loads(f["evidence"])
++    assert ev["outside_box"] == {"claims": 1, "cents": 4000} and [m["claim"] for m in ev["missing_claims"]] == [F.claim_id(2)], ev
++    d = _drawer(store, f, "2026-05-03")
++    assert d["expected"] == 7000 and "$110.00 less" in d["text"] and "$70.00 short" in d["text"], d["text"]
++    assert "$40.00 is on claims for services before EMA's Production report starts" in d["text"], d["text"]
++    s = summary(store)
++    assert (s["short_cents"], s["outside_box_n"], s["outside_box_cents"], s["short_small_n"], s["offset_n"]) == (7000, 1, 4000, 0, 0), s
++
++
++@pytest.mark.parametrize("a_posted,left", [(50, 4000), (90, 0)], ids=["the_line_in_the_box", "all_of_it_on_that_line"])
++def test_a_check_ema_posted_beside_a_claim_partly_before_productions_box_is_no_item(world, tmp_path, a_posted, left):
++    """L2's guard: claim 2 is posted in full, and claim 1's line in the box too. Nothing the report covers is missing: no
++    item. The $40 it cannot show is counted apart, unless EMA shows the claim's whole $90 on the line in the box."""
++    store, lg = world
++    tk, rows, ar = _edge(store, a_posted=a_posted, b_posted=70)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert said(store, tk) == [], said(store, tk)
++    s = summary(store)
++    assert (s["n"], s["short_n"], s["short_small_n"], s["outside_box_cents"]) == (0, 0, 0, left), s
++
++
++def test_a_claim_before_productions_box_with_no_ema_claim_never_hides_the_other_claim_of_a_payment_with_no_trace(world, tmp_path):
++    """L2, on an 835 with no trace number: claim 1's $90 is for a service before the box, and no report holds an EMA claim
++    for it. It was taken off twice (as money the report cannot show, then as money with no EMA claim on file), so claim 2's
++    $70 was on no list. It is listed for the $70, and the $90 is counted once."""
++    store, lg = world
++    tk = remit(store, trace="", paid_on="2026-03-20",
++               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 90, [("CO", "45", 60)], svc=OLD.isoformat())]}, _cl(2, 70)])
++    load(store, lg, tmp_path, [charge(F.link_no(2), patient=1), later()], pairs(2, patient=1))
++    run(store)
++    assert got(store, tk) == [("post_payment", 7000)], said(store, tk)
++    f = listed(store, tk)[0]
++    ev = json.loads(f["evidence"])
++    assert [m["claim"] for m in ev["missing_claims"]] == [F.claim_id(2)] and ev["outside_box"] == {"claims": 1, "cents": 9000}, ev
++    d = _drawer(store, f, "2026-05-03")
++    assert d["expected"] == 7000 and "$90.00 on 1 claim for services before" in d["text"], d["text"]
++    s = summary(store)
++    assert (s["n"], s["cents"], s["outside_box_cents"], s["no_trace_n"], s["offset_n"]) == (1, 7000, 9000, 0, 0), s
++
++
+ # --------------------------------------------------- NP5 and NP11: the self-check's vanished check for a payment's item
+ def _two_claims(store, tmp_path, lg):
+     """Run 1: EMA never posted a payment of two claims ($90 and $70): one item for the payment, naming no single bill."""
+-- 
+2.43.0
+
