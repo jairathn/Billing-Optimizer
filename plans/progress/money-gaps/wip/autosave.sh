@@ -28,7 +28,11 @@ once() {
   git add $HERE
   if git diff --cached --quiet; then echo "nothing new"; return 0; fi
   bad=""
-  python3 -I -B $PW/words_scan.py "$RW_MAIN" --vocab "$RW_MAIN" --json "$RW_PRIV/main.json" > /dev/null || bad="$bad scan-main"
+  # main's own scan only changes with main or the word lists: kept until one of them moves
+  key="$(git -C "$RW_MAIN" rev-parse HEAD) $(cat "$RW_PRIV"/words/*.txt $PW/words_scan.py | sha256sum | cut -c1-16)"
+  if [ "$key" != "$(cat "$RW_PRIV/main.json.key" 2>/dev/null)" ] || [ ! -s "$RW_PRIV/main.json" ]; then
+    python3 -I -B $PW/words_scan.py "$RW_MAIN" --vocab "$RW_MAIN" --json "$RW_PRIV/main.json" > /dev/null && echo "$key" > "$RW_PRIV/main.json.key" || bad="$bad scan-main"
+  fi
   python3 -I -B $PW/words_scan.py . --vocab "$RW_MAIN" --json "$RW_PRIV/branch.json" > /dev/null || bad="$bad scan-branch"
   python3 -I -B $PW/words_compare.py "$RW_PRIV/main.json" "$RW_PRIV/branch.json" | grep -i 'new hits' | grep -q -v 'new hits: 0' && bad="$bad new-hits"
   add=$(git diff --cached | grep '^+' | grep -v '^+++')

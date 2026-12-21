@@ -1075,7 +1075,7 @@ index 89e4157bbb6d8a1730d1b739cc8661b2caea805f..f4c0cf674500782a6c2e1d448ae7ee88
          return None
      # a line that never carried the charge on this claim (only the payer's $0 posting is on it) shows a move only when the
 diff --git a/remitwatch/states.py b/remitwatch/states.py
-index cd738abe62def1091cf8df0c33cc867e9f5190f9..5d6d9f189573066b0de47f348d685ca85e263a0b 100644
+index cd738abe62def1091cf8df0c33cc867e9f5190f9..3cb19122ff3eb848fa939900fce8a8df1c4eb840 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
 @@ -982,6 +982,16 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
@@ -1190,7 +1190,7 @@ index cd738abe62def1091cf8df0c33cc867e9f5190f9..5d6d9f189573066b0de47f348d685ca8
        the corrected-claim clock (codes.corrected_rule) where the route can be a corrected claim: an authorization number,
            a modifier, a code, missing information
        a Medicare reopening, one year from the remittance, where the fix can be clerical (medicare_reopening): a code or
-@@ -3197,11 +3234,17 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
+@@ -3197,11 +3234,19 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
          no_appeal = bool(r.get("no_appeal")) and sig != "TAKEBACK"
          start = first_denial(fx, r) if fx is not None else None
          start = start if start and start < str(pay)[:10] else pay
@@ -1202,16 +1202,19 @@ index cd738abe62def1091cf8df0c33cc867e9f5190f9..5d6d9f189573066b0de47f348d685ca8
 +        rw = ra if again else r
 +        d = None if no_appeal and rw is r else _later(codes.window_end(start, rw), codes.legal_deadline(start, rw))
          if d:
-             # the label of the rule the window was counted by (before an effective date, the one before it)
+-            # the label of the rule the window was counted by (before an effective date, the one before it)
 -            out.append({"what": "the payer's dispute window", "date": d, "basis": codes.rule_at(start, r)["label"], "process": "appeal",
 -                        "own": False})
++            # the label of the rule the window was counted by (before an effective date, the one before it); 'again': the day
++            # of the later answer it is counted from
 +            out.append({"what": "the payer's dispute window", "date": d, "process": "appeal", "own": False,
 +                        "basis": codes.rule_at(start, rw)["label"]
-+                        + (f". Counted from the payer's answer of {day(again)} to the claim sent again" if again else "")})
++                        + (f". Counted from the payer's answer of {day(again)} to the claim sent again" if again else ""),
++                        **({"again": again} if again else {})})
          cr = None
          if kind != "medicare" and (no_appeal or f.get("actionable") == "correct_and_resubmit" or sig in CORRECTABLE_SIGNALS or carc in AUTH_CARCS):
              cr = codes.corrected_rule(grp, kind, f.get("rarc"), sig, carc, **facts)
-@@ -3356,6 +3399,72 @@ def first_denial(fx: dict | None, rule: dict) -> str | None:
+@@ -3356,6 +3401,72 @@ def first_denial(fx: dict | None, rule: dict) -> str | None:
      return days[0] if days else None
  
  
@@ -1284,12 +1287,46 @@ index cd738abe62def1091cf8df0c33cc867e9f5190f9..5d6d9f189573066b0de47f348d685ca8
  def last_window(f: dict, deadline: str | None = None, dbasis: str | None = None, wins: list | None = None) -> dict | None:
      """The window that closes last (windows()), or None when the item has no date at all. The item's own deadline wins a
      tie, so the basis named is the one the item was dated by."""
+@@ -7136,7 +7247,17 @@ def _decide(fx: dict, today: str) -> dict:
+     own_last = _later(deadline, res["legal_deadline"])
+     if own_last and today > own_last and lastw and lastw >= today and not lastw_["own"]:
+         # past the item's own deadline and the payer's own limit, inside a later window: which one, and what it is for
+-        res["late_window"] = next((w for w in wins if w["date"] >= today and not w["own"]), lastw_)
++        late = next((w for w in wins if w["date"] >= today and not w["own"]), lastw_)
++        if f.get("actionable") != "correct_and_resubmit" and late["process"] != "appeal":
++            # an appeal's item the payer denied again since (the claim sent again: again_answer) opened a window to appeal of
++            # its own: while it is open the item is still its appeal, never sent only as a corrected claim (or a reopening)
++            # whose limit closes first; once it has closed too, the words name the day it closed, never the first answer's
++            new = next((w for w in wins if w.get("again")), None)
++            if new and new["date"] >= today:
++                late = new
++            elif new and new["date"] > own_last:
++                late = dict(late, appeal_closed=new["date"])
++        res["late_window"] = late
+     past_all = bool(lastw) and today > (_add(lastw, EXPIRE_GRACE_DAYS) or lastw)
+ 
+     handed: list = []           # a Started the run handed on (below): the sentence its basis ends with, and its row
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index 74cc286ca07022c1d0211c6bd3003fccf533fbfc..2d8fd6f21ac28d4c2e72520ddf5bb1ef5a60e62f 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -1674,7 +1674,9 @@ def _late_words(st: dict, f: dict | None = None) -> str:
+     if not late or not own:
+         return ""
+     if f is not None and late.get("process") == "corrected" and S.legal_route(f):
+-        return (f"Do not appeal: {_poss(f.get('payer_group') or 'the payer')} window to appeal closed on {day(own)}. A corrected claim can "
++        # the window of the payer's newest denial, where it denied the claim sent again (states._decide's appeal_closed)
++        shut = S._later(own, late.get("appeal_closed"))
++        return (f"Do not appeal: {_poss(f.get('payer_group') or 'the payer')} window to appeal closed on {day(shut)}. A corrected claim can "
+                 f"still go until {day(late['date'])} ({_short(late['basis'], 160)}).")
+     if f is not None and late.get("process") == "appeal" and f.get("actionable") == "correct_and_resubmit":
+         from . import appeals
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d65ff765ff8da644d7e7647855d29f3cf69326a2
+index 0000000000000000000000000000000000000000..a8efaf4892240faea90c1acb3274373ccdd7174f
 --- /dev/null
 +++ b/tests/test_audit_more_denials.py
-@@ -0,0 +1,2467 @@
+@@ -0,0 +1,2731 @@
 +"""
 +Money on the table, the denials the weekly self-audit counted that no one can recover (plans/progress/money-gaps.md, the
 +denials group): a claim the practice voided after the denial, or whose charge EMA voided, moved to another claim or
@@ -1714,8 +1751,9 @@ index 0000000000000000000000000000000000000000..d65ff765ff8da644d7e7647855d29f3c
 +    on May 1. The wrong second payer, OTHERPLAN, billed under its own claim id (C002), paid $18 on Apr 1, and the practice
 +    voided C002 on Apr 5: nothing TESTCARE paid was withdrawn, so its takeback is real, listed by detection and held by
 +    that item, never counted apart. Or the practice voided C001 on Mar 20, after TESTCARE's payment and before OTHERPLAN's
-+    $18 of Mar 25 under the same claim id: TESTCARE's takeback answers the void (no item), counted apart at $72 (what the
-+    $18 leaves of the $90), never a gap."""
++    $18 of Mar 25 under the same claim id: TESTCARE's takeback answers the void (no item), counted apart, never a gap.
++    Either way the line is worth the whole $90: a second payer's share under half of it repays none of what TESTCARE took
++    back (gate L2, _others_shares)."""
 +    c = kind.conn
 +    _paid(c, "2026-03-10", TBB + "C001", 90)
 +    if case == "second_payers_own_claim_voided":
@@ -1728,10 +1766,10 @@ index 0000000000000000000000000000000000000000..d65ff765ff8da644d7e7647855d29f3c
 +    items, r = _takebacks(kind)
 +    if case == "second_payers_own_claim_voided":
 +        assert items == [("TAKEBACK", "work_now")]
-+        assert (r["gap_n"], r["listed_n"], r["listed_cents"], r.get("withdrawn_n", 0)) == (0, 1, 7200, 0)
++        assert (r["gap_n"], r["listed_n"], r["listed_cents"], r.get("withdrawn_n", 0)) == (0, 1, 9000, 0)
 +    else:
 +        assert items == []
-+        assert (r["gap_n"], r.get("withdrawn_n", 0), r.get("withdrawn_cents", 0)) == (0, 1, 7200)
++        assert (r["gap_n"], r.get("withdrawn_n", 0), r.get("withdrawn_cents", 0)) == (0, 1, 9000)
 +
 +
 +def test_a_takeback_of_a_claim_that_stands_keeps_the_line_counted_beside_another_payers_takeback_of_a_voided_claim(kind):
@@ -2474,6 +2512,79 @@ index 0000000000000000000000000000000000000000..d65ff765ff8da644d7e7647855d29f3c
 +    assert _dated(kind) == ([], [(RS_KEY, 9000, "2026-09-16")])
 +
 +
++def _reprocessed(c, how: str, status: str = "1", on: tuple = ("2026-03-20", "2026-10-15"), svc: str = "2026-03-02") -> None:
++    """Aetna's first answer to the visit's claim on Mar 20 (CO-16; or `how` 'deductible_first', the visit allowed onto the
++    patient's deductible), then on Oct 15 its denial of the visit for another reason (CO-50): the same claim processed again
++    (its own claim number, or the same claim id received the same day), or a claim it received again."""
++    usual(c, **AE)
++    first = [("PR", "1", 90), ("CO", "45", 60)] if how == "deductible_first" else [("CO", "16", 150)]
++    a = remit(c, on[0], RS + "C001", [("99213", 150, 0, first, svc)], status="1" if how == "deductible_first" else status, **AE)[0]
++    b = remit(c, on[1], RS + "C001", [("99213", 150, 0, [("CO", "50", 150)], svc)], status=status, **AE)[0]
++    marks = {"same_received_date": ((None, "2026-03-06"), (None, "2026-03-06")),
++             "received_again": (("PC-ONE", "2026-03-06"), ("PC-TWO", "2026-09-20")),
++             "nothing_names_the_claim": ((None, None), (None, None))}
++    for lk, (number, received) in zip((a, b), marks.get(how, (("PC-ONE", None), ("PC-ONE", None)))):
++        c.execute("""UPDATE claims SET payer_claim_control_number = ?, received_date = ?
++                     WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)""", (number, received, lk))
++    if how == "reversed_since":
++        remit(c, "2026-05-04", RS + "C001", [("99213", -150, 0, [("CO", "16", -150)], svc)], status="22", **AE)
++    c.commit()
++
++
++@pytest.mark.parametrize("how, by_the_first", [
++    ("same_claim_number", True), ("same_received_date", True), ("deductible_first", True),
++    ("received_again", False), ("nothing_names_the_claim", False), ("reversed_since", False)])
++def test_a_claim_the_payer_reprocessed_for_another_reason_is_dated_by_its_first_answer(kind, how, by_the_first):
++    """DN3 beside release 1's rule for the item (states.first_denial: tests/test_original_determination.py). A payer whose
++    window runs from its initial decision answered the visit's claim on Mar 20, then processed the very same claim again on
++    Oct 15 and denied the visit for another reason: that is no new initial decision, so the denial is past its window since
++    Sep 16, as its item is, never a gap open until Apr 13. The same claim: the payer's own claim number, or the same claim
++    id received the same day; its first answer counts whatever it said, the deductible included. A claim it received again
++    (a corrected claim), an answer nothing ties to the first claim, and a first answer the payer reversed since leave the
++    denial dated from Oct 15."""
++    c = kind.conn
++    _reprocessed(c, how)
++    assert _dated(kind) == (([], [(RS_KEY, 9000, "2026-09-16")]) if by_the_first else ([(RS_KEY, 9000, "2027-04-13")], []))
++
++
++def test_a_second_payers_reprocessing_of_the_same_claim_is_dated_by_its_first_answer(kind):
++    """_second_denials reads the window's start the same way: the first payer left $18 on the patient's share; Aetna as the
++    second payer denied it on Mar 20 (CO-16), then processed the same claim again on Oct 15 for another reason (CO-50)."""
++    c = kind.conn
++    usual(c)
++    remit(c, "2026-03-10", RS + "C001", [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], "2026-03-02", {"allowed": 90})])
++    for day, carc in (("2026-03-20", "16"), ("2026-10-15", "50")):
++        lk = remit(c, day, RS + "C001", [("99213", 150, 0, [("CO", carc, 18)], "2026-03-02")], status="2", **AE)[0]
++        c.execute("""UPDATE claims SET payer_claim_control_number = 'PC-ONE'
++                     WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)""", (lk,))
++    c.commit()
++    assert _dated(kind) == ([], [(RS_KEY, 1800, "2026-09-16")])
++
++
++def test_a_claim_reprocessed_across_a_years_end_is_dated_by_its_first_answer(kind):
++    """The visit of Dec 15, 2025 answered on Dec 30, its claim processed again on Mar 2, 2026: Aetna's 180 days ran from Dec
++    30 to Jun 28, 2026."""
++    c = kind.conn
++    _reprocessed(c, "same_claim_number", on=("2025-12-30", "2026-03-02"), svc="2025-12-15")
++    assert _dated(kind, "2026-07-01") == ([], [(f"{RS}|2025-12-15|99213", 9000, "2026-06-28")])
++
++
++@pytest.mark.parametrize("how, state", [("same_claim_number", "expired"), ("received_again", "work_now")])
++def test_detection_and_the_audit_agree_on_a_claim_the_payer_reprocessed(kind, how, state):
++    """One analysis on Nov 22: the item of the Oct 15 denial has expired when that answer is the payer's reprocessing of the
++    claim it first answered on Mar 20, and the audit counts the line past its window, never a gap; when the payer received
++    the claim again, both keep it open."""
++    c = kind.conn
++    _reprocessed(c, how)
++    Detector(kind.store, "d1", today=TODAY).run()
++    got = [tuple(x) for x in c.execute("SELECT payment_date, work_state FROM findings WHERE patient_control_number LIKE ?", (RS + "%",))]
++    assert got == [("2026-10-15", state)], got
++    kind.reopen()
++    a = audit(kind.conn)
++    r, past = a["rows"]["denials"], a["past_window"].get("denials") or {}
++    assert (r["gap_n"], r["listed_n"], past.get("n", 0), past.get("cents", 0)) == ((0, 0, 1, 9000) if state == "expired" else (0, 1, 0, 0))
++
++
 +# ================================ DN3: the states' side, a whole claim denied again after a resend, read by two analyses
 +RA = "ZZ00T0986"
 +OP = dict(payer="OTHERPLAN HEALTH", payer_id="OP001")
@@ -2562,6 +2673,45 @@ index 0000000000000000000000000000000000000000..d65ff765ff8da644d7e7647855d29f3c
 +    assert got == [("C001", "work_now", "open_late", "2026-07-19")]
 +    words = "the payer's answer of Jan 20, 2026 to the claim sent again"
 +    assert _dispute_windows(kind, "C001", "2026-07-10") == [("2026-07-19", words)]
++
++
++@pytest.mark.parametrize("again, today, state, words", [
++    (None, "2027-01-10", ("work_now", "open_late", "2027-03-02", "corrected"), "window to appeal closed on Jul 18, 2026."),
++    ("2026-05-15", "2026-08-01", ("work_now", "open_late", "2026-09-12", "appeal"), None),
++    ("2026-05-15", "2027-01-10", ("work_now", "open_late", "2027-03-02", "corrected"), "window to appeal closed on Sep 12, 2026."),
++    ("2026-12-15", "2027-01-10", ("work_now", "open_late", "2027-04-14", "appeal"), None),
++    ("2026-12-15", "2027-03-10", ("work_now", "open_late", "2027-04-14", "appeal"), None),
++    ("2026-12-15", "2027-04-20", ("expired", "expired", None, None), None),
++], ids=["not_sent_again", "new_window_open", "new_window_closed", "new_window_outlives_the_corrected_limit", "after_the_corrected_limit",
++        "every_window_closed"])
++def test_an_item_to_appeal_stays_an_appeal_while_the_window_of_the_answer_to_the_resend_is_open(kind, again, today, state, words):
++    """Release 1 dates an item to appeal by its payer's window to appeal and keeps the payer's corrected-claim limit behind it
++    (states.legal_route); this group dates the same item by the payer's new answer to the claim sent again. Read together:
++    Anthem's Medicare Advantage plan (120 days from each remittance to appeal, a corrected claim within 365 days of the date
++    of service, Mar 2, 2027) denied the visit of Mar 2, 2026 on Mar 20 (CO-B7), and a first analysis listed it on Apr 1.
++    Never sent again: from Jul 19 only a corrected claim can go, and the words say the window to appeal closed on Jul 18.
++    Denied again on May 15: an appeal until Sep 12, then the corrected claim, and the words name Sep 12, the day the newest
++    window closed (Jul 18 before). Denied again on Dec 15: an appeal until Apr 14, 2027, though the corrected-claim limit
++    closes first (the words said "Do not appeal" while the new answer's window was open)."""
++    from remitwatch import story
++    ma = dict(payer="ANTHEM BLUE CROSS", payer_id="ZZ016", cfi="16")
++    usual(kind.conn, payer=ma["payer"], payer_id=ma["payer_id"])
++    denied = lambda day, pcn, status: remit(kind.conn, day, RA + pcn, [("99213", 150, 0, [("CO", "B7", 150)], "2026-03-02")],  # noqa: E731
++                                            status=status, **ma)
++    denied("2026-03-20", "C001", "1")
++    Detector(kind.store, "d1", today="2026-04-01").run()
++    kind.reopen()
++    if again:
++        denied(again, "C002", "4")
++    Detector(kind.store, "d2", today=today).run()
++    kind.reopen()
++    items = [tuple(x) for x in kind.conn.execute("""SELECT finding_id, work_state, state_rule, late_until, late_kind FROM findings
++                                                    WHERE patient_control_number LIKE ? AND COALESCE(stale, 0) = 0""", (RA + "%",))]
++    assert [x[1:] for x in items] == [state]
++    step = story.next_step(kind.conn, items[0][0], today=today)["instructions"]
++    assert ("Do not appeal" in step) == bool(words)
++    if words:
++        assert words in step and "A corrected claim can still go until Mar 2, 2027" in step
 +
 +
 +@pytest.mark.parametrize("case, items, windows", [
@@ -3757,6 +3907,157 @@ index 0000000000000000000000000000000000000000..d65ff765ff8da644d7e7647855d29f3c
 +            served.close()
 +    finally:
 +        k.store.close()
++
++
++# ============== the denials these rules close, beside release 1's and release 2's other rules that read the same denial
++def _wrote_off(c, n: int = 951, svc: str = SVC, posted: str = "2026-10-03", status: str = "Denied", status_class: str = "denied") -> None:
++    """EMA's posting rule wrote the whole $150 visit of claim `n` off the day it posted Testcare's CO-16 denial."""
++    from tests.test_audit_money_rules import _written_off
++    _written_off(c, n, svc, posted, code="16", cls="info", group="Testcare Health", payer="TESTCARE HEALTH", status_class=status_class)
++    c.execute("UPDATE ema_lines SET status = ? WHERE link = ?", (status, n))
++    c.commit()
++
++
++def _both(kind, today: str = TODAY) -> tuple:
++    """The audit's denials and takebacks rows, and every line of them it counts as (category, key, dollars)."""
++    kind.reopen()
++    rows = audit(kind.conn, today)["rows"]
++    return rows["denials"], rows["takebacks"], [(x["category"], x["key"], x["cents"]) for x in gaps(kind.conn)
++                                                if x["category"] in ("denial_in_window", "auto_written_off_appealable",
++                                                                     "taken_back_in_window")]
++
++
++@pytest.mark.parametrize("case, apart", [
++    ("voided", 1), ("voided_and_ema_shows_it", 1), ("the_payers_answer_to_the_void", 1),
++    ("paid_under_the_corrected_code", 0), ("paid_on_another_bill", 0)])
++def test_emas_own_write_off_of_a_denial_that_left_nothing_to_recover_is_no_line_of_its_own(kind, case, apart):
++    """EMA's posting rule wrote the visit off the day it posted the payer's denial, so the write-off rule reads the same
++    denial after the denial rule. Where that rule found nothing to recover (the practice voided the claim: DN9; the visit
++    paid under the corrected code: DN5; or paid on another bill of the patient: DN4), the write-off is the same money and
++    no line of its own. The row says a withdrawn claim once, as withdrawn, and never as a write-off EMA shows voided while
++    its charge stays on the line."""
++    c = kind.conn
++    n = 951
++    if case == "paid_on_another_bill":
++        _paid_elsewhere(c)
++        n = 961
++    else:
++        lk = _denied(c)
++        if case == "the_payers_answer_to_the_void":
++            void_answer(c, lk)
++        elif case == "paid_under_the_corrected_code":
++            remit(c, "2026-10-20", CLAIM, [("99212", 120, 70, [("CO", "45", 50)], SVC)])
++        else:
++            send(c, "K2", CLAIM, "2026-10-05", "8")
++    _wrote_off(c, n, **(dict(status="Inactive/Voided", status_class="void") if case == "voided_and_ema_shows_it" else {}))
++    d, _t, lines = _both(kind)
++    assert lines == []
++    assert (d["withdrawn_n"], d["withdrawn_cents"], d["voided_n"]) == (apart, 9000 * apart, 0)
++
++
++@pytest.mark.parametrize("case", ["the_denial_stands", "another_payers_claim_voided"])
++def test_emas_write_off_of_a_denial_that_stands_is_a_line(kind, case):
++    """Beside it: a denial nothing settled stays one line. And Testcare's denial of Oct 1, written off by EMA, stands when
++    the practice then billed another payer under the bill's next claim id, that payer denied the visit on Oct 20 and the
++    practice voided that claim: the void withdrew the other payer's claim, never the one Testcare denied."""
++    c = kind.conn
++    _denied(c)
++    if case == "another_payers_claim_voided":
++        remit(c, "2026-10-20", BILL + "C002", [("99213", 150, 0, [("CO", "16", 150)], SVC)], **TB_OTHER)
++        send(c, "K5", BILL + "C002", "2026-10-25", "8", payer="OTHERPLAN HEALTH")
++    _wrote_off(c)
++    d, _t, lines = _both(kind)
++    assert [(k, cents) for _cat, k, cents in lines] == [(KEY, 9000)], lines
++    assert d["withdrawn_n"] == (0 if case == "the_denial_stands" else 1)
++
++
++@pytest.mark.parametrize("settled", [True, False])
++def test_emas_write_off_under_another_claim_id_reads_the_denial_of_the_835_it_posted(kind, settled):
++    """EMA's A/R names claim ZZ00T0681C001 for the line, and the 835 whose check EMA posted on it answered claim
++    ZZ00T0691C001 of the same patient: one denial under two bills. The practice voided the claim the payer denied: nothing
++    is left under either bill, and the row says it once."""
++    from tests.test_audit_more_writeoffs import BC, BC_EMA, answered, posted, written_off
++    c = kind.conn
++    usual(c, code="11102", paid=100, charge=200, **BC)
++    tk = answered(c, 691)
++    written_off(c, 681, code="11102", payer=BC_EMA, reasons=(("CO", "97", "bundling"),), charges=20000, written=20000)
++    posted(c, 681, tk)
++    if settled:
++        send(c, "K1", "ZZ00T0691C001", "2026-04-02", "8", codes=("11102",), payer="BLUE CROSS TEST", svc="2026-03-02")
++    d, _t, lines = _both(kind, "2026-05-03")
++    assert (len(lines), d["withdrawn_n"], d["withdrawn_cents"]) == ((0, 1, 10000) if settled else (1, 0, 0)), lines
++
++
++@pytest.mark.parametrize("case, denials, takebacks", [
++    ("stands", (1, 9000, 0), (0, 0, 0)),                        # the denial rule's line (TB10)
++    ("voided", (0, 0, 1), (0, 0, 0)),                           # withdrawn: counted apart once, in the denials row
++    ("moved_in_ema", (0, 0, 1), (0, 0, 0)),
++    ("billed_again_under_another_date", (0, 0, 0), (0, 0, 0)),  # paid there: nothing is left on the first date
++    ("another_payers_claim_voided", (0, 0, 1), (1, 9000, 0))])  # Testcare's own takeback stays the work
++def test_a_takeback_answered_with_a_denial_that_left_nothing_to_recover_is_no_line_of_its_own(kind, case, denials, takebacks):
++    """TB10 beside DN4, DN5 and DN9. Testcare paid the visit $90 on Mar 10, then took it back on May 1 and denied it (CO-16)
++    in the same remittance: its denial is the work, so the takeback is no line. That holds when the denial rule closed the
++    denial: the practice voided the claim, EMA moved its charge to another claim, or the visit was billed again under
++    another date and paid there. Only a denial the taking payer gave counts: when another payer then denied the visit and
++    the practice voided that payer's claim, Testcare's takeback stays on the table."""
++    c = kind.conn
++    usual(c)
++    _paid_then_taken(c)
++    remit(c, "2026-05-01", TBB + "C001", [("99213", 150, 0, [("CO", "16", 150)], TB_SVC)])
++    if case == "voided":
++        send(c, "K1", TBB + "C001", "2026-05-10", "8", svc=TB_SVC)
++    elif case == "moved_in_ema":
++        _ema(c, link=21, bill=TBB, svc=TB_SVC, first_charge_posted="2026-03-03")
++        send(c, "K1", TBB + "C002", "2026-05-10", "1", svc=TB_SVC)
++    elif case == "billed_again_under_another_date":
++        remit(c, "2026-05-20", TBB + "C002", [("99213", 150, 90, [("CO", "45", 60)], "2026-03-03")])
++    elif case == "another_payers_claim_voided":
++        remit(c, "2026-05-15", TBB + "C002", [("99213", 150, 0, [("CO", "16", 150)], TB_SVC)], **TB_OTHER)
++        send(c, "K1", TBB + "C002", "2026-05-20", "8", payer="OTHERPLAN HEALTH", svc=TB_SVC)
++    d, t, lines = _both(kind, TB_TODAY)
++    assert (d["gap_n"], d["gap_cents"], d["withdrawn_n"]) == denials, lines
++    assert (t["gap_n"], t["gap_cents"], t["withdrawn_n"]) == takebacks, lines
++
++
++def test_one_service_withdrawn_is_said_once_whatever_rules_read_it(kind):
++    """Testcare denied the visit on Mar 5, paid it on Mar 10, and the practice voided the claim on Apr 15; Testcare took the
++    payment back on May 1. The denial rule and the takeback rule both read the void: one visit, said once."""
++    c = kind.conn
++    usual(c)
++    remit(c, "2026-03-05", TBB + "C001", [("99213", 150, 0, [("CO", "16", 150)], TB_SVC)])
++    _paid_then_taken(c)
++    send(c, "K1", TBB + "C001", "2026-04-15", "8", svc=TB_SVC)
++    d, t, lines = _both(kind, TB_TODAY)
++    assert lines == []
++    assert (d["withdrawn_n"] + t["withdrawn_n"], d["withdrawn_cents"] + t["withdrawn_cents"]) == (1, 9000)
++
++
++@pytest.mark.parametrize("voided", [True, False], ids=["voided", "the_claim_stands"])
++@pytest.mark.parametrize("case", ["no_filing_indicator", "by_claim_number_within_the_company", "under_another_code"])
++def test_a_takeback_answers_the_void_of_the_payment_the_takeback_rule_pairs_it_with(kind, case, voided):
++    """TB12 beside the takeback rule's own pairing (TB14, the reviews of takebacks-2): the payer's reversal names no filing
++    indicator; its administrator reversed under its former name, naming the payment's own claim number; or it filed the
++    reversal under the code it billed. The takeback is read against the payment that rule says it took: counted apart when
++    the practice voided that payment's claim, else a gap."""
++    from tests.test_audit_more_takebacks import UMR, WAUSAU, back, billed_as, claim_number, line
++    c = kind.conn
++    code, dollars, key = "99213", 90, TB_KEY
++    if case == "no_filing_indicator":
++        uhc = dict(payer="UNITEDHEALTHCARE", payer_id="UH001")
++        remit(c, "2026-03-10", TBB + "C001", [line(c)], cfi="16", **uhc)
++        remit(c, "2026-05-01", TBB + "C001", [back(c)], status="22", cfi=None, **uhc)
++    elif case == "by_claim_number_within_the_company":
++        claim_number(c, remit(c, "2026-03-10", TBB + "C001", [line(c)], **UMR)[0], "PC300B")
++        claim_number(c, remit(c, "2026-05-01", TBB + "C001", [back(c)], status="22", **WAUSAU)[0], "PC300B")
++    else:
++        code, dollars, key = "17311", 200, f"{TBB}|{TB_SVC}|17311"
++        remit(c, "2026-03-10", TBB + "C001", [line(c, "17311", paid=200, charge=300)])
++        billed_as(c, remit(c, "2026-05-01", TBB + "C001", [back(c, "17311", paid=200, charge=300)], status="22")[0], "17312")
++    if voided:
++        send(c, "K1", TBB + "C001", "2026-04-15", "8", codes=(code,), svc=TB_SVC)
++    _d, t, lines = _both(kind, TB_TODAY)
++    assert lines == ([] if voided else [("taken_back_in_window", key, dollars * 100)])
++    assert (t["withdrawn_n"], t["withdrawn_cents"]) == ((1, dollars * 100) if voided else (0, 0))
 diff --git a/tests/test_guard_a_settled.py b/tests/test_guard_a_settled.py
 index 04b32c9f7bbff968f6bd91ef34202be7f3077a96..b2c9be68be9f21180d480cf5e6939cbbd622a52a 100644
 --- a/tests/test_guard_a_settled.py

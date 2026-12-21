@@ -1,264 +1,76 @@
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 190f959bbc62e28944a72a1f0ff302bcde3d93fe..0f67e486202c0f830d1d9abafa8c656d1730960c 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -3732,7 +3732,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+     insurance posting in the 30 days before that as_of. A claim that fails only those last two tests is not listed: EMA may
+     have posted its answer since, or its payer's postings may have stopped. It comes back marked 'unseen' with the reason
+     (production_stale: Production is older, and then every claim due by today; payer_quiet: the group posted nothing in
+-    those 30 days), when the caller asks for them (unseen=True: the detection run), so that it counts each with its
++    those 30 days; never for a claim EMA last called Rejected or unsent, which never reached the payer: NA7), when the
++    caller asks for them (unseen=True: the detection run), so that it counts each with its
+     dollars (meta ema:unanswered_unseen) unless its item is on record (NA4: before, such a claim was skipped and counted
+     nowhere); without unseen they are left out, as before. Keyed EMA_OPEN_CLAIM by the claim id when the A/R knows it, else
+     'link:<n>'; a claim id the weekly exports already listed is skipped (that path wins). The ASC's facility claims are
+@@ -3771,8 +3772,6 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+             continue
+         lp = _by_group(last, grp, None)
+         quiet = not lp or lp < (_add(prod, -30) or "")
+-        if quiet and not unseen:
+-            continue
+         cands.append({"unseen": "production_stale" if stale else "payer_quiet" if quiet else None, "link": lk, "svc": svc0,
+                       "fc": fc, "charges": charges, "balance": bal, "group": grp or "Unknown", "kind": kind or "other",
+                       "payer": payer, "facility": fac, "bill": bill, "p95": p95, "due": due, "answered": bool(answered)})
+@@ -3796,8 +3795,12 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+             # never answered from the day those checks let it go, with what EMA last called it
+             c["old_status"] = st
+             c["due"] = min(c["due"], _add(st.get("as_of"), PRODUCTION_FRESH_DAYS + 1) or c["due"])
++            if c["unseen"] == "payer_quiet":
++                c["unseen"] = None      # NEW-2: a claim that never reached its payer waits for none of the payer's postings
+         elif c["due"] > upto:
+             continue
++        if c["unseen"] and not unseen:
++            continue
+         kept.append(c)
+     # NA9: a claim with an answered line is kept only for the lines its payer left unanswered (answered_in_part)
+     in_part = answered_in_part(conn, [c["link"] for c in kept if c["answered"]]) if any(c["answered"] for c in kept) else {}
 diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered_more.py
-index 7c7257fdc5f959037dccaecc85fe48f5954bdefb..4f317d4850f7f0ee7381d11920f5267e8e8a4bd1 100644
+index 7367494ff5dc9c16abd116848d9ceeca7b8f2bb6..7e8d06588f1cb69e67c0f8b07dc65e05de651ab8 100644
 --- a/tests/test_detect_unanswered_more.py
 +++ b/tests/test_detect_unanswered_more.py
-@@ -639,3 +639,259 @@ def test_NA4_a_claim_listed_before_its_payer_went_quiet_stays_listed_and_is_not_
-     assert _unseen_claim(s, f"link:{lk}") is None, unseen(s).get("claims")
-     lg.close()
+@@ -641,6 +641,35 @@ def test_NA4_a_claim_listed_before_its_payer_went_quiet_stays_listed_and_is_not_
      s.close()
-+
-+
-+# ------------------------------------------------ NEW-1 (the review of 17 Dec 2026): a person's decision carries the line
-+DECIDED_AT = "2026-06-10T20:00:00+00:00"        # a person's decision, after the run of June 10
-+
-+
-+def _items(s, link: int) -> dict:
-+    """The items of an EMA claim, by signal (its denial item, its never-answered item), stale ones too."""
-+    s.conn.row_factory = None
-+    cols = [r[1] for r in s.conn.execute("PRAGMA table_info(findings)")]
-+    return {r["signal"]: r for r in (dict(zip(cols, x)) for x in s.conn.execute("SELECT * FROM findings WHERE ema_link = ?", (link,)))}
-+
-+
-+def _decide(s, fid: str, status: str, note: str = "Not worth pursuing", at: str = DECIDED_AT, who: str = "Biller One") -> None:
-+    from remitwatch import actions
-+    assert actions.apply_status(s.conn, fid, status, note, actor=who, at=at)
-+    s.conn.commit()
-+
-+
-+def _codes(f: dict) -> list:
-+    return json.loads(f["evidence"])["codes"]
-+
-+
+ 
+ 
 +@pytest.mark.parametrize("kind", KINDS)
-+@pytest.mark.parametrize("status,note,words", [("dismissed", "The payer will not pay this line", "let go there"),
-+                                               ("lost", "Past the payer's appeal", "marked lost there"),
-+                                               ("resolved", "Paid on a paper check", "marked paid or done there")])
-+def test_NEW1_a_line_a_person_decided_on_its_denial_item_is_no_new_work_as_never_answered(tmp_path, kind, monkeypatch, status,
-+                                                                                         note, words):
-+    """EMA claim 327 (Payment Pending): Blue Cross paid the 99213 on April 1 and left the 17000 ($120) with nothing. On June
-+    10 the 17000 is one item, the denial EMA shows (EMA_DENIED), and the never-answered item waits under it. A biller lets
-+    the denial item go, marks it lost, or marks it paid. The next run put the never-answered item for the same 17000 on Work
-+    now: money the person had just decided on. It now waits under the item the person decided, named, worth $0, and says what
-+    was decided there; the person's decision stays as it was."""
-+    from remitwatch import selfcheck, story
++@pytest.mark.parametrize("status", ["Rejected", "Batched for Printing"])
++def test_NEW2_an_old_rejected_or_unsent_claim_is_listed_whatever_its_payers_postings(tmp_path, kind, monkeypatch, status):
++    """EMA claim 340: Testcare Health's 99213 of April 6 ($150). EMA last called it Rejected (or in its print batch) in the
++    Production of April 20, and Testcare has posted nothing since March 15. The claim never reached Testcare as far as EMA
++    shows, so whether Testcare's postings stopped says nothing about it: it is listed as never answered with what EMA last
++    called it. It was counted unseen instead ('the payer has posted nothing in EMA in the 30 days before the newest
++    Production report'), which lists nothing and tells the biller to fix the feed."""
 +    s, lg = _world(tmp_path, kind, monkeypatch)
-+    lk = _partial_world(s, lg, tmp_path, n=327, status="Payment Pending")
++    lk, svc = F.link_no(340), D(2026, 4, 6)
++    rows = [charge(lk, cpt="99213", amount=150, patient=_name(340), svc=svc, posted=svc + dt.timedelta(days=2), payer=TC, primary=TC,
++                   status=status)]
++    for i, day in enumerate((D(2026, 1, 15), D(2026, 2, 15), D(2026, 3, 15))):
++        rows += activity(day, 440 + i, payer=TC, lag=20)
++    load(s, lg, tmp_path, rows + activity(D(2026, 4, 20), 445))
++    load(s, lg, tmp_path, activity(D(2026, 6, 5), 446, lag=10) + activity(D(2026, 5, 20), 447, lag=5))
 +    run(s, lg)
-+    denial = _items(s, lk)["EMA_DENIED"]
-+    assert denial["work_state"] == "work_now" and _items(s, lk)["NO_ANSWER"]["state_rule"] == "listed_under"
-+    _decide(s, denial["finding_id"], status, note)
-+    run(s, lg, "2026-06-11")
-+    got = _items(s, lk)
-+    assert (got["EMA_DENIED"]["finding_id"], got["EMA_DENIED"]["status"]) == (denial["finding_id"], status), got["EMA_DENIED"]
-+    asked = [(f["signal"], f["procedure_code"], f["state_rule"]) for f in got.values() if f["work_state"] == "work_now" and not f["stale"]]
-+    assert asked == [], f"the 17000 a person decided ({status}) is back on Work now under another item: {asked}"
-+    f = got["NO_ANSWER"]
-+    assert (f["work_state"], f["state_rule"]) == ("waiting", "listed_under"), (f["work_state"], f["state_rule"], f["state_basis"])
-+    assert denial["finding_id"] in f["state_basis"] and words in f["state_basis"], f["state_basis"]
-+    assert selfcheck.expected_value(f)[0] == 0
-+    s.conn.row_factory = None
-+    nxt = story.explain(s.conn, f["finding_id"], today="2026-06-11")["next_step"]
-+    assert "read that answer" not in nxt["action"] and "17000" not in nxt["action"], nxt["action"]
++    f = chases(s).get(f"link:{lk}")
++    assert f is not None, ("the claim is on no list", unseen(s).get("by_reason"))
++    ev = json.loads(f["evidence"])
++    assert (f["signal"], f["work_state"], ev["ema_status"], ev["status_as_of"]) == ("NO_ANSWER", "work_now", status, "2026-04-20"), (
++        f["signal"], f["work_state"], ev.get("ema_status"), ev.get("status_as_of"))
++    assert _unseen_claim(s, f"link:{lk}") is None, unseen(s).get("claims")
++    # any caller gets it, the detection run or not
++    assert [p.get("unseen") for p in ec.unanswered_claims(s.conn, today=TODAY) if p["key_parts"] == (f"link:{lk}",)] == [None]
 +    lg.close()
 +    s.close()
 +
 +
-+@pytest.mark.parametrize("kind", KINDS)
-+def test_NEW1_b_the_decision_holds_once_ema_closes_the_claim_and_its_denial_item_is_no_longer_raised(tmp_path, kind, monkeypatch):
-+    """EMA claim 328: the biller lets the 17000's denial item go on June 10. A Production of June 20 calls the claim
-+    Resolved/Paid, so the check for a line left unpaid no longer raises that item (it stays on file with the decision). The
-+    17000 is still open in EMA with nothing posted: the person's decision on it holds, and it is no new work."""
-+    s, lg = _world(tmp_path, kind, monkeypatch)
-+    lk = _partial_world(s, lg, tmp_path, n=328, status="Payment Pending")
-+    run(s, lg)
-+    fid = _items(s, lk)["EMA_DENIED"]["finding_id"]
-+    _decide(s, fid, "dismissed")
-+    kw = {"patient": _name(328), "svc": SVC9, "status": "Resolved/Paid"}
-+    load(s, lg, tmp_path, [charge(lk, cpt="99213", amount=150, posted=D(2026, 3, 4), **kw),
-+                           charge(lk, cpt="17000", amount=120, posted=D(2026, 3, 4), **kw),
-+                           pay(lk, "PAPER-328", 80, cpt="99213", posted=D(2026, 4, 1), **kw),
-+                           adj(lk, "CO-45", 70, cpt="99213", posted=D(2026, 4, 1), contractual=True, **kw)]
-+         + activity(D(2026, 6, 20), 428) + activity(D(2026, 6, 6), 429))
-+    run(s, lg, "2026-06-22")
-+    got = _items(s, lk)
-+    assert got["EMA_DENIED"]["stale"] == 1 and got["EMA_DENIED"]["status"] == "dismissed", (got["EMA_DENIED"]["stale"],
-+                                                                                            got["EMA_DENIED"]["status"])
-+    f = got["NO_ANSWER"]
-+    assert (f["work_state"], f["state_rule"]) == ("waiting", "listed_under"), (f["work_state"], f["state_rule"], f["state_basis"])
-+    assert fid in f["state_basis"], f["state_basis"]
-+    lg.close()
-+    s.close()
-+
-+
-+@pytest.mark.parametrize("kind", KINDS)
-+def test_NEW1_c_a_decision_taken_back_puts_the_line_back_on_work_now_once(tmp_path, kind, monkeypatch):
-+    """The biller lets the 17000's denial item go, then sets it back to To do: the line is work again, on that one item."""
-+    s, lg = _world(tmp_path, kind, monkeypatch)
-+    lk = _partial_world(s, lg, tmp_path, n=329, status="Payment Pending")
-+    run(s, lg)
-+    fid = _items(s, lk)["EMA_DENIED"]["finding_id"]
-+    _decide(s, fid, "dismissed")
-+    run(s, lg, "2026-06-11")
-+    _decide(s, fid, "open", "Back to To do", at="2026-06-11T20:00:00+00:00")
-+    run(s, lg, "2026-06-12")
-+    got = _items(s, lk)
-+    assert [(k, f["work_state"], f["state_rule"]) for k, f in sorted(got.items())] == [
-+        ("EMA_DENIED", "work_now", "open"), ("NO_ANSWER", "waiting", "listed_under")]
-+    lg.close()
-+    s.close()
-+
-+
-+@pytest.mark.parametrize("kind", KINDS)
-+def test_NEW1_d_a_persons_own_work_on_the_never_answered_item_is_never_overwritten(tmp_path, kind, monkeypatch):
-+    """EMA claim 330: the never-answered item was listed on May 10, before any answer, and a biller Started it. Blue Cross then
-+    paid the 99213 alone (May 20); on July 25 the 17000 is also a denial item (left unpaid 60 days). Another biller lets that
-+    one go. The first biller's Started item stays theirs, on Work now: an automatic rule never moves it."""
-+    s, lg = _world(tmp_path, kind, monkeypatch)
-+    lk = _partial_world(s, lg, tmp_path, n=330, paid=None, co45=0, end=D(2026, 5, 5), status="Payment Pending")
-+    run(s, lg, "2026-05-10")
-+    chase = _items(s, lk)["NO_ANSWER"]["finding_id"]
-+    _decide(s, chase, "in_progress", "Calling the payer", at="2026-05-10T20:00:00+00:00")
-+    kw = {"cpt": "99213", "patient": _name(330), "svc": SVC9, "posted": D(2026, 5, 20), "status": "Payment Pending"}
-+    load(s, lg, tmp_path, [pay(lk, "PAPER-330", 80, **kw), adj(lk, "CO-45", 70, contractual=True, **kw)]
-+         + activity(D(2026, 7, 22), 430, lag=10) + activity(D(2026, 7, 8), 431, lag=5))
-+    run(s, lg, "2026-07-25")
-+    got = _items(s, lk)
-+    assert "EMA_DENIED" in got, sorted(got)
-+    _decide(s, got["EMA_DENIED"]["finding_id"], "dismissed", at="2026-07-25T20:00:00+00:00", who="Biller Two")
-+    run(s, lg, "2026-07-26")
-+    f = _items(s, lk)["NO_ANSWER"]
-+    assert (f["finding_id"], f["status"], f["work_state"], f["state_rule"]) == (chase, "in_progress", "work_now", "person_started"), (
-+        f["status"], f["work_state"], f["state_rule"])
-+    lg.close()
-+    s.close()
-+
-+
-+def _two_open_lines(s, lg, tmp_path, *, n: int, late: bool, ar: bool = False) -> int:
-+    """EMA claim n (Payment Pending): the 99213 paid on April 1; a 17000 ($120, charged March 4) and an 11102 ($200) with
-+    nothing posted. late: the 11102 was charged on April 10, after the payment, so the check for a line left unpaid lists the
-+    17000 alone. ar: an A/R of June 1 names the claim's claim id."""
-+    lk = F.link_no(n)
-+    if ar:
-+        load(s, lg, tmp_path, activity(D(2026, 5, 25), n + 80, lag=5),
-+             [F.ar_row(claim=F.claim_id(n), link=lk, status="Payment Pending", current=120, svc=SVC9, patient=_name(n), cpt="17000",
-+                       aging=D(2026, 6, 1))])
-+    return _partial_world(s, lg, tmp_path, n=n, status="Payment Pending",
-+                          extra=[charge(lk, cpt="11102", amount=200, patient=_name(n), svc=SVC9, status="Payment Pending",
-+                                        posted=D(2026, 4, 10) if late else D(2026, 3, 4))])
-+
-+
-+@pytest.mark.parametrize("kind", KINDS)
-+def test_NEW1_e_only_the_line_the_person_decided_leaves_the_claims_item(tmp_path, kind, monkeypatch):
-+    """EMA claim 334: the denial item lists the 17000 (left unpaid by the payment of April 1); the 11102, charged after that
-+    payment, is on the never-answered item. Each line is listed once: the never-answered item is for the 11102 alone, from
-+    the first run. The biller lets the 17000's item go: nobody decided the 11102, so it stays listed, alone, with its own
-+    code, charge and words."""
-+    from remitwatch import story
-+    s, lg = _world(tmp_path, kind, monkeypatch)
-+    lk = _two_open_lines(s, lg, tmp_path, n=334, late=True)
-+    run(s, lg)
-+    for day in (TODAY, "2026-06-11"):
-+        if day != TODAY:
-+            _decide(s, _items(s, lk)["EMA_DENIED"]["finding_id"], "dismissed")
-+            run(s, lg, day)
-+        got = _items(s, lk)
-+        assert [x[0] for x in json.loads(got["EMA_DENIED"]["evidence"])["lines"]] == ["17000"]
-+        f = got["NO_ANSWER"]
-+        ev = json.loads(f["evidence"])
-+        assert (f["work_state"], f["state_rule"]) == ("work_now", "open"), (f["work_state"], f["state_rule"], f["state_basis"])
-+        assert ev["codes"] == ["11102"] and [x[0] for x in ev["lines"]] == ["11102"], (day, ev["codes"], ev["lines"])
-+        assert (f["procedure_code"], f["charge_cents"]) == ("11102", 20000), (f["procedure_code"], f["charge_cents"])
-+        assert ev["carried_lines"] == [["17000", "2026-03-02", got["EMA_DENIED"]["finding_id"]]], ev.get("carried_lines")
-+        assert f["title"].endswith(": 11102"), f["title"]
-+        assert "is posted in EMA for 11102: read that answer" in f["hint"], f["hint"]
-+        s.conn.row_factory = None
-+        nxt = story.explain(s.conn, f["finding_id"], today=day)["next_step"]
-+        assert "17000" not in nxt["action"] and "11102" in nxt["action"], nxt["action"]
-+    lg.close()
-+    s.close()
-+
-+
-+@pytest.mark.parametrize("kind", KINDS)
-+def test_NEW1_f_two_lines_left_unpaid_on_one_claim_are_one_item(tmp_path, kind, monkeypatch):
-+    """EMA claim 335: the 17000 and the 11102 were both left unpaid by the payment of April 1. The denial item lists both, and
-+    the never-answered item for the same two lines waits under it: one piece of work, one item (it stood on Work now beside
-+    it, because an item of two lines was matched by its first code only). Let go, both lines stay decided."""
-+    s, lg = _world(tmp_path, kind, monkeypatch)
-+    lk = _two_open_lines(s, lg, tmp_path, n=335, late=False)
-+    run(s, lg)
-+    got = _items(s, lk)
-+    assert sorted(x[0] for x in json.loads(got["EMA_DENIED"]["evidence"])["lines"]) == ["11102", "17000"]
-+    assert (got["EMA_DENIED"]["work_state"], got["NO_ANSWER"]["work_state"], got["NO_ANSWER"]["state_rule"]) == (
-+        "work_now", "waiting", "listed_under"), (got["NO_ANSWER"]["work_state"], got["NO_ANSWER"]["state_rule"])
-+    _decide(s, got["EMA_DENIED"]["finding_id"], "lost")
-+    run(s, lg, "2026-06-11")
-+    f = _items(s, lk)["NO_ANSWER"]
-+    assert (f["work_state"], f["state_rule"]) == ("waiting", "listed_under"), (f["work_state"], f["state_rule"])
-+    lg.close()
-+    s.close()
-+
-+
-+def test_NEW1_g_a_claim_sent_again_after_the_decision_is_a_new_matter():
-+    """The one-item rule itself (remitwatch.once.listed_once): a never-answered item for the line of a denial item a person
-+    let go on June 10 waits under it when its claim went out before that day, and is listed when the claim was sent again
-+    after it (June 20) and answered in part again; a denial item the run itself closed (auto_note), or one EMA's staff
-+    write-off made accepted, decides nothing here."""
-+    from remitwatch import once
-+
-+    def rows(sent: str, **denial):
-+        d = {"finding_id": "d", "signal": "EMA_DENIED", "category": "denial", "ema_link": 9, "service_date": "2026-03-02",
-+             "procedure_code": "17000", "status": "dismissed", "auto_note": None, "status_changed_at": "2026-06-10T20:00:00+00:00",
-+             "shortfall_cents": 5400, "stale": 0, "evidence": json.dumps({"lines": [["17000", "2026-03-02", 12000, "Nothing paid"]]}),
-+             **denial}
-+        n = {"finding_id": "n", "signal": "NO_ANSWER", "category": "denial", "ema_link": 9, "service_date": "2026-03-02",
-+             "procedure_code": "17000", "status": "open", "shortfall_cents": 5400, "stale": 0, "charge_cents": 12000,
-+             "evidence": json.dumps({"codes": ["17000"], "lines": [["17000", "2026-03-02", 12000, 5400]], "sent": sent,
-+                                     "sent_837": {"day": sent}, "answered_in_part": {"codes": ["99213"], "on": "2026-04-01"}})}
-+        state = "accepted" if d["status"] in ("dismissed", "lost", "open") else "done"
-+        got = {"d": {"work_state": state, "rule": "x"}, "n": {"work_state": "work_now", "rule": "open"}}
-+        n_under = once.listed_once([d, n], got, today="2026-07-01")
-+        return n_under, got["n"]["work_state"]
-+    assert rows("2026-03-20") == (1, "waiting")
-+    assert rows("2026-06-20") == (0, "work_now")
-+    assert rows("2026-03-20", status="resolved", auto_note="Paid on a later remittance") == (0, "work_now")
-+    assert rows("2026-03-20", status="open") == (0, "work_now")
-+
-+
-+@pytest.mark.parametrize("kind", KINDS)
-+def test_NA9_a_claims_line_stays_listed_beside_its_other_lines_denial_when_the_ar_names_its_claim_id(tmp_path, kind, monkeypatch):
-+    """EMA claim 336, its claim id known from the A/R: Blue Cross denied the 99213 (CO-197, written off in EMA) and nothing is
-+    posted on the 17000. The denial item names the claim it answers by its claim id, and the whole never-answered item was
-+    folded into it: the 17000 was on no list. The denial answers the 99213 alone, so the 17000 stays listed as never
-+    answered. The same when the denial item lists the 17000 and not a later-charged 11102 (EMA claim 337)."""
-+    s, lg = _world(tmp_path, kind, monkeypatch)
-+    lk = F.link_no(336)
-+    load(s, lg, tmp_path, activity(D(2026, 5, 25), 416, lag=5),
-+         [F.ar_row(claim=F.claim_id(336), link=lk, status="Payment Pending", current=120, svc=SVC9, patient=_name(336), cpt="17000",
-+                   aging=D(2026, 6, 1))])
-+    _partial_world(s, lg, tmp_path, n=336, paid=0, co45=0,
-+                   extra=[adj(lk, "CO-197", 150, cpt="99213", patient=_name(336), svc=SVC9, posted=D(2026, 4, 1))])
-+    lk2 = _two_open_lines(s, lg, tmp_path, n=337, late=True, ar=True)
-+    run(s, lg)
-+    got = _items(s, lk)
-+    assert [x[0] for x in json.loads(got["EMA_DENIED"]["evidence"])["lines"]] == ["99213"]
-+    assert "NO_ANSWER" in got, f"the 17000 of a claim whose 99213 EMA shows denied is on no list: {sorted(got)}"
-+    assert (_codes(got["NO_ANSWER"]), got["NO_ANSWER"]["work_state"]) == (["17000"], "work_now"), got["NO_ANSWER"]["state_basis"]
-+    assert got["NO_ANSWER"]["patient_control_number"] == F.claim_id(336)
-+    got = _items(s, lk2)
-+    assert "NO_ANSWER" in got and _codes(got["NO_ANSWER"]) == ["11102"] and got["NO_ANSWER"]["work_state"] == "work_now", (
-+        {k: (f["work_state"], f["evidence"][:200]) for k, f in got.items()})
-+    lg.close()
-+    s.close()
-+
-+
-+@pytest.mark.parametrize("kind", KINDS)
-+def test_NA9_control_a_denial_item_that_holds_every_open_line_still_takes_the_claims_chase(tmp_path, kind, monkeypatch):
-+    """Control: EMA claim 338, its claim id known from the A/R, the 17000 and the 11102 both left unpaid by the payment of
-+    April 1: the denial item holds both, so it is the claim's one item, as before."""
-+    s, lg = _world(tmp_path, kind, monkeypatch)
-+    lk = _two_open_lines(s, lg, tmp_path, n=338, late=False, ar=True)
-+    run(s, lg)
-+    got = {k: f for k, f in _items(s, lk).items() if not f["stale"] and f["work_state"] == "work_now"}
-+    assert sorted(got) == ["EMA_DENIED"], sorted(got)
-+    lg.close()
-+    s.close()
+ # ------------------------------------------------ NEW-1 (the review of 17 Dec 2026): a person's decision carries the line
+ DECIDED_AT = "2026-06-10T20:00:00+00:00"        # a person's decision, after the run of June 10
+ 

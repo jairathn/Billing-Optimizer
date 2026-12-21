@@ -1,0 +1,166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 20:47:37 +0000
+Subject: [PATCH 5/5] A denial of one line no longer takes the claim's
+ unanswered line off the lists
+
+EMA showed a payer denying one line of a claim and nothing at all on
+another. Where the A/R report or an 837 names the claim, the denial item
+took over the claim's whole never-answered item, so the line nobody had
+answered was on no list. A line charged after the payer's payment was
+lost the same way beside a line that payment left unpaid.
+
+The denial now takes over the never-answered item only when it lists
+every line still open on it. Otherwise that item stays listed for its
+other lines, with the work a person recorded on it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   |  3 +-
+ remitwatch/detect.py                 | 16 ++++++
+ tests/test_detect_unanswered_more.py | 83 ++++++++++++++++++++++++++++
+ 3 files changed, 101 insertions(+), 1 deletion(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 8af3522c2911aa416e4a32d06e3d14f73dfa3f89..dc9e8435bbfcdf342d82356c30f3429d1e3d399c 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -228,7 +228,8 @@ The never-answered item then stays listed for the claim's other open lines alone
+ first line has an item of its own; with no other line open, it waits under that item. A person's decision on that item
+ covers the line too: a line let go, marked lost or marked paid there does not come back as never answered, even after EMA
+ closes the claim (Dec 21, 2026). It comes back if the decision is taken back, or if the claim is sent again. An item that
+-waits under another says there is nothing to do on it, and names the item its money is on.
++waits under another says there is nothing to do on it, and names the item its money is on. A denial of one line answers
++that line alone: a line of the same claim that nobody answered stays listed beside it.
+ 
+ Claims only EMA's Production report shows (Dec 17, 2026). A claim no 837 and no weekly export shows is listed from EMA's
+ Production report once its answer is due. That check lists nothing while the newest Production report is more than 14
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index cc97a4a097b9d0a9caf15935779a6e20df296fd4..db321ae3a2a87f637a4a48ec0d85b67ac6c3dafb 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -16442,6 +16442,11 @@ class Detector:
+                 fid = _fid(*h)
+                 f = self.findings.get(fid)
+                 if f is not None and f.get("signal") == "NO_ANSWER" and into in self.findings:
++                    if self._open_beside(self.findings[into], f):
++                        # NA9: the denial answers its own lines, and the claim has another nobody answered: the chase stays
++                        # listed for it (_open_lines_once took the denial's lines off it)
++                        self.ema_counts["open_claim_kept_beside_its_denial"] += 1
++                        continue
+                     del self.findings[fid]
+                     if h[0] == OPEN_837_ID:
+                         self.ema_counts["837_answered_by_ema_denial"] += 1
+@@ -16593,6 +16598,17 @@ class Detector:
+             n += 1
+         return n
+ 
++    @staticmethod
++    def _open_beside(denial: dict, f: dict) -> bool:
++        """Whether the never-answered item of a claim its payer answered in part (NA9) lists a line that this denial of the
++        same claim does not: the denial is no answer for that line, so the item is not the denial's to take."""
++        from . import once
++        ev = json.loads(f.get("evidence") or "{}")
++        if not ev.get("answered_in_part"):
++            return False
++        held = {(d, c) for _lk, d, c in once.on_ema_lines(denial, json.loads(denial.get("evidence") or "{}"))}
++        return any((d, c) not in held for _lk, d, c in once.on_ema_lines(f, ev))
++
+     def _open_lines_once(self) -> int:
+         """The never-answered item of a claim its payer answered in part (NA9) is for the lines that have no answer and no
+         item of their own. A line that a denial only EMA saw lists on the same EMA claim this run (C5's EMA_DENIED: left
+diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered_more.py
+index f3ec736070e41509da3acb1af7331b68bb638bff..7367494ff5dc9c16abd116848d9ceeca7b8f2bb6 100644
+--- a/tests/test_detect_unanswered_more.py
++++ b/tests/test_detect_unanswered_more.py
+@@ -876,3 +876,86 @@ def test_NEW1_g_a_claim_sent_again_after_the_decision_is_a_new_matter():
+     assert rows("2026-06-20") == (0, "work_now")
+     assert rows("2026-03-20", status="resolved", auto_note="Paid on a later remittance") == (0, "work_now")
+     assert rows("2026-03-20", status="open") == (0, "work_now")
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA9_e_a_line_nobody_answered_stays_listed_beside_its_claims_denied_line_when_the_ar_names_the_claim(tmp_path, kind,
++                                                                                                             monkeypatch):
++    """EMA claim 336, its claim id known from the A/R: Blue Cross denied the 99213 (CO-197, written off in EMA) and nothing is
++    posted on the 17000. A denial only EMA saw names the never-answered item it answers by the claim id, and the whole item
++    was folded into it: the 17000 was on no list. The denial answers the 99213 alone, so the 17000 stays listed as never
++    answered."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    lk = F.link_no(336)
++    load(s, lg, tmp_path, [],
++         [F.ar_row(claim=F.claim_id(336), link=lk, status="Payment Pending", current=120, svc=SVC9, patient=_name(336), cpt="17000",
++                   aging=D(2026, 6, 1))])
++    _partial_world(s, lg, tmp_path, n=336, paid=0, co45=0,
++                   extra=[adj(lk, "CO-197", 150, cpt="99213", patient=_name(336), svc=SVC9, posted=D(2026, 4, 1))])
++    run(s, lg)
++    got = _items(s, lk)
++    assert [x[0] for x in json.loads(got["EMA_DENIED"]["evidence"])["lines"]] == ["99213"]
++    assert "NO_ANSWER" in got, f"the 17000 of a claim whose 99213 EMA shows denied is on no list: {sorted(got)}"
++    f = got["NO_ANSWER"]
++    assert (_codes(f), f["work_state"], f["patient_control_number"]) == (["17000"], "work_now", F.claim_id(336)), f["state_basis"]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA9_f_a_line_charged_later_stays_listed_beside_the_line_left_unpaid_when_the_ar_names_the_claim(tmp_path, kind,
++                                                                                                         monkeypatch):
++    """EMA claim 337, its claim id known from the A/R: the denial item lists the 17000 (left unpaid by the payment of April 1)
++    and not the 11102, charged on April 10. The 11102 was folded away with the whole never-answered item: it stays listed."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    lk = _two_open_lines(s, lg, tmp_path, n=337, late=True, ar=True)
++    run(s, lg)
++    got = _items(s, lk)
++    assert [x[0] for x in json.loads(got["EMA_DENIED"]["evidence"])["lines"]] == ["17000"]
++    assert "NO_ANSWER" in got, f"the 11102 charged after the payment is on no list: {sorted(got)}"
++    f = got["NO_ANSWER"]
++    assert (_codes(f), f["work_state"], f["charge_cents"]) == (["11102"], "work_now", 20000), (f["work_state"], f["state_basis"])
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA9_g_an_837_claims_line_nobody_answered_stays_listed_beside_its_denied_line(tmp_path, kind, monkeypatch):
++    """The same for a claim the 837s name (claim 91, the 837 pass's own item): EMA's postings denied its 99214 (CO-197) on
++    March 25 and nothing is posted on its 17000. The denial item lists the 99214, and the 837 claim's item stays for the
++    17000."""
++    from tests.test_837_sends import send
++    from tests.test_ema_wiring import denial_world
++    from tests.test_fx_837 import clm837
++    from tests.test_rv_a_content_bridge_patient import BC, _bc_volume
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    lk, kw = F.link_no(92), {"patient": 1, "posted": D(2026, 3, 3), "status": "Payment Pending"}
++    denial_world(s, lg, tmp_path, [charge(lk, cpt="99214", amount=200, **kw), charge(lk, cpt="17000", amount=120, **kw),
++                                   adj(lk, "CO-197", 200, cpt="99214", patient=1, posted=D(2026, 3, 25), status="Payment Pending")],
++                 ar_rows=[F.ar_row(claim=F.claim_id(91), link=lk, status="Payment Pending", current=120, svc=SVC9, patient=1,
++                                   cpt="17000", aging=D(2026, 4, 25))])
++    _bc_volume(s)
++    send(s, tmp_path, [clm837(F.claim_id(91), [("99214", "200.00", "20260302"), ("17000", "120.00", "20260302")], payer=BC,
++                              member="MEMBER000091", subscriber=("SAMPLE", "BRAVO", "19610714"))], "20260320")
++    run(s, lg)
++    got = _items(s, lk)
++    assert [x[0] for x in json.loads(got["EMA_DENIED"]["evidence"])["lines"]] == ["99214"]
++    assert "NO_ANSWER" in got, f"the 17000 of an 837 claim whose 99214 EMA shows denied is on no list: {sorted(got)}"
++    f = got["NO_ANSWER"]
++    assert (f["source"], _codes(f), f["work_state"], f["charge_cents"]) == ("837", ["17000"], "work_now", 12000), (
++        f["source"], _codes(f), f["work_state"], f["state_basis"])
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA9_control_a_denial_item_that_holds_every_open_line_still_takes_the_claims_chase(tmp_path, kind, monkeypatch):
++    """Control: EMA claim 338, its claim id known from the A/R, the 17000 and the 11102 both left unpaid by the payment of
++    April 1: the denial item holds both, so it is the claim's one item, as before."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    lk = _two_open_lines(s, lg, tmp_path, n=338, late=False, ar=True)
++    run(s, lg)
++    got = {k: f for k, f in _items(s, lk).items() if not f["stale"] and f["work_state"] == "work_now"}
++    assert sorted(got) == ["EMA_DENIED"], sorted(got)
++    lg.close()
++    s.close()
+-- 
+2.43.0
+

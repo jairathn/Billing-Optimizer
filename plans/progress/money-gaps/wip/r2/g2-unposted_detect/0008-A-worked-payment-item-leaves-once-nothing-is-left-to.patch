@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 22:30:35 +0000
-Subject: [PATCH 8/9] A worked payment item leaves once nothing is left to post
- on its own claims (N3)
+Subject: [PATCH 08/10] A worked payment item leaves once nothing is left to
+ post on its own claims (N3)
 
 What the biller saw: an unposted-payment item they had set to In progress stayed on Work
 now after they posted its money in EMA, until someone closed it by hand. This hit a
