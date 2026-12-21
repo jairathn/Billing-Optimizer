@@ -1,0 +1,286 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 23:09:38 +0000
+Subject: [PATCH 20/20] Money a payer added when it corrected a claim is listed
+ to post, not held as paid twice
+
+A payer paid a visit $90 and denied the biopsy. Later, on one remittance,
+it took the claim back and paid it again corrected: the visit's $90 and
+$80 for the biopsy. EMA never posted the correction. The visit's $90 stood
+on both answers, so the $80 read "Overpaid $80.00: the payer paid the same
+lines twice and EMA holds the other payment". The biller was told to wait
+for a takeback or refund it, and a won appeal's money was on no list to
+post. The same happened when the takeback and the new payment came on
+remittances of their own and EMA had posted the takeback.
+
+A payment the payer took back is no longer one of two. What the new one
+left on the claim, and EMA lacks, is listed to post. When EMA never posted
+the takeback, what it still holds of the first payment counts for the new
+one: nothing is listed, and nothing is called overpaid. Two payments that
+both stand are still a claim paid twice.
+
+The weekly self-audit reads a payment's claims through this same rule, and
+its own reading of the bill already took the takeback off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |   6 ++
+ remitwatch/ema_checks.py           |  46 ++++++++++
+ tests/test_detect_unposted_more.py | 139 +++++++++++++++++++++++++++++
+ 3 files changed, 191 insertions(+)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 3c4168e10de4fdef4fb1c6d2595ec30769c0d4b4..c449d4968992b3bbb2bc1977b30a01af9848210b 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -678,6 +678,12 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+   the payment vendor's fee. A check split over two remittances is read the same way: when EMA posted all of it but one
+   small remittance of $25 or more, that remittance stays listed. A claim the payer paid twice, with EMA holding the
+   other payment, is an "Overpaid" item to wait on, as on any other check.
++- A claim the payer paid, took back and paid again. A payer often corrects a claim this way, on one remittance: it
++  takes back its first payment and pays the claim again, corrected. The lines it paid the same both times used to read
++  as paid twice. So when EMA had not posted the correction, the money it added was an "Overpaid" item to wait on. That
++  claim was never paid twice: what the correction left on it, and EMA lacks, is now listed to post. When the takeback
++  came on a remittance of its own, what EMA still holds of the first payment counts for the new one. Only two payments
++  that both stand are a claim paid twice.
+ - A payment some of whose claims are for services before Production's service dates. The report cannot show EMA's
+   postings of those claims, so the payment used to be skipped whole. It is now judged on the claims the report covers.
+   It is listed only for what those claims lack, and it is never read as short because of the others. What the report
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 15af76418c73a72a551c2a0efc40d812c619cf0c..eca32dd13eccd59eac0f6779ae5e0aa91938aa73 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -2305,6 +2305,29 @@ def _one_payment(a: tuple, b: tuple, sent: dict, procs_of: Sequence[tuple]) -> b
+     return not any(p[2] == "22" and lo <= p[1] <= hi and _same_835_payer(p[4], a[4]) for p in procs_of)
+ 
+ 
++def _taken_back_first(procs_of: Sequence[tuple], lines_of: dict, code: Any, svc: Any, cents: int, tk: str, day: str,
++                      me: tuple, sent: dict) -> dict[str, str]:
++    """The payer's other payments of one line, of `cents` or more, that it took back by `day`, the day `tk` paid the line:
++    {claim key: the reversal's payment}. Such a payment and `tk`'s are not one line paid twice: the payer paid it, took it
++    back and paid it again. A payer corrects a claim that way, often on one remittance (the reversal of its first answer
++    beside the new one), and the unchanged lines read as paid twice: the money the correction added, never posted, was held
++    as an overpayment. Each reversal (CLP02 22) undoes one payment, the newest before it that paid the line (with its copy
++    on another remittance, _one_payment), never one its own remittance carries: that is the new answer. A reversal with no
++    lines on file is read from its total."""
++    def paid(p: tuple) -> int:
++        ls = lines_of.get(p[5]) or ()
++        return sum(x[3] for x in ls if (x[1], x[2]) == (code, svc)) if ls else p[3]
++    ps = [p for p in procs_of if p[1] <= day and _same_835_payer(p[4], me)]
++    out: dict[str, str] = {}
++    for q in sorted((p for p in ps if p[2] == "22" and -paid(p) >= cents - 100), key=lambda p: (p[1], p[0], p[5])):
++        before = [p for p in ps if p[2] not in ("22", "4") and p[0] not in (tk, q[0]) and p[1] <= q[1] and p[5] not in out
++                  and paid(p) >= cents]
++        if before:
++            o = max(before, key=lambda p: (p[1], p[0], p[5]))
++            out.update({p[5]: q[0] for p in before if p is o or _one_payment(o, p, sent, procs_of)})
++    return out
++
++
+ def _final_word_gap(x: dict, rows: list[tuple], under: int, procs: dict, me: tuple, mine: set, checks_other: dict,
+                     lo: str, sent: dict | None = None, plbs: Callable[[str], list] | None = None,
+                     bill: str | None = None, names: set | frozenset = frozenset(), only: bool = False) -> tuple[int, int]:
+@@ -3172,8 +3195,11 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+                         and _payers_posting(r, wrong_role, names, only))
+             twice, twice_on, copy = 0, "", 0
+             used: set = set()
++            undone: dict[str, str] = {}     # the payments of these lines the payer took back since -> the takeback's payment
+             for code, svc, lp, k, pcn, ck in x["lines"]:
+                 me_p = next((p for p in procs.get(pcn, ()) if p[5] == ck), None)
++                gone = _taken_back_first([p for p in procs.get(pcn, ()) if p[5] not in unfiled], lines_of, code, svc, lp, tk, day,
++                                         who.get(tk) or (None, None), sent)
+                 for p in procs.get(pcn, ()):
+                     if p[0] == tk or p[2] in ("22", "4") or not _same_835_payer(p[4], who.get(tk) or (None, None)):
+                         continue
+@@ -3181,6 +3207,9 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+                                 and lk2 not in used), None)
+                     if hit is None:
+                         continue
++                    if p[5] in gone:
++                        undone[p[0]] = gone[p[5]]   # the payer took it back before it paid the line again: never paid twice
++                        continue
+                     theirs = checks_other.get(p[0], set())
+                     if sum(r[6] for r in rows if (r[2], r[3]) in theirs and r[0] == svc and r[1] == code) >= lp - 100:
+                         used.add(hit)
+@@ -3190,6 +3219,23 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+                             twice += k
+                             twice_on = max(twice_on, p[1] or "")
+                         break
++            if any(q != tk for q in undone.values()):
++                # the payer paid the lines, took them back on a remittance before this one and paid them again here: EMA's
++                # posting of the first payment holds this one as far as EMA has not taken it back too. What EMA holds of
++                # those remittances on the bill beyond what they paid there, less a takeback it posted under a number no 835
++                # carries, or under none (one in `paper` is that takeback, never this payment's money taken away)
++                them = {t for p, q in undone.items() if q != tk for t in (p, q)}
++                theirs = set().union(*(checks_other.get(t) or checks_of.get(t) or () for t in them)) - mine
++                held = sum(r[6] for r in rows if (r[2], r[3]) in theirs) - sum(
++                    p[3] for pcn in x["pcns"] for p in procs.get(pcn, ()) if p[0] in them and p[5] not in unfiled)
++                by, first = {py for _c, py in theirs}, min(p[1] for pcn in x["pcns"] for p in procs.get(pcn, ()) if p[0] in them)
++                for r in rows:
++                    if held > 0 and r[6] < 0 and not r[7] and (r[2], r[3]) not in mine and r[3] in by and str(r[4] or "")[:10] >= first:
++                        take = min(held, -r[6])
++                        held -= take
++                        if r[2] and lo <= str(r[4] or "")[:10] <= hi and _payers_posting(r, wrong_role, names, only):
++                            paper += take
++                copy += max(0, held)
+             el = min(short, max(0, paper))
+             cp = min(short - el, copy)
+             dup = min(short - el - cp, twice)
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index 7253e3e28e44e438f0e612f56618b546819ff925..d15d1643ef99c654673b857ac088e883dedb0580 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -49,6 +49,9 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+         A number a payer used for payments months apart is not called one check, and a trace of punctuation alone is no
+         trace (L4). An older payment under the number, too old to be judged, keeps EMA's posting of its own claims, so a
+         newer payment EMA never posted is listed (L5).
++  K8    A claim the payer took back and paid again (often corrected, on one remittance) read as "paid the same lines twice":
++        the money the correction added, never posted, was an overpayment to wait on. A payment the payer took back is not
++        one of two: what EMA still holds of it, net of the takeback, is all that counts for the new one.
+ 
+ Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
+ (the server's file store and the serverless compact image) run the same detection.
+@@ -1782,3 +1785,139 @@ def test_a_dollar_or_less_left_once_another_check_holds_the_rest_is_not_counted_
+     assert said(store, tk) == [] and said(store, tk2) == [], (said(store, tk), said(store, tk2))
+     s = summary(store)
+     assert (s["short_small_n"], s["short_small_cents"]) == small and s["offset_n"] == 1, s
++
++
++# ----------------------------------------------- a payment the payer took back before it paid again was not paid twice (K8)
++def _visit_biopsy(visit, biopsy, status="1"):
++    """Claim 1 with a visit and a biopsy of $150 each, paid `visit` and `biopsy` dollars (a biopsy at $0 is denied); with
++    status 22, the reversal of that answer."""
++    sign = -1 if status == "22" else 1
++    lines = [ln(code, sign * 150, sign * paid, [("CO", "45", sign * (150 - paid))] if paid else [("CO", "97", sign * 150)])
++             for code, paid in (("99213", visit), ("11102", biopsy))]
++    return {"pcn": F.claim_id(1), "status": status, "lines": lines}
++
++
++@pytest.mark.parametrize("beside", [0, 120], ids=["alone", "beside_another_claim"])
++def test_a_claim_reversed_and_paid_corrected_on_one_remittance_is_never_read_as_paid_twice(world, tmp_path, beside):
++    """The payer paid the visit $90 and denied the biopsy. Later, on one remittance, it reversed the claim and paid it again
++    corrected: the visit's $90 and the biopsy's $80. EMA posted the first payment and nothing of the second. The visit's $90
++    stood on both answers and EMA held it, so the $80 read "Overpaid $80.00 ... the payer paid the same lines twice", an item
++    to wait on or refund, and a won appeal's money was never listed to post. The payer took the first $90 back before it
++    paid $90 again, so it paid the visit once, and the $80 is money to post."""
++    store, lg = world
++    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_visit_biopsy(90, 0)])
++    also = [_cl(2, beside)] if beside else []
++    tk = remit(store, trace=F.check_no(2), paid_on="2026-03-28", claims=[_visit_biopsy(90, 0, "22"), _visit_biopsy(90, 80), *also])
++    rows = [charge(F.link_no(1)), charge(F.link_no(1), cpt="11102"), charge(F.link_no(2), patient=1), later(),
++            pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3))]
++    rows += [pay(F.link_no(2), F.check_no(2), beside, patient=1, posted=D(2026, 3, 31))] if beside else []
++    load(store, lg, tmp_path, rows, pairs(1, 2))
++    run(store)
++    assert got(store, tk) == [("post_payment", 8000)], said(store, tk)
++    s = summary(store)
++    assert (s["twice_n"], s["overpaid_n"]) == (0, 0), s
++    assert said(store, tk)[0][2] == "work_now" and "Overpaid" not in said(store, tk)[0][0], said(store, tk)
++    d = _drawer(store, listed(store, tk)[0], "2026-05-03")
++    assert d["expected"] == 8000 and "twice" not in d["text"], d["text"]
++
++
++@pytest.mark.parametrize("takeback,want", [("under_its_check", [("post_payment", 9000)]), ("not_posted", [])])
++def test_a_payment_taken_back_and_paid_again_is_money_to_post_only_when_ema_holds_the_takeback(world, tmp_path, takeback, want):
++    """The payer paid a visit $90, took it back on a second remittance and paid it again on a third. EMA posted the first
++    payment and the takeback: it holds $0 of the $90 the payer left there, and the third payment is to post (it read "paid
++    the same lines twice"). With the takeback not posted either, EMA still holds the first $90: nothing is to post, and
++    nothing was paid twice, so there is no refund to think about."""
++    store, lg = world
++    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_cl(1, 90)])
++    remit(store, trace=F.check_no(2), paid_on="2026-03-10", claims=[_cl(1, -90, "22")])
++    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_cl(1, 90)])
++    rows = [charge(F.link_no(1)), later(), pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3))]
++    if takeback == "under_its_check":
++        rows.append(pay(F.link_no(1), F.check_no(2), -90, posted=D(2026, 3, 12)))
++    load(store, lg, tmp_path, rows, pairs(1))
++    run(store)
++    assert got(store, tk) == want, said(store, tk)
++    s = summary(store)
++    assert (s["twice_n"], s["overpaid_n"]) == (0, 0), s
++
++
++@pytest.mark.parametrize("ema,lacks", [({"": -90}, 90), ({"PAPER1": -90}, 90), ({}, 0), ({"2": -40}, 40)],
++                         ids=["no_number", "a_paper_number", "not_posted", "posted_in_part"])
++def test_what_ema_still_holds_of_a_payment_the_payer_took_back_is_read_net_of_the_takeback(world, tmp_path, ema, lacks):
++    """The claim by claim reading alone, which the weekly self-audit shares: what the third payment ($90) lacks is what EMA
++    took back of the first one, whatever number the takeback stands under, and in part when EMA took back only a part."""
++    store, lg = world
++    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_cl(1, 90)])
++    remit(store, trace=F.check_no(2), paid_on="2026-03-10", claims=[_cl(1, -90, "22")])
++    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_cl(1, 90)])
++    rows = [charge(F.link_no(1)), later(), pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3))]
++    rows += [pay(F.link_no(1), F.check_no(2) if n == "2" else n, d, posted=D(2026, 3, 12)) for n, d in ema.items()]
++    load(store, lg, tmp_path, rows, pairs(1))
++    run(store)
++    j = ec._claims_unposted(store.conn, [{"tk": tk, "paid_on": "2026-03-20"}])[tk]
++    assert (j["missing"], j["copy"], j["twice"], j["overpaid"]) == (lacks * 100, (90 - lacks) * 100, 0, 0), j
++
++
++@pytest.mark.parametrize("case,want", [("corrected_twice", {3: 4000}), ("a_later_takeback_posted", {2: 8000, 4: 17000})])
++def test_a_claim_the_payer_answered_many_times_lists_what_ema_lacks_to_the_dollar(world, tmp_path, case, want):
++    """The payer answered one claim three or four times, and what EMA holds is read on whole remittances. "corrected_twice":
++    EMA posted the first two answers ($130, then the same again: a day its report nets to $0) and not the third, which adds
++    $40. "a_later_takeback_posted": EMA never posted the correction ($80 more), posted the takeback of all $170 after it, and
++    never posted the last answer. It took the first $90 back with that takeback, so all $170 of the last one is to post."""
++    store, lg = world
++    first, more, undo = _visit_biopsy(90, 40), _visit_biopsy(90, 80), _visit_biopsy(90, 80, "22")
++    took = [(F.check_no(1), "99213", 90)]
++    if case == "corrected_twice":
++        sent = [[first], [_visit_biopsy(90, 40, "22"), first], [_visit_biopsy(90, 40, "22"), more]]
++        took += [(F.check_no(1), "11102", 40)] + [(F.check_no(2), c, sign * d) for c, d in (("99213", 90), ("11102", 40)) for sign in (-1, 1)]
++    else:
++        sent = [[_visit_biopsy(90, 0)], [_visit_biopsy(90, 0, "22"), more], [undo], [more]]
++        took += [(F.check_no(3), "99213", -90), (F.check_no(3), "11102", -80)]
++    days = [D(2026, 3, 4) + dt.timedelta(days=9 * i) for i in range(len(sent))]
++    tks = [remit(store, trace=F.check_no(i + 1), paid_on=days[i].isoformat(), claims=cl) for i, cl in enumerate(sent)]
++    on = {F.check_no(i + 1): d + dt.timedelta(days=2) for i, d in enumerate(days)}
++    rows = [charge(F.link_no(1)), charge(F.link_no(1), cpt="11102"), later()]
++    load(store, lg, tmp_path, rows + [pay(F.link_no(1), n, d, cpt=c, posted=on[n]) for n, c, d in took], pairs(1))
++    run(store)
++    lists = {i + 1: sum(c for _r, c in got(store, tk)) for i, tk in enumerate(tks) if got(store, tk)}
++    assert lists == want and summary(store)["overpaid_n"] == 0, [said(store, tk) for tk in tks]
++
++
++def test_two_payments_of_one_line_with_one_taken_back_are_still_paid_twice(world, tmp_path):
++    """Guard: the payer paid the visit $90 twice, took one back and paid it again. It left $180 there, and EMA holds $90
++    net: the third payment is still a line paid twice, whichever of the first two the takeback undid."""
++    store, lg = world
++    remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_cl(1, 90)])
++    remit(store, trace=F.check_no(4), paid_on="2026-03-05", claims=[_cl(1, 90)])
++    remit(store, trace=F.check_no(2), paid_on="2026-03-10", claims=[_cl(1, -90, "22")])
++    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_cl(1, 90)])
++    rows = [charge(F.link_no(1)), later(), pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3)),
++            pay(F.link_no(1), F.check_no(4), 90, posted=D(2026, 3, 7)), pay(F.link_no(1), F.check_no(2), -90, posted=D(2026, 3, 12))]
++    load(store, lg, tmp_path, rows, pairs(1))
++    run(store)
++    assert got(store, tk) == [("overpaid_wait", 9000)], said(store, tk)
++
++
++@pytest.mark.parametrize("case", ["reversed_before_both", "another_line_taken_back"])
++def test_a_payment_made_twice_beside_a_takeback_of_other_money_is_still_an_overpayment(world, tmp_path, case):
++    """Guard: a visit the payer paid $90 on two remittances, EMA holding one, is still paid twice when the claim's takeback
++    was of other money: of an earlier payment, before both of them, or of the claim's biopsy alone."""
++    store, lg = world
++    rows = [charge(F.link_no(1)), charge(F.link_no(1), cpt="11102"), later()]
++    if case == "reversed_before_both":
++        remit(store, trace=F.check_no(4), paid_on="2026-02-01", claims=[_cl(1, 90)])
++        remit(store, trace=F.check_no(5), paid_on="2026-02-10", claims=[_cl(1, -90, "22")])
++        rows += [pay(F.link_no(1), F.check_no(4), 90, posted=D(2026, 2, 3)), pay(F.link_no(1), F.check_no(5), -90, posted=D(2026, 2, 12))]
++        remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_cl(1, 90)])
++    else:
++        remit(store, trace=F.check_no(1), paid_on="2026-03-01", claims=[_visit_biopsy(90, 40)])
++        remit(store, trace=F.check_no(5), paid_on="2026-03-10", claims=[_cl(1, -40, "22", "11102")])
++        rows += [pay(F.link_no(1), F.check_no(1), 40, cpt="11102", posted=D(2026, 3, 3)),
++                 pay(F.link_no(1), F.check_no(5), -40, cpt="11102", posted=D(2026, 3, 12))]
++    rows.append(pay(F.link_no(1), F.check_no(1), 90, posted=D(2026, 3, 3)))
++    tk = remit(store, trace=F.check_no(3), paid_on="2026-03-20", claims=[_cl(1, 90)])
++    load(store, lg, tmp_path, rows, pairs(1))
++    run(store)
++    assert got(store, tk) == [("overpaid_wait", 9000)], said(store, tk)
++    s = summary(store)
++    assert (s["twice_n"], s["twice_cents"], s["overpaid_n"]) == (1, 9000, 1), s
+-- 
+2.43.0
+

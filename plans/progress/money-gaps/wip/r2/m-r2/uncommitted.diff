@@ -110,7 +110,7 @@ index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..a79274257dff5ba8c2f2a49bf46c74f9
              basis = (f"Charged on time ({c['fc']}). If the payer has no record of it, send it again {by}, the first-filing limit "
                       f"({limit}); after that, most payers take proof of timely filing (EMA's submission date, or the clearinghouse's "
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index f8ee4be537e3a0ea96f110e73773606cb9c3caf7..75b0a6ddc6ff84469a0bc3755502a7744c03b0da 100644
+index f8ee4be537e3a0ea96f110e73773606cb9c3caf7..2754ca28466e07ebc58e0d7e73312c7e1797ec79 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
 @@ -86,6 +86,8 @@ from collections import Counter, defaultdict
@@ -391,10 +391,10 @@ index f8ee4be537e3a0ea96f110e73773606cb9c3caf7..75b0a6ddc6ff84469a0bc3755502a774
 +        neither: no answered service (the open claim may be that claim sent again, live money G8 lists) and no line no
 +        payer answered. Nor is a claim an 835 answered that the practice withdrew since, with nothing its payer paid
 +        standing on it (_withdrawn_since): the denial and takeback rules count its money apart (DN9, TB12), so the claim
-+        sent in its place is the money no payer answered. Each answered line takes one copy, so of two open claims
-+        beside one answered, the second (a second service that day) stays open. One pass over EMA's lines through an
-+        indexed temp table of the patient-day-codes on two claims or more (the compact store keeps no index on the name
-+        key), and one over the payments of those lines that hold insurance money, through the payments' key."""
++        sent in its place is the money no payer answered. Each answered line takes one copy, so of two open claims beside one answered, the second (a second
++        service that day) stays open. One pass over EMA's lines through an indexed temp table of the patient-day-codes on
++        two claims or more (the compact store keeps no index on the name key), and one over the payments of those lines
++        that hold insurance money, through the payments' key."""
 +        if self._copies is not None:
 +            return self._copies
 +        self._copies = set()
@@ -746,7 +746,7 @@ index f8ee4be537e3a0ea96f110e73773606cb9c3caf7..75b0a6ddc6ff84469a0bc3755502a774
          if ln:
              out.append(ln)
      return out
-@@ -7706,19 +8137,20 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7706,10 +8137,11 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
      what EMA holds on it, so a dollar EMA holds is credited once, whatever check it came on. The money a claim was paid at its
      own level (all of it when the payer answered the claim with no service line; the part above its lines on a check EMA
      never posted) is a service of the bill with no code. A line no bill names cannot be compared with EMA's: what a check
@@ -754,32 +754,14 @@ index f8ee4be537e3a0ea96f110e73773606cb9c3caf7..75b0a6ddc6ff84469a0bc3755502a774
 -    before the first posting Production holds and matched to none, or every one when no Production is on file) cannot be
 -    checked: counted in one note row {category, unchecked_n, unchecked_cents} after the lines, never dropped and never a
 -    line. A 'NON' or $0 remittance moved money only when a PLB of a recovery reason (ema_checks.OFFSET_PLB: WO, 72, FB...)
--    took some, as C4 reads it (NP8 (3)): any other adjustment on it is the administrator's report too; one its payer's
--    adjustments took below $0 moved money whatever their reason. One that moved none and no EMA check was matched to is
--    no bill's 835 money either: what it says its claims were paid came, if at all, on another 835, whichever payer sent
--    it. Nor is one an EMA check was matched to beside a funded remittance of the same number and payer group, paid within
--    a month of it (_non_copies, NP8 (3), review): it is that check's copy, which the ledger's tie-break gave EMA's check,
--    and the funded one is the check EMA posted. A claim of a check EMA never posted that Production's boxes cannot show
--    (_unposted_blind, NP6b: its service dates in no box reported late enough after the payment, the payment in no
--    posted-date box) cannot be checked either: its money is counted in the note row with that payment, never a line, and
--    is left out of its bill's comparison."""
 +    EMA never posted paid it is to post as it is. Each payment line is on the day detection gives it (archive.LINE_DAY_SQL:
 +    a line with no date of service of its own by its one-day service period or its claim's one-day statement). A payment
 +    outside that span (too recent to say EMA never posted it, or before the first posting Production holds and matched to
 +    none, or every one when no Production is on file) cannot be checked: counted in one note row {category, unchecked_n,
-+    unchecked_cents} after the lines, never dropped and never a line. A 'NON' or $0 remittance moved money only when a
-+    PLB of a recovery reason (ema_checks.OFFSET_PLB: WO, 72, FB...) took some, as C4 reads it (NP8 (3)): any other
-+    adjustment on it is the administrator's report too; one its payer's adjustments took below $0 moved money whatever
-+    their reason. One that moved none and no EMA check was matched to is no bill's 835 money either: what it says its
-+    claims were paid came, if at all, on another 835, whichever payer sent it. Nor is one an EMA check was matched to
-+    beside a funded remittance of the same number and payer group, paid within a month of it (_non_copies, NP8 (3),
-+    review): it is that check's copy, which the ledger's tie-break gave EMA's check, and the funded one is the check EMA
-+    posted. A claim of a check EMA never posted that Production's boxes cannot show (_unposted_blind, NP6b: its service
-+    dates in no box reported late enough after the payment, the payment in no posted-date box) cannot be checked either:
-+    its money is counted in the note row with that payment, never a line, and is left out of its bill's comparison."""
-     from .ema_checks import OFFSET_PLB
-     conn = facts.conn
-     if not _has_table(conn, "transactions"):
++    unchecked_cents} after the lines, never dropped and never a line. A 'NON' or $0 remittance moved money only when a PLB of a recovery reason (ema_checks.OFFSET_PLB: WO, 72, FB...)
+     took some, as C4 reads it (NP8 (3)): any other adjustment on it is the administrator's report too; one its payer's
+     adjustments took below $0 moved money whatever their reason. One that moved none and no EMA check was matched to is
+     no bill's 835 money either: what it says its claims were paid came, if at all, on another 835, whichever payer sent
 @@ -7798,11 +8230,12 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
              # charged) is money outside any claim, which EMA does not post to one: never a line to post, as detection's C4
              # never lists it. A check EMA never posted counts its bonus apart, on the payments row

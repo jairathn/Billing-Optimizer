@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 18:22:33 +0000
-Subject: [PATCH 04/19] Read a large check short inside the rounding claim by
+Subject: [PATCH 04/20] Read a large check short inside the rounding claim by
  claim (NP12)
 
 A check EMA posted short by no more than max($1, 0.5%) of it was taken as

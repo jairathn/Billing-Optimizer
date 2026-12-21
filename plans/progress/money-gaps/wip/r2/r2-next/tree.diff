@@ -13174,10 +13174,10 @@ index c6da4319add57408d7793a5780260f8900eeeb9f..30ab879e47167f5446774ccfe456a5d0
  def test_a_g2211_ema_wrote_off_is_held_by_the_owners_g2211_question(kind):
 diff --git a/tests/test_audit_medicaid_second_denial.py b/tests/test_audit_medicaid_second_denial.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..3dec0267b097145b394071ee7f769310733553d5
+index 0000000000000000000000000000000000000000..b93011311086f09adfcc052bd6c8648fba7ea43c
 --- /dev/null
 +++ b/tests/test_audit_medicaid_second_denial.py
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,67 @@
 +"""
 +The self-audit's rule for a second payer's denial in its 835 (selfcheck._second_denials) when the second payer is Medicaid
 +(the release review's audit-2).
@@ -13222,14 +13222,17 @@ index 0000000000000000000000000000000000000000..3dec0267b097145b394071ee7f769310
 +@pytest.mark.parametrize("rate,cents", [(50, 0), (105, 1500), (150, 3000)], ids=["below_what_came_in", "above_it", "above_the_share"])
 +def test_medicaids_denial_as_the_second_payer_counts_up_to_its_rate(kind, rate, cents):
 +    """Medicaid's usual payment $50, under the $90 the first payer paid: Medicaid owes nothing, no line. $105: it owes $15
-+    of the $30 share. $150: the whole $30 share (never more than the share)."""
++    of the $30 share. $150: the whole $30 share (never more than the share). The line is the second payer's own
++    (second_payer_denied, in the denials' row), never the first payer's denial."""
 +    c = kind.conn
 +    _medicaid_second_world(c, rate)
 +    kind.reopen()
 +    a = audit(kind.conn, AFTER)
 +    lines = _denied_lines(kind.conn)
 +    assert a["totals"]["on_table_cents"] == cents, (a["totals"]["on_table_cents"], lines)
-+    assert lines == ([("ZZ00T0961|2026-08-20|99213", "denial_in_window", cents)] if cents else []), lines
++    assert lines == ([("ZZ00T0961|2026-08-20|99213", "second_payer_denied", cents)] if cents else []), lines
++    d = a["rows"]["denials"]
++    assert (d.get("gap_cents") or 0, d.get("medicaid_second_n") or 0) == (cents, 0), d
 +
 +
 +def test_with_no_medicaid_rate_on_file_the_denial_is_counted_apart_with_its_charge(kind):
@@ -19294,7 +19297,7 @@ index 4e4ce45ac7437eb01248dd9cc7ac41f05f8c584c..b6bc0247dff1038902a96f5b9dd02e5c
  
  @pytest.mark.parametrize("ema_name", [ZORBLE_EMA, ZORBLE], ids=["ema_spells_it_otherwise", "same_name"])
 diff --git a/tests/test_audit_review_holdings.py b/tests/test_audit_review_holdings.py
-index 9b4f130c7d13c72bea109ba2401f9a63abcd3b5f..bbcd3f663893f737eaf773612fd65b4e013b0058 100644
+index 9b4f130c7d13c72bea109ba2401f9a63abcd3b5f..bb1bc190ab4e5ea268b1f9da18045a7a95738d26 100644
 --- a/tests/test_audit_review_holdings.py
 +++ b/tests/test_audit_review_holdings.py
 @@ -209,21 +209,27 @@ def test_a_takeback_of_a_payment_after_a_whole_claim_item_a_person_marked_paid_i
@@ -19384,7 +19387,54 @@ index 9b4f130c7d13c72bea109ba2401f9a63abcd3b5f..bbcd3f663893f737eaf773612fd65b4e
  
  
  # ================================================================================== holdings-3: a code the owner never pursues
-@@ -742,12 +750,15 @@ def test_a_stale_decision_holds_a_takeback_only_when_it_was_about_the_takeback_o
+@@ -540,6 +548,24 @@ def test_a_stale_decision_on_a_short_payment_gives_way_only_to_an_item_about_the
+     assert _short_held(kind.conn) == (lst, fid)
+ 
+ 
++NEXT_LAST_DAY = "2026-11-18"        # Aetna's last day for a claim it gets second: 90 days from the date of service (SVC2)
++
++
++def _next_payers_line(c, category: str, lst: str) -> None:
++    """Bill 961's $30 of the next payer, once and in `lst` alone on that payer's last day ('gap' with no item, or 'held' by
++    F-961), and the day after (AFTER) past its window at the same dollars, named by the same item or by none."""
++    key, fid = f"ZZ00T0961|{SVC2}|99213", "F-961" if lst == "held" else None
++    audit(c, NEXT_LAST_DAY)
++    got = {k: [x for x in v if x[0] == key] for k, v in _lines(c).items()}
++    assert got[lst] == [(key, category, 3000, fid)], got
++    assert sum(len(v) for v in got.values()) == 1, got
++    assert gaps(c, lst="past_window") == [], gaps(c, lst="past_window")
++    audit(c, AFTER)
++    past = [(x["key"], x["category"], x["cents"], x["deadline"], x["finding_id"]) for x in gaps(c, lst="past_window")]
++    assert past == [(key, category, 3000, NEXT_LAST_DAY, fid)], past
++    assert not any(_lines(c).values()), _lines(c)
++
++
+ @pytest.mark.parametrize("item,lst", [
+     (dict(signal="DENIED_MISSING_INFO", carc="16", payment_date="2026-08-25"), "gap"),     # the first payer's denial
+     (dict(signal="SECONDARY_NOT_BILLED", carc=None, payment_date="2026-09-01"), "held"),   # the second payer's own item
+@@ -548,17 +574,15 @@ def test_a_stale_decision_on_a_short_payment_gives_way_only_to_an_item_about_the
+ def test_a_stale_decision_holds_a_second_payers_line_only_when_it_was_about_the_second_payer(kind, item, lst):
+     """Bill 961's 99213: the primary paid $90 on Sep 1 and left $30 for the second payer on file, never billed. A person let
+     go an item of the service that the rules no longer raise. A Let go of the first payer's denial (before it paid) was
+-    never about the second payer: the $30 is a gap with no item. A Let go of the second payer's own item holds it."""
++    never about the second payer: the $30 is a gap with no item. A Let go of the second payer's own item holds it. So it is
++    to the second payer's last day (Aetna's 90 days from the date of service, C22), and the line past its window, from the
++    day after, names the same item or none."""
+     c = kind.conn
+     _second_payer_world(c, None)
+     add_item(c, "F-961", patient_control_number="ZZ00T0961C001", service_date=SVC2, procedure_code="99213",
+              status="dismissed", work_state="done", stale=1, shortfall_cents=3000, expected_cents=3000, **item)
+     kind.reopen()
+-    audit(kind.conn, AFTER)
+-    key = f"ZZ00T0961|{SVC2}|99213"
+-    got = {k: [x for x in v if x[0] == key] for k, v in _lines(kind.conn).items()}
+-    assert got[lst] == [(key, "secondary_not_billed", 3000, "F-961" if lst == "held" else None)], got
+-    assert sum(len(v) for v in got.values()) == 1, got
++    _next_payers_line(kind.conn, "secondary_not_billed", lst)
+ 
+ 
+ @pytest.mark.parametrize("new,lst,fid", [(CLOSED, "gap", "F-na-c024"), (dict(status="open", work_state="work_now"), "listed", "F-na-c024"),
+@@ -742,12 +766,15 @@ def test_a_stale_decision_holds_a_takeback_only_when_it_was_about_the_takeback_o
          assert lines["gap"] == [(TB_KEY, "taken_back_in_window", 9000, None)] and not lines["held"], lines
  
  
@@ -19403,7 +19453,7 @@ index 9b4f130c7d13c72bea109ba2401f9a63abcd3b5f..bbcd3f663893f737eaf773612fd65b4e
      c = kind.conn
      usual(c)
      _paid_then_taken(c, n=601)
-@@ -758,9 +769,9 @@ def test_a_decision_on_the_payers_denial_since_the_payment_holds_its_takeback_wh
+@@ -758,9 +785,9 @@ def test_a_decision_on_the_payers_denial_since_the_payment_holds_its_takeback_wh
      audit(kind.conn, "2026-06-01")
      lines = _lines(kind.conn)
      if held:
@@ -19415,7 +19465,7 @@ index 9b4f130c7d13c72bea109ba2401f9a63abcd3b5f..bbcd3f663893f737eaf773612fd65b4e
  
  
  @pytest.mark.parametrize("denial,lst", [(CLOSED, "gap"), (dict(status="open", work_state="work_now"), "listed")])
-@@ -768,7 +779,8 @@ def test_a_takeback_a_person_let_go_gives_way_to_the_payers_denial_since_the_pay
+@@ -768,7 +795,8 @@ def test_a_takeback_a_person_let_go_gives_way_to_the_payers_denial_since_the_pay
      """Bill 601's 99213: $90 paid on Mar 10, taken back on May 1; a person let the TAKEBACK item go on May 5. On Jun 1 the
      payer denied the service on the bill's claim C002: detection reads that denial as the takeback's work (answered again
      since the payment), an item of a new matter that never takes the earlier Let go, and the TAKEBACK item is no longer
@@ -19425,7 +19475,7 @@ index 9b4f130c7d13c72bea109ba2401f9a63abcd3b5f..bbcd3f663893f737eaf773612fd65b4e
      c = kind.conn
      usual(c)
      _paid_then_taken(c, n=601)
-@@ -779,7 +791,7 @@ def test_a_takeback_a_person_let_go_gives_way_to_the_payers_denial_since_the_pay
+@@ -779,7 +807,7 @@ def test_a_takeback_a_person_let_go_gives_way_to_the_payers_denial_since_the_pay
      kind.reopen()
      a = audit(kind.conn, "2026-07-01")
      lines = _lines(kind.conn)
@@ -19434,7 +19484,28 @@ index 9b4f130c7d13c72bea109ba2401f9a63abcd3b5f..bbcd3f663893f737eaf773612fd65b4e
      if lst == "gap":
          assert a["gaps_by_holding"] == [{"held_as": "closed_by_remitwatch", "n": 1, "cents": 9000}]
  
-@@ -964,7 +976,8 @@ def test_a_denial_marked_paid_after_a_takeback_never_holds_it(kind, status, auto
+@@ -864,17 +892,14 @@ def _crossed_over(c) -> None:
+ ])
+ def test_a_stale_decision_holds_an_open_balance_after_a_crossover_only_when_it_was_about_the_next_payer(kind, item, lst):
+     """The open balance the second payer never answered after the crossover is the next payer's turn: held by a decision on
+-    the next payer's item, never by one on the first payer's denial."""
++    the next payer's item, never by one on the first payer's denial, to the second payer's last day (Aetna's 90 days from
++    the date of service, C22) and among the lines past their window from the day after."""
+     c = kind.conn
+     _crossed_over(c)
+     add_item(c, "F-961", patient_control_number="ZZ00T0961C001", service_date=SVC2, procedure_code="99213",
+              status="dismissed", work_state="done", stale=1, shortfall_cents=3000, expected_cents=3000, **item)
+     kind.reopen()
+-    audit(kind.conn, AFTER)
+-    key = f"ZZ00T0961|{SVC2}|99213"
+-    got = {k: [x for x in v if x[0] == key] for k, v in _lines(kind.conn).items()}
+-    assert got[lst] == [(key, "open_balance_in_window", 3000, "F-961" if lst == "held" else None)], got
+-    assert sum(len(v) for v in got.values()) == 1, got
++    _next_payers_line(kind.conn, "open_balance_in_window", lst)
+ 
+ 
+ # ================================================================================== holdings-2, second round: the day a decision came
+@@ -964,7 +989,8 @@ def test_a_denial_marked_paid_after_a_takeback_never_holds_it(kind, status, auto
  def test_a_denial_since_the_payment_marked_paid_still_holds_its_takeback(kind):
      """Bill 601's 99213: paid $90 on Mar 10, taken back on May 1. The payer denied the service on Apr 1 on claim C002, after
      the payment: detection reads that denial as the takeback's work. A person marked its item Paid on Apr 2, and the rules no
@@ -19444,7 +19515,7 @@ index 9b4f130c7d13c72bea109ba2401f9a63abcd3b5f..bbcd3f663893f737eaf773612fd65b4e
      c = kind.conn
      usual(c)
      _paid_then_taken(c, n=601)
-@@ -974,7 +987,7 @@ def test_a_denial_since_the_payment_marked_paid_still_holds_its_takeback(kind):
+@@ -974,7 +1000,7 @@ def test_a_denial_since_the_payment_marked_paid_still_holds_its_takeback(kind):
      kind.reopen()
      audit(kind.conn, "2026-06-01")
      lines = _lines(kind.conn)

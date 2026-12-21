@@ -1,3 +1,25 @@
+089b86e02ee9fda99968c14b6c9a974d39a6521f 36f069bc4687989f4c5eccfc9c24761061d36cb9
+Tests: a stale decision holds a next payer's line to that payer's last day, and names it after it
+
+No line was lost: the two tests read the audit on November 19, the day after Aetna's last day for a claim it gets second
+(90 days from the date of service: the audit dates it so since SB1, as detection does), so the $30 had moved to the lines
+past their window. They now read it on the last day (a gap with no item for a decision on the first payer's denial, held
+for a decision on the next payer's own item) and on the day after (past its window, at the same dollars, with the same
+item or none).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+36f069bc4687989f4c5eccfc9c24761061d36cb9 eb031b4d20b97a78a5a3049721b4898af4f5b0c2
+Tests: Medicaid's denial as the second payer is in the second payer's own category
+
+The audit files a second payer's denial of the share as second_payer_denied, in the denials' row, so the first payer's own
+line on the service never hides it (critic-4). Medicaid's denial, valued only up to Medicaid's rate, is one of them: the
+test asked for the old category. It now asks for the new one, and that the denials' row counts the same dollars once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 eb031b4d20b97a78a5a3049721b4898af4f5b0c2 64379d26449c6b041f9d89ab639fae087477c5ba
 Tests: a second payer's denial of its share is in its own category (critic-4)
 

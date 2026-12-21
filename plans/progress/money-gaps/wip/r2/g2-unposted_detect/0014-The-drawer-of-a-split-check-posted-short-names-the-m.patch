@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 21:29:39 +0000
-Subject: [PATCH 14/19] The drawer of a split check posted short names the
+Subject: [PATCH 14/20] The drawer of a split check posted short names the
  money EMA holds on the check's other claims (L1)
 
 What the biller saw. A payer split one check over two remittances. EMA held $30 of the second one's $80 on its claim,

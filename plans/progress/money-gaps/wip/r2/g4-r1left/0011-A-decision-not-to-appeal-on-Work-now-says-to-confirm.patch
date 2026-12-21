@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 20:50:37 +0000
-Subject: [PATCH 11/14] A decision not to appeal on Work now says to confirm it
+Subject: [PATCH 11/15] A decision not to appeal on Work now says to confirm it
  or appeal in the export and Ask, as the item does
 
 The manager's row said "Decide by" and the item said "If that decision stands, Let go with that reason; if not, appeal by"

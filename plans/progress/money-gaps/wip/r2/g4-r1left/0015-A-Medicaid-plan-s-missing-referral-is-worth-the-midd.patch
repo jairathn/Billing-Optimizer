@@ -1,0 +1,356 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 23:05:59 +0000
+Subject: [PATCH 15/15] A Medicaid plan's missing referral is worth the middle
+ of its own five or more lines, never the charge
+
+What the biller saw: a Medicaid plan's missing referral listed at the whole charge, more than three times anything the
+plan ever paid for the visit, though the plan had allowed the visit on five or more lines that year. The lines agreed on
+no amount (five amounts, or a fee change in the middle of the year), so the earlier fix (a denial is never sized at the
+highest of tied amounts) read them as no rate, and the check that keeps a Medicaid plan to its own money then refused
+their middle. The item said no rate of the plan's own was on file, which was not true.
+
+What the rule does now: five or more of the plan's own lines of the year size what the plan put on the member by their
+middle (of an even number, the lower of the two middle amounts), as they size the plan's other denials, and before two
+agreeing lines of another year. The item's words name the lines its amount is read from. One to four lines that do not
+agree still size nothing there (the owner's open question, amounts-1), and a line the plan paid without the contract
+(CO-147) still has no size when the plan's lines do not agree.
+
+The two "five lines" cases of tests/test_medicaid_plan_own_few_amounts.py that pinned the charge and the other year's
+amount now pin the middle, in a test of their own.
+
+Answers r1left-1 of the gate review of this branch.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ ARCHITECTURE.md                               |  2 +-
+ docs/OPERATIONS.md                            |  2 +-
+ remitwatch/archive_rules.py                   | 16 ++--
+ remitwatch/detect.py                          | 40 ++++++---
+ remitwatch/story.py                           |  9 +-
+ ...t_medicaid_co147_keeps_the_years_middle.py | 20 +++++
+ tests/test_medicaid_plan_own_few_amounts.py   | 87 +++++++++++++++----
+ 7 files changed, 133 insertions(+), 43 deletions(-)
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 7d66b156fc18bc7b816298dc087de80962f20a6e..017ebbd84cb99b9aded02518fbc2a4833b1ef473 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -33,7 +33,7 @@ The office state of a visit (`Detector._office_state`, used by a payer's PA and
+ - A line paid short once on a claim whose other line a routine-rate review lists (`Detector._second_schedule_lines`, after the routine-rate pass), where something shows the payer priced it on that lower schedule (`Detector._schedule_mark`: its share of its own rate is the review's, within two points; its code is allowed the same amount on another claim the review lists; or the payer takes sequestration, CO-253, on 90 percent of its other paid claims that year and neither the line's claim nor most of the review's carry it; else it stays a one-off), the one-off becomes a routine-rate review of its own code and amount (`SECOND_RATE`, the owner's work), its evidence naming the claim's review (`with_review`, kept by `_emit_pattern` on a worked review) and its step naming it (`story._with_review_words`; the claim's review names it back, `_companion_words`); the one-off leaves by its rule (`claim_on_second_schedule`). Not beside a review at the PA/NP 85 percent or a multiple-procedure half, nor for a one-off with an argument of its own (`Detector.OWN_ARGUMENT`), one a later payment closed or a person worked.
+ - Expected amount for a downcoded line: the payer's usual rate for the billed code; where the payer has no baseline for that setting, the amount actually allowed scaled by the payer's office-setting ratio between the two codes.
+ - Expected amount for a denied line the payer priced on its own answer (`detect.answer_price`: the charge less CO-45 and any CO-59 cut, a reason of its own denying the rest, the amounts adding up to the charge): never more than that price, and that price where no rate sizes the line. Not where a reason priced it without the contract (`detect.PRICED_OFF_CONTRACT`: CO-147, CO-242), whose fix reprocesses the line at the contract rate. `story._expected` reads the same function, so the list and the drawer agree.
+-- Expected amount for a code its payer has no rate of its own for in the service's year (`Detector._yardstick`): the payer's own amounts of that year that agree, else the middle of its own lines of that year (`Detector._own_median`: three or more clean lines, too few for a rate or, where a denial is sized, with no clear majority at one amount (`Detector._usual_record`, read inside `Detector.denial_sizing`: a rate record of five or more lines below `FULL_SHARE` is no usual rate there, whose mode would be only the highest of tied amounts, so it is read as too few lines: the payer's usual rate of the year before or after first, as `_own_yard` reads one; a paid line is still judged against the year's own record: `DOWNCODE_RATE` and `CODE_CHANGED` are listed against it, and the underpayment rule calls no line short of it without `FULL_SHARE`, as `selfcheck._short_pay_lines` reads it), spread over several amounts, the PA/NP lines and multiple-procedure halves left out), each read in the line's own schedule as `_few_own` reads them (its plan's lines, else its payer group's), never on the lines of another plan read apart (`_plan_schedules`: the rate book, `payer_rates`, holds every plan's lines, and a large employer plan's own amounts would size a network plan's denial), before Medicare's fee and before its own agreeing amounts of another year. A service a Medicaid plan put on the patient, as archive rule 8 raises it (`archive_rules.pr_group_denials`, its patient-group reasons: a missing referral, a routine service, one the plan does not cover, a day without coverage), is the one exception: there its amounts that do not agree size nothing (`archive_rules._det_rate` gates on `Detector.own_amounts`), so its own agreeing amounts of another year come before the middle (`Detector._medicaid_other_year_first`, read only on the copy of the line the gate marks `own_only`), and with none the item keeps the charge. Rule 8's other answer, CO-147 (the clinician's contracted rate not on file), passes the same gate on a Medicaid plan's line but is never marked `own_only`, so it keeps the order above (the merge review of 14 Dec 2026, L1): with three or more of the year's own lines that agree on no amount the gate refuses their middle and its size is not known; with one or two such lines (too few for a middle), or none, the plan's own agreeing amounts of the nearest other year size it (`own_amounts`). Every other denial of a Medicaid plan has no such gate and keeps the order above, the middle first, as does a plan filed as Medicaid whose contract class prices it as Medicare does (`MEDICARE_PRICED`: its next figure is Medicare's fee). Such a figure sizes a denial and calls no paid line short, with one exception: rule 8's CO-147 line, often one the payer paid at a rate without the contract, is short by the gap between what it allowed and the figure the line is sized by (for a Medicaid plan a rate of its own or its own agreeing amounts, of the year or, as above, of another year; for any other plan what `Detector.expected_allowed` sizes its denial by).
++- Expected amount for a code its payer has no rate of its own for in the service's year (`Detector._yardstick`): the payer's own amounts of that year that agree, else the middle of its own lines of that year (`Detector._own_median`: three or more clean lines, too few for a rate or, where a denial is sized, with no clear majority at one amount (`Detector._usual_record`, read inside `Detector.denial_sizing`: a rate record of five or more lines below `FULL_SHARE` is no usual rate there, whose mode would be only the highest of tied amounts, so it is read as too few lines: the payer's usual rate of the year before or after first, as `_own_yard` reads one; a paid line is still judged against the year's own record: `DOWNCODE_RATE` and `CODE_CHANGED` are listed against it, and the underpayment rule calls no line short of it without `FULL_SHARE`, as `selfcheck._short_pay_lines` reads it), spread over several amounts, the PA/NP lines and multiple-procedure halves left out), each read in the line's own schedule as `_few_own` reads them (its plan's lines, else its payer group's), never on the lines of another plan read apart (`_plan_schedules`: the rate book, `payer_rates`, holds every plan's lines, and a large employer plan's own amounts would size a network plan's denial), before Medicare's fee and before its own agreeing amounts of another year. A service a Medicaid plan put on the patient, as archive rule 8 raises it (`archive_rules.pr_group_denials`, its patient-group reasons: a missing referral, a routine service, one the plan does not cover, a day without coverage), is the one exception: there one to four of its lines that do not agree size nothing (`archive_rules._det_rate` gates on `Detector.own_amounts`), so its own agreeing amounts of another year come before the middle (`Detector._medicaid_other_year_first`, read only on the copy of the line the gate marks `own_only`), and with none the item keeps the charge; five or more of the year's own lines that agree on no amount (`Detector._split_record`) pass the gate, and their middle sizes it as it sizes the plan's other denials. Rule 8's other answer, CO-147 (the clinician's contracted rate not on file), passes the same gate on a Medicaid plan's line but is never marked `own_only`, so it keeps the order above (the merge review of 14 Dec 2026, L1): with three or more of the year's own lines that agree on no amount the gate refuses their middle and its size is not known; with one or two such lines (too few for a middle), or none, the plan's own agreeing amounts of the nearest other year size it (`own_amounts`). Every other denial of a Medicaid plan has no such gate and keeps the order above, the middle first, as does a plan filed as Medicaid whose contract class prices it as Medicare does (`MEDICARE_PRICED`: its next figure is Medicare's fee). Such a figure sizes a denial and calls no paid line short, with one exception: rule 8's CO-147 line, often one the payer paid at a rate without the contract, is short by the gap between what it allowed and the figure the line is sized by (for a Medicaid plan a rate of its own or its own agreeing amounts, of the year or, as above, of another year; for any other plan what `Detector.expected_allowed` sizes its denial by).
+ - Expected amount for a denied line whose payer's usual rate rests on too few lines to back it (fewer than 20, `Detector._backed`) or has none (`Detector._sibling_size`): what the same payer allowed the same patient's same service (the same code and modifiers, one unit, the same plan's rate group, the same clinician named on both answers, the same setting, `pos_class`, as primary and still standing) on another visit within 60 days of the same year, the nearest; where the payer pays PAs and NPs by the office's state (`_np_state_of`), only a visit at an office of the same state, the line's own state known (`_office_state`). Never for a code the multiple-procedure rule ranks.
+ 
+ ## Insurer products
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 73e12eee4675c05ad8888ce249e4a2b08e63b06a..97e7ea08dd2c802241613f32147eb9cd71bb3151 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1634,7 +1634,7 @@ Every day (whoever works the claims):
+ 1. Open the site. It opens on Today. If a yellow "Before you start" line is at the top, the numbers are behind (usually no new remittance files): tell the billing lead, then carry on.
+ 2. Start with Most likely to win at the top of Today: press Start and work the items in order (the likeliest wins first; a red "Closes in N days" marks one whose window closes within a week). A row with a red box (SKIN SUB, 77600 RADIATION, RADIATION, BILL THE PATIENT) is seldom worth the time: press its Let go or Billed the patient once it is dealt with, or Hide flagged to keep them out of the way. Then work the plan from the top. Step 1 is always what closes within seven days. Press its button: the Worklist opens with exactly those items, soonest first, flagged items last.
+ 3. Open an item. The box at the top says what happened, what to do, what you need and the date. Do it in EMA or the payer's portal, then press "Mark sent and open the next". Use "Started" for something you began and will finish later, "Let go" for something not worth pursuing, and "Lost" when the payer upholds its decision. A claim the payer never answered, or one rejected before it reached the payer, is let go or marked lost one at a time, with a note saying why. Paid is set by itself when a later remittance pays.
+-   A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too. A Medicaid plan's member is never billed for a missing referral: the item asks for the retroactive referral and the corrected claim (its hint, "Who should pay ... What to fix", says so too and never offers a bill), and is worth what the plan pays for the service once the referral is on the claim (its own rate, where one is on file), not the charge it put on the member (the judge's reads of 11 Dec 2026). A Medicaid plan's own rate is read from its own lines only: five clean lines make a rate when a clear majority of them (three of five, say) are at one amount, and fewer that agree (at least two at one amount, more than half of them) count as its own too, and where the year's own lines do not agree, or there are none, the nearest other year's that agree. The year's own lines that do not agree size nothing, however many there are: another year's agreeing amounts size the item, and with none it keeps the charge (the review of 14 Dec 2026). This holds only for what a Medicaid plan put on the patient (these items). Every other item, a Medicaid plan's other denials among them, is sized by the middle of the year's own lines before another year's amounts. One of them is a line the plan paid or priced with its answer that the clinician's contracted rate is not on file (CO-147). It is read from the plan's own lines only, and keeps that order. When three or more of the year's own lines do not agree, its size is not known: their middle comes first, and lines that do not agree size nothing for a Medicaid plan. When the year has only one or two such lines, or none, the nearest other year's agreeing amounts size it. The plan often paid such a line, at a rate without the contract, so the item is the gap between that figure and what the plan allowed: another year's amounts can call a paid line short there (the review of 14 Dec 2026). Another plan's amounts and Medicare's fee schedule never size these items or that line. A CO-147 line the plan denied in full is a credentialing denial: it is sized by the middle of the year's own lines, like the plan's other denials.
++   A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too. A Medicaid plan's member is never billed for a missing referral: the item asks for the retroactive referral and the corrected claim (its hint, "Who should pay ... What to fix", says so too and never offers a bill), and is worth what the plan pays for the service once the referral is on the claim (its own rate, where one is on file), not the charge it put on the member (the judge's reads of 11 Dec 2026). A Medicaid plan's own rate is read from its own lines only: five clean lines make a rate when a clear majority of them (three of five, say) are at one amount, and fewer that agree (at least two at one amount, more than half of them) count as its own too, and where the year's own few lines do not agree, or there are none, the nearest other year's that agree. When five or more of the year's own lines agree on no amount (a fee change in the middle of the year, say), the item is worth their middle, as the plan's other denials are: never the charge, which is far above anything the plan paid. One to four of the year's own lines that do not agree size nothing: another year's agreeing amounts size the item, and with none it keeps the charge (the review of 14 Dec 2026). Ask, asked about the item, says which of the plan's lines its amount is read from. This holds only for what a Medicaid plan put on the patient (these items). Every other item, a Medicaid plan's other denials among them, is sized by the middle of the year's own lines before another year's amounts. One of them is a line the plan paid or priced with its answer that the clinician's contracted rate is not on file (CO-147). It is read from the plan's own lines only, and keeps that order. When three or more of the year's own lines do not agree, its size is not known: their middle comes first, and lines that do not agree size nothing for a Medicaid plan. When the year has only one or two such lines, or none, the nearest other year's agreeing amounts size it. The plan often paid such a line, at a rate without the contract, so the item is the gap between that figure and what the plan allowed: another year's amounts can call a paid line short there (the review of 14 Dec 2026). Another plan's amounts and Medicare's fee schedule never size these items or that line. A CO-147 line the plan denied in full is a credentialing denial: it is sized by the middle of the year's own lines, like the plan's other denials.
+    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+    An add-on denied because its main procedure was not paid (CO-B15 or CO-107, for example 17003 beside 17000) is worked with its own main procedure only, as CPT pairs them (`ADD_ON_PRIMARIES` in `remitwatch/codes.py`), on the add-on's bill and date. Another paid line of the visit is never its main procedure: another procedure on the claim, or a pathology reading on another bill, does not make the payer pay the add-on. If the main procedure was paid (a payment still standing), ask the payer to reprocess the add-on now. If it was denied, work that denial first, together with the add-on, as one request: a request for the add-on alone is denied again, and if the main procedure's denial stands, both are let go. If the main procedure's denial is off the list or already being worked, if neither is on the claim, or if the add-on has no main procedure on record, the item says what to check first. A main procedure the payer answered on the claim with nothing paid and no denial reason (only the contract's write-down of its charge) is on the claim: the step says to ask the payer why it paid nothing for it, and to let the add-on go too if that stands, never to send a corrected claim adding it.
+diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
+index 08d7214522266150c2da2053d3c974321d9ad028..20c02319f9e58c2a3951a7be649c888280904c33 100644
+--- a/remitwatch/archive_rules.py
++++ b/remitwatch/archive_rules.py
+@@ -3281,8 +3281,9 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
+     unit, with Detector.billed_units. A Medicaid plan is sized only from its own rates (usual_rate's record, or its own
+     agreeing amounts too few for one: Detector.own_amounts), never from Medicare's fee schedule or the cross-payer typical
+     amount: then (None, why, units). A denial the plan put on the patient (own_only, the default: rule 8's patient-group
+-    reasons, a missing referral among them) is read as a copy marked `own_only`, the one line on which the plan's own
+-    agreeing amounts of another year come before the middle of the year's own (Detector._medicaid_other_year_first). A
++    reasons, a missing referral among them) is read as a copy marked `own_only`, the one line which the middle of five or
++    more of the plan's own lines of the year sizes too, and on which the plan's own agreeing amounts of another year come
++    before the middle of the year's own three or four (Detector._medicaid_other_year_first). A
+     CO-147 line (own_only=False) keeps detection's order, the year's middle first, so with three or more of the year's
+     lines that agree on no amount the gate refuses that middle and its size is not known: it is often a line the plan paid,
+     priced without the contract, and another year's amounts would call it short where the year's own lines show the plan
+@@ -3312,11 +3313,12 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
+         if line is None:
+             return None
+         if own_only and line.get("payer_kind") == "medicaid":
+-            # the gated denial, marked on a copy: the plan's amounts that do not agree size nothing here, so its own agreeing
+-            # amounts of another year come before the year's middle (Detector._medicaid_other_year_first); every other
+-            # denial of the plan, which no gate reads, keeps the year's middle first (the merge review of 14 Dec 2026, B),
+-            # and so does a CO-147 line (own_only=False): often a paid line, which another year's amounts would call short
+-            # where the year's own lines show the plan pays less (L1)
++            # the gated denial, marked on a copy: a few of the plan's amounts that do not agree size nothing here (five or more
++            # do, by their middle: Detector.own_amounts), so its own agreeing amounts of another year come before the middle of
++            # the year's own three or four (Detector._medicaid_other_year_first); every other denial of the plan, which no gate
++            # reads, keeps the year's middle first (the merge review of 14 Dec 2026, B), and so does a CO-147 line
++            # (own_only=False): often a paid line, which another year's amounts would call short where the year's own lines
++            # show the plan pays less (L1)
+             line = dict(line, own_only=True)
+         try:
+             with sizing():
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 3cb346be6ec6b0877ef12ce13a4928b89865f936..38a46861c1426b8bb90d50b9e43721690aed8496 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -3753,6 +3753,12 @@ class Detector:
+         r = self.yard.get(key)
+         return r if r and r["share"] >= FULL_SHARE else None
+ 
++    def _split_record(self, key: tuple) -> dict | None:
++        """The payer's rate record for a key that is no usual rate (_usual_record): five or more of its lines, and no clear
++        majority of them at one amount. None for any other key."""
++        r = self.yard.get(key)
++        return r if r and not self._usual_record(key) else None
++
+     @contextmanager
+     def denial_sizing(self):
+         """Rates read inside this are read as a denial is sized (_record): a rate record of lines that agree on no amount is
+@@ -4047,12 +4053,14 @@ class Detector:
+         group's in the nearest other year (_few_own_other_year), as _yardstick reads them for a payer that does not follow
+         Medicare's fee schedule. They are the payer's own money, never another payer's: a Medicaid plan may be sized by them
+         (archive_rules._det_rate), never by Medicare's fee schedule or the typical amount of its class. _yardstick reads the
+-        middle of the year's own lines that agree on no amount (_own_median) between the two, and that middle does not count
+-        here (amounts that do not agree size nothing for a Medicaid plan). The answer follows _yardstick's order: where that
+-        middle is what usual_rate gives, it is no, whatever another year's lines show (the review of 14 Dec 2026, M2: the
+-        year before's agreeing amounts said yes while the year's middle sized the item). For the denial of a Medicaid plan
+-        archive_rules._det_rate gates (its `own_only` copy, never a CO-147 line), another year's agreeing amounts come before
+-        that middle in both (_medicaid_other_year_first), so they say yes however many of the year's own lines there are."""
++        middle of the year's own lines that agree on no amount (_own_median) between the two, and the middle of three or four
++        lines does not count here (a few amounts that do not agree size nothing for a Medicaid plan). The answer follows
++        _yardstick's order: where that middle is what usual_rate gives, it is no, whatever another year's lines show (the
++        review of 14 Dec 2026, M2: the year before's agreeing amounts said yes while the year's middle sized the item). For
++        the denial of a Medicaid plan archive_rules._det_rate gates (its `own_only` copy, never a CO-147 line), the middle of
++        five or more of the year's own lines (_split_record) is the plan's own rate for it, as it is for the plan's other
++        denials: refused, the item kept the whole charge, above anything the plan ever paid (the gate review of the branch,
++        r1left-1). With fewer, another year's agreeing amounts come before the middle in both (_medicaid_other_year_first)."""
+         if is_unlisted(code) or self._rate_kind(l) in MEDICARE_PRICED:
+             return False
+         pos = l.get("pos_class") or "office"
+@@ -4065,18 +4073,21 @@ class Detector:
+             return True
+         if not comp and pos in ("office", "facility") and self._own_median(rg, grp, year, code, pos, comp) \
+                 and not self._medicaid_other_year_first(l, grp, year, code, pos, comp):
+-            return False            # the year's middle comes before another year's amounts (_yardstick): they do not agree
++            # the year's middle comes before another year's amounts (_yardstick): the plan's own rate for the gated denial where
++            # five or more lines make it, never where three or four do
++            return bool(l.get("own_only") and self._split_record((rg, year, code, pos, comp)))
+         return bool(self._few_own_other_year(grp, year, code, pos, comp))
+ 
+     def _medicaid_other_year_first(self, l: dict, grp: str, year: str, code: str, pos: str, comp: str) -> bool:
+         """Whether a Medicaid plan's own agreeing amounts of another year (_few_own_other_year) size its line before the middle
+-        of the service year's own lines that agree on no amount (_own_median): only on the line archive_rules._det_rate gates
+-        as a denial (a copy of it marked `own_only`: what archive rule 8, pr_group_denials, raises for what the plan put on
+-        the patient, a missing referral among them), where the plan's amounts that do not agree size nothing (the gate,
+-        own_amounts, refuses them), so its own agreeing money of the nearest other year is the next figure of its own;
+-        without one the item keeps the charge. Never on rule 8's CO-147 line (the clinician's contracted rate not on file):
+-        often a line the plan paid, priced without the contract, which another year's amounts would call short where the
+-        year's own lines show the plan pays less; it keeps the year's middle first (the merge review of 14 Dec 2026, L1).
++        of the service year's own three or four lines that agree on no amount (_own_median): only on the line
++        archive_rules._det_rate gates as a denial (a copy of it marked `own_only`: what archive rule 8, pr_group_denials,
++        raises for what the plan put on the patient, a missing referral among them), where a few of the plan's amounts that do
++        not agree size nothing (the gate, own_amounts, refuses them), so its own agreeing money of the nearest other year is
++        the next figure of its own; without one the item keeps the charge. Never where the year has five or more lines of its
++        own (_split_record): their middle passes the gate. Never on rule 8's CO-147 line (the clinician's contracted rate not
++        on file): often a line the plan paid, priced without the contract, which another year's amounts would call short where
++        the year's own lines show the plan pays less; it keeps the year's middle first (the merge review of 14 Dec 2026, L1).
+         The residual of the review of 14 Dec 2026 (M2): with one or two of the year's lines (too few for a middle) the year
+         before's agreeing amounts sized the denial, and with three or more the middle came first, the gate refused it and the
+         item kept the whole charge.
+@@ -4086,6 +4097,7 @@ class Detector:
+         none). Never for a line priced as Medicare prices it (MEDICARE_PRICED: a plan filed MC whose contract class names
+         Medicare Advantage), whose next figure after the middle is Medicare's fee, not another year's (the same review, A)."""
+         return bool(l.get("own_only")) and l.get("payer_kind") == "medicaid" and self._rate_kind(l) not in MEDICARE_PRICED \
++            and not self._split_record((self._rate_group(l), year, code, pos, comp)) \
+             and bool(self._few_own_other_year(grp, year, code, pos, comp))
+ 
+     def usual_rate(self, l: dict, code: str) -> tuple[int | None, str, dict | None]:
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index f0d77e611fd2dfa1057257ec1ef964b1735fe1ab..575c5ba958bb445369be4521ec22f90630196d21 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -2824,8 +2824,8 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
+                           "claim's paid lines), so the share the payer would put on the patient cannot be billed; the rate times "
+                           "what the payer paid of its allowed amount on those lines, less a deductible or a copay they carried (each "
+                           "taken once)",
+-              S.MEDICAID_REFERRAL_SIZE: "what the plan pays for the service once the referral is on the claim (its usual rate): a "
+-                                        "Medicaid member is never billed for the charge it put on them",
++              S.MEDICAID_REFERRAL_SIZE: "what the plan pays for the service once the referral is on the claim, read from its own "
++                                        "lines for the code: a Medicaid member is never billed for the charge it put on them",
+               S.PREOP_SIZE: "nothing: pre-op care inside the surgery's global package (the visit's rate only if the note shows a "
+                             "separate new problem, on a corrected claim with 25)",
+               # (the patient's payments alone may be under the charge: what was taken off their balance can make the credit,
+@@ -3013,7 +3013,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+             # a Medicaid member's missing referral is fixed with the plan by a corrected claim, inside its window: worth the
+             # plan's rate where it is on file (states.MEDICAID_REFERRAL_SIZE), as the list stores it
+             if st.get("size_by") == S.MEDICAID_REFERRAL_SIZE and int(st.get("size_cents") or 0) > 0:
+-                expected, expected_basis = int(st["size_cents"]), SIZE_BASIS[S.MEDICAID_REFERRAL_SIZE]
++                # (and which of them: the lines of its usual rate, or the middle of lines that agree on none)
++                read = S._ev(f).get("payer_rate_basis")
++                expected, expected_basis = int(st["size_cents"]), SIZE_BASIS[S.MEDICAID_REFERRAL_SIZE].replace(
++                    "for the code:", f"for the code ({read}):" if read else "for the code:")
+             else:
+                 expected, expected_basis = owed, ("what the plan put on the patient for the missing referral (no rate of the plan's own "
+                                                   "for the code is on file)")
+diff --git a/tests/test_medicaid_co147_keeps_the_years_middle.py b/tests/test_medicaid_co147_keeps_the_years_middle.py
+index 19347470336fd70e917a05110bb5a600ea4ecd17..ea44b8575a02e7b8e02d7b43aee4e76b2cb72154 100644
+--- a/tests/test_medicaid_co147_keeps_the_years_middle.py
++++ b/tests/test_medicaid_co147_keeps_the_years_middle.py
+@@ -79,6 +79,26 @@ def test_a_medicaid_plans_co147_line_keeps_the_years_middle_first(tmp_path, comp
+         store.close()
+ 
+ 
++@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
++def test_five_of_the_years_lines_size_what_the_plan_put_on_the_member_and_never_the_co147_line(tmp_path, compact):
++    """Five of the year's lines at five amounts (the gate review of the branch, r1left-1): their middle, $60.00, is the
++    missing referral's worth and the plan's rate beside the service not covered. The CO-147 line, paid 40.00, still has no
++    size: the plan's amounts that do not agree call no paid line short (L1), however many there are."""
++    from remitwatch import story
++    store, got = _store(tmp_path, compact, THREE + ["62.00", "57.50"], [])
++    try:
++        ref, exc, f = got["DENIED_REFERRAL"], got["DENIED_PLAN_EXCLUSION"], got["DENIED_CONTRACT_RATE"]
++        for x in (ref, exc):
++            assert json.loads(x["evidence"]).get("payer_rate_cents") == 6000, (x["signal"], _basis(x))
++        assert (ref["expected_cents"], ref["shortfall_cents"]) == (6000, 6000), (ref["expected_cents"], ref["shortfall_cents"])
++        assert (exc["expected_cents"], exc["shortfall_cents"]) == (21000, 21000), (exc["expected_cents"], exc["shortfall_cents"])
++        assert (f["expected_cents"], f["shortfall_cents"]) == (None, None), (f["expected_cents"], f["shortfall_cents"], _basis(f))
++        assert "own 2026 median" in _basis(f) and "no rate of" in _basis(f), _basis(f)
++        assert not story.next_step(store.conn, f["finding_id"], today=TODAY).get("expected_cents")
++    finally:
++        store.close()
++
++
+ @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+ @pytest.mark.parametrize("old", [OTHER, []], ids=["other_year", "no_other_year"])
+ def test_the_plans_patient_group_denials_beside_it_keep_another_years_amounts_first(tmp_path, compact, old):
+diff --git a/tests/test_medicaid_plan_own_few_amounts.py b/tests/test_medicaid_plan_own_few_amounts.py
+index cd8cf949c9604df0227779c7b092aecd4eae5432..695d84e880f737dfb8e77dd775c360130f4328c7 100644
+--- a/tests/test_medicaid_plan_own_few_amounts.py
++++ b/tests/test_medicaid_plan_own_few_amounts.py
+@@ -8,9 +8,11 @@ lines. With fewer that agree (at least two at one amount, more than half of them
+ figure was thrown out as if it were another payer's and the item kept the charge.
+ 
+ Now the plan's own agreeing amounts count as its own (Detector.own_amounts): the plan's missing-referral denial is worth
+-them. Medicare's fee schedule and other plans' typical amounts still never size a Medicaid plan's line, and amounts that do
+-not agree size nothing. Invented data only (the X12 builders of tests/test_features.py, detection over them), on the
+-server's store file and on the compact image.
++them. Medicare's fee schedule and other plans' typical amounts still never size a Medicaid plan's line. One to four lines of
++the year that do not agree size nothing (another year's agreeing amounts, else the charge); five or more are worth their
++middle, as they are for the plan's other denials (the gate review of the branch, r1left-1: the item was listed at the whole
++charge). Invented data only (the X12 builders of tests/test_features.py, detection over them), on the server's store file
++and on the compact image.
+ """
+ from __future__ import annotations
+ 
+@@ -64,22 +66,20 @@ def test_amounts_of_its_own_that_do_not_agree_size_nothing(tmp_path, compact):
+         store.close()
+ 
+ 
+-# the year's own lines of the code that agree on no amount: one, two (too few for a middle, _own_median), three or four (a
+-# middle of their own) and five (a rate record with no clear majority, no usual rate: the release review's amounts-3, which
+-# sized the denial at the highest of the five, $62.00, and called it the plan's usual rate)
+-SPLIT_YEARS = [["61.40"], ["61.40", "58.10"], ["61.40", "58.10", "60.00"], ["61.40", "61.40", "58.10", "58.10"],
+-               ["61.40", "58.10", "60.00", "62.00", "57.50"]]
++# the year's own lines of the code that agree on no amount, fewer than a rate needs: one, two (too few for a middle,
++# _own_median), three or four (a middle of their own). Five or more: FIVE_OR_MORE, below
++SPLIT_YEARS = [["61.40"], ["61.40", "58.10"], ["61.40", "58.10", "60.00"], ["61.40", "61.40", "58.10", "58.10"]]
+ 
+ 
+ @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+-@pytest.mark.parametrize("amounts", SPLIT_YEARS, ids=["one", "two", "three", "four", "five"])
++@pytest.mark.parametrize("amounts", SPLIT_YEARS, ids=["one", "two", "three", "four"])
+ def test_amounts_of_the_year_that_do_not_agree_leave_it_to_another_years_that_agree(tmp_path, compact, amounts):
+-    """The reviews of 14 Dec 2026 (M2, then its residual): the year's own amounts do not agree and the year before's do. For
+-    a Medicaid plan the year's amounts that do not agree size nothing, so the year before's agreeing amounts, the plan's own
+-    money, size the denial, however many of the year's own lines there are. With three or more the Detector read their
+-    middle (_own_median) first and the gate (Detector.own_amounts) then refused it, so the item kept the whole charge, about
+-    3.5 times the plan's own amounts of either year, while with one or two the year before's sized it. Before that, the gate
+-    said yes on the year before's lines while the year's middle sized the item."""
++    """The reviews of 14 Dec 2026 (M2, then its residual): the year's own few amounts do not agree and the year before's do.
++    For a Medicaid plan the few amounts that do not agree size nothing, so the year before's agreeing amounts, the plan's own
++    money, size the denial. With three or more the Detector read their middle (_own_median) first and the gate
++    (Detector.own_amounts) then refused it, so the item kept the whole charge, about 3.5 times the plan's own amounts of
++    either year, while with one or two the year before's sized it. Before that, the gate said yes on the year before's lines
++    while the year's middle sized the item."""
+     from remitwatch import story
+     store, f = _item(tmp_path, compact, amounts, old=["59.00", "59.00"])
+     try:
+@@ -94,9 +94,10 @@ def test_amounts_of_the_year_that_do_not_agree_leave_it_to_another_years_that_ag
+ 
+ 
+ @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+-@pytest.mark.parametrize("amounts", SPLIT_YEARS, ids=["one", "two", "three", "four", "five"])
++@pytest.mark.parametrize("amounts", SPLIT_YEARS, ids=["one", "two", "three", "four"])
+ def test_amounts_of_the_year_that_do_not_agree_and_no_other_year_size_nothing(tmp_path, compact, amounts):
+-    """With no other year's lines, the year's amounts that do not agree size nothing however many there are: the charge."""
++    """With no other year's lines, one to four of the year's lines that do not agree size nothing: the charge (whether their
++    middle should size it is the owner's question, amounts-1 of the release review)."""
+     store, f = _item(tmp_path, compact, amounts)
+     try:
+         assert "payer_rate_cents" not in json.loads(f["evidence"]), json.loads(f["evidence"]).get("payer_rate_basis")
+@@ -105,6 +106,58 @@ def test_amounts_of_the_year_that_do_not_agree_and_no_other_year_size_nothing(tm
+         store.close()
+ 
+ 
++# five or more of the plan's own lines of the year, no amount on more than half of them: five amounts, or a fee change in the
++# middle of the year with as many lines at the old amount as at the new. (the amounts, the item's worth in cents, the words)
++FIVE_OR_MORE = {
++    "five apart": (["61.40", "58.10", "60.00", "62.00", "57.50"], 6000, "the middle of its 5 lines that year"),
++    "3 and 3": (["61.40"] * 3 + ["64.00"] * 3, 6140, "the middle of its 6 lines that year (the lower of the two middle amounts)"),
++    "5 and 5": (["61.40"] * 5 + ["64.00"] * 5, 6140, "the middle of its 10 lines that year (the lower of the two middle amounts)"),
++    "10 and 10": (["61.40"] * 10 + ["64.00"] * 10, 6140,
++                  "the middle of its 20 lines that year (the lower of the two middle amounts)"),
++}
++
++
++@pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
++@pytest.mark.parametrize("old", [[], ["59.00", "59.00"]], ids=["no_other_year", "other_year"])
++@pytest.mark.parametrize("case", FIVE_OR_MORE, ids=str)
++def test_five_or_more_of_the_years_own_lines_size_its_missing_referral_by_their_middle(tmp_path, compact, old, case):
++    """The gate review of the branch (r1left-1): the plan allowed the visit on five or more lines of the year, no amount on
++    more than half of them. The missing referral was listed at the whole $210.00 charge, more than three times anything the
++    plan ever paid, and the item said no rate of the plan's own was on file. It is worth the middle of those lines, as the
++    plan's other denials are: never the charge, never the highest of the tied amounts (the release review's amounts-3), and
++    never another year's two lines before the year's own five. The item says which lines it is read from."""
++    from remitwatch import story
++    amounts, cents, words = FIVE_OR_MORE[case]
++    store, f = _item(tmp_path, compact, amounts, old=old)
++    try:
++        ev = json.loads(f["evidence"])
++        assert ev.get("payer_rate_cents") == cents, (ev.get("payer_rate_cents"), ev.get("payer_rate_basis"))
++        assert (f["expected_cents"], f["shortfall_cents"]) == (cents, cents), (f["expected_cents"], f["shortfall_cents"])
++        nxt = story.next_step(store.conn, f["finding_id"], today=TODAY)
++        assert nxt["expected_cents"] == cents, (nxt["expected_cents"], nxt["expected_basis"])
++        for basis in (ev["payer_rate_basis"], nxt["expected_basis"]):
++            assert f"own 2026 median for 99203 (unknown): {words}, too far apart for a rate of its own" in basis, basis
++        assert "no rate of the plan's own" not in nxt["expected_basis"] and "usual rate" not in nxt["expected_basis"], nxt["expected_basis"]
++    finally:
++        store.close()
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_the_list_the_drawer_the_export_and_ask_show_the_middle(host, tmp_path, monkeypatch):
++    from tests.test_expected_amounts import World, one_amount
++    w = World(tmp_path, "file" if host == "server" else "compact")
++    amounts, cents, _words = FIVE_OR_MORE["five apart"]
++    w.remit(clean_visits(1, 25, "99214", "223.65", "117.60", cfi="MC", plan="", dos=DOS)
++            + [claim(100 + i, svc("99203", "210.00", a, a, f"CAS*CO*45*{210 - float(a):.2f}~", dos=DOS), cfi="MC", plan="", dos=DOS)
++               for i, a in enumerate(amounts)]
++            + [claim(300, svc("99203", "210.00", "0.00", None, "CAS*PR*288*210.00~", dos=DOS, mods="25"), cfi="MC", plan="", dos=DOS)],
++            PAY, payer="BIGCO HEALTH", payer_id="BIG01")
++    w.run(today=TODAY)
++    f, = w.rows("signal='DENIED_REFERRAL'")
++    got = one_amount(w, host, tmp_path, monkeypatch, f["finding_id"], today=TODAY)
++    assert got == {"list": cents, "drawer": cents, "export": cents, "ask": cents}, got
++
++
+ @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])
+ def test_a_plan_that_is_not_medicaid_keeps_the_years_own_middle_before_another_years_amounts(tmp_path, compact):
+     """The check of 11 Dec 2026 stands for every other plan: the middle of the year's own lines (_own_median) sizes a line
+-- 
+2.43.0
+
