@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:39:37 +0000
+Subject: [PATCH 28/29] States: the answers of a claim's other lines are read
+ from the bill's own list, whole (N2)
+
+No change for the biller. The rule of N2 reads what the claim's other lines
+needed from the second payer in the answers of the item's bill. The release
+branch now keeps that same list, under the same name, for every item, with the
+answers that carry no service lines. The rule now takes the list whole and
+leaves those answers out itself, and the list is set a few lines earlier, so the
+two branches merge without a conflict and mean the same thing by it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/states.py | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/remitwatch/states.py b/remitwatch/states.py
+index d9890d59445f75c7241ef0745a877173f318aef3..a5ef69cfe8763c05857ba1b244c618d811349a29 100644
+--- a/remitwatch/states.py
++++ b/remitwatch/states.py
+@@ -943,12 +943,12 @@ def _r835(conn: sqlite3.Connection, items: list[dict]) -> dict[str, dict]:
+             mine.sort(key=lambda x: (x["date"] or "", x["status"] == "22", x["claim_key"] or "", x["line_key"] or ""))
+             out[f["finding_id"]]["rows"] = mine
+             out[f["finding_id"]]["plb"] = plb_by_bill.get(b, [])
++            if f.get("signal") == "SECONDARY_NOT_BILLED":
++                # every answer of its bill: what the claim's other lines needed from the second payer (_second_paid_on_claim)
++                out[f["finding_id"]]["bill_rows"] = recs
+             # the bill's other lines of the item's dates: a corrected claim that billed the service again under another code
+             # (guard A's recode, settled.paid_on_work)
+             out[f["finding_id"]]["day_rows"] = [x for x in recs if x["line_key"] and x["svc"] in dates and x not in mine]
+-            if f.get("signal") == "SECONDARY_NOT_BILLED":
+-                # every line of its bill: what the claim's other lines needed from the second payer (_second_paid_on_claim)
+-                out[f["finding_id"]]["bill_rows"] = [x for x in recs if x["line_key"]]
+     return out
+ 
+ 
+@@ -7872,7 +7872,7 @@ def _second_paid_on_claim(fx: dict, second: Any, since: str) -> dict | None:
+     # the first payer's own answers to the bill's services, as (day, status, charge, paid, the share it left)
+     said: dict[tuple, list] = {}
+     for x in fx["r835"].get("bill_rows") or []:
+-        if _same_payer(row_group(x)[0], fx["item"].get("payer_group")):
++        if x["line_key"] and _same_payer(row_group(x)[0], fx["item"].get("payer_group")):
+             share = sum(a for g, rc, a in x["adj"] if g == "PR" and rc in SHARE_CODES + ("187",))
+             said.setdefault((x["svc"], x["ocode"] or x["code"]), []).append((x["date"], x["status"], x["charge"], x["paid"], share))
+     need = sum(next_payer_need(said.get((ln["svc"], ln["cpt"]), ()), ln["pat_paid"], ln["written"]) for ln in lines
+-- 
+2.43.0
+

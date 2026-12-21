@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 19:43:05 +0000
-Subject: [PATCH 12/26] Audit: a second payer's payment of the whole claim on
+Subject: [PATCH 12/29] Audit: a second payer's payment of the whole claim on
  another line settles the share, as the item closes (SB5, OB3)
 
 The biller saw detection's second payer item closed done (the second payer paid both lines' coinsurance in one

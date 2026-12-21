@@ -1,3 +1,6 @@
+eb031b4d20b97a78a5a3049721b4898af4f5b0c2 64379d26449c6b041f9d89ab639fae087477c5ba
+Tests: a second payer's denial of its share is in its own category (critic-4)
+
 64379d26449c6b041f9d89ab639fae087477c5ba b745d7a43c6c1b8bd784536c105f2ba6b0775423
 The audit's rules for lines no item works: two plans of one company, and an answer given after another payer's
 

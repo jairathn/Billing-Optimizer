@@ -1,3 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:38:30 +0000
+Subject: [PATCH 27/29] Audit: the remittances of claims the second payer paid
+ are no longer read one by one (N5)
+
+The review's N5: since a share EMA wrote off is counted, the weekly self-audit
+read the remittances and EMA's payment rows of every line EMA closed at $0 with a
+second payer on file, though the second payer had paid most of them. On 40,000
+such invented lines the second payer rule took 1.6 seconds and 135,000 queries;
+it now takes 0.16 seconds and 4.
+
+The rule reads once, for the whole store, which lines another payer answered in
+EMA, and skips those, a Medicaid plan and the patient on file before it reads a
+remittance. What answers a line is the same as before, and so is every line it
+counts: the guard passes on the old code too (a payment, one taken back or a $0
+answer with its proof answers the line, whatever role EMA gives the payer; a bare
+$0 row, or the first payer's own payment, does not).
+
+Two points of N5 stay. A share EMA wrote off, with one later payment of the second
+payer for both lines posted on another line, stays listed and counted: EMA's
+figures are then the same as when that payer paid the other line twice, and the
+credit has its own item beside it. AUDIT_VERSION moves to 5 at the release.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/selfcheck.py               | 50 +++++++++++++--------------
+ tests/test_audit_second_payer_more.py | 44 +++++++++++++++++++++++
+ 2 files changed, 68 insertions(+), 26 deletions(-)
+
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 1af64e29853295ba5c6301814155752ff29dba32..02bdad397897d65dd414bcaf11be5acc6fe27157 100644
 --- a/remitwatch/selfcheck.py
@@ -84,10 +115,10 @@ index 1af64e29853295ba5c6301814155752ff29dba32..02bdad397897d65dd414bcaf11be5acc
          if any(st in ("2", "3", "20", "21") or (p > 0 and not _own_payer(*_group_kind(py, cfi), own_group, own_kind))
                 for _d, p, st, py, cfi, _pr, _lk in ans):
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
-index 45e997a12c20deba6b6a90e79095f084c5952790..f9a9eb68a58cf04fa030364c99191cd420fd7b5d 100644
+index 45e997a12c20deba6b6a90e79095f084c5952790..f9e45439bf3a3b6bc66cba3cadafa7528a3718ce 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
-@@ -2217,6 +2217,24 @@ def test_other5_the_written_off_share_stays_counted_once_its_item_is_gone(w):
+@@ -2217,6 +2217,50 @@ def test_other5_the_written_off_share_stays_counted_once_its_item_is_gone(w):
      assert got["gap"] == [("2026-03-02|99213", "secondary_not_billed", WO, 3000, "no_item")] and got["listed"] == [], got
  
  
@@ -109,6 +140,35 @@ index 45e997a12c20deba6b6a90e79095f084c5952790..f9a9eb68a58cf04fa030364c99191cd4
 +    assert read == ["ZZ00T0011"], read
 +
 +
++@pytest.mark.parametrize("role,cents,allowed,answered", [
++    ("secondary", 3000, None, True),        # Cigna paid the share
++    ("other", 3000, None, True),            # a payer EMA names neither first nor second on the line
++    (None, 3000, None, True),               # a posting with no role on file
++    ("secondary", -3000, None, True),       # Cigna's money taken back
++    ("secondary", 0, 12000, True),          # Cigna's $0 answer: the row carries the amount it allowed
++    ("secondary", 0, None, False),          # a $0 row on a check that lists the claim and says nothing of it: no answer
++    ("primary", 500, None, False),          # the first payer's own second payment
++])
++@pytest.mark.parametrize("balance", [3000, 0])
++def test_N5_what_answers_a_line_in_ema_is_read_as_before(kind, role, cents, allowed, answered, balance):
++    """The guard: EMA's payment rows are read once for the whole store, by the same rule as before. Another payer's row that
++    pays, takes back or answers $0 with its proof answers the line, open or closed at $0; a bare $0 row, or the first
++    payer's own, does not, and the share stays counted."""
++    c = kind.conn
++    first(c, 8)
++    ema(c, 8, balance=balance)
++    payment(c, 508, "2026-04-20", cents, svc=SVC, cpt="99213", check="880000002", role=role, payer=CIGNA if role != "primary" else
++            "TESTCARE HEALTH")
++    c.execute("UPDATE ema_line_payments SET allowed = ? WHERE check_no = '880000002'", (allowed,))
++    c.commit()
++    kind.reopen()
++    want = EMPTY if answered else one(K8, "gap", 3000, "2026-05-31", reason="second_payer" if balance else WO)
++    assert lines(kind.conn) == want
++
++
  # ----------------------------------------------------------------------------- SB2 and OB2: the next payer's $0 answer
  ZERO = ("second_zero_n", "second_zero_cents")
  ZERO_HELD = ("second_zero_held_n", "second_zero_held_cents")
+-- 
+2.43.0
+

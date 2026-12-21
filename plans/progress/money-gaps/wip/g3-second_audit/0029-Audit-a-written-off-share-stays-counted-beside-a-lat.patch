@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:49:19 +0000
+Subject: [PATCH 29/29] Audit: a written-off share stays counted beside a later
+ payment on another line of the claim, now pinned (N5)
+
+No rule changes. The review noted a rare case: a person wrote a line's share off
+in EMA, and later the second payer's money came on another line of the claim. The
+share stays in Work now and the weekly self-audit counts it, once, as listed.
+
+That is left as it is on purpose, and a test now says why on both sides. EMA's
+lines show the same figures when that payer paid both lines in one posting and
+when it paid the other line twice: this line closed at $0, the other in credit.
+Settling the share on those figures would hide a real $30 nobody billed. Listing
+it costs one look, the write-off is still to reverse, and the credit has its own
+item beside it. docs/OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                    |  1 +
+ tests/test_audit_second_payer_more.py | 25 +++++++++++++++++++++++++
+ 2 files changed, 26 insertions(+)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 903feb4efcd4d705bc72e37e7503fbf348d61611..7005a1340af72baefbf1b47175a27e6e02d624f6 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -829,6 +829,7 @@ dropped.
+   is a gap again. A share EMA wrote off (its balance $1 or less, no 209) is counted too, as detection lists it ("EMA
+   wrote the share off"): worth the share the first payer's remittance left, less what the patient paid, with the reason
+   "EMA wrote off the share the next payer owes". So a written-off share whose item closes or goes away is still seen.
++  It stays counted when the next payer's money comes later on another line of the claim: the write-off is still to reverse.
+   A claim EMA voided owes no share, whatever its remittance left: its charge was taken back, so nothing is billed on it.
+   EMA's charge postings show that, never its status alone. Where EMA entered the claim again and moved the first payer's
+   payment to it (the same patient, date and code, or the code the payer paid), the new claim's share is counted, once,
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index f9e45439bf3a3b6bc66cba3cadafa7528a3718ce..3db2d454ac62e8797c66a7bf5ee8070c015e04cd 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -2261,6 +2261,31 @@ def test_N5_what_answers_a_line_in_ema_is_read_as_before(kind, role, cents, allo
+     assert lines(kind.conn) == want
+ 
+ 
++@pytest.mark.parametrize("case", ["one_posting_of_both", "its_own_share_twice"])
++def test_N5_a_share_written_off_before_a_lump_on_another_line_stays_listed_on_both_sides(w, case):
++    """N5's rare case, left as it is on purpose. A person wrote the 99213's $30 off, then Cigna's money came on the 11102: $60
++    in one posting (both lines' shares), or its own $30 on two checks (a duplicate). EMA's lines show the same in both: the
++    99213 closed at $0, the 11102 $30 in credit. Only a claim with nothing open settles a share by its other line, and here
++    the write-off is still to reverse, so the share stays in Work now beside the credit's own item, and the audit counts it
++    once, as listed. Settling it on these figures would hide the duplicate's $30, which nobody ever billed."""
++    first_payer(w, 16, lines_=TWO_E2E)
++    kk = dict(patient=2, secondary=CIGNA, primary=P["bcbs"])
++    cigna = lambda usd, check, posted: WR.pay(F.link_no(16), check, usd, payer=CIGNA, cpt="11102", posted=posted, **kk)    # noqa: E731
++    more = ([cigna(60, "PAPER-C16", D(2026, 4, 20))] if case == "one_posting_of_both" else
++            [cigna(30, "PAPER-C16", D(2026, 4, 20)), cigna(30, "PAPER-D16", D(2026, 4, 28))])
++    off = WR.adj(F.link_no(16), "SMALL BAL WO", 30, posted=D(2026, 4, 10), **kk)
++    w.load(ema_claim(16) + ema_claim(16, cpt="11102") + [off] + more + [late(D(2026, 5, 15))], [ar(16, current=0)])
++    today = "2026-05-15"
++    w.run(today)
++    assert [tuple(r) for r in w.conn.execute("SELECT cpt, balance, ins_paid FROM ema_lines WHERE link = ? ORDER BY cpt",
++                                             (F.link_no(16),))] == [("11102", -3000, 15000), ("99213", 0, 9000)]
++    assert sorted((f["signal"], f["procedure_code"], f["work_state"], f["shortfall_cents"]) for f in w.items("1 = 1")) == [
++        ("CREDIT_BALANCE", "11102", "work_now", 3000), ("SECONDARY_NOT_BILLED", "99213", "work_now", 3000)]
++    got, _ = w.audit(today)
++    assert {lst: [x[:4] for x in v] for lst, v in got.items()} == {
++        **EMPTY, "listed": [("2026-03-02|99213", "secondary_not_billed", WO, 3000)]}, got
++
++
+ # ----------------------------------------------------------------------------- SB2 and OB2: the next payer's $0 answer
+ ZERO = ("second_zero_n", "second_zero_cents")
+ ZERO_HELD = ("second_zero_held_n", "second_zero_held_cents")
+-- 
+2.43.0
+

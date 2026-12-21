@@ -1,0 +1,798 @@
+diff --git a/tests/test_detect_line_left_out.py b/tests/test_detect_line_left_out.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..13659374fb292d1422926c8438c1b751b4fc8f62
+--- /dev/null
++++ b/tests/test_detect_line_left_out.py
+@@ -0,0 +1,792 @@
++"""
++NA1 (the critic's reproduction of 16 Dec 2026): a line the payer's remittance leaves out.
++
++A payer answers a claim on an 835 and names some of its lines only. The line it leaves out has no payment, no denial and
++no reason anywhere, and it was on no list: every never-answered check worked a whole claim at a time, so one answer to
++the claim stood for all of it (Production's check left out any bill with an 835, the 837 pass any bill a payer answered
++as its primary, and the check for a line left unpaid any visit with a remittance).
++
++The rule: the lines a remittance left out are listed as never answered, one item per claim that names them, 60 days after
++that answer. The guards, each with its own test below: the line answered on another remittance, under CO-97, by its
++original code, by a one-day service period, on another date, by its charge alone, at the claim's level; a line a period of
++several days hides (nothing can tell); a G2211 beside a visit billed with modifier 25, a 99024, a code the payer never
++pays, a code the owner does not pursue; an answer under 60 days old; a line billed to the patient; a person's decision on
++the same service; a newer bill that carries it.
++
++Every test runs on the server's store file and on the compact in-memory store the serverless cycle builds, and most run
++three ways: a claim only EMA's reports know ("ema"), one only the 837s know ("837"), and one both know ("both").
++
++Every name, claim id, EMA claim number, check number, amount and date here is invented (tests/ema_fixtures.py,
++tests/test_ema_wiring, tests/test_837_sends, tests/test_detect_unanswered_more).
++"""
++from __future__ import annotations
++
++import datetime as dt
++import json
++import os
++import sys
++
++import pytest
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from remitwatch import ema_ledger as el  # noqa: E402
++from remitwatch.detect import OPEN_837_ID, WAITING_837_META, Detector, _fid  # noqa: E402
++from tests import ema_fixtures as F  # noqa: E402
++from tests.test_837_sends import clm837, member_of, send  # noqa: E402
++from tests.test_detect_unanswered_more import BCBS, KINDS, TC, TODAY, _decide, _name, _rates, _world, activity  # noqa: E402
++from tests.test_ema_wiring import Log, adj, charge, load, pay, remit  # noqa: E402
++
++D = dt.date
++SVC, SVD = "2026-03-02", D(2026, 3, 2)      # the visit
++SENT = "20260304"                           # the day its claim went out (an 837's BHT04)
++ANS = "2026-03-28"                          # the day Blue Cross's remittance answered it, 74 days before TODAY
++BC = ("BLUE CROSS TEST", "BCT01")           # Blue Cross as the 837s and the remittances name it
++WAYS = ["ema", "837", "both"]               # what knows the claim: EMA's reports, the 837s, or both
++VISIT = [("99214", 180), ("17110", 130)]    # the services billed, (code, dollars)
++PAID = (SVC, "99214", 180, 90, [("CO", "45", 90)])      # Blue Cross's answer to the visit's 99214: $90 of $180
++
++
++def _who(n: int) -> tuple[str, str]:
++    """Claim n's invented patient as a remittance or an 837 names them: last name, first name."""
++    last, first = _name(n).split(", ")
++    return last.upper(), first.upper()
++
++
++def _answer(s, n: int, lines: list, *, on: str = ANS, trace: int | None = None, status: str = "1", sub: int = 1, payer: str = BC[0]) -> str:
++    """The remittance of `on` that answers claim n on `lines` [(date, code, charge, paid, [(group, reason, dollars)], {more})]."""
++    last, first = _who(n)
++    return remit(s, trace=F.check_no(trace or n), paid_on=on, payer=payer,
++                 claims=[{"pcn": F.claim_id(n, sub), "last": last, "first": first, "member": f"MEMBER{n:06d}", "status": status, "lines": lines}])
++
++
++def _reach(s, day: str) -> None:
++    """Blue Cross pays another patient on `day`: its remittances reach that day."""
++    remit(s, trace=F.check_no(990), paid_on=day, payer=BC[0],
++          claims=[{"pcn": F.claim_id(990), "last": "REACHES", "first": "PAT", "member": "MEMBER000990", "status": "1",
++                   "lines": [("2026-05-20", "99212", 100, 70, [("CO", "45", 30)])]}])
++
++
++def _visit(s, lg, tmp_path, way: str, n: int, *, billed: list = VISIT, posted: dict | None = None, reach: str = "2026-06-05",
++           status: str = "Payment Pending", ins: dict | None = None, extra: list | None = None, sent: str = SENT, mods: dict | None = None,
++           payer: str = F.PAYERS["bcbs"], in_ema: list | None = None) -> int:
++    """Claim n: the visit of March 2, billed to Blue Cross on `billed`. EMA's reports ("ema", "both"): the charges of March 4,
++    Blue Cross's payments posted on the lines of `posted` ({code: dollars}, the rest of each charge written down; the 99214 at
++    $90 by default), nothing on the others, the A/R pairing EMA's claim n with its claim id, and Blue Cross's other postings
++    to June 5. The 837 ("837", "both"): sent March 4. `ins`: {code: dollars billed to insurance}, where not the charge;
++    `mods`: {code: its modifiers on the 837}; `in_ema`: the lines EMA holds, where not the ones billed."""
++    lk, day = F.link_no(n), D.fromisoformat(reach)
++    posted = {"99214": 90} if posted is None else posted
++    if way in ("ema", "both"):
++        kw = {"patient": _name(n), "svc": SVD, "status": status}
++        rows = [charge(lk, cpt=c, amount=a, posted=D(2026, 3, 4), payer=payer, primary=payer,
++                       **({"ins_charges": ins[c]} if ins and c in ins else {}), **kw) for c, a in (in_ema or billed)]
++        for c, cents in posted.items():
++            amount = dict(billed)[c]
++            rows += [pay(lk, F.check_no(n), cents, cpt=c, posted=D(2026, 3, 31), payer=payer, primary=payer, **kw),
++                     adj(lk, "CO-45", amount - cents, cpt=c, posted=D(2026, 3, 31), contractual=True, payer=payer, primary=payer, **kw)]
++        still = [(c, a) for c, a in (in_ema or billed) if c not in posted] or billed[:1]
++        rows += list(extra or []) + activity(day, n + 50, payer=payer) + activity(day - dt.timedelta(days=16), n + 60, payer=payer)
++        load(s, lg, tmp_path, rows, [F.ar_row(claim=F.claim_id(n), link=lk, status=status, current=still[0][1], svc=SVD, patient=_name(n),
++                                              cpt=still[0][0], aging=day - dt.timedelta(days=4))])
++    if way in ("837", "both"):
++        send(s, tmp_path, [clm837(F.claim_id(n), [(c, f"{a:.2f}", "20260302", (mods or {}).get(c, "")) for c, a in billed], payer=BC,
++                                  who=_who(n))], sent)
++        _reach(s, reach)
++    return lk
++
++
++def run(s, lg, today: str = TODAY) -> Detector:
++    """One day's cycle: EMA's summaries read against the remittances on file by then, and the detection run."""
++    if s.conn.execute("SELECT 1 FROM ema_lines LIMIT 1").fetchone():
++        el.refresh(s, lg, parts="AB", log=Log())
++    det = Detector(s, run_id=f"r{today}", today=today)
++    det.run()
++    assert det.ema_errors == [], det.ema_errors
++    return det
++
++
++def _items(s, n: int) -> list[dict]:
++    """Every item of claim n (by its claim id or EMA's number) that is not stale."""
++    s.conn.row_factory = None
++    cols = [r[1] for r in s.conn.execute("PRAGMA table_info(findings)")]
++    return [dict(zip(cols, r)) for r in s.conn.execute(
++        """SELECT * FROM findings WHERE COALESCE(stale, 0) = 0 AND (ema_link = ? OR SUBSTR(patient_control_number, 1, 9) = ?)
++           ORDER BY signal, finding_id""", (F.link_no(n), F.bill_id(n)))]
++
++
++def _chased(s, n: int) -> list[dict]:
++    """Claim n's never-answered items."""
++    return [f for f in _items(s, n) if f["signal"] == "NO_ANSWER"]
++
++
++def _ev(f: dict) -> dict:
++    return json.loads(f["evidence"])
++
++
++def _waiting(s) -> list[list]:
++    row = s.conn.execute("SELECT value FROM meta WHERE key = ?", (WAITING_837_META,)).fetchone()
++    return (json.loads(row[0]) if row else {}).get("claims") or []
++
++
++# --------------------------------------------------------------------------------------------- the line is listed
++@pytest.mark.parametrize("way", WAYS)
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_line_the_remittance_leaves_out_is_listed_as_never_answered(tmp_path, kind, way, monkeypatch):
++    """Claim 401: Blue Cross's remittance of March 28 pays the 99214 and does not name the 17110 ($130, which Blue Cross
++    usually pays at $100). Nothing on file answers the 17110. It is one item, never answered, for the 17110 alone, at $100
++    in the list and in the drawer, and its words say what the remittance answered, that it does not name the 17110, and
++    what to do."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _rates(s, {"17110": (130, 100)})
++    _visit(s, lg, tmp_path, way, 401)
++    _answer(s, 401, [PAID])
++    run(s, lg)
++    got = _items(s, 401)
++    assert [f["signal"] for f in got] == ["NO_ANSWER"], f"the 17110 is on no list: {[(f['signal'], f['title']) for f in got]}"
++    f, ev = got[0], _ev(got[0])
++    assert (ev["codes"], f["procedure_code"], f["charge_cents"], f["work_state"]) == (["17110"], "17110", 13000, "work_now"), (
++        ev["codes"], f["charge_cents"], f["work_state"], f["state_basis"])
++    assert (f["expected_cents"], f["shortfall_cents"]) == (10000, 10000), (f["expected_cents"], f["shortfall_cents"], ev["line_basis"])
++    ip = ev["answered_in_part"]
++    assert (ip["source"], ip["codes"], ip["on"], ip["check_tail"], ip["paid_cents"]) == ("835", ["99214"], ANS, "0401", 9000), ip
++    assert f"answered 99214 on {ANS}" in f["title"] and f["title"].endswith(": 17110"), f["title"]
++    assert "does not name 17110" in f["hint"] and "99214" in f["hint"] and ANS in f["hint"], f["hint"]
++    from remitwatch import story
++    s.conn.row_factory = None
++    nxt = story.explain(s.conn, f["finding_id"], today=TODAY)["next_step"]
++    assert nxt["expected_cents"] == f["shortfall_cents"], (nxt["expected_cents"], f["shortfall_cents"])
++    said = " ".join([nxt["action"], nxt["instructions"] if isinstance(nxt["instructions"], str) else " ".join(nxt["instructions"])])
++    assert "does not name 17110" in said and "corrected claim" in said, said
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_g2211_the_remittance_leaves_out_is_listed_when_the_visit_has_no_modifier_25(tmp_path, kind, monkeypatch):
++    """The critic's first case: Blue Cross paid the 99214 of claim 402 and its remittance names no G2211 ($40). The visit was
++    billed with no modifier 25, so the G2211 can be paid: it is listed."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, "ema", 402, billed=[("99214", 180), ("G2211", 40)])
++    _answer(s, 402, [PAID])
++    run(s, lg)
++    got = _chased(s, 402)
++    assert [(_ev(f)["codes"], f["charge_cents"], f["work_state"]) for f in got] == [(["G2211"], 4000, "work_now")], (
++        [(f["signal"], f["title"]) for f in _items(s, 402)])
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_two_lines_left_out_are_one_item_that_names_both(tmp_path, kind, monkeypatch):
++    """Claim 403 billed a 99214, a 17110 and an 11102; the remittance names the 99214 alone. One item, for the 17110 and the
++    11102 together: one call to the payer settles both."""
++    for way in WAYS:
++        s, lg = _world(tmp_path / way, kind, monkeypatch)
++        _rates(s, {"17110": (130, 100), "11102": (200, 110)})
++        _visit(s, lg, tmp_path / way, way, 403, billed=VISIT + [("11102", 200)])
++        _answer(s, 403, [PAID])
++        run(s, lg)
++        got = _items(s, 403)
++        assert [(f["signal"], _ev(f)["codes"], f["charge_cents"], f["shortfall_cents"]) for f in got] == [
++            ("NO_ANSWER", ["11102", "17110"], 33000, 21000)], (way, [(f["signal"], f["title"], f["shortfall_cents"]) for f in got])
++        lg.close()
++        s.close()
++
++
++@pytest.mark.parametrize("way", WAYS)
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_line_left_out_stays_listed_beside_the_denial_of_another_line_of_its_claim(tmp_path, kind, way, monkeypatch):
++    """Claim 404: the remittance denies the 99214 (CO-50, $0) and does not name the 17110. The denial is the 99214's alone:
++    its item and the never-answered 17110 are both on Work now, each for its own service."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _rates(s, {"17110": (130, 100)})
++    _visit(s, lg, tmp_path, way, 404, posted={})
++    _answer(s, 404, [(SVC, "99214", 180, 0, [("CO", "50", 180)])])
++    run(s, lg)
++    got = [f for f in _items(s, 404) if f["work_state"] == "work_now"]
++    chased = [f for f in got if f["signal"] == "NO_ANSWER"]
++    others = {f["procedure_code"] for f in got if f["signal"] != "NO_ANSWER"}
++    assert [_ev(f)["codes"] for f in chased] == [["17110"]], [(f["signal"], f["title"], f["work_state"]) for f in _items(s, 404)]
++    assert others == {"99214"}, [(f["signal"], f["title"]) for f in got]
++    lg.close()
++    s.close()
++
++
++# ----------------------------------------------------------------------------- guards: the payer answered the line
++def _period(s, lk_like: str, start: str, end: str) -> None:
++    """The remittance's 17110 is dated by a service period (DTM*150 and 151), and its claim's statement covers those days."""
++    s.conn.execute("UPDATE lines SET service_date = NULL, service_period_start = ?, service_period_end = ? "
++                   "WHERE procedure_code = '17110' AND patient_control_number LIKE ?", (start, end, lk_like))
++    s.conn.execute("UPDATE claims SET statement_from = ?, statement_to = ? WHERE patient_control_number LIKE ?", (start, end, lk_like))
++    s.conn.commit()
++
++
++ANSWERED = {
++    # the remainder, on a second remittance: paid, or denied (then the denial is the item)
++    "a_later_remittance_pays_it": lambda s, n: _answer(s, n, [(SVC, "17110", 130, 100, [("CO", "45", 30)])], on="2026-04-20", trace=n + 30),
++    "a_later_remittance_denies_it": lambda s, n: _answer(s, n, [(SVC, "17110", 130, 0, [("CO", "50", 130)])], on="2026-04-20", trace=n + 30),
++    # a line the payer bundled is answered (CO-97): the bundling checks read it
++    "bundled_co97": (SVC, "17110", 130, 0, [("CO", "97", 130)]),
++    # the payer paid it under another code and says which code was billed (SVC06)
++    "its_original_code": (SVC, "17000", 130, 60, [("CO", "45", 70)], {"original_procedure_code": "17110"}),
++    # dated by its claim's one-day statement, having no date of its own
++    "the_claims_day": (None, "17110", 130, 60, [("CO", "45", 70)]),
++    # on another date: the same claim's 17110, on a day the claim never billed (NA10)
++    "another_date": ("2026-03-03", "17110", 130, 60, [("CO", "45", 70)]),
++    # under another code with nothing said of the billed one, at the billed line's own charge
++    "its_charge_under_another_code": (SVC, "17000", 130, 60, [("CO", "45", 70)]),
++}
++
++
++@pytest.mark.parametrize("way", WAYS[:2])
++@pytest.mark.parametrize("case", sorted(ANSWERED))
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_a_line_some_remittance_answers_is_never_unanswered(tmp_path, kind, case, way, monkeypatch):
++    """Claim 410: the 17110 is answered after all, in each of the ways a remittance can say so. No never-answered item."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, way, 410)
++    what = ANSWERED[case]
++    _answer(s, 410, [PAID] + ([] if callable(what) else [what]))
++    if callable(what):
++        what(s, 410)
++    run(s, lg)
++    assert _chased(s, 410) == [], (case, [(f["title"], f["hint"]) for f in _chased(s, 410)])
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("way", WAYS[:2])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_a_one_day_period_dates_the_line_and_a_period_of_days_cannot_tell(tmp_path, kind, way, monkeypatch):
++    """Claims 411 and 412: the remittance's 17110 has no date of its own. A service period of one day is that day, so the
++    line is answered. A period of several days says which claim but not which day: nothing can tell whether it is this
++    17110, so nothing is listed, and the run counts the line with its dollars as one it cannot tell."""
++    for n, end in ((411, SVC), (412, "2026-03-05")):
++        s, lg = _world(tmp_path / str(n), kind, monkeypatch)
++        _visit(s, lg, tmp_path / str(n), way, n)
++        _answer(s, n, [PAID, (SVC, "17110", 130, 60, [("CO", "45", 70)])])
++        _period(s, F.claim_id(n), SVC, end)
++        det = run(s, lg)
++        assert _chased(s, n) == [], (n, [(f["title"], f["hint"]) for f in _chased(s, n)])
++        assert (det.ema_counts.get("left_out_undated"), det.ema_counts.get("left_out_undated_cents")) == (
++            (None, None) if end == SVC else (1, 13000)), (n, {k: v for k, v in det.ema_counts.items() if "left_out" in k})
++        lg.close()
++        s.close()
++
++
++@pytest.mark.parametrize("way", WAYS[:2])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_a_whole_claim_answer_covers_every_line(tmp_path, kind, way, monkeypatch):
++    """Claim 413: a second remittance answers the claim as a whole, with no service line (denied at the claim's level). That
++    answer covers every line of it, the 17110 too."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, way, 413)
++    _answer(s, 413, [PAID])
++    tk = _answer(s, 413, [(SVC, "17110", 130, 0, [])], on="2026-04-20", trace=443, status="4")
++    s.conn.execute("DELETE FROM lines WHERE transaction_key = ?", (tk,))
++    s.conn.execute("INSERT INTO adjustments (transaction_key, claim_key, level, group_code, reason_code, amount_cents) VALUES (?, ?, 'claim', 'CO', '16', 13000)",
++                   (tk, f"{tk}-0"))
++    s.conn.commit()
++    run(s, lg)
++    assert _chased(s, 413) == [], [(f["title"], f["hint"]) for f in _chased(s, 413)]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("case", ["adjusted", "paid"])
++@pytest.mark.parametrize("way", WAYS[:2])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_money_the_claim_answers_beyond_the_lines_it_names(tmp_path, kind, way, case, monkeypatch):
++    """Claim 414: the remittance names the 99214 alone, and its claim's own figures go further. Its charge is the whole $310,
++    and a claim-level reason (CO-16) takes $130 off: the 17110's own charge, answered at the claim's level. Or it paid $150
++    where its line shows $90: $60 went to a line it does not name. The 17110 is not unanswered."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, way, 414)
++    tk = _answer(s, 414, [PAID])
++    s.conn.execute("UPDATE claims SET charge_cents = 31000, paid_cents = ? WHERE transaction_key = ?",
++                   (9000 if case == "adjusted" else 15000, tk))
++    s.conn.execute("INSERT INTO adjustments (transaction_key, claim_key, level, group_code, reason_code, amount_cents) VALUES (?, ?, 'claim', 'CO', ?, ?)",
++                   (tk, f"{tk}-0", "16" if case == "adjusted" else "45", 13000 if case == "adjusted" else 7000))
++    s.conn.commit()
++    run(s, lg)
++    assert _chased(s, 414) == [], (case, [(f["title"], f["hint"]) for f in _chased(s, 414)])
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("way", WAYS[:2])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_code_the_claim_never_billed_is_named_when_it_may_be_the_answer(tmp_path, kind, way, monkeypatch):
++    """Claim 415: the remittance answers the 99214 and a 17000 at $75, which the claim never billed. The charge is not the
++    17110's $130, so it is not taken for its answer, and it may be: the 17110 is listed, and the first thing the item says
++    to check is that 17000."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, way, 415)
++    _answer(s, 415, [PAID, (SVC, "17000", 75, 40, [("CO", "45", 35)])])
++    run(s, lg)
++    got = _chased(s, 415)
++    assert [_ev(f)["codes"] for f in got] == [["17110"]], [(f["signal"], f["title"]) for f in _items(s, 415)]
++    assert "17000 ($75.00)" in got[0]["hint"] and "did not bill" in got[0]["hint"], got[0]["hint"]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("way", WAYS[:2])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_another_bills_remittance_that_answers_the_service(tmp_path, kind, way, monkeypatch):
++    """Claim 416, and the same patient's 17110 of that day on another bill (claim 446), which Blue Cross denied: that denial
++    is the service's answer and its item, so claim 416's 17110 is no second item."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, way, 416)
++    _answer(s, 416, [PAID])
++    last, first = _who(416)
++    remit(s, trace=F.check_no(446), paid_on="2026-04-10", payer=BC[0],
++          claims=[{"pcn": F.claim_id(446), "last": last, "first": first, "member": "MEMBER000416", "status": "1",
++                   "lines": [(SVC, "17110", 130, 0, [("CO", "50", 130)])]}])
++    run(s, lg)
++    assert _chased(s, 416) == [], [(f["title"], f["hint"]) for f in _chased(s, 416)]
++    lg.close()
++    s.close()
++
++
++# ------------------------------------------------------------------------------- guards: a line no payer would pay
++@pytest.mark.parametrize("way", WAYS[:2])
++@pytest.mark.parametrize("case", ["g2211_beside_25", "99024", "token"])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_a_line_that_is_never_paid_is_no_item(tmp_path, kind, case, way, monkeypatch):
++    """Claims 420 to 422: the remittance leaves out a G2211 beside a visit billed with modifier 25 (Medicare's rule, which
++    payers follow: never paid), a 99024 (a visit inside a surgery's global period: no fee of its own), or a line billed at
++    one cent. Nothing is owed on any of them."""
++    n, code, amount = {"g2211_beside_25": (420, "G2211", 40), "99024": (421, "99024", 60), "token": (422, "17110", 0.01)}[case]
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    m25 = {"modifiers": json.dumps(["25"])} if case == "g2211_beside_25" else {}
++    _visit(s, lg, tmp_path, way, n, billed=[("99214", 180), (code, amount)], mods={"99214": "25"} if m25 else None)
++    _answer(s, n, [PAID + (m25,)])
++    run(s, lg)
++    assert _chased(s, n) == [], (case, [(f["title"], f["hint"]) for f in _chased(s, n)])
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_a_g2211_the_837_shows_beside_a_modifier_25_the_remittance_does_not_repeat(tmp_path, kind, monkeypatch):
++    """Claim 423: the claim went out as 99214-25 and G2211; the remittance pays the 99214 and repeats no modifier. The claim
++    itself says the visit had modifier 25, so the G2211 is never paid: no item, by either pass."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, "both", 423, billed=[("99214", 180), ("G2211", 40)], mods={"99214": "25"})
++    _answer(s, 423, [PAID])
++    run(s, lg)
++    assert _chased(s, 423) == [], [(f["title"], f["hint"]) for f in _chased(s, 423)]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_a_g2211_its_payer_pays_on_half_or_fewer_of_its_answers(tmp_path, kind, monkeypatch):
++    """Claims 424 and 425: Blue Cross answered twelve other G2211s this year. It denied eight of them (its policy: the owner's
++    question for that payer and year), so the one its remittance leaves out is not chased, and the run counts it with its
++    dollars. Where it paid eight of the twelve, the one left out is listed."""
++    for n, paid in ((424, 4), (425, 8)):
++        s, lg = _world(tmp_path / str(n), kind, monkeypatch)
++        for i in range(12):
++            ok = i < paid
++            remit(s, trace=F.check_no(800 + i), paid_on="2026-05-01", payer=BC[0],
++                  claims=[{"pcn": F.claim_id(800 + i), "last": "ADDON", "first": "PAT" + chr(65 + i), "member": f"MEMBER8{i:05d}",
++                           "lines": [("2026-04-02", "99214", 180, 90, [("CO", "45", 90)]),
++                                     ("2026-04-02", "G2211", 40, 16 if ok else 0, [("CO", "45", 24)] if ok else [("CO", "97", 40)],
++                                      {"allowed_cents": 1600 if ok else 0})]}])
++        _visit(s, lg, tmp_path / str(n), "ema", n, billed=[("99214", 180), ("G2211", 40)])
++        _answer(s, n, [PAID])
++        det = run(s, lg)
++        got = [_ev(f)["codes"] for f in _chased(s, n)]
++        assert got == ([["G2211"]] if paid == 8 else []), (n, got)
++        assert (det.ema_counts.get("left_out_g2211_policy"), det.ema_counts.get("left_out_g2211_policy_cents")) == (
++            (None, None) if paid == 8 else (1, 4000)), {k: v for k, v in det.ema_counts.items() if "left_out" in k}
++        lg.close()
++        s.close()
++
++
++@pytest.mark.parametrize("way", WAYS[:2])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_a_line_ema_shows_answered_settled_or_the_patients(tmp_path, kind, way, monkeypatch):
++    """Claims 426 to 429: EMA's own postings settle the line the remittance leaves out. A second check posted by hand paid
++    it, the payer's reason is posted on it, the practice took its balance off, or it was billed to the patient alone (a
++    cosmetic one). None is the payer's to answer now."""
++    if way == "837":
++        way = "both"            # (the 837 pass reads EMA's postings on the claim's own EMA claim)
++    for n in (426, 427, 428, 429):
++        s, lg = _world(tmp_path / str(n), kind, monkeypatch)
++        lk, kw = F.link_no(n), {"cpt": "17110", "patient": _name(n), "svc": SVD, "status": "Payment Pending"}
++        extra = {426: [pay(lk, "PAPER-426", 100, posted=D(2026, 4, 20), **kw), adj(lk, "CO-45", 30, posted=D(2026, 4, 20), contractual=True, **kw)],
++                 427: [adj(lk, "CO-97", 130, posted=D(2026, 4, 20), **kw)],
++                 428: [F.production_row(link=lk, noncontractual=130, posted=D(2026, 4, 20), payer=F.PAYERS["bcbs"], **kw)],
++                 429: []}[n]
++        if n == 429 and way == "both":
++            lg.close()
++            s.close()
++            continue            # (an 837 bills the insurer: a line on it is never the patient's alone)
++        _visit(s, lg, tmp_path / str(n), way, n, extra=extra, ins={"17110": 0} if n == 429 else None)
++        _answer(s, n, [PAID])
++        run(s, lg)
++        assert _chased(s, n) == [], (n, [(f["title"], f["hint"]) for f in _chased(s, n)])
++        lg.close()
++        s.close()
++
++
++# ---------------------------------------------------------------------------------- the payer's policy and the owner's
++def _never_pays_17110(s, decision: str | None) -> str:
++    """25 of Blue Cross's own denials of a 17110 (CO-50, $0) on file, each another patient's: it pays the code on none of
++    them. `decision`: what the owner chose for that payer and code on the policy page, or None. Returns the pattern's key."""
++    from remitwatch import ema_checks as ec, rarely_paid as rp
++    for i in range(25):
++        remit(s, trace=F.check_no(700 + i), paid_on="2026-01-20", payer=BC[0],
++              claims=[{"pcn": F.claim_id(700 + i), "last": "POLWORLD", "first": "PAT" + chr(65 + i), "member": f"MEMBER9{i:05d}",
++                       "lines": [("2026-01-05", "17110", 130, 0, [("CO", "50", 130)])]}])
++    key = rp.pattern_key(BCBS, "17110", SVC)
++    if decision:
++        s.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (ec.POLICY_KEY, json.dumps(
++            {key: {"decision": decision, "by": "Owner One", "at": "2026-05-01T00:00:00+00:00"}})))
++        s.conn.commit()
++    return key
++
++
++@pytest.mark.parametrize("way", ["ema", "both"])
++@pytest.mark.parametrize("decision", [None, "pursue", "accept"])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_a_code_the_payer_never_pays_is_an_item_only_when_the_owner_pursues_it(tmp_path, kind, decision, way, monkeypatch):
++    """Claim 430: Blue Cross pays no 17110 (25 denials on file), and its remittance leaves this one out. There is no denial to
++    appeal, only a call about a code it never pays: no item while nobody has decided, none once the owner accepted it, one
++    where the owner chose to pursue it. It is never silent: the owner's table counts the line with its dollars beside the
++    denials."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    key = _never_pays_17110(s, decision)
++    _visit(s, lg, tmp_path, way, 430)
++    _answer(s, 430, [PAID])
++    run(s, lg)
++    got = [_ev(f)["codes"] for f in _chased(s, 430) if f["work_state"] == "work_now"]
++    assert got == ([["17110"]] if decision == "pursue" else []), (decision, [(f["signal"], f["title"]) for f in _items(s, 430)])
++    pat = json.loads(s.conn.execute("SELECT value FROM meta WHERE key = 'ema:payer_policy'").fetchone()[0])["patterns"][key]
++    # (45% of its $130: with no 17110 it ever paid, the share it leaves unpaid is sized as a line left unpaid is)
++    want = {"accept": (26, None), None: (25, 1), "pursue": (25, None)}[decision]
++    assert (pat["n"], pat.get("left_out_n")) == want, pat
++    assert decision is not None or pat["left_out_cents"] == 5850, pat
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("way", WAYS)
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_the_owners_rule_for_a_code_from_every_payer(tmp_path, kind, way, monkeypatch):
++    """Claim 431 billed a 99214, a 17110 and a 17311; the remittance names the 99214 alone, and the owner does not pursue
++    17311 from any payer. The item is for the 17110, and says that the 17311 was left out of it by the owner's rule."""
++    from remitwatch import actions
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _rates(s, {"17110": (130, 100)})
++    s.conn.row_factory = None
++    actions.apply(s.conn, {"kind": "hide_rule", "op": "add", "payer_group": "*", "signal": "*", "code": "17311", "modifier": "*",
++                           "reason": "*", "actor": "Owner Test (owner's password)", "note": "Another office bills these.",
++                           "at": "2026-05-19T15:00:00+00:00"})
++    s.conn.commit()
++    _visit(s, lg, tmp_path, way, 431, billed=VISIT + [("17311", 900)])
++    _answer(s, 431, [PAID])
++    run(s, lg)
++    got = [f for f in _chased(s, 431) if f["work_state"] == "work_now"]
++    assert [(_ev(f)["codes"], f["charge_cents"], f["shortfall_cents"]) for f in got] == [(["17110"], 13000, 10000)], (
++        [(f["title"], f["work_state"], f["shortfall_cents"]) for f in _items(s, 431)])
++    assert _ev(got[0])["not_pursued"]["codes"] == ["17311"], _ev(got[0]).get("not_pursued")
++    lg.close()
++    s.close()
++
++
++# ---------------------------------------------------------------------------------------------- the wait and the days
++@pytest.mark.parametrize("way", WAYS)
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_guard_an_answer_under_60_days_old_waits_and_is_named_on_the_waiting_view(tmp_path, kind, way, monkeypatch):
++    """Claim 440: the remittance of April 20 pays the 99214 and leaves the 17110 out. On June 10 that answer is 51 days old,
++    and a payer may still answer the rest (it may hold one line for its records): nothing is listed, and the waiting view
++    names the claim, its $130 and June 19, the day it comes due. On June 20, with remittances and postings to June 19, it is
++    listed."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, way, 440)
++    _answer(s, 440, [PAID], on="2026-04-20")
++    run(s, lg)
++    assert _chased(s, 440) == [], [(f["title"], f["hint"]) for f in _chased(s, 440)]
++    row = [r for r in _waiting(s) if r[0] == F.claim_id(440)]
++    assert [(r[1], r[3], r[4]) for r in row] == [(BCBS, "2026-06-19", 13000)], _waiting(s)
++    from remitwatch import insights
++    s.conn.row_factory = None
++    said = insights._waiting_837(s.conn)[0]["detail"]
++    assert "left some of their lines out" in said, said
++    load(s, lg, tmp_path, activity(D(2026, 6, 19), 480)) if way != "837" else None
++    _reach(s, "2026-06-19")
++    run(s, lg, today="2026-06-20")
++    assert [_ev(f)["codes"] for f in _chased(s, 440)] == [["17110"]], [(f["signal"], f["title"]) for f in _items(s, 440)]
++    assert not [r for r in _waiting(s) if r[0] == F.claim_id(440)], _waiting(s)
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("way", WAYS)
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_an_item_a_person_works_stays_when_the_payer_answers_another_line(tmp_path, kind, way, monkeypatch):
++    """Claim 441: nothing answered it, so on April 25 the whole claim is listed and a biller started it. On May 1 Blue Cross
++    pays the 99214 and leaves the 17110 out. The same item stays on Work now for the 17110, started, with the biller's note:
++    it does not leave the list for 60 days and come back as new."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, way, 441, posted={}, reach="2026-04-24")
++    run(s, lg, today="2026-04-25")
++    was = _chased(s, 441)
++    assert [_ev(f)["codes"] for f in was] == [["17110", "99214"]], [(f["signal"], f["title"]) for f in _items(s, 441)]
++    _decide(s, was[0]["finding_id"], "in_progress", "Called; the payer is looking for it", at="2026-04-25T15:00:00+00:00")
++    _answer(s, 441, [PAID], on="2026-05-01")
++    if way != "837":
++        kw = {"cpt": "99214", "patient": _name(441), "svc": SVD, "status": "Payment Pending", "posted": D(2026, 5, 4)}
++        lk = F.link_no(441)
++        load(s, lg, tmp_path, [pay(lk, F.check_no(441), 90, **kw), adj(lk, "CO-45", 90, contractual=True, **kw)] + activity(D(2026, 5, 8), 485))
++    _reach(s, "2026-05-08")
++    run(s, lg, today="2026-05-10")
++    now = _chased(s, 441)
++    assert [(f["finding_id"], f["status"], _ev(f)["codes"], f["charge_cents"]) for f in now] == [
++        (was[0]["finding_id"], "in_progress", ["17110"], 13000)], [(f["signal"], f["status"], f["title"]) for f in _items(s, 441)]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("way", WAYS)
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_the_last_day_is_the_never_answered_claims_own(tmp_path, kind, way, monkeypatch):
++    """Claim 442: its item is dated as any claim sent on time that the payer never answered (the first-filing limit, and the
++    payer's window to dispute a late one after it), from the visit and the day it first went out; the answer to the other
++    line moves neither."""
++    from remitwatch import ema_checks as ec
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, way, 442)
++    _answer(s, 442, [PAID])
++    run(s, lg)
++    f = _chased(s, 442)[0]
++    limit = ec._filing(BCBS, f["payer_kind"], SVC, None)[0]
++    assert limit and _ev(f).get("file_by", limit) == limit and f["appeal_deadline"] > limit, (limit, f["appeal_deadline"], f["deadline_basis"])
++    lg.close()
++    s.close()
++
++
++# ------------------------------------------------------------------------------- a person's decision, one claim once
++@pytest.mark.parametrize("way", WAYS)
++@pytest.mark.parametrize("status", ["dismissed", "lost"])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_line_a_person_decided_never_comes_back_as_new_work(tmp_path, kind, status, way, monkeypatch):
++    """Claim 450: a biller lets the 17110's item go, or marks it lost. The next run changes neither: the decision stands, on
++    the one item, and the line is on Work now nowhere."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, way, 450)
++    _answer(s, 450, [PAID])
++    run(s, lg)
++    f = _chased(s, 450)[0]
++    _decide(s, f["finding_id"], status)
++    run(s, lg, today="2026-06-11")
++    got = _items(s, 450)
++    assert [(x["finding_id"], x["status"]) for x in got if x["signal"] == "NO_ANSWER"] == [(f["finding_id"], status)], (
++        [(x["signal"], x["status"], x["title"]) for x in got])
++    assert [x for x in got if x["work_state"] == "work_now"] == [], [(x["signal"], x["title"]) for x in got if x["work_state"] == "work_now"]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("way", ["ema", "both"])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_persons_decision_on_the_lines_denial_item_carries_it(tmp_path, kind, way, monkeypatch):
++    """Claim 451: Blue Cross's paper check paid the 99214 and left the 17110 unpaid, so the check for a line left unpaid
++    listed it (the denial only EMA saw), and a biller let it go. Then the remittance itself reaches the site and, as EMA said,
++    does not name the 17110. The line is not new work: it waits under the biller's own decision (NEW-1)."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    lk = _visit(s, lg, tmp_path, way, 451)
++    run(s, lg)
++    first = {f["signal"]: f for f in _items(s, 451)}
++    assert "EMA_DENIED" in first, {k: f["title"] for k, f in first.items()}
++    _decide(s, first["EMA_DENIED"]["finding_id"], "dismissed", "The payer will not pay this line")
++    _answer(s, 451, [PAID])
++    run(s, lg, today="2026-06-11")
++    open_ = [f for f in _items(s, 451) if f["work_state"] == "work_now"]
++    assert open_ == [], [(f["signal"], f["status"], f["title"], f["state_basis"]) for f in open_]
++    d = s.conn.execute("SELECT status, stale FROM findings WHERE finding_id = ?", (first["EMA_DENIED"]["finding_id"],)).fetchone()
++    assert d[0] == "dismissed", (d, lk)
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_line_the_practice_billed_again_is_chased_on_the_newer_bill_alone(tmp_path, kind, monkeypatch):
++    """Claims 452 and 453: the practice billed the 17110 again, alone, on a new bill (May 4), because the first remittance had
++    left it out. While the new bill has no answer it is the one chased (from its own send), and once Blue Cross pays it
++    nothing is left to chase. The older claim is no second item either time."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, "837", 452, reach="2026-06-20")
++    _answer(s, 452, [PAID])
++    send(s, tmp_path, [clm837(F.claim_id(453), [("17110", "130.00", "20260302")], payer=BC, who=_who(452),
++                              member=member_of(F.claim_id(452)))], "20260504")
++    run(s, lg, today="2026-06-22")
++    assert ([_ev(f)["codes"] for f in _chased(s, 453)], _chased(s, 452)) == ([["17110"]], []), (
++        [(f["patient_control_number"], f["title"]) for n in (452, 453) for f in _items(s, n)])
++    last, first = _who(452)
++    remit(s, trace=F.check_no(453), paid_on="2026-06-22", payer=BC[0],
++          claims=[{"pcn": F.claim_id(453), "last": last, "first": first, "member": member_of(F.claim_id(452)), "status": "1",
++                   "lines": [(SVC, "17110", 130, 100, [("CO", "45", 30)], {"allowed_cents": 10000})]}])
++    run(s, lg, today="2026-06-23")
++    left = [f for n in (452, 453) for f in _items(s, n) if f["work_state"] == "work_now"]
++    assert left == [], [(f["patient_control_number"], f["signal"], f["title"]) for f in left]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_claim_sent_again_after_the_answer_is_one_item_by_its_newer_send(tmp_path, kind, monkeypatch):
++    """Claim 454: the remittance of March 28 left the 17110 out, and the practice sent the claim again on April 15. The resend
++    is what is chased (the 837 pass's own rule: the services no remittance answered), once. Blue Cross then answers the
++    resend on May 1 on the 99214 alone, a duplicate: the 17110 is left out again, and it is still one item."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, "both", 454, reach="2026-07-10")
++    _answer(s, 454, [PAID])
++    send(s, tmp_path, [clm837(F.claim_id(454), [("99214", "180.00", "20260302"), ("17110", "130.00", "20260302")], payer=BC, freq="7",
++                              who=_who(454))], "20260415")
++    run(s, lg)
++    got = _chased(s, 454)
++    assert [_ev(f)["codes"] for f in got] == [["17110"]], [(f["signal"], f["title"]) for f in _items(s, 454)]
++    _answer(s, 454, [(SVC, "99214", 180, 0, [("CO", "18", 180)])], on="2026-05-01", trace=484)
++    run(s, lg, today="2026-07-11")
++    now = _chased(s, 454)
++    assert [(f["finding_id"], _ev(f)["codes"]) for f in now] == [(got[0]["finding_id"], ["17110"])], (
++        [(f["signal"], f["title"]) for f in _items(s, 454)])
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_line_ema_does_not_hold_is_listed_from_the_837(tmp_path, kind, monkeypatch):
++    """Claim 455: the 837 billed the 99214 and the 17110; EMA's claim holds the 99214 alone (its charge for the 17110 was
++    taken off after the claim went out). The payer was billed for the 17110 and never answered it: one item."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, "both", 455, in_ema=[("99214", 180)])
++    _answer(s, 455, [PAID])
++    run(s, lg)
++    assert [_ev(f)["codes"] for f in _chased(s, 455)] == [["17110"]], [(f["signal"], f["title"]) for f in _items(s, 455)]
++    lg.close()
++    s.close()
++
++
++# ----------------------------------------------------------------------------------- who answered, and EMA's status
++@pytest.mark.parametrize("way", WAYS[:2])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_second_payers_answer_alone_is_never_the_answer_in_part(tmp_path, kind, way, monkeypatch):
++    """Claim 460: only a second payer's remittance is on file (claim status 2). It says nothing of what the first payer left
++    out: the claim is chased as before (the 837 pass lists the whole claim, its primary's remittance missing; Production's
++    check reads no first payer's answer in it), never as a claim answered in part."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, way, 460)
++    _answer(s, 460, [(SVC, "99214", 180, 20, [("OA", "23", 160)])], status="2", payer="TESTCARE HEALTH")
++    run(s, lg)
++    assert not any("answered_in_part" in _ev(f) and _ev(f)["answered_in_part"].get("source") == "835" for f in _chased(s, 460)), (
++        [(f["title"], f["hint"]) for f in _chased(s, 460)])
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_another_companys_answer_is_counted_as_one_the_run_cannot_tell(tmp_path, kind, monkeypatch):
++    """Claim 461: EMA bills Testcare Health, and the remittance on file for the bill is Blue Cross's. Whose answer the
++    17110 waits for cannot be told: nothing is listed, and the run counts the line with its dollars."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, "ema", 461, payer=TC)
++    _answer(s, 461, [PAID])
++    det = run(s, lg)
++    assert _chased(s, 461) == [], [(f["title"], f["hint"]) for f in _chased(s, 461)]
++    assert (det.ema_counts.get("left_out_other_payer"), det.ema_counts.get("left_out_other_payer_cents")) == (1, 13000), (
++        {k: v for k, v in det.ema_counts.items() if "left_out" in k})
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("way", ["ema", "both"])
++@pytest.mark.parametrize("status", ["Rejected", "Resolved/Paid", "Denied"])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_emas_word_for_an_answered_claim_never_takes_the_line_off_the_list(tmp_path, kind, status, way, monkeypatch):
++    """Claims 462: EMA calls the claim Rejected, Resolved/Paid or Denied, and the payer's remittance answered its 99214. A
++    status alone answers nothing: the 17110 is listed once, and a claim the payer answered is never said to have been
++    rejected before it reached the payer."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, way, 462, status=status)
++    _answer(s, 462, [PAID])
++    run(s, lg)
++    got = [f for f in _items(s, 462) if f["work_state"] == "work_now"]
++    assert [(f["signal"], _ev(f)["codes"]) for f in got] == [("NO_ANSWER", ["17110"])], [(f["signal"], f["title"]) for f in _items(s, 462)]
++    assert not _ev(got[0]).get("never_reached") and "never reached" not in (got[0]["hint"] or ""), got[0]["hint"]
++    lg.close()
++    s.close()
++
++
++# --------------------------------------------------------------------------------- the item leaves with its reason
++@pytest.mark.parametrize("way", WAYS)
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_the_item_leaves_when_a_later_remittance_answers_its_line(tmp_path, kind, way, monkeypatch):
++    """Claim 470: listed on June 10. On June 12 Blue Cross pays the 17110. The item leaves the list with its reason on record
++    (the decision log's), and the self-check that looks for items that vanish without a reason stays green."""
++    from remitwatch import selfcheck as sc
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _rates(s, {"17110": (130, 100)})
++    _visit(s, lg, tmp_path, way, 470)
++    _answer(s, 470, [PAID])
++    run(s, lg)
++    fid = _chased(s, 470)[0]["finding_id"]
++    _answer(s, 470, [(SVC, "17110", 130, 100, [("CO", "45", 30)], {"allowed_cents": 10000})], on="2026-06-12", trace=500)
++    run(s, lg, today="2026-06-13")
++    left = [f for f in _items(s, 470) if f["work_state"] == "work_now"]
++    assert left == [], [(f["signal"], f["title"], f["state_basis"]) for f in left]
++    checks = {c["id"]: c for c in sc.meta_get(s.conn, sc.K_LAST)["checks"]}
++    assert checks["vanished"]["ok"], checks["vanished"]
++    log = s.conn.execute("SELECT rule, reason FROM item_decisions WHERE finding_id = ? ORDER BY decision_id DESC LIMIT 1", (fid,)).fetchone()
++    assert log, "no entry in the decision log says why the item left"
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("way", WAYS)
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_the_weekly_audit_finds_the_line_held_by_its_item(tmp_path, kind, way, monkeypatch):
++    """Claim 471: the weekly self-audit reads the 17110 as money still recoverable that nobody answered. It is held by the
++    never-answered item now, so it is no coverage gap."""
++    from remitwatch import selfcheck as sc
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _rates(s, {"17110": (130, 100)})
++    _visit(s, lg, tmp_path, way, 471)
++    _answer(s, 471, [PAID])
++    run(s, lg)
++    s.conn.row_factory = None
++    f = _chased(s, 471)[0]
++    facts = sc._Facts(s.conn, TODAY)
++    gaps = [g for g in sc._cov_unanswered(facts, sc._item_index(s.conn)) if g["key"].startswith(F.bill_id(471))]
++    assert not [g for g in gaps if not g.get("held")], gaps
++    assert f["work_state"] == "work_now"
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_one_claim_listed_by_production_becomes_the_837_passes_item_with_its_work(tmp_path, kind, monkeypatch):
++    """Claim 472: Production's check listed the 17110 before the claim's 837 was read, and a biller started it. With the 837
++    on file the 837 pass holds the claim: one item, started, with the biller's work."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, "ema", 472)
++    _answer(s, 472, [PAID])
++    run(s, lg)
++    f = _chased(s, 472)[0]
++    assert f["finding_id"] == _fid("EMA_OPEN_CLAIM", F.claim_id(472)), f["title"]
++    _decide(s, f["finding_id"], "in_progress", "Called the payer")
++    send(s, tmp_path, [clm837(F.claim_id(472), [("99214", "180.00", "20260302"), ("17110", "130.00", "20260302")], payer=BC,
++                              who=_who(472))], SENT)
++    _reach(s, "2026-06-05")
++    run(s, lg, today="2026-06-11")
++    got = _chased(s, 472)
++    assert [(x["finding_id"], x["status"], _ev(x)["codes"]) for x in got] == [
++        (_fid(OPEN_837_ID, F.claim_id(472)), "in_progress", ["17110"])], [(x["signal"], x["status"], x["title"]) for x in got]
++    lg.close()
++    s.close()

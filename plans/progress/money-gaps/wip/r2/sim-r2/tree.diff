@@ -13579,10 +13579,10 @@ index a76b3537b722ddb05537af535703d439fcef3e2b..de4000e15d5bc1afdff0fbe3733d81b0
      "pieces_add_up_to_the_rate": ([(100, 70), (50, 20)], True, 0),
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d3058b738b3c6aa456e50b46628d2e61a078118d
+index 0000000000000000000000000000000000000000..1676e92e5311ce968870186ca6adbc5c85d487aa
 --- /dev/null
 +++ b/tests/test_audit_more_denials.py
-@@ -0,0 +1,2770 @@
+@@ -0,0 +1,2771 @@
 +"""
 +Money on the table, the denials the weekly self-audit counted that no one can recover (plans/progress/money-gaps.md, the
 +denials group): a claim the practice voided after the denial, or whose charge EMA voided, moved to another claim or
@@ -14675,12 +14675,13 @@ index 0000000000000000000000000000000000000000..d3058b738b3c6aa456e50b46628d2e61
 +
 +
 +def _dated(kind, today: str = TODAY) -> tuple:
-+    """(the denials' gap lines, the denials past their window that closed in the last 90 days), each line as (key, dollars,
-+    last day)."""
++    """(the denials' gap lines, the denials past their window that closed in the last 90 days, a second payer's of its share
++    among them), each line as (key, dollars, last day)."""
 +    kind.reopen()
 +    audit(kind.conn, today)
 +    return ([(x["key"], x["cents"], x["deadline"]) for x in gaps(kind.conn, "denials")],
-+            [(x["key"], x["cents"], x["deadline"]) for x in gaps(kind.conn, lst="past_window") if x["category"] == "denial_in_window"])
++            [(x["key"], x["cents"], x["deadline"]) for x in gaps(kind.conn, lst="past_window")
++             if x["category"] in ("denial_in_window", "second_payer_denied")])
 +
 +
 +@pytest.mark.parametrize("payer, pid, dated", [
@@ -26307,7 +26308,7 @@ index 0000000000000000000000000000000000000000..59a97b1b438c8527e6a3da7cf1f2c8d5
 +    assert [(r["File by"], r["What to do"]) for r in table] == [("2026-08-08", STEP)], table
 diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..991b7022ab10a9d32b385bfc7ff948cb7be2cad6
+index 0000000000000000000000000000000000000000..ef4476a6de77476759f01b0247a22ebe0b20d847
 --- /dev/null
 +++ b/tests/test_detect_more_money_gaps.py
 @@ -0,0 +1,2166 @@
@@ -28278,7 +28279,7 @@ index 0000000000000000000000000000000000000000..991b7022ab10a9d32b385bfc7ff948cb
 +    assert (ss["first_payer"], ss["first_paid_cents"], ss["first_paid_on"], ss["share_cents"], ss["left_cents"]) == \
 +        ("Testcare Health", 7200, "2026-09-25", 1800, 1800), ss
 +    assert "share" in it["evidence"]["basis"], it["evidence"]["basis"]
-+    assert audit_line(c, DN7_KEY) == [("listed", 1800)]
++    assert audit_line(c, DN7_KEY, "second_payer_denied") == [("listed", 1800)] and audit_line(c, DN7_KEY) == []
 +
 +
 +def test_the_second_payers_denial_is_dated_by_its_own_window_from_its_answer(kind):

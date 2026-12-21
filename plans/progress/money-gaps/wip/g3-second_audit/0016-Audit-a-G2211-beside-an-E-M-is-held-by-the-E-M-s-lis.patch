@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 20:05:27 +0000
-Subject: [PATCH 16/26] Audit: a G2211 beside an E/M is held by the E/M's
+Subject: [PATCH 16/29] Audit: a G2211 beside an E/M is held by the E/M's
  listed second payer item (SB8, OB5)
 
 The biller saw the second payer item for a visit's E/M in Work now, while the audit counted the

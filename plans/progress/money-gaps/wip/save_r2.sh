@@ -34,18 +34,18 @@ restore() {
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 SCRATCH=(':(exclude)tests/test_scratch_*' ':(exclude)*.keep')
-for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2; do
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next; do
   w="$WT/$name"; d="$HERE/$name"
   if [ ! -d "$w" ]; then echo "$name: no worktree, left as it is"; continue; fi
   n=$(git -C "$w" rev-list --count "$BASE"..HEAD)
   tmp=$(mktemp -d "$HERE/.save.XXXXXX")
-  if [ "$name" = m-r2 ]; then
+  if [ "$name" = m-r2 ] || [ "$name" = r2-next ]; then
     # merge commits do not survive format-patch: keep the branch as a bundle, with its whole diff and its messages as text
     # (what the privacy checks read; the merged branches' own commits are saved in their own folders)
     if [ "$n" != 0 ]; then
-      git -C "$w" bundle create -q "$tmp/m-r2.bundle" "$BASE"..merge/r2
+      git -C "$w" bundle create -q "$tmp/$name.bundle" "$BASE".."$(git -C "$w" symbolic-ref --short HEAD)"
       git -C "$w" diff --full-index "$BASE" HEAD > "$tmp/tree.diff"
-      git -C "$w" log --format='%H %P%n%B' "$BASE"..HEAD > "$tmp/log.txt"
+      git -C "$w" log --format='%H %P%n%B' "$BASE"..HEAD | cut -c1-400 > "$tmp/log.txt"
     fi
   elif [ "$n" != 0 ]; then git -C "$w" format-patch -q --zero-commit --full-index "$BASE"..HEAD -o "$tmp"; fi
   {
