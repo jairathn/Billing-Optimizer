@@ -78,10 +78,12 @@ jobs:
               tail = [l for l in t.splitlines()[-4:] if re.search(r"passed|failed|error|exit=", l)]
               print(f.rsplit("/", 1)[1], " | ".join(tail))
               names = re.findall(r"^(?:FAILED|ERROR) (\S+)", t, re.M)
-              secs = re.split(r"^_{5,} (?=\S)", t.split("= short test summary info =")[0], flags=re.M)[1:]
+              # a section per failure: its header is "___ name ___" (one underscore a side is enough for a long name)
+              parts = re.split(r"^_+ (\S.*?) _+$", re.split(r"^=+ short test summary info", t, flags=re.M)[0], flags=re.M)
+              secs = list(zip(parts[1::2], parts[2::2]))
               for n in names:
                   leaf = n.split("::")[-1]
-                  mine = [s for s in secs if s.split(" _", 1)[0].strip().endswith(leaf)]
+                  mine = [body for head, body in secs if head.split(" of ")[-1].split(".")[-1] == leaf or head.endswith(leaf)]
                   allowed = env == "py311" and mine and all(re.search(r"(de)?serialize", s) for s in mine)
                   if allowed:
                       print("  allowed (no serialize in this build):", n); continue
