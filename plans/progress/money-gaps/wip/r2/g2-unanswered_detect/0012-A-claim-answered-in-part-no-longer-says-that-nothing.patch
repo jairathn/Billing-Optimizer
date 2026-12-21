@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:34:32 +0000
+Subject: [PATCH 12/12] A claim answered in part no longer says that nothing is
+ posted on it
+
+A claim the payer answered on one line only (NA9) and that EMA calls paid or
+settled carried two hints that disagreed: "Anthem / BCBS answered 99214 on
+2026-03-25", and "EMA's Production report calls the claim Resolved/Paid, but no
+payment, $0 answer or payer's reason is posted on it". The payer's payment is
+posted on the claim's other line, so the second one was wrong and could send a
+biller looking for a missing payment. It now names the lines with nothing
+posted ("posted for 17000"). A claim with no answer at all reads as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/detect.py                 |  5 +++--
+ tests/test_detect_unanswered_more.py | 14 ++++++++++++++
+ 2 files changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 2d207947037117df63172c869b8af831a94e8de2..6be65b00bf59f1999278d923a2bff83e68caed4c 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -12257,8 +12257,9 @@ class Detector:
+                          + f". The primary's remittance, from {grp}, is not on file: look it up on the payer's portal, or ask the "
+                          "payer to send it again, before sending the claim again")
+         if cd.get("status_context"):
+-            hints.append(cd["status_context"] + ", but no payment, $0 answer or payer's reason is posted on it: check the payer's portal "
+-                         "before you send it again")
++            # (a claim answered in part has its payer's answer posted on its other lines: only these have nothing posted)
++            hints.append(cd["status_context"] + ", but no payment, $0 answer or payer's reason is posted "
++                         + (f"for {label}" if ip else "on it") + ": check the payer's portal before you send it again")
+         if second_note:
+             hints.append(second_note)
+         ao = cd.get("ar_open")
+diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered_more.py
+index 96116b2e7e3d1dcfa0bb266c4562d01c7a177473..8663c270dfed1b9dd7400927b7305ab390afa8c1 100644
+--- a/tests/test_detect_unanswered_more.py
++++ b/tests/test_detect_unanswered_more.py
+@@ -592,6 +592,20 @@ def test_NA9_c_an_837_claim_answered_in_ema_on_one_line_keeps_the_line_left_unan
+     s.close()
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA9_c_emas_status_beside_a_part_answer_never_says_that_nothing_is_posted_on_the_claim(tmp_path, kind, monkeypatch):
++    """Claim 91 again: EMA calls its claim 92 Resolved/Paid, and Blue Cross's payment is posted on the 99214. The item said
++    in one hint that Blue Cross answered the 99214 and, two sentences on, that "no payment, $0 answer or payer's reason is
++    posted on it". Nothing is posted for the 17000 alone, and the hint names it."""
++    s, lg = _send_91_two_lines(tmp_path, kind, monkeypatch, late=True)
++    run(s, lg, today="2026-05-27")
++    hint = chases(s)[F.claim_id(91)]["hint"] or ""
++    assert "calls the claim Resolved/Paid" in hint, hint
++    assert "posted on it" not in hint and "payer's reason is posted for 17000: check the payer's portal" in hint, hint
++    lg.close()
++    s.close()
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ def test_NA9_c_a_code_the_owner_accepted_as_the_payers_policy_is_no_item_in_the_837_pass(tmp_path, kind, monkeypatch):
+     """Claim 91 again, and the owner accepted that Blue Cross pays no 17000: the 837 pass lists nothing for the line, and
+-- 
+2.43.0
+
