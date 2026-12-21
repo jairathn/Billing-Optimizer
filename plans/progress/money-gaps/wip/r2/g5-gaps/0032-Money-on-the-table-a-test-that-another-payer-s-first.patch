@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 01:20:45 +0000
+Subject: [PATCH 32/91] Money on the table: a test that another payer's first
+ answer onto the deductible is the patient's, beside a second payer's
+
+The three commits before this one read another payer's first answer since a first payer's payment
+taken back as the right payer billed, as detection does. tests/test_audit_money_rules.py still held
+the older reading: Testcare paid $90 and took it back, Otherplan answered as the first payer onto the
+deductible that day, and the test wanted the $90 counted as a takeback. Detection lists nothing for
+that service (Otherplan's answer is the work), so the audit counted $90 the patient owes. Its
+other_payer case now wants the $90 counted apart as the patient's, and a new other_payer_as_second
+case keeps the old guard: another payer's answer as the second payer (claim status 2) leaves the
+takeback standing. These three cases failed on the three commits before this one.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ tests/test_audit_money_rules.py | 18 ++++++++++++------
+ 1 file changed, 12 insertions(+), 6 deletions(-)
+
+diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
+index 259407286c0378111cdd0ad10d47a945303e2d5f..6671547f928d006bb17ab8ffb238fc7300db4c57 100644
+--- a/tests/test_audit_money_rules.py
++++ b/tests/test_audit_money_rules.py
+@@ -415,21 +415,26 @@ def _taken_to_patient(c, case: str) -> None:
+         _paid_then_taken(c)
+     new = {"all": (0, [("CO", "45", 60), ("PR", "1", 90)]), "part": (0, [("CO", "45", 120), ("PR", "1", 30)]),
+            "coins_all": (0, [("CO", "45", 60), ("PR", "1", 90)]), "other_payer": (0, [("CO", "45", 60), ("PR", "1", 90)]),
++           "other_payer_as_second": (0, [("CO", "45", 60), ("PR", "1", 90)]),
+            "coins_repaid_part": (30, [("CO", "45", 120)])}.get(case)
+     if new:
+-        other = dict(payer="OTHERPLAN HEALTH", payer_id="OP001") if case == "other_payer" else {}
+-        remit(c, "2026-05-01", "ZZ00T0021C002", [("99213", 150, new[0], new[1], "2026-03-02")], **other)
++        other = dict(payer="OTHERPLAN HEALTH", payer_id="OP001") if case.startswith("other_payer") else {}
++        remit(c, "2026-05-01", "ZZ00T0021C002", [("99213", 150, new[0], new[1], "2026-03-02")],
++              status="2" if case == "other_payer_as_second" else "1", **other)
+ 
+ 
+ @pytest.mark.parametrize("case,gap", [("all", None), ("part", 6000), ("coins_all", None), ("coins_only", 8000),
+-                                      ("coins_repaid_part", 5000), ("other_payer", 9000)])
++                                      ("coins_repaid_part", 5000), ("other_payer", None), ("other_payer_as_second", 9000)])
+ def test_a_takeback_the_payer_moved_to_the_patients_share_is_the_patients(kind, case, gap):
+     """$90 paid and taken back on May 1, and the payer's new answer that day pays nothing and puts $90 on the patient's
+     deductible (PR-1): the patient's to pay, never the payer's money on the table, counted apart in the takebacks row's note.
+     Putting $30 there (the rest CO-45) leaves $60 short: counted at $60. A payment that carried a $10 coinsurance has it
+     netted by its reversal's own -$10, so a new answer putting $90 on the patient moves $80, the whole payment; the reversal
+     alone moves nothing (its -$10 is no money to anyone), so a new answer paying $30 leaves $50 short, never $60. Another
+-    payer's patient share is that payer's answer, not the taking payer's: the takeback stands."""
++    payer that answered as the first payer since the payment (claim status 1) was the right payer billed, and its answer is
++    the work, as detection reads it (no TAKEBACK beside it): its deductible is the patient's too (the fourth review of
++    takebacks-2, its note; this case counted the $90 before). Another payer's answer as the second payer (claim status 2)
++    is no such answer: the takeback stands."""
+     c = kind.conn
+     _taken_to_patient(c, case)
+     kind.reopen()
+@@ -439,9 +444,10 @@ def test_a_takeback_the_payer_moved_to_the_patients_share_is_the_patients(kind,
+     r = a["rows"]["takebacks"]
+     words = " ".join(next(x for x in sc.money_table(kind.conn, "2026-06-01")["latest"]["rows"] if x["key"] == "takebacks")["notes"])
+     if gap is None:
+-        assert (r["to_patient_n"], r["to_patient_cents"]) == (1, 9000 if case == "all" else 8000)
++        whole = case in ("all", "other_payer")
++        assert (r["to_patient_n"], r["to_patient_cents"]) == (1, 9000 if whole else 8000)
+         assert r["listed_n"] == r["held_n"] == r["gap_n"] == 0
+-        assert f"${90 if case == 'all' else 80} taken back on 1 line that the payer's new answer put on the patient" in words, words
++        assert f"${90 if whole else 80} taken back on 1 line that the payer's new answer put on the patient" in words, words
+         assert "not counted" in words
+     else:
+         assert not r.get("to_patient_n") and "put on the patient" not in words
+-- 
+2.43.0
+

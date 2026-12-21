@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 01:04:16 +0000
+Subject: [PATCH 30/91] Money on the table: another payer's first answer counts
+ as the patient's share only after the payment that was taken back
+
+What the owner would have seen: Testcare paid a visit, took it back, paid it again and took that back
+too. UMR had answered as the first payer, onto the deductible, between the first takeback and the
+repayment. Detection lists the repayment's TAKEBACK in Work now: UMR's answer came before that
+payment, so it is no answer to it. The audit, reading another payer's answer from the first takeback
+on (the commit before this one), set the $90 apart as the patient's and counted nothing. And an
+answer between the payment and its takeback, which detection reads as the work, was still counted
+as a $117.60 takeback no item holds.
+
+What the rule now does: another payer's first answer onto the patient counts only when it came after
+the payment the newest takeback took, as detection reads an answer since the payment taken back.
+With no such payment on file (a takeback of a payment no 835 carries) it counts from the first
+takeback, as before. docs/OPERATIONS.md says "after the payment that was taken back".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                 | 11 ++---
+ remitwatch/selfcheck.py            | 36 ++++++++--------
+ tests/test_audit_more_takebacks.py | 66 ++++++++++++++++++++++++++++++
+ 3 files changed, 92 insertions(+), 21 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 27c0eedb3fad293ad19b3238059c654769552221..33366a5a83047deaaaea76cabc719cf1b72a365d 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -793,11 +793,12 @@ dropped.
+   from a payer after the takeback, on a check no 835 on file carries (a paper check), count as paid again, the proof
+   the takeback's own item closes on; a posting of an 835's check never counts twice. What the taking payer's new
+   answer put on the patient (a deductible, a coinsurance or a copay) is the patient's to pay, and so is what another
+-  payer put there when it answered as the first payer after the takeback (the right payer was billed, and its answer is
+-  the work): a line it brings to half of its worth is counted apart in the row's note, never on the table. So is a
+-  takeback of G2211 or of a post-op visit (99024): RemitWatch does not chase these codes' takebacks. Dated by the
+-  window of the payer that took it back, from the day it did. Recoupments taken from whole payments (the 835's PLB WO,
+-  FB, J1) are counted in the payments' account below, not judged claim by claim, and the row says so.
++  payer put there when it answered as the first payer after the payment that was taken back (the right payer was
++  billed, and its answer is the work): a line it brings to half of its worth is counted apart in the row's note, never
++  on the table. So is a takeback of G2211 or of a post-op visit (99024): RemitWatch does not chase these codes'
++  takebacks. Dated by the window of the payer that took it back, from the day it did. Recoupments taken from whole
++  payments (the 835's PLB WO, FB, J1) are counted in the payments' account below, not judged claim by claim, and the
++  row says so.
+ - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
+   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
+   owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index dc6faec58cd04717912de96d2171dcd1c89171d0..2be06acfaf480630acd78fa494241573b281c504 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7509,14 +7509,14 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     below it the item stays in Work now, and no other rule sees what is still owed: _takeback_settled, the review's
+     takebacks-5). The share the taking payer's answers since the first takeback put on the patient (PR 1-3, net of the
+     reversals' own: re-processed to a deductible or a coinsurance) is the patient's to pay, never the payer's, and so is
+-    the share another payer's answer as the first payer since then put there, one that stands and was not processed
+-    after another payer's (the right payer billed: its answer is the work, as detection reads it; the fourth review of
+-    takebacks-2, its note: _others_onto_patient): a line it settles with what came back, by the same bars, is counted
+-    apart (the row's note), never a line, and so is a takeback of G2211 or 99024, which detection never chases
+-    (detect._taken_back_items). A second payer's share (claim status 2 or
+-    3) taken back after the first payer's standing answer denied the service with nothing on the patient was owed
+-    nothing: its rows are left out, so the money is the first payer's denial, the denial rule's line (TB15:
+-    _second_shares_owed_nothing, as detection's once.second_share_correct). A takeback its payer answered again since,
++    the share another payer's answer as the first payer after the payment the newest takeback took put there, one that
++    stands and was not processed after another payer's (the right payer billed: its answer is the work, as detection
++    reads it; the fourth review of takebacks-2, its note: _others_onto_patient): a line it settles with what came back,
++    by the same bars, is counted apart (the row's note), never a line, and so is a takeback of G2211 or 99024, which
++    detection never chases (detect._taken_back_items). A second payer's share (claim status 2 or 3) taken back after
++    the first payer's standing answer denied the service with nothing on the patient was owed nothing: its rows are
++    left out, so the money is the first payer's denial, the denial rule's line (TB15: _second_shares_owed_nothing, as
++    detection's once.second_share_correct). A takeback its payer answered again since,
+     an answer that stands and denies the service, is the denial rule's line when that rule counted it sized by a usual
+     amount (its window, its reading of EMA, the denial's items; detection makes no TAKEBACK beside the new answer), and
+     one answered again onto the patient (PR-204, PR-96) is the patient's, counted apart (TB10: _redenied). Else worth
+@@ -7725,10 +7725,10 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         # takebacks-2), and so is UMR's new answer onto the deductible after Wausau's reversal took its payment (its
+         # fourth review)
+         moved = max(0, sum(r[12] for r in d["rows"] if r[1] >= d["first"] and _of_payers(r, takers)))
+-        # and the share another payer's answer as the first payer since then put on the patient, an answer that stands and
+-        # was not processed after another payer's: the right payer was billed, and its answer is the work on the service,
+-        # as detection reads it (no TAKEBACK beside it: detect._taken_back_items). Its deductible is the patient's, never
+-        # the taking payer's money (the fourth review of takebacks-2, its note)
++        # and the share another payer's answer as the first payer after the payment taken back put on the patient, an
++        # answer that stands and was not processed after another payer's: the right payer was billed, and its answer is
++        # the work on the service, as detection reads it (no TAKEBACK beside it: detect._taken_back_items). Its deductible
++        # is the patient's, never the taking payer's money (the fourth review of takebacks-2, its note)
+         others = _others_onto_patient(d)
+         if others:
+             stand = {r[14] for r in _standing(d["rows"], why, paired)}
+@@ -7754,10 +7754,14 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+ 
+ def _others_onto_patient(d: dict) -> list[tuple]:
+     """Of a taken service's rows (as _cov_takebacks reads them), the answers of a payer other than the taking payer's (its
+-    takers: _of_payers) as the first payer (claim status 1, 19 or 4) since the first takeback that put a share on the
+-    patient (PR 1-3): whether each stands, and was not processed after another payer's, is read by the caller."""
+-    return [r for r in d["rows"] if r[1] >= d["first"] and r[7] in FIRST_ANSWER and r[12] > 0
+-            and not _of_payers(r, d["takers"])]
++    takers: _of_payers) as the first payer (claim status 1, 19 or 4) that put a share on the patient (PR 1-3), given after
++    the payment the newest takeback took (on file: _what_stands), else since the first takeback: detection reads an answer
++    after the payment taken back as the work on it (detect._taken_back_items), so one between an earlier takeback and the
++    repayment the newest took is no answer to that repayment. Whether each stands, and was not processed after another
++    payer's, is read by the caller."""
++    paid = d["what_stands"][2].get(d["newest"])
++    return [r for r in d["rows"] if (r[1] > paid[1] if paid is not None else r[1] >= d["first"]) and r[7] in FIRST_ANSWER
++            and r[12] > 0 and not _of_payers(r, d["takers"])]
+ 
+ 
+ def _takeback_settled(on_835s: int, came_back: int, worth: int) -> bool:
+diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takebacks.py
+index d885f169703b15cf61772ee80d3a20d31037e367..341170b93b3d70bad007a70a6f27e77a0a15669a 100644
+--- a/tests/test_audit_more_takebacks.py
++++ b/tests/test_audit_more_takebacks.py
+@@ -2539,3 +2539,69 @@ def test_detection_and_the_audit_read_another_payers_first_answer_onto_the_deduc
+     w.remit([_answer_as(pcn, status, "223.65", "0.00", ded, "12", ctl="PC300C", patient="117.60")], "20260620", **UMR)
+     assert _both_read(w) == want
+     w.store.close()
++
++
++@pytest.mark.parametrize("case,want,to_patient", [
++    ("between", [], 9000),                              # Apr 1, after the payment and before the takeback: the work too
++    ("before_the_payment", [("taken_back_in_window", 9000)], 0),  # Mar 5, before the payment: Testcare paid after it
++    ("before_the_repayment", [("taken_back_in_window", 9000)], 0),  # Apr 5, before the repayment the newest takeback took
++    ("payment_not_on_file", [], 9000),                  # May 20, after a takeback of a payment no 835 on file carries
++])
++def test_another_payers_first_answer_onto_the_patient_counts_after_the_payment_the_newest_takeback_took(kind, case, want,
++                                                                                                      to_patient):
++    """The fourth review's note, its edge: when. Detection reads another payer's first answer as the work on a payment
++    taken back once it came after that payment (detect._taken_back_items: answered again since the payment). Testcare
++    paid $90 on Mar 10 and took it back on May 1; UMR answered as the first payer, $0 with the $90 on the deductible. On
++    Apr 1, between the payment and the takeback, the answer is the work, and its deductible the patient's, as after the
++    takeback. On Mar 5, before Testcare paid, it is no answer since the payment: Testcare's takeback stands, as
++    detection lists it. And when Testcare took a first payment back on Apr 1, paid again on Apr 10 and took that back
++    on May 1, an answer of Apr 5 came before the repayment the newest takeback took: detection lists the repayment's
++    TAKEBACK, and the audit counts it (read from the first takeback, it was set apart as the patient's). A takeback of a
++    payment no 835 on file carries is read from the takeback, as before."""
++    c = kind.conn
++    usual(c)
++    if case != "payment_not_on_file":
++        remit(c, PAID_ON, "ZZ00T0472C001", [line(c)])
++    if case == "before_the_repayment":
++        remit(c, "2026-04-01", "ZZ00T0472C001", [back(c)], status="22")
++        remit(c, "2026-04-10", "ZZ00T0472C001", [line(c)])
++    remit(c, TAKEN_ON, "ZZ00T0472C001", [back(c)], status="22")
++    on = {"between": "2026-04-01", "before_the_payment": "2026-03-05",
++          "before_the_repayment": "2026-04-05"}.get(case, "2026-05-20")
++    remit(c, on, "ZZ00T0472C001", [("99213", 150, 0, [("PR", "1", 90), ("CO", "45", 60)], SVC_DAY)], **UMR)
++    kind.reopen()
++    a = audit(kind.conn, ON)
++    assert [(x["category"], x["cents"]) for x in gaps(kind.conn) if x["key"].startswith("ZZ00T0472")] == want
++    r = a["rows"]["takebacks"]
++    assert (r.get("to_patient_n") or 0, r.get("to_patient_cents") or 0) == ((1, to_patient) if to_patient else (0, 0))
++
++
++@pytest.mark.parametrize("wkind", ["file", "compact"])
++@pytest.mark.parametrize("case,want", [
++    ("between", ([], [])),
++    ("before_the_payment", ([("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 11760)])),
++    ("before_the_repayment", ([("TAKEBACK", "work_now")], [("listed", "taken_back_in_window", 11760)])),
++])
++def test_detection_and_the_audit_read_when_another_payers_first_answer_onto_the_deductible_came_alike(tmp_path, wkind, case,
++                                                                                                     want):
++    """The edge above, read by detection and by the audit. Testcare paid C024's visit $117.60 on May 20 and reversed it
++    on Jun 10 (or reversed a first payment of May 1 on May 10 and paid again on May 20); UMR answered as the first payer,
++    $0 with all of it on the deductible, on Jun 1 (between the payment and the takeback), on May 15 (before the payment)
++    or on May 15 (before the repayment). Between, detection lists nothing and the audit counts nothing on the table;
++    before the payment the newest takeback took, both list Testcare's takeback."""
++    w = World(tmp_path, wkind)
++    pcn = f"{WORLD_BILL}C024"
++    w.remit(clean_visits(1, 25, "99214", "223.65", "117.60"), "20260301", **TESTCARE)
++    ded = sv("99214", "223.65", "0.00", 1, "CAS*PR*1*117.60~CAS*CO*45*106.05~")
++    umr = _answer_as(pcn, "1", "223.65", "0.00", ded, "12", ctl="PC300C", patient="117.60")
++    if case == "before_the_repayment":
++        w.remit([visit_paid(pcn, payer_ctl="TC8")], "20260501", **TESTCARE)
++        w.remit([visit_reversed(pcn, payer_ctl="TC8")], "20260510", **TESTCARE)
++    if case != "between":
++        w.remit([umr], "20260515", **UMR)
++    w.remit([visit_paid(pcn, payer_ctl="TC9")], "20260520", **TESTCARE)
++    if case == "between":
++        w.remit([umr], "20260601", **UMR)
++    w.remit([visit_reversed(pcn, payer_ctl="TC9")], "20260610", **TESTCARE)
++    assert _both_read(w) == want
++    w.store.close()
+-- 
+2.43.0
+

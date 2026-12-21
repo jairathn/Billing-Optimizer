@@ -1,0 +1,202 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 16:50:08 +0000
+Subject: [PATCH 44/91] Detection: another payer's payment of half Medicare's
+ 80 percent or more is no coinsurance; Medicare's denial keeps its whole worth
+ (DN2 fourth review)
+
+K14 sized a Medicare denial at Medicare's 80 percent ($72 of $90) whatever the other payer paid with OA-23. Since
+fa73754 this reaches the supplement's usual status 1 answer. What the biller saw:
+- a supplement's $36 to $44.99 alone (half of $72 or more, under half of $90): the share itself then paid the
+  resized denial, which closed as paid with nothing of Medicare's on file. Medicare's money left the list and the
+  self-audit counted a gap. The share sent with claim status 2 did the same before;
+- another payer's $90 alone, or a plan paying Medicare's deductible ($90, after Medicare put it all on PR-1): the denial
+  closed at $72 with $72 recovered, and the basis said "another payer paid the coinsurance on this service ($90.00)".
+
+K14 now resizes only while what the other payers paid stays under half of Medicare's 80 percent, the line at which
+later_payment and paid_cover stop reading a second payer's payment as a share. A larger payment is no coinsurance: the
+denial keeps its $90. The $40 share alone stays in Work now at $90, "Check first", with the hint to look up the
+primary's payment, and the self-audit finds the line listed; the $90 payment closes the denial with $90 recovered. The
+$0.88 and $18 shares are sized at $72 as before. Both claim statuses read alike.
+
+The reviewer's prototype resized only up to the coinsurance itself (the $90 less $72). That flips a real supplement's
+share to the full size as soon as Medicare's allowed amount this year is a little above the usual amount on file ($19
+of $95 allowed), listing $18 too much. The line chosen here keeps the $72 for any payment that would still read as a
+share at that size, and changes the same worlds the prototype was built for.
+
+fa73754's test of the $40 share (forty_status_1 and forty_status_2) pinned the closure as paid; it now pins the item
+listed at $90. docs/OPERATIONS.md says how such a payment is read.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+---
+ docs/OPERATIONS.md                   |  2 +-
+ remitwatch/detect.py                 | 20 ++++---
+ tests/test_detect_more_money_gaps.py | 81 +++++++++++++++++++++++++---
+ 3 files changed, 89 insertions(+), 14 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index bec99a57a0122790187ccf5584dccdfa93c14f81..63e7ee80feabc79d41a6d9abbf02da95df4b4f3b 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1167,7 +1167,7 @@ Every day (whoever works the claims):
+    A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too.
+    A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
+    When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
+-   A Medicare denial where another payer paid the coinsurance on the service (a supplement, often with claim status 1 and reason 23: a prior payer settled the rest) is worth Medicare's 80 percent of the usual amount, while no payment of Medicare's own stands on the service. Medicare's own payment counts under any of its payer ids: then the denial keeps the full usual amount, and what Medicare paid is measured against it. Where only the supplement's share came after the denial, the item says "Check first": Medicare probably paid on a remittance that is not on file, so look that payment up before appealing.
++   A Medicare denial where another payer paid the coinsurance on the service (a supplement, often with claim status 1 and reason 23: a prior payer settled the rest) is worth Medicare's 80 percent of the usual amount, while no payment of Medicare's own stands on the service. Medicare's own payment counts under any of its payer ids: then the denial keeps the full usual amount, and what Medicare paid is measured against it. Where only the supplement's share came after the denial, the item says "Check first": Medicare probably paid on a remittance that is not on file, so look that payment up before appealing. A payment from the other payer of half of Medicare's 80 percent or more is not read as the coinsurance: the denial keeps the full usual amount. Under half of the full amount it never closes the denial (a supplement's payment does not pay Medicare's share), so the item stays in Work now, "Check first"; at half or more it closes the denial, with all it brought recorded as recovered.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+ 4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+ 5. Follow-ups appear on Today as their own step once something sent more than 30 days ago is still unpaid, counted from the day it was sent to today. While the remittances are behind they still appear, with a line saying so: check EMA or the payer's portal before asking the payer again.
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 34eea1255192d3666ecbe80a869134bdc8a3c937..adf089406dfeb059ae54725fe419e8554e3d9285 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -4694,10 +4694,12 @@ class Detector:
+         (the denial moved the deductible onto them: _shifted_by_denial), never more than the line was allowed then. Else, for
+         traditional Medicare, its 80 percent share of the line's worth where another payer's payment of the coinsurance
+         stands on the service, before or after this answer, while no payment of Medicare's own of it stands, under any of its
+-        payer ids (its payer group: DN2 fourth review; a supplement's 20 percent is not missing money). Another payer's payment as second payer: with claim status 2, 3, 20 or 21, or with
+-        claim status 1 or 19 processed after another payer's answer (CARC 22 or 23: a supplement's share, fx-ledger-r1-3;
+-        _another_payers_share, as later_payment reads that share), so the share sent with claim status 1 sizes the denial as
+-        the same share sent with claim status 2 does (DN2 third review). Any other line keeps `exp`."""
++        payer ids (its payer group: DN2 fourth review; a supplement's 20 percent is not missing money). Another payer's
++        payment as second payer: with claim status 2, 3, 20 or 21, or with claim status 1 or 19 processed after another
++        payer's answer (CARC 22 or 23: a supplement's share, fx-ledger-r1-3; _another_payers_share, as later_payment reads
++        that share), so the share sent with claim status 1 sizes the denial as the same share sent with claim status 2 does
++        (DN2 third review). Only while those payments stay under half of Medicare's 80 percent: a larger one is no
++        coinsurance, and the denial keeps its whole worth (DN2 fourth review). Any other line keeps `exp`."""
+         if not code or not l.get("service_date"):
+             return exp, basis
+         key = (bill_of(l.get("patient_control_number")), code, l["service_date"])
+@@ -4756,9 +4758,13 @@ class Detector:
+             # Its own payment under any of its payer ids (its payer group, as `other` reads whose answer it is: DN2 fourth review)
+             again = any(e[3] in ("1", "19") and (e[6] == payer or self._who_answered(self._line_of(e[8]) or {}) == denier)
+                         for e in events)
+-            if other and not again:
+-                coins = sum(e[2] or 0 for e in other)
+-                share = int(round(exp * MEDICARE_SHARE))
++            coins = sum(e[2] or 0 for e in other)
++            share = int(round(exp * MEDICARE_SHARE))
++            # only a share that stays a share at Medicare's 80 percent (under half of it, as later_payment and paid_cover read
++            # a second payer's payment): a larger payment is no coinsurance, and read as one it would itself pay the resized
++            # denial (a supplement's $40 alone closing Medicare's $90 denial) or cap what the service brought at $72 (another
++            # payer's $90 alone). The denial keeps its whole worth then (DN2 fourth review)
++            if other and not again and 2 * coins < share:
+                 return share, (f"{basis}; Medicare's 80 percent of it (${share / 100:,.2f}): another payer paid the coinsurance on "
+                                f"this service (${coins / 100:,.2f}), so only Medicare's share is missing")
+         return exp, basis
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index 156f7697fcaebb58044bff5bb6b67b1a725a0116..9d9e22da29070a393cde1a13f9702a0e7871fbf5 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -13,7 +13,9 @@ held.
+   read as the same share sent with claim status 2, never another payer's payment as primary. Where only such a share came
+   (a supplement's or any other payer's, under half), the denial is the same item as with that share sent with claim
+   status 2: 'Check first', with the hint to look up the primary's payment, and a Medicare denial sized at Medicare's 80
+-  percent; so is a Medicare denial such a share came before, with no Medicare payment standing. Where the paying line's own
++  percent; so is a Medicare denial such a share came before, with no Medicare payment standing under any of its payer
++  ids, while the share stays under half of Medicare's 80 percent (a larger one is no coinsurance: the whole worth, never
++  closed by a payment under half of it). Where the paying line's own
+   short payment is listed, or a rate review for many claims lists it (a review a person worked, too: Started, Sent, Lost
+   or Let go), that item carries the rest and the denial closes. The precision checks (the per-run guard and the weekly
+   list precision) and the item states (a level denial is settled at 95% of its size) read that payment as counted in the
+@@ -818,16 +820,16 @@ def test_a_supplements_share_before_medicares_denial_sizes_it_at_medicares_share
+ 
+ @pytest.mark.parametrize("share, status, want", [
+     ([("99213", 150, 0.88, [("CO", "45", 149.12)], SVC)], "1", ("done", "resolved", 9000, 9000, 88)),
+-    ([("99213", 150, 40, [("OA", "23", 110)], SVC)], "1", ("done", "resolved", 7200, 7200, 4000)),
+-    ([("99213", 150, 40, [("OA", "23", 110)], SVC)], "2", ("done", "resolved", 7200, 7200, 4000)),
++    ([("99213", 150, 40, [("OA", "23", 110)], SVC)], "1", ("work_now", "open", 9000, 9000, None)),
++    ([("99213", 150, 40, [("OA", "23", 110)], SVC)], "2", ("work_now", "open", 9000, 9000, None)),
+ ], ids=["no_carc_22_or_23", "forty_status_1", "forty_status_2"])
+ def test_what_the_supplements_answer_alone_does_to_the_size_of_medicares_denial(kind, share, status, want):
+     """K14's guards, Medicare having paid nothing since. The supplement's status 1 answer with no CARC 22 or 23 is its answer
+     as the payer that pays first, never a coinsurance paid on Medicare's answer: the denial closes on it at its own rate
+     (as before) and keeps Medicare's $90 as its size. Its $40 share with OA-23 is under half of the $90 but half of
+-    Medicare's 80 percent or more: sent with claim status 2 the denial is sized at the $72 and closes on it, as paid_cover
+-    counts a second payer's payment of half the amount or more; sent with claim status 1 after another payer's answer, the
+-    same (before: listed at $90)."""
++    Medicare's 80 percent or more: no coinsurance (K14 resizes only where the share stays under half of Medicare's 80
++    percent), so the denial keeps its $90 and stays listed, with either claim status (DN2 fourth review; fa73754 sized it
++    at $72 and closed it on the supplement's $40 as paid, and so did the share sent with claim status 2 before)."""
+     _medicares_token_then(kind.conn, share, status, token=False)
+     det = _run(kind)
+     got = items(kind.conn, "ZZ00T0141")
+@@ -835,6 +837,73 @@ def test_what_the_supplements_answer_alone_does_to_the_size_of_medicares_denial(
+     assert failing_checks(det) == []
+ 
+ 
++@pytest.mark.parametrize("status", ["1", "2"], ids=["status_1", "status_2"])
++@pytest.mark.parametrize("paid", [36, 44.99], ids=["half_of_medicares_share", "a_cent_under_half"])
++def test_a_supplements_share_of_half_medicares_80_percent_alone_stays_listed_at_the_whole_worth(kind, paid, status):
++    """DN2 fourth review: the supplement's share alone with OA-23, at least half of Medicare's 80 percent ($36 of $72) but
++    under half of the $90. Read as the coinsurance (K14) it sized the denial at $72, and then the share itself was half of
++    that size and closed Medicare's denial as paid: Medicare's $72 dropped off the list with nothing of Medicare's on
++    file, and the self-audit counted a gap. A supplement's payment never pays Medicare's share. K14 resizes only where the
++    share stays a share at the new size (under half of it), so here the denial keeps its $90, stays in Work now, 'Check
++    first', with the hint to look up the primary's payment, and the self-audit finds the line listed. Both claim statuses
++    read alike (status 2 closed it too before)."""
++    _medicares_token_then(kind.conn, [("99213", 150, paid, [("OA", "23", round(150 - paid, 2))], SVC)], status, token=False)
++    det = _run(kind)
++    c = kind.conn
++    got = items(c, "ZZ00T0141")
++    assert [(i["work_state"], i["state_rule"], i["status"], i["shortfall_cents"], i["expected_cents"]) for i in got] == \
++        [("work_now", "check_first", "open", 9000, 9000)], got
++    assert got[0]["hint"] == SECOND_HINT.format(who="TESTGAP SUPPLEMENT", paid=f"${paid:,.2f}", on="2026-10-27",
++                                                prior=f"${150 - paid:,.2f}"), got[0]
++    assert "80 percent" not in got[0]["evidence"]["basis"], got[0]
++    assert [lst for lst, _cents in audit_line(c, SUPP_KEY)] == ["listed"]
++    assert failing_checks(det) == []
++
++
++@pytest.mark.parametrize("status", ["1", "2"], ids=["status_1", "status_2"])
++def test_a_supplements_share_under_half_medicares_80_percent_alone_is_still_sized_at_medicares_share(kind, status):
++    """The other side of the guard: the supplement's $18 share alone (the usual coinsurance of the $90), under half of
++    Medicare's $72: the denial is sized at Medicare's 80 percent, 'Check first', with the hint, as the $0.88 share is."""
++    _medicares_token_then(kind.conn, [("99213", 150, 18, [("OA", "23", 132)], SVC)], status, token=False)
++    det = _run(kind)
++    got = items(kind.conn, "ZZ00T0141")
++    assert [(i["work_state"], i["state_rule"], i["status"], i["shortfall_cents"], i["expected_cents"]) for i in got] == \
++        [("work_now", "check_first", "open", 7200, 7200)], got
++    assert "Medicare's 80 percent of it ($72.00): another payer paid the coinsurance on this service ($18.00)" in \
++        got[0]["evidence"]["basis"], got[0]
++    assert failing_checks(det) == []
++
++
++@pytest.mark.parametrize("status", ["1", "2"], ids=["status_1", "status_2"])
++def test_another_payers_payment_of_the_whole_worth_closes_medicares_denial_with_all_it_brought(kind, status):
++    """Another payer's payment with OA-23 of half Medicare's $90 or more is no coinsurance: the denial closes on it, keeps its
++    $90 and records the $90 it brought. Before (fa73754, and with claim status 2 before it): sized at $72, the recovery
++    capped at $72, and the basis said 'another payer paid the coinsurance on this service ($90.00)'."""
++    _medicares_token_then(kind.conn, [("99213", 150, 90, [("OA", "23", 60)], SVC)], status, token=False)
++    det = _run(kind)
++    got = items(kind.conn, "ZZ00T0141")
++    assert [(i["work_state"], i["status"], i["expected_cents"], i["recovered_cents"]) for i in got] == \
++        [("done", "resolved", 9000, 9000)], got
++    assert "80 percent" not in got[0]["evidence"]["basis"], got[0]
++    assert failing_checks(det) == []
++
++
++def test_a_plan_that_pays_medicares_deductible_closes_the_denial_with_all_it_brought(kind):
++    """Medicare's corrected answer allowed the $90 and put it all on the deductible (PR-1, paid nothing), then a plan that
++    pays the Part B deductible paid the $90 with claim status 1 and OA-23: the denial closes and the service brought $90.
++    Before (fa73754): sized at $72, $72 recovered."""
++    c = kind.conn
++    usual(c, payer=KYM)
++    remit(c, "2026-09-25", "ZZ00T0141C001", [("99213", 150, 0, [("CO", "16", 150)], SVC)], **KYM)
++    remit(c, "2026-10-20", "ZZ00T0141C002", [("99213", 150, 0, [("PR", "1", 90), ("CO", "45", 60)], SVC, {"allowed": 90})], **KYM)
++    remit(c, "2026-10-27", "ZZ00T0141C002", [("99213", 150, 90, [("OA", "23", 60)], SVC)], status="1", **SUPP)
++    det = _run(kind)
++    got = items(kind.conn, "ZZ00T0141")
++    assert [(i["work_state"], i["status"], i["expected_cents"], i["recovered_cents"]) for i in got] == \
++        [("done", "resolved", 9000, 9000)], got
++    assert failing_checks(det) == []
++
++
+ def test_medicares_own_answer_under_another_payer_id_is_never_another_payers_share(kind):
+     """Whose share it is, for K14 too: Medicare denied the visit, then answered the corrected claim itself under another
+     payer id (the same payer group), with claim status 1 and OA-23, paying $3.50. That is Medicare's own payment, measured
+-- 
+2.43.0
+

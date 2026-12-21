@@ -1,0 +1,276 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 17:53:32 +0000
+Subject: [PATCH 87/91] Self-audit: another payer's share beside a payment
+ taken back repays none of it, as detection reads it (gate L2)
+
+What the self-audit showed: Medicare paid $40 of the $50 it allowed on a visit it had denied, the supplement paid the
+$10 coinsurance (OA-23, claim status 1 or 2), and Medicare took its $40 back. Detection lists the denial again with the
+takeback named, at the $40 taken back. The weekly audit's takeback rule added the supplement's $10 to the money that came
+back for the takeback and counted $30: the patient's coinsurance read as Medicare's money. Medicare's $72 taken back
+beside the supplement's $18 counted $54 for detection's $72, and so did a plan's $72 beside another plan's $18 share.
+Where the supplement's own usual amount on file is its $18 share (it reports no allowed amount) and its share came after
+the takeback, the rule read the share as a payment as primary since the takeback, sized the service at $18, and counted
+no line at all for detection's $72.
+
+The rule now: another payer's share as second payer (claim status 2, 3, 20 or 21, or CARC 22 or 23 on the line or its
+claim, net of such answers taken back) is left out of what came back unless it reaches half of the service's worth on its
+own, which detection counts as paying the service too; and it is never the payment as primary since the takeback whose
+usual amount sizes the worth. The share test is one helper, _others_shares, which _shares_beside (gate N3) now uses with
+no change to what it counts. The CARC 22 and 23 of the takeback services' lines are read in one scan of the adjustments
+(a compact store keeps no index to look a line up). The docstring and docs/OPERATIONS.md say so.
+
+Test: the denial world, a Medicare takeback and a plan's takeback, with the share sent with claim status 1 or 2, before
+or after the takeback, and the supplement with its own $18 usual amount, on the file store, the compact store and the
+image; the guard (another payer's $50 share beside the $72 taken back still answers it: no line, no item) passes before
+and after. 42 cases fail with the share counted as money back; 3 fail with the share read as a payment as primary.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   | 12 ++--
+ remitwatch/selfcheck.py              | 68 ++++++++++++++++++----
+ tests/test_detect_more_money_gaps.py | 87 ++++++++++++++++++++++++++++
+ 3 files changed, 151 insertions(+), 16 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index c0331c0528e5c2e507f7ce46d382cc2e378ee3ef..a4c479d76b18979503216a9db01b77863c64adde 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -796,10 +796,14 @@ dropped.
+   from a payer after the takeback, on a check no 835 on file carries (a paper check), count as paid again, the proof
+   the takeback's own item closes on; a posting of an 835's check never counts twice. What the taking payer's new
+   answer put on the patient (a deductible, a coinsurance or a copay) is the patient's to pay: a line it brings to half
+-  of its worth is counted apart in the row's note, never on the table. So is a takeback of G2211 or of a post-op visit
+-  (99024): RemitWatch does not chase these codes' takebacks. Dated by the window of the payer that took it back, from
+-  the day it did. Recoupments taken from whole payments (the 835's PLB WO, FB, J1) are counted in the payments'
+-  account below, not judged claim by claim, and the row says so.
++  of its worth is counted apart in the row's note, never on the table. Another payer's share as second payer (sent as
++  secondary, or after the first payer's answer with reason 22 or 23, as a supplement sends it) is the patient's
++  coinsurance paid, not the taken money come back: it counts only when it reaches half of the worth on its own, as
++  detection reads it, and it is never a payment as primary since the takeback (its own usual amount never sizes the
++  worth). A takeback of G2211 or of a post-op visit (99024) is counted apart in the note too: RemitWatch does not chase
++  these codes' takebacks. Dated by the window of the payer that took it back, from the day it did. Recoupments taken
++  from whole payments (the 835's PLB WO, FB, J1) are counted in the payments' account below, not judged claim by claim,
++  and the row says so.
+ - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
+   owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
+   owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 37cb8a281b29a3b49f0661e21d4291d8db3bbe17..f584daa61b0c2a08b0172aa6d0005c2cb8bfc1eb 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6260,16 +6260,26 @@ def _shares_beside(conn: sqlite3.Connection, ans: list, grp: str, exp: int | Non
+     amount is on file, or where the shares reach half of it."""
+     if not exp or sum(int(p or 0) for _d, p, _st, py, cf, _pr, _lk in ans if _group_kind(py, cf)[0] == grp) <= 0:
+         return 0
++    shares = _others_shares(ans, grp, lambda lk: bool(conn.execute(
++        """SELECT 1 FROM adjustments a WHERE a.reason_code IN ('22', '23') AND a.group_code <> 'PR'
++           AND (a.line_key = ? OR (a.line_key IS NULL AND a.claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)))
++           LIMIT 1""", (lk, lk)).fetchone()))
++    return shares if 0 < shares < SETTLED_SHARE * exp else 0
++
++
++def _others_shares(ans: list, grp: str, after_other) -> int:
++    """What payers other than the payer group `grp` paid of a service (facts.answers' rows) as a second payer's share:
++    their answers sent as secondary (claim status 2, 3, 20 or 21) or processed after another payer's (`after_other(line
++    key)`: CARC 22 or 23 on the line or its claim, as a supplement sends its share with claim status 1), net of such
++    answers taken back (a reversal repeats them below zero). The one reading of that share for _shares_beside and
++    _cov_takebacks (gate N3, gate L2)."""
+     shares = 0
+     for _d, p, st, py, cf, _pr, lk in ans:
+         if not p or _group_kind(py, cf)[0] == grp:
+             continue
+-        if st in LATER_ANSWER or (lk and conn.execute(
+-                """SELECT 1 FROM adjustments a WHERE a.reason_code IN ('22', '23') AND a.group_code <> 'PR'
+-                   AND (a.line_key = ? OR (a.line_key IS NULL AND a.claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)))
+-                   LIMIT 1""", (lk, lk)).fetchone()):
++        if st in LATER_ANSWER or (lk and after_other(lk)):
+             shares += int(p)
+-    return shares if 0 < shares < SETTLED_SHARE * exp else 0
++    return shares
+ 
+ 
+ def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
+@@ -7505,20 +7515,27 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+     payer's answers since the first takeback put on the patient (PR 1-3, net of the reversals' own: re-processed to a
+     deductible or a coinsurance) is the patient's to pay, never the payer's: a line it brings to half of W is counted
+     apart (the row's note), never a line, and so is a takeback of G2211 or 99024, which detection never chases
+-    (detect._taken_back_items). Else worth what was taken, up to W less N and that share, dated by the window
+-    of the payer that took it back from the newest takeback (a line past it is counted past its window). Read from the
+-    run's own 835 table (no new pass over the store). The recoupments a payer takes from whole payments (PLB WO, FB, J1)
++    (detect._taken_back_items). Another payer's share as second payer (sent as secondary, or after another payer's
++    answer with CARC 22 or 23: _others_shares) is the patient's coinsurance paid, never the taken money come back: it is
++    left out of N unless it reaches half of W on its own, and it is never a payment as primary that sets W (gate L2), as
++    detection reads it. Else worth what was taken, up to W less N and that share, dated by the window of the payer that
++    took it back from the newest takeback (a line past it is counted past its window). Read from the run's own 835 table,
++    with one scan of the adjustments for the CARC 22 and 23 of the services' lines. The recoupments a payer takes from whole payments (PLB WO, FB, J1)
+     are counted in the account of the payments' own adjustments (_cov_fees), not judged claim by claim here: that needs
+     detection's ledger of what each took (ledger_taken)."""
+     if not facts.has_835:
+         return []
+     conn = facts.conn
+     per: dict[tuple, dict] = {}
+-    for b, svc, code, paid_on, paid, payer, cfi, plan, pid, st in conn.execute(
+-            """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.payer, s.cfi, s.plan, s.payer_id, s.st FROM temp.sc_svc s
++    claims: dict[str, str] = {}             # the services' lines -> their claims, for the share test below
++    for b, svc, code, paid_on, paid, payer, cfi, plan, pid, st, lk, ck in conn.execute(
++            """SELECT s.bill, s.svc, s.code, s.paid_on, s.paid, s.payer, s.cfi, s.plan, s.payer_id, s.st, s.line_key, s.ck
++               FROM temp.sc_svc s
+                JOIN (SELECT bill, svc, code FROM temp.sc_svc WHERE paid < 0 GROUP BY bill, svc, code) k
+                  ON k.bill = s.bill AND k.svc = s.svc AND k.code = s.code"""):
+         key = (b, str(svc)[:10], code)
++        if lk and paid:
++            claims[lk] = ck
+         d = per.setdefault(key, {"taken": 0, "day": None, "first": None, "who": None, "top": 0, "pos": 0, "firsts": []})
+         paid = int(paid or 0)
+         if paid < 0:
+@@ -7531,8 +7548,23 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+             d["top"] = max(d["top"], paid)
+             d["pos"] += paid
+             if st in ("1", "19"):
+-                d["firsts"].append((str(paid_on), payer, cfi))
++                d["firsts"].append((str(paid_on), payer, cfi, lk or ""))
+     back = _ema_paid_back(facts, {k: d["first"] for k, d in per.items() if d["taken"] >= 100 and k[0]})
++    # the services' lines processed after another payer's answer (CARC 22 or 23 on the line or its claim): one scan of the
++    # adjustments for them all (a compact store keeps no index to look a line up)
++    after: set[str] = set()
++    if claims:
++        by_claim: dict[str, list] = defaultdict(list)
++        for lk, ck in claims.items():
++            by_claim[ck].append(lk)
++        for lk, ck in conn.execute("""SELECT line_key, claim_key FROM adjustments
++                                      WHERE reason_code IN ('22', '23') AND group_code <> 'PR'"""):
++            if lk is not None:
++                if lk in claims:
++                    after.add(lk)
++            elif ck in by_claim:
++                after.update(by_claim[ck])
++    del claims
+     out = []
+     for key, d in per.items():
+         taken, top = d["taken"], d["top"]
+@@ -7542,9 +7574,21 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+         # payment; else the largest payment. Never more than one payment's worth: a second takeback of a payment no 835 on
+         # file carries is no money, and a usual amount above the payment taken back never raises the bar (what a repayment
+         # leaves short of the usual amount is a short payment, the same payer's money on this service: _one_per_kind)
+-        again = max((p for p in d["firsts"] if p[0] >= d["first"]), default=None)
++        # (another payer's share sent with claim status 1 after another payer's answer, CARC 22 or 23, is a second payer's
++        # share, never a payment as primary: its usual amount, the share's own, never sizes the worth: gate L2)
++        taker = _group_kind(d["who"][0], d["who"][1])[0] if d["who"] else None
++        again = max((p for p in d["firsts"] if p[0] >= d["first"] and not (p[3] in after and _group_kind(p[1], p[2])[0] != taker)),
++                    default=None)
+         usual_again = facts.usual.get((_group_kind(again[1], again[2])[0], key[2])) if again else None
+         worth = min(usual_again, top) if usual_again else top
++        if taken >= 100 and key[0] and left:
++            # another payer's share as second payer (the patient's coinsurance a supplement paid) is no money that came back
++            # for the payment taken back, as detection reads it (a secondary under half covers nothing: _taken_back_items),
++            # unless it reaches half of the worth on its own (gate L2: the supplement's $10 beside Medicare's $40 taken back
++            # counted $30 for detection's $40)
++            shares = _others_shares(facts.answers(key), taker, after.__contains__)
++            if 0 < shares < SETTLED_SHARE * worth:
++                left = max(0, left - shares)
+         if taken < 100 or left >= SETTLED_SHARE * worth or not key[0]:
+             continue
+         payer, cfi, plan, pid = d["who"]
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index 7d0b6240c3ce862c22406394289d88138619c513..991b7022ab10a9d32b385bfc7ff948cb7be2cad6 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -1191,6 +1191,93 @@ def test_the_self_audit_still_counts_a_supplements_share_where_detection_does(ki
+     assert audit_line(c, SUPP_KEY) == [("listed", 7200)]
+ 
+ 
++TB2_KEY = "ZZ00T0147|2026-09-10|99213"
++
++
++def _taken_back_beside_a_share(c, world: str, status: str, share_after: bool, share: float | None = None) -> None:
++    """A payment taken back (claim status 22) beside another payer's share as second payer of the same service (OA-23,
++    claim status `status`), the share before the takeback or after it (`share_after`). 'denial': Medicare's CO-16 denial,
++    then its $40 of the $50 it allowed (PR-2 $10), the supplement's $10, Medicare's $40 taken back. 'medicare': Medicare's
++    $72 of $90 and the supplement's $18, Medicare's $72 taken back. 'plan': TESTCARE HEALTH's $72 of $90 and OTHERPLAN
++    HEALTH's $18, TESTCARE's $72 taken back. `share`: the share's dollars, if not the coinsurance."""
++    if world == "plan":
++        _visits(c, 90, 24, 800)
++        first, second, paid, allowed = TC, OTHER, 72, 90
++    else:
++        usual(c, payer=KYM, n=24)
++        first, second = KYM, SUPP
++        paid, allowed = (40, 50) if world == "denial" else (72, 90)
++        if world == "denial":
++            remit(c, "2026-09-25", "ZZ00T0147C001", [("99213", 150, 0, [("CO", "16", 150)], SVC)], **KYM)
++    pr, co = round(allowed - paid, 2), round(150 - allowed, 2)
++    share = pr if share is None else share
++    remit(c, "2026-10-01", "ZZ00T0147C002", [("99213", 150, paid, [("PR", "2", pr), ("CO", "45", co)], SVC, {"allowed": allowed})], **first)
++    remit(c, "2026-10-27" if share_after else "2026-10-08", "ZZ00T0147C002",
++          [("99213", 150, share, [("OA", "23", round(150 - share, 2))], SVC)], status=status, **second)
++    remit(c, "2026-10-20", "ZZ00T0147C002", [("99213", -150, -paid, [("PR", "2", -pr), ("CO", "45", -co)], SVC, {"allowed": -allowed})],
++          status="22", **first)
++
++
++@pytest.mark.parametrize("status", ["1", "2"], ids=["share_status_1", "share_status_2"])
++@pytest.mark.parametrize("share_after", [False, True], ids=["share_before", "share_after"])
++@pytest.mark.parametrize("world, want", [
++    ("denial", ("ZZ00T0147C001", "DENIED_MISSING_INFO", 4000)),
++    ("medicare", ("ZZ00T0147C002", "TAKEBACK", 7200)),
++    ("plan", ("ZZ00T0147C002", "TAKEBACK", 7200)),
++], ids=["medicares_denial_paid_then_taken_back", "medicare_taken_back", "a_plan_taken_back"])
++def test_the_self_audit_counts_no_second_payers_share_as_money_back_for_a_takeback(kind, world, want, share_after, status):
++    """Gate L2 (round B): Medicare paid $40 of the $50 it allowed on a visit it had denied, the supplement paid the $10
++    coinsurance (OA-23, claim status 1 or 2), and Medicare took its $40 back. Detection lists the denial again with the
++    takeback named, at the $40 taken back. The weekly self-audit's takeback rule counted the supplement's $10 as money
++    that came back for the takeback and counted $30: the patient's coinsurance read as Medicare's money. The same with
++    Medicare's $72 taken back beside the supplement's $18 ($54 for detection's $72), and with a plan's $72 taken back
++    beside another plan's $18 share. Now the audit leaves another payer's share as second payer out of what came back,
++    unless it reaches half of the payment's worth on its own (then detection counts it as paying the service too), and
++    finds the line held at detection's own dollars, with the share before the takeback or after it."""
++    c = kind.conn
++    _taken_back_beside_a_share(c, world, status, share_after)
++    det = _run(kind)
++    assert failing_checks(det) == []
++    c = kind.conn
++    got = [(i["pcn"], i["signal"], i["shortfall_cents"]) for i in items(c, "ZZ00T0147") if i["work_state"] == "work_now"]
++    assert got == [want], got
++    assert audit_line(c, TB2_KEY, "taken_back_in_window") == [("listed", want[2])]
++
++
++@pytest.mark.parametrize("share_after", [False, True], ids=["share_before", "share_after"])
++def test_a_supplements_share_after_the_takeback_is_no_payment_as_primary_for_the_audit(kind, share_after):
++    """Gate L2, the same reading where the share sizes the worth: the supplement sends its $18 shares with claim status 1
++    and OA-23 and reports no allowed amount, so its usual amount on file is the $18 itself. Medicare's $72 is taken back
++    and the supplement's $18 for the visit comes after the takeback: the audit's takeback rule read that share as a
++    payment as primary since the takeback (paid again, or the right primary paid) and sized the service at the
++    supplement's usual $18, which the $18 then settled: no line, while detection lists the $72 taken back. A share is
++    never a payment as primary: the audit finds the line held at $72, as with the share before the takeback."""
++    c = kind.conn
++    for i in range(24):
++        remit(c, "2026-02-12", f"ZZ00T{900 + i:04d}C001", [("99213", 150, 18, [("OA", "23", 132)], "2026-02-01")], **SUPP)
++    _taken_back_beside_a_share(c, "medicare", "1", share_after)
++    det = _run(kind)
++    assert failing_checks(det) == []
++    c = kind.conn
++    got = [(i["pcn"], i["signal"], i["shortfall_cents"]) for i in items(c, "ZZ00T0147") if i["work_state"] == "work_now"]
++    assert got == [("ZZ00T0147C002", "TAKEBACK", 7200)], got
++    assert audit_line(c, TB2_KEY, "taken_back_in_window") == [("listed", 7200)]
++
++
++@pytest.mark.parametrize("status", ["1", "2"], ids=["share_status_1", "share_status_2"])
++def test_a_second_payers_share_of_half_the_worth_still_answers_the_takeback_for_the_audit(kind, status):
++    """The guard of the rule above: OTHERPLAN HEALTH paid $50 as second payer (OA-23) beside TESTCARE HEALTH's $72 that
++    TESTCARE took back. $50 is half of the $72 or more, so detection reads the service as still paid and lists no
++    takeback, and the audit counts that money as come back: no line, before and after the fix."""
++    c = kind.conn
++    _taken_back_beside_a_share(c, "plan", status, False, share=50)
++    det = _run(kind)
++    assert failing_checks(det) == []
++    c = kind.conn
++    assert [i for i in items(c, "ZZ00T0147") if i["work_state"] == "work_now"] == []
++    assert audit_line(c, TB2_KEY, "taken_back_in_window") == []
++
++
+ @pytest.mark.parametrize("medicare_id", ["MCRKY", "MCRKY2"], ids=["its_own_payer_id", "another_of_its_payer_ids"])
+ def test_medicares_own_status_2_answer_under_another_payer_id_is_no_other_payers_coinsurance(kind, medicare_id):
+     """DN2 fourth review (already on the base): K14 read a payment sent with claim status 2 as another payer's coinsurance
+-- 
+2.43.0
+

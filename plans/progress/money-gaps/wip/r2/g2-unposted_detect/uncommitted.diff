@@ -172,10 +172,21 @@ index e72eb88063ba88b9666a40ae3c6086619ba63b75..1e09c62091284ff300a24c8ba238326c
              out.add(r["finding_id"])
      return out
 diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
-index 78e8fc9b7b0dce352998ffc0ad7d75567b41f4e2..a4fac45df16a4b94b16c4586476138c0a54d5f83 100644
+index 78e8fc9b7b0dce352998ffc0ad7d75567b41f4e2..b5d566617b02057c03e5c1da4931836f0b3af361 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -1192,6 +1192,107 @@ def test_a_worked_payment_item_set_against_another_check_of_the_payer_stays(worl
+@@ -30,7 +30,9 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+   N3    (the review of this branch) EMA's checks of an 835's own trace never show a split check's member, an 835 with no
+         trace, or a payment judged on part of its claims posted in full, so such an item a person worked stayed on Work
+         now after its money was posted. C4's own verdict, nothing left to post (unposted_explained), now lets it go;
+-        money C4 still sees missing but does not list (unposted_not_listed) keeps it.
++        money C4 still sees missing but does not list (unposted_not_listed) keeps it. So does a payment on a number
++        another payer's 835 carries, and one with a payer's bonus beside its claims; and a payment with no trace whose
++        claims EMA no longer has on file stays, as nothing can be checked.
+   N1    (the review of this branch) EMA filed another payer's payment under the first payer's name on a shared number:
+         what EMA posted under the number on the claims only that payer's 835 paid is now its own.
+   N2    (the review of this branch) Only an exact copy of a remittance with no trace was one payment: the same one sent
+@@ -1192,6 +1194,107 @@ def test_a_worked_payment_item_set_against_another_check_of_the_payer_stays(worl
      assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_not_listed", det.retired
  
  

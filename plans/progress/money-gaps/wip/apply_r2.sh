@@ -15,7 +15,7 @@ BASE=5a4e0ae9d89814f2c7e0f776f2405add15153654
 HERE=$(cd "$(dirname "$0")" && pwd)/r2
 git cat-file -e "$BASE^{commit}" 2>/dev/null || { echo "commit $BASE is missing: fetch the branch first"; exit 1; }
 mkdir -p "$WT"
-for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left m-r2; do
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2; do
   d="$WT/$name"
   if [ -e "$d" ]; then echo "$name: $d exists, left as it is"; continue; fi
   if git show-ref --verify --quiet "refs/heads/$name" || { [ "$name" = m-r2 ] && git show-ref --verify --quiet refs/heads/merge/r2; }; then echo "$name: a branch of that name exists, left as it is"; continue; fi

@@ -1,72 +1,248 @@
-diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
-index 190f959bbc62e28944a72a1f0ff302bcde3d93fe..0f67e486202c0f830d1d9abafa8c656d1730960c 100644
---- a/remitwatch/ema_checks.py
-+++ b/remitwatch/ema_checks.py
-@@ -3732,7 +3732,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
-     insurance posting in the 30 days before that as_of. A claim that fails only those last two tests is not listed: EMA may
-     have posted its answer since, or its payer's postings may have stopped. It comes back marked 'unseen' with the reason
-     (production_stale: Production is older, and then every claim due by today; payer_quiet: the group posted nothing in
--    those 30 days), when the caller asks for them (unseen=True: the detection run), so that it counts each with its
-+    those 30 days; never for a claim EMA last called Rejected or unsent, which never reached the payer: NA7), when the
-+    caller asks for them (unseen=True: the detection run), so that it counts each with its
-     dollars (meta ema:unanswered_unseen) unless its item is on record (NA4: before, such a claim was skipped and counted
-     nowhere); without unseen they are left out, as before. Keyed EMA_OPEN_CLAIM by the claim id when the A/R knows it, else
-     'link:<n>'; a claim id the weekly exports already listed is skipped (that path wins). The ASC's facility claims are
-@@ -3771,8 +3772,6 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
-             continue
-         lp = _by_group(last, grp, None)
-         quiet = not lp or lp < (_add(prod, -30) or "")
--        if quiet and not unseen:
--            continue
-         cands.append({"unseen": "production_stale" if stale else "payer_quiet" if quiet else None, "link": lk, "svc": svc0,
-                       "fc": fc, "charges": charges, "balance": bal, "group": grp or "Unknown", "kind": kind or "other",
-                       "payer": payer, "facility": fac, "bill": bill, "p95": p95, "due": due, "answered": bool(answered)})
-@@ -3796,8 +3795,12 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
-             # never answered from the day those checks let it go, with what EMA last called it
-             c["old_status"] = st
-             c["due"] = min(c["due"], _add(st.get("as_of"), PRODUCTION_FRESH_DAYS + 1) or c["due"])
-+            if c["unseen"] == "payer_quiet":
-+                c["unseen"] = None      # NEW-2: a claim that never reached its payer waits for none of the payer's postings
-         elif c["due"] > upto:
-             continue
-+        if c["unseen"] and not unseen:
-+            continue
-         kept.append(c)
-     # NA9: a claim with an answered line is kept only for the lines its payer left unanswered (answered_in_part)
-     in_part = answered_in_part(conn, [c["link"] for c in kept if c["answered"]]) if any(c["answered"] for c in kept) else {}
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 6f3ba474baf81bc34cf61eba07d569830cbc30c2..6170beae2c89810794e3cc20a65c53ef2083f671 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -238,7 +238,8 @@ posted the answer since, or the payer's postings may have stopped, and listing t
+ claims that only need the feed fixed. Before, those claims were on no list and counted nowhere. Now each one due by then
+ is counted, with its dollars, among the claims the site cannot check yet (the Data tab: "EMA's newest Production report
+ is more than 14 days old", or "the payer has posted nothing in EMA in the 30 days before the newest Production report").
+-A claim already listed stays listed.
++A claim already listed stays listed. A visit billed on two of EMA's claims is counted once, and not at all when a claim on
++the list already carries it (Dec 21, 2026).
+ 
+ A claim the patient paid on EMA's patient side (Dec 11, 2026). Sometimes EMA holds no claim for the visit at all: the
+ charge sits on the patient's side, with no claim link, and the patient pays it there. When every service of a claim no
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index db321ae3a2a87f637a4a48ec0d85b67ac6c3dafb..d2985cdc61cfc8c763b3d1c1268ae2770e53a6ac 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -15629,54 +15629,66 @@ class Detector:
+                     out[cid].add((svc, cpt, p))
+         return out
+ 
+-    def _g8_one_service(self, protos: list[dict]) -> list[dict]:
+-        """Production's never-answered claims (G8) as one item per service, priced as the weekly exports' and the 837s' are
+-        (the residuals of fix7b). EMA's claims of one patient's service (the same person, date and code) billed as the whole
+-        service and again in its parts (the reading, 26, and the technical part, TC), or twice, are one service: the newest
+-        charge carries what it covers (a whole covers both parts; both parts cover the whole; a part covers itself), and a
+-        line an older claim bills that a newer one covers leaves that claim's item (an item with no line left is not
+-        listed). Each line is then priced by price_unanswered_lines: the payer's rate for the part it bills (EMA's lines
+-        carry no modifiers: the part is what its claim's 837, remittance or weekly export names, ema_checks.line_parts),
+-        times its units, the multiple-procedure share, never above its charge; a line billed at $0, or a token charge under
+-        $1, is nothing owed. Before, each claim was its own item and a part was priced at the whole service's rate."""
++    @staticmethod
++    def _g8_lines(p: dict) -> list:
++        """The lines a Production check's never-answered claim lists: [code, date, charge, ...] each."""
++        return [ln for ln in (p.get("evidence") or {}).get("lines") or [] if isinstance(ln, list) and len(ln) > 2 and ln[0] and ln[1]]
++
++    def _g8_carried(self, protos: list[dict]) -> tuple[dict, dict, set]:
++        """The one-service rule over Production's never-answered claims (_g8_one_service): ({(link, date, code): (units, the
++        patient's key, first charge posted)}, {the same: the part of the service the line bills}, the lines another claim of
++        the same patient's service carries). The newest charge carries what it covers; a claim that is listed carries it
++        before one the check cannot judge (marked 'unseen': NEW-3), whatever their days, so an unseen claim never takes a
++        listed one off the list."""
+         from . import ema_checks as ec
+-        mine = [p for p in protos if p.get("signal") == "NO_ANSWER" and p.get("ema_link") is not None
+-                and (p.get("evidence") or {}).get("source") == "production"]
+-        if not mine:
+-            return protos
+-
+-        def lines_of(p: dict) -> list:
+-            return [ln for ln in (p.get("evidence") or {}).get("lines") or [] if isinstance(ln, list) and len(ln) > 2 and ln[0] and ln[1]]
+-        c = self.conn
+-        lks = sorted({p["ema_link"] for p in mine})
+-        info: dict[tuple, tuple] = {}       # (link, date, code) -> (units, the patient's key, first charge posted)
++        lks = sorted({p["ema_link"] for p in protos})
++        info: dict[tuple, tuple] = {}
+         for i in range(0, len(lks), 500):
+             part = lks[i:i + 500]
+-            for lk, svc, cpt, units, person, nk, fc in c.execute(
++            for lk, svc, cpt, units, person, nk, fc in self.conn.execute(
+                     f"""SELECT link, svc, cpt, units, person, name_key, first_charge_posted FROM ema_lines
+                         WHERE link IN ({','.join('?' * len(part))})""", part):
+                 info[(lk, svc, cpt)] = (units, person if person is not None else nk, str(fc or "")[:10])
+-        keys = {(p["ema_link"], ln[1], ln[0]) for p in mine for ln in lines_of(p)}
++        listed = {(p["ema_link"], ln[1], ln[0]) for p in protos if p.get("held") or not p.get("unseen") for ln in self._g8_lines(p)}
++        keys = listed | {(p["ema_link"], ln[1], ln[0]) for p in protos for ln in self._g8_lines(p)}
+         found = self._line_parts(keys)
+         part_of = {k: ec.own_part(found.get(k)) for k in keys}
+-        groups: dict[tuple, list] = defaultdict(list)       # (patient, date, code) -> [(first charge, link, part)]
++        groups: dict[tuple, list] = defaultdict(list)       # (patient, date, code) -> [(listed, first charge, link, part)]
+         for k in sorted(keys):
+             who = (info.get(k) or (None, None, ""))[1]
+             if who is not None:
+-                groups[(who, k[1], k[2])].append(((info.get(k) or (None, None, ""))[2], k[0], part_of.get(k, "")))
++                groups[(who, k[1], k[2])].append((k in listed, (info.get(k) or (None, None, ""))[2], k[0], part_of.get(k, "")))
+ 
+         def covers(got: set, part: str) -> bool:
+             return "" in got or (bool(part) and part in got) or (not part and {"26", "TC"} <= got)
+-        carried: set[tuple] = set()         # (link, date, code) a newer charge of the same service carries
++        carried: set[tuple] = set()
+         for (_who, svc, cpt), xs in groups.items():
+-            if len({x[1] for x in xs}) < 2:
++            if len({x[2] for x in xs}) < 2:
+                 continue
+             got: set = set()
+-            for _fc, lk, part in sorted(xs, reverse=True):
++            for _listed, _fc, lk, part in sorted(xs, reverse=True):
+                 if covers(got, part):
+                     carried.add((lk, svc, cpt))
+                 else:
+                     got.add(part)
++        return info, part_of, carried
++
++    def _g8_one_service(self, protos: list[dict]) -> list[dict]:
++        """Production's never-answered claims (G8) as one item per service, priced as the weekly exports' and the 837s' are
++        (the residuals of fix7b). EMA's claims of one patient's service (the same person, date and code) billed as the whole
++        service and again in its parts (the reading, 26, and the technical part, TC), or twice, are one service: the newest
++        charge carries what it covers (a whole covers both parts; both parts cover the whole; a part covers itself), and a
++        line an older claim bills that a newer one covers leaves that claim's item (an item with no line left is not
++        listed). Each line is then priced by price_unanswered_lines: the payer's rate for the part it bills (EMA's lines
++        carry no modifiers: the part is what its claim's 837, remittance or weekly export names, ema_checks.line_parts),
++        times its units, the multiple-procedure share, never above its charge; a line billed at $0, or a token charge under
++        $1, is nothing owed. Before, each claim was its own item and a part was priced at the whole service's rate."""
++        mine = [p for p in protos if p.get("signal") == "NO_ANSWER" and p.get("ema_link") is not None
++                and (p.get("evidence") or {}).get("source") == "production"]
++        if not mine:
++            return protos
++        lines_of = self._g8_lines
++        info, part_of, carried = self._g8_carried(mine)
+         out = []
+         for p in protos:
+             if not any(p is q for q in mine):
+@@ -16232,6 +16244,7 @@ class Detector:
+         waiting_ids = set(self.__dict__.get("_waiting_cds") or {})
+         waiting_links = (self._ema_step("waiting_ema_claims", self._waiting_ema_claims) or {}) if waiting_ids else {}
+         listed: set = set()                 # the claim ids and EMA claims not_sent listed (_left_unsent)
++        blind: list = []                    # Production's never-answered claims it cannot judge (NA4)
+         for name, fn in (("not_sent", ec.not_sent), ("rejected_claims", ec.rejected_claims), ("unanswered_claims", ec.unanswered_claims)):
+             if name == "unanswered_claims":
+                 skip |= self._837_claims    # a claim the 837s show sent is judged from its send there, not from its charge
+@@ -16259,7 +16272,8 @@ class Detector:
+                 blind = [p for p in protos if p.get("unseen") and not self._listed_before(p)]
+                 if blind:
+                     protos = [p for p in protos if not any(p is q for q in blind)]
+-                    self._g8_unseen(blind, waiting_ids, waiting_links)
++                for p in protos:
++                    p.pop("unseen", None)       # it stays listed: an item like any other from here
+             if name != "not_sent" and protos:
+                 # the one answered rule every never-answered claim meets; should it fail, every claim stays listed
+                 kept = self._ema_step(name + "_answered", self._protos_answered, name, protos)
+@@ -16272,6 +16286,8 @@ class Detector:
+                 one = self._ema_step(name + "_one_service", self._g8_one_service, protos + held_protos)
+                 if one is not None:
+                     protos = [p for p in one if not p.get("held")]
++            if name == "unanswered_claims" and blind:
++                self._g8_unseen(blind, protos + held_protos, waiting_ids, waiting_links)
+             for p in protos:
+                 links = {p.get("ema_link")} | set((p.get("evidence") or {}).get("ema_links") or [])
+                 if links & self._export_links:
+@@ -16310,20 +16326,31 @@ class Detector:
+         # the waiting view again, with what the report checks and the hand-off added to it
+         self._finish_waiting(self.__dict__.get("_wait_since") or "")
+ 
+-    def _g8_unseen(self, protos: list[dict], waiting_ids: set, waiting_links: dict) -> None:
++    def _g8_unseen(self, protos: list[dict], beside: list[dict], waiting_ids: set, waiting_links: dict) -> None:
+         """NA4: Production's never-answered claims it cannot judge (ema_checks.unanswered_claims marks them 'unseen' with
+         the reason: production_stale, payer_quiet), counted with their dollars in the unseen count (_count_unseen), never
+         listed and never retired (their reasons are not in UNSEEN_RETIRES). One EMA's postings show answered is not counted
+         (the one answered rule, as for a listed claim), and neither is one another pass holds: listed by the weekly
+-        exports' path, or on the waiting view."""
++        exports' path, or on the waiting view. A service on two of EMA's claims is counted once, as it is listed once
++        (NEW-3, the review of 17 Dec 2026: _g8_carried): on the newest of them, and not at all when a claim this run lists
++        carries it (`beside`: Production's own and the other passes')."""
+         kept = self._ema_step("unanswered_claims_unseen_answered", self._protos_answered, "unanswered_claims_unseen", protos)
+-        for p in protos if kept is None else kept:
++        kept = protos if kept is None else kept
++        got = self._ema_step("unanswered_claims_unseen_one_service", self._g8_carried,
++                             kept + [p for p in beside if p.get("ema_link") is not None])
++        carried = got[2] if got else set()      # (the step failed, recorded: every claim is counted, never fewer)
++        for p in kept:
+             ev, claim, lk = p.get("evidence") or {}, p.get("claim") or {}, p.get("ema_link")
+             links = {lk} | set(ev.get("ema_links") or [])
+             cid = claim.get("patient_control_number")
+             if links & self._export_links or cid in waiting_ids or any(x in waiting_links for x in links - {None}):
+                 continue
+             items = [(ln[0], ln[1], ln[2] if len(ln) > 2 else 0) for ln in ev.get("lines") or [] if ln and len(ln) > 1]
++            left = [x for x in items if (lk, x[1], x[0]) not in carried]
++            if items and not left:
++                self.ema_counts["unanswered_claims_unseen_one_service"] += 1
++                continue
++            items = left
+             self._count_unseen({"pcn": cid or f"link:{lk}", "grp": claim.get("payer_group"), "sent": ev.get("charged"),
+                                 "due": ev.get("answer_due"), "id_signal": p.get("id_signal") or "EMA_OPEN_CLAIM"},
+                                items, None, p["unseen"])
 diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered_more.py
-index 7367494ff5dc9c16abd116848d9ceeca7b8f2bb6..7e8d06588f1cb69e67c0f8b07dc65e05de651ab8 100644
+index 7e8d06588f1cb69e67c0f8b07dc65e05de651ab8..4ffaa96c104c35fbb4d750eea473d542dda66034 100644
 --- a/tests/test_detect_unanswered_more.py
 +++ b/tests/test_detect_unanswered_more.py
-@@ -641,6 +641,35 @@ def test_NA4_a_claim_listed_before_its_payer_went_quiet_stays_listed_and_is_not_
+@@ -670,6 +670,73 @@ def test_NEW2_an_old_rejected_or_unsent_claim_is_listed_whatever_its_payers_post
      s.close()
  
  
-+@pytest.mark.parametrize("kind", KINDS)
-+@pytest.mark.parametrize("status", ["Rejected", "Batched for Printing"])
-+def test_NEW2_an_old_rejected_or_unsent_claim_is_listed_whatever_its_payers_postings(tmp_path, kind, monkeypatch, status):
-+    """EMA claim 340: Testcare Health's 99213 of April 6 ($150). EMA last called it Rejected (or in its print batch) in the
-+    Production of April 20, and Testcare has posted nothing since March 15. The claim never reached Testcare as far as EMA
-+    shows, so whether Testcare's postings stopped says nothing about it: it is listed as never answered with what EMA last
-+    called it. It was counted unseen instead ('the payer has posted nothing in EMA in the 30 days before the newest
-+    Production report'), which lists nothing and tells the biller to fix the feed."""
-+    s, lg = _world(tmp_path, kind, monkeypatch)
-+    lk, svc = F.link_no(340), D(2026, 4, 6)
-+    rows = [charge(lk, cpt="99213", amount=150, patient=_name(340), svc=svc, posted=svc + dt.timedelta(days=2), payer=TC, primary=TC,
-+                   status=status)]
++def _twice_billed(s, lg, tmp_path, *, older: int, newer: int, first_payer: str = TC, more=(), end: dt.date = D(2026, 6, 5)) -> None:
++    """One patient's 99213 of February 2 ($150) on two of EMA's claims: `older`, charged February 4 to `first_payer`, and
++    `newer`, charged February 20 to Testcare Health, which has posted nothing since March 15. No payer answered either. `more`
++    adds a line to the older claim. Blue Cross's postings carry Production to `end` (June 5)."""
++    rows = [charge(F.link_no(older), cpt="99213", amount=150, patient=_name(older), svc=D(2026, 2, 2), posted=D(2026, 2, 4),
++                   payer=first_payer, primary=first_payer, status="Payment Pending"),
++            charge(F.link_no(newer), cpt="99213", amount=150, patient=_name(older), svc=D(2026, 2, 2), posted=D(2026, 2, 20),
++                   payer=TC, primary=TC, status="Payment Pending"), *more]
 +    for i, day in enumerate((D(2026, 1, 15), D(2026, 2, 15), D(2026, 3, 15))):
-+        rows += activity(day, 440 + i, payer=TC, lag=20)
-+    load(s, lg, tmp_path, rows + activity(D(2026, 4, 20), 445))
-+    load(s, lg, tmp_path, activity(D(2026, 6, 5), 446, lag=10) + activity(D(2026, 5, 20), 447, lag=5))
++        rows += activity(day, 450 + i, payer=TC, lag=20)
++    load(s, lg, tmp_path, rows + activity(end, 455) + activity(end - dt.timedelta(days=16), 456))
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NEW3_one_service_on_two_claims_of_a_quiet_payer_is_counted_once(tmp_path, kind, monkeypatch):
++    """EMA claims 342 and 343: the same visit, billed again. Listed, it is one item (the newer charge carries it). Its payer
++    quiet, it was counted twice among the claims the site cannot check: 2 claims, $300 for a $150 visit. It is counted
++    once, on the newer claim. The older claim's 17000 ($120), which the newer one does not bill, is counted on its own."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    more = [charge(F.link_no(342), cpt="17000", amount=120, patient=_name(342), svc=D(2026, 2, 2), posted=D(2026, 2, 4), payer=TC,
++                   primary=TC, status="Payment Pending")]
++    _twice_billed(s, lg, tmp_path, older=342, newer=343, more=more)
 +    run(s, lg)
-+    f = chases(s).get(f"link:{lk}")
-+    assert f is not None, ("the claim is on no list", unseen(s).get("by_reason"))
-+    ev = json.loads(f["evidence"])
-+    assert (f["signal"], f["work_state"], ev["ema_status"], ev["status_as_of"]) == ("NO_ANSWER", "work_now", status, "2026-04-20"), (
-+        f["signal"], f["work_state"], ev.get("ema_status"), ev.get("status_as_of"))
-+    assert _unseen_claim(s, f"link:{lk}") is None, unseen(s).get("claims")
-+    # any caller gets it, the detection run or not
-+    assert [p.get("unseen") for p in ec.unanswered_claims(s.conn, today=TODAY) if p["key_parts"] == (f"link:{lk}",)] == [None]
++    assert not {f"link:{F.link_no(342)}", f"link:{F.link_no(343)}"} & set(chases(s))
++    got = (unseen(s).get("by_reason") or {}).get("payer_quiet")
++    assert got == {"n": 2, "cents": 27000}, f"$150 visit and $120 procedure counted as {got}"
++    cents = {c[0]: c[1] for c in unseen(s)["claims"] if c[0] in (f"link:{F.link_no(342)}", f"link:{F.link_no(343)}")}
++    assert len(cents) == 2, unseen(s)["claims"]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NEW3_control_an_unseen_claim_never_takes_a_listed_one_off_the_list(tmp_path, kind, monkeypatch):
++    """EMA claims 344 and 345: the visit went to Blue Cross first (charged February 4), then to Testcare, which is quiet. The
++    newer claim cannot be judged, so the older one, Blue Cross's, stays listed as never answered. The visit is on a list
++    there: it is not counted unseen as well."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _twice_billed(s, lg, tmp_path, older=344, newer=345, first_payer=BCP)
++    run(s, lg)
++    f = chases(s).get(f"link:{F.link_no(344)}")
++    assert f is not None and (f["signal"], f["work_state"]) == ("NO_ANSWER", "work_now"), sorted(chases(s))
++    assert not (unseen(s).get("by_reason") or {}).get("payer_quiet"), unseen(s).get("by_reason")
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NEW3_control_a_claim_listed_before_its_payer_went_quiet_still_carries_the_visits_older_claim(tmp_path, kind, monkeypatch):
++    """EMA claims 346 (Blue Cross, charged February 4) and 347 (Testcare, charged February 20), one visit. On April 10 the
++    newer claim carries the visit, and a biller Started it. By June 10 Testcare has gone quiet: the claim stays listed as it
++    was, with the biller's work, and still carries the visit; the older claim does not take its place."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _twice_billed(s, lg, tmp_path, older=346, newer=347, first_payer=BCP, end=D(2026, 4, 8))
++    run(s, lg, "2026-04-10")
++    old, new = (f"link:{F.link_no(n)}" for n in (346, 347))
++    assert (new in chases(s), old in chases(s)) == (True, False), sorted(chases(s))
++    _decide(s, chases(s)[new]["finding_id"], "in_progress", "Called Testcare", at="2026-04-10T20:00:00+00:00")
++    load(s, lg, tmp_path, activity(D(2026, 6, 5), 457, lag=10) + activity(D(2026, 5, 20), 458, lag=5))
++    run(s, lg)
++    got = chases(s)
++    assert (new in got, old in got) == (True, False), sorted(got)
++    assert (got[new]["status"], got[new]["work_state"], got[new]["notes"]) == ("in_progress", "work_now", "Called Testcare")
 +    lg.close()
 +    s.close()
 +

@@ -34,7 +34,7 @@ restore() {
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 SCRATCH=(':(exclude)tests/test_scratch_*' ':(exclude)*.keep')
-for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left m-r2; do
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2; do
   w="$WT/$name"; d="$HERE/$name"
   if [ ! -d "$w" ]; then echo "$name: no worktree, left as it is"; continue; fi
   n=$(git -C "$w" rev-list --count "$BASE"..HEAD)

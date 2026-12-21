@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 20:11:23 +0000
+Subject: [PATCH 91/91] Tests: Ask's privacy sweep no longer fails by chance on
+ the digits of a random key
+
+The sweep looks for the planted birth year, 1960, in everything the model is shown. The ledger's person and name keys are
+keyed hashes of up to 19 digits, new in every store, so the four digits turned up inside one now and then and the test
+failed with nothing leaked. The year is now read as a number of its own, or in the birth date written in digits
+(19600229), and a test pins both sides.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ tests/test_ask_privacy_sweep.py | 20 ++++++++++++++++++--
+ 1 file changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/tests/test_ask_privacy_sweep.py b/tests/test_ask_privacy_sweep.py
+index 9f2560b6cd85114aa545f788633f9f1868ff96b1..f354792eef328c59c736206572e1eb93dade3e55 100644
+--- a/tests/test_ask_privacy_sweep.py
++++ b/tests/test_ask_privacy_sweep.py
+@@ -7,6 +7,7 @@ identifier. Invented data only."""
+ import base64
+ import io
+ import json
++import re
+ import sqlite3
+ import types
+ import zipfile
+@@ -23,6 +24,14 @@ PLANTED = [LAST, FIRST, "Vexmoorstad", "Thaddeusine", MEMBER, MRN, "1960", "02/2
+ # the tax id is planted in the payee loop, REF*TJ and PLB01 (plb.provider_id, which no query reads since the review)
+ 
+ 
++def _held(text: str) -> list[str]:
++    """The planted values the text holds. The birth year counts as a number of its own, or in the birth date written in
++    digits (19600229): the ledger's person and name keys are keyed hashes of up to 19 digits, new in every store, and the
++    year's four digits turn up inside one by chance about once in six hundred keys."""
++    born = re.search(r"(?<!\d)1960(?:0229)?(?!\d)", text)
++    return [w for w in PLANTED if (born if w == "1960" else w in text)]
++
++
+ def _world(tmp_path, monkeypatch) -> str:
+     from remitwatch import actions, pipeline, x12_837
+     from remitwatch.store import Store
+@@ -143,7 +152,7 @@ def test_no_planted_identifier_reaches_the_model_with_names_off(site):
+     for name, args in _calls(site):
+         out, err = site.chat.run_tool(name, args, {"files": []})
+         seen.append((name, args, json.dumps(out, default=str)))
+-    hits = [(n, a, w) for n, a, s in seen for w in PLANTED if w in s]
++    hits = [(n, a, w) for n, a, s in seen for w in _held(s)]
+     assert len(seen) > 100 and not hits, hits[:20]
+ 
+ 
+@@ -175,4 +184,11 @@ def test_a_documents_files_hold_no_name_with_names_off(site):
+         else:
+             blob += data
+     text_ = blob.decode("utf-8", "ignore")
+-    assert not [w for w in PLANTED if w in text_]
++    assert not _held(text_)
++
++
++@pytest.mark.parametrize("text,held", [
++    ("born 1960", True), ('"02/29/1960"', True), ("1960-02-29", True), ("DMG*D8*19600229*F", True), ("a1960b", True),
++    ("person 7331960418842017763", False), ("-1960418842017763733", False), ("19601131", False)])
++def test_the_birth_year_is_read_as_a_number_of_its_own_never_inside_a_keys_digits(text, held):
++    assert ("1960" in _held(text)) is held
+-- 
+2.43.0
+

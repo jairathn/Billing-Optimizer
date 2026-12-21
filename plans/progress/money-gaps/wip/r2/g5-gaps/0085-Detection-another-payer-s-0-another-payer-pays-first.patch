@@ -1,0 +1,286 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 17:41:23 +0000
+Subject: [PATCH 85/91] Detection: another payer's $0 "another payer pays
+ first" answer counts where its denial stays listed, so one service is one
+ item (gate M1)
+
+What the biller saw: OTHERPLAN HEALTH denied a visit CO-22 ($0: another payer pays first), then TESTCARE HEALTH answered
+it with claim status 1 and OA-23, $36 paid of $45 allowed. With OTHERPLAN's own usual $90 on file, the denial is worth $90
+and $36 is under half of it, so the denial rules read TESTCARE's answer as a second payer's share: the denial stayed
+listed, 'Check first', with the hint that the secondary's share is not an underpayment. The N2 rule (aed70ea) left
+OTHERPLAN's $0 answer out of the other payers' answers all the same, so the rate rule read the same answer as TESTCARE's
+own and listed it $45 short beside the denial: one service on two items that contradict each other. The same with a cent
+under half ($44.99), with the $0 answer sent with claim status 19, with TESTCARE's CO-22 then OTHERPLAN's $18 share (rated
+$72 short), with Medicare's CO-22 then the supplement's $18 (rated $72 short beside Medicare's $72 denial), and with the
+$0 CO-22 answer coming after the paid one ($90 denial plus the $45 rate item).
+
+The rule now: the rate rule reads another payer's $0 CARC 22 answer as the denial rules read it. It does not count (the
+later answer is the primary's own, rated) where its denial settles on that answer: the answer came after it (a later day,
+or the same day on another claim), stands, pays the part it bills, pays half of the denial's worth or more, and the
+payments cover every unit billed; or where the denial has no amount to measure it by (any later payment settles it); or
+where the $0 answer makes no denial measured by its worth (an answer sent as second payer, a whole-charge CO-45 with the
+CARC 22 on the claim, a code changed, a visit's level denial, a voided claim). Anywhere else the denial stays listed,
+the $0 answer counts, and the later answer is the share the denial names: the denial alone holds the service. The
+denial's worth comes from one helper, Detector._zero_paid_worth, which the rule for lines paid nothing now calls too.
+
+Unchanged, and tested as guards: N2's own world (OTHERPLAN with no usual amount: the denial closes, $36 recovered, and
+TESTCARE is $45 short); a later payment of $45 or $48 (the denial closes, TESTCARE is $33.75 or $30 short); the paid answer
+first while OTHERPLAN has no usual amount (the denial, with no amount, beside TESTCARE's $45: the rate item carries the
+dollars); a $0 CO-22 answer sent with claim status 2 (no denial item, TESTCARE rated). The self-audit finds every service
+held, never a gap, and the run's checks pass. docs/OPERATIONS.md says when the $0 answer counts.
+
+Test: the cases on the file store, the compact store and the image. 18 cases fail without the fix and 18 guards pass; with
+every such answer counted (round A's reading) the 18 guards fail instead.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   |   2 +-
+ remitwatch/detect.py                 |  64 ++++++++++++--
+ tests/test_detect_more_money_gaps.py | 123 +++++++++++++++++++++++++++
+ 3 files changed, 180 insertions(+), 9 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index a3fef79b4876c0151c029b11bc646ce16160d0c5..bbea4180f3160449f987701bd5c76140a08a512e 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1189,7 +1189,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+ 6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
+    share paid back by payer, and the downcoding rate per payer over time.
+ 
+-Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. An answer the payer made after another payer's (reason 22 or 23 on it, as a supplement paying its share with claim status 1 sends), where another payer answered the same service, is a second payer's share and is never called short, as an answer sent as secondary is not. A payer's own answer with reason 23 and no other payer's answer of the service on file is rated as any. So is one where the other payer's only answer paid nothing and said another payer pays first (reason 22): that payer settled nothing before it. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. A claim already past its due date when it is found is not added, as no one-off finding of it would be made. The finding's note says how many lines it leaves out this way. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers. When the payer pays more on every claim of a review you marked Started or Sent, the review closes as paid by itself, with what the payer added recorded as recovered and the newest of those payments (its claim and trace) as its proof; what is still short on a claim is listed on that payment's own item. When the payer instead takes back the payment of every claim of the review and pays no more on any of them than it first did, nothing was recovered and the review is not closed: it stays as you marked it, with a note saying so, and each takeback is worked on the claim's own item.
++Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. An answer the payer made after another payer's (reason 22 or 23 on it, as a supplement paying its share with claim status 1 sends), where another payer answered the same service, is a second payer's share and is never called short, as an answer sent as secondary is not. A payer's own answer with reason 23 and no other payer's answer of the service on file is rated as any. So is one where the other payer's only answer paid nothing and said another payer pays first (reason 22), when that $0 answer's denial closes on this payment: the payment came after it and is half of what the denial is worth or more, or the denial has no amount to measure it by. Where that denial stays listed instead (the payment is under half of it, or came before it), the payment is a second payer's share and is not rated: the denial alone is listed, with its 'Check first' step where the payment came after it, so one service is never on two items that contradict each other. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. A claim already past its due date when it is found is not added, as no one-off finding of it would be made. The finding's note says how many lines it leaves out this way. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers. When the payer pays more on every claim of a review you marked Started or Sent, the review closes as paid by itself, with what the payer added recorded as recovered and the newest of those payments (its claim and trace) as its proof; what is still short on a claim is listed on that payment's own item. When the payer instead takes back the payment of every claim of the review and pays no more on any of them than it first did, nothing was recovered and the review is not closed: it stays as you marked it, with a note saying so, and each takeback is worked on the claim's own item.
+ 
+ Contract findings (Anthem commercial visits at 59 to 72 percent of Medicare, Medicare Advantage below Medicare) and payment fees go to the practice administrator, not the billers.
+ 
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 9226639b28c492b1ee7e3cb1da39eaad98fe0ca2..a896bfa4bfc053ba35acde552fc8114b7ec2f383 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -5045,9 +5045,13 @@ class Detector:
+         (_who_answered: another payer group, or another name in a group of many payers) answered the same service (bill,
+         code, date) on any claim, paid or not. A payer's own answer with CARC 23 and no other payer's answer of the service
+         on file (its reprocessing naming its own earlier adjudication) is its own answer, rated as any. Another payer's $0
+-        answer with CARC 22 (another payer pays first) adjudicated nothing before it, so it does not count: the answer
+-        after it is the primary's own, as the denial rules read it when they close that $0 answer on it (gate N2). The index
+-        is built once a run, for the services of such answers only, and let go when the line rules end."""
++        answer with CARC 22 (another payer pays first) is read as the denial rules read it (gate N2, gate M1): where its
++        denial settles on this answer, or it makes no denial measured by its worth (_settled_on), it adjudicated nothing
++        before this answer and does not count, so this answer is the primary's own and is rated. Where its denial stays
++        listed (this answer is under half of what it is worth, or came before it), it counts: this answer is a second
++        payer's share, as later_payment and archive_rules.second_payer_share read it, and the denial alone holds the
++        service (one item, never a denial and a rate item for one service). The index is built once a run, for the
++        services of such answers only, and let go when the line rules end."""
+         if not (l.get("paid_cents") or 0) > 0 or not self._after_other_payer(l):
+             return False
+         idx = self.__dict__.get("_svc_answerers")
+@@ -5061,14 +5065,58 @@ class Detector:
+                     any(rc == "22" and g != "PR" for g, rc, _a in self.adj.get(x["line_key"], []))
+                     or any(rc == "22" and g != "PR" for g, rc, _a in self.claim_adj.get(x.get("claim_key"), [])))
+             want = {key(x) for x in self.lines if (x.get("paid_cents") or 0) > 0 and self._after_other_payer(x)}
++            # (who answered, the line key of a $0 CARC 22 answer or None): such an answer counts only where its denial stays
++            # listed beside the paid answer (_settled_on)
+             idx = self._svc_answerers = defaultdict(set)
+             for x in self.lines:
+                 k = key(x)
+-                if k in want and x.get("claim_status_code") != "22" and not defers(x):
+-                    idx[k].add(self._who_answered(x))
++                if k in want and x.get("claim_status_code") != "22":
++                    idx[k].add((self._who_answered(x), x["line_key"] if defers(x) else None))
+             del want
+-        who = idx.get((bill_of(l.get("patient_control_number")), l.get("procedure_code"), l.get("service_date")), set())
+-        return any(w != self._who_answered(l) for w in who)
++        me = self._who_answered(l)
++        return any(w != me and (x is None or not self._settled_on(self._line_of(x), l))
++                   for w, x in idx.get((bill_of(l.get("patient_control_number")), l.get("procedure_code"), l.get("service_date")), ()))
++
++    def _zero_paid_worth(self, l: dict, code: str) -> tuple[int | None, str]:
++        """What a line its payer paid nothing on is worth to the rule for lines paid nothing (its denial's size, the amount
++        later_payment measures its later payments by): the payer's rate for the units billed (line_expected; a G2211's
++        _g2211_size) as answered_worth reads it (K14). One helper, so _settled_on reads the very worth the rule sizes."""
++        return self.answered_worth(l, code, *(self._g2211_size(l) if code == "G2211" else self.line_expected(l, code)))
++
++    def _settled_on(self, x: dict | None, l: dict) -> bool:
++        """Whether another payer's $0 answer `x` with CARC 22 (_second_payers_answer) is settled by the paid answer `l` as
++        the denial rules read it, so `l` is no second payer's share. True where `x` makes no denial that the rule for lines
++        paid nothing measures by its worth (an answer sent as second payer, a whole-charge CO-45 with the CARC 22 on the
++        claim, a code changed, a level denial of a visit, a G2211 or 99024 that rule never lists, a charge of $1 or less,
++        a voided claim: their own rules read the later answer), and where that worth is unknown (any later payment settles
++        it, later_payment). Else as later_payment reads `l` for that denial: `l` came after it (a later day, or the same
++        day on another claim), stands, pays the part `x` bills, pays half of the worth or more (under half it is a second
++        payer's share: _second_payers_share), and the payments standing cover every unit `x` billed. Anything else leaves
++        the denial listed, and `l` is the share it names (gate M1)."""
++        if x is None:
++            return True
++        code, status = x.get("procedure_code"), x.get("claim_status_code")
++        adj, top, pr, carcs = self._line_carcs(x)
++        allowed = x.get("allowed_cents") or 0
++        level = code in EM_CODES and (bool(carcs & LEVEL_CARCS) or any(r in LEVEL_RARCS for r in self.rem.get(x["line_key"], [])))
++        orig = x.get("original_procedure_code")
++        if (status not in ("1", "19") or (x.get("paid_cents") or 0) or pr or not top or (x.get("charge_cents") or 0) <= 100
++                or code == "99024" or (code == "G2211" and not self._g2211_correctable(x, top))
++                or (orig and orig != code and not self._restated_beside(x, adj, 0, pr)) or level or x["claim_key"] in self.void_claims
++                or not (allowed == 0 or self._denied_as_priced(adj, top, allowed, status))):
++            return True
++        worth = self._zero_paid_worth(x, code)[0]
++        if not worth or worth <= 0:
++            return True
++        part = component_of(x.get("modifiers_list"))
++        mine, at = x.get("payment_date") or x.get("txn_payment_date") or "", l.get("payment_date") or l.get("txn_payment_date") or ""
++        amt = self.standing.get(l["line_key"]) or 0
++        if not (at and (at > mine or (at == mine and l.get("patient_control_number") != x.get("patient_control_number")))) \
++                or amt <= 0 or not pays_part(component_of(l.get("modifiers_list")), part) or 2 * amt < worth:
++            return False
++        need = max(self.units_billed(x["claim_key"], code, x.get("service_date"), part), self._billed_on_837(x, code, part))
++        return self.units_paid(self.paid_cover(bill_of(x.get("patient_control_number")), code, x.get("service_date"), worth, part),
++                               part) >= need
+ 
+     def _line_of(self, line_key: str) -> dict | None:
+         """A line by its key (a payment event names its paying line only): the index is built once a run, when first asked,
+@@ -7278,7 +7326,7 @@ class Detector:
+                     exp, basis = share2[0], share2[1]
+                     self.second_shares[l["line_key"]] = share2[2]
+                 else:
+-                    exp, basis = self.answered_worth(l, code, *(self._g2211_size(l) if code == "G2211" else self.line_expected(l, code)))
++                    exp, basis = self._zero_paid_worth(l, code)
+                 later = self.later_payment(l, expected=exp, denied=True)
+                 if share2 is not None and later is not None and 2 * (later[2] or 0) < exp:
+                     # a second payer's denial of the share closes only on money that reaches half of it, as a second payer's
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index 0c9028a53a00b92b0e0843a69fa2a0d458178499..d4f13d3dade7a83f04ecbdc1156ae91b926ed7ce 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -1313,6 +1313,129 @@ def test_another_payers_zero_answer_that_names_another_payer_first_is_no_prior_p
+     assert audit_line(c, "ZZ00T0143|2026-09-10|99213", "short_vs_payer_rate") == [("listed", 4500)]
+ 
+ 
++# ------------------- gate M1: another payer's $0 'another payer pays first' answer is read one way by the denial and rate rules
++M1_KEY = "ZZ00T0145|2026-09-10|99213"
++
++
++def _co22_world(c, *, denier: dict = OTHER, denier_usual: bool = True, status: str = "1", answer_first: bool = False,
++                later: tuple = ("99213", 150, 36, [("PR", "2", 9), ("CO", "45", 65), ("OA", "23", 40)], SVC, {"allowed": 45}),
++                later_payer: dict = TC) -> None:
++    """TESTCARE HEALTH's usual $90 for the visit (24 visits) and, with `denier_usual`, OTHERPLAN HEALTH's too; the denying
++    payer's $0 answer CO-22 (another payer pays first, claim status `status`, claim C001) on 2026-09-25 and the later
++    answer of the bill (claim C002, `later_payer`) on 2026-10-20: by default TESTCARE's, claim status 1 with OA-23, $36
++    paid of $45 allowed. `answer_first`: the paid answer came first (2026-09-25) and the $0 CO-22 answer after it."""
++    _visits(c, 90, 24, 800)
++    if denier_usual:
++        _visits(c, 90, 24, 950, **OTHER)
++    days = ("2026-10-20", "2026-09-25") if answer_first else ("2026-09-25", "2026-10-20")
++    remit(c, days[0], "ZZ00T0145C001", [("99213", 150, 0, [("CO", "22", 150)], SVC)], status=status, **denier)
++    remit(c, days[1], "ZZ00T0145C002", [later], **later_payer)
++
++
++def _m1_items(c) -> list[tuple]:
++    return sorted((i["pcn"], i["signal"], i["work_state"], i["state_rule"], i["shortfall_cents"], i["recovered_cents"])
++                  for i in items(c, "ZZ00T0145"))
++
++
++@pytest.mark.parametrize("world, want", [
++    ("plan_usual", [("ZZ00T0145C001", "DENIED_OTHER", "work_now", "check_first", 9000, None)]),
++    ("a_cent_under_half", [("ZZ00T0145C001", "DENIED_OTHER", "work_now", "check_first", 9000, None)]),
++    ("status_19", [("ZZ00T0145C001", "DENIED_OTHER", "work_now", "check_first", 9000, None)]),
++    ("another_plans_share", [("ZZ00T0145C001", "DENIED_OTHER", "work_now", "check_first", 9000, None)]),
++    ("answer_first", [("ZZ00T0145C001", "DENIED_OTHER", "work_now", "open", 9000, None)]),
++], ids=lambda v: v if isinstance(v, str) else "")
++def test_another_payers_zero_co22_answer_whose_denial_stays_listed_makes_the_later_answer_a_share(kind, world, want):
++    """Gate M1 (round B): OTHERPLAN HEALTH denied the visit CO-22 ($0: another payer pays first), then TESTCARE HEALTH
++    answered it with claim status 1 and OA-23, $36 paid of $45 allowed. OTHERPLAN's own usual $90 is on file, so its
++    denial is worth $90, and $36 is under half of it: the denial rules read TESTCARE's answer as a second payer's share
++    (later_payment, archive_rules.second_payer_share), so the denial stays listed, 'Check first', with the hint that the
++    secondary's share is not an underpayment. The N2 rule (aed70ea) left OTHERPLAN's $0 answer out of the other
++    payers' answers all the same, so the rate rule read the same answer as TESTCARE's own and listed it $45 short beside the
++    denial: one service twice, and the two items contradicting each other. Now the $0 answer counts wherever its denial
++    stays listed, and only the denial is listed. The same with $44.99 (a cent under half), with the $0 answer sent with
++    claim status 19, with TESTCARE denying CO-22 and OTHERPLAN's $18 status 1 share with OA-23 after it (rated $72 short
++    of OTHERPLAN's usual before), and with the $0 CO-22 answer coming after the paid one (which no later payment can
++    settle: the denial alone, as round A listed it). The self-audit finds the service held by the denial and counts no
++    short payment of its own."""
++    c = kind.conn
++    if world == "plan_usual":
++        _co22_world(c)
++    elif world == "a_cent_under_half":
++        _co22_world(c, later=("99213", 150, 44.99, [("PR", "2", 11.25), ("CO", "45", 53.76), ("OA", "23", 40)], SVC, {"allowed": 56.24}))
++    elif world == "status_19":
++        _co22_world(c, status="19")
++    elif world == "another_plans_share":
++        _co22_world(c, denier=TC, later=("99213", 150, 18, [("OA", "23", 132)], SVC), later_payer=OTHER)
++    else:
++        _co22_world(c, answer_first=True)
++    det = _run(kind)
++    assert failing_checks(det) == []
++    c = kind.conn
++    assert _m1_items(c) == want
++    assert [lst for lst, _cents in audit_line(c, M1_KEY)] == ["listed"]
++    assert audit_line(c, M1_KEY, "short_vs_payer_rate") == []
++
++
++def test_a_supplements_share_after_medicares_zero_co22_answer_is_not_rated_beside_the_denial(kind):
++    """Gate M1, case (c): Medicare denied the visit CO-22 ($0: another payer pays first), then the supplement paid $18 with
++    claim status 1 and OA-23. Medicare's denial is worth its 80 percent ($72: the supplement's $18 is the coinsurance), and
++    the $18 is under half of it: the denial stays listed, 'Check first', the $18 read as the supplement's share. The rate
++    rule read the same $18 as the supplement's own answer and listed it $72 short of the supplement's usual amount beside
++    the denial. Now only Medicare's denial is listed."""
++    c = kind.conn
++    _supplement_with_usual_answers(c)
++    remit(c, "2026-09-25", "ZZ00T0141C001", [("99213", 150, 0, [("CO", "22", 150)], SVC)], **KYM)
++    remit(c, "2026-10-27", "ZZ00T0141C002", [("99213", 150, 18, [("OA", "23", 132)], SVC)], **SUPP)
++    det = _run(kind)
++    assert failing_checks(det) == []
++    c = kind.conn
++    got = [tuple(r) for r in c.execute("""SELECT patient_control_number, signal, payer_name, work_state, state_rule, shortfall_cents
++                                           FROM findings WHERE patient_control_number LIKE 'ZZ00T0141%' AND COALESCE(stale, 0) = 0""")]
++    assert got == [("ZZ00T0141C001", "DENIED_OTHER", "KY MEDICARE", "work_now", "check_first", 7200)], got
++    assert [lst for lst, _cents in audit_line(c, SUPP_KEY)] == ["listed"]
++    assert audit_line(c, SUPP_KEY, "short_vs_payer_rate") == []
++
++
++@pytest.mark.parametrize("world, want", [
++    # a later payment of half the denial's $90 or more settles it: the denial closes on it, and TESTCARE's answer is its own
++    ("half", [("ZZ00T0145C001", "DENIED_OTHER", "done", "auto_closed", 9000, 4500),
++              ("ZZ00T0145C002", "UNDERPAID_VS_OWN_RATE", "work_now", "open", 3375, None)]),
++    ("forty_eight", [("ZZ00T0145C001", "DENIED_OTHER", "done", "auto_closed", 9000, 4800),
++                     ("ZZ00T0145C002", "UNDERPAID_VS_OWN_RATE", "work_now", "open", 3000, None)]),
++    # OTHERPLAN has no usual amount: its denial has none to measure by, and any later payment settles it (N2's own world)
++    ("no_plan_usual", [("ZZ00T0145C001", "DENIED_OTHER", "done", "auto_closed", 3600, 3600),
++                       ("ZZ00T0145C002", "UNDERPAID_VS_OWN_RATE", "work_now", "open", 4500, None)]),
++    # ... the same with the paid answer first: the denial, with no amount, is listed, and TESTCARE's $45 carries the dollars
++    ("no_plan_usual_answer_first", [("ZZ00T0145C001", "DENIED_OTHER", "work_now", "open", None, None),
++                                    ("ZZ00T0145C002", "UNDERPAID_VS_OWN_RATE", "work_now", "open", 4500, None)]),
++    # a $0 CO-22 answer sent as second payer makes no denial item: TESTCARE's answer is rated, as before
++    ("status_2", [("ZZ00T0145C002", "UNDERPAID_VS_OWN_RATE", "work_now", "open", 4500, None)]),
++], ids=lambda v: v if isinstance(v, str) else "")
++def test_where_the_denial_rules_settle_a_zero_co22_answer_the_later_answer_is_rated(kind, world, want):
++    """The guards of gate M1 (they pass before and after the fix): where the denial rules close OTHERPLAN's $0 CO-22 answer
++    on TESTCARE's later answer (half of the denial's worth or more, or no worth to measure by), or where the $0 answer makes
++    no denial item at all, TESTCARE's answer is its own and is rated as N2 rates it; the self-audit finds the short payment
++    listed, never a gap."""
++    c = kind.conn
++    if world == "half":
++        _co22_world(c, later=("99213", 150, 45, [("PR", "2", 11.25), ("CO", "45", 53.75), ("OA", "23", 40)], SVC, {"allowed": 56.25}))
++    elif world == "forty_eight":
++        _co22_world(c, later=("99213", 150, 48, [("PR", "2", 12), ("CO", "45", 50), ("OA", "23", 40)], SVC, {"allowed": 60}))
++    elif world == "no_plan_usual":
++        _co22_world(c, denier_usual=False)
++    elif world == "no_plan_usual_answer_first":
++        _co22_world(c, denier_usual=False, answer_first=True)
++    else:
++        _co22_world(c, status="2")
++    det = _run(kind)
++    assert failing_checks(det) == []
++    c = kind.conn
++    assert _m1_items(c) == want
++    short = [w[4] for w in want if w[1] == "UNDERPAID_VS_OWN_RATE"][0]
++    assert [cents for lst, cents in audit_line(c, M1_KEY, "short_vs_payer_rate") + audit_line(c, M1_KEY) if lst == "gap"] == []
++    assert ("listed", short) in audit_line(c, M1_KEY, "short_vs_payer_rate") + audit_line(c, M1_KEY), short
++
++
+ # ================================================================== TB7: taken back, then answered again with $0 and no reason
+ # The payer's remittances as 835 text (the ledger pairs a reversal with the payment it takes back by the payer, the claim's
+ # payer number and the amount; the claims carry a patient, as every real remittance does)
+-- 
+2.43.0
+

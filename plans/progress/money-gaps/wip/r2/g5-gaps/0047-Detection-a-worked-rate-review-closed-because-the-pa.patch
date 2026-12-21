@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 16:58:50 +0000
+Subject: [PATCH 47/91] Detection: a worked rate review closed because the
+ payer paid more on all its claims carries its proof (DN2 fourth review, base
+ problem)
+
+A person marks the routine-rate review that lists the corrected claim C002 Started or Sent; then the payer pays $5 more on
+the service on C003. Every claim of the review was paid more since, so detection closes the review as paid on that money
+(_emit_pattern_settled), but its paid_later named no claim and no trace. The critical per-run check that every automatic
+closure carries its proof failed on it, so the run went into safe mode: every automatic closure of the practice was held,
+and the biller saw the review still listed at $50 beside C003's own underpayment of $45 (allowed $45), $95 on the lists
+for $45 of money. Marked Lost instead, the checks passed. Found by the third and fourth reviews on the base (0a348cb).
+
+The closure now names the newest payment that answered a claim of the review again (the payer's own payment after the
+claim's: its claim and trace). The checks pass, the review closes as paid with the $5 recorded as recovered, and the
+rest is on C003's item alone, as with Lost. docs/OPERATIONS.md says how such a review closes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDvXEvBDGyaTm3ba3BR
+---
+ docs/OPERATIONS.md                   |  2 +-
+ remitwatch/detect.py                 |  7 ++++++
+ tests/test_detect_more_money_gaps.py | 34 ++++++++++++++++++++++++++++
+ 3 files changed, 42 insertions(+), 1 deletion(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 7f9e4f7449085a10c6aea9266fb83bb3dc261c0f..19dd9e29bc3982ede49d80249d7a929b494c77aa 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1186,7 +1186,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+ 6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
+    share paid back by payer, and the downcoding rate per payer over time.
+ 
+-Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. An answer the payer made after another payer's (reason 22 or 23 on it, as a supplement paying its share with claim status 1 sends), where another payer answered the same service, is a second payer's share and is never called short, as an answer sent as secondary is not. A payer's own answer with reason 23 and no other payer's answer of the service on file is rated as any. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. A claim already past its due date when it is found is not added, as no one-off finding of it would be made. The finding's note says how many lines it leaves out this way. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers.
++Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. An answer the payer made after another payer's (reason 22 or 23 on it, as a supplement paying its share with claim status 1 sends), where another payer answered the same service, is a second payer's share and is never called short, as an answer sent as secondary is not. A payer's own answer with reason 23 and no other payer's answer of the service on file is rated as any. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. A claim already past its due date when it is found is not added, as no one-off finding of it would be made. The finding's note says how many lines it leaves out this way. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers. When the payer pays more on every claim of a review you marked Started or Sent, the review closes as paid by itself, with what the payer added recorded as recovered and the newest of those payments (its claim and trace) as its proof; what is still short on a claim is listed on that payment's own item.
+ 
+ Contract findings (Anthem commercial visits at 59 to 72 percent of Medicare, Medicare Advantage below Medicare) and payment fees go to the practice administrator, not the billers.
+ 
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 34a46616620c6e810370f36e628f011eea634a20..f8b27e60b8432e35b721cb38761f6f3ca2621190 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -5888,6 +5888,13 @@ class Detector:
+         ev = json.loads(f["evidence"]) if f.get("evidence") else {}
+         ev["paid_later"] = {"payment_date": when, "paid_cents": back, "how": "every claim answered again since",
+                             "claims": [[x[0], x[1], x[2], x[4]] for x in left]}
++        # the newest payment that answered a claim of the review again (the payer's, after the claim's own: _answered_since)
++        # names the closure's claim and trace, the proof every automatic closure carries (selfcheck.has_proof: without it
++        # the per-run check failed and held every automatic closure; DN2 fourth review)
++        more = [e for l in lines for e in self._answered_since(l)[1] if e[0]]
++        if more:
++            newest = max(more, key=lambda e: (e[0], e[1] or "", e[8]))
++            ev["paid_later"].update(claim=newest[4], trace=newest[1])
+         f["evidence"] = json.dumps(ev, default=str)
+         f["recovered_cents"], f["recovered_date"] = min(back, f.get("shortfall_cents") or back), when
+         f["auto_status"], f["auto_notes"] = "resolved", note
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index 77509092936b993b247133eb765f152e49ecd74e..090983b26e491c7ee04e8adab37d74391e5b85a5 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -644,6 +644,40 @@ def test_a_level_denial_sized_at_the_rest_is_never_settled_by_the_payment_it_is_
+     assert audit_line(kind.conn, "ZZ00T0119|2026-09-10|99213") == []
+ 
+ 
++@pytest.mark.parametrize("status", ["in_progress", "appealed"], ids=["started", "sent"])
++@pytest.mark.parametrize("more, rest", [
++    ([("99213", 150, 5, [("CO", "45", 145)], SVC, {"allowed": 5})], 0),
++    ([("99213", 150, 5, [("CO", "45", 105), ("OA", "23", 40)], SVC, {"allowed": 45})], 4500),
++], ids=["five_more", "five_more_allowed_45"])
++def test_a_worked_review_whose_claims_were_all_paid_more_since_closes_with_its_proof(kind, status, more, rest):
++    """DN2 fourth review (a problem already on the base): a person works the routine-rate review that lists the corrected
++    claim C002 ($32 of $40 allowed, the denial closed on it), Started or Sent, then the payer pays $5 more on the service
++    (C003). Every claim of the review was paid more since, so detection closes the review as paid on that money
++    (_emit_pattern_settled, as a Sent item closes when the payer pays), but its paid_later named no claim and no trace:
++    the critical per-run check that every automatic closure carries its proof failed on it. That put the run in safe
++    mode, which holds every automatic closure of the practice and kept the review listed at its $50 beside C003's own
++    underpayment of $45 (allowed $45): $95 on the lists for $45 of money. The closure now names the newest payment that
++    answered the review's claims again (its claim and trace): the checks pass, the review is paid with the $5 it brought,
++    and the rest is on C003's own item alone, as when the review is marked Lost."""
++    _paid_in_a_review(kind.conn, "routine", 40)
++    detect(kind)
++    c = kind.conn
++    fid = c.execute("SELECT finding_id FROM findings WHERE signal = 'SECOND_RATE' AND COALESCE(stale, 0) = 0").fetchone()[0]
++    assert actions.apply_status(c, fid, status, notes="Raised with the payer's representative", actor="tester")
++    c.commit()
++    remit(c, "2026-11-10", "ZZ00T0118C003", more, **TC)
++    det = _run(kind, today="2026-11-23")
++    c = kind.conn
++    assert failing_checks(det) == []
++    st, rec, ev = c.execute("SELECT status, recovered_cents, evidence FROM findings WHERE finding_id = ?", (fid,)).fetchone()
++    pl = json.loads(ev)["paid_later"]
++    assert (st, rec, pl["claim"], pl["payment_date"], pl["paid_cents"]) == ("resolved", 500, "ZZ00T0118C003", "2026-11-10", 500), pl
++    assert pl["trace"], pl
++    open_ = [(r[0], r[1]) for r in c.execute("""SELECT signal, shortfall_cents FROM findings WHERE COALESCE(stale, 0) = 0
++                                                AND work_state IN ('work_now', 'waiting')""")]
++    assert open_ == [("UNDERPAID_VS_OWN_RATE", rest)], open_
++
++
+ # ------------------------------------------- DN2 second review: a supplement's share sent with claim status 1 is no first payer
+ KYM = dict(payer="KY MEDICARE", payer_id="MCRKY", cfi="MB")         # tests/test_fx_ledger.py's invented Medicare
+ SUPP = dict(payer="TESTGAP SUPPLEMENT", payer_id="TGAP1")           # ... and its invented supplement (a group of many payers)
+-- 
+2.43.0
+

@@ -1,8 +1,8 @@
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 8a9c854a121c8dd968b8eceb2499eda50681d5c7..6dba283ba63cac4c8e495c37eb1d3e88bbc9cbe1 100644
+index 8a9c854a121c8dd968b8eceb2499eda50681d5c7..78919c797644de3f7e5e5cb865c9f63ebfeee3b7 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -15517,6 +15517,83 @@ class Detector:
+@@ -15517,6 +15517,96 @@ class Detector:
          self.ema_counts["snb_billed_answered"] += 1
          return True
  
@@ -21,18 +21,22 @@ index 8a9c854a121c8dd968b8eceb2499eda50681d5c7..6dba283ba63cac4c8e495c37eb1d3e88
 +                     (link, svc, cpt)).fetchall()]
 +        return [r for r in rows if r[1] and grp and not ec._same_payer(r[1], grp)]
 +
-+    def _snb_voided(self, ema: dict[tuple, dict], cands: dict[tuple, Line]) -> set[tuple]:
++    def _snb_voided(self, ema: dict[tuple, dict], cands: dict[tuple, Line], seconds: dict[tuple, list], other_paid: set) -> set[tuple]:
 +        """The services whose EMA claim EMA voided and entered no other for: the line's charge was taken back (net charges at
 +        or below $0 after a charge posting, as the self-audit reads a void: selfcheck._voided_line; never EMA's status alone,
 +        nor a line with no charge posting on file), so there is no claim to bill a second payer on, whatever share its
 +        remittance left (N1 of the review of the second payer audit). Where EMA entered the claim again, `ema` is given the
 +        new claim's line in place of the void one, and the share is followed there: another EMA claim the map pairs with the
 +        bill, else the patient's one claim (name and birth date together) of the date and code, or of the code the payer
-+        paid, that holds the first payer's payment whole and was paid by none of that payer's 835s under its own bill, as
-+        the self-audit pairs the two (selfcheck._entered_again). What the second payer answered on either claim counts."""
++        paid, that holds the first payer's payment whole, as the self-audit pairs the two (selfcheck._entered_again). Never a
++        line on which that payer paid or left a share in an 835 of its own. The second payer's answer in EMA is then the new
++        claim's own (one posted on the void claim went with it, and no list works it), and its answer in an 835 of the new
++        claim goes to `seconds` and `other_paid`, as the rule reads one of the bill's."""
 +        from . import ema_checks as ec
 +        from . import ema_reports as er
-+        gone: dict[tuple, Any] = {}             # service -> the patient of its void line
++        at = lambda x: x.get("payment_date") or x.get("txn_payment_date") or ""         # noqa: E731
++        left = lambda x: sum(a for g, rc, a in self.adj.get(x["line_key"], []) if g == "PR" and rc in SNB_SHARE)        # noqa: E731
++        gone: dict[tuple, int | None] = {}      # service -> the patient of its void line
 +        for k, e in ema.items():
 +            if k in cands and e["charges"] <= 0:
 +                r = self.conn.execute("SELECT person, first_charge_posted FROM ema_lines WHERE link = ? AND svc = ? AND cpt = ?",
@@ -41,60 +45,69 @@ index 8a9c854a121c8dd968b8eceb2499eda50681d5c7..6dba283ba63cac4c8e495c37eb1d3e88
 +                    gone[k] = r[0]
 +        if not gone:
 +            return set()
-+        # the remittances' lines of those days, by bill, date and code (the code paid, and the code billed)
 +        days = {k[1] for k in gone}
-+        told: dict[tuple, list] = defaultdict(list)
++        told: dict[tuple, list] = defaultdict(list)     # (bill, date, code paid or billed) -> the remittances' lines
 +        for x in self.lines:
-+            if x.get("service_date") in days:
++            if x.get("service_date") in days and x.get("patient_control_number"):
 +                for c in {x.get("procedure_code"), x.get("original_procedure_code")}:
 +                    told[(er.bill_of_claim(x["patient_control_number"]), x["service_date"], c)].append(x)
-+        read = {(e["link"], k[1], e.get("cpt") or k[2]) for k, e in ema.items()}     # an EMA line a service reads is its own
++        read = {(e["link"], k[1], e.get("cpt") or k[2]) for k, e in ema.items()}        # each service's own EMA line
 +        void: set[tuple] = set()
 +        for k in sorted(gone):
 +            e, l = ema[k], cands[k]
-+            own = lambda key: [x for x in told.get(key, ()) if ec._same_payer(x.get("payer_group"), l.get("payer_group"))]  # noqa: E731, B023
-+            paid = sum(x.get("paid_cents") or 0 for x in own(k))
++            first = lambda x: ec._same_payer(x.get("payer_group"), l.get("payer_group"))        # noqa: B023,E731
++            mine = {x["line_key"]: int(x.get("paid_cents") or 0) for x in told[k] if first(x)}
++            paid = sum(mine.values())
 +            codes = sorted({e.get("cpt") or k[2], l.get("procedure_code") or k[2]})
-+            same, moved = [], []
++            same, moved = [], []                # (EMA claim, code, its other remittance lines): the bill's own, the patient's
 +            for lk, cpt, ins, grp, bill, conflict in self.conn.execute(
 +                    f"""SELECT l.link, l.cpt, COALESCE(l.ins_paid, 0), l.payer_group, m.bill, COALESCE(m.conflict, 0)
 +                        FROM ema_lines l LEFT JOIN ema_link_map m ON m.link = l.link
 +                        WHERE (l.person = ? OR l.link IN (SELECT o.link FROM ema_link_map o WHERE o.bill = ? AND COALESCE(o.conflict, 0) = 0))
 +                          AND l.svc = ? AND l.cpt IN ({','.join('?' * len(codes))}) AND COALESCE(l.charges, 0) > 0
 +                          AND COALESCE(l.facility, 0) = 0 ORDER BY l.link, l.cpt""", (gone[k], k[0], k[1], *codes)).fetchall():
-+                if (lk, k[1], cpt) in read or not ec._same_payer(grp, e["payer_group"]):
-+                    continue
++                own = [x for x in told.get((bill, k[1], cpt), ()) if x["line_key"] not in mine]
++                if (lk, k[1], cpt) in read or not ec._same_payer(grp, e["payer_group"]) \
++                        or any(first(x) and ((x.get("paid_cents") or 0) > 0 or left(x) > 0) for x in own):
++                    continue                    # another service's line, another payer's, or one the first payer answered itself
 +                if bill == k[0] and not conflict:
-+                    same.append((lk, cpt))
-+                elif paid > 0 and ins == paid and not any(
-+                        (x.get("paid_cents") or 0) > 0
-+                        or sum(a for g, rc, a in self.adj.get(x["line_key"], []) if g == "PR" and rc in SNB_SHARE) > 0
-+                        for x in own((bill, k[1], cpt))):
-+                    moved.append((lk, cpt))
-+            lk, cpt = same[0] if same else moved[0] if len(moved) == 1 else (None, None)
-+            new = self._snb_ema_line_of(lk, (k[0], k[1], cpt)) if lk is not None else None
++                    same.append((lk, cpt, []))  # the bill's own remittances are read already
++                elif paid > 0 and ins == paid:
++                    moved.append((lk, cpt, [x for x in own if not first(x)] if bill != k[0] else []))
++            new = None
++            for lk, cpt, theirs in same or (moved if len(moved) == 1 else ()):
++                new = self._snb_ema_line_of(lk, (k[0], k[1], cpt))
++                if new is not None:
++                    break
 +            if new is None:
 +                void.add(k)
 +                continue
 +            posts = self._snb_second_postings(new, (k[0], k[1], cpt))
-+            new.update(cpt=cpt, entered_again=True, other_paid=max(e["other_paid"], sum(p[4] for p in posts if p[4] > 0)),
-+                       answers=sorted(e["answers"] + self._snb_answers_on(lk, k[1], cpt, new["payer_group"])))
++            new.update(cpt=cpt, entered_again=lk != e["link"], other_paid=max(e["other_paid"], sum(p[4] for p in posts if p[4] > 0)),
++                       answers=sorted(self._snb_answers_on(lk, k[1], cpt, new["payer_group"])))
 +            read.add((lk, k[1], cpt))
 +            ema[k] = new
++            seconds[k].extend(theirs)
++            if k not in other_paid and any((self.standing.get(x["line_key"]) or 0) > 0 or at(x) >= at(l)
++                                           or x.get("claim_status_code") in ("2", "3", "20", "21", "22") for x in theirs):
++                other_paid.add(k)
++                self.ema_counts["snb_second_answered_835"] += 1
++                self.ema_counts["snb_second_answered_835_cents"] += max(0, left(l))
++                self._retire(_fid("SECONDARY_NOT_BILLED", l["line_key"]), "snb_second_answered_835")
 +        return void
 +
      def _snb_paid_by_account(self, lines: dict, cands: dict) -> int:
          """Sweep fix 2, P3 (88ee2d4d, 7932af81, 149864c0): a release that read PR-2 (or PR-1) alone as the patient's share
          raised a SECONDARY_NOT_BILLED item for a line whose 835 set that share off at once with PR-187 (the patient's
-@@ -15667,6 +15744,7 @@ class Detector:
+@@ -15667,6 +15757,7 @@ class Detector:
              return
          ema = self._ema_lines_for(keys)
          groups: dict[str, tuple] = {}
-+        void = self._snb_voided(ema, cands)     # EMA voided the claim; one it entered again is read from its new claim
++        void = self._snb_voided(ema, cands, seconds, other_paid)    # a claim EMA voided; one entered again is read from there
          boxes = (self._ema_step("freshness", ec.freshness, self.conn, self.today) or {}).get("boxes") or []
          for key in keys:
              e = ema.get(key)
-@@ -15749,6 +15827,16 @@ class Detector:
+@@ -15749,6 +15840,16 @@ class Detector:
                  wrote_off = bal <= 100
                  if not wrote_off:
                      owed = min(owed, bal)
@@ -111,7 +124,7 @@ index 8a9c854a121c8dd968b8eceb2499eda50681d5c7..6dba283ba63cac4c8e495c37eb1d3e88
              if crossed and (_days_between(paid_on, self.today) or 0) < 45:
                  continue                    # forwarded by the first payer: its usual time has not passed yet
              rule = filing_rule(sgrp, skind, payer_name=sec)
-@@ -15777,6 +15865,8 @@ class Detector:
+@@ -15777,6 +15878,8 @@ class Detector:
                    "ema_line_on_file": bool(e),
                    "basis": ("the patient's share the first payer left, less what the patient paid, at most EMA's balance" if e else
                              "the patient's share the first payer left (EMA's line is not on file yet: what the patient paid is not known)")}

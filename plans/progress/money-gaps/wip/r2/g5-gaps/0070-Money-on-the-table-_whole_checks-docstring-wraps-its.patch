@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 02:35:46 +0000
+Subject: [PATCH 70/91] Money on the table: _whole_checks' docstring wraps its
+ last sentence (NP7, second review nit)
+
+The second review noted a docstring line of about 147 characters (the
+"Returns" sentence of _whole_checks). It is wrapped like the rest. Words only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ remitwatch/selfcheck.py | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 54bc5a21739840d2219dbff77a9ca2942803fba1..b35ccb47bac52276a271bc1b45727d4670a461bc 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -7189,9 +7189,9 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+     split over two 835s), or EMA's money for the check was first posted more than 3 days before its first 835 that stays
+     was paid: that posting is an older payment's, made in the span, and the 835s left out that it can be (paid in the 45
+     days before it) stay. A remittance that moved no money (`info`, NP8 (3)) is no part of any check: what it reports paid
+-    never came, so it would make the check look short. Returns ({payment: its check's key}, {check's key (number, payer group): {'paid', 'posted',
+-    'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment with no check number has no
+-    check."""
++    never came, so it would make the check look short. Returns ({payment: its check's key}, {check's key (number, payer
++    group): {'paid', 'posted', 'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment with
++    no check number has no check."""
+     from . import ema_reports as er
+     from .ema_checks import DIFF_MIN, MISNUMBER_BEFORE, UNPOSTED_POSTED, _family, _trace_fees, payment_shortfalls
+     from .ema_ledger import check_key
+-- 
+2.43.0
+

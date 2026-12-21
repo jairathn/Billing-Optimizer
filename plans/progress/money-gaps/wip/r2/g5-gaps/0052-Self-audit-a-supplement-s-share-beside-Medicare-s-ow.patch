@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 03:52:18 +0000
+Subject: [PATCH 52/91] Self-audit: a supplement's share beside Medicare's own
+ part payment counts as detection counts it (gate N3)
+
+What the owner saw: Medicare denied a visit (CO-16), then paid part of it ($40 of the $50 it allowed, PR-2 $10) and
+the supplement paid that $10 (OA-23, claim status 1 or 2). Detection lists the denial "Partly paid" at $40: the
+supplement's share never counts toward settling it. The weekly self-audit added every payer's money, so while Medicare
+allowed 50 to 62.5 percent of the usual amount, Medicare's payment and the share reached half of $90 together and the
+audit left the line out as settled: the $40 the item listed was in no figure of the 95 and 95. Already so on the base
+for status 2; 85590167 named it.
+
+The rule now (selfcheck._cov_denials, _shares_beside): where the denying payer has money of its own on the service,
+another payer's share (sent as secondary, or after the first payer's answer with CARC 22 or 23) counts toward settling
+the denial only when it reaches half of the usual amount on its own, as detection closes it. Otherwise the line is
+worth what the denying payer's payment and the patient's share leave, the item's own size: the audit finds the line
+held at the item's dollars ($40, $35, $45 and $52.50 in the tests; the last was listed before at $45). Unchanged: the
+share alone (no money of Medicare's), counted at Medicare's 80 percent as detection sizes it; a share of half or more,
+and Medicare's own payment of its 80 percent, which settle it. docs/OPERATIONS.md says so.
+
+Tests on the file store, the compact store and the image: 24 cases fail without the fix; 9 guards pass with and
+without it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                   |  5 ++-
+ remitwatch/selfcheck.py              | 29 +++++++++++++-
+ tests/test_detect_more_money_gaps.py | 60 ++++++++++++++++++++++++++++
+ 3 files changed, 91 insertions(+), 3 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 3982e0a31e195dbbf8d8de2abb80f3ad13df76e5..eb939e112a98a1f3887fc508c8d2a3923701d9f6 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -754,7 +754,10 @@ dropped.
+   than those answers allow (a second lesion denied as the first's duplicate). What came back and what a later answer
+   put on the patient (a claim sent again and allowed: part paid, the rest on the deductible) settle it together at 80%
+   of the usual amount; short of that, it is worth what both leave of the usual amount, as the patient's share is never
+-  the payer's money. EMA's automatic write-off is read the same way: its reasons as a denial's (a line with only
++  the payer's money. Where the denying payer paid part of it since, another payer's share of the patient's part (sent
++  as secondary, or after the first payer's answer with reason 22 or 23, as a supplement sends it) counts toward
++  settling it only when that share reaches half of the usual amount on its own, as the item reads it: otherwise the
++  line is worth what the denying payer's payment and the patient's share leave. EMA's automatic write-off is read the same way: its reasons as a denial's (a line with only
+   routine reasons, CO-42 or B6, is no denial), what the payer put on the patient's share (the 835's, or what EMA's
+   allowed amount leaves beyond the insurance money) settles it with what came in, and a line whose charge EMA reversed
+   (a claim voided) is no money. A second payer's denial of the share the first payer left it (CO-16, information
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index fea145b1d279cec75d9a56c482231bf43fa33663..37cb8a281b29a3b49f0661e21d4291d8db3bbe17 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6112,7 +6112,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     (nothing paid, a denial reason other than the routine ones, the reporting code 246 and the money for a next payer,
+     209; on the line, or written at the claim's level for a line with none of its own; the claim denied as a whole, status
+     4, too), with no money for it since or before from any payer (835 or EMA) reaching half its usual amount, nor that
+-    money and what a later answer moved to the patient reaching 80% of it, not a code the payer never pays (5% of 20
++    money and what a later answer moved to the patient reaching 80% of it (another payer's share beside the denying
++    payer's own money counts only where it reaches half on its own: _shares_beside), not a code the payer never pays (5% of 20
+     answers), worth the usual amount less what came in and what moved to the patient. Each unit
+     the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
+     answer paid on another line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is
+@@ -6203,9 +6204,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+         if not denied:
+             continue                            # only copies of a service the payer's answers allow
+         n_units, charge = len(denied), sum(c for c, _r in denied)
+-        got = max(0, max(r835, int(e.get("ins_paid") or 0)) - same)
+         usual = facts.usual.get((grp, key[2]))
+         exp = usual * n_units if usual else None
++        got = max(0, max(r835, int(e.get("ins_paid") or 0)) - same - _shares_beside(conn, ans, grp, exp))
+         # what came back and what a later answer moved to the patient settle it together at 80% of the usual amount (a
+         # claim sent again, allowed: part paid, the rest on the deductible); half paid settles it alone
+         shared = max(0, moved)
+@@ -6247,6 +6248,30 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+     return out + _second_denials(facts, idx, later, set(latest))
+ 
+ 
++def _shares_beside(conn: sqlite3.Connection, ans: list, grp: str, exp: int | None) -> int:
++    """What other payers paid of a denied service as a second payer's share, beside money of the denying payer's own on
++    it: their answers sent as secondary (claim status 2, 3, 20 or 21) or processed after another payer's (CARC 22 or 23
++    on the line or its claim, as a supplement sends its share with claim status 1). Detection never counts such a share
++    toward settling a denial its payer paid part of (states.paid_proof: the item stays 'Partly paid' for what the
++    payer's own payment and the patient's share leave), unless the share reaches half of the usual amount on its own,
++    which closes it (gate N3: Medicare's $40 of $50 allowed and the supplement's $10 reached half of $90 together, and
++    the audit left out as settled the $40 the item listed). 0 where the denying payer has no money on the service (the
++    share alone, which the audit counts as before: detection sizes that denial at Medicare's 80 percent), where no usual
++    amount is on file, or where the shares reach half of it."""
++    if not exp or sum(int(p or 0) for _d, p, _st, py, cf, _pr, _lk in ans if _group_kind(py, cf)[0] == grp) <= 0:
++        return 0
++    shares = 0
++    for _d, p, st, py, cf, _pr, lk in ans:
++        if not p or _group_kind(py, cf)[0] == grp:
++            continue
++        if st in LATER_ANSWER or (lk and conn.execute(
++                """SELECT 1 FROM adjustments a WHERE a.reason_code IN ('22', '23') AND a.group_code <> 'PR'
++                   AND (a.line_key = ? OR (a.line_key IS NULL AND a.claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)))
++                   LIMIT 1""", (lk, lk)).fetchone()):
++            shares += int(p)
++    return shares if 0 < shares < SETTLED_SHARE * exp else 0
++
++
+ def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
+     """{(bill, date of service, payer group)}: the days a payer answered an office visit billed with modifier 25 (any
+     answer of a remittance not superseded), when G2211 is not paid beside it (Medicare's rule, MLN Matters MM13473, which
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index 753b830b189d64cca6e5eea7d09a9d30bcec3b80..0c9028a53a00b92b0e0843a69fa2a0d458178499 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -1129,6 +1129,66 @@ def test_medicares_part_payment_beside_the_supplements_share_stays_listed_with_e
+     assert failing_checks(det) == []
+ 
+ 
++@pytest.mark.parametrize("status", ["1", "2"], ids=["share_status_1", "share_status_2"])
++@pytest.mark.parametrize("medicare, share, left", [
++    ((40, 50), 10, 4000),           # $40 of the $50 Medicare allowed, the supplement's $10
++    ((44, 55), 11, 3500),
++    ((36, 45), 9, 4500),
++    ((30, 37.5), 7.5, 5250),        # listed before too, at $45: the share counted beside the coinsurance it paid
++], ids=["40_of_50", "44_of_55", "36_of_45", "30_of_37_50"])
++def test_the_self_audit_counts_medicares_part_payment_beside_the_supplements_share_as_detection_lists_it(kind, status, medicare,
++                                                                                                         share, left):
++    """N3 of the gate: Medicare's CO-16 denial, then Medicare paid part of the visit (PR-2 the rest of what it allowed) and
++    the supplement paid that coinsurance (OA-23, claim status 1 or 2). Detection lists the denial 'Partly paid' at what
++    Medicare's payment and the patient's share leave of the usual $90: the supplement's share never counts toward
++    settling it. The weekly self-audit added every payer's money, so while Medicare allowed 50 to 62.5 percent of the
++    usual amount, its payment and the share reached half of $90, and the audit left the line out as settled: the item's
++    money was in no figure. Now the audit leaves the share out too, unless it reaches half on its own, and finds the line
++    held by the item at the item's dollars."""
++    c = kind.conn
++    usual(c, payer=KYM)
++    paid, allowed = medicare
++    remit(c, "2026-09-25", "ZZ00T0141C001", [("99213", 150, 0, [("CO", "16", 150)], SVC)], **KYM)
++    remit(c, "2026-10-20", "ZZ00T0141C002", [("99213", 150, paid, [("PR", "2", round(allowed - paid, 2)), ("CO", "45", round(150 - allowed, 2))],
++                                             SVC, {"allowed": allowed})], **KYM)
++    remit(c, "2026-10-27", "ZZ00T0141C002", [("99213", 150, share, [("OA", "23", 150 - share)], SVC)], status=status, **SUPP)
++    det = _run(kind)
++    assert failing_checks(det) == []
++    c = kind.conn
++    got = items(c, "ZZ00T0141")
++    assert [(i["work_state"], i["status"], i["shortfall_cents"]) for i in got] == [("work_now", "open", left)], got
++    assert audit_line(c, SUPP_KEY) == [("listed", left)]
++
++
++@pytest.mark.parametrize("medicare, share, closed", [
++    ((72, 90), 18, True),           # Medicare's own $72 settles it
++    ((20, 25), 50, True),           # the share of half the $90 or more settles it, as detection closes it
++    (None, 18, False),              # the share alone: Medicare's 80 percent, as detection sizes it
++], ids=["medicare_paid_in_full", "a_share_of_half_or_more", "the_share_alone"])
++def test_the_self_audit_still_counts_a_supplements_share_where_detection_does(kind, medicare, share, closed):
++    """The guards of the rule above: where Medicare paid its 80 percent, or the other payer's share is half the usual
++    amount or more, the line is settled for the audit and detection closes the denial; where only the share came, the
++    audit counts it as before, at Medicare's 80 percent, the item's own size."""
++    c = kind.conn
++    usual(c, payer=KYM)
++    remit(c, "2026-09-25", "ZZ00T0141C001", [("99213", 150, 0, [("CO", "16", 150)], SVC)], **KYM)
++    if medicare:
++        paid, allowed = medicare
++        remit(c, "2026-10-20", "ZZ00T0141C002", [("99213", 150, paid, [("PR", "2", round(allowed - paid, 2)), ("CO", "45", round(150 - allowed, 2))],
++                                                 SVC, {"allowed": allowed})], **KYM)
++    remit(c, "2026-10-27", "ZZ00T0141C002", [("99213", 150, share, [("OA", "23", 150 - share)], SVC)], status="1", **SUPP)
++    det = _run(kind)
++    assert failing_checks(det) == []
++    c = kind.conn
++    got = items(c, "ZZ00T0141")
++    if closed:
++        assert [(i["work_state"], i["status"]) for i in got] == [("done", "resolved")], got
++        assert audit_line(c, SUPP_KEY) == []
++        return
++    assert [(i["work_state"], i["shortfall_cents"]) for i in got] == [("work_now", 7200)], got
++    assert audit_line(c, SUPP_KEY) == [("listed", 7200)]
++
++
+ @pytest.mark.parametrize("medicare_id", ["MCRKY", "MCRKY2"], ids=["its_own_payer_id", "another_of_its_payer_ids"])
+ def test_medicares_own_status_2_answer_under_another_payer_id_is_no_other_payers_coinsurance(kind, medicare_id):
+     """DN2 fourth review (already on the base): K14 read a payment sent with claim status 2 as another payer's coinsurance
+-- 
+2.43.0
+

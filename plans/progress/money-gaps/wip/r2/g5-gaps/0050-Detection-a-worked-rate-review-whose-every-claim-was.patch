@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 03:34:07 +0000
+Subject: [PATCH 50/91] Detection: a worked rate review whose every claim was
+ taken back, with nothing more paid, is not closed as paid (gate N1)
+
+What the biller saw: a person marked a routine-rate review Started or Sent, then the payer took back the payment of
+every claim it listed and paid nothing on them since, or paid them again for less. Detection closed the review as paid
+with $0 recovered and no payment to name. The critical per-run check that every automatic closure carries its proof
+failed on it at every run, so safe mode held every automatic closure of the practice: the review stayed in Work now at
+$50, and the denial the corrected claim had answered stayed Done with $32 "recovered" that the payer had taken back. A
+review marked Lost or Let go read "A later payment was found", though none was. ef188877 fixed only the paid-more case;
+this was already so on the base.
+
+The rule now: when the payer's money on the review's claims did not rise (every claim taken back, none paid more than
+it first was), nothing was recovered and nothing closes the review. It stays as the person left it (Started, Sent,
+Lost or Let go), its claims named as taken back in its evidence, with a note that says so and points to each claim's own
+item. The takeback is worked where the takeback rules put it: the denial the payment answered, listed again with the
+takeback named; a TAKEBACK item per claim; or the payer's new answer, listed short of its rate. A later payment that
+brings more on the claims closes the review as paid with its proof, as before. The run's checks pass and safe mode
+stays off. docs/OPERATIONS.md says so.
+
+Tests: the denial world (Started, Sent, Lost, Let go; nothing paid since, or paid again for less; then paid in full) and a
+review of six ordinary claims all taken back, on the file store, the compact store and the image. 27 cases fail without
+the fix.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_018uFtDwrMPzNudddATuXExN
+---
+ docs/OPERATIONS.md                   |  2 +-
+ remitwatch/detect.py                 | 17 ++++-
+ tests/test_detect_more_money_gaps.py | 92 ++++++++++++++++++++++++++++
+ 3 files changed, 108 insertions(+), 3 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 48808e3f4074d73e62b1b8a6d75f22e2f7f41f8e..495956724fecc4291ca10d987d6af321510e94cf 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1186,7 +1186,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+ 6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
+    share paid back by payer, and the downcoding rate per payer over time.
+ 
+-Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. An answer the payer made after another payer's (reason 22 or 23 on it, as a supplement paying its share with claim status 1 sends), where another payer answered the same service, is a second payer's share and is never called short, as an answer sent as secondary is not. A payer's own answer with reason 23 and no other payer's answer of the service on file is rated as any. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. A claim already past its due date when it is found is not added, as no one-off finding of it would be made. The finding's note says how many lines it leaves out this way. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers. When the payer pays more on every claim of a review you marked Started or Sent, the review closes as paid by itself, with what the payer added recorded as recovered and the newest of those payments (its claim and trace) as its proof; what is still short on a claim is listed on that payment's own item.
++Underpayments (the list on the Contracts & underpayment tab) come in two kinds. A line paid below the payer's own usual rate for that code is its own finding: appeal it like any other. An answer the payer made after another payer's (reason 22 or 23 on it, as a supplement paying its share with claim status 1 sends), where another payer answered the same service, is a second payer's share and is never called short, as an answer sent as secondary is not. A payer's own answer with reason 23 and no other payer's answer of the service on file is rated as any. When the payer paid the same lower amount for the code on five or more lines and the remittances point to a reason (85 percent on PA or NP visits, half for a second procedure that day, mostly the Indiana office, one plan, or a rate change from a date), those lines are one SECOND_RATE finding with the claims listed and the reason. Check it against the contract, then ask the payer once about all of them. Each claim keeps its own filing deadline. A claim already past its due date when it is found is not added, as no one-off finding of it would be made. The finding's note says how many lines it leaves out this way. The row shows the range of dates, and the finding says how many claims are still inside their windows and when the next one closes; start with the patterns where that date is close. Mark it in progress when you ask, and recovered or lost when the payer answers. When the payer pays more on every claim of a review you marked Started or Sent, the review closes as paid by itself, with what the payer added recorded as recovered and the newest of those payments (its claim and trace) as its proof; what is still short on a claim is listed on that payment's own item. When the payer instead takes back the payment of every claim of the review and pays no more on any of them than it first did, nothing was recovered and the review is not closed: it stays as you marked it, with a note saying so, and each takeback is worked on the claim's own item.
+ 
+ Contract findings (Anthem commercial visits at 59 to 72 percent of Medicare, Medicare Advantage below Medicare) and payment fees go to the practice administrator, not the billers.
+ 
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 38846cd32de70c540b4cc1fe54812ac80803fc42..b594c2153627780f370dce3ee5286b607d0789e8 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -5875,14 +5875,27 @@ class Detector:
+ 
+     def _emit_pattern_settled(self, kp: tuple, lines: list, left: list, w: dict) -> None:
+         """A worked routine-rate review every claim of which the payer took back or paid more since: listed closed, the
+-        claims named (evidence left), its recovery what the payer's money on them rose by (never below zero), as a
+-        repricing request whose every claim was repriced is (emit_old_schedules)."""
++        claims named (evidence left), its recovery what the payer's money on them rose by, as a repricing request whose
++        every claim was repriced is (emit_old_schedules). Where that money did not rise (every claim taken back, none paid
++        more than it first was) nothing was recovered: the review is not closed and keeps the person's status, its hint
++        saying so."""
+         self._emit_pattern(kp, lines, w.get("usual_cents"), w.get("note") or "", w.get("continues"), left=left)
+         f = self.findings.get(_fid("SECOND_RATE", *kp))
+         if f is None:
+             return
+         paid = {l["line_key"]: l.get("paid_cents") or 0 for l in lines}
+         back = sum(max(int(x[4] or 0) - paid.get(x[3], 0), 0) for x in left)
++        if back <= 0:
++            # every claim was taken back (in full or in part) and none pays more than it first did: nothing was recovered,
++            # so nothing closes it (a closure would name no payment: selfcheck.has_proof failed on it every run and held
++            # every automatic closure of the practice, gate N1). It stays as the person left it, its claims named as taken
++            # back (evidence left); each takeback is worked on its own item (the denial it answered, a TAKEBACK item, or the
++            # payer's new answer)
++            words = ("Every claim of this review was taken back since, and the payer pays no more on any of them than it first "
++                     "did. Nothing was recovered, so it was not closed. Each claim's own item shows what the payer did: check "
++                     "there before asking the payer about this review")
++            f["hint"] = words + (f". {f['hint']}" if f.get("hint") else "")
++            return
+         when = max((e[0] for l in lines for e in self._events_of((bill_of(l.get("patient_control_number")), l.get("procedure_code"),
+                                                                     l.get("service_date"))) if e[0]), default=None)
+         note = (f"Every claim of this review was answered again since: {sum(1 for x in left if x[2] == 'paid more since')} paid more, "
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index de37a4e72456cfb7995bdecdd7bd0e26a1be797c..fe61f2d21b5e5a2a998e0e47906b14189d0f231f 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -678,6 +678,98 @@ def test_a_worked_review_whose_claims_were_all_paid_more_since_closes_with_its_p
+     assert open_ == [("UNDERPAID_VS_OWN_RATE", rest)], open_
+ 
+ 
++TAKEN_BACK_HINT = ("Every claim of this review was taken back since, and the payer pays no more on any of them than it first did. "
++                   "Nothing was recovered, so it was not closed. Each claim's own item shows what the payer did: check there before "
++                   "asking the payer about this review")
++
++
++@pytest.mark.parametrize("status, state", [("in_progress", "work_now"), ("appealed", "waiting"), ("lost", "accepted"),
++                                           ("dismissed", "accepted")], ids=["started", "sent", "lost", "let_go"])
++@pytest.mark.parametrize("repaid", [None, 20], ids=["nothing_paid_since", "paid_again_less"])
++def test_a_worked_review_whose_claims_were_all_taken_back_stays_as_the_person_left_it(kind, status, state, repaid):
++    """N1 of the gate (a problem already on the base): a person works the routine-rate review that lists the corrected
++    claim C002 ($32 of $40 allowed, the denial closed on it), then the payer takes C002's payment back (claim status 22)
++    and pays nothing on it since, or pays it again for less ($20 of $25 allowed). Every claim of the review left it as
++    taken back, so detection closed it as paid (_emit_pattern_settled) with $0 recovered and no payment to name: the
++    critical per-run check that every automatic closure carries its proof failed on every run, and safe mode held every
++    automatic closure of the practice. The review kept its $50 in Work now, and the denial C001 stayed Done with $32
++    'recovered' that the payer had taken back. A review marked Lost or Let go read 'A later payment was found', though
++    none was. Nothing was recovered, so nothing closes: the review stays as the person left it, with a note that its
++    claims were taken back. The checks pass. The takeback is worked where the takeback rules put it: the denial, listed
++    again with the takeback named, or the payer's new answer, listed short of its rate. A payment that brings more on
++    the claim since closes the review as paid with its proof, as before."""
++    _lk, paid = _paid_in_a_review(kind.conn, "routine", 40)
++    detect(kind)
++    c = kind.conn
++    fid = c.execute("SELECT finding_id FROM findings WHERE signal = 'SECOND_RATE' AND COALESCE(stale, 0) = 0").fetchone()[0]
++    assert actions.apply_status(c, fid, status, notes="Raised with the payer's representative", actor="tester")
++    c.commit()
++    remit(c, "2026-11-10", "ZZ00T0118C002", [("99213", -150, -paid, [("PR", "2", -8), ("CO", "45", -110)], SVC, {"allowed": -40})],
++          status="22", **TC)
++    if repaid:
++        remit(c, "2026-11-12", "ZZ00T0118C002", [("99213", 150, repaid, [("PR", "2", 5), ("CO", "45", 125)], SVC, {"allowed": 25})], **TC)
++    for day in ("2026-11-23", "2026-11-24"):
++        det = _run(kind, today=day)
++        assert failing_checks(det) == [], day
++        assert not (det.selfcheck.get("safe_mode") or {}).get("on"), det.selfcheck.get("safe_mode")
++    c = kind.conn
++    row = c.execute("""SELECT status, work_state, shortfall_cents, recovered_cents, auto_note, hint, evidence FROM findings
++                       WHERE finding_id = ? AND COALESCE(stale, 0) = 0""", (fid,)).fetchone()
++    assert row is not None
++    st, ws, short, rec, auto_note, hint, ev = row = tuple(row)
++    assert (st, ws, short, rec, auto_note, hint) == (status, state, 5000, None, None, TAKEN_BACK_HINT), row
++    ev = json.loads(ev)
++    assert "paid_later" not in ev and [x[2] for x in ev["left"]] == ["taken back"], ev
++    got = {(r[0], r[1]): r[2:] for r in c.execute("""SELECT signal, patient_control_number, work_state, status, shortfall_cents, hint
++                                                     FROM findings WHERE patient_control_number LIKE 'ZZ00T0118%'
++                                                     AND COALESCE(stale, 0) = 0""")}
++    if repaid is None:
++        # the denial carries the service again, the takeback named on it
++        ws_d, st_d, _short_d, hint_d = got[("DENIED_MISSING_INFO", "ZZ00T0118C001")]
++        assert (ws_d, st_d) == ("work_now", "open") and hint_d.endswith("then taken back by Testcare Health on 2026-11-10: this "
++                                                                         "denial stands"), got
++        assert len(got) == 1, got
++    else:
++        # the payer's new answer, $25 allowed of its usual $90, is listed short of its rate
++        assert got[("UNDERPAID_VS_OWN_RATE", "ZZ00T0118C002")][:3] == ("work_now", "open", 6500), got
++    # the payer pays the claim at its usual rate since: the review closes as paid, with that payment as its proof
++    remit(c, "2026-12-01", "ZZ00T0118C002", [("99213", 150, 72, [("PR", "2", 18), ("CO", "45", 60)], SVC, {"allowed": 90})], **TC)
++    det = _run(kind, today="2026-12-03")
++    assert failing_checks(det) == []
++    c = kind.conn
++    st, rec, ev = c.execute("SELECT status, recovered_cents, evidence FROM findings WHERE finding_id = ?", (fid,)).fetchone()
++    if status in ("lost", "dismissed"):
++        assert (st, rec) == (status, None), (st, rec)       # a person's decision stands
++        return
++    pl = json.loads(ev)["paid_later"]
++    assert (st, pl["claim"], pl["payment_date"]) == ("resolved", "ZZ00T0118C002", "2026-12-01") and rec > 0 and pl["trace"], (st, rec, pl)
++
++
++def test_a_sent_review_whose_six_claims_were_all_taken_back_stays_sent_beside_their_takebacks(kind):
++    """N1 of the gate in a review of ordinary claims: TESTCARE HEALTH paid six visits at its routine $40 (its usual is $90),
++    one review of $300 a person marked Sent. The payer then took back all six payments and paid nothing since. Before,
++    the review closed as paid with $0 recovered and no payment to name, and safe mode held the practice's closures. Now
++    it stays Sent, with the note, and each takeback is its own item at what the payer took back."""
++    c = kind.conn
++    _visits(c, 90, 24, 800)
++    _visits(c, 40, 6, 850, svc="2026-09-01", paid_on="2026-09-05")
++    detect(kind)
++    c = kind.conn
++    fid, short = c.execute("SELECT finding_id, shortfall_cents FROM findings WHERE signal = 'SECOND_RATE' AND COALESCE(stale, 0) = 0").fetchone()
++    assert short == 30000
++    assert actions.apply_status(c, fid, "appealed", notes="Asked the payer to reprice", actor="tester")
++    c.commit()
++    for i in range(6):
++        remit(c, "2026-11-10", f"ZZ00T{850 + i:04d}C001", [("99213", -150, -32, [("PR", "2", -8), ("CO", "45", -110)], "2026-09-01",
++                                                          {"allowed": -40})], status="22", **TC)
++    det = _run(kind, today="2026-11-23")
++    assert failing_checks(det) == []
++    c = kind.conn
++    got = sorted(tuple(r) for r in c.execute("""SELECT signal, work_state, status, shortfall_cents, hint FROM findings
++                                                WHERE category <> 'info' AND COALESCE(stale, 0) = 0"""))
++    assert got == [("SECOND_RATE", "waiting", "appealed", 30000, TAKEN_BACK_HINT)] + [("TAKEBACK", "work_now", "open", 3200, None)] * 6, got
++
++
+ # ------------------------------------------- DN2 second review: a supplement's share sent with claim status 1 is no first payer
+ KYM = dict(payer="KY MEDICARE", payer_id="MCRKY", cfi="MB")         # tests/test_fx_ledger.py's invented Medicare
+ SUPP = dict(payer="TESTGAP SUPPLEMENT", payer_id="TGAP1")           # ... and its invented supplement (a group of many payers)
+-- 
+2.43.0
+
