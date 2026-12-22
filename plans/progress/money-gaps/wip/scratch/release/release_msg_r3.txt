@@ -1,0 +1,25 @@
+Release 3: the owner's eight answers of 22 December [skip ci]
+
+What a biller sees that is new:
+- Kentucky Medicaid takebacks stay on the list 12 months: past the 30 days to dispute, a corrected or new claim can still go in.
+- Payments 3 to 5 percent short of the payer's usual amount are listed, from $1. Only where nothing else paid the rest (the payer's
+  later answers, a second insurer, the patient, the claim's other lines, EMA's postings), only for what is still missing, and only
+  where the usual amount is certain to be the price of that plan and that day.
+- Part of a paid line cut as "bundled" is an item of its own: what was cut, for which service of that day, why it looks like an
+  ordinary write-down and is not one, when it is right, and what the claim lacked.
+- A Medicaid missing-referral denial whose plan has few payments that disagree is sized at their middle.
+- One floor of $1 everywhere, so small amounts are listed too. A denial asks for the part refused, never for the whole visit.
+- A bill the first insurer put wholly on the patient, with a second insurer on file that never answered, is listed, ranked by what that
+  second insurer did before. A second insurer's refusal of the whole claim is one item, at the share it was billed for.
+- A takeback already repaid, netted or worked is no item twice; a visit no longer closes as paid on a payment the payer has since taken
+  back.
+- A payer that refused a claim whole and paid it later no longer freezes the lists: the closing had no proof, and the self-check held
+  every change from that run on.
+A copy refused as a duplicate (CO-18) still opens no new window (tests hold it). docs/SERVER_RUNBOOK.md says how to turn the Vercel
+site off; nothing is turned off by this release.
+
+The weekly check has a rule of its own for each answer, so the lists and the check can be compared. GitHub's test run no longer starts
+by itself: the suite runs before a release, and a person can start it by hand.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

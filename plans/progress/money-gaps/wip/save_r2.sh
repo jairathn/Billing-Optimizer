@@ -40,16 +40,21 @@ restore() {
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 SCRATCH=(':(exclude)tests/test_scratch_*' ':(exclude)*.keep')
-for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages q-owner q-small q-cuts q-short q-second; do
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages q-owner q-small q-cuts q-short q-second im-0 im-1 im-2 im-4 im-5 im-6 im-7; do
   w="$WT/$name"; d="$HERE/$name"
-  case "$name" in r3-*) BASE=$BASE_R3 ;; q-*) BASE=$BASE_Q ;; *) BASE=$BASE_R2 ;; esac
+  case "$name" in r3-*) BASE=$BASE_R3 ;; q-*|im-*) BASE=$BASE_Q ;; *) BASE=$BASE_R2 ;; esac
   if [ ! -d "$w" ]; then echo "$name: no worktree, left as it is"; continue; fi
   # q-owner's builders (22 Dec): q-owner takes their commits in as they come, so each is saved as what q-owner lacks
   not=(); from=$BASE
-  case "$name" in q-owner) ;; q-*) not=(^q-owner); from=$(git -C "$w" merge-base q-owner HEAD) ;; esac
+  # (the insurer map's units, im-*: im-0 is the map's own branch, made on q-owner, and takes the other units in the same way)
+  case "$name" in
+    q-owner) ;;
+    q-*|im-0) not=(^q-owner); from=$(git -C "$w" merge-base q-owner HEAD) ;;
+    im-*) not=(^q-owner ^im-0); from=$(git -C "$w" merge-base im-0 HEAD) ;;
+  esac
   n=$(git -C "$w" rev-list --count "$BASE"..HEAD "${not[@]}")
   tmp=$(mktemp -d "$HERE/.save.XXXXXX")
-  if [ "$name" = m-r2 ] || [ "$name" = r2-next ] || [ "$name" = sim-r2 ] || [ "$name" = r2-fast ] || [[ "$name" = q-* ]]; then
+  if [ "$name" = m-r2 ] || [ "$name" = r2-next ] || [ "$name" = sim-r2 ] || [ "$name" = r2-fast ] || [[ "$name" = q-* ]] || [[ "$name" = im-* ]]; then
     # merge commits do not survive format-patch: keep the branch as a bundle, with its whole diff and its messages as text
     # (what the privacy checks read; the merged branches' own commits are saved in their own folders)
     if [ "$n" != 0 ]; then

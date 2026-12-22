@@ -1,0 +1,56 @@
+f34440ce9788f02a0b0c5302d9f6d6166d283ab6 c69bcc4fb67fd7d289692bc4bf04a770a9f71189 c2c07c8be72e6e4dd12abe7958b67973fdb6b93b
+Take in the finished code of release 3 [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c69bcc4fb67fd7d289692bc4bf04a770a9f71189 164b68e0b7be5d1eb1b4a393662bbd05cf4847a0
+The insurer map's practice can judge a build and any request, and says what a wrong request gets [skip ci]
+
+wrong_rows says where the tables a build made differ from the practice's own, whatever numbers and keys the build used. Any
+request on the practice now has an expected answer: a missing plan or code and a value that is no choice are refused in a
+sentence, and a code never billed is an answer with empty lists.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+164b68e0b7be5d1eb1b4a393662bbd05cf4847a0 ee60cbb8eed4b29a3c3ae2bce95963037d4bbc54
+The insurer map's invented practice: its rows ready made, and what every request should answer for it [skip ci]
+
+write_rows puts the map's tables, and the rows a reader looks up beside them, into a store of either kind. answers() works out
+each answer from the practice's own tables by plain arithmetic, tests/imap_answers.json is that written down, and the tests hold
+the file, the shapes, the rows and detection's own reading of the remittances to each other.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ee60cbb8eed4b29a3c3ae2bce95963037d4bbc54 1161eb42d409bbdf4ea18ac9e4bd6d2888a54700
+The insurer map's answers say what each figure is, down to ties, order and what is left empty [skip ci]
+
+The shapes six parts start from now also say how a middle half is taken, which lines the clinician table and the line list
+count, what a meeting sheet leaves out, and what a plan is told when less than half of its services could be compared.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1161eb42d409bbdf4ea18ac9e4bd6d2888a54700 9a245e8b568eaa2995ec057378694b8649eb4399
+The insurer map's invented practice, as remittances: detection reads every line as its tables say [skip ci]
+
+One practice for every part of the insurer map: 860 lines, 19 plans, two offices, two physicians, a PA and lines that name
+nobody. A detection run on it, on both kinds of store, gives each line the plan, price list, price, clinician and office
+its tables say.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9a245e8b568eaa2995ec057378694b8649eb4399 38f81708a5191e36cb7c88dde1437372562b7998
+The insurer map's frame: its tables, numbers, keyed ids and the shape of every answer [skip ci]
+
+remitwatch/insurer_map.py is what the parts of the Insurers page will agree on: the imap_ tables
+(the server's store only), what a figure needs before it is shown, whether the map is there or has
+to be made, ids an address may hold, and every field of every answer with its type, its unit and
+when it is null. Nothing calls it yet and refresh only makes the tables.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

@@ -19,8 +19,8 @@ session reads this block, then `plans/progress/money-gaps.md` on the work branch
 1. Kentucky Medicaid takebacks stay on the list 12 months: "yes". The item says both windows: dispute it within 30 days, or send a
    corrected or new claim within 12 months of the service. Past the first, only the second.
 2. List payments 3 to 5 percent short: "Yes but make sure 100% they haven't been paid elsewhere like patient portion secondary insurance
-   etc". Listed from 3 percent and $1. An item closes where the payer's own later money, or every payer's and the patient's together, reach
-   what the service is worth.
+   etc". Listed from 3 percent and $1. Everybody's money on the service counts (the payer's later answers, the next insurers, the patient,
+   the claim's other lines of the code): the item closes where it reaches what the service is worth, else it asks only for the rest.
 3. "Bundled" cuts on lines paid in part: "Yes and explain the cuts clearly for a biller to read it and not think it was just "fine"".
    A new item (BUNDLED_IN_PART, remitwatch/part_cut.py): what was cut, for which service of that day, why it looks like an ordinary
    write-down, when it is right, and which modifier the claim lacked. A person reads the visit note before anything is sent.
@@ -40,8 +40,11 @@ session reads this block, then `plans/progress/money-gaps.md` on the work branch
 - An earlier note said 24 of the lines missed waited on question 2. They did not: 20 were mistakes of the weekly check itself (fixed), 3
   were payments 3 to 4.4 percent short ($66) and one a bundled cut ($130).
 
-**The review:** four readers who tried to refute the answers found 48 problems, and one more read the fixes together. All that can
-meet a real claim were fixed, each with a test. Known and left, each named here so that nobody finds it as a surprise:
+**The review:** four readers who tried to refute the answers found 48 problems, and one more read the fixes together and found nine. All that
+can meet a real claim were fixed, each with a test. The worst was older than this release: when a payer refused a claim whole, naming no
+service, and paid it later, the item closed on a bare date, the self-check found no proof (`closure_proof`) and held the whole list from
+that run on. A closing now names its payment. If the server's list had stopped changing before this release, look for that check in its
+runs first; the release's first run lets it go. Known and left, each named here so that nobody finds it as a surprise:
 {v['LIMITS']}
 
 **The checks:** {v['CHECKS']}
@@ -51,14 +54,16 @@ limit. The suite runs in the session's own container before each release (CLAUDE
 GitHub's: what is on main is what runs, so nothing goes to main before every check passed.
 
 **Next, in this order:**
-- The insurer map's own pages (the owner, 22 Dec: "We have to move on to the insurer map soon"). Its first part, the rates by product
-  and plan, has been live since 8 Dec (plans/progress/insurer-map.md). It needs the fee schedules of the practice's payer contracts from
-  the owner; until they come, the pages show what each plan really pays.
+- The insurer map's own pages (the owner, 22 Dec: "We have to move on to the insurer map soon"). They are designed: on the work branch,
+  `plans/progress/insurer-map-pages.md` (what each page shows, the tables, the units to build and their tests), and their building has begun
+  there. The map's first part, the rates by product and plan, has been live since 8 Dec (plans/progress/insurer-map.md). The fee schedules
+  of the practice's payer contracts come from the owner later; until then the pages show what each plan really pays.
 - Payments a payer took back in part (a repricing, by an entry at the end of a remittance): counted on the Data tab, on no list. On the
   private copy 54 payments, $3,242; 16 of them are now below the payer's usual amount, by $1,340. The owner's fifth answer covers them.
 - The lines the weekly check still counts as missed ({v['MISSED']} on the private copy): scattered, most for a reason of their own. The
   largest group is 15 G6001 lines of one Medicare Advantage plan that wanted a prior authorization (it paid that code almost never, so
   the check puts no dollars on them).
+- Payments of several units on one line, never compared with the usual amount (the known limits above).
 - When the owner says the Vercel site is off: take its parts out of the code, the tests and the documents.
 - The list "Left, and known" of the block below still stands, but for what the answers above changed.
 

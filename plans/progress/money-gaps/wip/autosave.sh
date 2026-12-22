@@ -66,6 +66,12 @@ public |= {t.lower() for t in re.findall(r"[A-Za-z0-9]{5,}", subprocess.run(["gi
 for f in glob.glob(".claude/worktrees/*/tests/*.py"):
     try: allow |= set(re.findall(r"\b20(?:2[4-7])(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b", open(f, encoding="utf-8", errors="ignore").read()))
     except OSError: pass
+# the insurer map'"'"'s invented practice holds amounts in cents and ids of its own that are long numbers (the comparison with
+# the store'"'"'s own ids below reads them all the same)
+for f in glob.glob(".claude/worktrees/im-*/tests/*"):
+    try: t = open(f, encoding="utf-8", errors="ignore").read()
+    except OSError: continue
+    allow |= set(re.findall(r"\b\d{7,}\b" if "/imap_" in f else r"\b\d{7,8}\b", t)) if "im" in os.path.basename(f) or "insurer" in f else set()
 hit = digits = 0
 for line in sys.stdin:
     if not line.startswith("+") or line.startswith("+++"): continue

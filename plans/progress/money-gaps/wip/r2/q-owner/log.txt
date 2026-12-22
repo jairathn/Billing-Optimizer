@@ -1,3 +1,38 @@
+1b76351b6db6e66e595def5f9066da09a41cf992 c2c07c8be72e6e4dd12abe7958b67973fdb6b93b
+Two tests of the weekly check follow the rule: a short payment is only what is still missing [skip ci]
+
+Another payer's $12, or the patient's $10, on a payment $20 short leaves $8, or $10: what the item asks for and what the check counts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c2c07c8be72e6e4dd12abe7958b67973fdb6b93b 181bac56aac5a518e90d5606b1b300b9842babf3
+A line denied for authorization with a small part cut as bundled is one denial for all that is missing [skip ci]
+
+Allowed $2.00 of a usual $240.00, $233.00 of it denied (CO-197) and $5.00 cut as bundled: the cut's item took the denial's place and
+asked for the $5.00, and the $233.00 was on no list. A larger cut keeps the item, for the same whole amount.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+181bac56aac5a518e90d5606b1b300b9842babf3 838f62d433b88fefb772b117bd52b1dadcfe25a2 1f6cf39ae9d6a260442d0d6ed7b191cfa2ae8e5d
+Merge branch 'q-cuts' into q-owner
+
+838f62d433b88fefb772b117bd52b1dadcfe25a2 9c07eeceb4c9ed331c7280f19a28afb1964129ca f75bf06a8f895112479e82f398aebd1ad323f68a
+Merge branch 'q-short' into q-owner
+
+f75bf06a8f895112479e82f398aebd1ad323f68a 91fe68ecdafca156084bdf680db91c1c43c5ab2e
+A short payment counts everybody's money on the service, and asks only for what is still missing [skip ci]
+
+- The next insurer's payment beyond the share left to it, with the copay it leaves; EMA's insurance and patient money once the line is
+  closed; a second plan with the same payer; and what the payer allowed above its usual amount on another of the claim's lines of the
+  code. The lines of one code on a claim are weighed together. Under 3 percent or $1 left the item closes, else it asks for the rest.
+- A line a modifier prices apart pays nothing on the line beside it, also in the older rule for a code split over a claim's lines.
+- The weekly check counts the same dollars by a count of its own, and two lines of one claim once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 9c07eeceb4c9ed331c7280f19a28afb1964129ca 87dae0709da579279079a8849bf23939bfc06992
 A second insurer's payment of the patient's share no longer settles the part the first one refused [skip ci]
 
@@ -20,6 +55,15 @@ this release, when the first payer paid another service of a visit whose share t
   that insurer pays, whatever it pays, or when the first payer pays the share itself. A share the patient paid or EMA wrote off leaves
   by a named route, and an item a biller sent stays theirs.
 - tests/test_a_refused_claim_paid_since.py on the three store kinds; each part taken away in turn is noticed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1f6cf39ae9d6a260442d0d6ed7b191cfa2ae8e5d 79876ab9759adecabeaa74d054128c30de3264fb
+A cut under two reasons is matched reason by reason before their sum [skip ci]
+
+Where a payer took two services out of one line under two reasons, each reason's own amount names its service. The item looked for a
+service with the price of the two together first, and could name a third service of the day by chance.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
