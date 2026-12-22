@@ -58,7 +58,7 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
-## Resume here, 22 Dec, 13:00 UTC (release 3: the owner's answers; session on `claude/epic-davinci-imb6tj`)
+## Resume here, 22 Dec, 18:10 UTC (release 3: the owner's answers; session on `claude/epic-davinci-imb6tj`)
 
 **The owner answered HANDOFF's questions and the Vercel one on 22 Dec, in their words:** 1 (Kentucky Medicaid takebacks stay 12
 months) "yes". 2 (list payments 3 to 5% short) "Yes but make sure 100% they haven't been paid elsewhere like patient portion secondary
@@ -70,12 +70,14 @@ small? I think we should include it all in case we get to a future where AI can 
 
 **Release 3 is built in the worktree `q-owner`**, made at main's 6bc83a2b and saved in `wip/r2/q-owner/`. To make it again: `git
 worktree add -b q-owner .claude/worktrees/q-owner 6bc83a2b`, then `git am` its patches in order and `git apply` its uncommitted.diff.
-- Done: question 1, question 4 (the middle of the plan's few payments), each with tests on both store kinds.
-- In hand: question 2. Detection lists from $1 and 3% (it was $2 and 5%), a plan's own price list is read from 3% too, and an item
-  closes where the payer's money and the other insurers' together reach what the service is worth. The weekly check holds the same two
-  cutoffs and counts apart a plan that pays by a price list of its own. Measured on the private copy: 69 new items, none gone.
-- Next: question 5 (one floor of $1 everywhere), 3, 7, a test for 6, the switch-off steps for 8 (nothing is turned off or deleted
-  without the owner's word). Then a review, the four environments, the measure against m_fast, the scans and the release.
+- 18:10 UTC: all eight answers are built (question 6 needed only a test, question 8 a runbook section). Four readers who tried to refute
+  them found 48 problems; the fixes come from four builders' worktrees (`q-small`, `q-cuts`, `q-short`, `q-second`, all merged into
+  `q-owner` as they come, the last ones at 19:15 UTC). Known and left: see HANDOFF's new block (`wip/scratch/release/handoff_r3.py`
+  writes it).
+- Then, in this order: the four environments, both node checks, the measure on the private copy against m_fast (coverage by lines,
+  precision, the self-checks of a first run, no hold), HANDOFF's new block, the privacy scans, one signed commit on main on top of
+  6bc83a2b with [skip ci], the server's /api/health.
+- After the release: the insurer map's own pages (the owner: "We have to move on to the insurer map soon").
 
 **GitHub's checks no longer start by themselves (22 Dec).** The owner asked us to change how we work if we were the cause of a warning
 about GitHub minutes. The warning turned out to be about another account, and this repository's runs are free (public, billed $0.00).
