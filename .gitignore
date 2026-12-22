@@ -34,6 +34,9 @@ venv/
 dist/
 build/
 
+# Claude Code's working copies of branches (git worktrees): each is a checkout of its own, saved as commits
+.claude/worktrees/
+
 # OS / editors
 .DS_Store
 .idea/
