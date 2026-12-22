@@ -34,6 +34,28 @@ index 2608962f765a3d33f4f0686c711136f3a7a3f94d..c9ed797c95013a51d26abfd517b0062f
  A payment 3 to 5 percent under the payer's usual amount, or $1 to $2 under it, is listed only where that amount is certain to be its price. The claim's own plan (its group number or its contract class) can say otherwise: another bill of the plan was allowed the same lower amount, half or more of its bills of the code were not allowed the usual amount, or its other codes are a few percent lower too. Then the plan simply pays a little less, and the payment is not listed. The usual amount must also be the price of the visit's own day: the payer paid it for visits on both sides of that day, or on it, in the same year. A payer that raised or cut its price by a few percent paid the visits before or after the change right. Such a visit is judged again on each run, so it is listed once later payments show the price. The run counts what it leaves out these two ways, with its dollars (`small_short_plan_price` and `small_short_other_day` in the run's counts), and the weekly check names it in its note. A plan that pays 5 percent and $2 less on two codes or more has a price list of its own: its lines are held to its own amounts. Where it shows no price of its own for a code, what falls short of the payer's other plans is counted (`plan_price_unknown`) and not listed.
  
  Medicare, its Advantage plans, supplements, TRICARE and the VA's community care pay by Medicare's fee schedule. Its fees change every January, and each office is paid its own state's fee. A line of these payers that was allowed the published Medicare fee of its own year and state is paid right, whatever the payer's other lines were allowed (the app holds the fees of 2025 to 2027 for Kentucky and Indiana). The same goes for the known cuts of that fee: 85 percent for a PA or NP, the payer's share for a second procedure, and Medicare's same-day 80 percent. So the first visits of a new year are not held to last year's fees. The run counts them with what they fall below the payer's usual amount by (`paid_medicare_fee`).
+diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
+index 01e18ac4c9f1bafd3f28b0a43ef300f4f3d11e0e..f53029c9b53b0ef24f7d1ba3a78eca90cf20e3ea 100644
+--- a/remitwatch/archive_rules.py
++++ b/remitwatch/archive_rules.py
+@@ -1690,7 +1690,7 @@
+       split into pieces, or the payer spreading its allowed amount over the units); at the expected amount together it
+       is not short.
+     A line the payer itself restated as paid before (B13), and a restatement piece itself, are rule 1's."""
+-    from .detect import is_surgical     # at call time, as _still_short
++    from .detect import is_surgical, PRICING_MODIFIERS      # at call time, as _still_short
+     items = list(items)
+     arch = archive or load_archive(conn, items, standing=standing)
+     out = []
+@@ -1719,6 +1719,8 @@
+                 # two lesions under one code: each is owed at its own place of the day (the first in full, a later one its half),
+                 # and part_cut.settle has measured them so already. The first one's payment is not the rest of the second's half
+                 continue
++            elif any(PRICING_MODIFIERS & (set(x.mods) ^ set(a.mods)) for x in paid_sibs):
++                continue                # (a line a modifier gives a price of its own, both sides or more work, pays nothing on this one)
+             else:
+                 want = exp / max(a.billed_units, 1) * need
+             total_allowed = (a.allowed or 0) + sum(x.allowed or 0 for x in paid_sibs)
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 48ae55d608bd7eb4889d8860784efcf44feb18c6..af2e18ce655adaedd6ba96a10477f8dce1d69514 100644
 --- a/remitwatch/detect.py
@@ -373,10 +395,30 @@ index b8d98e705f8d45df66330bfb38271b506f7895d0..32b8806e0d64bd2772fdc32bb11f0d87
                S.QMB_SIZE: "the payer's share of its usual rate: the patient is a Qualified Medicare Beneficiary (N781 or N782 on the "
                            "claim's paid lines), so the share the payer would put on the patient cannot be billed; the rate times "
 diff --git a/tests/test_short_payments_from_three_percent.py b/tests/test_short_payments_from_three_percent.py
-index 6eb0af0b5cbc2575e085148974e45e2fb11ae7b7..4120fcf0118e65b4ca443f903d8b7c95d876e960 100644
+index 6eb0af0b5cbc2575e085148974e45e2fb11ae7b7..5aad9ecf9220015d2d0f26e7708c0ca37fd589bd 100644
 --- a/tests/test_short_payments_from_three_percent.py
 +++ b/tests/test_short_payments_from_three_percent.py
-@@ -766,6 +766,185 @@
+@@ -549,6 +549,19 @@
+     return (SVC, "99213", 150, more, [("CO", "45", 150 - now), (group, reason, paid), ("PR", "2", 18)], {"allowed_cents": round(now * 100)})
+ 
+ 
++def _claim_file(w, n: int, lines: list) -> None:
++    """The claim file (837) of bill n: one send with the lines (code, dollars billed) on the visit's day."""
++    from remitwatch import x12_837
++    x12_837.ensure_schema(w.conn)
++    w.conn.execute("INSERT INTO claims_837 (claim_837_key, patient_control_number, bht_created, frequency_code) VALUES (?,?,?,'1')",
++                   (f"K837-{n:04d}", F.claim_id(n), "2026-03-05"))
++    w.conn.executemany("""INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, charge_cents,
++                          units, service_date) VALUES (?,?,?,?,?,?,1,?)""",
++                       [(f"K837-{n:04d}-{i}", f"K837-{n:04d}", F.claim_id(n), i, code, round(amount * 100), SVC)
++                        for i, (code, amount) in enumerate(lines, 1)])
++    w.conn.commit()
++
++
+ def _weekly(w, today=TODAY) -> dict:
+     """The weekly check's short payments over the store the lists were made from: {'gap': on no list, 'listed': on one,
+     'past': past its window}, each [(service, cents)]."""
+@@ -766,6 +779,185 @@
      assert got == {k: [100 * (94 - a - 10)] for k, a in enumerate(low)}, got
  
  
@@ -562,3 +604,64 @@ index 6eb0af0b5cbc2575e085148974e45e2fb11ae7b7..4120fcf0118e65b4ca443f903d8b7c95
  # ==================================================================================== the lists: a review of several visits
  def _who(k: int) -> dict:
      """The k-th patient of a batch: a name and a member number of their own."""
+@@ -939,6 +1131,46 @@
+     assert next(c for c in det.selfcheck["checks"] if c["id"] == "vanished")["status"] in ("ok", "skip")
+ 
+ 
++def test_a_line_with_a_price_of_its_own_never_pays_for_the_short_one(w):
++    """Blue Cross allowed one specimen $94.00 of its usual $98.00, and another with modifier 22 (more work than usual) one and a half
++    times the price. The second line's $147.00 is its own price: the $4.00 stays listed."""
++    _rate(w, code="88305", amount=200, allowed=98.0)
++    more = _line(117.6, 147, 29.4, code="88305", amount=200)
++    _blue_cross(w, [_line(75.2, 94, 18.8, code="88305", amount=200), more[:5] + ({**more[5], "modifiers": json.dumps(["22"])},)])
++    w.load([late(D(2026, 5, 19))])
++    w.run(TODAY)
++    assert [x["shortfall_cents"] for x in w.items(SHORT) if x["work_state"] == "work_now"] == [400], w.items(SHORT)
++    assert _weekly(w) == {"gap": [], "listed": [(f"{F.bill_id(8)}|{SVC}|88305", 400)], "past": []}
++
++
++@pytest.mark.parametrize("billed", [1, 2])
++def test_money_for_a_specimen_this_answer_does_not_carry_pays_nothing_on_the_other(w, billed):
++    """Blue Cross answered one specimen, $4.00 short, on a claim file with one line of the code, or with two. Cigna paid $22.80 on a line
++    that names no specimen. With one on the claim file it is this one's, and pays the $4.00; with two it can be the other's."""
++    _rate(w, code="88305", amount=200, allowed=98.0)
++    _blue_cross(w, [_line(75.2, 94, 18.8, code="88305", amount=200)])
++    _cigna(w, 0, [(SVC, "88305", 200, 22.8, [("OA", "23", 177.2)])])
++    _claim_file(w, 8, [("88305", 200)] * billed)
++    w.load([late(D(2026, 5, 19))])
++    w.run(TODAY)
++    got = [(x["work_state"], x["shortfall_cents"]) for x in w.items(SHORT)]
++    assert got == ([("done", 400)] if billed == 1 else [("work_now", 400)]), w.items(SHORT)
++
++
++def test_a_second_insurers_shares_never_close_two_specimens_answered_twice(w):
++    """Blue Cross allowed two specimens $88.00 each of its usual $98.00, then $92.00 each in all, on a second claim. Cigna paid the share of
++    each, and no more. Which of the two a second answer is for is not known, so nothing counts as the rest of either: neither closes."""
++    _rate(w, code="88305", amount=200, allowed=98.0)
++    _blue_cross(w, [_line(70.4, 88, 17.6, code="88305", amount=200)] * 2)
++    again = (SVC, "88305", 200, 4, [("CO", "45", 108), ("OA", "B13", 70.4), ("PR", "2", 17.6)], {"allowed_cents": 9200})
++    remit(w.s, trace=F.check_no(109), paid_on="2026-05-05", payer=BCBS, claims=[_claim([again, again])])
++    _cigna(w, 0, [(SVC, "88305", 200, 17.6, [("OA", "23", 182.4)])] * 2, paid_on="2026-05-12")
++    w.load([late(D(2026, 5, 19))])
++    w.run(TODAY)
++    got = [(x["work_state"], x["state_rule"], x["shortfall_cents"]) for x in w.items(SHORT) if x["payment_date"] == "2026-04-01"]
++    assert got == [("work_now", "open", 1000)] * 2, got
++
++
+ # ====================================================================================== the weekly check (the self-audit)
+ def _usual(c, code: str, paid: float, n: int, *, start: int, **kw) -> None:
+     """The payer's usual amount for a code: n lines allowed it before the visits judged (April 1) and two after them, so it is
+@@ -1187,3 +1419,13 @@
+     got, lines = _short_gaps(kind)
+     assert lines == ([(_key(31, "99213"), gap)] if gap else []), (case, lines)
+     assert got == ((1, gap) if gap else (0, 0)), (case, got)
++
++
++def test_two_specimens_of_one_claim_at_a_price_in_doubt_are_counted_once(kind):
++    """The payer paid 88305 $98.00 only on visits before March. Two specimens of one claim in April were allowed $94.50 each: $7.00 below
++    that, counted apart as one service, never as two of $7.00."""
++    c = kind.conn
++    _payer_rate(c, "88305", 98, 60, start=400, charge=200, svc="2026-01-20", paid_on="2026-02-05")
++    _day(c, 31, [("88305", 200, 94.5, []), ("88305", 200, 94.5, [])])
++    r, lines, _words = _short(kind)
++    assert lines == [] and (r.get("unsure_price_n"), r.get("unsure_price_cents")) == (1, 700), (lines, r)

@@ -1,3 +1,29 @@
+9c07eeceb4c9ed331c7280f19a28afb1964129ca 87dae0709da579279079a8849bf23939bfc06992
+A second insurer's payment of the patient's share no longer settles the part the first one refused [skip ci]
+
+With EMA's postings alone, $30.00 refused beside a $90.00 deductible left every list once the second insurer had paid the $90.00, or
+half of it: any payer's money posted after the refusal counted as the refused part paid. What another payer pays is now read as the
+share it was billed for first. A visit one payer refused whole and another paid is paid, as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+87dae0709da579279079a8849bf23939bfc06992 02379efe10e38aaf46d75538f8ecb6f8580c1937
+A payer's refusal of a whole claim closes by the payment itself, and a second payer's by its own share [skip ci]
+
+A refusal with no service lines closed on the bare day of the bill's next payment. A closing with no trace and no dollars has no
+proof, so the self-check held the whole list from that run on: when a payer refused a claim whole and paid it later, and, new in
+this release, when the first payer paid another service of a visit whose share the second payer had refused.
+
+- The closing names the payment, its trace and its dollars.
+- A second payer's refusal stays listed at the share when the first payer pays another service or corrects its answer. It closes when
+  that insurer pays, whatever it pays, or when the first payer pays the share itself. A share the patient paid or EMA wrote off leaves
+  by a named route, and an item a biller sent stays theirs.
+- tests/test_a_refused_claim_paid_since.py on the three store kinds; each part taken away in turn is noticed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 02379efe10e38aaf46d75538f8ecb6f8580c1937 af3821273f26272a5b82ca1c2608234d2f3a5974
 The type of a new argument, named with what the module has [skip ci]
 
