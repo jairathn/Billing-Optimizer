@@ -82,6 +82,11 @@ worked out faster. Vercel built it at 09:29.
 - What would come next, if the owner wants a cheaper analysis there: HANDOFF's Vercel paragraph lists it, with the seconds.
 
 **Nothing is in hand. Everything left waits on the owner's answers** (HANDOFF, "The owner's questions", and the Vercel site).
+- Main's own test job passed on release 2 (22 Dec, 11:24 UTC). It takes about two and a half hours now, in one part; `release checks`
+  runs the same suite in four environments in about 17 minutes.
+- The save loop is stopped since 22 Dec, 11:31 UTC: there is nothing new to save. Start it again when work is in hand
+  (`wip/autosave.sh`, its usage line). A save with nothing new changes no file now: git packed the same bundles a little differently
+  each time, and the loop pushed about 7 MB with every round.
 
 **How release 2 was made, in this order (the same steps for the next one):**
 1. The measure of the final head: fresh (plans/tools/world3/measure.sh against main's copy) and from main's own measured copy, which

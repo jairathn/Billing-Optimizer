@@ -49,6 +49,11 @@ for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps
     # (what the privacy checks read; the merged branches' own commits are saved in their own folders)
     if [ "$n" != 0 ]; then
       git -C "$w" bundle create -q "$tmp/$name.bundle" "$BASE".."$(git -C "$w" symbolic-ref --short HEAD)"
+      # git packs the same commits a little differently each time: a branch that has not moved keeps the bundle it had, so
+      # that a save with nothing new changes no file (a bundle's first lines name its base and its tip)
+      if [ -f "$d/$name.bundle" ] && cmp -s <(sed '/^$/q' "$d/$name.bundle") <(sed '/^$/q' "$tmp/$name.bundle"); then
+        cp -p "$d/$name.bundle" "$tmp/$name.bundle"
+      fi
       git -C "$w" diff --full-index "$BASE" HEAD > "$tmp/tree.diff"
       git -C "$w" log --format='%H %P%n%B' "$BASE"..HEAD | cut -c1-400 > "$tmp/log.txt"
     fi
