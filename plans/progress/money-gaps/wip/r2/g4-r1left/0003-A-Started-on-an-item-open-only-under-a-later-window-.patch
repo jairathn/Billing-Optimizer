@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 19:20:47 +0000
-Subject: [PATCH 03/18] A Started on an item open only under a later window
+Subject: [PATCH 03/23] A Started on an item open only under a later window
  keeps that window's words and day in its step
 
 Past an appeal's window to appeal and inside its payer's corrected-claim limit, an item's step

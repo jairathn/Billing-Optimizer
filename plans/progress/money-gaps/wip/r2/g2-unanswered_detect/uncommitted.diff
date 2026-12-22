@@ -1,5 +1,5 @@
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index a586d6d3f8de2306b7d592a950aa049c7bfd491f..75a22ba6a6ad6646723ef6d675ce4a8851cdac4e 100644
+index a586d6d3f8de2306b7d592a950aa049c7bfd491f..5eeb342601d468765e9328a27db9c233cca34e80 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
 @@ -188,7 +188,8 @@ with how many claims and how many dollars), when nothing answers it:
@@ -12,7 +12,7 @@ index a586d6d3f8de2306b7d592a950aa049c7bfd491f..75a22ba6a6ad6646723ef6d675ce4a88
    remittance: it stays listed, the item says what that payer paid as its share, and it is sized at what is left;
  - no ERA line posted in EMA for it (the payer's answer reached EMA even if its 835 never reached the site);
  - nothing paid by insurance in EMA, by the newest export, net of anything taken back: the Insurance Payments column, or a
-@@ -241,6 +242,57 @@ closes the claim (Dec 21, 2026). It comes back if the decision is taken back, or
+@@ -241,6 +242,58 @@ closes the claim (Dec 21, 2026). It comes back if the decision is taken back, or
  waits under another says there is nothing to do on it, and names the item its money is on. A denial of one line answers
  that line alone: a line of the same claim that nobody answered stays listed beside it.
  
@@ -51,7 +51,8 @@ index a586d6d3f8de2306b7d592a950aa049c7bfd491f..75a22ba6a6ad6646723ef6d675ce4a88
 +A code the payer never pays waits for the owner (5% or less of the services it answered, or the payer's published rule says
 +so). The line has no denial to appeal, only a call to make, so it is on no list until the owner presses Pursue for that code
 +on the Write-off policy page. The page shows such a code first, with how many lines were left out and their dollars. Accept
-+counts them with the lines set aside.
++counts them with the lines set aside. A practice with no EMA report on file has no such page, so there the line is listed
++like any other.
 +
 +EMA's word for the claim is said first. When EMA calls it Rejected, not sent, Denied or Ready for Posting, the item says
 +what to read or send in EMA before anyone calls. The payer did answer this claim, so once the item is due it takes the place
@@ -71,21 +72,22 @@ index a586d6d3f8de2306b7d592a950aa049c7bfd491f..75a22ba6a6ad6646723ef6d675ce4a88
  Production report once its answer is due. That check lists nothing while the newest Production report is more than 14
  days old, and nothing for a payer that has posted nothing in EMA in the 30 days before that report's date: EMA may have
 diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
-index 4098f7a79914f5aa4d3a58fa4fe3c476f1257791..f169d47ddd631bc79d35c57f2d3f7248be41ca01 100644
+index 4098f7a79914f5aa4d3a58fa4fe3c476f1257791..fcec20a5d11da2b1b25ef6d7e551002682f236f7 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -145,7 +145,9 @@ while it waits or its payer sends no ERA and the store has no EMA report; `unsee
+@@ -145,7 +145,10 @@ while it waits or its payer sends no ERA and the store has no EMA report; `unsee
  left for it, or a share the patient paid; `837_paid_under_another_bill`, `export_paid_under_another_bill` and
  `visit_answered_on_newer_bill`, a claim whose visit a payer paid, or answered as primary with nothing left to work, on
  another bill (a bill made again); `payer_policy_open_lines`, a claim whose only open lines are codes the owner accepted as
 -the payer's policy; `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
 +the payer's policy, or codes the payer never pays that a remittance left out and the owner has not decided;
-+`left_out_in_837_item`, `837_left_out_answered_elsewhere` and `837_left_out_under_newer_bill`, a claim whose lines a
-+remittance left out (below); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
++`left_out_in_837_item`, `left_out_answered_elsewhere`, `837_left_out_answered_elsewhere` and
++`837_left_out_under_newer_bill`, a claim whose lines a remittance left out, and the other `left_out_` counts, one whose
++lines the files can no longer tell about (below); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
  `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
  paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
  `unposted_explained`, a payment to post whose own claims now explain what EMA lacks, and `unposted_bonus`, a payer's bonus
-@@ -164,6 +166,23 @@ such an item that leaves in that run on new facts alone is kept once and waits f
+@@ -164,6 +167,24 @@ such an item that leaves in that run on new facts alone is kept once and waits f
  item's fingerprint is compared as usual. To do: the bundle's examples for the check; an item with no route is a rule
  change or a bug.
  
@@ -94,8 +96,9 @@ index 4098f7a79914f5aa4d3a58fa4fe3c476f1257791..f169d47ddd631bc79d35c57f2d3f7248
 +(837), and among `NO_ANSWER` the ones EMA's Production report shows; `left_out_takes_over`, the items that replaced a "Fix
 +and resubmit" item. Waiting for the 60 days: `unanswered_claims_in_part_waits`, and `left_out` in the waiting claims' own
 +record (meta feed:waiting_837). Off the list because the line is worked or answered on another bill:
-+`837_left_out_answered_elsewhere` (a remittance answers the same service of the patient there) and
-+`837_left_out_under_newer_bill` (the practice billed the visit again, and the newer claim is the one to work). Counted and
++`837_left_out_answered_elsewhere` and, for a claim only Production shows, `left_out_answered_elsewhere` (a remittance
++answers the same service of the patient there, or EMA shows it paid there), and `837_left_out_under_newer_bill` (the
++practice billed the visit again, and the newer claim is the one to work). Counted and
 +never listed, each with the dollars billed beside it (`_cents`): `left_out_undated` (the remittance names the code over
 +several days and gives no day), `left_out_other_payer` (only another payer answered the claim as its first payer, or none
 +did), `left_out_other_lines` (the payer's answer names nothing the practice billed), `left_out_before_files` (the claim was
@@ -257,7 +260,7 @@ index ca2bd00f21ae7a6ac7d7441002baa670e54f9930..562bf90fd36d653b9c4e42f9a8c04d25
      return out
  
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b8420e7afd14 100644
+index 5147296614750161742e987dfe23303392214c04..e661c9554f6e69d97b5df4dc59145e03343f3bec 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
 @@ -9702,14 +9702,15 @@ class Detector:
@@ -327,7 +330,19 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
              if (cd["pcn"] in primary) if cd.get("secondary") else a.get("answered"):
                  ip = None if cd.get("secondary") or cd.get("after") else in_part.get(a.get("link"))
                  done = ((by_patient.get(cd["pcn"]) or set()) | (by_name.get(cd["pcn"]) or set())) if ip else set()
-@@ -12416,17 +12432,24 @@ class Detector:
+@@ -12380,7 +12396,10 @@ class Detector:
+             by = f"by {early_by} where you can, and by {file_by} at the latest" if early_by else f"by {file_by}"
+             if prior:
+                 again = (f"it was sent again {sent}" if pcn and prior[1] == pcn else f"the bill was made again and went out {sent}")
+-                dbasis = (f"First sent on time ({prior[0]}, as claim {prior[1]}, which no payer answered); {again}, past the "
++                # (NA1: a first send that a remittance answered, on some of its lines, is not said to be unanswered)
++                told = self.conn.execute("""SELECT 1 FROM claims cl JOIN transactions t ON t.transaction_key = cl.transaction_key
++                                            WHERE cl.patient_control_number = ? AND COALESCE(t.superseded, 0) = 0 LIMIT 1""", (prior[1],)).fetchone()
++                dbasis = (f"First sent on time ({prior[0]}, as claim {prior[1]}{'' if told else ', which no payer answered'}); {again}, past the "
+                           f"first-filing limit ({limit}). Most payers take proof of timely filing: "
+                           f"the clearinghouse's acceptance report for the {prior[0]} send, or EMA's submission date. The date shown "
+                           f"runs the payer's appeal window past that limit ({ap['label']}), not confirmed for a claim the payer "
+@@ -12416,17 +12435,24 @@ class Detector:
          company the remittances' votes give that id or the 837's payer name), by EMA's postings (ema_checks.claim_answers:
          a payment, a $0 answer or a payer's reason posted after the send; a status alone never answers), and a service a
          primary payer paid under another bill of the same member is paid (T-N10). A bill some payer answered as its primary
@@ -359,7 +374,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
  
      def _run_837(self) -> None:
          """The body of run_837_open_claims (its docstring says what it does)."""
-@@ -12440,10 +12463,7 @@ class Detector:
+@@ -12440,10 +12466,7 @@ class Detector:
          if not newest:
              return                          # no remittance at all: nothing can say a claim went unanswered
          self._answer_days_837(newest)
@@ -371,7 +386,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
          # bills a payer answered as primary whose newest submission went out again after that answer, with services no
          # remittance of the bill answered (answers-5: a line added in a resend after the bill was paid)
          resends = self._837_resends(s8["prim_bills"], ema_ids, ema_sub)
-@@ -12487,16 +12507,8 @@ class Detector:
+@@ -12487,16 +12510,8 @@ class Detector:
                  if bill_of(pcn) == b:
                      rows835[b].append((paid_on or "", payer_group_kind(pname, cfi)[0], paid or 0, st or "", pid, pcn))
          c.execute("DROP TABLE IF EXISTS temp.d837_b")
@@ -390,7 +405,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
          due_by = _add_days(newest, -(NO_ANSWER_DAYS + 15)) or ""
          # whether a claim's payer sends ERAs, judged by the claims sent under its payer id in the NO_ERA_WINDOW_DAYS before and
          # after the claim's own send (gapfix G4), never over every claim the payer was ever sent: a payer that starts sending
-@@ -12620,15 +12632,7 @@ class Detector:
+@@ -12620,15 +12635,7 @@ class Detector:
              out |= {payer_company(g[0]) for g, n in v.items() if n >= 3 and n >= 0.2 * tot}
              return out - {""}
  
@@ -407,7 +422,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
          lines = self._lines_837({r[7]: pcn for pcn, r in cand.items()})
          behind: dict[str, dict] = {p["payer"]: p for p in self.payers_behind}
          no_era: dict[str, dict] = {}
-@@ -12664,6 +12668,7 @@ class Detector:
+@@ -12664,6 +12671,7 @@ class Detector:
                      self.ema_counts["837_resend_all_answered"] += 1
                      continue
              own_items[pcn] = items
@@ -415,7 +430,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
          # 2. who each claim's patient is (the 837's own patient, else the one the bill's remittances or EMA's claim name), and
          # one visit billed again under a new bill: only the newest bill carries it (answers-1). The weekly exports' own
          # never-answered claims carry a visit too (answers-1 across the passes: an older bill only the 837s know yields to a
-@@ -12674,6 +12679,7 @@ class Detector:
+@@ -12674,6 +12682,7 @@ class Detector:
          done = self._837_answered_carriers(cand, lines, who, s8["prim_bills"])
          if done:
              who.update(self._837_patients({p: v["row"] for p, v in done.items()}))
@@ -423,7 +438,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
  
          def may_carry(x: str, y: str) -> bool:
              """Whether newer bill x may carry older bill y's service: it is chased, waits for its answer, is the exports' or
-@@ -12876,11 +12882,273 @@ class Detector:
+@@ -12876,11 +12885,273 @@ class Detector:
              self._carry_older_bills(ext[e]["fid"], olds, min(((x, p) for _d, p, x, _g in older_of.get(e) or () if x),
                                                              default=("", "")))
          # an older bill whose visit a newer bill a payer answered as primary carries: that answer's item takes its work
@@ -699,7 +714,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
      def _note_waiting(self, pcn: str, grp: str | None, sent: str, due: str | None, billed: int) -> None:
          """A claim sent that no payer answered yet and that is not due yet (WAITING_837_META): any never-answered pass may
          note one."""
-@@ -12987,8 +13255,8 @@ class Detector:
+@@ -12987,8 +13258,8 @@ class Detector:
          other id and the claim that shows it ('payer_id_twin': {'sent_to', 'use', 'service_date', 'resent', 'paid_on'}, the
          newest such claim), and its step says to send it there. One patient as the one-visit rule tells one: the 837's keyed
          name and its member id's core. A claim its payer answered under the first id, or one paid only before the second
@@ -710,7 +725,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
          want: dict[str, tuple] = {}
          for fid, f in self.findings.items():
              if f.get("signal") != "NO_ANSWER" or f.get("stale") or not f.get("payer_group"):
-@@ -13403,17 +13671,18 @@ class Detector:
+@@ -13403,17 +13674,18 @@ class Detector:
                        "lines": [ln for p in sorted({a[5] for a in rows if a[5]}) for ln in by_claim.get(p, [])]}
          return out
  
@@ -734,7 +749,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
          f["hint"] = f"{f['hint']}. {note}" if f.get("hint") else note
          self._redate_carrier(f, first)
  
-@@ -13507,10 +13776,12 @@ class Detector:
+@@ -13507,10 +13779,12 @@ class Detector:
          idx: dict[str, list] = defaultdict(list)
          for fid, f in self.findings.items():
              p = f.get("patient_control_number")
@@ -750,7 +765,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
              want = {(dos, code) for code, dos, *_rest in done[x]["lines"]}
              hit = [i for i in items if (i[1], i[2]) in want] or [i for i in items if not i[3]]
              if hit:
-@@ -13523,36 +13794,41 @@ class Detector:
+@@ -13523,36 +13797,41 @@ class Detector:
                      self._retire(fid, "visit_answered_on_newer_bill")
                      self.ema_counts["visit_answered_on_newer_bill"] += 1
  
@@ -811,7 +826,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
              got = rows.get(b)
              if got is None or sub_no(pcn) > sub_no(got[0]) or (sub_no(pcn) == sub_no(got[0]) and pcn > got[0]):
                  rows[b] = [pcn, [bht, bht, freq, False, pid, pname, chg, key, member, 1]]
-@@ -13564,6 +13840,20 @@ class Detector:
+@@ -13564,6 +13843,20 @@ class Detector:
              r[1] = min(r[1], bht)
              if bht > r[0] or (bht == r[0] and (key or "") > (r[7] or "")):
                  r[0], r[2], r[4], r[5], r[6], r[7], r[8] = bht, freq, pid, pname, chg, key, member
@@ -832,7 +847,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
          # a void ends the bill only when it withdrew the newest submission (or a newer one) on or after its newest send: a void
          # of the submission the payer already answered, sent after the resend went out, leaves the resend live (A-8)
          best: dict[str, str] = {}
-@@ -13619,11 +13909,20 @@ class Detector:
+@@ -13619,11 +13912,20 @@ class Detector:
                  for cd_ in {code, ocode} - {None, ""}:
                      answered[b][(dos, cd_)].add(component_of(mods))
          c.execute("DROP TABLE IF EXISTS temp.d837_rs")
@@ -853,7 +868,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
  
              def is_answered(x: tuple, done: dict = done) -> bool:
                  got = done.get((x[1], x[0]))
-@@ -14484,9 +14783,10 @@ class Detector:
+@@ -14484,9 +14786,10 @@ class Detector:
          """The never-answered claims from the 837s, checked against EMA's reports as the exports' claims are
          (_ema_check_open_claims): one EMA's postings show answered after it was sent leaves the list (ema_checks.claim_answers);
          a newer status in the A/R or Production (one dated after the send) is context only, except rejected (it never
@@ -867,7 +882,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
          from . import ema_checks as ec
          answers = self._ema_claims_found("claim_answers_837", cds)
          links = sorted({a["link"] for a in answers.values() if a.get("link") is not None})
-@@ -14500,7 +14800,8 @@ class Detector:
+@@ -14500,7 +14803,8 @@ class Detector:
              a = answers.get(cd["pcn"]) or {}
              ne = no_era.get(cd.get("no_era") or "")
              left = rule.get(cd["pcn"], cd["items"])
@@ -877,7 +892,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
                  # NA9: answered in part, that answer too new to list what it left open (_answered_rule): it waits, and an
                  # item on record would have kept its lines, so nothing is retired
                  self.ema_counts["837_in_part_waits"] += 1
-@@ -14516,7 +14817,7 @@ class Detector:
+@@ -14516,7 +14820,7 @@ class Detector:
                  continue
              if len(left) < len(cd["items"]):
                  cd = dict(cd, items=left)      # the services EMA shows answered for this patient leave the item
@@ -886,7 +901,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
                  cd = dict(cd, answered_in_part=self._answered_in_part[cd["pcn"]])     # NA9: what its payer answered
              # the claim's newest status: by its claim id, else by the EMA claim it was matched to. A claim found through its
              # EMA claim's second payer takes only its own: EMA's claim's status is its first payer's (gapfix G6)
-@@ -14524,7 +14825,11 @@ class Detector:
+@@ -14524,7 +14828,11 @@ class Detector:
                                               else None)
              if st and str(st.get("as_of") or "")[:10] > cd["sent"]:
                  cls = st.get("class")
@@ -899,7 +914,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
                      self.ema_counts["837_ema_not_sent"] += 1
                      self._837_claims.discard(cd["pcn"])     # EMA's own check (ema_checks.not_sent) lists it
                      # ... and when it does not (its clock runs from the charge to the report's date), the claim is listed
-@@ -14535,16 +14840,16 @@ class Detector:
+@@ -14535,16 +14843,16 @@ class Detector:
                                                f"{st.get('status') or cls} ({str(st.get('as_of') or '')[:10]})"),
                                status_class=cls), cd["items"], newest))
                      continue
@@ -919,7 +934,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
                  # due only by EMA's postings (or a payer that sends no ERA), and EMA's own claim for it was not found: its
                  # answer cannot be seen, unless EMA's A/R holds its line open (below). Never a silent drop
                  pending.append((cd, a, ne))
-@@ -15301,6 +15606,107 @@ class Detector:
+@@ -15301,6 +15609,112 @@ class Detector:
          self.ema_counts["payer_policy_open_lines_cents"] = sum(x["cents"] for x in aside.values())
          return out
  
@@ -929,7 +944,8 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
 +          - a code the payer never pays (_policy_pair: 5% or less of the services it answered, or the research says no claim
 +            is ever paid), while the owner has not chosen Pursue for it: there is no denial to appeal, only a call about a
 +            code the payer has a rule for. Counted with its dollars on that payer's row of the owner's table (accepted: with
-+            the lines set aside; undecided: 'left_out_n' and 'left_out_cents'), once, whichever pass met it;
++            the lines set aside; undecided: 'left_out_n' and 'left_out_cents'), once, whichever pass met it. Listed where no
++            report of EMA's is on file: that table is built with them;
 +          - a G2211 of a payer that paid half or fewer of its G2211 answers that year (ten or more of them): the owner's
 +            question for the payer and year (G2211_DENIED; _g2211_correctable reads a denied one the same way). The research's
 +            own rule for it, the visit's modifier 25, is judged claim by claim in left_out_by_835.
@@ -949,16 +965,18 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
 +                    c["own"] = (lambda g, _n, _i, grp=c["group"], own=self._posting_companies(c["payer"], c["group"]):
 +                                ec._same_payer(g, grp) or payer_company(g) in own)
 +                yield c
++
++        def items_of(c: dict) -> list[str]:
++            """The never-answered items a claim can have, whichever pass listed it."""
++            return ([_fid(s, c["cid"]) for s in (OPEN_837_ID, "EMA_OPEN_CLAIM")] if c.get("cid") else []) \
++                + ([_fid("EMA_OPEN_CLAIM", f"link:{c['link']}")] if c.get("link") is not None else [])
 +        got, aside = ec.left_out_by_835(self.conn, with_payer(claims), not_primary=self._cob_only())
 +        for c, day, code, _part, cents, why in aside:
 +            if not c.get("held"):           # (a claim another pass holds is that pass's to count)
 +                self._count_left_out(why, c["bill"], day, code, cents)
-+        ids: dict[str, object] = {}         # the never-answered items these claims can have, whichever pass listed them
-+        for key, ip in got.items():
-+            c = ip["claim"]
-+            for fid in ([_fid(s, c["cid"]) for s in (OPEN_837_ID, "EMA_OPEN_CLAIM")] if c.get("cid") else []) \
-+                    + ([_fid("EMA_OPEN_CLAIM", f"link:{c['link']}")] if c.get("link") is not None else []):
-+                ids[fid] = key
++                for fid in items_of(c):     # (listed while it could be told: its item leaves by the count that holds the line)
++                    self._retire(fid, f"left_out_{why}")
++        ids = {fid: key for key, ip in got.items() for fid in items_of(ip["claim"])}
 +        worked = {ids[fid] for fid in worked_ids(self.conn, ids)} if ids else set()
 +        have = (self.__dict__.get("_837_services") or set()) if got else set()
 +        out: dict = {}
@@ -976,8 +994,8 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
 +                for day, code, _part in open_:
 +                    self._count_left_out(None, c["bill"], day, code, 0)     # (Production's check may tell what the 837s' could not)
 +                continue
-+            for fid, of in ids.items():
-+                if of == key and fid not in self.findings:
++            for fid in items_of(c):
++                if fid not in self.findings:
 +                    self._retire(fid, why)
 +        return out
 +
@@ -986,7 +1004,9 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
 +        from . import ema_checks as ec
 +        day, code, _part = k
 +        grp = ip["payer_group"]
-+        row = self._policy_pair(grp, code, day)
++        # (the owner's table is built with EMA's reports on file: without them nobody could see or decide the line, so it is
++        # listed as the denials of such a code are, fold_payer_policy)
++        row = self._policy_pair(grp, code, day) if self.ema_on else None
 +        chosen = row["decision"] if row and not row["default"] else None
 +        never = bool(row) and row["default"] and (row["rare"] or row["researched"] == "never_payable")
 +        if code == "G2211" and chosen is None:
@@ -1027,7 +1047,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
      def fold_payer_policy(self) -> None:
          """Denials from the remittances of a code the payer pays on 5% or less of at least 20 lines it answered as primary
          since 2025 (UHC's G6001, PM case C18; the answer key's R9), or of a payer and code the research covers
-@@ -15392,7 +15798,8 @@ class Detector:
+@@ -15392,7 +15806,8 @@ class Detector:
                      want(rp.pattern_key(grp, code, svc), grp, code, svc)
          # every pattern of the owner's table this run made: the remittances' (fold_payer_policy) and EMA's own (C5)
          keys = dict(self.__dict__.get("_policy_835") or {})
@@ -1037,7 +1057,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
          try:
              lo = json.loads((self.conn.execute("SELECT value FROM meta WHERE key=?", (ec.C5_LEFT_OUT_KEY,)).fetchone() or ["{}"])[0])
              keys.update(((lo.get("payer_policy") or {}).get("patterns") or {}) if isinstance(lo, dict) else {})
-@@ -15941,8 +16348,7 @@ class Detector:
+@@ -15941,8 +16356,7 @@ class Detector:
                  # what this run recorded on the item it replaces stays: the items it stands for, and the older bills only
                  # the 837s know whose visit it carries (their note, and the date their send keeps)
                  self._keep_folded(fid, old)
@@ -1047,7 +1067,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
                      self._carry_older_bills(fid, *got)
              else:
                  # (nothing left to chase, or nothing worth listing among what is left: the item made before, every service
-@@ -16281,7 +16687,8 @@ class Detector:
+@@ -16281,7 +16695,8 @@ class Detector:
                  first = max(first, str((p.get("evidence") or {}).get("status_as_of") or "")[:10])
              key = key_of[i] = f"{name}:{lk}"
              cid = claim.get("patient_control_number")
@@ -1057,12 +1077,19 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
                          "after": (first or None) if p["signal"] == "REJECTED_PRE_PAYER" else None,
                          "grp": claim.get("payer_group"), "ema_payer": claim.get("payer_name"), "secondary": [], "k": {},
                          "in_part_checked": True})      # (G8 waited after an answer in part: ema_checks.unanswered_claims)
-@@ -16330,9 +16737,13 @@ class Detector:
+@@ -16330,9 +16745,20 @@ class Detector:
                  more["keep_skipped"] = True     # the claims another pass lists come back marked held: they carry a service
                  more["unseen"] = True           # NA4: and the claims it cannot judge, marked unseen: counted below
                  more["in_part"] = self._in_part     # the lines a payer left open, less the codes the owner accepted
 +                more["left_out"] = self._left_out   # NA1: the lines a remittance leaves out, less the codes never paid
++                more["elsewhere"] = []              # ... and the claims whose every such line another bill answers
              protos = self._ema_step(name, fn, self.conn, today=self.today, rate=self._rate, skip_claim_ids=skip, **more) or []
++            for cid, lk in more.get("elsewhere") or ():
++                # their items leave by a route the self-check knows (the 837 pass counts the claims it has itself)
++                if not cid or _fid(OPEN_837_ID, cid) not in self.retired:
++                    self.ema_counts["left_out_answered_elsewhere"] += 1
++                for k in ([cid] if cid else []) + [f"link:{lk}"]:
++                    self._retire(_fid("EMA_OPEN_CLAIM", k), "left_out_answered_elsewhere")
              if name == "rejected_claims":
                  stakes.retire_answered_rejections(self)     # guard JLM (C14): a claim its payer answered on an 835 all the same
 +            for p in protos:
@@ -1071,7 +1098,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
              held_protos = [p for p in protos if p.get("held")]
              protos = [p for p in protos if not p.get("held")]
              if name == "unanswered_claims":
-@@ -16343,6 +16754,7 @@ class Detector:
+@@ -16343,6 +16769,7 @@ class Detector:
                  if waiting:
                      self.ema_counts[name + "_in_part_waits"] += len(waiting)
                      protos = [p for p in protos if not any(p is q for q in waiting)]
@@ -1079,7 +1106,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
                  # NA4: a claim Production's check cannot judge (Production is stale, or its payer group posted nothing in
                  # the 30 days before Production's date) is counted unseen with its dollars, never listed; one whose item
                  # is on record stays listed as it was (an outage never takes work off the list in silence)
-@@ -16390,6 +16802,10 @@ class Detector:
+@@ -16390,6 +16817,10 @@ class Detector:
                      self.ema_counts[f"{name}_on_waiting_view"] += 1
                      self._note_waiting_report(held, name, p)
                      continue
@@ -1090,7 +1117,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
                  if self._emit_proto(p):
                      cid = (p.get("claim") or {}).get("patient_control_number")
                      if name == "not_sent":
-@@ -16403,6 +16819,33 @@ class Detector:
+@@ -16403,6 +16834,33 @@ class Detector:
          # the waiting view again, with what the report checks and the hand-off added to it
          self._finish_waiting(self.__dict__.get("_wait_since") or "")
  
@@ -1124,7 +1151,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
      def _g8_unseen(self, protos: list[dict], beside: list[dict], waiting_ids: set, waiting_links: dict) -> None:
          """NA4: Production's never-answered claims it cannot judge (ema_checks.unanswered_claims marks them 'unseen' with
          the reason: production_stale, payer_quiet), counted with their dollars in the unseen count (_count_unseen), never
-@@ -18027,6 +18470,11 @@ class Detector:
+@@ -18027,6 +18485,11 @@ class Detector:
                  if line not in counted:
                      pt = pats.get(p["key"]) or dict({k: v for k, v in p.items() if k not in ("key", "rare")}, n=0, cents=0)
                      pats[p["key"]] = dict(pt, n=pt["n"] + 1, cents=pt["cents"] + p["cents"])
@@ -1137,7 +1164,7 @@ index 5147296614750161742e987dfe23303392214c04..be31c4ab069b6fb2127c7edf6713b842
                        "appealable_cents": None, "at_posting": None, "auto": None, "rule_proven": None,
                        "later_paid_share": round(p["paid"] / p["answered"], 3) if p.get("answered") else None,
 diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
-index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552ef6731a34 100644
+index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..36c2bd9ff5d3e9c0306e89e4ccfaf0dc8fcff782 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
 @@ -3683,6 +3683,35 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
@@ -1552,16 +1579,17 @@ index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552e
  def whole_check_words(ip: dict, label: str) -> str | None:
      """NEW-4: the warning for a claim whose payment EMA posted on one line with no write-down or patient share beside it: the
      payer's whole check may be on that line, the open line's payment in it. None when the posting shows its split."""
-@@ -3756,7 +4102,7 @@ def whole_check_words(ip: dict, label: str) -> str | None:
+@@ -3756,7 +4102,8 @@ def whole_check_words(ip: dict, label: str) -> str | None:
  
  def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, skip_claim_ids: Iterable[str] = (),
                        rate: Callable | None = None, parts: Callable | None = None, keep_skipped: bool = False,
 -                      unseen: bool = False, in_part: Callable | None = None) -> list[dict]:
-+                      unseen: bool = False, in_part: Callable | None = None, left_out: Callable | None = None) -> list[dict]:
++                      unseen: bool = False, in_part: Callable | None = None, left_out: Callable | None = None,
++                      elsewhere: list | None = None) -> list[dict]:
      """G8: claims no payer answered, found in Production (the A/R lists only 30 days of activity). One NO_ANSWER item per
      EMA claim when all hold: it has insurance charge rows (no product or patient-only rows); no insurance payment, $0
      answer or reason code was ever posted on it (line_answered_sql: a bare $0 row under a check, with no reason, allowed
-@@ -3764,8 +4110,10 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3764,8 +4111,10 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
      others are left unanswered (answered_in_part, NA9: the item is for those lines alone, and says what was answered and
      when; while that answer is under UNPAID_WAIT_DAYS old the proto is marked 'in_part_waits', and the caller lists it
      only when its item is on record from an earlier run); its balance is above $0; its status is not one
@@ -1574,17 +1602,19 @@ index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552e
      from charge to first answer) by Production's as_of; Production is at most 14 days old and the payer group has an EMA
      insurance posting in the 30 days before that as_of. A claim that fails only those last two tests is not listed: EMA may
      have posted its answer since, or its payer's postings may have stopped. It comes back marked 'unseen' with the reason
-@@ -3780,7 +4128,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3780,7 +4129,10 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
      keep_skipped: a claim id in skip_claim_ids comes back all the same, marked 'held' (another pass lists it), so that
      the caller's one-service rule (detect._g8_one_service) sees its charges carry an older claim of the same service.
      in_part(links): answered_in_part as the caller reads it (the detection run leaves out the lines of a code the owner
 -    accepted as the payer's policy: detect._in_part); by default answered_in_part itself."""
 +    accepted as the payer's policy: detect._in_part); by default answered_in_part itself. left_out(claims): the same for the
-+    lines a remittance leaves out (detect._left_out: left_out_by_835 less the codes the payer never pays)."""
++    lines a remittance leaves out (detect._left_out: left_out_by_835 less the codes the payer never pays). elsewhere: gets
++    (claim id, EMA claim number) of each claim whose every line left out so is answered or paid on another bill of the
++    patient's, for the caller to name why its item leaves."""
      _prepare(conn)
      fr = freshness(conn, today)
      t = fr["today"]
-@@ -3797,13 +4146,14 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3797,13 +4149,14 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
      rows = conn.execute(f"""SELECT link, MIN(svc), MIN(first_charge_posted), SUM(COALESCE(charges, 0)), SUM(COALESCE(balance, 0)),
                                    SUM(COALESCE(ins_answer_rows, 0)), MAX(COALESCE(flags, 0) & 17), MAX(payer_group), MAX(payer_kind),
                                    MAX(primary_payer), MAX(COALESCE(facility, 0)), MAX(bill), MAX(name_key),
@@ -1601,7 +1631,7 @@ index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552e
          if not ins_chg:
              continue
          p95 = int(_by_group(tat, grp, {}).get("charge_p95") or DEFAULT_TURNAROUND) if tat else DEFAULT_TURNAROUND
-@@ -3814,9 +4164,17 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3814,9 +4167,17 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
          quiet = not lp or lp < (_add(prod, -30) or "")
          cands.append({"unseen": "production_stale" if stale else "payer_quiet" if quiet else None, "link": lk, "svc": svc0,
                        "fc": fc, "charges": charges, "balance": bal, "group": grp or "Unknown", "kind": kind or "other",
@@ -1620,7 +1650,7 @@ index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552e
      statuses = claim_statuses(conn, links=[c["link"] for c in cands])
      kept = []
      for c in cands:
-@@ -3824,7 +4182,12 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3824,7 +4185,12 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
          cls = st.get("class")
          if cls == "void":
              continue
@@ -1634,7 +1664,7 @@ index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552e
              if status_listed(st, t) or c["due"] > upto:
                  # the not-sent or the rejected check lists it on that status (C3b, C3f); one a payer answered in part
                  # reached the payer, so it waits as any claim the payer has
-@@ -3843,11 +4206,11 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3843,11 +4209,11 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
              continue
          kept.append(c)
      # NA9: a claim with an answered line is kept only for the lines its payer left unanswered (answered_in_part)
@@ -1648,7 +1678,7 @@ index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552e
              if c["link"] not in left_open:
                  continue
              c["part"] = left_open[c["link"]]
-@@ -3860,18 +4223,23 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3860,18 +4226,23 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
                                                              WHERE link IN (SELECT link FROM temp.ec_ul) ORDER BY svc, cpt"""):
              lines[lk].append((svc, cpt, chg or 0, units, nk))
      _drop(conn, "ec_ul")
@@ -1677,7 +1707,7 @@ index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552e
      want = {(c["link"], ln[0], ln[1]): c["group"] for c in cands for ln in lines[c["link"]]}
      part_of = parts or (lambda ks: line_parts(conn, ks))
      own_parts = part_of(set(want))
-@@ -3881,16 +4249,22 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3881,16 +4252,24 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
      out = []
      for c in cands:
          lk = c["link"]
@@ -1693,6 +1723,8 @@ index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552e
 +        if lk in by_835:
 +            only(c, lambda ln: not on_835(ln) and not paid_there(ln))      # NA1: judged by the line, whatever bill answers it
 +            if not lines[lk]:
++                if elsewhere is not None:
++                    elsewhere.append((cid_of.get(lk), lk))
 +                continue
          ls = lines[lk]
 -        if c["bill"] and c["bill"] in bills835:
@@ -1708,7 +1740,7 @@ index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552e
          cid = cid_of.get(lk)
          held = bool(cid and cid in skip)
          if held and not keep_skipped:
-@@ -3967,11 +4341,43 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3967,11 +4346,43 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
              out[-1]["held"] = True      # another pass lists this claim: never emitted, it only carries an older charge
          if c.get("in_part_waits"):
              out[-1]["in_part_waits"] = c["in_part_waits"]
@@ -1752,7 +1784,7 @@ index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552e
  def _bills_with_835(conn: sqlite3.Connection, bills: Iterable[str]) -> set[str]:
      """The bills among these that have an 835 claim (any submission)."""
      got: set[str] = set()
-@@ -4071,25 +4477,32 @@ def _paid_elsewhere_note(got: dict | None) -> str | None:
+@@ -4071,25 +4482,32 @@ def _paid_elsewhere_note(got: dict | None) -> str | None:
              "this claim is still owed")
  
  
@@ -1795,7 +1827,7 @@ index 48eb52b1850fe14c69e6dfc9fa428dc930bfa68f..f94eaec574523da0661581adea9e552e
      while True:
          rows = cur.fetchmany(5000)
          if not rows:
-@@ -4101,7 +4514,7 @@ def _name_day_codes_835(conn: sqlite3.Connection, keys: set[tuple], with_parts:
+@@ -4101,7 +4519,7 @@ def _name_day_codes_835(conn: sqlite3.Connection, keys: set[tuple], with_parts:
                  for cd in (code, ocode):
                      if cd and (n, svc, cd) in keys:
                          found[(n, svc, cd)].add(component_of(mods))
@@ -2015,10 +2047,10 @@ index c579dc3d165afdbc8a5a48fef189e2b487a58061..7568211864232f41aa2809ebc0089aa7
          # it may pay or deny these lines too and EMA only lacks the posting
 diff --git a/tests/test_detect_line_left_out.py b/tests/test_detect_line_left_out.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8f75622ae
+index 0000000000000000000000000000000000000000..c37a8aea54f3270cabfb7db6e18c5615dc46d158
 --- /dev/null
 +++ b/tests/test_detect_line_left_out.py
-@@ -0,0 +1,1049 @@
+@@ -0,0 +1,1259 @@
 +"""
 +NA1 (the critic's reproduction of 16 Dec 2026): a line the payer's remittance leaves out.
 +
@@ -2062,6 +2094,7 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +SVC, SVD = "2026-03-02", D(2026, 3, 2)      # the visit
 +SENT = "20260304"                           # the day its claim went out (an 837's BHT04)
 +ANS = "2026-03-28"                          # the day Blue Cross's remittance answered it, 74 days before TODAY
++NEXT = "2026-04-05"                         # a second remittance, its 60 days over by June 5 too: only its lines settle anything
 +BC = ("BLUE CROSS TEST", "BCT01")           # Blue Cross as the 837s and the remittances name it
 +WAYS = ["ema", "837", "both"]               # what knows the claim: EMA's reports, the 837s, or both
 +VISIT = [("99214", 180), ("17110", 130)]    # the services billed, (code, dollars)
@@ -2074,11 +2107,20 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +    return last.upper(), first.upper()
 +
 +
-+def _answer(s, n: int, lines: list, *, on: str = ANS, trace: int | None = None, status: str = "1", sub: int = 1, payer: str = BC[0]) -> str:
-+    """The remittance of `on` that answers claim n on `lines` [(date, code, charge, paid, [(group, reason, dollars)], {more})]."""
-+    last, first = _who(n)
++def _answer(s, n: int, lines: list, *, on: str = ANS, trace: int | None = None, status: str = "1", sub: int = 1, payer: str = BC[0],
++            who: tuple | None = None) -> str:
++    """The remittance of `on` that answers claim n on `lines` [(date, code, charge, paid, [(group, reason, dollars)], {more})].
++    `who`: the patient as this one names them, where not as the others do."""
++    last, first = who or _who(n)
 +    return remit(s, trace=F.check_no(trace or n), paid_on=on, payer=payer,
 +                 claims=[{"pcn": F.claim_id(n, sub), "last": last, "first": first, "member": f"MEMBER{n:06d}", "status": status, "lines": lines}])
++
++
++def _on_another_bill(s, n: int, other: int, lines: list, on: str) -> str:
++    """The remittance of `on` that answers `lines` for claim n's patient on another bill, claim `other`."""
++    last, first = _who(n)
++    return remit(s, trace=F.check_no(other), paid_on=on, payer=BC[0],
++                 claims=[{"pcn": F.claim_id(other), "last": last, "first": first, "member": f"MEMBER{n:06d}", "status": "1", "lines": lines}])
 +
 +
 +def _reach(s, day: str) -> None:
@@ -2104,20 +2146,21 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +
 +def _visit(s, lg, tmp_path, way: str, n: int, *, billed: list = VISIT, posted: dict | None = None, reach: str = "2026-06-05",
 +           status: str = "Payment Pending", ins: dict | None = None, extra: list | None = None, sent: str = SENT, mods: dict | None = None,
-+           payer: str = F.PAYERS["bcbs"], in_ema: list | None = None) -> int:
++           payer: str = F.PAYERS["bcbs"], in_ema: list | None = None, ema_sub: int = 1) -> int:
 +    """Claim n: the visit of March 2, billed to Blue Cross on `billed`. EMA's reports ("ema", "both"): the charges of March 4,
 +    Blue Cross's payments posted on the lines of `posted` ({code: dollars}, the rest of each charge written down; the 99214 at
 +    $90 by default), nothing on the others, the A/R pairing EMA's claim n with its claim id, and Blue Cross's other postings
 +    to June 5. The 837 ("837", "both"): sent March 4. `ins`: {code: dollars billed to insurance}, where not the charge;
-+    `mods`: {code: its modifiers on the 837}; `in_ema`: the lines EMA holds, where not the ones billed."""
++    `mods`: {code: its modifiers on the 837}; `in_ema`: the lines EMA holds, where not the ones billed; `ema_sub`: the
++    submission number EMA's A/R gives the claim."""
 +    lk, day = F.link_no(n), D.fromisoformat(reach)
 +    posted = {"99214": 90} if posted is None else posted
 +    if way in ("ema", "both"):
 +        rows = _posted(n, posted, billed=in_ema or billed, status=status, payer=payer, ins=ins)
 +        still = [(c, a) for c, a in (in_ema or billed) if c not in posted] or billed[:1]
 +        rows += list(extra or []) + activity(day, n + 50, payer=payer) + activity(day - dt.timedelta(days=16), n + 60, payer=payer)
-+        load(s, lg, tmp_path, rows, [F.ar_row(claim=F.claim_id(n), link=lk, status=status, current=still[0][1], svc=SVD, patient=_name(n),
-+                                              cpt=still[0][0], aging=day - dt.timedelta(days=4))])
++        load(s, lg, tmp_path, rows, [F.ar_row(claim=F.claim_id(n, ema_sub), link=lk, status=status, current=still[0][1], svc=SVD,
++                                              patient=_name(n), cpt=still[0][0], aging=day - dt.timedelta(days=4))])
 +    if way in ("837", "both"):
 +        send(s, tmp_path, [clm837(F.claim_id(n), [(c, f"{a:.2f}", "20260302", (mods or {}).get(c, "")) for c, a in billed], payer=BC,
 +                                  who=_who(n))], sent)
@@ -2183,8 +2226,10 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +    assert "does not name 17110" in f["hint"] and "99214" in f["hint"] and ANS in f["hint"], f["hint"]
 +    from remitwatch import story
 +    s.conn.row_factory = None
-+    nxt = story.explain(s.conn, f["finding_id"], today=TODAY)["next_step"]
++    told = story.explain(s.conn, f["finding_id"], today=TODAY)
++    nxt, why = told["next_step"], told["verdict"]["sentence"]
 +    assert nxt["expected_cents"] == f["shortfall_cents"], (nxt["expected_cents"], f["shortfall_cents"])
++    assert why.startswith("Unanswered in part: ") and "answers 99214 and does not name 17110" in why and "no answer from any payer" not in why, why
 +    said = " ".join([nxt["action"], nxt["instructions"] if isinstance(nxt["instructions"], str) else " ".join(nxt["instructions"])])
 +    assert "does not name 17110" in said and "corrected claim" in said, said
 +    lg.close()
@@ -2254,8 +2299,8 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +
 +ANSWERED = {
 +    # the remainder, on a second remittance: paid, or denied (then the denial is the item)
-+    "a_later_remittance_pays_it": lambda s, n: _answer(s, n, [(SVC, "17110", 130, 100, [("CO", "45", 30)])], on="2026-04-20", trace=n + 30),
-+    "a_later_remittance_denies_it": lambda s, n: _answer(s, n, [(SVC, "17110", 130, 0, [("CO", "50", 130)])], on="2026-04-20", trace=n + 30),
++    "a_later_remittance_pays_it": lambda s, n: _answer(s, n, [(SVC, "17110", 130, 100, [("CO", "45", 30)])], on=NEXT, trace=n + 30),
++    "a_later_remittance_denies_it": lambda s, n: _answer(s, n, [(SVC, "17110", 130, 0, [("CO", "50", 130)])], on=NEXT, trace=n + 30),
 +    # a line the payer bundled is answered (CO-97): the bundling checks read it
 +    "bundled_co97": (SVC, "17110", 130, 0, [("CO", "97", 130)]),
 +    # the payer paid it under another code and says which code was billed (SVC06)
@@ -2266,6 +2311,17 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +    "another_date": ("2026-03-03", "17110", 130, 60, [("CO", "45", 70)]),
 +    # under another code with nothing said of the billed one, at the billed line's own charge
 +    "its_charge_under_another_code": (SVC, "17000", 130, 60, [("CO", "45", 70)]),
++    # the same beside one more code the claim never billed: each line's own charge is read, not only their sum
++    "its_charge_beside_an_added_code": lambda s, n: _answer(s, n, [(SVC, "17000", 130, 60, [("CO", "45", 70)]), (SVC, "A4550", 25, 0, [("CO", "97", 25)])],
++                                                            on=NEXT, trace=n + 30),
++    # put into the line it names: the 99214 comes back at $310, its own $180 and the 17110's $130
++    "its_charge_in_the_answered_line": [(SVC, "99214", 310, 150, [("CO", "45", 160)])],
++    # on a remittance that spells the patient's name otherwise: the claim id says whose line it is
++    "a_remittance_under_another_name": lambda s, n: _answer(s, n, [(SVC, "17110", 130, 100, [("CO", "45", 30)])], on=NEXT, trace=n + 30,
++                                                            who=("REMARRIED", "PAT")),
++    "its_original_code_under_another_name": lambda s, n: _answer(
++        s, n, [(SVC, "17000", 130, 60, [("CO", "45", 70)], {"original_procedure_code": "17110"})], on=NEXT, trace=n + 30,
++        who=("REMARRIED", "PAT")),
 +}
 +
 +
@@ -2277,7 +2333,7 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +    s, lg = _world(tmp_path, kind, monkeypatch)
 +    _visit(s, lg, tmp_path, way, 410)
 +    what = ANSWERED[case]
-+    _answer(s, 410, [PAID] + ([] if callable(what) else [what]))
++    _answer(s, 410, what if isinstance(what, list) else [PAID] + ([] if callable(what) else [what]))
 +    if callable(what):
 +        what(s, 410)
 +    run(s, lg)
@@ -2305,18 +2361,20 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +        s.close()
 +
 +
++@pytest.mark.parametrize("reason", ["16", None])
 +@pytest.mark.parametrize("way", WAYS[:2])
 +@pytest.mark.parametrize("kind", KINDS)
-+def test_NA1_guard_a_whole_claim_answer_covers_every_line(tmp_path, kind, way, monkeypatch):
-+    """Claim 413: a second remittance answers the claim as a whole, with no service line (denied at the claim's level). That
-+    answer covers every line of it, the 17110 too."""
++def test_NA1_guard_a_whole_claim_answer_covers_every_line(tmp_path, kind, way, reason, monkeypatch):
++    """Claim 413: a second remittance answers the claim as a whole, with no service line (denied at the claim's level, with a
++    reason or with none). That answer covers every line of it, the 17110 too."""
 +    s, lg = _world(tmp_path, kind, monkeypatch)
 +    _visit(s, lg, tmp_path, way, 413)
 +    _answer(s, 413, [PAID])
 +    tk = _answer(s, 413, [(SVC, "17110", 130, 0, [])], on="2026-04-20", trace=443, status="4")
 +    s.conn.execute("DELETE FROM lines WHERE transaction_key = ?", (tk,))
-+    s.conn.execute("INSERT INTO adjustments (transaction_key, claim_key, level, group_code, reason_code, amount_cents) VALUES (?, ?, 'claim', 'CO', '16', 13000)",
-+                   (tk, f"{tk}-0"))
++    if reason:
++        s.conn.execute("INSERT INTO adjustments (transaction_key, claim_key, level, group_code, reason_code, amount_cents) VALUES (?, ?, 'claim', 'CO', ?, 13000)",
++                       (tk, f"{tk}-0", reason))
 +    s.conn.commit()
 +    run(s, lg)
 +    assert _chased(s, 413) == [], [(f["title"], f["hint"]) for f in _chased(s, 413)]
@@ -2370,12 +2428,26 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +    s, lg = _world(tmp_path, kind, monkeypatch)
 +    _visit(s, lg, tmp_path, way, 416)
 +    _answer(s, 416, [PAID])
-+    last, first = _who(416)
-+    remit(s, trace=F.check_no(446), paid_on="2026-04-10", payer=BC[0],
-+          claims=[{"pcn": F.claim_id(446), "last": last, "first": first, "member": "MEMBER000416", "status": "1",
-+                   "lines": [(SVC, "17110", 130, 0, [("CO", "50", 130)])]}])
++    _on_another_bill(s, 416, 446, [(SVC, "17110", 130, 0, [("CO", "50", 130)])], "2026-04-10")
 +    run(s, lg)
 +    assert _chased(s, 416) == [], [(f["title"], f["hint"]) for f in _chased(s, 416)]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("way", WAYS)
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_line_answered_on_another_bill_leaves_the_claims_other_line_listed(tmp_path, kind, way, monkeypatch):
++    """Claim 417 billed a 99214, a 17110 and an 11102, and its remittance names the 99214 alone. Blue Cross denied that day's
++    17110 on another bill (claim 447). The 11102 is still unanswered: the claim's item is for it alone, at its own $110."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _rates(s, {"17110": (130, 100), "11102": (200, 110)})
++    _visit(s, lg, tmp_path, way, 417, billed=VISIT + [("11102", 200)])
++    _answer(s, 417, [PAID])
++    _on_another_bill(s, 417, 447, [(SVC, "17110", 130, 0, [("CO", "50", 130)])], "2026-04-10")
++    run(s, lg)
++    assert [(_ev(f)["codes"], f["charge_cents"], f["shortfall_cents"]) for f in _chased(s, 417)] == [(["11102"], 20000, 11000)], (
++        [(f["signal"], f["title"], f["shortfall_cents"]) for f in _items(s, 417)])
 +    lg.close()
 +    s.close()
 +
@@ -2596,6 +2668,51 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +    s.close()
 +
 +
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_code_never_paid_is_listed_where_the_owner_has_no_table_to_decide_on(tmp_path, kind, monkeypatch):
++    """Claim 433, at a practice with no report of EMA's on file: the owner's table of payers' policies is built from those
++    reports, so there is nowhere to count the line or to decide it. The 17110 Blue Cross never pays is listed as any other
++    line its remittance leaves out, as its denials are: never dropped where nobody could see it."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _never_pays_17110(s, None)
++    _visit(s, lg, tmp_path, "837", 433)
++    _answer(s, 433, [PAID])
++    run(s, lg)
++    assert s.conn.execute("SELECT COUNT(*) FROM meta WHERE key = 'ema:payer_policy'").fetchone()[0] == 0
++    assert [_ev(f)["codes"] for f in _chased(s, 433)] == [["17110"]], [(f["signal"], f["title"]) for f in _items(s, 433)]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("worked", [None, "in_progress"])
++@pytest.mark.parametrize("way", ["ema", "both"])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_an_item_on_the_list_follows_the_owners_later_decision(tmp_path, kind, way, worked, monkeypatch):
++    """Claim 432: the owner pursues Blue Cross's 17110, so the one its remittance left out is listed on June 10. The owner
++    then accepts the code as the payer's policy. An item nobody worked leaves by the count on the owner's table, and the
++    self-check for items that vanish stays green. One a biller started stays on Work now: work is never taken away."""
++    from remitwatch import selfcheck as sc
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    key = _never_pays_17110(s, "pursue")
++    _visit(s, lg, tmp_path, way, 432)
++    _answer(s, 432, [PAID])
++    run(s, lg)
++    was = _chased(s, 432)
++    assert [_ev(f)["codes"] for f in was] == [["17110"]], [(f["signal"], f["title"]) for f in _items(s, 432)]
++    if worked:
++        _decide(s, was[0]["finding_id"], worked, "Called the payer")
++    _owner_decides(s, key, "accept")
++    det = run(s, lg, today="2026-06-11")
++    assert [(f["finding_id"], f["status"], f["work_state"]) for f in _chased(s, 432)] == (
++        [(was[0]["finding_id"], worked, "work_now")] if worked else []), [(f["signal"], f["status"], f["title"]) for f in _items(s, 432)]
++    checks = {c["id"]: c for c in sc.meta_get(s.conn, sc.K_LAST)["checks"]}
++    assert checks["vanished"]["status"] == "ok", (checks["vanished"], det.retired.get(was[0]["finding_id"]))
++    pat = json.loads(s.conn.execute("SELECT value FROM meta WHERE key = 'ema:payer_policy'").fetchone()[0])["patterns"][key]
++    assert (pat["n"], pat.get("left_out_n")) == (25 if worked else 26, None), pat
++    lg.close()
++    s.close()
++
++
 +@pytest.mark.parametrize("way", WAYS)
 +@pytest.mark.parametrize("kind", KINDS)
 +def test_NA1_guard_the_owners_rule_for_a_code_from_every_payer(tmp_path, kind, way, monkeypatch):
@@ -2687,6 +2804,33 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +    f = _chased(s, 442)[0]
 +    limit = ec._filing(BCBS, f["payer_kind"], SVC, None)[0]
 +    assert limit and _ev(f).get("file_by", limit) == limit and f["appeal_deadline"] > limit, (limit, f["appeal_deadline"], f["deadline_basis"])
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("answered", [False, True])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_late_replacement_keeps_the_day_its_bill_first_went_out(tmp_path, kind, answered, monkeypatch):
++    """Claim 443 went out on March 4, on time: Blue Cross's first-filing limit for the visit is May 31. The practice sent it
++    again, corrected, as submission C002 on June 8, and Blue Cross's remittance of June 20 pays its 99214 and leaves the
++    17110 out. In August the 17110 is on Work now, dated past that limit by the send of March 4, and the item says so: dated
++    by the send of June 8 alone it had expired on May 31, on no list. `answered`: Blue Cross had answered the first send too
++    (its 99214 denied for a missing record), so the item does not say that no payer answered it."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, "837", 443)
++    if answered:
++        _answer(s, 443, [(SVC, "99214", 180, 0, [("CO", "16", 180)])])
++    send(s, tmp_path, [clm837(F.claim_id(443, 2), [("99214", "180.00", "20260302"), ("17110", "130.00", "20260302")], payer=BC, freq="7",
++                              who=_who(443))], "20260608")
++    _answer(s, 443, [PAID], on="2026-06-20", trace=473, sub=2)
++    _reach(s, "2026-08-25")
++    run(s, lg, today="2026-08-26")
++    got = _chased(s, 443)
++    assert [(f["patient_control_number"], _ev(f)["codes"], f["work_state"]) for f in got] == [(F.claim_id(443, 2), ["17110"], "work_now")], (
++        [(f["patient_control_number"], f["title"], f["work_state"], f["state_basis"]) for f in _items(s, 443)])
++    says = got[0]["deadline_basis"]
++    assert f"First sent on time (2026-03-04, as claim {F.claim_id(443)}" in says and got[0]["appeal_deadline"] > "2026-08-26", (got[0]["appeal_deadline"], says)
++    assert ("which no payer answered" in says) != answered, says
 +    lg.close()
 +    s.close()
 +
@@ -2833,6 +2977,38 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +    _answer(s, 455, [PAID])
 +    run(s, lg)
 +    assert [_ev(f)["codes"] for f in _chased(s, 455)] == [["17110"]], [(f["signal"], f["title"]) for f in _items(s, 455)]
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_claim_ema_names_by_a_later_submission_is_one_item(tmp_path, kind, monkeypatch):
++    """Claim 458: the 837 on hand sent it as submission C001; EMA's A/R names its claim by submission C002. The bill is one,
++    and so is the 17110 its remittance left out: one item, the 837's, never one more from Production's check."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, "both", 458, ema_sub=2)
++    _answer(s, 458, [PAID])
++    run(s, lg)
++    assert [(f["finding_id"], _ev(f)["codes"]) for f in _chased(s, 458)] == [(_fid(OPEN_837_ID, F.claim_id(458)), ["17110"])], (
++        [(f["patient_control_number"], f["title"]) for f in _items(s, 458)])
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("again", [False, True])
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_a_charge_added_in_ema_after_the_claim_went_out_is_listed(tmp_path, kind, again, monkeypatch):
++    """Claim 459: the 837 billed the 99214 alone and Blue Cross paid it; EMA's claim holds a 17110 too, added since, open and
++    with nothing posted on it. The payer was never asked for it: one item, whether or not the claim was sent again as it was
++    (April 15) after its answer."""
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _visit(s, lg, tmp_path, "both", 459, billed=[("99214", 180)], in_ema=VISIT)
++    _answer(s, 459, [PAID])
++    if again:
++        send(s, tmp_path, [clm837(F.claim_id(459), [("99214", "180.00", "20260302")], payer=BC, who=_who(459))], "20260415")
++    run(s, lg)
++    assert [(_ev(f)["codes"], f["work_state"]) for f in _chased(s, 459)] == [(["17110"], "work_now")], (
++        [(f["signal"], f["title"]) for f in _items(s, 459)])
 +    lg.close()
 +    s.close()
 +
@@ -3023,6 +3199,72 @@ index 0000000000000000000000000000000000000000..a1f076751ddfda229eeaf1c0e34a49c8
 +    assert checks["vanished"]["status"] == "ok", checks["vanished"]
 +    log = s.conn.execute("SELECT kind, rule, change FROM item_decisions WHERE finding_id = ? ORDER BY id DESC LIMIT 1", (fid,)).fetchone()
 +    assert log and log[1], ("no entry in the decision log says why the item left", log)
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("why", ["another_bill", "posted_in_ema"])
++@pytest.mark.parametrize("way", WAYS)
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_the_item_leaves_when_its_line_is_answered_away_from_the_claims_own_remittances(tmp_path, kind, way, why, monkeypatch):
++    """Claim 473: listed on June 10. On June 12 Blue Cross pays the 17110 on another bill of the visit (claim 503), or EMA's
++    report of June 12 shows the 17110 paid by a paper check. The item leaves with its reason on record, and the self-check
++    that looks for items that vanish without one stays green (it would put the whole run in safe mode)."""
++    from remitwatch import selfcheck as sc
++    if (way, why) == ("837", "posted_in_ema"):
++        return                                      # (no report of EMA's on hand)
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    _rates(s, {"17110": (130, 100)})
++    _visit(s, lg, tmp_path, way, 473)
++    _answer(s, 473, [PAID])
++    run(s, lg)
++    fid = _chased(s, 473)[0]["finding_id"]
++    if why == "another_bill":
++        _on_another_bill(s, 473, 503, [(SVC, "17110", 130, 100, [("CO", "45", 30)], {"allowed_cents": 10000})], "2026-06-12")
++    else:
++        load(s, lg, tmp_path, _posted(473, {"99214": 90}) + _posted(473, {"17110": 100}, on=D(2026, 6, 11))[len(VISIT):] + activity(D(2026, 6, 12), 487))
++    det = run(s, lg, today="2026-06-13")
++    left = [f for f in _items(s, 473) if f["work_state"] == "work_now"]
++    assert left == [], [(f["signal"], f["title"], f["state_basis"]) for f in left]
++    checks = {c["id"]: c for c in sc.meta_get(s.conn, sc.K_LAST)["checks"]}
++    assert checks["vanished"]["status"] == "ok", (checks["vanished"], det.retired.get(fid))
++    log = s.conn.execute("SELECT kind, rule FROM item_decisions WHERE finding_id = ? ORDER BY id DESC LIMIT 1", (fid,)).fetchone()
++    assert log and log[0] == "gone" and (why != "another_bill" or "left_out_answered_elsewhere" in log[1]), log
++    lg.close()
++    s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA1_an_item_whose_payer_can_no_longer_be_told_leaves_by_the_count_that_holds_it(tmp_path, kind, monkeypatch):
++    """Claim 474 went to an administrator (payer id ADM01) whose claims Testcare Health answers, three of three so far: the
++    17110 its remittance left out is listed. On June 12 Blue Cross answers thirteen others sent under that id, so whose
++    answer the 17110 waits for can no longer be told. Its item leaves the list by the count that holds the line and its
++    dollars, and the self-check for items that vanish stays green."""
++    from remitwatch import selfcheck as sc
++    s, lg = _world(tmp_path, kind, monkeypatch)
++    adm, tc = ("ADMIN CO", "ADM01"), "TESTCARE HEALTH"
++
++    def sent(ns, day):
++        send(s, tmp_path, [clm837(F.claim_id(n), [(c, f"{a:.2f}", "20260302") for c, a in (VISIT if n == 474 else VISIT[:1])], payer=adm,
++                                  who=_who(n)) for n in ns], day)
++    sent([474, 475, 476], SENT)
++    for n in (474, 475, 476):
++        _answer(s, n, [PAID], payer=tc)
++    remit(s, trace=F.check_no(991), paid_on="2026-06-05", payer=tc,
++          claims=[{"pcn": F.claim_id(991), "last": "REACHES", "first": "SAM", "member": "MEMBER000991", "status": "1",
++                   "lines": [("2026-05-20", "99212", 100, 70, [("CO", "45", 30)])]}])
++    run(s, lg)
++    was = _chased(s, 474)
++    assert [_ev(f)["codes"] for f in was] == [["17110"]], [(f["signal"], f["title"]) for f in _items(s, 474)]
++    sent(range(601, 614), "20260511")
++    for n in range(601, 614):
++        _answer(s, n, [PAID], on="2026-06-12")
++    det = run(s, lg, today="2026-06-13")
++    assert _chased(s, 474) == [], [(f["title"], f["hint"]) for f in _chased(s, 474)]
++    assert (det.ema_counts.get("left_out_other_payer"), det.ema_counts.get("left_out_other_payer_cents")) == (1, 13000), (
++        {k: v for k, v in det.ema_counts.items() if "left_out" in k})
++    checks = {c["id"]: c for c in sc.meta_get(s.conn, sc.K_LAST)["checks"]}
++    assert checks["vanished"]["status"] == "ok", (checks["vanished"], det.retired.get(was[0]["finding_id"]))
 +    lg.close()
 +    s.close()
 +

@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 00:32:53 +0000
+Subject: [PATCH 23/23] The count of Medicaid claims kept for a check drops one
+ a person marks Sent at once, not at the next analysis
+
+The Data tab and Ask count the claims to a Medicaid plan that stay on Work now for a person to check the plan's answer. A
+claim a person let go left the count at once. A claim a person marked Sent did not: every list showed it as Waiting, and the
+panel still counted it as on Work now until the next analysis ran.
+
+Now the count reads each claim as the lists do: a status a person set since the newest analysis decides, so a claim marked
+Sent leaves the count at once, and one started or put back to To do is counted again. With no newer status, the state the
+analysis stored decides, as before: a claim sent long ago that is back on Work now for a follow-up is counted.
+
+The review of this branch, r1left-10. Checked on the server's store, the serverless image and the dashboard's copy.
+OPERATIONS.md says so.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                            |  4 +-
+ remitwatch/selfcheck.py                       | 14 ++++--
+ .../test_medicaid_kept_count_after_states.py  | 47 +++++++++++++++++++
+ 3 files changed, 59 insertions(+), 6 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 9292af0a7a391fb8ae757d6c413577e5bdf4756c..629dba661db2d2b1f794a74c02e76d639a8dc0f6 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -276,8 +276,8 @@ none of the plan's answers paid more only where every answer of the plan's on fi
+ it says how many were not read, and why. An answer whose service has no answer of the payer before it on file (what that
+ payer paid is in EMA only, say) cannot be read against the rate. Where the figure is $0, the Data tab's "Running on its
+ own" panel counts these claims with their shares' dollars, as claims kept on the list for a check, and Ask reads the same
+-count. It counts the ones still on Work now, as their states left them: a claim a person let go, or one expired or
+-decided, is not counted. Detection also keeps how many such claims it found (meta ema:wiring,
++count. It counts the ones still on Work now, as the lists show them: a claim a person let go or marked Sent leaves the
++count at once, and one expired or decided is not counted. Detection also keeps how many such claims it found (meta ema:wiring,
+ open_claim_medicaid_nothing_owed). A claim that a payment already on file covers (another
+ payer's, or the plan's own on an earlier submission of the bill) is not listed, and none of the rule's counts takes it
+ in. Where the figure covers the whole share, the item is the share, the same on the list and in the drawer, never the
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 784d10c96bf685ad5bca791e3887b430bc13fc41..841fc96c9b75d669684b3004781273b4f09d7800 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -10110,20 +10110,26 @@ def medicaid_nothing_owed(conn: sqlite3.Connection) -> dict | None:
+     the Data tab's panel counts them with their dollars (the shares those claims carry) as claims kept for that check (the
+     review of 11 Dec 2026, F5, and the second review's R2-3). Read from the items as their states left them, the ones on
+     Work now that no person closed since: detection counted each claim as it emitted it, before its state was decided, so a
+-    claim a person let go, or one expired or decided, stayed counted (the release review's patient-2). {'n', 'cents'}, or
+-    None when there is none. The dashboard's copy holds the items, so it shows the same."""
++    claim a person let go, or one expired or decided, stayed counted (the release review's patient-2). A status a person set
++    since the newest run decides the item until the next one, as every list reads it (api._state_expr): a claim marked Sent
++    is waiting, off Work now and off this count at once, and one started or reopened is back on both (the gate review,
++    r1left-10). {'n', 'cents'}, or None when there is none. The dashboard's copy holds the items, so it shows the same."""
+     cols = _findings_ok(conn)
+     if not {"work_state", "evidence", "status"} <= cols:
+         return None
+     stale = "COALESCE(stale, 0) = 0 AND " if "stale" in cols else ""
++    run = conn.execute("SELECT MAX(started_at) FROM detection_runs").fetchone()[0] if _has_table(conn, "detection_runs") else None
++    listed, args = "(work_state = 'work_now' AND status NOT IN ('resolved', 'lost', 'dismissed'))", ()
++    if run and "status_changed_at" in cols:
++        listed, args = f"CASE WHEN COALESCE(status_changed_at, '') > ? THEN status IN ('open', 'in_progress') ELSE {listed} END", (run,)
+     size = "COALESCE(shortfall_cents, 0)" if "shortfall_cents" in cols else "0"
+     n, cents = conn.execute(
+         f"""SELECT COUNT(*), COALESCE(SUM(MAX(0, COALESCE(json_extract(evidence, '$.medicaid_check_first.share_cents'),
+                                                           json_extract(evidence, '$.medicaid_check_first.size_cents'), {size}))), 0)
+             FROM findings
+-            WHERE {stale}work_state = 'work_now' AND status NOT IN ('resolved', 'lost', 'dismissed')
++            WHERE {stale}{listed}
+               AND instr(evidence, '"medicaid_check_first"') > 0
+-              AND json_extract(evidence, '$.medicaid_check_first.owed_cents') <= 0""").fetchone()
++              AND json_extract(evidence, '$.medicaid_check_first.owed_cents') <= 0""", args).fetchone()
+     return {"n": int(n), "cents": int(cents or 0)} if n else None
+ 
+ 
+diff --git a/tests/test_medicaid_kept_count_after_states.py b/tests/test_medicaid_kept_count_after_states.py
+index b69e8fcf147a9d89eacb22a1ff2765ed47868bb1..516450403b2a00ddb7d00cf8ea4f186ade91caca 100644
+--- a/tests/test_medicaid_kept_count_after_states.py
++++ b/tests/test_medicaid_kept_count_after_states.py
+@@ -50,3 +50,50 @@ def test_a_claim_a_person_let_go_is_no_longer_counted_as_kept_on_the_list(tmp_pa
+         assert panel.get("medicaid_nothing_owed") == {"n": 1, "cents": 4300}, panel.get("medicaid_nothing_owed")
+         assert money["claims_to_medicaid_kept_for_a_check"]["claims"] == 1, money
+     s.close()
++
++
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_claim_marked_sent_leaves_the_count_at_once_and_one_reopened_comes_back(tmp_path, kind, monkeypatch):
++    """The gate review of the branch, r1left-10: Biller One marks the $43.00 claim Sent after the newest run. Every list reads
++    it as Waiting from that moment (a status a person set since the run decides), while the panel still counted it on Work
++    now until the next run. To do puts it back on Work now, and in the count. The next run's own state then stands, on the
++    store and on the dashboard's copy of it."""
++    import datetime as dt
++
++    from tests.test_story import dashboard_copy
++
++    def count(conn):
++        return selfcheck.panel(conn).get("medicaid_nothing_owed")
++
++    s, lg = m1_world(tmp_path, kind, monkeypatch)
++    _run(s, lg, today=TODAY)
++    fid = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number = ? AND signal = 'NO_ANSWER'",
++                         (F.claim_id(77),)).fetchone()[0]
++    one = {"n": 1, "cents": 4300}
++    assert count(s.conn) == one
++    run = dt.datetime.fromisoformat(s.conn.execute("SELECT MAX(started_at) FROM detection_runs").fetchone()[0])
++
++    def mark(status: str, hours: int) -> None:
++        assert actions.apply_status(s.conn, fid, status, "a person's note", None, "Biller One", at=(run + dt.timedelta(hours=hours)).isoformat())
++        s.conn.commit()
++
++    mark("appealed", 1)
++    assert s.conn.execute("SELECT status, work_state FROM findings WHERE finding_id = ?", (fid,)).fetchone()[:] == ("appealed", "work_now")
++    assert count(s.conn) is None, count(s.conn)
++    assert ask_status._money(selfcheck.panel(s.conn))["claims_to_medicaid_kept_for_a_check"] is None
++    copy = dashboard_copy(s, tmp_path)
++    assert count(copy.conn) is None, count(copy.conn)
++    copy.close()
++    mark("open", 2)
++    assert count(s.conn) == one, count(s.conn)
++    # an item the run had waiting, started since: on Work now again, and counted
++    s.conn.execute("UPDATE findings SET work_state = 'waiting' WHERE finding_id = ?", (fid,))
++    mark("in_progress", 3)
++    assert count(s.conn) == one, count(s.conn)
++    # with no newer status the state the run stored decides: Sent before the run and put back on Work now by it is counted
++    s.conn.execute("UPDATE findings SET status = 'appealed', status_changed_at = ?, work_state = 'work_now' WHERE finding_id = ?",
++                   ((run - dt.timedelta(days=60)).isoformat(), fid))
++    assert count(s.conn) == one, count(s.conn)
++    s.conn.execute("UPDATE findings SET work_state = 'waiting' WHERE finding_id = ?", (fid,))
++    assert count(s.conn) is None, count(s.conn)
++    s.close()
+-- 
+2.43.0
+

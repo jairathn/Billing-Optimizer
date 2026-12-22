@@ -1,3 +1,14 @@
+c4642156e835496091d53a105ab980c24131b5d8 bc749d92289e573e32b576383df2499469bc532e
+Docs: ARCHITECTURE names what second_audit added to the audit's version 4
+
+The sentence on version 4 listed the denials', the never answered and the
+critic's rules, and nothing of the second payer rows: a share EMA wrote off
+counted, and a next payer's $0 answer and what the last analysis could not check
+counted apart.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 bc749d92289e573e32b576383df2499469bc532e 7d0bc5a9dcffd364b9730e1a750dabbe107912ce
 Leftovers of the merges: a helper nothing calls, a probe that tests nothing, a broken line in the runbook
 

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 20:32:03 +0000
-Subject: [PATCH 09/18] The self-audit counts Medicaid's second-payer denial in
+Subject: [PATCH 09/23] The self-audit counts Medicaid's second-payer denial in
  an 835 only up to Medicaid's own rate
 
 The Results figures showed money on the table no item could hold: when Medicaid, as the second payer, denied on its

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 00:17:46 +0000
-Subject: [PATCH 18/18] The item's panel and the Write-off policy page name the
+Subject: [PATCH 18/23] The item's panel and the Write-off policy page name the
  item's own last day, never another request's later limit
 
 A denial to appeal keeps the plan's later corrected-claim limit as the last day its money can come back. The Work row, the

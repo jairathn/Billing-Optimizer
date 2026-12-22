@@ -1,0 +1,240 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 00:32:52 +0000
+Subject: [PATCH 20/23] A line answered under another code and allowed nothing
+ is worth what the billed code's plain denial is worth
+
+A payer allowed five biopsies of one code at $50, $60, $70, $80 and $200 in a year. A plain denial of that biopsy was
+listed at $70, the middle of the five. The same biopsy, answered under another code at $0, was listed at $200, the highest
+of them, and so was a visit answered at a lower level at $0. The appeal asked for too much, and the item stood too high on
+the list.
+
+Now a line the payer answered under another code, or at a lower level than was billed, and allowed nothing is sized as a
+denial of the billed code is, whichever way the billed code is known: the remittance names it, or the claim file, EMA or the
+charge shows it (Detector._change_sizing). A line the payer allowed something for is judged as a paid line, as before.
+
+The review of this branch, r1left-7. Checked on the server's store and the serverless image, and in the list, the drawer, the
+export and Ask. OPERATIONS.md and ARCHITECTURE.md say so.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ ARCHITECTURE.md                         |   2 +-
+ docs/OPERATIONS.md                      |   2 +-
+ remitwatch/detect.py                    |  22 +++--
+ tests/test_changed_code_paid_nothing.py | 109 ++++++++++++++++++++++++
+ 4 files changed, 128 insertions(+), 7 deletions(-)
+ create mode 100644 tests/test_changed_code_paid_nothing.py
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index f6d5a3bac69bb93b92fa4ec1a8f4f9d94275aacf..c3fbf6ed47daa5c42227b9effa70372805da2836 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -33,7 +33,7 @@ The office state of a visit (`Detector._office_state`, used by a payer's PA and
+ - A line paid short once on a claim whose other line a routine-rate review lists (`Detector._second_schedule_lines`, after the routine-rate pass), where something shows the payer priced it on that lower schedule (`Detector._schedule_mark`: its share of its own rate is the review's, within two points; its code is allowed the same amount on another claim the review lists; or the payer takes sequestration, CO-253, on 90 percent of its other paid claims that year and neither the line's claim nor most of the review's carry it; else it stays a one-off), the one-off becomes a routine-rate review of its own code and amount (`SECOND_RATE`, the owner's work), its evidence naming the claim's review (`with_review`, kept by `_emit_pattern` on a worked review) and its step naming it (`story._with_review_words`; the claim's review names it back, `_companion_words`); the one-off leaves by its rule (`claim_on_second_schedule`). Not beside a review at the PA/NP 85 percent or a multiple-procedure half, nor for a one-off with an argument of its own (`Detector.OWN_ARGUMENT`), one a later payment closed or a person worked.
+ - Expected amount for a downcoded line: the payer's usual rate for the billed code; where the payer has no baseline for that setting, the amount actually allowed scaled by the payer's office-setting ratio between the two codes.
+ - Expected amount for a denied line the payer priced on its own answer (`detect.answer_price`: the charge less CO-45 and any CO-59 cut, a reason of its own denying the rest, the amounts adding up to the charge): never more than that price, and that price where no rate sizes the line. Not where a reason priced it without the contract (`detect.PRICED_OFF_CONTRACT`: CO-147, CO-242), whose fix reprocesses the line at the contract rate. `story._expected` reads the same function, so the list and the drawer agree.
+-- Expected amount for a code its payer has no rate of its own for in the service's year (`Detector._yardstick`): the payer's own amounts of that year that agree, else the middle of its own lines of that year (`Detector._own_median`: three or more clean lines, too few for a rate, spread over several amounts, the PA/NP lines and multiple-procedure halves left out), each read in the line's own schedule as `_few_own` reads them (its plan's lines, else its payer group's), never on the lines of another plan read apart (`_plan_schedules`: the rate book, `payer_rates`, holds every plan's lines, and a large employer plan's own amounts would size a network plan's denial), before Medicare's fee and before its own agreeing amounts of another year. Five or more lines of the year make a rate record (`full_rate`), and where a denial is sized (`Detector.denial_sizing`) a record is a usual rate only with more than half of its lines at one amount (`Detector._usual_record`): the mode of any other is only the highest of tied amounts, so its middle sizes the denial instead (`Detector._split_record`, `Detector._middle_rate`, which reads a PA's or NP's line by the payer's PA/NP lines or its PA/NP share), in the place the usual rate would have. So the year's own five lines come before the usual rate of the year before or after (`Detector._own_yard`), before the payer's other plans' rate and before a part split from the whole code's rate, amounts none of those lines was allowed; and five such lines of the year before or after (`Detector._split_beside`) come after the payer's agreeing amounts of any year and before another payer's. A paid line is still judged against the year's own record: `DOWNCODE_RATE` and `CODE_CHANGED` are listed against it, and the underpayment rule calls no line short of it without a clear majority (`FULL_SHARE`), as `selfcheck._short_pay_lines` reads it. A service a Medicaid plan put on the patient, as archive rule 8 raises it (`archive_rules.pr_group_denials`, its patient-group reasons: a missing referral, a routine service, one the plan does not cover, a day without coverage), is the one exception: there one to four of its lines that do not agree size nothing (`archive_rules._det_rate` gates on `Detector.own_amounts`), so its own agreeing amounts of another year come before the middle (`Detector._medicaid_other_year_first`, read only on the copy of the line the gate marks `own_only`), and with none the item keeps the charge; five or more of the plan's own lines that agree on no amount, of the year (`Detector._split_year`) or of the year beside it, pass the gate, and their middle sizes it as it sizes the plan's other denials. Rule 8's other answer, CO-147 (the clinician's contracted rate not on file), passes the same gate on a Medicaid plan's line but is never marked `own_only`, so it keeps the order above (the merge review of 14 Dec 2026, L1): with three or more of the year's own lines that agree on no amount the gate refuses their middle and its size is not known; with one or two such lines (too few for a middle), or none, the plan's own agreeing amounts of the nearest other year size it (`own_amounts`). Every other denial of a Medicaid plan has no such gate and keeps the order above, the middle first, as does a plan filed as Medicaid whose contract class prices it as Medicare does (`MEDICARE_PRICED`: its next figure is Medicare's fee). Such a figure sizes a denial and calls no paid line short, with one exception: rule 8's CO-147 line, often one the payer paid at a rate without the contract, is short by the gap between what it allowed and the figure the line is sized by (for a Medicaid plan a rate of its own or its own agreeing amounts, of the year or, as above, of another year; for any other plan what `Detector.expected_allowed` sizes its denial by).
++- Expected amount for a code its payer has no rate of its own for in the service's year (`Detector._yardstick`): the payer's own amounts of that year that agree, else the middle of its own lines of that year (`Detector._own_median`: three or more clean lines, too few for a rate, spread over several amounts, the PA/NP lines and multiple-procedure halves left out), each read in the line's own schedule as `_few_own` reads them (its plan's lines, else its payer group's), never on the lines of another plan read apart (`_plan_schedules`: the rate book, `payer_rates`, holds every plan's lines, and a large employer plan's own amounts would size a network plan's denial), before Medicare's fee and before its own agreeing amounts of another year. Five or more lines of the year make a rate record (`full_rate`), and where a denial is sized (`Detector.denial_sizing`) a record is a usual rate only with more than half of its lines at one amount (`Detector._usual_record`): the mode of any other is only the highest of tied amounts, so its middle sizes the denial instead (`Detector._split_record`, `Detector._middle_rate`, which reads a PA's or NP's line by the payer's PA/NP lines or its PA/NP share), in the place the usual rate would have. So the year's own five lines come before the usual rate of the year before or after (`Detector._own_yard`), before the payer's other plans' rate and before a part split from the whole code's rate, amounts none of those lines was allowed; and five such lines of the year before or after (`Detector._split_beside`) come after the payer's agreeing amounts of any year and before another payer's. A paid line is still judged against the year's own record: `DOWNCODE_RATE` and `CODE_CHANGED` are listed against it (a line answered under another code or at a lower level than was billed, and allowed nothing, is sized as a denial of the billed code is: `Detector._change_sizing`), and the underpayment rule calls no line short of it without a clear majority (`FULL_SHARE`), as `selfcheck._short_pay_lines` reads it. A service a Medicaid plan put on the patient, as archive rule 8 raises it (`archive_rules.pr_group_denials`, its patient-group reasons: a missing referral, a routine service, one the plan does not cover, a day without coverage), is the one exception: there one to four of its lines that do not agree size nothing (`archive_rules._det_rate` gates on `Detector.own_amounts`), so its own agreeing amounts of another year come before the middle (`Detector._medicaid_other_year_first`, read only on the copy of the line the gate marks `own_only`), and with none the item keeps the charge; five or more of the plan's own lines that agree on no amount, of the year (`Detector._split_year`) or of the year beside it, pass the gate, and their middle sizes it as it sizes the plan's other denials. Rule 8's other answer, CO-147 (the clinician's contracted rate not on file), passes the same gate on a Medicaid plan's line but is never marked `own_only`, so it keeps the order above (the merge review of 14 Dec 2026, L1): with three or more of the year's own lines that agree on no amount the gate refuses their middle and its size is not known; with one or two such lines (too few for a middle), or none, the plan's own agreeing amounts of the nearest other year size it (`own_amounts`). Every other denial of a Medicaid plan has no such gate and keeps the order above, the middle first, as does a plan filed as Medicaid whose contract class prices it as Medicare does (`MEDICARE_PRICED`: its next figure is Medicare's fee). Such a figure sizes a denial and calls no paid line short, with one exception: rule 8's CO-147 line, often one the payer paid at a rate without the contract, is short by the gap between what it allowed and the figure the line is sized by (for a Medicaid plan a rate of its own or its own agreeing amounts, of the year or, as above, of another year; for any other plan what `Detector.expected_allowed` sizes its denial by).
+ - Expected amount for a denied line whose payer's usual rate rests on too few lines to back it (fewer than 20, `Detector._backed`) or has none (`Detector._sibling_size`): what the same payer allowed the same patient's same service (the same code and modifiers, one unit, the same plan's rate group, the same clinician named on both answers, the same setting, `pos_class`, as primary and still standing) on another visit within 60 days of the same year, the nearest; where the payer pays PAs and NPs by the office's state (`_np_state_of`), only a visit at an office of the same state, the line's own state known (`_office_state`). Never for a code the multiple-procedure rule ranks.
+ 
+ ## Insurer products
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 9b61ad192792bfcc89ea2e34be557e54a52423ab..558dd5ae5f97db10921c515e31995281c4dfc16f 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1651,7 +1651,7 @@ Every day (whoever works the claims):
+    A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
+    A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
+ 4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. An item's row names the same kind of work as its list and count: a denial only EMA shows (no remittance on file) is sorted as a whole claim's denial is, by what it needs (a corrected claim, or the kind of work its reason names). About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
+-   A denial's amount is what the payer would pay if it changed its answer, the same in the list and in the item. Where the payer's own answer put a price on the line (the charge less its contractual reduction, CO-45, and any multiple-procedure cut, CO-59, and the rest denied), that price is the most it is worth, whatever the payer usually pays for the code: a biopsy the payer priced at $95.40 and denied for authorization is worth $95.40. That holds for a payment the payer took back too: a service paid $560.00, taken back, then priced at $300.00 and denied is worth $300.00. The item's proof names the charge and each cut with its amount, so a person can check the price to the cent. Not where the payer priced the line without the contract (the clinician's contracted rate not on file, CO-147, or out of network, CO-242): once that is fixed, the payer pays the line at the contract rate, so it is worth the payer's usual rate, as any other denial is. Any other denial is worth the payer's usual rate for the code and the units billed. The payer's own lines of the year of the service come first. With five or more of them, the amount more than half of them share is its usual rate. Where no amount is on more than half (a fee change in the middle of the year, say), the denial is worth the middle of those lines (of an even number of lines, the lower of the two middle amounts): never the highest of them, and never another year's rate, which the payer allowed on none of them. With fewer than five, the payer's usual rate of the year before sizes the denial, else of the year after. Where it has none, the year's own few lines do: a few that agree, else the middle of three or more. After those comes Medicare's fee, for a plan that follows it, then the payer's own lines of another year (its amounts that agree, else the middle of five or more lines of the year before or after), and only then other payers' amounts. A PA's or NP's denial is worth what the payer pays a PA or NP: where the payer's other lines agree on no amount, the middle of its PA and NP lines for the code, else its usual share of the other lines' middle. A paid line needs more to be called short: it is listed as paid below the payer's usual rate only where a clear majority of its own year's lines (three of five, say) are at one amount. Those are the lines of the same plan: an employer plan or product the payer pays on a schedule of its own never sizes another plan's denial. Where the payer's usual rate rests on too few lines (fewer than 20), what it allowed the same patient for the same service (the same code and modifiers, the same plan and clinician, the same setting) on another visit within 60 days that year is the plan's price for that member then, and sizes the denial: a visit denied as bundled, allowed $58.35 on the patient's visit a week later, is worth $58.35. A visit in another setting is never that price (an office visit is not sized by a visit billed from a hospital department, which is paid less), and where the payer pays PAs and NPs by the office's state, neither is a visit at an office in the other state. A procedure denied beside one worth more that the payer paid the same day is the day's second procedure: worth the payer's share for a later procedure (Medicare's is half). That holds when Medicare split the claim in two (remark MA15) and paid the other procedure on the other part, as with a lesion billed twice, one line denied as the other's duplicate: reopened, the denied lesion is paid at half.
++   A denial's amount is what the payer would pay if it changed its answer, the same in the list and in the item. Where the payer's own answer put a price on the line (the charge less its contractual reduction, CO-45, and any multiple-procedure cut, CO-59, and the rest denied), that price is the most it is worth, whatever the payer usually pays for the code: a biopsy the payer priced at $95.40 and denied for authorization is worth $95.40. That holds for a payment the payer took back too: a service paid $560.00, taken back, then priced at $300.00 and denied is worth $300.00. The item's proof names the charge and each cut with its amount, so a person can check the price to the cent. Not where the payer priced the line without the contract (the clinician's contracted rate not on file, CO-147, or out of network, CO-242): once that is fixed, the payer pays the line at the contract rate, so it is worth the payer's usual rate, as any other denial is. Any other denial is worth the payer's usual rate for the code and the units billed. The payer's own lines of the year of the service come first. With five or more of them, the amount more than half of them share is its usual rate. Where no amount is on more than half (a fee change in the middle of the year, say), the denial is worth the middle of those lines (of an even number of lines, the lower of the two middle amounts): never the highest of them, and never another year's rate, which the payer allowed on none of them. With fewer than five, the payer's usual rate of the year before sizes the denial, else of the year after. Where it has none, the year's own few lines do: a few that agree, else the middle of three or more. After those comes Medicare's fee, for a plan that follows it, then the payer's own lines of another year (its amounts that agree, else the middle of five or more lines of the year before or after), and only then other payers' amounts. A PA's or NP's denial is worth what the payer pays a PA or NP: where the payer's other lines agree on no amount, the middle of its PA and NP lines for the code, else its usual share of the other lines' middle. A paid line needs more to be called short: it is listed as paid below the payer's usual rate only where a clear majority of its own year's lines (three of five, say) are at one amount. A line the payer answered under another code, or at a lower level than was billed, is sized the same two ways: allowed nothing, it is worth what a plain denial of the billed code is worth; allowed something, it is judged as a paid line. Those are the lines of the same plan: an employer plan or product the payer pays on a schedule of its own never sizes another plan's denial. Where the payer's usual rate rests on too few lines (fewer than 20), what it allowed the same patient for the same service (the same code and modifiers, the same plan and clinician, the same setting) on another visit within 60 days that year is the plan's price for that member then, and sizes the denial: a visit denied as bundled, allowed $58.35 on the patient's visit a week later, is worth $58.35. A visit in another setting is never that price (an office visit is not sized by a visit billed from a hospital department, which is paid less), and where the payer pays PAs and NPs by the office's state, neither is a visit at an office in the other state. A procedure denied beside one worth more that the payer paid the same day is the day's second procedure: worth the payer's share for a later procedure (Medicare's is half). That holds when Medicare split the claim in two (remark MA15) and paid the other procedure on the other part, as with a lesion billed twice, one line denied as the other's duplicate: reopened, the denied lesion is paid at half.
+ 5. Follow-ups appear on Today as their own step once something sent more than 30 days ago is still unpaid, counted from the day it was sent to today. While the remittances are behind they still appear, with a line saying so: check EMA or the payer's portal before asking the payer again.
+ 6. To look up one claim, type its claim ID (as EMA shows it; the start of it is enough) or the payer's claim number in "Find a claim" at the top. It opens every remittance the payers sent for that bill, oldest first, line by line with every adjustment and remark in words, whatever its status, plus the EMA rows; "Export every line" saves it as a spreadsheet. From an item, "See the whole claim" does the same.
+ 7. The category tabs (Denials, Bundling & modifiers, Downcoding, Contracts & underpayment) show the same work by category. The red number on a tab is what closes there within 7 days. On each page the boxes at the top filter the list (closes in 7 days, window open, to decide, sent, window closed); a line under "What to do" lists one kind of work, and clicking it lists those items and the reasons behind them. "Start with what closes first" opens the first item. A click on the red number opens just those items. Fees & takebacks opens on the takebacks of the last 90 days, to check against the payer's letter; "Payment fees" lists each payer that took fees, and opening one gives its letter asking for direct deposit with no fee. Send it, then press "Mark asked".
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 2b5b583276044d648e421c1861c3199ee388b29c..af2e2adc64167f545867de7c377510ef44338139 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -92,7 +92,7 @@ import sqlite3
+ from array import array
+ from bisect import bisect_left, bisect_right
+ from collections import Counter, defaultdict
+-from contextlib import contextmanager
++from contextlib import contextmanager, nullcontext
+ from datetime import date, datetime, timedelta, timezone
+ 
+ from .codes import (ADD_ON_CODES, AGREEMENT_FILING_NOTE, DRUG_RE, EM_CODES, EM_LEVEL, GLOBAL_DAYS, MEDICARE_SAME_DAY_EM, MPPR_CODES,
+@@ -3802,6 +3802,14 @@ class Detector:
+         finally:
+             self._sizing_denial = was
+ 
++    def _change_sizing(self, allowed: int):
++        """The rates a line answered under another code, or at a lower level than was billed, is sized by: the payer allowed
++        nothing for it, so it is worth what a denial of the billed code is (denial_sizing); it allowed something, so it is
++        judged as a paid line. Sized outside it, a biopsy answered under another code at $0 was listed at $200.00, the
++        highest of five amounts the payer allowed once each, beside the same code's plain denial at their middle, $70.00
++        (the gate review, r1left-7)."""
++        return nullcontext() if allowed else self.denial_sizing()
++
+     def _record(self, key: tuple) -> dict | None:
+         """The payer's rate record for a key as the reader at hand reads one: where a denial is sized (denial_sizing), a usual
+         rate only (_usual_record); where a paid line is judged, any record (five lines or more: full_rate), whose readers
+@@ -7840,7 +7848,8 @@ class Detector:
+                                id_signal="DOWNCODE_SVC06")
+                     continue
+                 if is_downcode(orig, code):
+-                    exp, basis = self.downcode_expected(l, orig, code, allowed)
++                    with self._change_sizing(allowed):
++                        exp, basis = self.downcode_expected(l, orig, code, allowed)
+                     short = (exp - allowed) if exp else None
+                     ev = {"basis": basis, "original_modifiers": l.get("original_modifiers"), "claim_status": status}
+                     if level_flag:
+@@ -7849,7 +7858,8 @@ class Detector:
+                                f"Billed {orig}, paid as {code} ({l['payer_group']})", l, exp, short, top, rarc, ev,
+                                resolved_by=self.later_payment(l, orig, expected=exp))
+                 else:
+-                    exp, basis = self.expected_allowed(l, orig)
++                    with self._change_sizing(allowed):
++                        exp, basis = self.expected_allowed(l, orig)
+                     short = (exp - allowed) if exp else None
+                     if short and short > 100:
+                         # a line answered under another code and paid nothing is settled, as a downcode is, by the billed
+@@ -7875,7 +7885,8 @@ class Detector:
+                 # the claim file or EMA shows a higher level was billed and the remit does not admit to a change
+                 hb = self.billed_higher(l, code)
+                 if hb:
+-                    exp, basis = self.downcode_expected(l, hb[0], code, allowed)
++                    with self._change_sizing(allowed):
++                        exp, basis = self.downcode_expected(l, hb[0], code, allowed)
+                     short = (exp - allowed) if exp else None
+                     self._emit("DOWNCODE_VS_BILLED", "downcoding", "high", "appeal",
+                                f"Billed {hb[0]} per the {hb[1]}, remit shows {code} with no code change reported ({l['payer_group']})",
+@@ -7884,7 +7895,8 @@ class Detector:
+                     continue
+                 implied = self.fees.implied_original(l["year"], code, l.get("charge_cents"))
+                 if implied:
+-                    exp, basis = self.downcode_expected(l, implied, code, allowed)
++                    with self._change_sizing(allowed):
++                        exp, basis = self.downcode_expected(l, implied, code, allowed)
+                     short = (exp - allowed) if exp else None
+                     self._emit("DOWNCODE_CHARGE", "downcoding", "high", "appeal",
+                                f"Charge matches the {implied} fee but paid as {code} ({l['payer_group']})", l, exp, short, top, rarc,
+diff --git a/tests/test_changed_code_paid_nothing.py b/tests/test_changed_code_paid_nothing.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..fab849ee318c47bac530d6b5f2669e6f5fb180b5
+--- /dev/null
++++ b/tests/test_changed_code_paid_nothing.py
+@@ -0,0 +1,109 @@
++"""
++A line the payer answered under another code, or at a lower level than was billed, and allowed nothing is worth what the
++billed code's plain denial is worth (the gate review of the branch, r1left-7).
++
++A payer's lines of a code in a year that agree on no amount are no usual rate where a denial is sized: the denial is worth
++their middle (Detector.denial_sizing). A line answered under another code was sized outside it even where the payer allowed
++nothing, by the record made for judging paid lines, whose amount is only the highest of the tied ones. So a biopsy answered
++as another code at $0.00 was listed at $200.00 beside the same biopsy's plain denial at $70.00, for the same work: the
++amount asked for in the appeal and the rank on the list were both wrong.
++
++A line the payer did allow something for is judged as a paid line, as before (tests/test_no_majority_paid_lines.py, N1).
++
++Every payer, claim, amount and date here is invented (tests/test_features's builders). Each test runs on the server's store
++file and on the compact in-memory store the serverless cycle builds.
++"""
++from __future__ import annotations
++
++import csv
++import io
++
++import pytest
++
++from remitwatch import api_chat, ask_items, story
++from remitwatch.x12_837 import DDL as DDL_837
++from tests.test_dispute_after_corrected_limit import _send_site
++from tests.test_expected_amounts import KINDS, World, ev
++from tests.test_features import claim, svc
++from tests.test_no_majority_paid_lines import BIGCO, DOS, TODAY, paid
++
++SPLIT = ["50.00", "60.00", "70.00", "80.00", "200.00"]          # the payer's five 2026 lines of the billed code
++CHANGED, PLAIN = "CB0000900C017", "CB0000901C017"
++# how the line shows another code was billed: (billed, answered as, the signal, how the billed code is known)
++CASES = {"a lower level": ("99214", "99213", "DOWNCODE_SVC06", "the remittance"),
++         "another code": ("11102", "11104", "CODE_CHANGED", "the remittance"),
++         "the claim file's level": ("99214", "99213", "DOWNCODE_VS_BILLED", "the claim file"),
++         "the charge's level": ("99214", "99213", "DOWNCODE_CHARGE", "the charge")}
++
++
++def _world(tmp_path, kind: str, case: str, allowed: str | None = None) -> World:
++    """The payer's five lines of the billed code at five amounts; one line billed as that code and answered as the other, at
++    $0.00 with a missing authorization (CO-197), or allowed `allowed`; and the billed code's plain denial for the same
++    reason."""
++    billed, answered, _signal, known = CASES[case]
++    w = World(tmp_path, kind)
++    got, cas = (allowed, f"CAS*CO*45*{250 - float(allowed):.2f}~") if allowed else ("0.00", "CAS*CO*197*250.00~")
++    line = svc(answered, "250.00", got, allowed, cas, dos=DOS, orig=billed if known == "the remittance" else "")
++    lines = [paid(100 + i, billed, "250.00", a) for i, a in enumerate(SPLIT)]
++    lines += [paid(200 + i, answered, "150.00", "40.00") for i in range(25)]       # the answered code's own fee and rate
++    lines += [claim(900, line, cfi="CI", plan="", dos=DOS),
++              claim(901, svc(billed, "250.00", "0.00", None, "CAS*CO*197*250.00~", dos=DOS), cfi="CI", plan="", dos=DOS)]
++    w.remit(lines, "20260410", **BIGCO)
++    if known == "the charge":       # twelve lines at one charge make it the practice's fee: another payer's, at its own rate
++        w.remit([paid(300 + i, billed, "250.00", "90.00") for i in range(12)], "20260411", payer="OTHERCO HEALTH", payer_id="OTH01")
++    if known == "the claim file":
++        w.store.conn.executescript(DDL_837)
++        w.store.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, "
++                             "charge_cents, units, service_date) VALUES ('k1','c1',?,1,?,25000,1,'2026-03-10')", (CHANGED, billed))
++        w.store.conn.commit()
++    w.run(today=TODAY)
++    return w
++
++
++def _one(w: World, pcn: str) -> dict:
++    got = w.rows("patient_control_number=?", pcn)
++    assert len(got) == 1, [(r["signal"], r["procedure_code"], r["shortfall_cents"]) for r in got]
++    return got[0]
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", CASES)
++def test_a_code_changed_and_allowed_nothing_is_worth_the_billed_codes_plain_denial(tmp_path, kind, case):
++    billed, answered, signal, _known = CASES[case]
++    w = _world(tmp_path, kind, case)
++    f, plain = _one(w, CHANGED), _one(w, PLAIN)
++    assert (f["signal"], f["procedure_code"], plain["signal"]) == (signal, answered, "DENIED_AUTH"), (f["signal"], plain["signal"])
++    assert (f["expected_cents"], f["shortfall_cents"]) == (plain["expected_cents"], plain["shortfall_cents"]) == (7000, 7000), \
++        (f["expected_cents"], f["shortfall_cents"], ev(f).get("basis"))
++    assert f"own 2026 median for {billed}" in (ev(f).get("basis") or ""), ev(f).get("basis")
++    assert f["work_state"] == "work_now"
++    assert story.next_step(w.store.conn, f["finding_id"], today=TODAY)["expected_cents"] == 7000
++    w.store.close()
++
++
++@pytest.mark.parametrize("host", ["server", "serverless"])
++def test_the_list_the_drawer_the_export_and_ask_show_that_amount(host, tmp_path, monkeypatch):
++    """(the export names the changed code by its pair, so its row is found by the claim)"""
++    w = _world(tmp_path, "file" if host == "server" else "compact", "another code")
++    f = _one(w, CHANGED)
++    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
++    monkeypatch.setattr(api_chat, "_MASKER", {"at": 0.0, "db": None, "names": frozenset(), "keep": frozenset()})
++    page = c.get(f"/api/findings/{f['finding_id']}?story=1").json()
++    row = next(x for x in c.get("/api/findings?status=open,in_progress&limit=200").json()["items"] if x["finding_id"] == f["finding_id"])
++    rows = [x for x in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if x["Claim ID"] == CHANGED]
++    assert len(rows) == 1, rows
++    got = {"list": row["shortfall_cents"], "drawer": page["explain"]["next_step"]["expected_cents"],
++           "export": round(float(rows[0]["Amount ($)"]) * 100), "ask": round(ask_items.item_answer(f["finding_id"], "all")["dollars"] * 100)}
++    assert got == {"list": 7000, "drawer": 7000, "export": 7000, "ask": 7000}, got
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", CASES)
++def test_a_code_changed_and_allowed_something_is_judged_as_a_paid_line_as_before(tmp_path, kind, case):
++    """The payer allowed $40.00 for the lower code: the year's own record judges it, as the gate's N1 keeps it listed."""
++    billed, _answered, signal, _known = CASES[case]
++    w = _world(tmp_path, kind, case, allowed="40.00")
++    f = _one(w, CHANGED)
++    assert (f["signal"], f["expected_cents"], f["shortfall_cents"]) == (signal, 20000, 16000), (f["signal"], f["expected_cents"], f["shortfall_cents"])
++    assert "usual 2026 rate" in (ev(f).get("basis") or ""), ev(f).get("basis")
++    w.store.close()
+-- 
+2.43.0
+
