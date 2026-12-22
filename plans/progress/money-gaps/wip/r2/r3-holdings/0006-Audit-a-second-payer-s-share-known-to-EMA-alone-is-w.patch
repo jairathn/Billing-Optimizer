@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 04:40:42 +0000
-Subject: [PATCH 6/6] Audit: a second payer's share known to EMA alone is worth
- what its item says
+Subject: [PATCH 06/11] Audit: a second payer's share known to EMA alone is
+ worth what its item says
 
 The first payer paid a $150 visit by a check no remittance on file carries,
 and EMA never posted its write-down. RemitWatch lists the second payer's share

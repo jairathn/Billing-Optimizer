@@ -1,0 +1,450 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 05:02:44 +0000
+Subject: [PATCH 10/11] Results and Ask: the strip of weeks says where the
+ self-audit's rules changed
+
+What people saw: Results shows 26 weeks of the self-audit side by side, one
+box per week, and Ask lists the same weeks. The first audit made by newer
+money rules counts lines the older rules never counted, so its box can step
+down (or up) with no change in the practice's money. Nothing on the strip or
+in Ask said so. The alert of that one week names the new rules; the strip
+shows the step for half a year.
+
+What it does now: each week keeps the version of the rules that counted it.
+On the strip, the first week counted by other rules than the weeks before it
+has a thick left edge, its hover says so, and a sentence under the boxes
+names the week: "The boxes before a change and from it on are not counted
+the same way: a step there can come from the rules, not from the money." Ask
+gives each week's rules and says the same. The next audit reads the version
+of every older week from that week's own stored summary, so the weeks the
+last release counted are marked too. Weeks counted by one version, and weeks
+stored with no version until that next audit, say nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ ARCHITECTURE.md                |   2 +-
+ docs/OPERATIONS.md             |  13 +-
+ remitwatch/ask_query.py        |   2 +-
+ remitwatch/ask_status.py       |  14 ++-
+ remitwatch/selfcheck.py        |  41 ++++++-
+ remitwatch/static/results.js   |   7 +-
+ remitwatch/static/rw.css       |   1 +
+ tests/test_audit_week_rules.py | 213 +++++++++++++++++++++++++++++++++
+ 8 files changed, 277 insertions(+), 16 deletions(-)
+ create mode 100644 tests/test_audit_week_rules.py
+
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 749a382ad7a1f3f5dd2db8b733558459ea935092..a05496bc398b7b54e25d32d2c29add1121f37284 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -324,7 +324,7 @@ Every number on Today is a link to a worklist filter that lists exactly the item
+ 
+ Measured on the archive (almost three years of remittances): first load in two runs (54 and 36 seconds on a 2.1 GHz core), 1.43 GB peak. A full re-analysis of the live store (420K lines, November 2026) takes 56 seconds and peaks at 1.37 GB, in detection and again in saving. Results match the disk-based store's: the same rates and alerts, and findings within two of 17,400 and about a hundred dollars of $3.7M. The difference is eight pairs of duplicate remittances from late 2024 of which a different copy survives depending on the order the files are read in.
+ 
+-The weekly self-audit's money on the table (`selfcheck.self_audit`, `selfcheck.money_table`) is worked out in a run and read by the pages from meta, so both hosts show the same figure. Meta `selfcheck:audit` holds `latest` (the newest audit's summary: its lines by kind of money in `rows`, keyed by `selfcheck.CATEGORY_ROWS`, which never renames a row; their `totals`; the last blindness reading's dollars; whether safe mode was on; `audit_version`, 2 since the money rules for takebacks, credits, fees and the four holes, 3 since whole-claim and second-payer denials, each unit denied, claim-level money and the checks of Production's first days, 4 since a payer's rate read beside the patient's share and in its plan's line of business, holdings that keep only the work they were about, automatic write-offs dated and sized by the payer that denied them, CO-42 or B6 alone read as a whole line's denial, short payments read in their setting and a later procedure held to the payer's own share of its rate, 5 since takebacks judged by what came back for them, a second payer's denial counted beside the first payer's money, a second lesion denied as a copy counted as detection counts it, a denied service read where it was paid, billed again or withdrawn since, a claim never answered dated and waited for as detection dates its item, checks of money to post judged as one payer's, a second payer's share EMA wrote off counted, with a next payer's $0 answer and what the last analysis could not check of its lines counted apart, and an item holding only the money it is about (`selfcheck.NEW_RULES_WORDS` names each version's rules, and the first audit of a new version names them in its alert); `past_window`, the lines past RemitWatch's own windows by row; `plb`, the account of the payments' own adjustments, every dollar in a named bucket; the gaps of money to recover in `gaps_n` and `gaps_cents`, with `gaps_unsized_*`, `gaps_owed_back_*` and `gaps_withheld_*` beside them; the new ones the same way in `new_gaps_n` and `new_gaps_cents`, with `new_gaps_by_kind`, and `new_big_gaps` every new gap of any kind, each of which raises AUDIT_GAPS), `weeks` (one entry per ISO week, the newest audit of each, 26 weeks, oldest first, a missed week left out) and `week`, `rows`, `totals`, `coverage`, `precision`, `matrix`. `selfcheck_audit_items` holds the newest audit's listed and held lines (each with the item that holds it), its lines past their window that closed in the last 90 days, and the newest three audits' gaps and possibly wasted work, each line with `sized` (0 for a line no usual payment sizes, counted with its charge) and `charge_cents` (its charge, or EMA's own amount), plus the earlier week's audit a rerun of this week counts its new gaps against. The dashboard's copy carries meta and `selfcheck_audit_items` but not `selfcheck_audits`, so on the copy the newest audit is the one meta names (`selfcheck._newest_audit_id`). A gap's key holds the bill and the date of service (a credit's, its EMA claim number: `credit|<link>`; a month's payment fees, the payer and the month: `fee|<payer>|<YYYY-MM>`): it stays in the store, the copy and signed-in pages; the run log, the status and meta carry counts, dollars and row keys only. The audit keeps one line per service, kind of money and payer whose turn it is (`selfcheck._one_per_kind`: the first payer's money, or a next payer's): a second line on one service (money to collect beside money to post, or a second payer's beside the first payer's) is stored under the service's key with its row added (`bill|date|code|short_payments`), and with its turn too where its category does not say it (`bill|date|code|denials|next`: EMA's own write-off of a second payer's denial), and a gap is new against the earlier week's by its service, kind and payer (`selfcheck._line_id`), whatever key stored it. Money to post is judged bill by bill, once (`selfcheck._bill_postings`, `_place_bill`): the checks EMA never posted and the checks it posted in part together, the bill's 835 money against what EMA holds on it. Then by whole check (`selfcheck._by_whole_check`, `_whole_checks`), as C4 judges a payment: a line is money to post only as far as its checks are short under their numbers after what their claims explain (`ema_checks.payment_shortfalls`, C4's own claim-by-claim reading); the rest is counted on the row `posted_elsewhere` (kind `move`, beside the figure, never a line) or as explained on the payments row. A figure's lines with no usual payment on file are counted by state with their charge (`listed_unsized_*`, `held_unsized_*`, `gap_unsized_*` on each row and the totals; `unsized_*` on the lines past their window and on each week's entry), so every page names them, never as "$0". The audit is due once per ISO week (`selfcheck.audit_due`), the week `money_table`'s `this_week` reads, and so is the weekly email (`report.report_due`, from the practice's day of the last one: meta `pipeline:last_report_day` on a server, `last_report_day` in the state folder's marks on Vercel). Each cycle reads the practice's day once, when it starts. A week's AUDIT_GAPS or WASTED_WORK is mailed again when a rerun that week finds lines its mail did not name (the summary's `mail_gaps` and `mail_wasted`, the alert's `mail`).
++The weekly self-audit's money on the table (`selfcheck.self_audit`, `selfcheck.money_table`) is worked out in a run and read by the pages from meta, so both hosts show the same figure. Meta `selfcheck:audit` holds `latest` (the newest audit's summary: its lines by kind of money in `rows`, keyed by `selfcheck.CATEGORY_ROWS`, which never renames a row; their `totals`; the last blindness reading's dollars; whether safe mode was on; `audit_version`, 2 since the money rules for takebacks, credits, fees and the four holes, 3 since whole-claim and second-payer denials, each unit denied, claim-level money and the checks of Production's first days, 4 since a payer's rate read beside the patient's share and in its plan's line of business, holdings that keep only the work they were about, automatic write-offs dated and sized by the payer that denied them, CO-42 or B6 alone read as a whole line's denial, short payments read in their setting and a later procedure held to the payer's own share of its rate, 5 since takebacks judged by what came back for them, a second payer's denial counted beside the first payer's money, a second lesion denied as a copy counted as detection counts it, a denied service read where it was paid, billed again or withdrawn since, a claim never answered dated and waited for as detection dates its item, checks of money to post judged as one payer's, a second payer's share EMA wrote off counted, with a next payer's $0 answer and what the last analysis could not check of its lines counted apart, and an item holding only the money it is about (`selfcheck.NEW_RULES_WORDS` names each version's rules, and the first audit of a new version names them in its alert); `past_window`, the lines past RemitWatch's own windows by row; `plb`, the account of the payments' own adjustments, every dollar in a named bucket; the gaps of money to recover in `gaps_n` and `gaps_cents`, with `gaps_unsized_*`, `gaps_owed_back_*` and `gaps_withheld_*` beside them; the new ones the same way in `new_gaps_n` and `new_gaps_cents`, with `new_gaps_by_kind`, and `new_big_gaps` every new gap of any kind, each of which raises AUDIT_GAPS), `weeks` (one entry per ISO week, the newest audit of each, 26 weeks, oldest first, a missed week left out, each with the `audit_version` that counted it: `selfcheck.rules_changed` finds where two measured weeks side by side were counted by different rules, and Results' strip and Ask say so) and `week`, `rows`, `totals`, `coverage`, `precision`, `matrix`. `selfcheck_audit_items` holds the newest audit's listed and held lines (each with the item that holds it), its lines past their window that closed in the last 90 days, and the newest three audits' gaps and possibly wasted work, each line with `sized` (0 for a line no usual payment sizes, counted with its charge) and `charge_cents` (its charge, or EMA's own amount), plus the earlier week's audit a rerun of this week counts its new gaps against. The dashboard's copy carries meta and `selfcheck_audit_items` but not `selfcheck_audits`, so on the copy the newest audit is the one meta names (`selfcheck._newest_audit_id`). A gap's key holds the bill and the date of service (a credit's, its EMA claim number: `credit|<link>`; a month's payment fees, the payer and the month: `fee|<payer>|<YYYY-MM>`): it stays in the store, the copy and signed-in pages; the run log, the status and meta carry counts, dollars and row keys only. The audit keeps one line per service, kind of money and payer whose turn it is (`selfcheck._one_per_kind`: the first payer's money, or a next payer's): a second line on one service (money to collect beside money to post, or a second payer's beside the first payer's) is stored under the service's key with its row added (`bill|date|code|short_payments`), and with its turn too where its category does not say it (`bill|date|code|denials|next`: EMA's own write-off of a second payer's denial), and a gap is new against the earlier week's by its service, kind and payer (`selfcheck._line_id`), whatever key stored it. Money to post is judged bill by bill, once (`selfcheck._bill_postings`, `_place_bill`): the checks EMA never posted and the checks it posted in part together, the bill's 835 money against what EMA holds on it. Then by whole check (`selfcheck._by_whole_check`, `_whole_checks`), as C4 judges a payment: a line is money to post only as far as its checks are short under their numbers after what their claims explain (`ema_checks.payment_shortfalls`, C4's own claim-by-claim reading); the rest is counted on the row `posted_elsewhere` (kind `move`, beside the figure, never a line) or as explained on the payments row. A figure's lines with no usual payment on file are counted by state with their charge (`listed_unsized_*`, `held_unsized_*`, `gap_unsized_*` on each row and the totals; `unsized_*` on the lines past their window and on each week's entry), so every page names them, never as "$0". The audit is due once per ISO week (`selfcheck.audit_due`), the week `money_table`'s `this_week` reads, and so is the weekly email (`report.report_due`, from the practice's day of the last one: meta `pipeline:last_report_day` on a server, `last_report_day` in the state folder's marks on Vercel). Each cycle reads the practice's day once, when it starts. A week's AUDIT_GAPS or WASTED_WORK is mailed again when a rerun that week finds lines its mail did not name (the summary's `mail_gaps` and `mail_wasted`, the alert's `mail`).
+ 
+ Rules that keep the two modes equal: a file keeps its own name and date when it is ingested, the most common rate of a group does not depend on the order files were read in (`usual_amount`), and when a payer sends the same payment twice the copy from the newer file wins.
+ 
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 41459912342caf8c06614657658f273371bad55d..d19833b8daee8d94d3ed9fb378053dbbcc6e35da 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1846,10 +1846,13 @@ dropped.
+   before the last run.
+ - **Week by week.** One entry per ISO week, 26 weeks, the newest audit of each week (a run by hand that week replaces the
+   week's figure; every audit stays in the history). A week the audit did not run is a hole that says "not measured",
+-  never filled. New gaps are counted against the newest audit of an earlier week, so a run by hand in the same week keeps
+-  the week's new gaps and their alert (AUDIT_GAPS, keyed by the week). A rerun that finds a line no mail named mails the
+-  week's alert again, a second press the same day included; on the Vercel site the record of what was mailed keeps each
+-  alert's mail figure, so it never marks as mailed an alert that now names more.
++  never filled. Each week keeps the version of the audit's rules that counted it. Newer rules count lines the older ones
++  never counted, so the figure can step with no change in the practice's money. The first week counted by other rules than
++  the weeks before it has a thick left edge, and a sentence under the boxes names that week. Ask gives the rules of each
++  week and says the same. New gaps are counted against the newest audit of an earlier week, so a run by hand in the same
++  week keeps the week's new gaps and their alert (AUDIT_GAPS, keyed by the week). A rerun that finds a line no mail named
++  mails the week's alert again, a second press the same day included; on the Vercel site the record of what was mailed
++  keeps each alert's mail figure, so it never marks as mailed an alert that now names more.
+ - **When it runs.** Once per ISO week (Monday to Sunday): the audit is due when no audit of the week exists, and a run by
+   hand counts for its week. A server audits by itself in the first cycle of each week, before that cycle's weekly email,
+   so the email carries the week's figure. On Vercel the audit runs in the run that follows a press of Run the analysis
+@@ -1877,7 +1880,7 @@ dropped.
+ - **The first audit with new rules.** Every new gap of any kind raises the alert AUDIT_GAPS (the owner's decision 9),
+   naming each kind with its dollars. The first audit made by newer money rules than the audit it counts against names
+   those rules in its alert: much of what it finds was there before and is counted for the first time (the owner's
+-  choice 8: the alert stays).
++  choice 8: the alert stays). The strip of weeks marks that week too (Week by week, above).
+ - **Where it shows.** Results' panel; Today's one line under Work now (it opens the panel); the Data tab beside the
+   audit's gaps and in Data health; the weekly email's section "Money on the table". Every one says the same words
+   (`selfcheck.money_table`), with the audit's date.
+diff --git a/remitwatch/ask_query.py b/remitwatch/ask_query.py
+index 6ce524ca512ac36d09a3003750e4b340773de544..cff66348ead602acbd008e1b2a520c9041a4f072 100644
+--- a/remitwatch/ask_query.py
++++ b/remitwatch/ask_query.py
+@@ -84,7 +84,7 @@ TABLES = {
+     "results_items": "The Results tab's per-item figures (money back, how, when).",
+     "results_money": "The Results tab's money records.",
+     "results_snapshots": "The Results tab's figures as of each run.",
+-    "selfcheck_audits": "Each weekly self-audit's summary.",
++    "selfcheck_audits": "Each weekly self-audit's summary (two with another audit_version are not counted by the same rules).",
+     "selfcheck_audit_items": "The self-audit's gaps and listed lines (key, category, payer_group, month, cents).",
+     "selfcheck_money": "The money checks' results.",
+     "selfcheck_track": "The track record of the self-checks.",
+diff --git a/remitwatch/ask_status.py b/remitwatch/ask_status.py
+index 562bf90fd36d653b9c4e42f9a8c04d25b6c9c3dc..2e36db6aaccaf09580a90652a3d4b4ffeab03958 100644
+--- a/remitwatch/ask_status.py
++++ b/remitwatch/ask_status.py
+@@ -606,11 +606,19 @@ def _audit(panel: dict, brief: bool = False) -> dict:
+     out["work_now_items_that_look_settled"]["by_type"] = _by(la.get("wasted_by_signal"), "signal", "type", "items")
+     out["new_since_the_audit_before"] = {"lines": _num(la.get("new_gaps_n")), "dollars": _dollars(la.get("new_gaps_cents")),
+                                          "items_that_look_settled": _num(la.get("new_wasted_n"))}
+-    weeks = [w for w in au.get("weeks") or [] if isinstance(w, dict)][::-1]      # stored oldest first: given newest first
++    from . import selfcheck
++    weeks = [w for w in au.get("weeks") or [] if isinstance(w, dict)]            # stored oldest first: given newest first
++    shown = weeks[-AUDIT_WEEKS:]
++    changed = selfcheck.rules_changed(shown)
+     out["weeks_newest_first"] = [{"days_ago": _ago(w.get("today")), "lines_with_no_item": _num(w.get("gaps_n")),
+                                   "dollars": _dollars(w.get("gaps_cents")), "look_settled": _num(w.get("wasted_n")),
+-                                  "look_settled_dollars": _dollars(w.get("wasted_cents"))} for w in weeks[:AUDIT_WEEKS]]
+-    out["weeks_left_out"] = max(0, len(weeks) - AUDIT_WEEKS)
++                                  "look_settled_dollars": _dollars(w.get("wasted_cents")),
++                                  "counted_by_rules": selfcheck._version_num(w.get("audit_version")) or None,
++                                  **({"rules_changed": True} if other else {})} for w, other in zip(shown[::-1], changed[::-1])]
++    out["weeks_left_out"] = len(weeks) - len(shown)
++    if any(changed):        # as Results' strip says it: a step where the audit's own rules changed is not the money's
++        out["weeks_words"] = ("The self-audit's rules changed in each week marked rules_changed. The weeks before it and from it "
++                              "on are not counted the same way: a step there can come from the rules, not from the money.")
+     return out
+ 
+ 
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 1bb98be1f0bbefc50274d8f5a27900f4db5bb2db..238e5c1d492a792f5bc8699b64988590a0d46a3c 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6358,7 +6358,9 @@ def _week_entry(audit_id: str, at: Any, today: str, why: Any, x: dict) -> dict:
+                                        "on_table_n", "unsized_n", "unsized_charge_cents")},
+             "rows": None if rows is None else {k: {f: v.get(f) for f in ROW_FIGURES} for k, v in rows.items() if isinstance(v, dict)},
+             "gaps_n": x.get("gaps_n"), "gaps_cents": x.get("gaps_cents"), "wasted_n": x.get("wasted_n"),
+-            "wasted_cents": x.get("wasted_cents"), "matrix": x.get("matrix")}
++            "wasted_cents": x.get("wasted_cents"), "matrix": x.get("matrix"),
++            # the money rules that counted it: two weeks counted by different ones are not said side by side without a word
++            "audit_version": x.get("audit_version")}
+ 
+ 
+ def _audit_weeks(conn: sqlite3.Connection, today: str) -> list[dict]:
+@@ -6379,6 +6381,34 @@ def _audit_weeks(conn: sqlite3.Connection, today: str) -> list[dict]:
+     return [best[k] for k in sorted(best)]
+ 
+ 
++def rules_changed(weeks: list[dict]) -> list[bool]:
++    """For each week's entry (oldest first), whether other money rules counted it than counted the measured week before it
++    (audit_version). Newer rules count lines the older ones never did, so a step there can come from the rules and not from
++    the practice's money: Results' strip and Ask say where. Entries an older release stored hold no version and say nothing
++    beside each other; an audit from before the rules were numbered was counted by other rules than any numbered one."""
++    out, before = [], None
++    for w in weeks:
++        if not w.get("measured", True):              # a week no audit measured: the next one is held to the one before it
++            out.append(False)
++            continue
++        rules = _version_num(w.get("audit_version"))
++        out.append(before is not None and rules != before)
++        before = rules
++    return out
++
++
++def _rules_changed_words(weeks: list[str]) -> str:
++    """The sentence under the strip of weeks for the ISO weeks ('2026-W20') the audit's rules changed in, each named by its
++    Monday as its box's hover names it; nothing when the rules stayed the same."""
++    if not weeks:
++        return ""
++    days = [_day_long(date.fromisocalendar(int(w[:4]), int(w[6:]), 1)) for w in weeks]
++    many = "weeks" if len(days) > 1 else "week"
++    return (f"The self-audit's rules changed in the {many} of {', '.join(days[:-1]) + ' and ' if days[1:] else ''}{days[-1]}. "
++            "The boxes before a change and from it on are not counted the same way: a step there can come from the rules, not "
++            "from the money.")
++
++
+ def _by(rows: list[dict], key: str) -> list[dict]:
+     agg: dict[str, list] = defaultdict(lambda: [0, 0])
+     for r in rows:
+@@ -13624,7 +13654,8 @@ def money_table(conn: sqlite3.Connection, today: Any = None) -> dict:
+     what the store holds): {'measured' (an audit with the money by kind), 'this_week' (that audit is of today's ISO week),
+     'week', 'today', 'latest' {today, at, why, week, audit_id, safe_mode, blind, totals, rows (one per CATEGORY_ROWS row, in
+     its order, with its key, label, kind and has_rule)} or None, 'weeks' (the 26 ISO weeks ending with today's: each the
+-    stored entry with measured True, or {week, measured: False}), 'words' {head, lines, today, email}}. Percentages are
++    stored entry with measured True and rules_changed, whether other rules counted it than the measured week before it, or
++    {week, measured: False}), 'words' {head, lines, today, email, weeks (where the rules changed)}}. Percentages are
+     whole and rounded down (99.6% never reads 100%). An older or damaged meta never raises: what cannot be read is left out."""
+     t = today_of(today)
+     au = meta_get(conn, K_AUDIT, {})
+@@ -13666,9 +13697,13 @@ def money_table(conn: sqlite3.Connection, today: Any = None) -> dict:
+         cell = dict(w, week=wk, measured=True)
+         cell["pct"], cell["pct_n"] = _pct_down(w.get("share_cents")), _pct_down(w.get("share_n"))
+         cells.append(cell)
++    changed = [c["week"] for c, other in zip(cells, rules_changed(cells)) if other]
++    for c in cells:
++        if c["measured"]:
++            c["rules_changed"] = c["week"] in changed
+     from .runtime import serverless
+     return {"measured": measured, "this_week": this_week, "week": week, "today": t, "latest": latest, "weeks": cells,
+-            "words": _table_words(latest, la, this_week, serverless())}
++            "words": {**_table_words(latest, la, this_week, serverless()), "weeks": _rules_changed_words(changed)}}
+ 
+ 
+ # =====================================================================================================================
+diff --git a/remitwatch/static/results.js b/remitwatch/static/results.js
+index fdc1677929a072f57616508952bf9f5a513170c2..7083d0d9a48c0487f322eef153f714fad677a1fd 100644
+--- a/remitwatch/static/results.js
++++ b/remitwatch/static/results.js
+@@ -725,11 +725,12 @@ function rsTableHtml(t){
+     const un = x.unsized_n || 0, allNone = un && !((x.on_table_n || 0) > un);
+     const said = x.on_table_cents == null ? 'no figure by kind (an audit from before it)'
+       : (un ? rsExact(x.on_table_cents, x.on_table_n, un, x.unsized_charge_cents).replace(/^Exactly/, 'exactly') : 'exactly ' + rsM(x.on_table_cents)) + ' on the table';
+-    const hover = `${when}: ${said}${x.pct == null ? '' : ', ' + x.pct + '% of ' + (un ? 'its dollars' : 'it') + ' on the lists'}${x.safe_mode ? '; safe mode was on' : ''}`;
+-    return `<div class="rs-week${x.safe_mode ? ' is-safe' : ''}" title="${esc(hover)}"><span class="rs-wk-v">${x.pct == null ? '–' : x.pct + '%'}</span><span class="rs-wk-s">${x.on_table_cents == null ? esc(rsShort(day)) : allNone ? esc(rsPl(un, 'line')) : money(x.on_table_cents)}</span></div>`;
++    const hover = `${when}: ${said}${x.pct == null ? '' : ', ' + x.pct + '% of ' + (un ? 'its dollars' : 'it') + ' on the lists'}${x.safe_mode ? '; safe mode was on' : ''}${x.rules_changed ? '; counted by other rules than the weeks before it' : ''}`;
++    return `<div class="rs-week${x.safe_mode ? ' is-safe' : ''}${x.rules_changed ? ' is-rules' : ''}" title="${esc(hover)}"><span class="rs-wk-v">${x.pct == null ? '–' : x.pct + '%'}</span><span class="rs-wk-s">${x.on_table_cents == null ? esc(rsShort(day)) : allNone ? esc(rsPl(un, 'line')) : money(x.on_table_cents)}</span></div>`;
+   }).join('');
+   return `<div class="panel" id="rs-table">${title}${lead}${table}
+-    <div class="rs-strip mt-2" aria-label="The share of the dollars on the lists, week by week">${weeks}</div>
++    <div class="rs-strip mt-2" aria-label="The share of the dollars on the lists, week by week">${weeks}</div>${w.weeks ? `
++    <div class="small">${esc(w.weeks)}</div>` : ''}
+     <div class="note">Each box is one week, oldest first: the share of the money on the table that the lists hold, and the money on the table. A dash is a week the self-audit did not measure. On this site's own schedule it runs once a week; a run by hand that week replaces that week's figure. Each figure in the table opens its lines; a line with no item opens the item RemitWatch set aside, when there is one. Denials here include what EMA wrote off by itself that can still be appealed, by the self-audit's own rule; the scoreboard's Given up without a decision counts every write-off nobody decided, inside a window or not: two different figures.</div></div>`;
+ }
+ function rsDueHtml(d){
+diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
+index 5f526005400382f5f027e63f06af6968a179fa4d..4cee982690ea03f05a88675308bb4ade4c8db23d 100644
+--- a/remitwatch/static/rw.css
++++ b/remitwatch/static/rw.css
+@@ -1758,6 +1758,7 @@ a.rs-fig:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px;
+   border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
+ .rs-week.is-none { color: var(--text-3); border-style: dashed; }
+ .rs-week.is-safe { border-color: var(--warning); }
++.rs-week.is-rules { border-left: 3px solid var(--text-2); }   /* the first week counted by other rules than the weeks before it */
+ .rs-wk-v { font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semibold); }
+ .rs-wk-s { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); white-space: nowrap; }
+ .rs-sum-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-10); margin-top: var(--sp-5); }
+diff --git a/tests/test_audit_week_rules.py b/tests/test_audit_week_rules.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..4622ac9ebbd52913e4e5a0f916765aa9359f2e4e
+--- /dev/null
++++ b/tests/test_audit_week_rules.py
+@@ -0,0 +1,213 @@
++"""
++The weekly self-audit's 26 weeks, side by side, say where the audit's own rules changed (H3 of the release review).
++
++The first audit made by newer money rules counts lines the older rules never counted, and holds others back. Results' strip
++of 26 weeks and Ask's weeks set its figure beside the older weeks' without a word: a step from 91% to 84% read as the
++practice's money going wrong, when only the rules had changed. The alert of that first week names the new rules, but the
++strip shows the step for half a year.
++
++Each week's entry keeps the rules that counted it. The strip marks the first week of each change and says it in words, and
++Ask gives the rules of each week with the same words. Two weeks counted by one version, and entries that hold no version
++(the store as an older release left it), say nothing.
++
++Invented data only. Tested on the server's file store, the serverless host's compact store and that store's image opened
++again; the page is drawn in Node when it is installed.
++"""
++from __future__ import annotations
++
++import datetime as dt
++import json
++import os
++import re
++import shutil
++import subprocess
++import sys
++
++import pytest
++
++REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++sys.path.insert(0, REPO)
++
++from remitwatch import ask_status, selfcheck as sc  # noqa: E402
++from tests.test_audit_money_rules import _env, audit, denial, kind, usual  # noqa: E402,F401  (kind, _env: fixtures)
++from tests.test_money_review_fixes import PAGE_JS  # noqa: E402
++
++MAY_4, MAY_11, MAY_18, MAY_25 = "2026-05-04", "2026-05-11", "2026-05-18", "2026-05-25"
++SAID = ("The self-audit's rules changed in the week of May 11, 2026. The boxes before a change and from it on are not counted "
++        "the same way: a step there can come from the rules, not from the money.")
++
++
++def _by_rules(c, monkeypatch, *runs) -> None:
++    """One audit per (day, rules version[, why]), each made by that version of the audit's rules."""
++    now = sc.AUDIT_VERSION
++    for day, version, *why in runs:
++        monkeypatch.setattr(sc, "AUDIT_VERSION", version)
++        audit(c, day, *why)
++    monkeypatch.setattr(sc, "AUDIT_VERSION", now)
++
++
++def _world(c) -> None:
++    usual(c)
++    denial(c, 1, svc="2026-03-02", paid_on="2026-04-01")
++
++
++def _measured(t: dict) -> list[tuple]:
++    return [(w["today"], w["audit_version"], w["rules_changed"]) for w in t["weeks"] if w["measured"]]
++
++
++# ==================================================================================================== the stored weeks
++def test_each_week_keeps_the_rules_that_counted_it_and_a_change_is_said(kind, monkeypatch):
++    c = kind.conn
++    _world(c)
++    _by_rules(c, monkeypatch, (MAY_4, "4"), (MAY_11, "5"), (MAY_18, "5"))
++    kind.reopen()
++    t = sc.money_table(kind.conn, MAY_18)
++    assert _measured(t) == [(MAY_4, "4", False), (MAY_11, "5", True), (MAY_18, "5", False)]
++    assert t["words"]["weeks"] == SAID
++
++
++def test_weeks_counted_by_one_set_of_rules_say_nothing(kind, monkeypatch):
++    c = kind.conn
++    _world(c)
++    _by_rules(c, monkeypatch, (MAY_4, "5"), (MAY_11, "5"))
++    kind.reopen()
++    t = sc.money_table(kind.conn, MAY_11)
++    assert _measured(t) == [(MAY_4, "5", False), (MAY_11, "5", False)] and t["words"]["weeks"] == ""
++
++
++def test_a_change_across_a_missed_week_is_on_the_first_week_counted_by_the_new_rules(kind, monkeypatch):
++    c = kind.conn
++    _world(c)
++    _by_rules(c, monkeypatch, (MAY_4, "4"), (MAY_18, "5"))
++    t = sc.money_table(c, MAY_18)
++    assert _measured(t) == [(MAY_4, "4", False), (MAY_18, "5", True)]
++    assert "in the week of May 18, 2026." in t["words"]["weeks"]
++    hole, = [w for w in t["weeks"] if w["week"] == "2026-W20"]
++    assert hole == {"week": "2026-W20", "measured": False}
++
++
++def test_a_run_by_hand_by_newer_rules_marks_its_own_week(kind, monkeypatch):
++    """The release goes out on a Wednesday, after that week's audit, and someone runs the audit by hand: the week's entry is
++    the newer run's, so the change is on that week."""
++    c = kind.conn
++    _world(c)
++    _by_rules(c, monkeypatch, (MAY_4, "4"), (MAY_11, "4"), ("2026-05-13", "5", "by hand"))
++    kind.reopen()
++    t = sc.money_table(kind.conn, "2026-05-13")
++    assert _measured(t) == [(MAY_4, "4", False), ("2026-05-13", "5", True)] and t["words"]["weeks"] == SAID
++
++
++def test_every_change_in_the_26_weeks_is_named(kind, monkeypatch):
++    c = kind.conn
++    _world(c)
++    _by_rules(c, monkeypatch, (MAY_4, "3"), (MAY_11, "4"), (MAY_18, "4"), (MAY_25, "5"))
++    t = sc.money_table(c, MAY_25)
++    assert [w["today"] for w in t["weeks"] if w.get("rules_changed")] == [MAY_11, MAY_25]
++    assert t["words"]["weeks"].startswith("The self-audit's rules changed in the weeks of May 11, 2026 and May 25, 2026. ")
++
++
++def test_a_change_whose_older_boxes_left_the_strip_is_no_longer_said(kind, monkeypatch):
++    c = kind.conn
++    _world(c)
++    _by_rules(c, monkeypatch, (MAY_4, "4"), (MAY_11, "5"))
++    day = dt.date.fromisoformat(MAY_4) + dt.timedelta(weeks=sc.WEEKS_SHOWN - 1)
++    assert sc.money_table(c, day)["words"]["weeks"] == SAID                       # May 4 is the strip's oldest box
++    t = sc.money_table(c, day + dt.timedelta(weeks=1))                            # May 11 is: nothing older to compare with
++    assert _measured(t) == [(MAY_11, "5", False)] and t["words"]["weeks"] == ""
++
++
++def test_weeks_stored_by_an_older_release_say_nothing_until_the_next_audit_reads_their_rules(kind, monkeypatch):
++    """The live release kept no version in its weeks: nothing can be said of them, and nothing breaks. The next audit builds
++    every week again from its own summary, which holds the version."""
++    c = kind.conn
++    _world(c)
++    _by_rules(c, monkeypatch, (MAY_4, "4"), (MAY_11, "4"))
++    au = sc.meta_get(c, sc.K_AUDIT)
++    au["weeks"] = [{k: v for k, v in w.items() if k != "audit_version"} for w in au["weeks"]]
++    sc.meta_set(c, sc.K_AUDIT, au)
++    c.commit()
++    t = sc.money_table(c, MAY_11)
++    assert [w["rules_changed"] for w in t["weeks"] if w["measured"]] == [False, False] and t["words"]["weeks"] == ""
++    _by_rules(c, monkeypatch, (MAY_18, "5"))
++    t = sc.money_table(c, MAY_18)
++    assert _measured(t) == [(MAY_4, "4", False), (MAY_11, "4", False), (MAY_18, "5", True)]
++    assert "in the week of May 18, 2026." in t["words"]["weeks"]
++
++
++def test_an_audit_from_before_the_rules_were_numbered_was_counted_by_other_rules(kind, monkeypatch):
++    c = kind.conn
++    _world(c)
++    _by_rules(c, monkeypatch, (MAY_4, "4"))
++    aid, s = c.execute("SELECT audit_id, summary FROM selfcheck_audits").fetchone()
++    old = {k: v for k, v in json.loads(s).items() if k not in ("audit_version", "rows", "totals")}
++    c.execute("UPDATE selfcheck_audits SET summary = ? WHERE audit_id = ?", (json.dumps(old), aid))
++    c.commit()
++    _by_rules(c, monkeypatch, (MAY_11, "5"))
++    t = sc.money_table(c, MAY_11)
++    assert _measured(t) == [(MAY_4, None, False), (MAY_11, "5", True)] and t["words"]["weeks"] == SAID
++
++
++def test_a_store_with_no_audit_has_no_weeks_to_compare(kind):
++    t = sc.money_table(kind.conn, MAY_11)
++    assert len(t["weeks"]) == 26 and t["words"]["weeks"] == ""
++
++
++# ================================================================================================================ Ask
++def test_ask_gives_each_weeks_rules_and_says_where_they_changed(kind, monkeypatch):
++    c = kind.conn
++    _world(c)
++    monkeypatch.setenv("REMITWATCH_TODAY", MAY_18)
++    _by_rules(c, monkeypatch, (MAY_4, "4"), (MAY_11, "5"), (MAY_18, "5"))
++    kind.reopen()
++    au = ask_status._audit(sc.panel(kind.conn, MAY_18))
++    assert [(w["counted_by_rules"], w.get("rules_changed")) for w in au["weeks_newest_first"]] == [(5, None), (5, True), (4, None)]
++    assert "rules_changed" in au["weeks_words"] and "can come from the rules, not from the money" in au["weeks_words"]
++
++
++def test_ask_says_nothing_of_the_rules_where_they_did_not_change(kind, monkeypatch):
++    c = kind.conn
++    _world(c)
++    _by_rules(c, monkeypatch, (MAY_4, "5"), (MAY_11, "5"))
++    au = ask_status._audit(sc.panel(c, MAY_11))
++    assert "weeks_words" not in au and not [w for w in au["weeks_newest_first"] if "rules_changed" in w]
++
++
++# =========================================================================================================== the page
++def _strip(tmp_path, monkeypatch, *runs) -> tuple[list[str], str]:
++    """Results' panel drawn from a store with these audits: the strip's measured boxes and the whole panel."""
++    node = shutil.which("node")
++    if not node:
++        pytest.skip("node is not installed")
++    from tests.test_audit_money_rules import Kind
++    k = Kind("compact", tmp_path)
++    try:
++        _world(k.conn)
++        _by_rules(k.conn, monkeypatch, *runs)
++        day = runs[-1][0]
++        data = {"t": sc.money_table(k.conn, day), "audit": sc.meta_get(k.conn, sc.K_AUDIT), "lines": sc.panel(k.conn, day)["lines"]}
++    finally:
++        k.store.close()
++    (tmp_path / "d.json").write_text(json.dumps(data), encoding="utf-8")
++    (tmp_path / "p.js").write_text(PAGE_JS, encoding="utf-8")
++    res = subprocess.run([node, str(tmp_path / "p.js"), os.path.join(REPO, "remitwatch", "static"), str(tmp_path / "d.json")],
++                         capture_output=True, text=True, timeout=60)
++    assert res.returncode == 0, res.stderr[-3000:]
++    panel = json.loads(res.stdout)["panel"]
++    boxes = re.findall(r'<div class="rs-week[^"]*" title="[^"]*">', panel)
++    assert len(boxes) == 26
++    return [b for b in boxes if "not measured" not in b], panel
++
++
++def test_the_strip_marks_the_week_the_rules_changed_and_says_it_in_words(tmp_path, monkeypatch):
++    boxes, panel = _strip(tmp_path, monkeypatch, (MAY_4, "4"), (MAY_11, "5"), (MAY_18, "5"))
++    assert ["is-rules" in b for b in boxes] == [False, True, False], boxes
++    assert ["counted by other rules than the weeks before it" in b for b in boxes] == [False, True, False], boxes
++    said = SAID.replace("'", "&#39;")
++    assert said in panel and panel.index("rs-strip") < panel.index(said) < panel.index("Each box is one week")   # under the strip
++    css = open(os.path.join(REPO, "remitwatch", "static", "rw.css"), encoding="utf-8").read()
++    assert ".rs-week.is-rules" in css                                                     # the mark is drawn, not only named
++
++
++def test_a_strip_counted_by_one_set_of_rules_has_no_mark_and_no_words(tmp_path, monkeypatch):
++    boxes, panel = _strip(tmp_path, monkeypatch, (MAY_4, "5"), (MAY_11, "5"))
++    assert len(boxes) == 2 and "is-rules" not in panel and "rules changed" not in panel and "other rules" not in panel
+-- 
+2.43.0
+

@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 05:03:36 +0000
+Subject: [PATCH 5/5] An item listed twice names the other item by its problem,
+ not by its id (low)
+
+When a service is on more than one open item, the line under "Why" named the
+other one by its id: "Listed twice: the same service as item" and 24 letters
+and digits. No page shows that id and no search finds it, so a biller could
+not act on it. The line now gives what a biller can find on the claim, the
+other item's problem and the day of the answer it stands on: "Listed twice:
+the same service is also listed as "Second payer never billed" (the answer of
+Apr 1, 2026)". Six are named, and the rest counted, as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/story.py | 27 +++++++++++++++++----------
+ tests/test_story.py | 15 ++++++++++++---
+ 2 files changed, 29 insertions(+), 13 deletions(-)
+
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index f43f69fa31c2b66555405aa33ccd5ec9fb0e7d27..ad70431599368d5d47152eaa280cab4686330f7e 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -1537,11 +1537,7 @@ def _verdict(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: s
+         sent, ns, strength, why = _work_now_sentence(conn, fx, story, st, t)
+     dup = _duplicates(conn, f)
+     if dup:
+-        if len(dup) == 1:
+-            sent += f" Listed twice: the same service as item {dup[0]['finding_id']}."
+-        else:
+-            ids = ", ".join(d["finding_id"] for d in dup[:6]) + (", ..." if len(dup) > 6 else "")
+-            sent += f" Listed {len(dup) + 1} times: the same service as items {ids}."
++        sent += f" Listed {'twice' if len(dup) == 1 else f'{len(dup) + 1} times'}: the same service is also listed as {_duplicate_words(dup)}."
+     tw = story.get("twin")
+     if tw and tw["insurer_paid_cents"] and state != "done" and not any((p["cents"] or 0) > 0 for p in fx["ema"]["pays"]):
+         tn = [r["n"] for r in rows if "twin" in r["tags"]]
+@@ -2156,6 +2152,21 @@ def _duplicates(conn: sqlite3.Connection, f: dict) -> list[dict]:
+     return sorted(out, key=lambda d: (d.get("payment_date") or "", d["finding_id"]))
+ 
+ 
++def _problem(signal: Any) -> str:
++    """A signal's problem in words, as the lists name it."""
++    from .insights import SIGNAL_LABELS
++    return (SIGNAL_LABELS.get(signal) or ("",))[0] or str(signal or "").replace("_", " ").lower()
++
++
++def _duplicate_words(dup: list[dict]) -> str:
++    """The other open items for the same service, each by its problem and the day of the answer it stands on: what a biller can
++    find it by on the claim. They were named by their ids, 24 letters and digits no page shows and no search finds (the release
++    review of 22 Dec 2026)."""
++    named = [f'"{_problem(d["signal"])}"' + (f" (the answer of {day(d['payment_date'])})" if d.get("payment_date") else "") for d in dup[:6]]
++    named += [f"{len(dup) - 6} more"] if len(dup) > 6 else []
++    return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
++
++
+ def _siblings(conn: sqlite3.Connection, f: dict) -> list[dict]:
+     """Other open items of the same visit (the bill's other codes on the date of service), to work together."""
+     if not f.get("patient_control_number") or not f.get("service_date") or not S._table(conn, "findings"):
+@@ -2175,16 +2186,12 @@ def _siblings(conn: sqlite3.Connection, f: dict) -> list[dict]:
+ def _sibling_words(sib: list[dict]) -> str:
+     """The visit's other open items in words, repeats of one code folded: '17003 x3 (denied: too many units or too often,
+     $270.00, due Jun 1, 2026)'."""
+-    try:
+-        from .insights import SIGNAL_LABELS
+-    except Exception:       # noqa: BLE001
+-        SIGNAL_LABELS = {}
+     by: dict[tuple, list] = {}
+     for s_ in sib:
+         by.setdefault((s_["code"] or "the claim", s_["signal"]), []).append(s_)
+     out = []
+     for (code, sig), group in by.items():
+-        label = (SIGNAL_LABELS.get(sig) or ("",))[0] or str(sig or "").replace("_", " ").lower()
++        label = _problem(sig)
+         label = label[:1].lower() + label[1:]
+         cents = sum(g["cents"] or 0 for g in group)
+         due = min((g["deadline"] for g in group if g.get("deadline")), default=None)
+diff --git a/tests/test_story.py b/tests/test_story.py
+index 93209579524a2757079bfdf01a445bf255b16952..e0580f395529d3869906b0ca0b8c475b56ece02b 100644
+--- a/tests/test_story.py
++++ b/tests/test_story.py
+@@ -465,12 +465,21 @@ def test_paid_later_on_a_check_with_no_835_names_the_row_and_asks_for_the_era(st
+ 
+ 
+ def test_listed_twice_names_the_other_item(store, ledger, tmp_path):
++    """By its problem and the day of the answer it stands on, which a biller can find on the claim: it named the item's id, 24
++    letters and digits no page shows and no search finds (the release review of 22 Dec 2026)."""
+     auto_writeoff_world(store, ledger, tmp_path)
+     item(store, finding_id="F2", signal="DENIED_OTHER", payment_date="2026-04-02")
+     v = story.item_verdict(store.conn, "F1", ledger=ledger, today=TODAY)
+-    assert v["sentence"].endswith(" Listed twice: the same service as item F2.")
+-    item(store, finding_id="F3", signal="DENIED_OTHER", payment_date="2026-04-03")
+-    assert " Listed 3 times: the same service as items F2, F3." in story.item_verdict(store.conn, "F1", ledger=ledger, today=TODAY)["sentence"]
++    assert v["sentence"].endswith(' Listed twice: the same service is also listed as "Paid $0 for another reason" (the answer of Apr 2, 2026).')
++    item(store, finding_id="F3", signal="NO_ANSWER", payment_date=None)
++    said = story.item_verdict(store.conn, "F1", ledger=ledger, today=TODAY)["sentence"]
++    assert said.endswith(' Listed 3 times: the same service is also listed as "Sent, and the payer never answered" and "Paid $0 for another '
++                         'reason" (the answer of Apr 2, 2026).')
++    assert "F2" not in said and "F3" not in said
++    for n in range(4, 9):           # a service listed eight times names six of the others
++        item(store, finding_id=f"F{n}", signal="DENIED_OTHER", payment_date=f"2026-04-0{n}")
++    said = story.item_verdict(store.conn, "F1", ledger=ledger, today=TODAY)["sentence"]
++    assert " Listed 8 times: " in said and said.count("(the answer of") == 5 and said.endswith(" (the answer of Apr 7, 2026) and 1 more."), said
+ 
+ 
+ def test_an_unanswered_claim_says_how_long_and_the_payers_usual_time(store):
+-- 
+2.43.0
+

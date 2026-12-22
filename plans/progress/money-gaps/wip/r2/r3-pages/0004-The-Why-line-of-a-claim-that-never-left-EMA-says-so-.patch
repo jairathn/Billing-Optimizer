@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 05:03:36 +0000
+Subject: [PATCH 4/5] The Why line of a claim that never left EMA says so once
+ (low)
+
+A claim still in EMA's print batch read "Never left EMA: Never left EMA:
+Batched for Printing since 2026-04-03: 99213". The item's title already opens
+with those words, and the line put them before it once more. It now says them
+once, for a surgery center's claim too. A rejected claim's line is unchanged.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/story.py              |  5 +++--
+ tests/test_step_from_evidence.py | 22 ++++++++++++++++++++++
+ 2 files changed, 25 insertions(+), 2 deletions(-)
+
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index f0cbd340b749e4a34f1f8228f2d2eaa8bff51a0c..f43f69fa31c2b66555405aa33ccd5ec9fb0e7d27 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -1922,8 +1922,9 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+         return done(*_secondary_sentence(fx, story, st, today)[:2])
+     if sig in ("REJECTED_PRE_PAYER", "NOT_SENT"):
+         ns = _mark(rows, "ar", "ema_status", "claim_status", limit=2)
+-        word = "Never reached the payer" if sig == "REJECTED_PRE_PAYER" else "Never left EMA"
+-        return done(f"{word}: {f.get('title') or ''} {_refs(ns)}.", ns)
++        word, title = "Never reached the payer" if sig == "REJECTED_PRE_PAYER" else "Never left EMA", f.get("title") or ""
++        # an unsent claim's own title says it already (ema_checks: "Never left EMA: Batched for Printing since ...")
++        return done(f"{title if word in title else f'{word}: {title}'} {_refs(ns)}.", ns)
+     if f.get("category") in S.SHORT:
+         s_, n_, st_, why_ = _short_sentence(conn, fx, story, st, today)
+         return done(s_, n_, st_, why_)
+diff --git a/tests/test_step_from_evidence.py b/tests/test_step_from_evidence.py
+index 16e956cac88aec3b994dbe0fe9352868b013ec82..1eb10fc02858ddc84ac12305ef5462f7aec1a27b 100644
+--- a/tests/test_step_from_evidence.py
++++ b/tests/test_step_from_evidence.py
+@@ -330,6 +330,28 @@ def test_the_why_line_of_a_claim_answered_in_part_says_so(build, said, host, tmp
+     assert got["why"].startswith(said), got["why"]
+ 
+ 
++@pytest.mark.parametrize("host", HOSTS)
++@pytest.mark.parametrize("status,facility,said", [
++    ("Batched for Printing", "", "Never left EMA: Batched for Printing since "),
++    ("Batched for Printing", "ASC facility claim: ", "ASC facility claim: Never left EMA: Batched for Printing since "),
++    ("Rejected", "", "Never reached the payer: Rejected before reaching Cigna (EMA: Rejected): "),
++], ids=["not sent", "the surgery center's claim", "rejected"])
++def test_the_why_line_of_a_claim_that_never_left_ema_says_so_once(status, facility, said, host, tmp_path, monkeypatch):
++    """A second payer's claim still in EMA's print batch: the item's title opens with "Never left EMA", and its Why line put the
++    same words before it ("Never left EMA: Never left EMA: Batched for Printing since ..."). A rejected claim's title does not."""
++    from tests import test_detect_second_payer_more as sp
++    w = sp.W(_kind(host), tmp_path, monkeypatch)
++    sp.first_payer(w, 8)
++    w.load(sp.ema_claim(8) + [sp.late(sp.D(2026, 5, 8))], sp.second_ar(8, status))
++    w.run("2026-05-10")
++    f = next(x for x in w.items("COALESCE(stale, 0) = 0") if x["signal"] in ("NOT_SENT", "REJECTED_PRE_PAYER"))
++    w.conn.execute("UPDATE findings SET title = ? || title WHERE finding_id = ?", (facility, f["finding_id"]))
++    w.conn.commit()
++    w.lg.close()
++    why = _says(host, tmp_path, monkeypatch, w.s, f, "2026-05-10")["why"]
++    assert why.startswith(said) and why.count("Never left EMA") <= 1, why
++
++
+ # ------------------------------------------------------------------------------- where another rule decides, or nothing more is known
+ def _item(**kw) -> dict:
+     return {**dict(signal="NO_ANSWER", payer_group=BCBS, payer_kind="commercial", service_date="2026-03-02", procedure_code="17110",
+-- 
+2.43.0
+

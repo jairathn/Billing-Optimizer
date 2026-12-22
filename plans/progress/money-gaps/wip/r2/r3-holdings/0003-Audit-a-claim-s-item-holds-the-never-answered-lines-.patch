@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 04:30:09 +0000
-Subject: [PATCH 3/6] Audit: a claim's item holds the never-answered lines it
+Subject: [PATCH 03/11] Audit: a claim's item holds the never-answered lines it
  lists, and no other
 
 A payer paid a visit's office service and left its biopsy and its destruction

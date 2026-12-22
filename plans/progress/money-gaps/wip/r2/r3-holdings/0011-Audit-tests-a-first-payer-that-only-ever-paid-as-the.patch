@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 05:03:57 +0000
+Subject: [PATCH 11/11] Audit tests: a first payer that only ever paid as the
+ second leaves no share
+
+The fix that counts a share although its first payer had first answered as
+the second reads that payer's own payment: while its payment as the first
+stands, its answer as second settles nothing. The test beside it did not
+prove the other half. This one does: Blue Cross, first on file in EMA, paid
+its $90 as the second payer, so the $30 it left is not a second payer's to
+pay. Detection lists nothing. Without the condition the audit called the $30
+a gap.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ tests/test_audit_same_money.py | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/tests/test_audit_same_money.py b/tests/test_audit_same_money.py
+index 64507620e5965a9c2fd0ed3f20fb474dd52949db..a8f82169cf02e68e226fea9da5d777e06672d151 100644
+--- a/tests/test_audit_same_money.py
++++ b/tests/test_audit_same_money.py
+@@ -189,6 +189,16 @@ def test_a_first_payer_that_took_its_payment_back_to_pay_second_leaves_no_share(
+     assert _shares(w) == [] and _audited(w, "2026-05-25") == [], lines(w.conn)
+ 
+ 
++@pytest.mark.parametrize("status", ["2", "3", "20", "21"])
++def test_a_first_payer_that_only_ever_paid_as_the_second_leaves_no_share(w, status):
++    """EMA names Blue Cross as the first payer, but Blue Cross paid its $90 as the second: another payer comes first, so the $30
++    it left is not a second payer's to pay. Detection lists nothing, and the audit counts nothing."""
++    first_payer(w, 8, status=status)
++    w.load(ema_claim(8) + [late(D(2026, 5, 22))], [ar(8)])
++    w.run("2026-05-25")
++    assert _shares(w) == [] and _audited(w, "2026-05-25") == [], lines(w.conn)
++
++
+ def test_another_payers_answer_as_second_still_answers_the_share(w):
+     """Cigna answered as the second payer and paid the $30: nothing to bill."""
+     first_payer(w, 8)
+-- 
+2.43.0
+

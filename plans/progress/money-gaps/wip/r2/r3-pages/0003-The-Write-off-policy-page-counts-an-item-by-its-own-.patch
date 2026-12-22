@@ -1,0 +1,406 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 05:00:46 +0000
+Subject: [PATCH 3/5] The Write-off policy page counts an item by its own last
+ day, and says what a later window still holds (C)
+
+The page said "$88 still appealable, only by the payer's own limit, one at a
+time" on Sep 20 for an appeal that had closed on Sep 12. The row under that
+count said "Correct by Apr 1, 2027, late", which is right. The count read the
+store's day, which keeps the later limit of another request (here the
+corrected claim). The live build counts the same way.
+
+The count now reads the item's own last day, as its row does. That alone would
+have shown the owner "none still appealable" for money a corrected claim can
+still bring back, on the page where a pattern is accepted as a loss. So what
+only a later window still holds is counted beside it: "1 item ($88) past its
+own deadline, with a later window still open". The question asked before a
+pattern is accepted says it too, and so do the Data tab's line and Ask. A
+Medicare reopening still open after its window to appeal was in no count
+before; it is in this one.
+
+No item moves, and no amount or state changes. With no such item, the page,
+the Data tab and Ask say what they said before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   |  6 ++
+ remitwatch/api_ema.py                | 37 +++++++++----
+ remitwatch/ask_money.py              | 11 +++-
+ remitwatch/static/data.js            |  2 +-
+ remitwatch/static/policy.js          | 17 ++++--
+ tests/test_ema_pages2.py             | 27 +++++++++
+ tests/test_own_limit_on_the_pages.py | 82 +++++++++++++++++++++++++++-
+ 7 files changed, 162 insertions(+), 20 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 246378963be188fc91dd313b5f440f84ef85ad88..8fea26846eb518335267ebb3be722ed51ebd8d44 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -958,6 +958,12 @@ that is still open, and never say the filing window closed before the last one h
+ say the same: which request can no longer go, what can still go and until when. That holds after a person pressed Started,
+ and where a billing note has to be read first.
+ 
++The counts on the Write-off policy page go by the same days (Dec 22, 2026). "Still appealable" is what the item's own request
++can still ask for. What only a later window still holds is counted beside it, "1 item ($88) past its own deadline, with a
++later window still open", and in the question the page asks before a pattern is accepted, since that money can still be
++recovered. The Data tab and Ask say it too. Before, an appeal whose window had closed was counted as still appealable until
++the corrected-claim limit, and a Medicare reopening still open was in no count.
++
+ ### The flags and the likeliest wins (the owner's orders of Dec 8, 2026)
+ 
+ A biller with ten minutes a day should spend them on the work most likely to be paid, and never open an item that will not
+diff --git a/remitwatch/api_ema.py b/remitwatch/api_ema.py
+index 559dc817388f66e55d26c603ab84c9b0b9429086..45175e057997c22b5e118274111d9005743b96ac 100644
+--- a/remitwatch/api_ema.py
++++ b/remitwatch/api_ema.py
+@@ -645,7 +645,8 @@ def data(user: str = Depends(_user)):
+             tab = policy_table(c)
+             tot = tab["totals"]
+             out["policy"] = {"patterns": len(tab["patterns"]), "cents": tot["cents"], "appealable_cents": tot["appealable_cents"],
+-                             "legal_only_cents": tot["legal_only_cents"], "accepted": tot["accepted"], "decide": tot["decide"],
++                             "legal_only_cents": tot["legal_only_cents"], "later_only": tot.get("later_only") or 0,
++                             "later_only_cents": tot.get("later_only_cents") or 0, "accepted": tot["accepted"], "decide": tot["decide"],
+                              "contractual": tot["contractual"], "at": tab["run_at"]}
+         except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
+             out["policy"] = {"error": _fault(exc)}
+@@ -1022,15 +1023,17 @@ def decide_totals(c: sqlite3.Connection) -> dict:
+ 
+ def _blank(key: str) -> dict:
+     return {"pattern": key, "items": 0, "cents": 0, "appealable": 0, "appealable_cents": 0, "legal_only": 0, "legal_only_cents": 0,
+-            "auto": 0, "at_posting": 0, "rule_proven": 0, "by_policy": 0, "open": 0, "upper_n": 0, "upper_cents": 0}
++            "later_only": 0, "later_only_cents": 0, "auto": 0, "at_posting": 0, "rule_proven": 0, "by_policy": 0, "open": 0, "upper_n": 0, "upper_cents": 0}
+ 
+ 
+ def policy_table(c: sqlite3.Connection) -> dict:
+     """The owner's write-off policy table (O11), one row per key the owner decides:
+       - write-off patterns (kind write_off): every live item EMA wrote off, by the pattern the run recorded on it, counted
+         now (so a count equals the list it opens), with what is still appealable: open items inside the safe date or the
+-        payer's own limit (orchestrator decision 2: past the safe date, one at a time; `legal_only` is that part);
+-        undecided means pursue (the items stay in Work now);
++        payer's own limit for the item's own request (orchestrator decision 2: past the safe date, one at a time;
++        `legal_only` is that part), as the list dates them; what only a later window still holds (`later_only`: a corrected
++        claim after the window to appeal, a dispute, a reopening) is counted apart, since it can still be recovered when the
++        owner decides; undecided means pursue (the items stay in Work now);
+       - the codes a payer almost never pays (kind payer_policy), as the run folded them (meta ema:payer_policy): their
+         denials stay in Work now, pursued in a batch per payer, until the owner accepts the pattern (PLAN decision 14:
+         never accepted by default; the owner's decision 16: pursue at any win rate), so an undecided one is 'pursue'. The
+@@ -1052,17 +1055,24 @@ def policy_table(c: sqlite3.Connection) -> dict:
+     pats: dict[str, dict] = {}
+     if {"ema_outcome", "evidence"} <= fcols:
+         w, params = _pattern_where(c)
+-        # still appealable: the safe date, or the payer's own limit where it is later (legal_deadline)
+-        last = "MAX(appeal_deadline, COALESCE(legal_deadline, appeal_deadline))" if "legal_deadline" in fcols else "appeal_deadline"
++        # still appealable: the safe date, or the payer's own limit where it is later, as the list below dates the row
++        # (states.row_legal_sql). The column may keep another request's later limit: the page counted an appeal that closed on
++        # Sep 12 as "only by the payer's own limit" until the corrected-claim limit of the next Apr 1 (the release review of
++        # 22 Dec 2026). What such a window alone still holds is `later`, by the last day the run kept (closes_on)
++        from .states import row_legal_sql
++        own = (row_legal_sql() if "actionable" in fcols else "legal_deadline") if "legal_deadline" in fcols else "NULL"
++        last = f"MAX(appeal_deadline, COALESCE({own}, appeal_deadline))"
+         today = _today()            # the practice's day, never SQL's date('now') (UTC)
+-        legal = f"(appeal_deadline < '{today}' AND legal_deadline >= '{today}')" if "legal_deadline" in fcols else "0"
++        legal = f"(appeal_deadline < '{today}' AND {last} >= '{today}')"
++        later = f"({last} < '{today}' AND closes_on >= '{today}')" if "closes_on" in fcols else "0"
+         todo = "status IN ('open','in_progress')"
+-        for (key, n, cents, appealable, appealable_cents, legal_n, legal_cents, auto, at_posting, proven, by_policy, open_n, upper_n,
+-             upper) in c.execute(
++        for (key, n, cents, appealable, appealable_cents, legal_n, legal_cents, later_n, later_cents, auto, at_posting, proven,
++             by_policy, open_n, upper_n, upper) in c.execute(
+                 f"""SELECT json_extract(evidence, '$.writeoff_pattern') k, COUNT(*), COALESCE(SUM(shortfall_cents),0),
+                            SUM({todo} AND {last} >= '{today}'),
+                            COALESCE(SUM(CASE WHEN {todo} AND {last} >= '{today}' THEN shortfall_cents END),0),
+                            SUM({todo} AND {legal}), COALESCE(SUM(CASE WHEN {todo} AND {legal} THEN shortfall_cents END),0),
++                           SUM({todo} AND {later}), COALESCE(SUM(CASE WHEN {todo} AND {later} THEN shortfall_cents END),0),
+                            SUM(ema_outcome = 'auto_written_off'), SUM(written_off_when = 'at_posting'),
+                            SUM(ema_writeoff_evidence = 'rule_proven'), SUM(ema_outcome = 'written_off_by_policy'),
+                            SUM({todo}),
+@@ -1071,6 +1081,7 @@ def policy_table(c: sqlite3.Connection) -> dict:
+                     FROM findings WHERE {w} GROUP BY k""", params):
+             pats[key] = dict(_blank(key), kind="write_off", items=n, cents=cents, appealable=appealable or 0,
+                              appealable_cents=appealable_cents or 0, legal_only=legal_n or 0, legal_only_cents=legal_cents or 0,
++                             later_only=later_n or 0, later_only_cents=later_cents or 0,
+                              auto=auto or 0, at_posting=at_posting or 0, rule_proven=proven or 0, by_policy=by_policy or 0,
+                              open=open_n or 0, upper_n=upper_n or 0, upper_cents=upper or 0)
+     # the codes a payer almost never pays, as the run folded them, each with why (the owner's decision 4): the run's own
+@@ -1081,7 +1092,8 @@ def policy_table(c: sqlite3.Connection) -> dict:
+     for key, pp in folded.items():
+         n, cents = int(pp.get("n") or 0), int(pp.get("cents") or 0)
+         pats[key] = dict(_blank(key), kind="payer_policy", items=n, cents=cents, appealable=None, appealable_cents=None,
+-                         legal_only=None, legal_only_cents=None, auto=None, at_posting=None, rule_proven=None, by_policy=None,
++                         legal_only=None, legal_only_cents=None, later_only=None, later_only_cents=None, auto=None,
++                         at_posting=None, rule_proven=None, by_policy=None,
+                          open=None, paid=pp.get("paid"), answered=pp.get("answered"))
+         if pp.get("left_out_n"):
+             pats[key].update(left_out_n=int(pp["left_out_n"]), left_out_cents=int(pp.get("left_out_cents") or 0))
+@@ -1098,7 +1110,8 @@ def policy_table(c: sqlite3.Connection) -> dict:
+             key = _c7_key(group, ev.get("reason"), carc)
+             # a claim-level write-off pattern has the same shape ('group|||reason'): the item joins that row, said apart
+             p = pats.setdefault(key, dict(_blank(key), kind="contractual", cents=0, appealable=None, appealable_cents=None,
+-                                          legal_only=None, legal_only_cents=None, auto=None, at_posting=None, rule_proven=None,
++                                          legal_only=None, legal_only_cents=None, later_only=None, later_only_cents=None,
++                                          auto=None, at_posting=None, rule_proven=None,
+                                           by_policy=None))
+             p["items"] += 1
+             p["contractual_items"] = (p.get("contractual_items") or 0) + 1
+@@ -1160,6 +1173,7 @@ def policy_table(c: sqlite3.Connection) -> dict:
+     left = [p for p in out if left_out_waits(p)]
+     left_n = sum(p["left_out_n"] for p in left)
+     c7 = [p for p in out if p.get("contractual_items")]
++    later_n = sum(p["later_only"] for p in wo)
+     from . import settled
+     return {"patterns": out, "run_at": run_at, "today": _today(), "skin": skin_view(c), "codes": codes_view(c), "switches": settled.switch_view(c, run_at),
+             "floor": _floor_view(c, run_at),
+@@ -1167,6 +1181,7 @@ def policy_table(c: sqlite3.Connection) -> dict:
+             "totals": {"items": sum(p["items"] for p in wo), "cents": sum(p["cents"] for p in wo),
+                        "appealable": sum(p["appealable"] for p in wo), "appealable_cents": sum(p["appealable_cents"] for p in wo),
+                        "legal_only": sum(p["legal_only"] for p in wo), "legal_only_cents": sum(p["legal_only_cents"] for p in wo),
++                       **({"later_only": later_n, "later_only_cents": sum(p["later_only_cents"] for p in wo)} if later_n else {}),
+                        "accepted": sum(1 for p in out if p["decision"] == "accept"),
+                        "decide": {"patterns": len({p["pattern"] for p in undecided + left}),
+                                   "items": sum(p["items"] for p in undecided) + left_n,
+diff --git a/remitwatch/ask_money.py b/remitwatch/ask_money.py
+index 0c70762c88f369eff160e54be3623d434d0bafd0..a0e3ff3090075d2a10361d4f7f37071cbd272502 100644
+--- a/remitwatch/ask_money.py
++++ b/remitwatch/ask_money.py
+@@ -666,7 +666,7 @@ def _patterns(args: dict) -> dict:
+                       "dollars": _usd(tot.get("cents")), "still_appealable_items": _count(tot.get("appealable")),
+                       "still_appealable_dollars": _usd(tot.get("appealable_cents")),
+                       "only_inside_the_payers_own_limit_items": _count(tot.get("legal_only")),
+-                      "only_inside_the_payers_own_limit_dollars": _usd(tot.get("legal_only_cents")),
++                      "only_inside_the_payers_own_limit_dollars": _usd(tot.get("legal_only_cents")), **_later_window(tot),
+                       "patterns_accepted": _count(tot.get("accepted")),
+                       "codes_a_payer_almost_never_pays_waiting_for_your_decision": _waits(dc),
+                       "reasons_ema_posts_as_contractual": {"reasons": _count(c7.get("patterns")), "items": _count(c7.get("items")),
+@@ -676,7 +676,7 @@ def _patterns(args: dict) -> dict:
+                           "items": _count(p.get("items")), "dollars": _usd(p.get("cents")),
+                           "still_appealable_items": _count(p.get("appealable")), "still_appealable_dollars": _usd(p.get("appealable_cents")),
+                           "only_inside_the_payers_own_limit_items": _count(p.get("legal_only")),
+-                          "only_inside_the_payers_own_limit_dollars": _usd(p.get("legal_only_cents")),
++                          "only_inside_the_payers_own_limit_dollars": _usd(p.get("legal_only_cents")), **_later_window(p),
+                           "by_emas_rule": _count(p.get("auto")), "paid_later_before_share": p.get("later_paid_share"),
+                           "not_priced": {"items": _count(p.get("upper_n")), "up_to_dollars": _usd(p.get("upper_cents"))}
+                           if p.get("upper_n") else None}, **_decision(p)) for p in shown],
+@@ -686,6 +686,13 @@ def _patterns(args: dict) -> dict:
+     return out
+ 
+ 
++def _later_window(p: dict) -> dict:
++    """What only a later window still holds, past the items' own last day (a corrected claim, a dispute, a reopening), where
++    there is any: it can still be recovered, and is not in the part still appealable (policy.js polLater)."""
++    return ({"past_their_own_deadline_with_a_later_window_still_open_items": _count(p["later_only"]),
++             "past_their_own_deadline_with_a_later_window_still_open_dollars": _usd(p.get("later_only_cents"))} if p.get("later_only") else {})
++
++
+ def _waits(dc: dict) -> dict:
+     """What the policy page's totals say waits for the owner under the codes a payer almost never pays (totals.decide):
+     denials, and the lines a remittance left out where there are any (policy.js policyWaits)."""
+diff --git a/remitwatch/static/data.js b/remitwatch/static/data.js
+index bc95d6596513e16073932f3bc6ef7df3f1ccedfd..06b21d106094f7cad58b54cc14e661c9d012b465 100644
+--- a/remitwatch/static/data.js
++++ b/remitwatch/static/data.js
+@@ -343,7 +343,7 @@ function dtPolicyHtml(e){
+   if(!p.patterns && !ub.n) return '';
+   return `<div class="panel" id="dtPolicy"><div class="panel-head"><h2>Denials written off in EMA</h2></div>
+     ${p.patterns ? `<div class="small">The write-off policy page lists <b>${esc(pl(p.patterns, 'pattern'))}</b> (payer, code, reason) for the owner to decide.
+-      ${p.cents || p.appealable_cents ? `Denials written off in EMA, by its posting rules or later by a person: <span title="${esc(bs.policy || '')}">${money(p.cents)} in all, ${money(p.appealable_cents)} still appealable (estimates)</span>${p.legal_only_cents ? `, of it ${money(p.legal_only_cents)} only inside the payer's own limit (one at a time)` : ''}.` : ''}
++      ${p.cents || p.appealable_cents ? `Denials written off in EMA, by its posting rules or later by a person: <span title="${esc(bs.policy || '')}">${money(p.cents)} in all, ${money(p.appealable_cents)} still appealable (estimates)</span>${p.legal_only_cents ? `, of it ${money(p.legal_only_cents)} only inside the payer's own limit (one at a time)` : ''}.${p.later_only ? ` ${esc(polLater(p))}.` : ''}` : ''}
+       ${dc.patterns ? `<b>${esc(pl(dc.patterns, 'code'))} a payer almost never pays</b> (${esc(policyWaits(dc))}, <span title="${esc(bs.payer_policy || '')}">${money(dc.cents)} est.</span>) ${dc.patterns===1?'waits':'wait'} for the owner's decision: out of Work now until then.` : ''}
+       ${c7.patterns ? `EMA posts ${esc(pl(c7.patterns, 'payer denial reason'))} as contractual: <span title="${esc(bs.contractual || '')}">${money(c7.written_off_cents)}</span> written off that way, in no total.` : ''}
+       ${p.accepted ? esc(pl(p.accepted, 'pattern')) + ' accepted so far. ' : ''}<a href="#policy" class="dtGo" data-tab="policy">Decide them on the write-off policy page</a>.</div>` : ''}
+diff --git a/remitwatch/static/policy.js b/remitwatch/static/policy.js
+index 322e9d8e8713430021babd732cfff99e086d5c51..6538414f1280d25f9814adc8d9b4543ae8dd3393 100644
+--- a/remitwatch/static/policy.js
++++ b/remitwatch/static/policy.js
+@@ -45,9 +45,15 @@ function polWhen(p){
+ function polCode(p){ return p.kind === 'payer_policy' ? (p.code || '') + (p.modifier ? ` (services ${p.modifier})` : '') : (p.code ? p.code + (p.modifier ? '-' + p.modifier : '') : ''); }
+ function polWho(p){ return `${p.payer_group}, ${p.code ? polCode(p) : 'every code'}${p.reason ? ', ' + p.reason : ''}`; }
+ 
++// what only a later window still holds (a corrected claim, a dispute or a reopening, past the item's own last day): never
++// "still appealable", and said beside it wherever the owner reads what a pattern can still bring, the Accept question too
++function polLater(p){
++  return p.later_only ? `${pl(p.later_only, 'item')} (${money(p.later_only_cents)}) past ${p.later_only === 1 ? 'its' : 'their'} own deadline, with a later window still open` : '';
++}
++
+ function polTotalsHtml(t, pats){
+   const tot = t.totals || {}, dc = tot.decide || {}, c7 = tot.contractual || {};
+-  return `<b>${esc(pl(pats.length, 'pattern'))}</b> · <span title="Estimate: the shortfall against the payer's usual rate">${money(tot.cents)} written off in all (est.)</span> · <b>${money(tot.appealable_cents)}</b> still appealable (${esc(pl(tot.appealable, 'item'))})${tot.legal_only_cents ? `, of it ${money(tot.legal_only_cents)} only inside the payer's own limit` : ''} · ${esc(pl(tot.accepted||0, 'pattern'))} accepted`
++  return `<b>${esc(pl(pats.length, 'pattern'))}</b> · <span title="Estimate: the shortfall against the payer's usual rate">${money(tot.cents)} written off in all (est.)</span> · <b>${money(tot.appealable_cents)}</b> still appealable (${esc(pl(tot.appealable, 'item'))})${tot.legal_only_cents ? `, of it ${money(tot.legal_only_cents)} only inside the payer's own limit` : ''}${tot.later_only ? ` · ${esc(polLater(tot))}` : ''} · ${esc(pl(tot.accepted||0, 'pattern'))} accepted`
+     + (dc.patterns ? ` · <b class="sev-medium">${esc(pl(dc.patterns, 'code'))} a payer almost never pays ${dc.patterns === 1 ? 'waits' : 'wait'} for your decision</b> (${esc(policyWaits(dc))}, ${money(dc.cents)} est.)` : '')
+     + (c7.patterns ? ` · ${esc(pl(c7.patterns, 'reason'))} EMA posts as contractual, ${money(c7.written_off_cents)} written off that way (in no total)` : '');
+ }
+@@ -308,8 +314,9 @@ function polMoney(p){
+ function polAppealable(p){
+   if(p.kind === 'contractual') return p.inside_cents ? `<b title="What EMA wrote off as contractual on lines still inside the payer's window">${money(p.inside_cents)}</b><div class="small muted">inside a window</div>` : '<span class="muted">none</span>';
+   if(p.appealable == null) return '<span class="muted" title="Worked out line by line once you choose Pursue">–</span>';
+-  if(!p.appealable) return '<span class="muted">none</span>';
+-  return `<b title="${esc(p.basis || '')}">${money(p.appealable_cents)}</b><div class="small muted">${esc(pl(p.appealable, 'item'))}${p.legal_only ? `; ${esc(pl(p.legal_only, 'item'))} only by the payer's own limit, one at a time` : ''}</div>`;
++  const later = p.later_only ? `<div class="small muted">${esc(polLater(p))}</div>` : '';
++  if(!p.appealable) return `<span class="muted">none</span>${later}`;
++  return `<b title="${esc(p.basis || '')}">${money(p.appealable_cents)}</b><div class="small muted">${esc(pl(p.appealable, 'item'))}${p.legal_only ? `; ${esc(pl(p.legal_only, 'item'))} only by the payer's own limit, one at a time` : ''}</div>${later}`;
+ }
+ function polItemsCell(p, i){
+   if(p.kind === 'payer_policy') return `<span title="${p.decision === 'accept' ? 'Denials the run took off Work now as the accepted policy' : 'Denials in the Worklist while this is pursued (the default); Accept takes them off Work now at the next run'}">${Number(p.items||0).toLocaleString()}</span>${p.left_out_n ? `<div class="small muted" title="The payer answered the claim on its other lines and did not name these. There is no denial to appeal, only a call about a code it almost never pays">+ ${polLeftOut(p)}</div>` : ''}`;
+@@ -363,7 +370,7 @@ function polSegs(p, i){
+ function polCard(p, i){
+   const what = p.kind === 'contractual' ? `${money(p.written_off_cents)} written off as contractual (in no total)${p.inside_cents ? ` · <b>${money(p.inside_cents)}</b> inside a window` : ''}`
+     : p.kind === 'payer_policy' ? `${esc(pl(p.items, 'denial'))} ${p.decision === 'accept' ? 'set aside' : 'in the Worklist'}, ${money(p.cents)} est.${p.left_out_n ? ` · ${polLeftOut(p)}` : ''}${p.answered ? ` · the payer paid ${Number(p.paid||0).toLocaleString()} of ${Number(p.answered).toLocaleString()} lines` : ''}`
+-    : `${esc(pl(p.items, 'item'))}, ${money(p.cents)} est.${p.upper_n ? ` (+ up to ${money(p.upper_cents)} not priced)` : ''}${p.appealable ? ` · <b>${money(p.appealable_cents)}</b> still appealable${p.legal_only ? ` (${esc(pl(p.legal_only, 'item'))} only by the payer's own limit)` : ''}` : ' · none still appealable'} · ${Number(p.auto||0).toLocaleString()} by EMA's rule${p.later_paid_share != null ? ` · ${Math.round(100*p.later_paid_share)}% paid later before` : ''}`;
++    : `${esc(pl(p.items, 'item'))}, ${money(p.cents)} est.${p.upper_n ? ` (+ up to ${money(p.upper_cents)} not priced)` : ''}${p.appealable ? ` · <b>${money(p.appealable_cents)}</b> still appealable${p.legal_only ? ` (${esc(pl(p.legal_only, 'item'))} only by the payer's own limit)` : ''}` : ' · none still appealable'}${p.later_only ? ` · ${esc(polLater(p))}` : ''} · ${Number(p.auto||0).toLocaleString()} by EMA's rule${p.later_paid_share != null ? ` · ${Math.round(100*p.later_paid_share)}% paid later before` : ''}`;
+   return `<div class="lab-card" data-i="${i}"${i >= POL_SHOW ? ' hidden' : ''} data-find="${esc(polFindText(p))}">
+     <div><b>${esc(p.payer_group || '–')}</b> · ${p.code ? esc(polCode(p)) : 'every code'}${p.reason ? ' · ' + esc(p.reason) : ''}</div>
+     ${p.reason_text ? `<div class="small muted">${esc(p.reason_text)}</div>` : ''}${polWhy(p)}
+@@ -420,7 +427,7 @@ function polAcceptWords(p){
+   const who = polWho(p);
+   if(p.kind === 'payer_policy') return `Accept this payer's policy (${who})?${p.research && p.research.verdict !== 'never_payable' ? `\n\nThe research says this is ${String(p.research.verdict_words || '').toLowerCase()}: some of these may still be paid.` : ''}\n\n${pl(p.items, 'denial')} worth ${money(p.cents)} (est.) leave Work now at the next run and stay counted here.${p.left_out_n ? ` The ${pl(p.left_out_n, 'line')} a remittance left out (${money(p.left_out_cents)}, est.) ${p.left_out_n === 1 ? 'is' : 'are'} counted with them.` : ''} Pursue brings them back.`;
+   if(p.kind === 'contractual') return `Accept that EMA posts ${p.reason || 'this reason'} as contractual for ${p.payer_group}?\n\n${money(p.written_off_cents)} was written off that way. The item about it is closed at the next run as the policy. Pursue brings it back.`;
+-  return `Accept this pattern (${who})?\n\n${pl(p.items, 'item')} worth ${money(p.cents)} (est.)${p.appealable ? `, ${money(p.appealable_cents)} of it still appealable,` : ''} leave the work queue at the next run, as written off by the policy. They stay findable, and Pursue brings them back.`;
++  return `Accept this pattern (${who})?\n\n${pl(p.items, 'item')} worth ${money(p.cents)} (est.)${p.appealable ? `, ${money(p.appealable_cents)} of it still appealable,` : ''} leave the work queue at the next run, as written off by the policy.${p.later_only ? ` ${polLater(p)}, can still be recovered.` : ''} They stay findable, and Pursue brings them back.`;
+ }
+ 
+ // one page of a pattern's items. Opening one sets the list the item's Next and "Mark sent and open the next" walk
+diff --git a/tests/test_ema_pages2.py b/tests/test_ema_pages2.py
+index aaf373812c54ecf98bbf7837c4ba6b49e001990f..82bc444fc82b96c602051739afe3b24753c440cc 100644
+--- a/tests/test_ema_pages2.py
++++ b/tests/test_ema_pages2.py
+@@ -1601,6 +1601,33 @@ def test_still_appealable_on_the_policy_page_counts_the_payers_own_limit(server)
+     assert c.get("/api/ema/today").json()["auto_written_off"]["n"] == 0
+ 
+ 
++def test_what_only_a_later_window_holds_is_counted_apart_from_still_appealable(server):
++    """The release review of 22 Dec 2026: an item past its safe date and the payer's own limit, with a corrected claim or a
++    reopening still open (closes_on), can still be recovered. The policy page, the Data tab's line and Ask count it apart,
++    never as still appealable; with no such item none of them says a word about it (Ask's test holds its exact answer)."""
++    from remitwatch import api_chat
++    c, db = server.c, server.db
++    before = c.get("/api/ema/policy").json()
++    assert "later_only" not in before["totals"] and c.get("/api/ema/data").json()["policy"]["later_only"] == 0
++    conn = sqlite3.connect(db)
++    conn.execute("UPDATE findings SET appeal_deadline=?, legal_deadline=?, closes_on=? WHERE ema_outcome='auto_written_off'",
++                 (iso(40), iso(5), (T + dt.timedelta(days=120)).isoformat()))
++    conn.commit()
++    conn.close()
++    t = c.get("/api/ema/policy").json()
++    p = next(x for x in t["patterns"] if x["pattern"] == P_AUTH)
++    assert (p["appealable"], p["legal_only"], p["later_only"], p["later_only_cents"]) == (0, 0, 1, 9000)
++    assert (t["totals"]["appealable_cents"], t["totals"]["later_only"], t["totals"]["later_only_cents"]) == (12000, 1, 9000)
++    d = c.get("/api/ema/data").json()["policy"]
++    assert (d["appealable_cents"], d["later_only"], d["later_only_cents"]) == (12000, 1, 9000)
++    got, err = api_chat.run_tool("policy", {"view": "patterns"}, {"files": []})
++    assert not err, got
++    key = "past_their_own_deadline_with_a_later_window_still_open"
++    asked = [got["totals"]] + [r for r in got["rows"] if r["reason"] == "CO-197"]
++    assert [(x[f"{key}_items"], x[f"{key}_dollars"]) for x in asked] == [(1, 90)] * 2, asked
++    assert not any(f"{key}_items" in r for r in got["rows"] if r["reason"] != "CO-197")
++
++
+ def test_the_payments_to_post_and_the_credits_to_refund_open_lists_that_hold_them(server):
+     """Both reviews: Today's "N payments to post in EMA" and "N credits to refund" opened pages that list neither. The
+     Data tab now carries the same two counts, each with the filter of the list it opens; that list is exactly the items
+diff --git a/tests/test_own_limit_on_the_pages.py b/tests/test_own_limit_on_the_pages.py
+index be4f56279b00797e48363d66cac72315bbe8551d..a6b3016e314efa235c7333829dcfe8fec20d9652 100644
+--- a/tests/test_own_limit_on_the_pages.py
++++ b/tests/test_own_limit_on_the_pages.py
+@@ -54,10 +54,15 @@ const A = JSON.parse(fs.readFileSync(0, 'utf8'));
+ const ctx = { console, state: { brief: A.brief, worklist: [], wlTotal: 0, filt: {} }, $: () => null, api: async () => ({}), render: async () => {},
+               openDetail: () => {}, closeDetail: () => {}, showPhi: () => false };
+ vm.createContext(ctx);
+-for (const src of [helpers, read('features.js'), read('today.js'), read('policy.js'), read('desk.js')]) vm.runInContext(src, ctx);
++for (const src of [helpers, read('features.js'), read('today.js'), read('policy.js'), read('desk.js'), read('data.js')]) vm.runInContext(src, ctx);
+ const out = {};
+ if (A.page) { out.drawer = ctx.xpBoxHtml(A.page.finding, A.page, { packets: [] }); out.box = ctx.whatToDoHtml(A.page.finding, ''); }
+ if (A.row) out.window = ctx.polWindow(A.row);
++if (A.table) {
++  const p = A.table.patterns.find(x => x.pattern === A.pattern);
++  Object.assign(out, { totals: ctx.polTotalsHtml(A.table, A.table.patterns), cell: ctx.polAppealable(p), card: ctx.polCard(p, 0), accept: ctx.polAcceptWords(p),
++                       dataLine: ctx.dtPolicyHtml({ policy: { patterns: 1, ...A.table.totals } }) });       // the Data tab's line reads the same totals
++}
+ console.log(JSON.stringify(out));
+ """
+ 
+@@ -150,6 +155,81 @@ def test_the_policy_page_dates_an_item_as_its_work_row_does(host, day, window, r
+         assert (_text(drawn["window"]), (cell["l1"], cell["l2"])) == (window, row_words), (drawn["window"], cell)
+ 
+ 
++def _written_off(w: World, f: dict, **columns) -> None:
++    """EMA's posting rule wrote the item off, under PATTERN; `columns` are set on it too."""
++    ev = dict(json.loads(f["evidence"]), writeoff_pattern=PATTERN)
++    columns = {"evidence": json.dumps(ev), **columns}
++    w.store.conn.execute(f"UPDATE findings SET ema_outcome = 'auto_written_off', {', '.join(c + ' = ?' for c in columns)} WHERE finding_id = ?",
++                         (*columns.values(), f["finding_id"]))
++    w.store.conn.commit()
++
++
++@pytest.mark.parametrize("host", HOSTS)
++@pytest.mark.parametrize("builder,day,appealable,own_limit,later,window", [
++    ("appeal", "2026-07-20", True, False, False, "in 19 days"),
++    ("appeal", "2026-08-20", True, True, False, "payer's limit Sep 12, 2026"),
++    ("appeal", "2026-09-20", False, False, True, "Correct by Apr 1, 2027, late"),
++    ("fix", "2026-05-01", True, False, False, "in 30 days"),
++    ("fix", "2026-07-15", False, False, True, "Dispute by Apr 6, 2027, late"),
++    ("appeal", "2027-04-02", False, False, False, "passed 237 days ago"),
++], ids=["inside our target", "past it", "past its own last day", "a corrected claim in its limit", "a dispute only", "every window closed"])
++def test_the_policy_pages_counts_say_what_their_list_says(host, builder, day, appealable, own_limit, later, window, tmp_path, monkeypatch):
++    """The same denials on the counts above that list. On Sep 20 the page said "$88.00 still appealable, only by the payer's own
++    limit, one at a time" for an appeal that closed on Sep 12: the count read the store's day, which keeps the corrected-claim
++    limit. It now reads the item's own last day, as the row under it does. What only a later window still holds is said apart, in
++    the owner's Accept question too: it can still be recovered, and no count said so."""
++    _pin(monkeypatch, day)
++    w = _world(host, tmp_path, builder)
++    w.run(today=day)
++    f = _of(w, builder)
++    _written_off(w, f)
++    c = _send_site(w, host, tmp_path, monkeypatch, day)
++    table, cents = c.get("/api/ema/policy").json(), f["shortfall_cents"]
++    p = next(x for x in table["patterns"] if x["pattern"] == PATTERN)
++    is_ = lambda yes: (1, cents) if yes else (0, 0)
++    for at, got in (("the row", p), ("the totals", table["totals"])):
++        assert (got["appealable"], got["appealable_cents"]) == is_(appealable), (at, got)
++        assert (got["legal_only"], got["legal_only_cents"]) == is_(own_limit), (at, got)
++        assert (got.get("later_only") or 0, got.get("later_only_cents") or 0) == is_(later), (at, got)
++    items = c.get("/api/ema/policy/items", params={"pattern": PATTERN}).json()["rows"]
++    assert [r["finding_id"] for r in items] == [f["finding_id"]]
++    drawn = _drawn(c.get("/api/brief").json(), row=items[0], table=table, pattern=PATTERN)
++    if not drawn:
++        return
++    drawn = {k: _text(v) for k, v in drawn.items()}
++    usd, open_late = f"${cents // 100}", "past its own deadline, with a later window still open"       # the page's whole dollars
++    assert drawn["window"] == window, drawn["window"]
++    assert ("payer's own limit" in drawn["cell"]) == ("payer's own limit" in drawn["totals"]) == ("payer's own limit" in drawn["card"]) == own_limit, drawn
++    assert drawn["cell"].startswith("$" if appealable else "none"), drawn["cell"]
++    for at in ("totals", "cell", "card", "accept", "dataLine"):
++        assert (f"1 item ({usd}) {open_late}" in drawn[at]) == later, (at, drawn[at])
++    assert ("still appealable" in drawn["accept"]) == appealable and ("can still be recovered" in drawn["accept"]) == later, drawn["accept"]
++
++
++@pytest.mark.parametrize("host", HOSTS)
++def test_a_window_of_another_request_is_counted_apart_where_the_item_keeps_no_route(host, tmp_path, monkeypatch):
++    """Medicare's reopening after its window to appeal: the item's own limit has passed and its last window is still open
++    (closes_on), with no other request's limit in its day. The list says "Reopen by", and no count said the money could still
++    come back. An item with no date, a closed one and one with a closed last window are in no such count."""
++    day = "2026-09-20"
++    _pin(monkeypatch, day)
++    w = _world(host, tmp_path, "appeal")
++    w.run(today=day)
++    f = _of(w, "appeal")
++    ev = {k: v for k, v in json.loads(f["evidence"]).items() if k != "legal_route"}
++    f = dict(f, evidence=json.dumps(ev))
++    _written_off(w, f, legal_deadline="2026-09-12", closes_on="2027-03-01", late_until="2027-03-01", late_kind="reopening")
++    names = [r[1] for r in w.store.conn.execute("PRAGMA table_info(findings)")]
++    for n, change in enumerate((dict(appeal_deadline=None, legal_deadline=None), dict(status="lost"), dict(closes_on="2026-09-19"))):
++        row = dict(zip(names, w.store.conn.execute(f"SELECT {', '.join(names)} FROM findings WHERE finding_id = ?", (f["finding_id"],)).fetchone()))
++        row.update(finding_id=f"{n:024x}", **change)
++        w.store.conn.execute(f"INSERT INTO findings ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})", tuple(row.values()))
++    w.store.conn.commit()
++    c = _send_site(w, host, tmp_path, monkeypatch, day)
++    p = next(x for x in c.get("/api/ema/policy").json()["patterns"] if x["pattern"] == PATTERN)
++    assert (p["items"], p["appealable"], p["legal_only"], p["later_only"], p["later_only_cents"]) == (4, 0, 0, 1, f["shortfall_cents"]), p
++
++
+ @pytest.mark.parametrize("host", HOSTS)
+ @pytest.mark.parametrize("builder,analysed,day,head,what", [
+     ("short appeal", "2026-08-20", "2026-08-20", "File by Sep 7, 2026 (in 18 days)", "What to do: Appeal with the note"),
+-- 
+2.43.0
+

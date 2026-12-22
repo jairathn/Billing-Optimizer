@@ -1,18 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:49:13 +0000
+Subject: [PATCH 07/11] Audit: a line its payer left out waits 60 days, as on
+ the lists
+
+Blue Cross's remittance of April 20 paid a visit and did not name the 17110
+billed with it. RemitWatch waits 60 days for the rest of that answer before it
+lists the line. The weekly self-audit did not: it called the $100 a gap no list
+held, from the day the claim's own answer was due until its item came.
+
+The audit now waits for such a line as the lists do, on what the remittances
+or EMA's postings show, from the payer's newest answer. Until then the line is
+counted with its dollars among those not yet due, and the row's note says so.
+From the day the wait is over it is listed, or a gap. The wait never moves the
+line's last day. Another payer's answer starts no wait.
+
+These false gaps leave the coverage figure, so it goes up.
+
+Tests on the file store, the compact store and its image, and through the
+whole run (detection, then the audit) for claims EMA alone knows and claims a
+claim file shows sent.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md             |   9 +--
+ remitwatch/selfcheck.py        |  36 ++++++++--
+ tests/test_audit_same_money.py | 118 +++++++++++++++++++++++++++++++--
+ 3 files changed, 151 insertions(+), 12 deletions(-)
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index 61e74c411da5eea278e044df4df444895212e1cb..5b92f4fee7791c71b1f55ca83c4ea00507800c15 100644
+index 61e74c411da5eea278e044df4df444895212e1cb..be2b3cee5c21679e770140b4d1dcb7092ce70054 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1498,7 +1498,9 @@ dropped.
+@@ -1498,10 +1498,11 @@ dropped.
      by each claim's newest status (the A/R's, Production's or the weekly exports'). A status no newer than the bill's
      newest send is about the send before it: the claim went out again since.
    - The day its answer is due. A claim that went out is due 30 days after its newest send, or by the payer's own usual
 -    time to answer when that is later. A claim only EMA knows waits the same way from its first charge. Until then, a
+-    line no item lists is counted apart as not yet due, with its dollars. A claim rejected before the payer awaits no
+-    answer, so it never waits. When the line is due but the feeds on file stop before its due day, it is a gap, named as
+-    one they cannot check yet.
 +    time to answer when that is later. A claim only EMA knows waits the same way from its first charge. Where the payer
 +    answered some lines of the claim and left this one out, the rest may still come: the line waits until 60 days after
-+    that answer, as its item does. That wait never moves its last day. Until it is due, a
-     line no item lists is counted apart as not yet due, with its dollars. A claim rejected before the payer awaits no
-     answer, so it never waits. When the line is due but the feeds on file stop before its due day, it is a gap, named as
-     one they cannot check yet.
++    that answer, as its item does. That wait never moves its last day. Until it is due, a line no item lists is counted
++    apart as not yet due, with its dollars. A claim rejected before the payer awaits no answer, so it never waits. When
++    the line is due but the feeds on file stop before its due day, it is a gap, named as one they cannot check yet.
+   - A copy. The same service of the same patient, at the same charge, can sit on another of EMA's claims that its own
+     payer paid, that EMA shows settled or that an 835 answered. The open line is then a balance to take off in EMA,
+     counted apart and never a gap. Each answered line takes one copy, so a second service that day stays a gap. A claim
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 6c8a257cd709c589f4a2e5fa84b2a87a994de713..655bd38093fd0401187a13f0e4e61b9159967db6 100644
 --- a/remitwatch/selfcheck.py
@@ -237,3 +273,6 @@ index b86307018c4c9c9f9b3c1ab0f727359c6bba572e..64507620e5965a9c2fd0ed3f20fb474d
 +    assert len(items) == (1 if where == "listed" else 0)
 +    assert got == {"waiting": ([], 1, 10000, []), "listed": ([("listed", key, 10000, *items)], 0, 0, []),
 +                   "feed_behind": ([("gap", key, 10000, None)], 0, 0, ["feed_behind"])}[where], got
+-- 
+2.43.0
+

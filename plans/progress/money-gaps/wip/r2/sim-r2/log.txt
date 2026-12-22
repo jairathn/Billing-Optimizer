@@ -1,3 +1,26 @@
+fb6b244bd78ff7dffb788c7115458eafa20f675c 8bda6b5271858b574586c85b3e81e66287c89f23
+Audit: the lines a payer allowed on another claim are read once, and the cut price's own limits have tests
+
+_Answers.copied hands on the lines it allowed there, so the question whether a refused line is another lesion reads no
+second list. A cut price is the price of the very units its payer had paid, by a payment it took back.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8bda6b5271858b574586c85b3e81e66287c89f23 dbed2646695dfdb54dc120f3c164bec5f74c4ed3
+Audit: another lesion refused on a claim of its own is money, and a procedure paid at its cut price is worth that price
+
+The release review's finding A: the payer paid one lesion, side or part on one claim and refused the other on another of
+its claims. The first one's payment settled the refusal in silence, though on one claim the same two lines were read
+right. A line that is none of those the payer allowed there by its own modifiers now counts, unless EMA billed no more
+than what was allowed (one line, sent again under another modifier) or the code is paid at most once a day.
+
+And a denial that follows a takeback of a payment with the multiple-procedure cut (CARC 59) is worth what the payer had
+paid: read at a first procedure's usual payment, a service paid again on a check no 835 carries stood as missed money.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 dbed2646695dfdb54dc120f3c164bec5f74c4ed3 09bd35c8a4758806905002dd61eee8d2350693f2
 A payer that takes its payment back and denies the service in one remittance gave a new word, not a next payer's
 

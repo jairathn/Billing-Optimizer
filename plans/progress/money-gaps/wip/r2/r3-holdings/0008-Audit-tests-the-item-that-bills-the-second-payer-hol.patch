@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:52:05 +0000
+Subject: [PATCH 08/11] Audit tests: the item that bills the second payer holds
+ no first payer's money
+
+An older test still said that the item asking someone to bill the second payer
+also holds the first payer's denial, short payment or write-off on the same
+service. That is the fault the release review found (H1): the first payer's $40
+short payment read as on the lists while the only item there asked for the
+second payer's share. The rule was fixed earlier on this branch;
+the test now says what the rule does.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ tests/test_audit_second_payer_more.py | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
+index 59f279ab1ecece33afd306abc1531abd081952b3..45412014197c37550bf3eaf22092a1b676217665 100644
+--- a/tests/test_audit_second_payer_more.py
++++ b/tests/test_audit_second_payer_more.py
+@@ -1758,14 +1758,15 @@ def test_other2_only_an_item_that_works_the_next_payer_holds_its_line(kind, sign
+ 
+ def test_other2_the_first_payers_item_still_holds_the_first_payers_own_line(kind):
+     """The guard: the same first payer's item still holds the first payer's own money on the service (its denial, its
+-    short payment), as before; only the next payer's line is judged by the next payer's items."""
++    short payment), as before; the next payer's line is judged by the next payer's items. And the other way round (the
++    release review's H1): the item that bills Cigna for its share holds none of the first payer's money."""
+     c = kind.conn
+     item_on(c, 8, "b" * 24, "DOWNCODE_SVC06")
+     item_on(c, 8, "c" * 24, "SECONDARY_NOT_BILLED")
+     kind.reopen()
+     idx = sc._item_index(kind.conn)
+     for cat in ("denial_in_window", "short_vs_payer_rate", "auto_written_off_appealable"):
+-        assert {e[0] for e in sc._line_entries(idx, {"key": K8, "category": cat})} == {"b" * 24, "c" * 24}, cat
++        assert [e[0] for e in sc._line_entries(idx, {"key": K8, "category": cat})] == ["b" * 24], cat
+     for cat in NEXT:
+         assert [e[0] for e in sc._line_entries(idx, {"key": K8, "category": cat, "second_group": "Cigna"})] == ["c" * 24], cat
+ 
+-- 
+2.43.0
+

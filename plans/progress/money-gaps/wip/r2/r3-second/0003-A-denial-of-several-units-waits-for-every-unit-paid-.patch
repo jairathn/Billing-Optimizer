@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:57:09 +0000
+Subject: [PATCH 3/4] A denial of several units waits for every unit paid
+ again, as before (a slip in finding A's commit)
+
+The commit for finding A named its new argument like a name the rule already used, so the
+count of units was skipped for every denial, not only for a second payer's denied share.
+What a biller would have seen: Blue Cross denied two units of a biopsy, paid one of them
+later, and the denial closed as Paid. The argument has its own name now, and the denial
+stays until both units are paid. Not released: found while reading the rule again for
+finding F.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/detect.py                        | 16 ++++++++--------
+ tests/test_second_payer_denies_the_share.py | 17 +++++++++++++++++
+ 2 files changed, 25 insertions(+), 8 deletions(-)
+
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index d5c112493a6684e36dc85b9237a879ad77c0d765..a9a2943d2521965b905dedceb49d320269f7edfa 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -1971,7 +1971,7 @@ class Detector:
+         # line_key -> the share a second payer's $0 answer denied (_second_share_denied, DN7): its item's evidence
+         self.second_shares: dict[str, dict] = {}
+         # line_key -> the first payer behind that share: {'by': who answered (_who_answered), 'paid': its standing payments}. Its
+-        # money never pays the share (later_payment's `first`, resolve_elsewhere)
++        # money never pays the share (later_payment's `share_first`, resolve_elsewhere)
+         self.share_first: dict[str, dict] = {}
+         # the whole-charge CO-45 lines whose only answer elsewhere was a payment taken back since: their item carries the
+         # takeback (_settle_co45_candidates, _taken_back_items: TB7)
+@@ -5712,7 +5712,7 @@ class Detector:
+         return cache[claim_key]
+ 
+     def later_payment(self, l: dict, code: str | None = None, expected: int | None = None, min_paid: int | None = None,
+-                      rest_of: bool = False, denied: bool = False, first: dict | None = None) -> tuple | None:
++                      rest_of: bool = False, denied: bool = False, share_first: dict | None = None) -> tuple | None:
+         """The later remit that paid this bill, code and date of service (a reworked or appealed line), as one event: its
+         date, trace and claim are the earliest payment's; amount and units are those of every payment counted.
+         A primary payment counts; a secondary payment counts only when it covers at least half the expected amount.
+@@ -5730,7 +5730,7 @@ class Detector:
+         coinsurance with claim status 1 after the denying payer's answer: _second_payers_share, fx-ledger-r1-3) is neither:
+         it counts only at half of `expected`, as the same share sent with claim status 2 does. With no rate for the code
+         (`expected` unknown), any later payment settles it.
+-        `first`: the line is a second payer's denial of the share the first payer left (DN7), and `first` says who that payer is
++        `share_first`: the line is a second payer's denial of the share the first payer left (DN7), and this says who left it
+         (_second_share_denied). What the first payer pays, whenever it pays it, is its own part of the service, never money on
+         that share: its payments are left out (it sent its $90 answer again and the $30 its second payer denied closed as Paid;
+         the review of release 2). The money decides there, never the units: the share is the patient's part of them all.
+@@ -5742,8 +5742,8 @@ class Detector:
+         code = code or l.get("procedure_code")
+         part = component_of(l.get("modifiers_list"))
+         standing = self.paid_cover(bill_of(l.get("patient_control_number")), code, l.get("service_date"), expected, part=part)
+-        if first is not None:
+-            standing = [e for e in standing if not self._first_payers_own(e, first)]
++        if share_first is not None:
++            standing = [e for e in standing if not self._first_payers_own(e, share_first)]
+         # later: after this remittance, or in it on another claim of the bill (a corrected claim paid as the original was denied),
+         # or in it on this claim's -59 twin line of the code (remitwatch.once.twin_paid: the code billed twice, the line with
+         # the distinct-service modifier paid)
+@@ -5759,7 +5759,7 @@ class Detector:
+             # (and every unit the bill's claim file billed of them, where the payer answered the bill's lines apart: D1)
+             need = max(self.units_billed(l["claim_key"], code, l.get("service_date"), part), self._billed_on_837(l, code, part))
+             got = self.units_paid(standing, part)
+-            if got < need and first is None:
++            if got < need and share_first is None:
+                 if got > 0:
+                     self.partly_paid[l["line_key"]] = (first, got, need)
+                 return None
+@@ -7734,7 +7734,7 @@ class Detector:
+             dup = f.get("signal") == "DENIED_DUPLICATE_UNPAID" or (f.get("signal") == "CLAIM_DENIED_UNPAID" and f.get("carc") in DUP_CARCS)
+             closable = f["category"] == "denial" or f.get("procedure_code") in EM_CODES
+             # a second payer's denial of the share the first payer left (DN7): the first payer's money, on another bill or in
+-            # EMA's figures, is its own part of the service and never pays the share (later_payment's `first`)
++            # EMA's figures, is its own part of the service and never pays the share (later_payment's `share_first`)
+             first = self.share_first.get(f.get("line_key") or "")
+             first_paid = first["paid"] if first else []
+             strict, name = who.get(f["claim_key"], (None, None))
+@@ -8389,7 +8389,7 @@ class Detector:
+                     exp, basis = self._zero_paid_worth(l, code)
+                 # a second payer's denial of the share closes on the money of the payers asked for it, half of it or more, never
+                 # on the first payer's own later payment, which is its part of the service (DN7)
+-                later = self.later_payment(l, expected=exp, denied=True, first=self.share_first.get(l["line_key"]))
++                later = self.later_payment(l, expected=exp, denied=True, share_first=self.share_first.get(l["line_key"]))
+                 if share2 is not None and later is not None and 2 * (later[2] or 0) < exp:
+                     later = None
+                 emit = self._emit
+diff --git a/tests/test_second_payer_denies_the_share.py b/tests/test_second_payer_denies_the_share.py
+index 5d2fc1b356ebf01fc9615d9d10d9d01ffb7f704e..ce3ac479bd6782c9136d17a736c004d0176f9fe1 100644
+--- a/tests/test_second_payer_denies_the_share.py
++++ b/tests/test_second_payer_denies_the_share.py
+@@ -425,3 +425,20 @@ def test_a_first_payer_that_takes_its_answer_back_and_pays_it_in_full_leaves_no_
+     w.run(TODAY)
+     assert [f["shortfall_cents"] for f in w.items("payer_group = 'Cigna' AND COALESCE(stale, 0) = 0")] == [], shares(w)
+     assert audited(w) == [], audited(w)
++
++
++def test_a_first_payers_denial_of_two_units_still_waits_for_both(w):
++    """Leaving the first payer's money out of a second payer's denied share must not change any other denial: Blue Cross denied two
++    units of a biopsy and pays one of them later. The other unit is still owed, so the denial stays."""
++    who = {"pcn": F.claim_id(8), "last": ME[0], "first": ME[1]}
++    for i, day in enumerate(("2026-03-20", "2026-03-22", "2026-03-24", "2026-03-26", "2026-03-28", "2026-03-30")):   # its usual $90 a unit
++        remit(w.s, trace=F.check_no(700 + i), paid_on=day, payer="BLUE CROSS TEST",
++              claims=[{"pcn": F.claim_id(40 + i), "last": "OTHER", "first": "ONE", "member": f"MEMBER{100 + i:06d}",
++                       "lines": [(S, "11102", 150, 90, [("CO", "45", 60)], {"allowed_cents": 9000, "paid_units": 1})]}])
++    remit(w.s, trace=F.check_no(108), paid_on="2026-04-01", payer="BLUE CROSS TEST",
++          claims=[dict(who, lines=[(S, "11102", 300, 0, [("CO", "16", 300)], {"original_units": 2})])])
++    remit(w.s, trace=F.check_no(208), paid_on="2026-05-10", payer="BLUE CROSS TEST",
++          claims=[dict(who, lines=[(S, "11102", 150, 90, [("CO", "45", 60)], {"allowed_cents": 9000, "paid_units": 1})])])
++    w.run(TODAY)
++    it = [f for f in w.items("procedure_code = '11102'") if f["signal"].startswith("DENIED")]
++    assert [(f["status"], f["work_state"]) for f in it] == [("open", "work_now")], [(f["signal"], f["status"], f["state_basis"]) for f in it]
+-- 
+2.43.0
+
