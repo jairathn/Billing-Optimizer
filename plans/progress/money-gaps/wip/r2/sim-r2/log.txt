@@ -1,3 +1,31 @@
+13b3ec4e52d0e9330cb6eb1cf44addb54b060cca 86a59d2ae997b3c8f9534007c2cc664c1df66361
+Two lesions with one known share: one the second payer has put on the patient since is no work
+
+Where the first payer's payment of two lesions is known as one sum (a paper check in EMA alone, or one 835 line of two
+units), the second payer's denial of one lesion stayed on Work now after it answered that lesion again and put the share
+on the patient. It is Done now, and the item says so. The rest it denied of a lesion it paid part of stays in the other
+lesion's amount only until it answers that rest too: $50.00 was asked for where $30.00 was left.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+86a59d2ae997b3c8f9534007c2cc664c1df66361 b4d113665b7ef58a2a057141e4c8f1db902f6a53
+Four never-posted payments the last review found, and a crash where a first payer answered two lesions on one line
+
+- _share_by_line: a name used twice stopped the whole detection run with an error where the first payer has fewer lines than
+  the second payer's answer (one line of two units).
+- Where EMA alone knows the first payer's payment, what second payers paid of a service comes off the whole share, never
+  off one lesion's part: the other lesion's $30.00 was on no list.
+- A remittance whose claims come to $0 moved no money, so it never stands for one under the same number that did: that
+  one's $100.00 was called a copy.
+- A payment the payer has taken back since is not one to post, also where the remittance that made it took the claim back too.
+- A remittance that comes to $0 is judged on its own, so the takeback EMA posted under it counts for the older payment.
+- A paper check of the first payer's own is no posting of the second payer's share.
+- The takeback pairs of a shared number are looked up by claim.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 b4d113665b7ef58a2a057141e4c8f1db902f6a53 8eee24eceab2ee0256f6f588af21a1361e14b3f8
 Never-posted payments: two sentences that named the wrong money, one false item, and one slow loop
 
