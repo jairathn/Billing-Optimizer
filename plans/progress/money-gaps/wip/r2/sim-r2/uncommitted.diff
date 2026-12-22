@@ -1,0 +1,68 @@
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 2fff744c2287e0060ce1a53675d09fa3b314b803..da2e993780906a4f24a7cfc3369a3a76a99075f6 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -3094,24 +3094,28 @@ class Detector:
+         """The payer's own amount for a code in a setting where it has no rate record of its own as the reader reads one
+         (_record: too few clean lines, or, where a denial is sized, no clear majority of them) but they agree: (amount, lines
+         at it, lines), at least two at one amount and more than half of them, after the multiple-procedure halves (an amount
+-        about half of another it paid) are left out. Its plan's lines first, else the payer group's. None otherwise."""
++        about half of another it paid) are left out. Its plan's lines first, else the payer group's. None otherwise.
++        For a clinician's own service the PA/NP lines are read apart, as _own_median leaves them out (`theirs`: those lines
++        alone, for a PA's or NP's denial). Lines of both that agree on one amount are read together where either alone is too
++        few: a payer that pays its PAs and NPs in full."""
+         for g in ((rg, grp) if rg != grp else (rg,)):
+-            cnt = self.yard_obs.get((g, year, code, pos, comp))
+-            if not cnt or self._record((g, year, code, pos, comp)) or self._split_record((g, year, code, pos, comp)):
+-                continue
+-            # the PA/NP lines apart, as _own_median leaves them out (`theirs`: those lines alone, for a PA's or NP's denial)
+-            np_cnt = (self.__dict__.get("yard_np_few") or {}).get((g, year, code, pos, comp)) if professional_service(code) else None
+-            if theirs:
+-                cnt = np_cnt or Counter()
+-            elif np_cnt:
+-                cnt = cnt - np_cnt
+-            full = self._halves_dropped(cnt, code)
+-            if not full:
+-                continue
+-            top, n = max(full.items(), key=lambda kv: (kv[1], kv[0]))
+-            total = sum(full.values())
+-            if n >= 2 and n * 2 > total:
+-                return top, n, total
++            key = (g, year, code, pos, comp)
++            every = self.yard_obs.get(key)
++            if not every or self._record(key) or self._split_record(key):
++                continue
++            by_np = ((self.__dict__.get("yard_np_few") or {}).get(key) if professional_service(code) else None) or Counter()
++            mine, others = (by_np, every - by_np) if theirs else (every - by_np, by_np)
++            # a half is read beside what it paid the others too, at their own tier: $50.00 is no physician's full amount beside
++            # a PA's $85.00
++            tier = NP_TIER if theirs else 1 / NP_TIER
++            for cnt in (mine, every) if mine and others else (mine,):
++                full = self._halves_dropped(cnt, code, [b * k for b in others for k in (1, tier)])
++                if not full:
++                    continue
++                top, n = max(full.items(), key=lambda kv: (kv[1], kv[0]))
++                total = sum(full.values())
++                if n >= 2 and n * 2 > total and (cnt is mine or (top in mine and top in others)):
++                    return top, n, total
+         return None
+ 
+     def _own_median(self, rg: str, grp: str, year: str, code: str, pos: str, comp: str) -> tuple[int, int] | None:
+@@ -3159,12 +3163,14 @@ class Detector:
+         return None
+ 
+     @staticmethod
+-    def _halves_dropped(cnt: Counter, code: str) -> Counter:
++    def _halves_dropped(cnt: Counter, code: str, beside: Iterable[float] = ()) -> Counter:
+         """A payer's amounts for a code with the multiple-procedure halves left out (an amount about half of another amount it
+-        paid, for a code the rule reduces), however few the full amounts are (full_rate keeps a half that most lines hold)."""
++        paid, for a code the rule reduces), however few the full amounts are (full_rate keeps a half that most lines hold).
++        `beside`: amounts of lines left out of `cnt` that a half may be the half of (_few_own)."""
+         if not is_surgical(code):
+             return Counter(cnt)
+-        return Counter({a: k for a, k in cnt.items() if not any(b > a and in_band(a / b, HALF_BAND) for b in cnt)})
++        whole = [*cnt, *beside]
++        return Counter({a: k for a, k in cnt.items() if not any(b > a and in_band(a / b, HALF_BAND) for b in whole)})
+ 
+     def _own_product_share(self, l, code: str, allowed: int, policy: float, rate: int) -> tuple[int, int] | None:
+         """A later procedure allowed the payer's policy share of its plan product's own full rate (sweep fix 3, P4): the

@@ -1,3 +1,162 @@
+b3e5dc707d74362379cb1565b720c5525419799f e184739b9235271f68653d3a45b94a2f38dcaab5 b728217b2b60c1aad141a3c00c287baf27a2274f
+Merge r3-second (to b728217b): two lesions a second payer denied are each worth their own share, and a rest denied again stays listed
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e184739b9235271f68653d3a45b94a2f38dcaab5 85c9ddbf7eec810b4f86f2ca7f33889acf9e134b 63a9aac46f702e1bfc91195a9ff97bb1ba643614
+Merge r3-unposted (to 63a9aac4): a payment sent again, a name lent by another check, and a takeback that explains money once
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+85c9ddbf7eec810b4f86f2ca7f33889acf9e134b 0991606e8257c2ac4dcedf82736fd59c36efb794
+A denial only EMA's weekly exports show keeps its line on the list
+
+A service the payer's remittance leaves out was taken off the list when EMA's weekly exports showed any answer to it. That
+answer's remittance is not on file, so when it was a denial no other item held it, and on a host with no Production report
+nothing named it again. Now only what settles the line takes it off: an insurer's payment nobody took back, the money the
+payer allowed, the patient's share, or a voided charge. A denied line stays listed, and its item says to read the denial in
+EMA first. A payment taken back since settles nothing either.
+
+The practice's exports write the money of an answer as what the payer allowed (what it paid and what it left to the
+patient), so the item now says "allowed" where that is what the figure is.
+
+Tests: five kinds of denial, on every file that can list the line and on both stores.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0991606e8257c2ac4dcedf82736fd59c36efb794 1be0cbeccb4d396a228cc6f9f5a389e346d963d9
+Audit: three false gaps the fresh read of release 2 proved
+
+- A second lesion refused on a claim of its own and paid since stood as money missed: every payment of the payer was taken
+  for the first lesion's. Only what it had paid on the lines it allowed before the refusal is theirs now.
+- A claim paid on paper, voided in EMA and entered again with the payment left on the voided claim was named never answered.
+  The payment answers the claim entered again, as it does on the list.
+- The share a first payer left, paid or put on the patient by the patient's other plan with the same company, was counted
+  as never billed, and listed to bill. Such an answer settles the share, in the audit and on the list. A $0 answer the first
+  payer gave as second payer still settles nothing.
+
+Tests through the audit on the file store, the compact store and its image, and through the whole run.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1be0cbeccb4d396a228cc6f9f5a389e346d963d9 c71c4fb415225c5df132312cf8ee794a9771cb67
+A claim denied twice under one claim number keeps the day a corrected claim can still go
+
+The repair of the leftovers review handed on the first answer's own last day to appeal, and dropped the newer item's own
+limit for a corrected claim with it: a year from the visit, whatever day the payer answered again. A visit billed with
+modifier 25, a bundled procedure or a denial for the clinician's enrollment, answered twice, was closed as expired in
+November though a corrected claim could go until April. The item keeps both: the appeal's day from the first answer, and
+its corrected-claim limit as its last day, as an item answered once does.
+
+Tests: five pairs of answers at two plans, on both stores, each against the same claim answered once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+63a9aac46f702e1bfc91195a9ff97bb1ba643614 34f54fce68ce11c0e6dcf4330226261be707c84b
+A takeback EMA has not posted explains money once (K2)
+
+The payer paid a claim (EMA posted it), took it back on a remittance that pays another claim too, and paid it again on a
+third remittance. EMA posted neither of the last two. With $165 taken back, $295 paid on the other claim and $160 paid
+again, EMA lacked $290, and the list showed only $130: the takeback came off the $295, and the $165 EMA still held of the
+first payment also stood for the $160, so that payment was on no list until somebody posted the takeback.
+
+What a takeback already takes off its own remittance's payments no longer stands for a later payment of the claim too. The
+later payment is listed for as much, so the items add up to what EMA lacks, and its step says that EMA still shows the
+first payment and which takeback to post with it. A takeback that nets nothing on its own remittance still leaves the
+later payment held, as before. The weekly self-audit reads the payment the same way.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b728217b2b60c1aad141a3c00c287baf27a2274f 8915f10e112b9dbccb9bb98d4d795958ca0fca44
+The rest a second payer denied again stays on Work now (finding F)
+
+Cigna denied the $30.00 Blue Cross left, then paid $10.00 of it and denied $20.00 again. The biller saw the item close as Paid
+with $10.00 recovered, and the $20.00 was on no list. A payment of half of the share or more was already read right: it closes
+the item for the part that came, and the rest is an item of its own.
+
+Now any part payment that denies the rest again does the same, however small. If Cigna denies that rest once more, it is still
+one item. What Cigna pays on it later counts as recovered (it counted $0.00), and Blue Cross's own money never closes it. A part
+payment that denies nothing again is Cigna's whole answer and closes the item, as before. A share Cigna paid part of first and
+denied later is no longer closed as "Already paid" where EMA has no line of the service.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+34f54fce68ce11c0e6dcf4330226261be707c84b 02597cd35bc8ebeeb9fc52ac4d709e733bddfad5
+A payer's name lent on one claim of a shared number counts for that claim only (C)
+
+Two payers' remittances can carry the same paper number, and EMA can file one claim of the second payer under the first
+payer's name. The claims only the second payer paid are then read as its own, whatever the name. But the name also stood
+for the second payer on its other claims: where the first payer had paid such a claim under a paper number no remittance
+carries, that posting read as the second payer's, and the share EMA never posted was on no list.
+
+The names EMA uses for a payment, and whether EMA holds only $0 rows there, are now read claim by claim, from the checks
+that are the payment's own on that claim. The missing share is listed, with its amount.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+02597cd35bc8ebeeb9fc52ac4d709e733bddfad5 c9674ef13a6236e6e13ac97f9bc6695ede2b83f6
+A claim on two versions of one remittance under one number is listed once (G3)
+
+A payer can send a remittance again under its own number: a few days later, or with one claim added and another left out.
+The store hides an earlier version only when another one of the same date holds all of it, so both stood, and since split
+checks are read as one check the claims on both were listed on both. A biller saw $280 to post where EMA lacked $230, and
+two items for one deposit.
+
+A claim on two such versions, dated within 7 days and paid the same, now counts once, on the version with the most claims.
+The other version is judged on its other claims, and its step says what it leaves out and which remittance carries it.
+With no other claim it is not judged, and an item already listed on it hands a person's Started and note to the kept
+version's item. Where EMA posted the claim once for each version, the second posting never covers another payment. A
+claim taken back or paid again on a third remittance in between, or answered under another claim number of the payer, is
+two payments, as before.
+
+The money left out is counted (trace_copy_n, trace_copy_cents in meta ema:unposted).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8915f10e112b9dbccb9bb98d4d795958ca0fca44 47c68e544a5f0bf2fd2c6af84de3c9a73b8245c9
+A lesion the second payer denied beside one it paid is listed at its own share (finding C)
+
+Two lesions of one code on one day: Blue Cross left $30.00 on each, and Cigna paid one and denied the other. The biller saw
+nothing: the $30.00 Cigna paid read as half of the two shares, so the denied one was on no list. When Cigna denied both and paid
+one later, that one payment closed both items as Paid.
+
+Now each line of the second payer's answer speaks for its own share. What it paid on one line, or put on the patient, is that
+line's, and the denied line is listed at the share left for it. A later payment closes the one item whose share it is closest to,
+or both when it is closest to the two together, and the other stays. The item names the lines that answer the other lesion, and
+the archive's rules, the item's state and the run's own check read them there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+c71c4fb415225c5df132312cf8ee794a9771cb67 1cdc059e5e97bc3c8288a454e5992aac23fdd087 47c68e544a5f0bf2fd2c6af84de3c9a73b8245c9
+Merge r3-second (to 47c68e54): a second payer's denial of the share the first payer left keeps its share and its place
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1cdc059e5e97bc3c8288a454e5992aac23fdd087 6b82029cb0fd42b93b6c4ec65b5a8f745cfb1115 10bac70d0853d031543f3dc85dfb0835c8256477
+Merge r3-holdings (to 10bac70d): space above the sentence under the strip of weeks
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+10bac70d0853d031543f3dc85dfb0835c8256477 64546646b9e23c9ea814618157b5cf690335af3b
+Results: the sentence under the strip of weeks has space above it
+
+It sat tight against the boxes. Looks only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 6b82029cb0fd42b93b6c4ec65b5a8f745cfb1115 e2596df2d2f0451f5317fed41390fcdde02c81e6 64546646b9e23c9ea814618157b5cf690335af3b
 Merge r3-holdings (to 64546646): a next payer's $0 answer given as the second payer is named in the row
 
@@ -82,6 +241,24 @@ What the denying answer put on the patient comes off the line's worth only when 
 more). A $20 copay beside a capitation denial, or a share that nets below zero, changed the amount of a denial (found by the
 whole suite on GitHub). Four pieces of the bill by bill reading of money to post had no test that saw them undone: two lines of
 one bill, one payment's fee beside another's shortfall, a posting elsewhere by another payer, a claim answered again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+47c68e544a5f0bf2fd2c6af84de3c9a73b8245c9 41e17dad3f8954b45a26d21837a42c42ee6d0ac7
+Two lesions a second payer denied are each worth their own share (finding D)
+
+What a biller saw: Blue Cross put two biopsies of one day wholly on the patient's
+deductible, $120.00 each, and Cigna denied both lines. Each item asked for $240.00, the
+two shares together: $480.00 of work for $240.00 of money. Where Blue Cross had paid on
+the lines, the two shares were halved instead, so $40.00 and $20.00 were listed as $30.00
+and $30.00.
+
+Each denied line now takes the share of one line of the first payer's answer, the one
+closest to the amount denied there, so the items together ask for the service's share
+once, as the self-audit counts it. One line of two units is split over the lines denied.
+What second payers and the patient paid of the service comes off once. Lines the first
+payer answered on two claims of its own, on two days, count as two.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
@@ -201,6 +378,36 @@ the Data tab and Ask say what they said before.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
 
+41e17dad3f8954b45a26d21837a42c42ee6d0ac7 4dca0334145e70ec9ef9c50ec02169fd8fd1e180
+The second payer's own later payment closes its denial when EMA posted it too
+
+What a biller saw: Cigna denied the $30 Blue Cross left, the item was listed and sent, and
+Cigna paid the $30 in May. Once EMA had posted that payment, as it posts nearly every
+remittance, the item left the lists without a word: no Paid, no $30 recovered. One a
+person had worked stayed on Work now, asking to be marked Paid.
+
+The rule read EMA's figures as they stand today to size the share, so the payment that
+settles the denial made the share look paid before it. It reads them now as they stood at
+the denial: what EMA posted from a second payer since then pays the denial, and closes the
+item with that payment as its proof (an 835, or a check only EMA shows). A payment an 835
+shows made before the denial still comes off, however late EMA posted it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4dca0334145e70ec9ef9c50ec02169fd8fd1e180 4502f3b7d75dcf5b8fa319effc25c178a96189e4
+A denial of several units waits for every unit paid again, as before (a slip in finding A's commit)
+
+The commit for finding A named its new argument like a name the rule already used, so the
+count of units was skipped for every denial, not only for a second payer's denied share.
+What a biller would have seen: Blue Cross denied two units of a biopsy, paid one of them
+later, and the denial closed as Paid. The argument has its own name now, and the denial
+stays until both units are paid. Not released: found while reading the rule again for
+finding F.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 fb6b244bd78ff7dffb788c7115458eafa20f675c 8bda6b5271858b574586c85b3e81e66287c89f23
 Audit: the lines a payer allowed on another claim are read once, and the cut price's own limits have tests
 
@@ -241,6 +448,25 @@ service. That is the fault the release review found (H1): the first payer's $40
 short payment read as on the lists while the only item there asked for the
 second payer's share. The rule was fixed earlier on this branch;
 the test now says what the rule does.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4502f3b7d75dcf5b8fa319effc25c178a96189e4 ebd687d16c8e424cc18328a17daf7853a3147560
+A first payer that takes its answer back and answers again leaves its second payer's denial listed (finding B)
+
+What the biller saw: Cigna denied the $30 Blue Cross left. Blue Cross then took its $90
+back and paid the visit again, or put it on the deductible, and Cigna's denial left the
+lists, though Cigna still owed the share. A worked item was told that Blue Cross's own
+payment settled it. The self-audit counted the share as money no list holds.
+
+What the rule does now: the share is the one the first payer's newest standing answer
+leaves, whichever side of the denial it came on, once the first payer had answered by the
+denial's day. The item stays, at that share, dated by the second payer's own window, and
+says to send the first payer's newest EOB. Where the first payer only paid something more
+and named no share there, the item stays at the older share and says to check first what
+is left of it. A denial from before the first payer's first answer is still no denial of
+its share.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
@@ -347,6 +573,29 @@ payment that EMA really lacks.
 The extra is now the over-posting of the 835 whose claims hold it, and it is
 looked for on the whole check's claims. A takeback EMA never posted is its own
 835's, and it explains no payment of another claim.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ebd687d16c8e424cc18328a17daf7853a3147560 65f4d31439cb9fc2d9fb14311382d450a26f8ce1
+The first payer's own money never pays the share its second payer denied (finding A)
+
+What the biller saw: Cigna, the second payer, denied the $30 Blue Cross left. Blue Cross
+then sent its $90 answer again, or paid $20 more, and the item closed as Paid with $30
+recovered that never came, over a person's Started or Sent too. The same happened when
+Blue Cross paid the service again under another bill of the patient, on a check only EMA
+shows ("Rebilled to Blue Cross, paid"), or when EMA's weekly charge export showed Blue
+Cross's own $90 as the insurance money on the line. The self-audit counted the $30 as
+money no list holds.
+
+What the rule does now: only money of the payers asked for the share closes the item, once
+it reaches half of the share. What the first payer pays, whenever and however it is seen,
+is its own part of the service. The per-run check that nothing listed was paid after its
+denial and the item's state read it the same way.
+
+The drawer and the row's hint also stop asking whether such a denial is "a duplicate or a
+second payer's answer" because EMA posted the first payer's payment before it: they say
+what the second payer's denial asks for.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

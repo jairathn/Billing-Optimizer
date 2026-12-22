@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 05:07:59 +0000
-Subject: [PATCH 3/3] One posting of a claim a check paid twice counts for one
+Subject: [PATCH 3/6] One posting of a claim a check paid twice counts for one
  of the two payments (G1)
 
 One payer check can come on three remittances: the first pays a claim, the second takes that payment back, the third pays

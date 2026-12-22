@@ -1,0 +1,365 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 05:44:39 +0000
+Subject: [PATCH 6/6] A takeback EMA has not posted explains money once (K2)
+
+The payer paid a claim (EMA posted it), took it back on a remittance that pays another claim too, and paid it again on a
+third remittance. EMA posted neither of the last two. With $165 taken back, $295 paid on the other claim and $160 paid
+again, EMA lacked $290, and the list showed only $130: the takeback came off the $295, and the $165 EMA still held of the
+first payment also stood for the $160, so that payment was on no list until somebody posted the takeback.
+
+What a takeback already takes off its own remittance's payments no longer stands for a later payment of the claim too. The
+later payment is listed for as much, so the items add up to what EMA lacks, and its step says that EMA still shows the
+first payment and which takeback to post with it. A takeback that nets nothing on its own remittance still leaves the
+later payment held, as before. The weekly self-audit reads the payment the same way.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 |  5 +-
+ remitwatch/ema_checks.py           | 90 ++++++++++++++++++++++++++++--
+ remitwatch/story.py                | 13 +++++
+ tests/test_detect_unposted_more.py | 90 ++++++++++++++++++++++++++++++
+ 4 files changed, 192 insertions(+), 6 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index ea7b6ff29d54a6f5447037d81213f778c002257e..6828c694019e199654a52d14caeca5c4c4da2a72 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -852,7 +852,10 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+   as paid twice. So when EMA had not posted the correction, the money it added was an "Overpaid" item to wait on. That
+   claim was never paid twice: what the correction left on it, and EMA lacks, is now listed to post. When the takeback
+   came on a remittance of its own, what EMA still holds of the first payment counts for the new one. Only two payments
+-  that both stand are a claim paid twice.
++  that both stand are a claim paid twice. A takeback EMA has not posted explains money once. When its remittance also
++  pays other claims EMA lacks, the takeback comes off those first, since one remittance is one deposit. The new payment
++  is then listed for as much, and its step names the takeback to post with it. Together the items add up to what EMA
++  lacks.
+ - A claim two payments paid, with one of them posted under a number no 835 carries (the deposit's own number, say).
+   That posting used to count for both payments, so the one EMA never posted was on no list. What EMA posted on a line
+   only one of the two paid is now that payment's, up to what it paid there. A line both paid cannot be told apart, so
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b175095f8f 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -1933,6 +1933,10 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+             # the payer's reversals of a payment no 835 on file carries, set aside with EMA's postings of that payment and
+             # of its reversal (_unfiled_reversals): the drawer says what they were and that they are not this payment's money
+             ev["unfiled_reversals"] = j["unfiled"]
++        if j and j.get("lent"):
++            # the takebacks EMA has not posted of an earlier payment of this one's claims (K2): the step says to post them
++            # too, or EMA shows the claim paid twice
++            ev["earlier_takebacks"] = j["lent"][:MISSING_NAMED]
+         if accounted and j:
+             # what the claims explained, for the drawer: the person sees why the item is less than the trace's difference
+             ev["claims_explained_cents"] = accounted
+@@ -2894,6 +2898,60 @@ def _missing_claim(x: dict, cents: int, how: str, back: dict | None = None, firs
+     return m
+ 
+ 
++def _takebacks_used_once(conn: sqlite3.Connection, out: dict[str, dict], leans: list[dict], judge: Callable) -> None:
++    """K2 (the release review of 22 Dec 2026): a takeback EMA has not posted explains money once. The payer paid a claim
++    (EMA posted it), took it back on a remittance that pays other claims too, and paid it again on a third one; EMA posted
++    neither of the two. EMA's posting of the first payment holds the last one, as long as the takeback is not posted. But
++    the same takeback already comes off its own remittance's other payments (one remittance is one deposit: its item is
++    never more than its own difference). $165 explained both, and the last payment was on no list. What the takeback's
++    remittance leaves out of its own payments for it is therefore missing on the last payment after all.
++    `leans`: the claims read that way ({'tk', 'bill', 'day', 'held' (what EMA holds of the payments taken back), 'lean' (what
++    of the last payment that explained), 'by' (the takebacks' remittances), 'x', 'named' (the claim as the item names it
++    already, or None)}). A remittance's takebacks no payment rests on come off its own payments first: EMA holds money
++    there the payer has back. `judge` reads the takebacks' remittances nobody asked for: [(transaction key, day)] ->
++    _claims_unposted's results. `out` is changed in place; 'lent' names what to post first: [{'claim', 'cents' (what EMA has
++    not posted of the takeback on it), 'date', 'trace_tail'}]."""
++    rests: dict[str, set] = defaultdict(set)            # a takeback's remittance -> the bills a later payment rests on it for
++    for ln in leans:
++        for q in ln["by"]:
++            rests[q].add(ln["bill"])
++    of = {q: (str(on or "")[:10], trace) for q in sorted(rests) for on, trace in conn.execute(
++        "SELECT payment_date, trace_number FROM transactions WHERE transaction_key = ?", (q,))}
++    others = judge([(q, of[q][0]) for q in sorted(of) if q not in out]) if set(of) - set(out) else {}
++    room: dict[str, int] = {}                           # a takeback's remittance -> what of its own payments its item leaves out
++    for ln in sorted(leans, key=lambda v: (v["day"], v["tk"], v["bill"])):
++        held, used = ln["held"], []
++        for q in ln["by"]:
++            r = out.get(q) or others.get(q)
++            if not r:
++                continue
++            took = r["untaken"]
++            if q not in room:
++                room[q] = max(0, min(sum(took.values()), r["missing"]) - sum(c for b, c in took.items() if b not in rests[q]))
++            use = min(room[q], took.get(ln["bill"], 0), held)
++            if use > 0:
++                room[q] -= use
++                held -= use
++                used.append(q)
++        back = ln["lean"] - min(ln["lean"], held)
++        res, m = out[ln["tk"]], ln["named"]
++        if not used or back <= (100 if m is None else 0):
++            continue
++        ms = res.setdefault("missing_claims", [])
++        if m is not None and any(m is y for y in ms):
++            m["cents"] += back
++        else:
++            ms.append(_missing_claim(ln["x"], back, "short"))
++            res["claims_missing"] += 1
++        ms.sort(key=lambda y: (-y["cents"], y.get("claim") or ""))
++        res["missing"] += back
++        res["copy"] -= back
++        on, told = res["bills"].get(ln["bill"], (0, 0))
++        res["bills"][ln["bill"]] = (on + back, max(0, told - back))
++        res.setdefault("lent", []).extend({"claim": min(ln["x"]["pcns"]), "date": of[q][0], "trace_tail": _tail(of[q][1]),
++                                           "cents": int((out.get(q) or others[q])["untaken"][ln["bill"]])} for q in used)
++
++
+ def _voided_charges(conn: sqlite3.Connection, out: dict[str, dict], own: dict, lines_of: dict, procs: dict, who: dict) -> None:
+     """The judge read of 11 Dec 2026: a check of many claims EMA posted to the cent but for one claim, whose claim id no EMA
+     report holds, so K8 found no EMA claim for it ('no_ema_claim') and the item said "find which claims are missing and
+@@ -3112,7 +3170,8 @@ def payment_shortfalls(conn: sqlite3.Connection, payments: Sequence[dict], taken
+ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | None = None,
+                      fees: dict[str, int] | None = None, own_checks: dict[str, dict] | None = None,
+                      leave: dict[str, set] | None = None, mates: dict[str, set] | None = None,
+-                     nets: dict[str, dict] | None = None, skip: set | frozenset = frozenset()) -> dict[str, dict]:
++                     nets: dict[str, dict] | None = None, skip: set | frozenset = frozenset(),
++                     alone: bool = False) -> dict[str, dict]:
+     """K8 (the review of 2026-12-01: 18 payments EMA had posted, or nobody had to post, were listed to post): each 835
+     payment judged claim by claim, never as one sum. EMA's claims map to bills, so the payment's claims are taken bill by
+     bill (the claim id less its submission suffix).
+@@ -3151,6 +3210,10 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+     claims with no EMA claim on file) and 'beyond' (what EMA holds on its claims under the check beyond what all the check's
+     835s paid there), for _whole_check; `nets` ({transaction key: {bill: cents}}, _whole_check's) is what of that comes off
+     its money to post ('check_takeback').
++    A takeback EMA has not posted explains money once (_takebacks_used_once, K2): where a claim the payer paid, took back
++    and paid again reads as held by EMA's posting of the first payment, and the takeback's own remittance leaves out as much
++    of its other payments, the last payment is missing after all ('lent': the takebacks its step names). `alone` leaves that
++    out (its own reading of a remittance not asked for).
+     Returns {transaction key: {'missing', 'kept', 'paid', 'taken_back', 'under_check', 'elsewhere', 'twice', 'fee', 'copy',
+     'bonus', 'credited', 'claims', 'claims_missing', 'unfiled' and 'unfiled_tks' where any, 'missing_claims' and
+     'over_claims' where any (_missing_claim), 'own_overs' where any (what of the over claims' excess sits on the lines
+@@ -3162,6 +3225,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+     if not tks:
+         return out
+     fees = fees if fees is not None else _trace_fees(conn, tks)
++    ledger = taken                                      # as given: another reading of its own loads what it needs
++    leans: list[dict] = []                              # the claims whose money EMA's posting of an earlier payment holds (K2)
+     when = {d["tk"]: str(d.get("paid_on") or "")[:10] for d in diffs}
+     who: dict[str, tuple] = {}
+     day_of: dict[str, str] = {}
+@@ -3352,7 +3417,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+         res = {"missing": 0, "kept": 0, "paid": 0, "taken_back": 0, "under_check": 0, "elsewhere": 0, "twice": 0, "fee": 0,
+                "copy": 0, "claims": 0, "claims_missing": 0, "overpaid": 0, "overpaid_on": "", "overpaid_how": [], "offset_self": 0,
+                "bonus": bonus_of.get(tk, 0), "credited": 0, "check_takeback": 0, "held": 0, "any": False, "owed": {},
+-               "blind": (0, 0), "beyond": 0}
++               "blind": (0, 0), "beyond": 0, "untaken": {}}
+         here: dict[str, list] = defaultdict(list)       # bill -> what this 835 did there, and what the other 835s of its check
+         beside: dict[str, list] = defaultdict(list)     # did (NP2, _part_of_check)
+         for m in sorted((mates or {}).get(tk) or ()) + ([tk] if (mates or {}).get(tk) else []):
+@@ -3403,10 +3468,10 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+             if not rows_of[b] or not bill_pcns.get(b):
+                 continue
+             ps_b = [p for pcn in sorted(bill_pcns[b]) for p in procs.get(pcn, ())]
+-            skip, drop, facts, rev_pays = _unfiled_reversals(ps_b, tk, who.get(tk) or (None, None), rows_of[b], lines_of,
++            away, drop, facts, rev_pays = _unfiled_reversals(ps_b, tk, who.get(tk) or (None, None), rows_of[b], lines_of,
+                                                              checks_other, _wrong_role(bill_sts[b]))
+-            if skip:
+-                unfiled |= skip
++            if away:
++                unfiled |= away
+                 drop_of[b] = drop
+                 res.setdefault("unfiled", []).extend(facts)
+                 # those reversals' remittances, when later than this payment (the reading before took them from it), with what
+@@ -3492,6 +3557,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+                 # another 835 of the check took money back from this very claim, and EMA has not posted that either: only the
+                 # rest is to post (_whole_check)
+                 net = max(0, min(x["paid"] - part, int(((nets or {}).get(tk) or {}).get(b) or 0)))
++            if x["paid"] < 0:
++                res["untaken"][b] = max(0, min(-x["paid"], part - x["paid"]))      # what EMA has not posted of a takeback (K2)
+             if links and (x["paid"] < 0 or x["word"]):
+                 # the payer's later word lowered what this payment left on the claim, or this payment took money back: what
+                 # EMA holds from the payer in all must still reach the payer's final word (the review's RIGHT check: EMA
+@@ -3580,6 +3647,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+                             twice += k
+                             twice_on = max(twice_on, p[1] or "")
+                         break
++            held = 0
+             if any(q != tk for q in undone.values()):
+                 # the payer paid the lines, took them back on a remittance before this one and paid them again here: EMA's
+                 # posting of the first payment holds this one as far as EMA has not taken it back too. What EMA holds of
+@@ -3603,6 +3671,11 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+                 copy += max(0, held)
+             el = min(short, max(0, paper))
+             cp = min(short - el, copy)
++            lean = max(0, cp - (copy - max(0, held)))       # what of it rests on takebacks EMA has not posted (K2)
++            by_ = {q for q in undone.values() if q != tk} - {p[0] for p in beside.get(b) or ()} if lean else ()
++            if by_:
++                leans.append({"tk": tk, "bill": b, "day": day, "held": held, "lean": lean, "by": sorted(by_), "x": x,
++                              "named": None})
+             dup = min(short - el - cp, twice)
+             res["elsewhere"] += el
+             res["copy"] += cp
+@@ -3634,6 +3707,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+                 out_ = _person_back_out(rows, mine, kept, left) if x["kept_all"] and not x["word"] else None
+                 named.append(_missing_claim(x, left, "backed_out" if out_ else "short", out_,
+                                             _first_answer(x, procs, who.get(tk) or (None, None)) if out_ else None))
++                if by_:
++                    leans[-1]["named"] = named[-1]
+         fee = max(0, int((fees or {}).get(tk) or 0))
+         if 0 < res["missing"] <= fee + 100:
+             res["fee"] = res["missing"]         # what the payment's own fee took never arrived
+@@ -3658,6 +3733,11 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+             res["offset_self_facts"] = {"plb": off["plb"], "cas": [list(r[:4]) for r in off["cas"]], "ema": sorted(set(ema_seen)),
+                                         "claims_paid": res["paid"], "by": off.get("by") or "cas"}
+         out[tk] = res
++    if alone:
++        return out
++    if leans:
++        _takebacks_used_once(conn, out, leans, lambda qs: _claims_unposted(
++            conn, [{"tk": q, "paid_on": d} for q, d in qs], ledger, None, own_checks, leave, mates, nets, skip, alone=True))
+     # a claim with no EMA claim on file whose EMA charge was voided: a decision, never "post it" (_voided_charges)
+     _voided_charges(conn, out, own, lines_of, procs, who)
+     return out
+diff --git a/remitwatch/story.py b/remitwatch/story.py
+index b98b405e40c93612dd5e5a50f4fffa00c66eba8b..831628e8b432f090db0f85479e99c9e721115fd3 100644
+--- a/remitwatch/story.py
++++ b/remitwatch/story.py
+@@ -3898,6 +3898,8 @@ def _post_step(f: dict, fx: dict, st: dict):
+     copied = _copied_words(ev) if f.get("signal") == "REMIT_NOT_POSTED" else None
+     if copied:
+         steps.insert(2, copied)
++    if f.get("signal") == "REMIT_NOT_POSTED":
++        steps[2:2] = _earlier_takeback_words(ev)
+     outside = _outside_box_words(ev) if f.get("signal") == "REMIT_NOT_POSTED" else None
+     if outside:
+         steps.insert(2, outside)
+@@ -4065,6 +4067,7 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
+     before = _number_before_words(ev)
+     if before:
+         steps.insert(0, before)
++    steps += _earlier_takeback_words(ev)
+     for words in (_copied_words(ev), _outside_box_words(ev)):
+         if words:
+             steps.append(words)
+@@ -4112,6 +4115,16 @@ def _copied_words(ev: dict) -> str | None:
+             "remittances, so it is not in this item: do not post it twice.")
+ 
+ 
++def _earlier_takeback_words(ev: dict) -> list[str]:
++    """The takebacks EMA has not posted of an earlier payment of the claims this payment pays again (ema_checks
++    'earlier_takebacks', _takebacks_used_once): EMA still shows the first payment there, so the poster is told why this one
++    is no second payment, and to post the takeback too. A line each, none for any other payment."""
++    return [f"EMA still holds {usd(t.get('cents'))} of the payer's earlier payment of claim {t.get('claim')}. The payer took that back on "
++            f"its 835 of {day(t.get('date'))}" + (f" (trace ending {t['trace_tail']})" if t.get("trace_tail") else "")
++            + ", which EMA has not posted: post that takeback too, so the claim does not show as paid twice."
++            for t in ev.get("earlier_takebacks") or [] if isinstance(t, dict) and int(t.get("cents") or 0) > 0]
++
++
+ def _shared_check_words(ev: dict, payer: str, left: Any = None) -> str | None:
+     """One check of the payer that came on several remittances under one number (ema_checks._shared_numbers, the money-gaps
+     catalog's NP2): what the check paid in all and what EMA holds under the number, so the poster posts this remittance's
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index c473edb4c9a29f3c21e3ec48ef379ecc9e670de9..bcda095a36a31cc5cdc40a6ee04adcab252b8391 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -53,6 +53,8 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+         takeback read as money posted too much, and hid a payment EMA lacked on another 835 of the check (G1). What EMA
+         holds beyond the whole check is read on the claims that hold it (G2). A claim on two versions of one remittance
+         under one number was listed on both; it counts once (G3).
++  K2    (the same review) The payer took a claim back on a remittance that pays another claim, and paid it again on a third,
++        neither posted: the one takeback explained the other claim's money and the new payment both.
+   C     (the same review) EMA filed one claim of the second payer under the first payer's name, and the name then stood for
+         the second payer on its other claims too: the first payer's own posting there hid the second payer's share.
+   K8    A claim the payer took back and paid again (often corrected, on one remittance) read as "paid the same lines twice":
+@@ -2460,3 +2462,91 @@ def test_the_first_payers_own_posting_on_paper_never_posts_the_second_payers_sha
+     assert said(store, a) == [] and got(store, b) == [("post_payment", 6000)], (said(store, a), said(store, b))
+     ev = json.loads(listed(store, b)[0]["evidence"])
+     assert [(m["claim"], m["cents"]) for m in ev["missing_claims"]] == [(F.claim_id(3), 6000)], ev
++
++
++# ------------- K2 (the release review of 22 Dec 2026): a takeback EMA has not posted explains money once
++def _two(n, a, b, st="1"):
++    """Claim n of two lines (99213 and 11102), paid `a` and `b`."""
++    d = _cl(n, 0, st)
++    d["lines"] = [ln(code, 300, x, [("CO", "45", 300 - x)] if x >= 0 else ()) for code, x in (("99213", a), ("11102", b))]
++    return d
++
++
++def _paid_again(store, second, third, *, first=((1, 45, 120),), third_on="2026-03-24"):
++    """The first payment pays claims of two lines (EMA posted it). The second remittance takes them back and pays `second`;
++    the third pays `third` ({claim: (99213, 11102)}). Returns the three keys, EMA's rows (the first payment posted) and the
++    A/R pairs."""
++    a = remit(store, trace=OLDER, paid_on="2026-03-10", claims=[_two(*c) for c in first])
++    b = remit(store, trace=SPLIT, paid_on="2026-03-17", claims=[_two(n, -x, -y, "22") for n, x, y in first] + [_cl(n, d) for n, d in second.items()])
++    c = remit(store, trace=NEXT, paid_on=third_on, claims=[_two(n, x, y) for n, (x, y) in third.items()])
++    rows, ar = _ema(1, 2, 3)
++    rows += [charge(F.link_no(n), cpt="11102", amount=300, patient=n - 1) for n, _x, _y in first]
++    return a, b, c, rows + _posts_two(*first, check=OLDER, on=D(2026, 3, 14)), ar
++
++
++def _posts_two(*what, check, on=D(2026, 4, 20)):
++    return [pay(F.link_no(n), check, d, cpt=code, patient=n - 1, posted=on) for n, x, y in what for code, d in (("99213", x), ("11102", y))]
++
++
++@pytest.mark.parametrize("third_on", ["2026-03-17", "2026-03-24"], ids=["the_same_day", "a_week_later"])
++@pytest.mark.parametrize("posted,want_b,want_c", [("neither", 13000, 16000), ("both_claims", None, 16000), ("the_takeback", 29500, 16000),
++                                                  ("claim_3", None, None), ("everything", None, None)])
++def test_a_claim_paid_again_is_listed_beside_the_takeback_that_nets_another_claim(world, tmp_path, third_on, posted, want_b, want_c):
++    """K2. The payer paid claim 1 $165 (EMA posted it), took it back on a remittance that pays claim 3 $295 (a $130 deposit),
++    and paid claim 1 again, $160, on a third remittance. EMA posted neither of the two, so it lacks $290. The takeback came
++    off the $295, and EMA's $165 also stood for the $160: only $130 was listed. Each remittance is now listed for its own
++    deposit. Once EMA holds claim 3's $295 without the takeback, it lacks nothing in all, and nothing is listed."""
++    store, lg = world
++    a, b, c, rows, ar = _paid_again(store, {3: 295}, {1: (40, 120)}, third_on=third_on)
++    if posted in ("both_claims", "the_takeback", "everything"):
++        rows += _posts_two((1, -45, -120), check=SPLIT)
++    if posted in ("both_claims", "claim_3", "everything"):
++        rows += _posts((3, 295))
++    if posted == "everything":
++        rows += _posts_two((1, 40, 120), check=NEXT)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert listed(store, a) == [], said(store, a)
++    assert [sum(x for _r, x in got(store, tk)) or None for tk in (b, c)] == [want_b, want_c], (said(store, b), said(store, c))
++
++
++@pytest.mark.parametrize("case,second,third,first,want", [
++    ("the_same_again", {3: 295}, {1: (45, 120)}, ((1, 45, 120),), (13000, 16500)),
++    ("more_than_before", {3: 295}, {1: (45, 200)}, ((1, 45, 120),), (13000, 24500)),
++    ("a_smaller_other_payment", {3: 100}, {1: (40, 120)}, ((1, 45, 120),), (None, 9500)),
++    ("a_deposit_of_nothing", {3: 165}, {1: (45, 120)}, ((1, 45, 120),), (None, 16500)),
++    ("two_claims_paid_again", {3: 200}, {1: (40, 120), 2: (30, 70)}, ((1, 45, 120), (2, 30, 70)), (None, 19500)),
++    ("one_claim_never_paid_again", {3: 200}, {1: (40, 120)}, ((1, 45, 120), (2, 30, 70)), (None, 9500)),
++    ("the_takeback_alone", {}, {1: (40, 120)}, ((1, 45, 120),), (None, None))])
++def test_an_unposted_takeback_explains_money_once_whatever_the_amounts(world, tmp_path, case, second, third, first, want):
++    """K2, on more amounts. What is listed is what EMA lacks in all, to the cent: the payer's three remittances less the
++    first payment EMA holds. The takeback comes off its own remittance's payments first, and what is left of EMA's first
++    posting then holds the payment made again. A takeback that nets nothing leaves it held, as before. The weekly self-audit
++    reads the last payment the same, to the cent, though it asks about that payment alone (payment_shortfalls)."""
++    store, lg = world
++    a, b, c, rows, ar = _paid_again(store, second, third, first=first)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    lacks = sum(second.values()) - sum(x + y for _n, x, y in first) + sum(x + y for x, y in third.values())
++    assert sum(w or 0 for w in want) == max(0, lacks) * 100
++    assert listed(store, a) == [], said(store, a)
++    assert tuple(sum(x for _r, x in got(store, tk)) or None for tk in (b, c)) == want, (said(store, b), said(store, c))
++    bills: dict = {}
++    assert ec.payment_shortfalls(store.conn, [{"tk": c, "paid_on": "2026-03-24"}], bills=bills) == {c: want[1] or 0}
++    paid = sum(x + y for x, y in third.values()) * 100
++    assert [sum(v[i] for v in bills[c].values()) for i in (0, 1)] == [want[1] or 0, paid - (want[1] or 0)], bills
++
++
++def test_the_step_of_a_claim_paid_again_names_the_takeback_ema_lacks(world, tmp_path):
++    """K2's words. EMA still shows the first payment on the claim, so the step says why the new one is no second payment, and
++    which takeback to post with it."""
++    store, lg = world
++    a, b, c, rows, ar = _paid_again(store, {3: 295}, {1: (40, 120)})
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    f = listed(store, c)[0]
++    d = _drawer(store, f, "2026-05-03")
++    assert d["expected"] == 16000 and (f"EMA still holds $165.00 of the payer's earlier payment of claim {F.claim_id(1)}. The payer took that "
++                                       "back on its 835 of Mar 17, 2026 (trace ending 0005), which EMA has not posted: post that takeback too, "
++                                       "so the claim does not show as paid twice.") in d["text"], d["text"]
++    assert "EMA still holds" not in _drawer(store, listed(store, b)[0], "2026-05-03")["text"]
+-- 
+2.43.0
+
