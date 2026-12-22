@@ -1,3 +1,35 @@
+b4d113665b7ef58a2a057141e4c8f1db902f6a53 8eee24eceab2ee0256f6f588af21a1361e14b3f8
+Never-posted payments: two sentences that named the wrong money, one false item, and one slow loop
+
+- The step for a payment EMA posted short called what is left of a takeback "the takeback", and named more of it
+  than EMA holds. It names what EMA still shows beyond what the payer left.
+- A second payer's share filed in the first payer's name under a number typed wrong was listed as never posted,
+  though the first payer's own payment is there under its number.
+- Each of a check's remittances walked all the others: one number on 800 remittances took 10 seconds. What each did
+  on a bill is read once. The answers are the same on 9,000 invented worlds.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8eee24eceab2ee0256f6f588af21a1361e14b3f8 99bd3e1c3b1d61f46f42b5bb7f0ccbdcda75ee91
+A second payer's two lesions: what it answered of one never settles the other, and what it took back settles nothing
+
+The last review of release 2 crossed the answers a second payer can give to two lines of one code and day.
+- A lesion denied again while the other was refused as a copy (CO-18) left the list as done: what the payer had
+  paid of the copied lesion came off the denied one's share. What it answered of a line before now stands for that
+  line only.
+- An answer the payer took back (status 22) and gave again as a denial still came off each lesion's share.
+- A payment of one lesion with the rest denied hid the other lesion's later denial. The later denial is listed.
+- The rest of a part payment closes when the payer's next answer pays it or puts it on the patient.
+- An item a person started stays when an older answer's file arrives late.
+- A paper check of the second payer that EMA posted before the denial comes off it, beside a lesion paid since.
+- An answer is matched to its line by the whole amount it covers, not by what it denies of it.
+
+Tests first, on the file store, the compact image and the serverless image.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 99bd3e1c3b1d61f46f42b5bb7f0ccbdcda75ee91 435d191775d12d69e9dabc5fd2cde032df773298 0ecfe775d02b1745d1909e30c0baa9112a6952c1
 Merge r3-holdings: a second payer's denial only EMA shows is no longer held by the first payer's item
 
