@@ -38,13 +38,13 @@ restore() {
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 SCRATCH=(':(exclude)tests/test_scratch_*' ':(exclude)*.keep')
-for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r3-unposted r3-second r3-holdings r3-pages; do
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages; do
   w="$WT/$name"; d="$HERE/$name"
   case "$name" in r3-*) BASE=$BASE_R3 ;; *) BASE=$BASE_R2 ;; esac
   if [ ! -d "$w" ]; then echo "$name: no worktree, left as it is"; continue; fi
   n=$(git -C "$w" rev-list --count "$BASE"..HEAD)
   tmp=$(mktemp -d "$HERE/.save.XXXXXX")
-  if [ "$name" = m-r2 ] || [ "$name" = r2-next ] || [ "$name" = sim-r2 ]; then
+  if [ "$name" = m-r2 ] || [ "$name" = r2-next ] || [ "$name" = sim-r2 ] || [ "$name" = r2-fast ]; then
     # merge commits do not survive format-patch: keep the branch as a bundle, with its whole diff and its messages as text
     # (what the privacy checks read; the merged branches' own commits are saved in their own folders)
     if [ "$n" != 0 ]; then

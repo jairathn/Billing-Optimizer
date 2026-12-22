@@ -17,14 +17,14 @@ BASE_R3=65f4d31439cb9fc2d9fb14311382d450a26f8ce1
 HERE=$(cd "$(dirname "$0")" && pwd)/r2
 git cat-file -e "$BASE^{commit}" 2>/dev/null || { echo "commit $BASE is missing: fetch the branch first"; exit 1; }
 mkdir -p "$WT"
-for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r3-unposted r3-second r3-holdings r3-pages; do
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages; do
   d="$WT/$name"
   from=$BASE; case "$name" in r3-*) from=$BASE_R3 ;; esac
   git cat-file -e "$from^{commit}" 2>/dev/null || { echo "$name: commit $from is missing (it comes with sim-r2's bundle)"; continue; }
   if [ -e "$d" ]; then echo "$name: $d exists, left as it is"; continue; fi
   if git show-ref --verify --quiet "refs/heads/$name" || { [ "$name" = m-r2 ] && git show-ref --verify --quiet refs/heads/merge/r2; }; then echo "$name: a branch of that name exists, left as it is"; continue; fi
   br=$name; [ "$name" = m-r2 ] && br=merge/r2
-  if [ "$name" = r2-next ] || [ "$name" = sim-r2 ]; then     # the trial of the last merge, and the release tree: merges, kept as bundles
+  if [ "$name" = r2-next ] || [ "$name" = sim-r2 ] || [ "$name" = r2-fast ]; then     # the trial of the last merge, and the release tree: merges, kept as bundles
     [ -f "$HERE/$name/$name.bundle" ] || { echo "$name: nothing saved yet"; continue; }
     git fetch -q "$HERE/$name/$name.bundle" "refs/heads/$name:refs/heads/$name" && git worktree add -q "$d" "$name"
   elif [ "$name" = m-r2 ] && [ -f "$HERE/m-r2/m-r2.bundle" ]; then
