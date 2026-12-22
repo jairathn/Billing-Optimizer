@@ -1,0 +1,239 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 61e74c411da5eea278e044df4df444895212e1cb..5b92f4fee7791c71b1f55ca83c4ea00507800c15 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1498,7 +1498,9 @@ dropped.
+     by each claim's newest status (the A/R's, Production's or the weekly exports'). A status no newer than the bill's
+     newest send is about the send before it: the claim went out again since.
+   - The day its answer is due. A claim that went out is due 30 days after its newest send, or by the payer's own usual
+-    time to answer when that is later. A claim only EMA knows waits the same way from its first charge. Until then, a
++    time to answer when that is later. A claim only EMA knows waits the same way from its first charge. Where the payer
++    answered some lines of the claim and left this one out, the rest may still come: the line waits until 60 days after
++    that answer, as its item does. That wait never moves its last day. Until it is due, a
+     line no item lists is counted apart as not yet due, with its dollars. A claim rejected before the payer awaits no
+     answer, so it never waits. When the line is due but the feeds on file stop before its due day, it is a gap, named as
+     one they cannot check yet.
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 6c8a257cd709c589f4a2e5fa84b2a87a994de713..655bd38093fd0401187a13f0e4e61b9159967db6 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -9014,6 +9014,22 @@ def _claims_that_stand(facts: _Facts, key: tuple, e: dict) -> dict | None:
+             "first_charge": min((r[11] for r in rows if r[11]), default=None), "status": {r[12] for r in rows}}
+ 
+ 
++def _left_out_since(facts: _Facts, found: list) -> dict[tuple, tuple]:
++    """{(EMA claim, date, code): (the day, whether a remittance on file gives it)} of these lines that their payer left out when
++    it answered others of the claim, and the day of its newest answer, found by the readers detection finds them by: the
++    remittances' of the claim's bill (ema_checks.left_out_by_835, NA1), or EMA's own postings where no remittance is on file
++    (answered_in_part, NA9). A line either reader sets aside (nothing on file can tell of it, or only another payer answered) is
++    not here: detection never lists it, so it never waits."""
++    from . import ema_checks as ec
++    conn = facts.conn
++    ec._prepare(conn)                   # (rw_bill, by which the readers find a bill's remittances)
++    rows = {int(lk): {"link": int(lk), "bill": key[0], "group": e["group"], "payer": e["payer"]} for key, e in found for lk in e["links"]}
++    on_835 = ec._bills_with_835(conn, {x["bill"] for x in rows.values()}) if facts.has_835 else set()
++    got = ec._left_out_in_ema(conn, [x for x in rows.values() if x["bill"] in on_835], set(), None, None)
++    got.update(ec.answered_in_part(conn, [lk for lk, x in rows.items() if x["bill"] not in on_835]))
++    return {(lk, svc, cpt): (ip["on"], ip.get("source") == "835") for lk, ip in got.items() if ip.get("on") for svc, cpt in ip["open"]}
++
++
+ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     """Unanswered claims (answer key R7, R11, simplified): a 2025+ EMA line billed to insurance with no answer in EMA or in
+     the 835 archive and a balance open, whatever EMA's status says but voided (Resolved/Paid or Resolved/Other with no
+@@ -9035,13 +9051,15 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+     line past that day is counted past its window. Worth the payer's usual payment, up to EMA's amount (said beside it:
+     the owner's choice 2); with no usual payment on file it is counted with EMA's amount as its charge (in the lines, not
+     in the dollars). Counted apart, never a line: a line not yet due that no item lists (waiting; never one every one of
+-    whose claims EMA shows rejected before the payer, which awaits no answer: detection lists it at once), and a copy of a
++    whose claims EMA shows rejected before the payer, which awaits no answer: detection lists it at once), among them a line
++    its payer left out when it answered others of the claim, for the 60 days detection waits for the rest from that answer
++    (_left_out_since, ema_checks.UNPAID_WAIT_DAYS; its last day never moves with it: H22), and a copy of a
+     service on another of EMA's claims that its payer paid there, that EMA shows settled there, or that an 835 answered,
+     posted or not (copy, NA6: _Facts.copies). A line due by today whose due day the feeds on file do not reach is a gap
+     named as one they cannot check yet (feed_behind; never a rejected claim's). A G2211 beside a visit its payer answered
+     billed with modifier 25 that day is no money, as the denial rule reads it (MLN Matters MM13473, NA1c); nor is a line
+     billed at a token (TOKEN_CHARGE_CENTS)."""
+-    from .ema_checks import g8_due, never_answered_dates, sent_due
++    from .ema_checks import UNPAID_WAIT_DAYS, g8_due, never_answered_dates, sent_due
+     turn = meta_get(facts.conn, "ema:turnaround", {}) or {}
+     groups = (turn.get("groups") or {}) if isinstance(turn, dict) else {}
+     out, found = [], []
+@@ -9074,6 +9092,7 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+         found.append((key, e))
+     # each EMA claim's status as detection routes the claim by it (NA2): one read, for the claims of the lines left
+     classes = facts.claim_classes((lk, key[1], key[2]) for key, e in found for lk in e["links"])
++    left_out = _left_out_since(facts, found) if found else {}
+     for key, e in found:
+         # the last day its item is worked, as detection dates the item (NA2): before, the payer's appeal window was added to
+         # every first-filing limit, so Medicare's firm year, a claim charged too late and one that never reached the payer
+@@ -9154,7 +9173,15 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+             continue
+         # its service's items, else its bill's claim items, as every reader reads them
+         held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "unanswered_in_filing_limit"}))
+-        if not held and not rejected and deadline and deadline >= facts.today and due > facts.today:
++        # a line its payer left out when it answered others of the claim: detection waits for the rest of that answer too (H22:
++        # before, the line was a gap no list held from the claim's own due day until its item came). The answer EMA posted is
++        # judged against today, as is the remittance's on a claim EMA alone knows; one of a claim an 837 shows sent against
++        # the day the payer's answers are known through (detect._run_837_left_out), as the claim's own due day is
++        on, by_835 = max((left_out.get((int(lk), key[1], key[2])) or ("", False) for lk in e["links"]), default=("", False))
++        until = (_add(on, UNPAID_WAIT_DAYS) or "") if on else ""
++        if by_835 and key[0] in facts._sent_837:
++            due = max(due, until)
++        if not held and not rejected and deadline and deadline >= facts.today and max(due, until) > facts.today:
+             # not yet due by the clock detection waits by: counted apart with its dollars, neither a gap nor dropped (it is
+             # a line once due). Before, the audit waited the 835s' service-to-answer time from EMA's first charge, judged
+             # against today, and counted a claim sent again, sent late or slow to answer as a gap detection would not list
+@@ -13242,7 +13269,8 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+                    "another number, paid twice, the payment's fee, or a takeback EMA posted twice that the payer's own "
+                    "credit gave back): not money to post.")
+     if r.get("waiting_n"):
+-        out.append(f"{_lines_word(r['waiting_n'])} billed and not yet due an answer by the payer's usual time "
++        out.append(f"{_lines_word(r['waiting_n'])} billed and not yet due an answer, by the payer's usual time or within 60 days of "
++                   f"its answer to the rest of the claim "
+                    f"({_late_words(r['waiting_n'], r['waiting_cents'], r['waiting_charge_cents'], 'lines with none')}): "
+                    "counted once due, not on the table yet.")
+     if r.get("copy_n"):
+diff --git a/tests/test_audit_same_money.py b/tests/test_audit_same_money.py
+index b86307018c4c9c9f9b3c1ab0f727359c6bba572e..64507620e5965a9c2fd0ed3f20fb474dd52949db 100644
+--- a/tests/test_audit_same_money.py
++++ b/tests/test_audit_same_money.py
+@@ -9,10 +9,12 @@ detection's item for it is worth. The release review found where the two differe
+ - H19, H20: the first payer's payment is known to EMA alone. The audit counted all of EMA's balance as the second payer's
+   share, where detection's item is worth no more than the first payer's allowed amount leaves, and counted a balance of
+   cents as a line.
++- H22: a payer answered some lines of a claim and left one out. Detection waits 60 days for the rest before it lists that
++  line. The audit called it a gap no list held from the day the claim's own answer was due.
+ 
+-Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
+-tests/test_detect_second_payer_more.py). Every test runs on the server's file store, the serverless host's compact store and
+-that store's image opened again.
++Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py,
++tests/test_detect_second_payer_more.py and tests/test_detect_line_left_out.py). Every rule is tested on the server's file
++store, the serverless host's compact store and that store's image opened again.
+ """
+ from __future__ import annotations
+ 
+@@ -26,10 +28,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ 
+ from remitwatch import selfcheck as sc  # noqa: E402
+ from tests import ema_fixtures as F  # noqa: E402
++from tests import test_detect_line_left_out as left_out  # noqa: E402
+ from tests.test_audit_money_rules import _env, audit, gaps, kind, usual  # noqa: E402,F401  (kind, _env: fixtures)
+ from tests.test_detect_second_payer_more import (P, SEC, ar, charge, ema_claim, first_payer, late, patient_paid, pay,  # noqa: E402,F401
+                                                  w)  # (w: a fixture)
+-from tests.test_selfcheck import add_item, ema_line, payment  # noqa: E402
++from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
+ 
+ D = dt.date
+ SVC = "2026-03-02"
+@@ -251,3 +254,110 @@ def test_what_the_first_payer_still_owes_comes_off_emas_balance_never_off_the_sh
+     assert left(10000) == {"denial_in_window": 6000, NEVER_BILLED: 3000}
+     assert left(8000) == {"denial_in_window": 6000, NEVER_BILLED: 2000}
+     assert left(6000) == {"denial_in_window": 6000}
++
++
++# ============================================================================ H22: a line its payer left out waits 60 days
++BILL_83 = "ZZ00T0083"
++KEY_83 = f"{BILL_83}|{SVC}|17110"
++
++
++def _answered_but_for_the_17110(c, how: str, on: str = "2026-04-20") -> None:
++    """Claim 830: a visit ($150) and a 17110 ($130) of March 2, charged on March 3. Testcare paid the visit $90 on `on`, and
++    said nothing of the 17110, by a remittance on file ("835") or by a check only EMA shows ("ema"). It usually pays $100 for
++    a 17110."""
++    usual(c, code="17110", paid=100, charge=130)
++    ema_line(c, 830, svc=SVC, bill=BILL_83, primary_payer="TESTCARE HEALTH", ins_paid=9000, contractual=6000, balance=0,
++             ins_answer_rows=1, first_ins_posting=on, last_ins_paid=on)
++    ema_line(c, 830, svc=SVC, cpt="17110", bill=BILL_83, primary_payer="TESTCARE HEALTH", charges=13000, ins_charges=13000, balance=13000)
++    payment(c, 830, on, 9000, svc=SVC, check="PAPER-9")
++    if how == "835":
++        remit(c, on, BILL_83 + "C001", [("99213", 150, 90, [("CO", "45", 60)], SVC)])
++
++
++@pytest.mark.parametrize("how", ["835", "ema"])
++def test_a_line_its_payer_left_out_waits_60_days_and_is_then_a_gap(kind, how):
++    """Testcare answered the visit on April 20: the rest may still come, so the 17110 is not yet due through June 18. It is
++    counted with its $100 under the waiting words. No item lists it on June 19: a gap from that day."""
++    c = kind.conn
++    _answered_but_for_the_17110(c, how)
++    kind.reopen()
++    row = audit(kind.conn, "2026-06-18")["rows"]["never_answered"]
++    assert lines(kind.conn, UNANSWERED) == [] and (row["gap_n"], row["waiting_n"], row["waiting_cents"]) == (0, 1, 10000), row
++    said = next(x for x in sc.money_table(kind.conn, "2026-06-18")["latest"]["rows"] if x["key"] == "never_answered")["notes"]
++    assert any("1 line billed and not yet due an answer" in w and "60 days" in w and "about $100" in w for w in said), said
++    row = audit(kind.conn, "2026-06-19")["rows"]["never_answered"]
++    assert lines(kind.conn, UNANSWERED) == [("gap", KEY_83, 10000, None)] and row["waiting_n"] == 0, row
++
++
++@pytest.mark.parametrize("how", ["835", "ema"])
++def test_a_line_left_out_waits_from_the_payers_newest_answer(kind, how):
++    """Testcare answered the visit on March 28 and again on April 20: the 60 days run from April 20."""
++    c = kind.conn
++    _answered_but_for_the_17110(c, how, on="2026-03-28")
++    payment(c, 830, "2026-04-20", 500, svc=SVC, check="PAPER-10")
++    if how == "835":
++        remit(c, "2026-04-20", BILL_83 + "C001", [("99213", 150, 95, [("CO", "45", 55)], SVC)])
++    kind.reopen()
++    row = audit(kind.conn, "2026-06-18")["rows"]["never_answered"]
++    assert lines(kind.conn, UNANSWERED) == [] and row["waiting_n"] == 1, row
++
++
++@pytest.mark.parametrize("day,out", [("2026-06-18", "gap"), ("2026-12-15", "past_window")])
++def test_only_its_own_payers_answer_makes_a_line_wait(kind, day, out):
++    """The one remittance of the bill is another payer's, of April 20. Testcare has answered nothing, so there is no rest of an
++    answer to wait for: the 17110 is a gap at once, and past its last day a line past its window."""
++    c = kind.conn
++    _answered_but_for_the_17110(c, "ema")
++    c.execute("DELETE FROM ema_line_payments")
++    ema_line(c, 830, svc=SVC, bill=BILL_83, primary_payer="TESTCARE HEALTH")
++    remit(c, "2026-04-20", BILL_83 + "C001", [("99213", 150, 90, [("CO", "45", 60)], SVC)], payer="OTHERPLAN HEALTH", payer_id="OP001")
++    kind.reopen()
++    row = audit(kind.conn, day)["rows"]["never_answered"]
++    assert lines(kind.conn, UNANSWERED) == [(out, KEY_83, 10000, None)] and row["waiting_n"] == 0, row
++
++
++def test_the_wait_never_moves_the_last_day_of_a_line_left_out(kind):
++    """The wait says when the line is listed, never how long it can be worked: its last day is the one of the same line on a
++    claim nobody answered."""
++    c = kind.conn
++    _answered_but_for_the_17110(c, "835")
++    ema_line(c, 840, svc=SVC, cpt="17110", bill="ZZ00T0084", primary_payer="TESTCARE HEALTH", charges=13000, ins_charges=13000, balance=13000)
++    kind.reopen()
++    audit(kind.conn, "2026-06-19")
++    days = {ln["key"].split("|")[0]: ln["deadline"] for ln in gaps(kind.conn, "never_answered")}
++    assert set(days) == {BILL_83, "ZZ00T0084"} and len(set(days.values())) == 1, days
++
++
++@pytest.mark.parametrize("way,answer,day,reach,where", [
++    ("ema", "835", "2026-06-10", "2026-06-05", "waiting"),
++    ("both", "835", "2026-06-10", "2026-06-05", "waiting"),
++    ("ema", "ema", "2026-05-20", "2026-05-15", "waiting"),          # EMA's posting of March 31, no remittance on file
++    ("both", "ema", "2026-05-20", "2026-05-15", "waiting"),
++    ("ema", "835", "2026-06-19", "2026-06-18", "listed"),           # the 60 days are over
++    ("both", "835", "2026-06-19", "2026-06-19", "listed"),
++    ("ema", "ema", "2026-05-30", "2026-05-28", "listed"),
++    ("both", "ema", "2026-05-30", "2026-05-28", "listed"),
++    ("both", "835", "2026-06-19", "2026-06-05", "feed_behind"),     # Blue Cross's remittances stop on June 5
++])
++@pytest.mark.parametrize("store", left_out.KINDS)
++def test_the_audit_waits_for_a_line_left_out_as_the_lists_do(tmp_path, store, monkeypatch, way, answer, day, reach, where):
++    """The whole path. Blue Cross answered claim 440's visit and not its 17110: by its remittance of April 20, or by EMA's
++    posting of March 31. While detection waits for the rest, the audit counts the $100 as not yet due. Once it is listed, the
++    audit says listed. Where Blue Cross's remittances stop before the 60 days are over, the claim file's line is on no list, and
++    the audit names it as one the feeds cannot check yet."""
++    s, lg = left_out._world(tmp_path, store, monkeypatch)
++    left_out._rates(s, {"17110": (130, 100)})
++    left_out._visit(s, lg, tmp_path, way, 440, reach=reach)
++    if answer == "835":
++        left_out._answer(s, 440, [left_out.PAID], on="2026-04-20")
++    left_out.run(s, lg, today=day)
++    s.conn.row_factory = None
++    items = [f["finding_id"] for f in left_out._items(s, 440)]      # (never answered, or left unpaid where EMA alone shows the answer)
++    a = audit(s.conn, day)
++    row, key = a["rows"]["never_answered"], f"{F.bill_id(440)}|{SVC}|17110"
++    got = (lines(s.conn, UNANSWERED), row["waiting_n"], row["waiting_cents"], [h["held_as"] for h in a["gaps_by_holding"]])
++    lg.close()
++    s.close()
++    assert len(items) == (1 if where == "listed" else 0)
++    assert got == {"waiting": ([], 1, 10000, []), "listed": ([("listed", key, 10000, *items)], 0, 0, []),
++                   "feed_behind": ([("gap", key, 10000, None)], 0, 0, ["feed_behind"])}[where], got

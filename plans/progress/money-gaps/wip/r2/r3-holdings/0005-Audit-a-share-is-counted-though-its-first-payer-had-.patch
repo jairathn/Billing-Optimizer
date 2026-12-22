@@ -1,0 +1,239 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:37:18 +0000
+Subject: [PATCH 5/6] Audit: a share is counted though its first payer had
+ first answered as the second
+
+Blue Cross answered a visit as the second payer first, paying nothing (CO-22,
+"another payer pays first"). Told that it pays first, it paid $90 and left the
+patient's $30. Nobody billed the second payer. RemitWatch lists the $30, but
+the weekly self-audit had it in no line, no gap and no figure: it read the
+first payer's own earlier answer as the second payer's.
+
+Only another payer's answer answers the share now, as on the lists. The first
+payer's own answer as second payer leaves the share to count while its payment
+as the first payer stands. Where it took that payment back and answered as the
+second payer, there is no share, as before.
+
+The coverage figure goes up where the item is on the lists and down where no
+item holds the share. The first audit with these rules names them.
+
+Tests through the whole run (detection, then the audit) on the file store, the
+compact store and its image.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md             |  2 ++
+ docs/TROUBLESHOOTING.md        | 10 +++---
+ remitwatch/selfcheck.py        | 39 ++++++++++++++++-------
+ tests/test_audit_same_money.py | 57 +++++++++++++++++++++++++++++++++-
+ 4 files changed, 90 insertions(+), 18 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 7944fb38d08c945fd75f5fe30462e72a505d3f01..6ce258b58d5d88e2d4850ac1915d36ebc64518f9 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1606,6 +1606,8 @@ dropped.
+   says so.
+ - **A second payer never billed, and an open balance.** The first payer paid more than 30 days ago and left a share,
+   a second payer is on file (not Medicaid, not the patient, not the first payer itself), and no other payer answered.
++  An answer the first payer gave as the second payer is no other payer's answer while its payment as the first stands: it
++  often answers so first (CO-22), then pays once it is told that it pays first.
+   Where the first payer sent the claim on to the next payer itself, it waits 45 days and is an open balance to chase.
+   Where no remittance of the first payer is on file to say so, it waits 45 days too, unless an item lists it already.
+   The line is worth the share the first payer's remittance left (the deductible, coinsurance and copay, less what the
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index d4c8f402d1285a163255ae7942f5cfeca3d70160..239733b7fe69b407e1cdd2401aa5c481fc68da5c 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -397,11 +397,11 @@ payer's money or the patient's deductible; a second payer's share settling a den
+ reaches half of the usual amount on its own; a second lesion denied as the first's copy; a denial read on the payer's
+ newest answer, whatever bill or code that answer is under; a claim never answered waited for as long as its item
+ waits; a claim EMA calls resolved with no answer and a balance open; a claim never answered that EMA entered again
+-after voiding the first; a claim rejected before it reached the payer; a second payer's share EMA wrote off; a check of
+-money to post judged as one payer's and posted in full only within $1; an item holding only the money it is about
+-(never another payer's on the service, nor money a credit gives back: a line an item about other money held is a gap
+-now); and a line with no date of its own read on its claim's day (version 5). Most were there before. Read the Data
+-tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
++after voiding the first; a claim rejected before it reached the payer; a second payer's share EMA wrote off; a share
++left by a first payer that had first answered as the second; a check of money to post judged as one payer's and posted
++in full only within $1; an item holding only the money it is about (never another payer's on the service, nor money a
++credit gives back: a line an item about other money held is a gap now); and a line with no date of its own read on its
++claim's day (version 5). Most were there before. Read the Data tab's gap list by kind; a kind that should not count is a rule to fix, and the next week's audit counts its new gaps against
+ this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
+ dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
+ 
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 178f64954829318422f3753b34d126fade5026fa..440bd9f2ea8ff19eb1bcfeb1a119eb23d83285fb 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -5892,7 +5892,8 @@ ON_TABLE_KINDS = ("collect", "post")
+ # wrote off (other finding 5); an item holding only the money it is about (the release review's holdings: a next payer's
+ # line read by its turn, _next_payers_entries; a first payer's never held by a share to bill to the second payer or a
+ # credit, _first_payers_entries), which counts as a gap a line an item about other money held; and that review's lines
+-# left out (H6: a claim never answered that EMA entered again after voiding the first). A rule that only
++# left out (H6: a claim never answered that EMA entered again after voiding the first; H25: a share whose first payer had
++# first answered as the second). A rule that only
+ # takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once; a
+ # G2211 EMA wrote off held by the question of the payer its 835 names; takebacks-6; NP8 (3), NP8 (4), NP6b, NP11 and
+ # NP12's payment fee; a G2211 detection would not list counted apart; the denials review's DN3, DN4, DN5, DN9, DN10 and
+@@ -5925,10 +5926,11 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+                         "read on the payer's newest answer, whatever bill or code that answer is under; a claim never "
+                         "answered waited for as long as its item waits; a claim EMA calls resolved with no answer and a "
+                         "balance open; a claim never answered that EMA entered again after voiding the first; a claim "
+-                        "rejected before it reached the payer; a second payer's share EMA wrote off; a check of money to "
+-                        "post judged as one payer's and posted in full only within $1; an item holding only the money it is "
+-                        "about (never another payer's on the service, nor money a credit gives back); and a line with no "
+-                        "date of its own read on its claim's day"}
++                        "rejected before it reached the payer; a second payer's share EMA wrote off; a share left by a first "
++                        "payer that had first answered as the second; a check of money to post judged as one payer's and "
++                        "posted in full only within $1; an item holding only the money it is about (never another payer's on "
++                        "the service, nor money a credit gives back); and a line with no date of its own read on its claim's "
++                        "day"}
+ AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
+ PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
+ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
+@@ -10253,6 +10255,9 @@ def _own_payer(group: Any, kind: Any, own_group: Any, own_kind: Any) -> bool:
+     return _same_payer(group, own_group) or (kind == "medicare" and own_kind == "medicare")
+ 
+ 
++SECOND_ANSWER = frozenset({"2", "3", "20", "21"})       # a claim processed as its second or third payer (sent on or not)
++
++
+ def _first_paid_on(ans: list, own_group: Any, own_kind: Any) -> str | None:
+     """The day the first payer paid a service, as detection dates a second payer's turn from the first payer's
+     remittance (its candidate in run_secondary_not_billed): the first payer's newest own 835 payment on the service
+@@ -10263,16 +10268,20 @@ def _first_paid_on(ans: list, own_group: Any, own_kind: Any) -> str | None:
+     payment that still stands left a share (only 209 money, or a share taken back and paid again without it), its newest
+     own payment, as before. None where no 835 of its paid the service (the second-payer rule then has only EMA's
+     posting of the payment)."""
++    paid = _own_payments(ans, own_group, own_kind)
++    return max([d for d, sh, stands in paid if stands and sh > 100] or [d for d, *_x in paid], default=None)
++
++
++def _own_payments(ans: list, own_group: Any, own_kind: Any) -> list[tuple]:
++    """The first payer's own payments of a service as its first payer: (the day, the share it left, whether it still
++    stands: _first_paid_on)."""
+     own = [(str(d)[:10], st, int(p or 0), int(sh or 0)) for d, p, st, py, cfi, sh, _lk in ans
+            if d and _own_payer(*_group_kind(py, cfi), own_group, own_kind)]
+     paid = [(d, sh) for d, st, p, sh in own if p > 0 and st in ("1", "19")]
+-    if not paid:
+-        return None
+     # the newest own reversal that takes money back: a payment dated before it is cancelled (taken back), one the same day
+     # or later stands, as detection's ledger reads a reversal. A status 22 that pays a takeback back takes nothing back
+     back = max((d for d, st, p, _sh in own if st == "22" and p < 0), default="")
+-    shares = [d for d, sh in paid if sh > 100 and d >= back]
+-    return max(shares) if shares else max(d for d, _sh in paid)
++    return [(d, sh, d >= back) for d, sh in paid]
+ 
+ 
+ def _put_on_patient(ans: list, own_group: Any, own_kind: Any) -> tuple[str, int] | None:
+@@ -10434,7 +10443,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     a second payer on file (not Medicaid, by the one test detection's rule calls: ema_reports.medicaid_payer; not the
+     patient: self pay, cash or no insurance, codes.SELF_PAY as detection reads the name; and not the first payer itself,
+     matched as detection matches the two: ema_checks._same_payer), no money or answer from any other payer in EMA or the
+-    835s (the first payer's own answer under any spelling of its group is its own: _own_payer), and a balance left,
++    835s (the first payer's own answer under any spelling of its group is its own: _own_payer; one it gave as second payer
++    too, while its payment as the first stands), and a balance left,
+     inside the second payer's filing limit as detection dates it (_second_end: from that same day, and from the date of
+     service for a payer silent on how it counts a claim it gets second; a line past it is counted past its window).
+     Worth the second payer's share as the 835s name it, where they answered the service: the patient's share (PR 1-3 net
+@@ -10532,8 +10542,13 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+                 for (who,) in conn.execute("""SELECT DISTINCT payer FROM ema_line_reasons WHERE link = ? AND svc = ? AND cpt = ?
+                                               AND COALESCE(grp, '') NOT IN ('', 'PR') AND payer IS NOT NULL""", (link, key[1], key[2]))):
+             continue
+-        if any(st in ("2", "3", "20", "21") or (p > 0 and not _own_payer(*_group_kind(py, cfi), own_group, own_kind))
+-               for _d, p, st, py, cfi, _pr, _lk in ans):
++        # another payer's payment, or an answer as second payer, answers the line. The first payer's own answer as second payer
++        # does not while its payment as the first stands: it had answered so before it was told it pays first (CO-22), and
++        # detection reads only another payer's (H25: the share was in no figure). Where it took that payment back, or never
++        # paid as the first, it is the second payer, and leaves no share
++        stands = any(ok for _d, _sh, ok in _own_payments(ans, own_group, own_kind))
++        if any((st in SECOND_ANSWER and not stands) if _own_payer(*_group_kind(py, cfi), own_group, own_kind)
++               else (p > 0 or st in SECOND_ANSWER) for _d, p, st, py, cfi, _pr, _lk in ans):
+             continue
+         # another payer group's answer on or after the first payer's payment that left the share, at any status (1, 4, 19,
+         # 22, 23) and paying nothing (a payment is settled above): the next payer answered, as detection reads its 835
+diff --git a/tests/test_audit_same_money.py b/tests/test_audit_same_money.py
+index 407e499d4c01f085aeb84961d7ad421d279a5b0d..496fff22130de4619e02e3f2cae43809feab84ba 100644
+--- a/tests/test_audit_same_money.py
++++ b/tests/test_audit_same_money.py
+@@ -4,6 +4,8 @@ detection's item for it is worth. The release review found where the two differe
+ 
+ - H6: EMA voided a claim and entered it again under the same bill. The never-answered rule left the whole service out, since
+   one of its EMA claims was voided, so the claim that stands, its balance open and never answered, was in no figure.
++- H25: the first payer first answered as the second payer (CO-22), then paid as the first and left a share. The rule for a
++  second payer never billed read the first payer's own earlier answer as the second payer's, so the share was in no figure.
+ 
+ Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
+ tests/test_detect_second_payer_more.py). Every test runs on the server's file store, the serverless host's compact store and
+@@ -22,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ from remitwatch import selfcheck as sc  # noqa: E402
+ from tests import ema_fixtures as F  # noqa: E402
+ from tests.test_audit_money_rules import _env, audit, gaps, kind, usual  # noqa: E402,F401  (kind, _env: fixtures)
+-from tests.test_detect_second_payer_more import P, charge, first_payer, late, pay, w  # noqa: E402,F401  (w: a fixture)
++from tests.test_detect_second_payer_more import P, ar, charge, ema_claim, first_payer, late, pay, w  # noqa: E402,F401  (w: a fixture)
+ from tests.test_selfcheck import add_item, ema_line  # noqa: E402
+ 
+ D = dt.date
+@@ -135,3 +137,56 @@ def test_a_claim_entered_again_is_listed_and_counted_alike(w):
+     assert (item["work_state"], item["ema_link"], item["shortfall_cents"]) == ("work_now", F.link_no(9), 9000), item
+     sc.self_audit(w.conn, today="2026-05-25", force=True)
+     assert lines(w.conn, UNANSWERED) == [("listed", f"{F.bill_id(8)}|{SVC}|99213", 9000, item["finding_id"])], lines(w.conn)
++
++
++# ============================================================================ H25: the first payer's own answer as second payer
++SHARE_KEY = f"{F.bill_id(8)}|{SVC}|99213"
++NEVER_BILLED = "secondary_not_billed"
++AS_SECOND = [(SVC, "99213", 150, 0, [("CO", "22", 150)], {})]              # "another payer pays first": $0, processed as second
++
++
++def _shares(w) -> list[tuple]:
++    """Detection's live items for a second payer's share: (work state, cents, id)."""
++    return [(f["work_state"], f["shortfall_cents"], f["finding_id"]) for f in w.items(
++        "COALESCE(stale, 0) = 0 AND signal = 'SECONDARY_NOT_BILLED'")]
++
++
++def _audited(w, day: str) -> list[tuple]:
++    sc.self_audit(w.conn, today=day, force=True)
++    return lines(w.conn, NEVER_BILLED)
++
++
++@pytest.mark.parametrize("on,status", [("2026-03-20", "2"), ("2026-03-20", "3"), ("2026-04-01", "2"), ("2026-04-20", "2")],
++                         ids=["before", "before_as_third", "same_day", "after"])
++def test_a_share_is_counted_whatever_place_its_own_first_payer_first_gave_itself(w, on, status):
++    """Blue Cross answered the visit as second payer first ($0, CO-22), then as the first: it paid $90 and left the patient's
++    $30, and that payment stands. Nobody billed Cigna. Detection lists the $30, and the audit counts it as listed."""
++    first_payer(w, 8, paid_on=on, status=status, trace=F.check_no(150), lines=AS_SECOND)
++    first_payer(w, 8)
++    w.load(ema_claim(8) + [late(D(2026, 5, 22))], [ar(8)])
++    w.run("2026-05-25")
++    (state, cents, fid), = _shares(w)
++    assert (state, cents) == ("work_now", 3000)
++    assert _audited(w, "2026-05-25") == [("listed", SHARE_KEY, 3000, fid)], lines(w.conn)
++
++
++def test_a_first_payer_that_took_its_payment_back_to_pay_second_leaves_no_share(w):
++    """Blue Cross paid as the first payer, took that back on April 20 and answered as the second: Cigna pays first, so no share of
++    Blue Cross's is left to bill. No item, and no line."""
++    first_payer(w, 8)
++    first_payer(w, 8, paid_on="2026-04-20", status="22", trace=F.check_no(160),
++                lines=[(SVC, "99213", -150, -90, [("CO", "45", -30), ("PR", "2", -30)], {"allowed_cents": -12000})])
++    first_payer(w, 8, paid_on="2026-04-20", status="2", trace=F.check_no(161), lines=AS_SECOND)
++    w.load(ema_claim(8) + [late(D(2026, 5, 22))], [ar(8)])
++    w.run("2026-05-25")
++    assert _shares(w) == [] and _audited(w, "2026-05-25") == [], lines(w.conn)
++
++
++def test_another_payers_answer_as_second_still_answers_the_share(w):
++    """Cigna answered as the second payer and paid the $30: nothing to bill."""
++    first_payer(w, 8)
++    first_payer(w, 8, paid_on="2026-04-20", status="2", trace=F.check_no(170), payer="CIGNA TEST",
++                lines=[(SVC, "99213", 150, 30, [("OA", "23", 120)], {})])
++    w.load(ema_claim(8) + [late(D(2026, 5, 22))], [ar(8)])
++    w.run("2026-05-25")
++    assert _shares(w) == [] and _audited(w, "2026-05-25") == [], lines(w.conn)
+-- 
+2.43.0
+

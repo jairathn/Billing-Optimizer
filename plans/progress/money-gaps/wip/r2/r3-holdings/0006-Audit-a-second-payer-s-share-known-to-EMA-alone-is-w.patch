@@ -1,0 +1,219 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 04:40:42 +0000
+Subject: [PATCH 6/6] Audit: a second payer's share known to EMA alone is worth
+ what its item says
+
+The first payer paid a $150 visit by a check no remittance on file carries,
+and EMA never posted its write-down. RemitWatch lists the second payer's share
+at $30: what the first payer allowed, less what it paid. The weekly self-audit
+counted all $60 EMA shows open. Where the first payer had allowed no more than
+it paid, there is no share and no item, and the audit still called the $60 a
+gap no list held. It also called 50 cents open a gap.
+
+The audit now sizes such a line as the item is sized: EMA's balance, never
+more than the allowed amount leaves once the first payer's payment and the
+patient's come off. $1 or less is no line.
+
+False gaps leave the coverage figure, so it can go up, and the dollars of the
+listed lines go down to what the items say.
+
+Tests through the whole run (detection, then the audit) on the file store, the
+compact store and its image.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md             |  4 ++-
+ remitwatch/selfcheck.py        | 39 +++++++++++++++-----
+ tests/test_audit_same_money.py | 65 ++++++++++++++++++++++++++++++++--
+ 3 files changed, 97 insertions(+), 11 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 6ce258b58d5d88e2d4850ac1915d36ebc64518f9..61e74c411da5eea278e044df4df444895212e1cb 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -1612,7 +1612,9 @@ dropped.
+   Where no remittance of the first payer is on file to say so, it waits 45 days too, unless an item lists it already.
+   The line is worth the share the first payer's remittance left (the deductible, coinsurance and copay, less what the
+   patient's spending account and the patient paid), never more than EMA's balance, and is dated as detection dates its
+-  item. The second payer's payment of the whole claim's share in one posting on another line of the claim settles the
++  item. Where no remittance of the first payer is on file, the line is worth EMA's balance, never more than what the first
++  payer's allowed amount leaves once its payment and the patient's come off, as the item is. More than that is a
++  write-down EMA never posted. A balance of $1 or less is no line. The second payer's payment of the whole claim's share in one posting on another line of the claim settles the
+   line, as the item closes: that line's credit covers what this line shows open, and the claim has nothing open. A
+   credit the second payer did not make (the first payer's duplicate payment, the patient's overpayment) settles nothing.
+   The payment must also be large enough for both lines: the share the first payer left on the line it was posted on (less
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 440bd9f2ea8ff19eb1bcfeb1a119eb23d83285fb..6c8a257cd709c589f4a2e5fa84b2a87a994de713 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -6074,8 +6074,8 @@ def _one_per_kind(lines: list[dict]) -> tuple[list[dict], set]:
+     of two payers, on one service are different money (a check EMA posted short and a short payment against the payer's
+     own rate; a short payment and the coinsurance the second payer owes): each stays, in its own row, judged by that
+     service's items. A next payer's line sized from EMA's balance (basis 'ema': no 835 named its share) keeps only what is
+-    left beyond the first payer's own line on the service (unless EMA wrote that line's money off by its posting rule:
+-    then its balance never held it). Each line gets the key the audit's lists store it under ('skey'): its service's key,
++    left of that balance beyond the first payer's own line on the service (unless EMA wrote that line's money off by its
++    posting rule: then its balance never held it). Each line gets the key the audit's lists store it under ('skey'): its service's key,
+     and for a second line on one service the key with its row added (a list keeps one line per key), and whose turn it is
+     for a line whose category does not say (_line_turn: read back by _line_id). Returns the lines
+     and the (service, kind, turn) triples the rules found inside a window, the other bill's of one service under two
+@@ -6097,7 +6097,10 @@ def _one_per_kind(lines: list[dict]) -> tuple[list[dict], set]:
+             # EMA's balance holds the first payer's money still owed, never money EMA's posting rule wrote off (an automatic
+             # write-off still appealable is out of the balance: the next payer's share is the balance as it is)
+             if fp is not None and fp.get("category") != "auto_written_off_appealable":
+-                left = int(ln.get("cents") or 0) - _sized_cents(fp)
++                # (off the balance, not off the share the first payer's allowed amount leaves of it: that share holds none of
++                # the first payer's money, _share_by_ema)
++                cents = int(ln.get("cents") or 0)
++                left = min(cents, int(ln.get("balance_cents") or cents) - _sized_cents(fp))
+                 if left <= 0:
+                     continue
+                 ln["cents"] = left
+@@ -10451,7 +10454,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     of PR-187, the part the patient's spending account paid through the payer, less what EMA shows the patient paid on
+     the line, as detection's rule reads it, and nothing when that leaves $1 or less) and the money for a next payer
+     (CO/OA-209), never more than EMA's balance (a payment EMA never posted, or money it adjusted off, is no second
+-    payer's money); EMA's balance where no 835 answered it (basis 'ema'). The money a payer put on CO/OA-209 (the
++    payer's money); EMA's balance where no 835 answered it (basis 'ema'), as far as the first payer's allowed amount leaves
++    it (_share_by_ema), and nothing at $1 or less. The money a payer put on CO/OA-209 (the
+     patient cannot be billed for it; it may go to a next payer) counts even when EMA's balance is $0 (written off):
+     reason 209_to_second_payer, worth the 209 money (hole 3). A share the second payer paid with the whole claim's in
+     one posting on another line of the claim is settled, as the state closes detection's item done
+@@ -10612,15 +10616,17 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+                 share = sum(int(sh or 0) for _d, _p, _st, _py, _c, sh, _lk in ans) - max(0, int(e["pat_paid"] or 0))
+                 cents, basis = min((share if share > 100 else 0) + c209, int(e["balance"])), "835"
+             else:
+-                # no 835 answered it: EMA's balance (basis 'ema': it keeps only what is left beyond the first payer's own
+-                # line on the service, _one_per_kind)
+-                cents, basis = int(e["balance"]), "ema"
++                # no 835 answered it: EMA's balance, as far as the first payer's allowed amount leaves it to a next payer
++                # (basis 'ema': it keeps only what is left beyond the first payer's own line on the service, _one_per_kind).
++                # $1 or less is no second payer's money, as detection's rule for such a payment reads it (H20)
++                cents, basis = _share_by_ema(facts, key, e), "ema"
++                cents = cents if cents > 100 else 0
+             if cents <= 0:
+                 continue
+             ln = _line_held(idx, {"key": "|".join(key), "category": "open_balance_in_window" if crossed else "secondary_not_billed",
+                                   "reason": "crossover_no_answer" if crossed else "second_payer", "payer_group": own_group,
+                                   "month": key[1][:7], "cents": int(cents), "deadline": deadline, "basis": basis,
+-                                  "second_group": sgrp, "also_keys": also})
++                                  "balance_cents": int(e["balance"]), "second_group": sgrp, "also_keys": also})
+         if not ans and early and not ln.get("held"):
+             # with no remittance of the first payer on file nothing says whether it sent the claim on, so the line waits those 45
+             # days too, as detection's rule for a payment known to EMA alone does (detect.run_secondary_ema_alone); one an item
+@@ -10643,6 +10649,23 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+     return out
+ 
+ 
++def _share_by_ema(facts: _Facts, key: tuple, e: dict) -> int:
++    """The share a next payer owes on a line whose first payer's payment only EMA shows, as detection sizes its item
++    (Detector.run_secondary_ema_alone): EMA's balance, never more than what the first payer's allowed amount leaves beyond its
++    payment and the patient's, where EMA's posting of the payment has one. What is open beyond that is a write-down EMA never
++    posted, no second payer's money (H19: the audit counted all of EMA's balance, twice what the item says, or a gap where
++    nothing was left). Read claim by claim on the claims the payment stands on: a voided one's allowed amount leaves nothing."""
++    q = ",".join("?" * len(e["links"]))
++    paid = allowed = 0
++    for p, a in facts.conn.execute(
++            f"""SELECT SUM(COALESCE(ins_paid, 0)), MAX(COALESCE(allowed, 0)) FROM ema_line_payments
++                WHERE link IN ({q}) AND svc = ? AND cpt = ? AND role = 'primary'
++                GROUP BY link HAVING SUM(COALESCE(ins_paid, 0)) > 100""", (*e["links"], key[1], key[2])):
++        paid, allowed = paid + int(p), allowed + int(a)
++    left = allowed - paid - max(0, int(e["pat_paid"] or 0)) if paid and allowed >= paid else int(e["balance"])
++    return min(int(e["balance"]), left)
++
++
+ def _zero_answered(facts: _Facts, idx: dict, ln: dict, named: list, said: set) -> str | None:
+     """What becomes of a next payer's $0 answer on a line (second_zero; N3 of the review of part B): 'held' while an item
+     works it or once a person decided it (the line's own items, or one of a payer that answered, the second payer on file or
+diff --git a/tests/test_audit_same_money.py b/tests/test_audit_same_money.py
+index 496fff22130de4619e02e3f2cae43809feab84ba..b86307018c4c9c9f9b3c1ab0f727359c6bba572e 100644
+--- a/tests/test_audit_same_money.py
++++ b/tests/test_audit_same_money.py
+@@ -6,6 +6,9 @@ detection's item for it is worth. The release review found where the two differe
+   one of its EMA claims was voided, so the claim that stands, its balance open and never answered, was in no figure.
+ - H25: the first payer first answered as the second payer (CO-22), then paid as the first and left a share. The rule for a
+   second payer never billed read the first payer's own earlier answer as the second payer's, so the share was in no figure.
++- H19, H20: the first payer's payment is known to EMA alone. The audit counted all of EMA's balance as the second payer's
++  share, where detection's item is worth no more than the first payer's allowed amount leaves, and counted a balance of
++  cents as a line.
+ 
+ Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
+ tests/test_detect_second_payer_more.py). Every test runs on the server's file store, the serverless host's compact store and
+@@ -24,8 +27,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ from remitwatch import selfcheck as sc  # noqa: E402
+ from tests import ema_fixtures as F  # noqa: E402
+ from tests.test_audit_money_rules import _env, audit, gaps, kind, usual  # noqa: E402,F401  (kind, _env: fixtures)
+-from tests.test_detect_second_payer_more import P, ar, charge, ema_claim, first_payer, late, pay, w  # noqa: E402,F401  (w: a fixture)
+-from tests.test_selfcheck import add_item, ema_line  # noqa: E402
++from tests.test_detect_second_payer_more import (P, SEC, ar, charge, ema_claim, first_payer, late, patient_paid, pay,  # noqa: E402,F401
++                                                 w)  # (w: a fixture)
++from tests.test_selfcheck import add_item, ema_line, payment  # noqa: E402
+ 
+ D = dt.date
+ SVC = "2026-03-02"
+@@ -190,3 +194,60 @@ def test_another_payers_answer_as_second_still_answers_the_share(w):
+     w.load(ema_claim(8) + [late(D(2026, 5, 22))], [ar(8)])
+     w.run("2026-05-25")
+     assert _shares(w) == [] and _audited(w, "2026-05-25") == [], lines(w.conn)
++
++
++# ============================================================================ H19, H20: a share known to EMA alone
++IN_EMA = dict(on_link=True, secondary=SEC, primary=P["bcbs"])
++
++
++@pytest.mark.parametrize("claim,patient,cents", [
++    (dict(allowed=120), 0, 3000),                           # EMA's balance is the share: $150, less $90 paid and $30 written down
++    (dict(co45=None, allowed=120), 0, 3000),                # EMA posted no write-down: $60 open, $30 of it the share
++    (dict(co45=None, allowed=120), 1200, 1800),             # and the patient paid $12 of it
++    (dict(co45=None, allowed=90), 0, 0),                    # Blue Cross allowed what it paid: no share, though $60 is open
++    (dict(co45=None), 0, 6000),                             # EMA's posting has no allowed amount: the balance is all there is
++    (dict(co45=59.5), 0, 0),                                # 50 cents open: no one's work
++], ids=["written_down", "no_write_down", "patient_paid_some", "allowed_what_it_paid", "no_allowed_amount", "cents"])
++def test_a_share_known_to_ema_alone_is_worth_what_its_item_is(w, claim, patient, cents):
++    """Blue Cross's $90 for the $150 visit is in EMA alone (no remittance of it on file), and nobody billed Cigna. The audit
++    counts what detection's item is worth, as listed, and no line where detection makes no item."""
++    w.load(ema_claim(8, **claim) + ([patient_paid(8, patient, **IN_EMA)] if patient else []) + [late(D(2026, 5, 19))])
++    w.run("2026-05-20")
++    assert [(st, c) for st, c, _f in _shares(w)] == ([("work_now", cents)] if cents else []), _shares(w)
++    want = [("listed", f"link:{F.link_no(8)}|{SVC}|99213", cents, _shares(w)[0][2])] if cents else []
++    assert _audited(w, "2026-05-20") == want, lines(w.conn)
++
++
++def _paid_in_ema_alone(c, link: int, allowed: int, paid: int = 9000, balance: int = 6000, **kw) -> None:
++    """EMA claim `link` of bill 90's visit: Testcare paid $90 on April 3 by a check no 835 carries, allowing `allowed`; Cigna is
++    the second payer on file."""
++    ema_line(c, link, svc=SVC, bill="ZZ00T0090", primary_payer="TESTCARE HEALTH", secondary_payer="CIGNA TEST PLAN", ins_paid=paid,
++             balance=balance, contractual=0, last_ins_paid="2026-04-03", first_ins_posting="2026-04-03", ins_answer_rows=1,
++             **{**dict(status_class="pending", allowed=allowed), **kw})
++    payment(c, link, "2026-04-03", paid, svc=SVC, check="PAPER-9")
++    c.execute("UPDATE ema_line_payments SET allowed = ? WHERE link = ?", (allowed, link))
++    c.commit()
++
++
++def test_a_voided_claims_allowed_amount_never_raises_the_share_of_the_one_that_stands(kind):
++    """EMA voided the visit's first claim, taking Testcare's payment off it, and entered it again: the $30 its allowed amount
++    leaves is counted once, never up to the $60 EMA shows open."""
++    c = kind.conn
++    _paid_in_ema_alone(c, 890, 12000, paid=0, balance=0, charges=0, ins_charges=0, status_class="void")
++    _paid_in_ema_alone(c, 891, 12000)
++    kind.reopen()
++    audit(kind.conn, "2026-05-20")
++    assert lines(kind.conn, NEVER_BILLED) == [("gap", f"ZZ00T0090|{SVC}|99213", 3000, None)], lines(kind.conn)
++
++
++def test_what_the_first_payer_still_owes_comes_off_emas_balance_never_off_the_share():
++    """A line of a next payer's sized from EMA keeps only what EMA's balance leaves beyond the first payer's own line on the
++    service: $100 open, $60 of it the first payer's and $30 the second's by the allowed amount. Both lines stay whole. Where
++    the balance leaves less than the share, the share is what it leaves."""
++    def left(balance: int) -> dict:
++        first = {"key": "B|d|c", "category": "denial_in_window", "cents": 6000}
++        share = {"key": "B|d|c", "category": NEVER_BILLED, "cents": 3000, "basis": "ema", "balance_cents": balance}
++        return {x["category"]: x["cents"] for x in sc._one_per_kind([first, share])[0]}
++    assert left(10000) == {"denial_in_window": 6000, NEVER_BILLED: 3000}
++    assert left(8000) == {"denial_in_window": 6000, NEVER_BILLED: 2000}
++    assert left(6000) == {"denial_in_window": 6000}
+-- 
+2.43.0
+

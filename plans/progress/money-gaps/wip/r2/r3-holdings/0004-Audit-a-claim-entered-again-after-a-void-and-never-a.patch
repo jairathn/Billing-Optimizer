@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 04:33:48 +0000
-Subject: [PATCH 4/4] Audit: a claim entered again after a void and never
+Subject: [PATCH 4/6] Audit: a claim entered again after a void and never
  answered is counted
 
 EMA voided a visit's claim and entered it again under the same bill, and the

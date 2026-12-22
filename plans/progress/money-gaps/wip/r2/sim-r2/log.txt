@@ -1,3 +1,77 @@
+dbed2646695dfdb54dc120f3c164bec5f74c4ed3 09bd35c8a4758806905002dd61eee8d2350693f2
+A payer that takes its payment back and denies the service in one remittance gave a new word, not a next payer's
+
+An answer is placed by what stood on its day; a reversal of that very day counts as given (the sister company's case of
+tests/test_audit_gaps_with_no_item.py).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+09bd35c8a4758806905002dd61eee8d2350693f2 752db60ed873094e386becd436aa823439c54ae1 dbea5dc14102af52a45b01d5542a4e6524523963
+Merge g3-second_audit (dbea5dc1): where a claim EMA voided and the one entered again pair with one bill, the audit reads the new claim's payers
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+752db60ed873094e386becd436aa823439c54ae1 34d636f2f866025071f469c318981f448c207c86 39429bf5fdd18c7bde05972fc13766d253144c60
+Merge g2-unanswered_detect (39429bf5): the weekly exports as evidence that a line was left out of a claim
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+34d636f2f866025071f469c318981f448c207c86 65f4d31439cb9fc2d9fb14311382d450a26f8ce1
+The audit reads a denial on a claim EMA calls paid, and one share once (the release review: B, C, D)
+
+- EMA's status is the whole claim's: a visit paid beside a biopsy refused reads Resolved/Paid. The audit left every
+  denial on such a claim out, the next payer's denial of its share too, though detection lists both. While EMA holds
+  more than $1 open on the line it is a line like any other; with nothing open it is settled, as before.
+- The note on shares put wholly on the patient that nobody asked the second payer about reads the answers that stand:
+  a copy refused as a duplicate or a $0 notice hides none, a denial of the claim since is the denials row's line and
+  not the note's, two lesions on two claims are two shares while EMA billed both, and a payer that answered on any day
+  was asked.
+- A next payer's denial of the share stays one when the first payer took its own answer back and gave it again after:
+  an answer is placed by what stood on the day it was given (before: status 4 or 1 was read as the denial of the visit,
+  settled by the first payer's payment, and the share was named nowhere).
+- A share the first payer left in an answer it gave twice is one share, and what another payer puts on its own
+  deductible is none, as the state's rules read them (before: both added up where EMA wrote the share off).
+- The question whether another payer answered first is asked once for every service, not once a service (a compact
+  store has no index on the adjustments).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+dbea5dc14102af52a45b01d5542a4e6524523963 fc37a1071530119c503523ad1a7483367c33c6f0
+Self-audit: a claim voided and entered again on one bill is read by the payers of the claim that stands (L1)
+
+EMA voided a claim and the practice entered it again, and both claims pair with one bill (no A/R row names the new one). The
+weekly self-audit read who pays the service, first and second, from whichever claim came first in the table: a second payer
+the practice added when it entered the claim again was read as none (the share was in no figure), and one it took off was
+still counted. A second payer's answer on the voided claim closed the share too, although it went with that claim.
+
+Now the payers on file and the second payer's answer in EMA are those of the claim that stands, as detection reads them.
+
+Tests on the three stores: a second payer added, taken off and changed at the new entry, and an answer on the voided claim.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+39429bf5fdd18c7bde05972fc13766d253144c60 1199e5c5cb37e7f232bfd3c58614cae9d6aa44ea
+A line the remittance left out is not listed where EMA's weekly exports show its answer
+
+What a biller saw: a claim its payer answered, with one service missing from the remittance on file, was listed as never
+answered although EMA's own weekly export showed the payer's answer on that very service (an ERA line, or an insurer's
+payment nobody took back), or showed its charge voided. The remittance with that answer never came here.
+
+What the rule does now: such a line leaves the list, counted with its dollars as left_out_in_exports. Where a newer
+Production report still shows the line open, the line stays, and the item says to read that answer in EMA first. An item a
+person works keeps its lines. The exports are read once for all the claims asked about.
+
+Tests on the file store, the compact store and the serverless image: each way the exports show an answer, what answers
+nothing (a bare $0 row, a payment taken back, another part of the service), the rules beside it, and a person's item.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 65f4d31439cb9fc2d9fb14311382d450a26f8ce1 fc55e3df1ffbbc297e437973014ba5148bb01dad fc37a1071530119c503523ad1a7483367c33c6f0
 Merge g3-second_audit up to fc37a107: a claim entered again is worked on the claim that stands
 
