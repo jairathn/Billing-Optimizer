@@ -43,780 +43,580 @@ index 51580469213b1b67cf798f8c6c05b8b7a2248565..af0e9af70fe56170ace996e84a81b716
  Every bug gets a failing test first. Tests use invented data and cover edge cases: empty, duplicate, malformed, huge,
  unicode, leap-day and year-end dates, reversals, negative and zero amounts, two people acting at once, both hosts.
  
-diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
-index a2ed609fa92efc1fdc609219bfeab9f6951808d3..288458c9bfd3c06c863960b31b992e5f5aa97ae5 100644
---- a/remitwatch/archive_rules.py
-+++ b/remitwatch/archive_rules.py
-@@ -100,8 +100,6 @@
- # modifiers that make a second line of one code another unit (another site, a repeat procedure), not the same line again
- DISTINCT_MODS = frozenset({"59", "XS", "XE", "XU", "XP", "76", "77", "91", "RT", "LT", "50", "E1", "E2", "E3", "E4", "FA", "F1",
-                            "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "TA", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9"})
--TOP_UP_SHARE = 0.95             # a short payment topped up to this share of its shortfall is paid
--SPLIT_SHARE = 0.95              # the halves of a split line allowed this share of the expected amount together: paid
- MIN_DRUG_LINES = 3              # paid lines of the payer's own a drug's expected amount needs
- NO_CODE = frozenset({"99024", "G2211"})                 # post-op visits and G2211 are not appealed (as detect.py)
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index c869810590106840ff8fab0c7d73541bb160c9f6..8addae6b4d678e8442330b13b12276cd09f0fd0e 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -864,11 +864,11 @@
+   Started and their note. Two cases are not copies. A claim the payer took back in between was paid again. A claim
+   paid another amount, or on other lines, stays on both 835s, because nothing shows which one the payer meant.
+ - A large check EMA posted short by a little. A difference of up to $1, or 0.5% of the check, is rounding. On a
+-  $10,000 check that is up to $50, which can be one claim EMA never posted. So a check short by $25 or more inside that
+-  margin is now read claim by claim. It is listed as posted short only when its claims lack at least $25, and never for
++  $10,000 check that is up to $50, which can be one claim EMA never posted. So a check short by more than $1 inside that
++  margin is now read claim by claim. It is listed as posted short only when its claims lack more than $1, and never for
+   more than the check lacks. A few cents short on many claims (none short by more than $1) stays rounding, and so does
+   the payment vendor's fee. A check split over two remittances is read the same way: when EMA posted all of it but one
+-  small remittance of $25 or more, that remittance stays listed. A claim the payer paid twice, with EMA holding the
++  small remittance of more than $1, that remittance stays listed. A claim the payer paid twice, with EMA holding the
+   other payment, is an "Overpaid" item to wait on, as on any other check.
+ - A claim the payer paid, took back and paid again. A payer often corrects a claim this way, on one remittance: it
+   takes back its first payment and pays the claim again, corrected. The lines it paid the same both times used to read
+@@ -890,10 +890,9 @@
+   ema:unposted), and the step names that money so the biller checks it while posting. A claim can have a service on each
+   side of the report's first date. What EMA shows posted of it is not taken off a second time, so it never hides what
+   another claim of the payment lacks. A payment whose every claim is before the report's dates is still not judged.
+-- A check posted short by less than $25. It is not listed: $25 is the floor for "posted short", and the owner sets it.
+-  What the floor leaves off the list is counted with its dollars (short_small_n, short_small_cents in meta
+-  ema:unposted), and the Data tab's line says "posted short by less than $25, not listed". A check short by $1 or less
+-  is rounding and is not counted.
++- A check posted short by a small amount. It is listed from $1.01, like a check EMA never posted (the owner's decision of
++  22 Dec 2026: no small amount is left out). A check short by $1 or less is rounding. Until then a check short by less
++  than $25 was counted on the Data tab and never listed.
  
-@@ -1525,6 +1523,17 @@
-     return out
+ Once listed, a payment's item leaves the list only for a reason the store shows. The self-check compares the item with
+ its own claims only, so an 835 about another claim never lets it go. An item a person is working (in progress or
+@@ -902,9 +901,9 @@
+ or on the claims the item names), or its claims explain the rest (the payer took a claim back, say). A payer's bonus
+ beside the claims is not waited for, since EMA posts no bonus to a claim. It also leaves when its remittance is
+ replaced (for an 835 with no trace, when it turns out to be a copy of another, above), or when a person decides. While
+-money is still missing it stays on the list, even when that money is no longer listed: less than the $25 floor for a
+-check posted short, money read as posted under another check of the payer, or an 835 with no trace whose claims
+-RemitWatch no longer finds in EMA. Then the person closes it.
++money is still missing it stays on the list, even when that money is no longer listed: money read as posted under
++another check of the payer, or an 835 with no trace whose claims RemitWatch no longer finds in EMA. Then the person
++closes it.
  
+ ### Skin substitutes (the label, and the owner's policy)
  
-+def _still_short(have: float, expected: float, line: float | None = None, *, floor: int | None = None) -> bool:
-+    """Whether a service the payer has allowed `have` for, its pieces and later payments counted, is still a short payment
-+    against `expected`: what is missing makes one as detection does (detect.short_enough: 3 percent of the line's expected
-+    amount and $1, `floor` where the caller has its own; the owner's decisions of 22 Dec 2026). `line`: the item's own
-+    expected amount where several lines of the code are measured together, so that a line paid in full never hides what
-+    the one beside it is short. (95 percent of the expected amount closed it until then: a line $4 short of $98 beside
-+    one paid in full read as paid.)"""
-+    from .detect import short_enough    # at call time: detect.py is loaded (it calls this), as _fid
-+    return short_enough(int(round(expected - have)), int(round(line or expected)), floor)
-+
-+
- # ---------------------------------------------------------------------------------------------------------- 3. units
- def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive: Archive | None = None,
-                 standing: Mapping[str, int] | None = None) -> list[dict]:
-@@ -1569,7 +1578,7 @@
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 12ebe4289535d946aebfe90f1280724f3b14b044..760828158e2843cf87b715691c9763f8f60cd464 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -159,9 +159,9 @@
+ `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
+ paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
+ `unposted_explained`, a payment to post whose own claims now explain what EMA lacks (nothing left to post, $1 or less),
+-`unposted_not_listed`, one with money still missing that the check does not list (less than the $25 floor for a check
+-posted short, or set against another check of the payer) or that it can no longer check (an 835 with no trace number none
+-of whose claims has an EMA claim on file any more), `unposted_copy`, a payment that is a copy or an earlier version of
++`unposted_not_listed`, one with money still missing that the check does not list (set against another check of the payer)
++or that it can no longer check (an 835 with no trace number none of whose claims has an EMA claim on file any more),
++`unposted_copy`, a payment that is a copy or an earlier version of
+ another 835 of the payer, with no trace number or under the same one (that 835's item carries its money, and takes the
+ person's Started and their note), and `unposted_bonus`, a payer's bonus
+ check (every line procedure code BONUS), or a check whose claims EMA holds once the payer's bonus beside them is left
+diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
+index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3d79f2dcd 100644
+--- a/remitwatch/ema_checks.py
++++ b/remitwatch/ema_checks.py
+@@ -114,14 +114,16 @@
+ REMITS_MISSING_MIN, REMITS_MISSING_SHARE = 500_000, 0.02
+ ALERT_FEED_GAP_CENTS, ALERT_FEED_GAP_CHECKS = 200_000, 2
+ 
+-# C4
++# C4. What is left to post on a payment is listed above $1, a check EMA never posted and one it posted short alike: $1 or less
++# is rounding (the owner's decision of 22 Dec 2026: "chasing even $1 is worth it"; a check posted short by less than $25 was
++# counted and never listed until then)
+ UNPOSTED_MIN_CENTS = 100
+ UNPOSTED_DAYS = 365
+ UNPOSTED_FROM = "2025-01-01"        # C4 never judges a payment before the population the owner's gates measure (selfcheck.SERVICE_FROM)
+ UNPOSTED_SERVICE_LAG = 21
+ UNPOSTED_POSTED = (-3, 21)
+ UNPOSTED_HIGH = 100_000
+-DIFF_MIN, DIFF_SHARE, SHORT_MIN = 100, 0.005, 2_500
++DIFF_MIN, DIFF_SHARE = 100, 0.005
+ OFFSET_DAYS = 60                    # a payer's over- and under-postings this close offset
+ NO_TRACE_COPY_DAYS = 7              # an 835 with no trace this close to another of its payer paying its claims the same is a copy
+ ONE_CHECK_DAYS = 7                  # a payer's 835s under one check number, the first and the last this close, are one check
+@@ -155,8 +157,8 @@
+ # holds the bonus too (bonus_on_claims)
+ BONUS_CODES = ("BONUS", "Bonus", "bonus")
+ 
+-# C5
+-DENIAL_MIN = 500
++# C5: the least a denial only EMA shows is worth to be listed (the owner's decision of 22 Dec 2026: from $1; it was $5)
++DENIAL_MIN = 100
+ # a payer's policy, not a denial to appeal line by line: the code paid on this share or less of this many answered lines
+ POLICY_SINCE, POLICY_MIN_ANSWERED, POLICY_MAX_PAID_SHARE = "2025-01-01", 20, 0.05
+ PAID_SINCE_SHARE = 0.50
+@@ -1385,8 +1387,8 @@
+     apart, outside_box_n and outside_box_cents, the evidence's 'outside_box'), when either:
+       - its trace matches no EMA check exactly or loosely, its claims paid over $1, and C1 did not pair it with a
+         misnumbered EMA check ("not posted in EMA"); or
+-      - EMA posted less under it than its claims paid (CLP04, never the deposit) by $25 or more ("posted short"; what is
+-        left under $25 is counted apart, short_small_n and short_small_cents: the floor, SHORT_MIN, is the owner's to set).
++      - EMA posted less under it than its claims paid (CLP04, never the deposit) by more than $1 ("posted short"; $1 or less
++        is rounding).
+     Such a difference is then judged claim by claim (_claims_unposted, K8): what the payer took back since, the payer's
+     newer word on a claim, a recoupment of another claim EMA posted under the check, money EMA posted under another
+     number, a payment the same payer made twice with EMA holding one, and the payment's own fee are not money to post. A
+@@ -1418,11 +1420,11 @@
+     (selfcheck's vanished check keeps an item that leaves without a route): 'unposted_explained' where nothing is left to
+     post ($1 or less) by its own claims (EMA holds the money under its check, under another number or on its own claims,
+     or the claims explain the rest), so even an item a person is working leaves; 'unposted_not_listed' where money is
+-    still missing that C4 does not list (less than SHORT_MIN on a check posted short, or set against another check of the
+-    payer within 60 days), or where C4 can check nothing of an 835 with no trace any more (no EMA claim on file for any of
+-    its claims), so an item a person is working stays (the review of this branch, N3); 'unposted_copy' where an
+-    835 with no trace, or one of a shared number, is a copy or an earlier version of another 835 of its payer (that one
+-    carries its money, so even a worked item leaves, N2; the item that carries it takes its status and notes).
++    still missing that C4 does not list (set against another check of the payer within 60 days), or where C4 can check
++    nothing of an 835 with no trace any more (no EMA claim on file for any of its claims), so an item a person is working
++    stays (the review of this branch, N3); 'unposted_copy' where an 835 with no trace, or one of a shared number, is a copy
++    or an earlier version of another 835 of its payer (that one carries its money, so even a worked item leaves, N2; the
++    item that carries it takes its status and notes).
+     A takeback EMA posted twice, where the payer's PLB credit naming the claim gave one back on the same remittance (the
+     practice's refund applied, or a takeback deferred and recovered later: _credit_given_back), is no money to post either:
+     a posting to tidy in EMA with no cash in it, counted apart (credited_n, credited_cents).
+@@ -1445,10 +1447,10 @@
+     check) is never offset: it stays listed for what EMA lacks. A difference counts only
+     above max($1, 0.5%). An 835 EMA may have posted under a check number a spreadsheet damaged (scientific notation) is
+     not listed: it is counted apart (H7 holds a file with many of them). Needs Production at most 14 days old: an absence
+-    proves nothing otherwise. A check EMA holds under its number short by at least SHORT_MIN but within that tolerance (a
+-    large check: NP12) is read claim by claim all the same, and listed as posted short only for what its claims lack, when
+-    that is at least SHORT_MIN; nothing of it is counted apart otherwise. With `save`, the summary (counts and dollars) and the CSV's rows (no patient data) go to
+-    meta ema:unposted, which the dashboard's copy reads."""
++    proves nothing otherwise. A check EMA holds under its number short by more than $1 but within that tolerance (a large
++    check: NP12) is read claim by claim all the same, and listed as posted short only for what its claims lack, when that is
++    more than $1; nothing of it is counted apart otherwise. With `save`, the summary (counts and dollars) and the CSV's rows
++    (no patient data) go to meta ema:unposted, which the dashboard's copy reads."""
+     _prepare(conn)
+     fr = freshness(conn, today)
+     t = fr["today"]
+@@ -1460,7 +1462,7 @@
+                      "offset_self_cents": 0, "bonus_n": 0, "bonus_cents": 0, "credited_n": 0, "credited_cents": 0,
+                      "no_trace_n": 0, "no_trace_cents": 0, "no_trace_copy_n": 0, "no_trace_copy_cents": 0,
+                      "trace_copy_n": 0, "trace_copy_cents": 0,
+-                     "outside_box_n": 0, "outside_box_cents": 0, "short_small_n": 0, "short_small_cents": 0,
++                     "outside_box_n": 0, "outside_box_cents": 0,
+                      "by_group": {}, "by_month": {}, "rows": []}
+     if not _full_store(conn) or not fr["production_fresh"] or not _table(conn, "transactions"):
+         if save and _full_store(conn):
+@@ -1551,9 +1553,9 @@
+                 ema = None if unmatched else sh["posted"]
              else:
-                 want = exp / max(a.billed_units, 1) * need
-             total_allowed = (a.allowed or 0) + sum(x.allowed or 0 for x in paid_sibs)
--            if total_allowed >= SPLIT_SHARE * want:
-+            if not _still_short(total_allowed, want, exp):
-                 proof = [_proof(x, "payment", True) for x in paid_sibs] + [_proof(a, "payment", True)]
-                 note = (f"Not short: {a.payer_name or 'the payer'} allowed {_usd(total_allowed)} for {a.billed_code} on this claim, spread over "
-                         f"{len(paid_sibs) + 1} lines; the expected amount is {_usd(want)}.")
-@@ -1695,7 +1704,8 @@
-     the expected amount with nothing paid, the payer has reprocessed it and the rest is the patient's ('done').
-     - A supplemental payment (a line for part of the charge) adds its allowed amount to the item's; a whole new answer of
-       the line raises the allowed amount to its own.
--    - At TOP_UP_SHARE of the expected amount or more: closed with the later payment as proof.
-+    - At the expected amount, or so near it that what is missing is no short payment (_still_short): closed with the later
-+      payment as proof.
-     - Some of the way: the rest is the size ('partly_topped_up').
-     - Both payments standing and together above what the payer owes once (its own allowed amount, less the patient's
-       share): a possible overpayment to settle, size 0 (practice-manager case C05).
-@@ -1745,13 +1755,13 @@
-                     "is primary, then a refund or an offset); do not ask for more.")
-             out.append(_reclass(R_TOPPED_UP, f, "overpaid", "Paid more than the payer owes", hint, 0, "work_now", proof,
-                                 possible_overpayment_cents=over))
--        elif expected and new_allowed >= TOP_UP_SHARE * expected and on_pt and not more:
-+        elif expected and not _still_short(new_allowed, expected, floor=0 if on_pt else None) and on_pt and not more:
-             hint = (f"{who} answered it again on {first.paid_on} and now allows {_usd(new_allowed)}, the expected "
-                     f"amount, all of it on the patient's {_share_words(max(later, key=lambda x: x.allowed or 0))}. The rest is the patient's to pay once EMA "
-                     "posts that answer; nothing more to ask of the payer.")
-             out.append(_reclass(R_TOPPED_UP, f, "reprocessed_on_patient", "Reprocessed at the rate, on the patient", hint, 0,
-                                 "done", proof))
--        elif expected and new_allowed >= TOP_UP_SHARE * expected:
-+        elif expected and not _still_short(new_allowed, expected, floor=0 if on_pt else None):
-             note = (f"Topped up: {who} paid {_usd(more)} more on {first.paid_on} and now allows {_usd(new_allowed)}, "
-                     f"the expected amount; the short payment is paid in full.") if not on_pt else (
-                     f"Reprocessed: {who} paid {_usd(more)} on {first.paid_on} and now allows {_usd(new_allowed)}, the expected "
-@@ -1839,13 +1849,13 @@
-                         f"and paid this line on the other one ({_usd(sum(x.standing for x in paid_halves))}).")
-                 out.append(_close(R_SAME_DAY, f, paid_halves[0], 0, note, "a line the payer split across two claims", proof, recovery=False))
-                 continue
--            if exp and together >= SPLIT_SHARE * exp and paid_halves:
-+            if exp and paid_halves and not _still_short(together, exp):
-                 note = (f"{a.payer_name or 'The payer'} split this line across {len(halves) + 1} claims on the same remittance (MA15): "
-                         f"together it allowed {_usd(together)}, the expected amount, and paid "
-                         f"{_usd(sum(x.standing for x in paid_halves) + (a.standing or 0))}.")
-                 out.append(_close(R_SAME_DAY, f, paid_halves[0], 0, note, "a line the payer split across two claims", proof, recovery=False))
-                 continue
--            if exp and together > (a.allowed or 0) and exp - together > 100:
-+            if exp and together > (a.allowed or 0) and exp - together >= 100:
-                 hint = (f"{a.payer_name or 'The payer'} split this line across {len(halves) + 1} claims on the same remittance (MA15): "
-                         f"together it allowed {_usd(together)}; {_usd(exp - together)} is short of the expected {_usd(exp)}.")
-                 out.append(_reclass(R_SAME_DAY, f, "split_claim", "Split across two claims", hint, exp - together, "work_now", proof))
-@@ -2143,11 +2153,11 @@
-             return _reclass(R_SAME_DAY, f, "reversed_no_answer", "Reversed by the payer, no new answer yet", hint, f.get("shortfall_cents"),
-                             "waiting", proof)
-         best = max(mine, key=lambda x: ((x.allowed or 0), x.standing))
--        if best.standing > 0 and exp and (best.allowed or 0) >= SPLIT_SHARE * exp:
-+        if best.standing > 0 and exp and not _still_short(best.allowed or 0, exp):
-             note = f"{who} reversed this payment on {r.paid_on} and paid the service again at {_usd(best.allowed)} allowed, the expected amount."
-             return _close(R_SAME_DAY, f, best, max(best.standing - (f.get("paid_cents") or 0), 0), note,
-                           "the payer reversed its answer and paid the expected amount", proof, recovery=True)
--        if exp and (best.allowed or 0) >= SPLIT_SHARE * exp and best.to_patient_only():
-+        if exp and best.to_patient_only() and not _still_short(best.allowed or 0, exp, floor=0):
-             hint = (f"{who} reversed this answer on {r.paid_on} and allowed the service again at {_usd(best.allowed)}, the expected amount, "
-                     f"all on the patient's deductible, coinsurance or copay: nothing is short; the patient's share is collected as usual.")
-             return _reclass(R_SAME_DAY, f, "moved_to_patient", "Allowed in full, on the patient", hint, 0, "done", proof,
-diff --git a/remitwatch/detect.py b/remitwatch/detect.py
-index 73cce36789eda905322b10ee5dd13ee04ac74810..f9274b49eca4734597a8f41d020241f88369cf75 100644
---- a/remitwatch/detect.py
-+++ b/remitwatch/detect.py
-@@ -984,9 +984,10 @@
- MAX_UNITS = 20                  # a count past this is a misread quantity: counted once
- # Plans of one payer group (fix7c; _plan_schedules): an employer plan (REF*1L) or product (REF*CE) with PLAN_UNIT_MIN clean
- # lines is read apart when its physicians' own amounts (PLAN_MIN lines at one amount, a clear majority) differ from the rest
--# of its payer's on PLAN_DIFFER_MIN codes or more, each by PLAN_GAP and $2 at least (what an underpayment needs: a plan a
--# few percent off its payer's rate is never called short by it). PLAN_SEP joins the payer group and the plan's label.
--PLAN_UNIT_MIN, PLAN_MIN, PLAN_DIFFER_MIN, PLAN_GAP = 10, 3, 2, 0.05
-+# of its payer's on PLAN_DIFFER_MIN codes or more, each by PLAN_GAP and PLAN_GAP_CENTS at least (what an underpayment needs,
-+# SHORT_MIN_SHARE and SHORT_MIN_CENTS below: a plan whose own fees sit that far under its payer's is read apart, never called
-+# short). PLAN_SEP joins the payer group and the plan's label.
-+PLAN_UNIT_MIN, PLAN_MIN, PLAN_DIFFER_MIN, PLAN_GAP, PLAN_GAP_CENTS = 10, 3, 2, 0.03, 100
- PLAN_BILLS_CAP = 200        # _plan_amounts: bills kept per amount (more says the same: the amount is the plan's)
- PLAN_SEP = "#plan:"
- # An HMO or EPO product too new to judge (Detector._too_new: fewer than PLAN_UNIT_MIN clean lines of its type in a rate
-@@ -1006,6 +1007,12 @@
- # A denial whose payer has no rate of its own for the code in the service's year, nor amounts that agree, is sized by the
- # middle of the payer's own lines that year in the line's own schedule where there are this many (Detector._own_median)
- OWN_MEDIAN_MIN = 3
-+# The least a payment falls short of the payer's own usual amount to be an item: SHORT_MIN_CENTS (under a dollar is rounding)
-+# and SHORT_MIN_SHARE of that amount. The owner's decisions of 22 Dec 2026: payments 3 to 5 percent short are listed too,
-+# where nothing else paid the rest, and no small amount is left out ("chasing even $1 is worth it"). Below 3 percent the
-+# lower amount is a price of the payer's (a plan's own fee, a fee raised during the year), never proof of a mistake. It was
-+# $2 and 5 percent until then. The self-audit holds a payment to the same two (selfcheck.SHORT_PAY_MIN_CENTS, _SHARE)
-+SHORT_MIN_CENTS, SHORT_MIN_SHARE = 100, 0.03
- COMPONENTS = ("26", "TC")
- RATE_COMPONENTS = ("",) + COMPONENTS          # _rate_lines keeps a line's component as its index here
- RATE_SIGNALS = ("UNDERPAID_VS_OWN_RATE", "SECOND_RATE", "MPPR_EXCESS", "PROVIDER_RATE_GAP",      # items a baseline makes: never new past their window
-@@ -1023,6 +1030,12 @@
-     return band[0] <= x <= band[1]
- 
- 
-+def short_enough(gap: int, rate: int, floor: int | None = None) -> bool:
-+    """Whether a payment `gap` cents under the payer's usual amount `rate` is an item: SHORT_MIN_CENTS (`floor` where the
-+    caller has its own) and SHORT_MIN_SHARE of the usual amount at least."""
-+    return rate > 0 and gap > 0 and gap >= (SHORT_MIN_CENTS if floor is None else floor) and gap / rate >= SHORT_MIN_SHARE
-+
-+
- def professional_service(code: str | None) -> bool:
-     """A clinician's own service, which a payer pays a PA or NP 85 percent of: a procedure (CPT 10000-69999), a visit or
-     other medicine service (90800-99999) or a HCPCS G code. Not a drug, a supply, a vaccine, a lab test or a pathology
-@@ -1072,7 +1085,7 @@
- 
- def _rate_votes(rates: dict, other: dict) -> tuple[int, int]:
-     """fix7c's comparison of a value's own rates ({code key: (amount, amounts)}) with other lines' amounts by code ({code
--    key: Counter}): (codes agreeing, codes differing by PLAN_GAP and $2 at least). A code the other lines show fewer than 5
-+    key: Counter}): (codes agreeing, codes differing by PLAN_GAP and PLAN_GAP_CENTS at least). A code the other lines show fewer than 5
-     times, or with no clear majority, is not compared (Detector._plan_schedules)."""
-     agree = differ = 0
-     for kk, (mode, _cnt) in rates.items():
-@@ -1084,7 +1097,7 @@
+                 lacks, rounding = split["lacks"], max(DIFF_MIN, DIFF_SHARE * abs(split["paid"]))
+-                if lacks < 0 or (lacks <= rounding and lacks < SHORT_MIN):
+-                    # EMA holds the payer's whole check under its number (short by what an item lists, a large check is
+-                    # rounding only when its claims say so: NP12, below), but for the takebacks it has not posted: each is
++                if lacks <= UNPOSTED_MIN_CENTS:
++                    # EMA holds the payer's whole check under its number (short by more, a large check is rounding only when
++                    # its claims say so: NP12, below), but for the takebacks it has not posted: each is
+                     # its own 835's over-posting, less what nets a payment of this check EMA has not posted either ('back':
+                     # left in, it was set off against a later check's payment of the claim, which was on no list; the last
+                     # review of release 2). What EMA holds beyond the whole check is one over-posting more, on the 835 whose
+@@ -1570,7 +1572,7 @@
+                     ema, unmatched = split["held"][tk], not split["any"][tk]
+                     if informational:
+                         split["told"] = split.get("told", 0) + max(0, paid - ema)       # by_split, below
+-                    if not unmatched and abs(paid - ema) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)) and paid - ema < SHORT_MIN:
++                    if not unmatched and abs(paid - ema) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)) and paid - ema <= UNPOSTED_MIN_CENTS:
+                         shared_done.append(tk)
+                         continue
+         if unmatched and tk in paired:
+@@ -1606,10 +1608,10 @@
+             continue                    # EMA may have posted it under a number a spreadsheet changed: never itemized
+         diff = paid - posted
+         # a large check EMA posted short by no more than max($1, 0.5%) of it (NP12: $40 of a $10,000 check, all of it one
+-        # claim's) is rounding only when its claims say so: one EMA holds under it, short by at least what an item lists,
+-        # is read claim by claim (K8) and listed only for what claims lack ('inside'); pennies spread over its claims stay
+-        # no item (K8's $1 floor for a claim)
+-        inside = (not unmatched and not informational and diff >= SHORT_MIN and not (bonus.get(tk) or {}).get("all")
++        # claim's) is rounding only when its claims say so: one EMA holds under it, short by more than $1, is read claim by
++        # claim (K8) and listed only for what claims lack ('inside'); pennies spread over its claims stay no item (K8's $1
++        # floor for a claim)
++        inside = (not unmatched and not informational and diff > UNPOSTED_MIN_CENTS and not (bonus.get(tk) or {}).get("all")
+                   and abs(diff) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)))
+         if abs(diff) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)) and not inside:
+             if beside:
+@@ -1979,14 +1981,13 @@
+                     del ev["over_claims"]
+         payer = d["payer"] or d["grp"]
+         over = int((j or {}).get("overpaid") or 0) if j else 0
+-        if over > UNPOSTED_MIN_CENTS and not d["informational"] and not (left > UNPOSTED_MIN_CENTS if d["unmatched"] else left >= SHORT_MIN):
++        if over > UNPOSTED_MIN_CENTS and not d["informational"] and left <= UNPOSTED_MIN_CENTS:
+             # C04: nothing is missing but money the claims show paid too much: an overpayment to wait on, never a posting
+             out.append(_overpaid_proto(d, j, ev, claim, payer))
+             summary["overpaid_n"] += 1
+             summary["overpaid_cents"] += over
              continue
-         if abs(mode / rr["mode"] - 1) <= SAME_BAND:
-             agree += 1
--        elif abs(mode / rr["mode"] - 1) >= PLAN_GAP and abs(mode - rr["mode"]) >= 200:
-+        elif abs(mode / rr["mode"] - 1) >= PLAN_GAP and abs(mode - rr["mode"]) >= PLAN_GAP_CENTS:
-             differ += 1
-     return agree, differ
- 
-@@ -2636,7 +2649,7 @@
-         with amounts of its own, a group paying Medicare's. A value with PLAN_UNIT_MIN clean lines shows its own rate for a
-         code (year, place, component) where its physicians' lines hold one amount (PLAN_MIN lines, a clear majority); the
-         rest of its base's lines, those of the values already read apart left out, show the base's. A value whose own
--        amounts differ from the rest on PLAN_DIFFER_MIN codes or more, each by PLAN_GAP and $2, and on more codes than they
-+        amounts differ from the rest on PLAN_DIFFER_MIN codes or more, each by PLAN_GAP and PLAN_GAP_CENTS, and on more codes than they
-         agree, pays a schedule of its own. The value that differs most is read apart first (ties: the smaller, then its
-         key), then the others are compared again, so the network the rest stands for is never a large plan's own schedule.
-         Sets self.splits ({split key: insurer_key.Split}), each product's rate group (_rate_group), the schedules of one
-@@ -2772,7 +2785,7 @@
-                             continue
-                         if abs(mode / rr["mode"] - 1) <= SAME_BAND:
-                             agree += 1
--                        elif abs(mode / rr["mode"] - 1) >= PLAN_GAP and abs(mode - rr["mode"]) >= 200:
-+                        elif abs(mode / rr["mode"] - 1) >= PLAN_GAP and abs(mode - rr["mode"]) >= PLAN_GAP_CENTS:
-                             differ += 1     # by as much as an underpayment is: a smaller gap is never called short anyway
-                     if agree or differ:
-                         compared.add(u)
-@@ -4538,10 +4551,9 @@
-         or one that again puts all of it on the patient, however it splits it between deductible, coinsurance and copay (a
-         copy of its answer to a claim sent again). At the same allowed amount the gap is the same, and it is listed on the
-         newer answer only, so a payment is never counted as a recovery of it (the check of 5 Dec, problems 1 and 5); at
--        another amount still short of the line's rate (below archive_rules.TOP_UP_SHARE of it), the newer answer's own gap
--        is the one listed, never both. An answer at the rate leaves the line rated, for the archive rules to close its item
-+        another amount still short of the line's rate (short_enough, with no dollar floor, as such a line is listed), the
-+        newer answer's own gap is the one listed, never both. An answer at the rate leaves the line rated, for the archive rules to close its item
-         as reprocessed, with what came in (rule 4). None otherwise: the line is rated."""
--        from .archive_rules import TOP_UP_SHARE
-         mine = l.get("payment_date") or ""
-         cents = sum(share.values())
-         allowed = l.get("allowed_cents") or 0
-@@ -4564,7 +4576,7 @@
-                     return "answered_again"
-                 if rate is None:
-                     rate = self.usual_rate(l, l.get("procedure_code"))[0] or 0
--                if not rate or got < TOP_UP_SHARE * rate:
-+                if not rate or short_enough(rate - got, rate, 0):
-                     return "answered_again"
-         return None
- 
-@@ -8718,7 +8730,7 @@
-             # ---- underpayment on paid lines, and on lines the payer put wholly on the patient. The owner, 5 Dec 2026: a line
-             # allowed below the payer's rate with all of the allowed amount on the patient's deductible, coinsurance or copay
-             # (paid $0) is short by the same gap, the patient's to pay or the payer's once the deductible is met. It is rated
--            # like a paid line, with every check below, and listed with no dollar floor (the 5 percent test stays). `to_pt` was
-+            # like a paid line, with every check below, and listed with no dollar floor (the 3 percent test stays). `to_pt` was
-             # read above (_rate_on_patient: an answer the payer reversed or answered again since is not rated; a person's
-             # item keeps its line)
-             if carried:
-@@ -8850,14 +8862,14 @@
-                                id_signal="UNDERPAID_VS_OWN_RATE",
-                                resolved_by=self.later_payment(l, expected=rate, min_paid=paid + (rate - allowed) // 2))
-                     continue
--                floor = 0 if to_pt else 200
--                if allowed < rate and (rate - allowed) >= floor and (rate - allowed) / rate >= 0.05 and later:
-+                short = short_enough(rate - allowed, rate, 0 if to_pt else None)
-+                if short and later:
-                     # no one-off, routine-rate line, day of procedures or clinician's rate gap against a later year's rate
-                     self.ema_counts["later_year_rate"] += 1
-                     for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS"):
-                         self._retire(_fid(sig, l["line_key"]), "later_year_rate")
-                     continue
--                if allowed < rate and (rate - allowed) >= floor and (rate - allowed) / rate >= 0.05:
-+                if short:
-                     # whose usual rate: the plan read apart whose own rate the line is held to, by its short name (the
-                     # insurer map), else the payer group, as before
-                     who = self._plan_label(l, "short") or l['payer_group']
-@@ -9985,7 +9997,7 @@
-             elif v[0] == "usual":
-                 if r is not None:
-                     self._emit_underpaid(l, allowed, r, one_off)
--                elif rate - allowed >= 200 and (rate - allowed) / rate >= 0.05:
-+                elif short_enough(rate - allowed, rate):
-                     self._emit(*one_off)    # held to its facility rate (above): a one-off, never a routine-rate review
-                 else:
-                     self.ema_counts["mppr_at_facility_rate"] += 1      # paid its facility rate: nothing owed
-@@ -10169,7 +10181,7 @@
-             return worth[x["line_key"]][0] * units[x["line_key"]] if x.get("allowed_cents") is None else (x.get("allowed_cents") or 0)
-         back = sum(max(0, got_of(x) - due[x["line_key"]]) for x in day)
-         day_short = (due_me - allowed) + sum(due[x["line_key"]] - got_of(x) for x in day)
--        enough = lambda cents: cents >= 200 and cents / rate >= 0.05       # noqa: E731  (what one item needs, as the line rule)
-+        enough = lambda cents: short_enough(cents, rate)       # noqa: E731  (what one item needs, as the line rule)
-         if above:
-             n_above = sum(units[x["line_key"]] for x in above)
-             rank = 2 if n_above == 1 else 3
-@@ -10276,7 +10288,7 @@
-         target = top if top.get("claim_key") else top.get("answer")
-         if strong and target is not None:
-             amount = top_w - top_got if day_short is None else min(top_w - top_got, day_short)
--            if amount < 200 or amount / top_w < 0.05:
-+            if not short_enough(amount, top_w):
-                 return None
-             here = {"code": code, "claim": l.get("patient_control_number"), "setting": l.get("pos_class") or "office",
-                     "allowed_cents": allowed, "rate_cents": rate, "share": pct2}
-@@ -10300,7 +10312,7 @@
-             return None             # (the lesser half is this line's own only when it was paid exactly its share)
-         top_w_any = top_w
-         least = min(rate - allowed, top_w_any - top_got)
--        if least < 200 or least / rate < 0.05:
-+        if not short_enough(least, rate):
-             return None
-         mine = rate - allowed <= top_w_any - top_got
-         # the year of the rate the other procedure is measured by: a rate the payer paid in another year (none on file for the
+-        if j and int(j.get("offset_self") or 0) > 0 and not d["informational"] and \
+-                not (left > UNPOSTED_MIN_CENTS if d["unmatched"] else left >= SHORT_MIN):
++        if j and int(j.get("offset_self") or 0) > 0 and not d["informational"] and left <= UNPOSTED_MIN_CENTS:
+             # P4: what the payment added to its own lines it took back on the same remittance, and EMA holds what the payer
+             # kept: nothing to post. No item is made; one an earlier release listed for it is closed as done with that
+             # proof (detect.run_ema_unposted makes it only when it is on record, open)
+@@ -2028,12 +2029,7 @@
+             m["n"] += 1
+             m["cents"] += left
+         else:
+-            if left < SHORT_MIN:
+-                if left > UNPOSTED_MIN_CENTS:
+-                    # NP4 (a): what the floor for a check posted short leaves off the list, counted with its dollars so the
+-                    # floor is visible (its value is the owner's to set). $1 or less is rounding, however little is left (L3)
+-                    summary["short_small_n"] += 1
+-                    summary["short_small_cents"] += left
++            if left <= UNPOSTED_MIN_CENTS:
+                 continue
+             title = (f"Paid {_usd(gave)} by {payer} on {d['paid_on']} ({_trace_words(d['trace'])}{of_n}): EMA posted "
+                      f"{_usd(d['posted'])}, {_usd(left)} short")
+@@ -7437,6 +7433,13 @@
+             routine_contr = (ln["contractual"] or 0) - sum(r[4] for r in rs)
+             left = charge - sum(p[4] for p in paid_before) - max(0, routine_contr)
+             expected, basis = max(0, left), "the balance left when this payer denied it, after the first payer's payment"
++        if not unpaid and net >= DENIAL_MIN:
++            # never worth more than what the payer refused or the line still holds open: $2.40 refused beside a payment is
++            # $2.40, never the code's whole rate. A small reason beside a larger balance EMA still holds open, or a larger
++            # amount its A/R shows denied, keeps the larger one
++            most = max(net, ln["balance"] or 0, (ar_row[3] or 0) if ar_row else 0)
++            if (expected or 0) > most:
++                expected, basis = most, "what the payer's own reasons took off the line"
+         if expected and paid_after >= PAID_SINCE_SHARE * expected:
+             if full_expected and paid_after < PAID_SINCE_SHARE * full_expected:
+                 # paid as the later procedure it was: counted, and named for the self-check (an item an earlier release listed
 diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
-index 7f41ff9c4a2e9255c5a72c9158f5071d13534df7..e2351890f115ae30e3ef653614669ce900cf8263 100644
+index e2351890f115ae30e3ef653614669ce900cf8263..326f68a5072d85b53ca326d916bd222e5b0b5245 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5959,7 +5959,8 @@
- # payment, and the charge of the lines no usual payment sizes), a Medicaid second payer's denial with no Medicaid rate on
- # file for the code and no item that holds it (medicaid_second: its charge), a line in a facility setting whose payer has
- # no facility rate of its own to judge it by (no_facility_rate), a line short of a rate too few of the payer's lines show
--# to prove it (thin_rate), a payer's bonus paid as a claim of its own on a check EMA never posted (bonus: money outside any
-+# to prove it (thin_rate), a line of a plan that pays by a price list of its own, whose price for the code nothing on file
-+# proves (own_prices), a payer's bonus paid as a claim of its own on a check EMA never posted (bonus: money outside any
- # claim, never posted to one), a line on a claim the practice voided or whose charge EMA voided or moved to another claim
- # (withdrawn: nothing to recover there, its worth or, with no usual payment to size it, its charge: _Facts.unvoided; never
- # the 'voided' lines above, whose charge is still on them), a claim whose answer is not yet due by detection's own clock, no
-@@ -5979,7 +5980,8 @@
-                 "explained_n", "explained_cents", "moved_n", "moved_cents", "to_patient_n", "to_patient_cents",
-                 "not_chased_n", "not_chased_cents", "voided_n", "voided_cents", "voided_charge_cents",
-                 "medicaid_second_n", "medicaid_second_charge_cents", "no_facility_rate_n", "no_facility_rate_cents",
--                "thin_rate_n", "thin_rate_cents", "bonus_n", "bonus_cents", "withdrawn_n", "withdrawn_cents",
-+                "thin_rate_n", "thin_rate_cents", "own_prices_n", "own_prices_cents", "bonus_n", "bonus_cents",
-+                "withdrawn_n", "withdrawn_cents",
-                 "withdrawn_charge_cents", "waiting_n", "waiting_cents", "waiting_charge_cents", "copy_n", "copy_cents",
-                 "g2211_policy_n", "g2211_policy_cents", "g2211_policy_charge_cents", "repriced_n", "repriced_cents",
-                 "answered_n", "answered_cents", "answered_charge_cents", "second_zero_n", "second_zero_cents",
-@@ -11013,6 +11015,8 @@
- # a plan's own rate for a code that year (_plan_rate): this many of its lines, two in three of them at one amount
- # (detection's PRODUCT_MIN_LINES and its test of a product's own amount, K12)
- PLAN_RATE_MIN_LINES = 3
-+# a second price of an employer or a contract class for a code (_second_price): as many of its lines, and one in four of them
-+SECOND_PRICE_SHARE = 0.25
- # the lines a payer's rate is read on (SHORT_PAY_MIN_LINES or more, SHORT_PAY_SHARE at one amount: _short_pay_lines), and
- # the lines that prove it, as detection's evidence rule counts them (T-N4: _backed calls no line short on a rate fewer than
- # SHORT_PAY_BACKED of the payer's clean first procedures of the code back, under a modifier that does not price them apart
-@@ -11021,6 +11025,13 @@
- # detection keeps a payer's rate record for a code, year and setting on this many of its clean first procedures, whatever
- # their share (_build_yardsticks): a line nothing places that the payer allowed its facility record's amount is held to it
- SHORT_PAY_RECORD_LINES = 5
-+# the least a payment falls short of what its payer usually allows to be a line: $1 (under a dollar is rounding) and 3 percent
-+# of the rate, the owner's decisions of 22 Dec 2026, which detection holds too (detect.SHORT_MIN_CENTS, SHORT_MIN_SHARE)
-+SHORT_PAY_MIN_CENTS, SHORT_PAY_MIN_SHARE = 100, 0.03
-+# a plan that pays by a price list of its own (_own_list): this many of its clean first procedures of codes its payer has a
-+# usual rate for, this share of them at another price (not that rate, nor a cut of it, by as much as a short payment is), on
-+# this many codes. Detection reads such a plan apart (detect._plan_schedules) and calls no line of it short of the payer's rate
-+PLAN_LIST_LINES, PLAN_LIST_SHARE, PLAN_LIST_CODES = 10, 0.6, 2
+@@ -10008,7 +10008,7 @@
+     posted it, to other lines or claims where the bill-by-bill comparison sees a line short ('full'). C4's 0.5% share is
+     not used (NP12), for the bonus either: on a large check it lets a whole visit pass, which EMA may have posted nowhere,
+     so such a check is judged as one posted short and only what EMA posted over the 835 on its other bills is a posting
+-    to move (C4 reads such a check claim by claim too since release 2, from the $25 its items start at). One posted short,
++    to move (C4 reads such a check claim by claim too since release 2, from the $1 its items start at). One posted short,
+     or not at all, holds at most what it is short by, less what its payments' claims explain
+     (C4's own claim-by-claim reading, ema_checks.payment_shortfalls: taken back since, the payer's newer word, a recoupment
+     of another claim, money posted under another number, a payment made twice, the payment's own fee), read for a payment
+diff --git a/remitwatch/static/data.js b/remitwatch/static/data.js
+index 06b21d106094f7cad58b54cc14e661c9d012b465..be59af05437010210dbec79644fa5412fc595a52 100644
+--- a/remitwatch/static/data.js
++++ b/remitwatch/static/data.js
+@@ -263,9 +263,9 @@
+   const c4 = (e.reconcile || {}).c4 || {}, it = (e.items || {}).post || {}, bs = e.basis || {};
+   // the run's list also holds payments a remittance reported whose money never arrived (ask the payer for them): every row
+   // of the file it links is counted here
+-  if(!(c4.n || c4.short_n || c4.unfunded_n || c4.short_small_n || it.n)) return '';
++  if(!(c4.n || c4.short_n || c4.unfunded_n || it.n)) return '';
+   return `<div class="panel" id="dtUnposted"><div class="panel-head"><h2>Payments the payer sent that EMA never posted</h2><span class="small muted">The payer paid and sent the remittance, and EMA has no posting for it: the money is not on the patient's account.</span></div>
+-    ${c4.n || c4.short_n || c4.unfunded_n || c4.short_small_n ? `<div class="small" title="${esc(bs.c4 || '')}"><b>${esc(pl(c4.n, 'payment'))}</b> not posted, ${money(c4.cents)}${c4.short_n ? ` · <b>${esc(pl(c4.short_n, 'payment'))}</b> posted short, ${money(c4.short_cents)}` : ''}${c4.short_small_n ? ` · <b>${esc(pl(c4.short_small_n, 'payment'))}</b> posted short by less than $25, ${money2(c4.short_small_cents)}, not listed` : ''}${c4.unfunded_n ? ` · <b>${esc(pl(c4.unfunded_n, 'payment'))}</b> the payer reported but never sent, ${money(c4.unfunded_cents)} (ask the payer for ${c4.unfunded_n === 1 ? 'it' : 'them'})` : ''}${c4.as_of ? ` · Production through ${dtDay(c4.as_of)}` : ''}. <a href="/api/ema/unposted.csv" download>Download the list (CSV)</a></div>` : ''}
++    ${c4.n || c4.short_n || c4.unfunded_n ? `<div class="small" title="${esc(bs.c4 || '')}"><b>${esc(pl(c4.n, 'payment'))}</b> not posted, ${money(c4.cents)}${c4.short_n ? ` · <b>${esc(pl(c4.short_n, 'payment'))}</b> posted short, ${money(c4.short_cents)}` : ''}${c4.unfunded_n ? ` · <b>${esc(pl(c4.unfunded_n, 'payment'))}</b> the payer reported but never sent, ${money(c4.unfunded_cents)} (ask the payer for ${c4.unfunded_n === 1 ? 'it' : 'them'})` : ''}${c4.as_of ? ` · Production through ${dtDay(c4.as_of)}` : ''}. <a href="/api/ema/unposted.csv" download>Download the list (CSV)</a></div>` : ''}
+     ${dtItemsHtml('post', it)}</div>`;
+ }
+ 
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index 1c9cb8b40cabd59dc6ca7d604ae1d03be04638c8..658d8430a9d9277849f43f8a99921a380239f81f 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -15,8 +15,8 @@
+         claim for lacks the money, counted (never listed) where no EMA claim is on file; copies of one such remittance
+         are one payment.
+   NP12  A large check EMA posted short by no more than max($1, 0.5%) of it was taken as posted in full, though a claim
+-        lacked $40 of a $10,000 check. Such a check is now read claim by claim (K8) and listed when claims lack at
+-        least $25, never for more than the check lacks; rounding pennies spread over its claims stay no item. So is a
++        lacked $40 of a $10,000 check. Such a check is now read claim by claim (K8) and listed when claims lack more
++        than $1, never for more than the check lacks; rounding pennies spread over its claims stay no item. So is a
+         check split over several 835s (NP2): one of them EMA never posted left the list once the rest was posted.
+   NP6   A payment one of whose claims is for a service before Production's service box was dropped whole, though its
+         other claim EMA never posted is in the box. It is now judged on the claims Production covers, and what it paid on
+@@ -25,8 +25,8 @@
+         as a whole: any new 835, about anything, let it leave as "new facts" when a rule stopped making it. It is now
+         fingerprinted by the bills of the payment's own claims (and EMA's checks of it), versioned so the build's first
+         run never excuses a fingerprint the build before stored.
+-  NP4a  C4 dropped a check posted short by less than $25 (SHORT_MIN) with no trace in its summary. The floor stays (the
+-        owner sets it); what it leaves off the list is counted (short_small_n, short_small_cents) and shown on the Data tab.
++  NP4a  C4 dropped a check posted short by less than $25 with no trace in its summary; it was counted next, and never
++        listed. Every check posted short by more than $1 is listed now (the owner's decision of 22 Dec 2026).
+   NP11  A payment item a person worked (in progress) left the lists, stale, by new facts alone. A worked item about a
+         payment EMA did not post now leaves only by EMA posting it, its remittance superseded or a person's decision.
+   N3    (the review of this branch) EMA's checks of an 835's own trace never show a split check's member, an 835 with no
+@@ -45,7 +45,7 @@
+         no trace is judged on its other claims only, and not at all when it has none.
+   L1-L5 (the review of this branch, its lows) The drawer of a split check adds up when EMA holds some of its money on the
+         check's other claims (L1). What EMA shows posted of a claim partly before Production's box is taken off once, so it
+-        never hides what another claim lacks (L2). $1 or less left after an offset is not counted under the $25 floor (L3).
++        never hides what another claim lacks (L2). $1 or less left after an offset is rounding, on no list (L3).
+         A number a payer used for payments months apart is not called one check, and a trace of punctuation alone is no
+         trace (L4). An older payment under the number, too old to be judged, keeps EMA's posting of its own claims, so a
+         newer payment EMA never posted is listed (L5).
+@@ -200,7 +200,7 @@
+ 
+ def test_a_split_check_whose_other_claim_ema_posted_lists_the_first(world, tmp_path):
+     """The mirror: EMA posted claim 2's $80 under the number, and the ledger gave the check to the first 835 (claim 1,
+-    $100). The first read "$20 short" (under the $25 floor, so dropped) and the second was skipped: claim 1's $100 was on
++    $100). The first read "$20 short" (under the $25 floor of the time, so dropped) and the second was skipped: claim 1's $100 was on
+     no list. Now the first 835's $100 is listed."""
+     store, lg = world
+     a, b, rows, ar = _split(store, {2: 80})
+@@ -421,7 +421,7 @@
+     run(store)
+     assert said(store, a) == [] and said(store, b) == [], (said(store, a), said(store, b))
+     s = summary(store)
+-    assert (s["n"], s["short_n"], s["over_n"], s["short_small_n"], s["accounted_n"]) == (0, 0, 0, 0, 0), s
++    assert (s["n"], s["short_n"], s["over_n"], s["accounted_n"]) == (0, 0, 0, 0), s
  
  
- def _office_states(conn: sqlite3.Connection) -> dict[str, str]:
-@@ -11077,16 +11088,55 @@
-         return sk + ((("s", p.rate_base, cfi.strip(), st),) if st and cfi and cfi.strip() else ())
+ def _two_payers(store, *, b_payer="AETNA", posted_b=None, b_claim=2, b_status="1", b_paid=70, b_on="2026-03-25"):
+@@ -887,7 +887,7 @@
+     run(store)
+     assert (said(store, a), said(store, b)) == ([], []), (said(store, a), said(store, b))
+     s = summary(store)
+-    assert (s["over_n"], s["accounted_n"], s["short_small_n"]) == (0, 0, 0), s
++    assert (s["over_n"], s["accounted_n"], s["short_n"]) == (0, 0, 0), s
  
  
--def _plan_rate(cnt: Counter | None) -> int | None:
-+def _plan_rate(cnt: Counter | None, later: Counter | None = None) -> int | None:
-     """A plan's own rate for a code that year: the amount on two in three of its lines, PLAN_RATE_MIN_LINES or more (detection
--    reads a product's own amount so, K12); None when it has no rate of its own."""
-+    reads a product's own amount so, K12); None when it has no rate of its own. `later`: what it allowed the code as a
-+    claim's later procedure, where the multiple-procedure rule halves it: a line at half the amount shows that amount too
-+    (detect._own_product_amount)."""
-     if not cnt:
-         return None
-     n = sum(cnt.values())
-     top, m = cnt.most_common(1)[0]
-+    if later:
-+        n += sum(later.values())
-+        m += sum(k for a, k in later.items() if abs(a * 2 - top) <= 2)
-     return top if n >= PLAN_RATE_MIN_LINES and m * 3 >= n * 2 else None
+ # ----------------------------------------------------------------------------------- NP10: an 835 with no trace number
+@@ -1485,7 +1485,7 @@
+ def test_what_ema_shows_posted_of_a_claim_partly_before_productions_box_never_hides_what_another_claim_lacks(world, tmp_path):
+     """L2 (the review of this branch). Claim 1 has a service on each side of the box's first day, so Production covers it
+     only in part, and EMA shows $50 of its $90 posted. Claim 2's $70 was never posted. The claim's whole $90 was taken off
+-    what the check lacks ($110), though $50 of it is in EMA's total already: $20 was left, under the $25 floor, and claim
++    what the check lacks ($110), though $50 of it is in EMA's total already: $20 was left, under the $25 floor of the time, and claim
+     2's $70 was on no list. Only the $40 the report cannot show is taken off: listed $70 short, and the figures add up."""
+     store, lg = world
+     tk, rows, ar = _edge(store)
+@@ -1499,7 +1499,7 @@
+     assert d["expected"] == 7000 and "$110.00 less" in d["text"] and "$70.00 short" in d["text"], d["text"]
+     assert "$40.00 is on claims for services before EMA's Production report starts" in d["text"], d["text"]
+     s = summary(store)
+-    assert (s["short_cents"], s["outside_box_n"], s["outside_box_cents"], s["short_small_n"], s["offset_n"]) == (7000, 1, 4000, 0, 0), s
++    assert (s["short_cents"], s["outside_box_n"], s["outside_box_cents"], s["offset_n"]) == (7000, 1, 4000, 0), s
  
  
-+def _own_list(seen: dict | None, code: str | None = None) -> bool:
-+    """Whether a plan pays by a price list of its own, from its clean first procedures of codes its payer has a usual rate
-+    for: `seen` is {code: [how many, how many at another price]} (PLAN_LIST_LINES, _SHARE, _CODES). `code`: the code of a
-+    line being judged, left out, so that a short payment never proves the list that excuses it."""
-+    rows = [v for c, v in (seen or {}).items() if c != code]
-+    n, other = sum(v[0] for v in rows), sum(v[1] for v in rows)
-+    return n >= PLAN_LIST_LINES and other >= PLAN_LIST_SHARE * n and sum(1 for v in rows if v[1]) >= PLAN_LIST_CODES
-+
-+
-+def _second_price(cnt: Counter | None, allowed: int) -> bool:
-+    """Whether `allowed` is a price an employer or a contract class has for a code that year, though not its only one: on
-+    PLAN_RATE_MIN_LINES of its lines or more and SECOND_PRICE_SHARE of them. An amount on fewer is a mistake made more than
-+    once, and stays money."""
-+    m = (cnt or {}).get(allowed, 0)
-+    return m >= PLAN_RATE_MIN_LINES and m >= SECOND_PRICE_SHARE * sum(cnt.values())
-+
-+
-+def _short_gap(gap: int, rate: int) -> bool:
-+    """Whether a payment `gap` cents under what its payer usually allows (`rate`) is short enough to be money."""
-+    return rate > 0 and gap >= SHORT_PAY_MIN_CENTS and gap / rate >= SHORT_PAY_MIN_SHARE
-+
-+
-+def _others_paid_the_rest(facts: _Facts, key: tuple, grp: str, lk: str, paid: int, exp: int) -> bool:
-+    """Whether the other payers' standing payments of the service bring what this payer paid on its line to 99% of what the
-+    service is worth (states: paid_in_full_835s): a second payer that allowed more pays the difference with its share. Only
-+    where this payer answered the service on one line: a second lesion's payment is never this one's."""
-+    ans = facts.answers(key)
-+    mine = {a[6] for a in ans if a[2] in ("1", "19") and (a[1] or 0) > 0 and _group_kind(a[3], a[4])[0] == grp}
-+    if mine - {lk}:
-+        return False
-+    others = sum(int(a[1] or 0) for a in ans if _group_kind(a[3], a[4])[0] != grp)       # (a reversal takes its payment back)
-+    return others > 0 and paid + others >= int(0.99 * exp)
-+
-+
- def _a_cut(allowed: int, rates: tuple, code: str, mppr: frozenset) -> bool:
-     """An amount at a known cut of any of `rates`: a PA's or NP's 85 percent of any code, a multiple-procedure 50, 75 or 25
-     percent of a code the rule reduces (2 points either way)."""
-@@ -11340,48 +11390,53 @@
+ @pytest.mark.parametrize("a_posted,left", [(50, 4000), (90, 0)], ids=["the_line_in_the_box", "all_of_it_on_that_line"])
+@@ -1512,7 +1512,7 @@
+     run(store)
+     assert said(store, tk) == [], said(store, tk)
+     s = summary(store)
+-    assert (s["n"], s["short_n"], s["short_small_n"], s["outside_box_cents"]) == (0, 0, 0, left), s
++    assert (s["n"], s["short_n"], s["outside_box_cents"]) == (0, 0, left), s
  
  
- def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
--    """Short payments (answer key R8, simplified): a 2025+ one-unit CPT line its payer paid, with no modifier, below the
--    payer's own consistent rate for the code that year (the most frequent allowed amount, at least 60% of at least 8 lines)
--    by more than max($2, 3%), where the amount paid is not one the payer pays regularly (10% of its lines: another
--    schedule) and not a known cut (the non-physician 85%; a multiple-procedure 50%, 75% or 25% of a reducible procedure
--    first on its claim, whose day's larger procedure can be on another claim), inside the window (a line past it is
--    counted past its window). A claim's reducible procedures (codes.MPPR_CODES, never an add-on) are ranked as detection
--    ranks them, highest allowed first (temp.sc_mppr): the rates are read on first procedures only, as detection reads
--    them on full-rate lines, and a second or later procedure, or one the payer cut under its multiple-procedure reason
--    (CARC 59), is owed the payer's share of its rate for its year and rank, learned from the payer's own later procedures
--    as detection learns it (_mppr_shares: the year's, else its other years', else the usual half). Allowed that share
--    within seven points, or a PA's or NP's 85% of it, it is the payer's cut (_paid_as_cut); short of it, it is counted at
--    what it is short of the share (detection's MPPR_EXCESS), never at the full rate's gap. The allowed amount is read as
--    detection reads it (ALLOWED_SQL: a B6 that only repeats the payment beside a patient share is the charge less the
--    payer's adjustments), for the rates, the ranks and the lines; the rate is capped at the line's charge (a payer allows
--    the lesser of the two); a service the payer split is judged by its pieces together (SPLIT_SQL); and a shortfall the
--    same payer made up since (_made_up_since), or that EMA shows paid in full by insurance and the patient with no
--    balance (states: paid_in_full_ema), is no money; a payment the payer reversed since (claim status 22, paired as states
--    pairs reversals: _reversed_payments) is never judged, its new answer is (states.standing_rows). Each line is read in
--    its own product, as detection reads it (_Plans): the rates are kept by rate base (a plan whose contract class names
--    another line of business is read in that line's base), and a line is held to the lower of its base's rate and the
--    rate of its own plan (its employer group, product type or contract class, or the product in its office's state,
--    the first with a rate of its own: _plan_rate), so a plan that pays less is the owner's contract question, never a
--    short line, and a plan that pays more never makes one. Each line is read in its setting, as detection reads it: its
--    place of service is the remittance's (CLP08), else the one its claim id's latest 837 names, else the one its EMA
--    location's claims name where the location is one setting (temp.sc_pos), and the rates of a payer and of its plans
--    are kept by setting (codes.pos_class), so a line in a facility setting (a hospital, a surgery center, a telehealth
--    visit) is held to the payer's facility rate, which is lower than its office rate: that of the line's year, else,
--    where the year has fewer than five facility lines (no record of its own, SHORT_PAY_RECORD_LINES), that of the year
--    before, as detection reads a rate (_own_yard), never a later year's; a line nothing places, allowed the payer's
--    facility amount, was priced at the facility and is held to it (the amount of detection's facility rate record: on
--    five of the payer's clean facility lines or more, whatever their share, a tie to the higher amount; of the line's
--    year, else the year before's, else the year after's: _record_amount). A facility line whose payer has no facility
--    rate of its own that year or the year before is counted apart, with what it falls below the office rate (the most it
--    could be short; the row's note, inside its window), never a line: nothing proves it short. Its lines are
--    read in streamed passes (the rates, the lines short of them, the rates of their plans), never held in memory at
--    once: the audit's peak is here, on the serverless host's tidy run. A rate proves no line short unless the payer's
--    lines prove it as detection's evidence rule does (_backed and FULL_SHARE, trace finding T-N4: detection lists none):
--    20 or more of its clean first procedures of the code that year in that setting (SHORT_PAY_BACKED: those with no
--    modifier and those under one that does not price them apart, such as 25 beside a procedure, 59 or RT), 60% of them
--    at the rate (SHORT_PAY_SHARE). A line short of a rate they do not prove is counted apart, with what it falls short
--    of that rate (the row's note, inside its window), never a line, so the edge stays named on the page and never sends
--    anyone after money no rule can show."""
-+    """Short payments (answer key R8, simplified): a 2025+ one-unit CPT line its payer paid, with no modifier, below the payer's
-+    own consistent rate for the code that year (the most frequent allowed amount, at least 60% of at least 8 lines) by $1
-+    and 3% of it at least (SHORT_PAY_MIN_CENTS, SHORT_PAY_MIN_SHARE: the owner's decisions of 22 Dec 2026), where the
-+    amount paid is not one the payer pays regularly (10% of its lines: another schedule) and not a known cut (the
-+    non-physician 85%; a multiple-procedure 50%, 75% or 25% of a reducible procedure first on its claim, whose day's
-+    larger procedure can be on another claim), inside the window (a line past it is counted past its window). A claim's
-+    reducible procedures (codes.MPPR_CODES, never an add-on) are ranked as detection ranks them, highest allowed first
-+    (temp.sc_mppr): the rates are read on first procedures only, as detection reads them on full-rate lines, and a second
-+    or later procedure, or one the payer cut under its multiple-procedure reason (CARC 59), is owed the payer's share of
-+    its rate for its year and rank, learned from the payer's own later procedures as detection learns it (_mppr_shares:
-+    the year's, else its other years', else the usual half). Allowed that share within seven points, or a PA's or NP's 85%
-+    of it, it is the payer's cut (_paid_as_cut); short of it, it is counted at what it is short of the share (detection's
-+    MPPR_EXCESS), never at the full rate's gap. The allowed amount is read as detection reads it (ALLOWED_SQL: a B6 that
-+    only repeats the payment beside a patient share is the charge less the payer's adjustments), for the rates, the ranks
-+    and the lines; the rate is capped at the line's charge (a payer allows the lesser of the two); a service the payer
-+    split is judged by its pieces together (SPLIT_SQL); and a shortfall the same payer made up since (_made_up_since),
-+    that EMA shows paid in full by insurance and the patient with no balance (states: paid_in_full_ema), or that the other
-+    payers' money covers (_others_paid_the_rest: a second payer that allowed more), is no money; a payment the payer
-+    reversed since (claim status 22, paired as states pairs reversals: _reversed_payments) is never judged, its new answer
-+    is (states.standing_rows). Each line is read in its own product, as detection reads it (_Plans): the rates are kept by
-+    rate base (a plan whose contract class names another line of business is read in that line's base), and a line is held
-+    to the lower of its base's rate and the rate of its own plan (its employer group, product type or contract class, or
-+    the product in its office's state, the first with a rate of its own: _plan_rate), so a plan that pays less is the
-+    owner's contract question, never a short line, and a plan that pays more never makes one. A line of a plan that pays
-+    by a price list of its own (_own_list: most lines of its other codes at prices that are not its payer's), with no
-+    price of its own proven for the code, is counted apart (own_prices) where no item holds it, never a line: what the
-+    payer's other plans pay says nothing about what that plan owes. So is a line allowed exactly what such a plan of the
-+    payer pays the code (its list, under a group number too new to read apart), or one of the two prices an employer or a
-+    contract class has for it (_second_price). Each line is read in its setting, as detection reads it: its place of service is the
-+    remittance's (CLP08), else the one its claim id's latest 837 names, else the one its EMA location's claims name where
-+    the location is one setting (temp.sc_pos), and the rates of a payer and of its plans are kept by setting
-+    (codes.pos_class), so a line in a facility setting (a hospital, a surgery center, a telehealth visit) is held to the
-+    payer's facility rate, which is lower than its office rate: that of the line's year, else, where the year has fewer
-+    than five facility lines (no record of its own, SHORT_PAY_RECORD_LINES), that of the year before, as detection reads a
-+    rate (_own_yard), never a later year's; a line nothing places, allowed the payer's facility amount, was priced at the
-+    facility and is held to it (the amount of detection's facility rate record: on five of the payer's clean facility
-+    lines or more, whatever their share, a tie to the higher amount; of the line's year, else the year before's, else the
-+    year after's: _record_amount). A facility line whose payer has no facility rate of its own that year or the year
-+    before is counted apart, with what it falls below the office rate (the most it could be short; the row's note, inside
-+    its window), never a line: nothing proves it short. Its lines are read in streamed passes (the rates, the lines short
-+    of them, the rates of their plans), never held in memory at once: the audit's peak is here, on the serverless host's
-+    tidy run. A rate proves no line short unless the payer's lines prove it as detection's evidence rule does (_backed and
-+    FULL_SHARE, trace finding T-N4: detection lists none): 20 or more of its clean first procedures of the code that year
-+    in that setting (SHORT_PAY_BACKED: those with no modifier and those under one that does not price them apart, such as
-+    25 beside a procedure, 59 or RT), 60% of them at the rate (SHORT_PAY_SHARE). A line short of a rate they do not prove
-+    is counted apart, with what it falls short of that rate (the row's note, inside its window), never a line, so the edge
-+    stays named on the page and never sends anyone after money no rule can show."""
-     conn = facts.conn
-     if not facts.has_835:
-         return []
-@@ -11458,6 +11513,8 @@
-     # procedures of the code that year in that setting, SHORT_PAY_SHARE of them at the rate. Counting the plain lines alone
-     # called a rate thin that its visits with 25 prove, and proved one its visits with 25 at half leave unproven
-     proven = set()
-+    # the payer's usual rate for each code: what a plan's prices are compared with (_own_list)
-+    rates = {k: top for k, (top, _cnt, _n) in usual.items()}
-     # and the payer's facility amount for each code and year, as detection's facility rate record reads it: on
-     # SHORT_PAY_RECORD_LINES of those lines or more, any share, a tie to the higher amount (full_rate)
-     fac_amount: dict[tuple, int] = {}
-@@ -11513,11 +11570,11 @@
-         # payer allows the lesser of the charge and that: never more than the charge is owed
-         share = _share_of(shares, base, yr, rk)
-         exp = _expected(rate, charge, share)
--        if exp - allowed <= max(200, int(rate * 0.03)) or cnt.get(allowed, 0) >= 0.10 * n \
-+        if not _short_gap(exp - allowed, rate) or cnt.get(allowed, 0) >= 0.10 * n \
-                 or _paid_as_cut(allowed, rate, exp, share, code, mppr):
-             continue
-         short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated,
--                      share, rkey not in proven, lk))
-+                      share, rkey not in proven, lk, paid))
-     del usual, proven, fac_amount, splits
-     if not short:
-         return []
-@@ -11525,36 +11582,69 @@
-     # detection judges the standing answers only. Reading the reversed payment called a service reprocessed onto the
-     # patient's deductible $20 short, and held a service paid again $10 short at the first payment's $20
-     reversed_lks = _reversed_payments(conn, {bill_of(x[0]) for x in short})
--    # the plans of the lines short of their base's rate, and the rates those plans pay the code that year in that setting
--    # (one more pass, counting only the plans, codes and settings these lines need)
-+    # the plans of the lines short of their base's rate, the rates those plans pay the code that year in that setting, and the
-+    # plans of those payers that pay by a price list of their own (one more pass: of the plans, the counts _own_list reads;
-+    # of the amounts, only the codes and years these lines need)
-     plans.states = _office_states(conn)
--    want = {(k, x[2], str(x[1])[:4], x[13]) for x in short for k in plans.keys(x[0], x[4], x[5], x[7], x[10], x[11])}
-+    want = {(x[2], str(x[1])[:4], x[13]) for x in short}
-+    bases = {plans.base(x[4], x[5], x[7], x[11]) for x in short}
-     own: dict[tuple, Counter] = defaultdict(Counter)
--    if want:
--        codes_years = {(w[1], w[2]) for w in want}
--        for (_lk, pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, grp_no,
--             lpid, pos, rk) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
--            yr = str(svc)[:4]
--            # a plan's rate is read on its first procedures only, as its payer's is
--            if allowed > 0 and (code, yr) in codes_years and not (mods and mods not in ("[]", "")) and rk is None:
--                setting = pos_class(pos)
--                for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
--                    if (k, code, yr, setting) in want:
--                        own[(k, code, yr, setting)][allowed] += 1
-+    halved: dict[tuple, Counter] = defaultdict(Counter)
-+    lists: dict[tuple, dict] = defaultdict(dict)
-+    home: dict[tuple, str] = {}
-+    for (_lk, pcn, svc, code, _pd, name, cfi, allowed, _paid, mods, cc, _pid, _chg, _lcn, grp_no,
-+         lpid, pos, rk) in conn.execute(SHORT_PAY_SQL, (SERVICE_FROM,)):
-+        base = plans.base(name, cfi, cc, lpid)
-+        if allowed <= 0 or base not in bases or (mods and mods not in ("[]", "") and _priced_apart(mods, priced)):
-+            continue            # (a modifier that does not price a line apart leaves it evidence of its plan's price)
-+        yr, setting = str(svc)[:4], pos_class(pos)
-+        needed = (code, yr, setting) in want
-+        theirs = rates.get((base, code, yr, setting)) if rk is None else None
-+        # the same price, or another one (a cut of the payer's rate is the same price; a cent or two under it says nothing)
-+        same = theirs is not None and (abs(allowed - theirs) <= 0.01 * theirs or _a_cut(allowed, (theirs,), code, mppr))
-+        other = theirs is not None and not same and _short_gap(abs(allowed - theirs), theirs)
-+        if not (needed or same or other):
-+            continue
-+        for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
-+            if needed:
-+                # a plan's rate is read on its first procedures only, as its payer's is; its later ones show the half of it
-+                (own if rk is None else halved)[(k, code, yr, setting)][allowed] += 1
-+                home[k] = base
-+            if same or other:
-+                seen = lists[k].setdefault(code, [0, 0])
-+                seen[0] += 1
-+                seen[1] += other
-+    del rates
-+    # the prices such plans pay the codes these lines need: a line of the same payer allowed exactly one of them was priced on
-+    # that list under a plan the audit cannot name (an employer renumbered, a group too new), as detect._own_plan_amount
-+    # reads it
-+    listed_prices: dict[tuple, set] = defaultdict(set)
-+    for (k, code, yr, setting), cnt in own.items():
-+        price = _plan_rate(cnt, halved.get((k, code, yr, setting))) if _own_list(lists.get(k)) else None
-+        if price is not None:
-+            listed_prices[(home[k], code, yr, setting)].update((price, int(round(price * 0.85))))
-     out = []
-     for (pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, base_rate, setting, unrated, share, thin,
--         lk) in short:
-+         lk, paid) in short:
-         if lk in reversed_lks:
-             continue
--        rate = base_rate
-+        rate, by_list, yr = base_rate, False, str(svc)[:4]
-         for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid):
--            got = _plan_rate(own.get((k, code, str(svc)[:4], setting)))
-+            got = _plan_rate(own.get((k, code, yr, setting)), halved.get((k, code, yr, setting)))
-             if got is not None:
-                 rate = min(base_rate, got)      # a plan that pays more never makes a line short
-                 break
-+            if _own_list(lists.get(k), code):
-+                by_list = True      # a price list of its own, and too few lines to show its price for the code
-+                break
-+        # or an employer or a contract class its payer pays the code at two prices, this one of them, whatever the product it
-+        # is part of pays; or exactly what another plan with a list of its own pays
-+        by_list = by_list or any(k[0] in ("g", "c") and _second_price(own.get((k, code, yr, setting)), allowed)
-+                                 for k in plans.keys(pcn, name, cfi, cc, grp_no, lpid)) \
-+            or any(abs(allowed - a) <= 1 for a in listed_prices.get((plans.base(name, cfi, cc, lpid), code, yr, setting), ()))
-         exp = _expected(rate, charge, share)    # a later procedure: the payer's share of its plan's rate
-         gap = exp - allowed
--        if rate < base_rate and (gap <= max(200, int(rate * 0.03)) or _paid_as_cut(allowed, rate, exp, share, code, mppr)):
-+        if rate < base_rate and (not _short_gap(gap, rate) or _paid_as_cut(allowed, rate, exp, share, code, mppr)):
-             continue                            # its own plan's rate, or a cut of it: no short payment
-         grp, kind = _group_kind(name, cfi)
-         key = (bill_of(pcn), str(svc)[:10], code)
-@@ -11564,6 +11654,8 @@
-         if (e and not e["several"] and e["balance"] <= 0 and e["charges"] == int(charge)
-                 and e["ins_paid"] + e["pat_paid"] >= int(0.99 * exp)):
-             continue                            # EMA shows it paid in full by insurance and the patient (paid_in_full_ema)
-+        if _others_paid_the_rest(facts, key, grp, lk, paid, exp):
-+            continue                            # the other payers' money with this one's reaches it (paid_in_full_835s)
-         # the window keeps the payer group's (product_of: only the rates follow the plan its contract class names)
-         deadline = _appeal_end(grp, kind, paid_on, str(svc)[:10], **_rule_facts(plan=cc, payer_name=name, payer_id=pid,
-                                                                                     cfi=cfi, paid=True))
-@@ -11580,8 +11672,16 @@
-             if deadline and deadline >= facts.today:
-                 facts.note("short_vs_payer_rate", thin_rate_n=1, thin_rate_cents=int(gap))
-             continue
--        ln = facts.dated(_line_held(idx, {"key": "|".join(key), "category": "short_vs_payer_rate", "reason": "below_own_rate",
--                                          "payer_group": grp, "month": key[1][:7], "cents": int(gap), "deadline": deadline}))
-+        ln = _line_held(idx, {"key": "|".join(key), "category": "short_vs_payer_rate", "reason": "below_own_rate",
-+                              "payer_group": grp, "month": key[1][:7], "cents": int(gap), "deadline": deadline})
-+        if by_list and ln.get("held") is None:
-+            # no item holds it, and its plan pays by a price list of its own with no price proven for the code, or pays what
-+            # another such plan of the payer does: what the payer's other plans pay is not what this one owes, so nothing
-+            # proves the line short (detection leaves it: plan_unknown, _own_plan_amount). Counted apart inside its window
-+            if deadline and deadline >= facts.today:
-+                facts.note("short_vs_payer_rate", own_prices_n=1, own_prices_cents=int(gap))
-+            continue
-+        ln = facts.dated(ln)
-         if ln:
-             out.append(ln)
-     return out
-@@ -13571,6 +13671,11 @@
-         out.append(f"{_lines_word(r['thin_rate_n'])} below a rate fewer than {SHORT_PAY_BACKED} of the payer's own lines show, "
-                    f"or under {SHORT_PAY_SHARE:.0%} of them: up to {_dollars(r['thin_rate_cents'])} short. Too few lines prove "
-                    f"that rate, so nothing proves {'it' if r['thin_rate_n'] == 1 else 'them'} short: not counted.")
-+    if r.get("own_prices_n"):
-+        one = r["own_prices_n"] == 1
-+        out.append(f"{_lines_word(r['own_prices_n'])} of {'a plan that pays' if one else 'plans that pay'} by a price list of "
-+                   f"{'its' if one else 'their'} own: up to {_dollars(r['own_prices_cents'])} below what the payer's other plans pay. "
-+                   f"Nothing on file proves {'that plan pays' if one else 'those plans pay'} more for the code: not counted.")
-     if r.get("no_facility_rate_n"):
-         out.append(f"{_lines_word(r['no_facility_rate_n'])} in a facility setting whose payer has no facility rate of its own on "
-                    f"file: up to {_dollars(r['no_facility_rate_cents'])} below its office rate, which a facility setting is "
-diff --git a/remitwatch/states.py b/remitwatch/states.py
-index 4f10a526fdaf2ab35c153797ba19bf24cca4d0f0..f63cb4b1e37306e517144cd99c9fbbf92a38df72 100644
---- a/remitwatch/states.py
-+++ b/remitwatch/states.py
-@@ -3813,9 +3813,14 @@
-                         f"({day(fp.get('date'))}" + (f", check ending {fp['check_tail']})" if fp.get("check_tail") else ")")
-                         + _taken_note(later_rows)}
-     # another payer's later payment settles the line only when it paid as a payer that pays first (rebilled to the right
--    # one); the second payer on file paying its share (the coinsurance) leaves the primary's denial standing
-+    # one); the second payer on file paying its share (the coinsurance) leaves the primary's denial standing. A short payment
-+    # is paid by the first payer already, so another payer's money settles it only where all of EMA's money on the line
-+    # reaches its usual amount (paid_in_full_ema below): its share, with the rest written down, pays nothing of the gap (the
-+    # owner's decision of 22 Dec 2026)
-     later_roles = {p.get("role") for p in fx["ema"]["pays"] if (p["cents"] or 0) > 0 and (p["posted"] or "") > mine}
--    if (oc == "paid_after_other" and tot["n"] and tot["balance"] <= 0 and later_roles != {"secondary"}
-+    reaches = not (cat in SHORT and (f.get("expected_cents") or 0) > 0) or (
-+        tot["ins_paid"] + tot["pat_paid"] >= int(0.99 * f["expected_cents"]))
-+    if (oc == "paid_after_other" and tot["n"] and tot["balance"] <= 0 and later_roles != {"secondary"} and reaches
-             and (o.get("paid_after_other") or 0) - later_gone >= max(1, thr)):
-         return {"rule": "rebilled_paid", "cents": o.get("paid_after_other") or 0, "date": fp.get("date"), "payer": fp.get("payer"),
-                 "check_tail": fp.get("check_tail"), "source": "production",
-@@ -3950,7 +3955,12 @@
-             on_pt = bool(_ev(f).get("to_patient")) and not (f.get("paid_cents") or 0)
-             if on_pt:
-                 net = max([x.get("allowed") or 0 for x in mine_] or [0]) - (f.get("allowed_cents") or 0)
--            need = int(0.95 * (f.get("shortfall_cents") or 0))
-+            # an item the archive rules sized at what a later payment left (partly_topped_up): that payment is in its size
-+            # already, so the payments pay it only where they reach the whole gap it had. Else $10 of a $14 gap closed the
-+            # $4 it left as paid
-+            part = _ev(f).get("archive_rule") or {}
-+            gap = max(f.get("shortfall_cents") or 0, int(part.get("size_before_cents") or 0) if part.get("reclass") == "partly_topped_up" else 0)
-+            need = int(0.95 * gap)
-             newest = max(mine_, key=lambda r: (r["date"] or "", r.get("line_key") or "")) if mine_ else None
-             exp = f.get("expected_cents") or 0
-             at_rate = bool(newest) and exp > 0 and (newest.get("allowed") or 0) >= int(0.99 * exp)
-@@ -4146,6 +4156,18 @@
-             return {"rule": "paid_in_full_split", "cents": allowed, "date": mine, "payer": f.get("payer_name"),
-                     "source": "835", "text": f"Paid in full: the payer split {f.get('procedure_code')} {where} on the remittance of {day(mine)}, "
-                                              f"and their allowed amounts add up to {usd(allowed)}, the usual rate"}
-+        # every payer's money on the service together: a second payer that allowed more than the first pays the difference with
-+        # its share (the owner's decision of 22 Dec 2026: a short payment is listed only where nothing else paid the rest).
-+        # Only where the code is on the claim once: a second lesion's payment is never this one's
-+        ours = [x for x in stand if (x["paid"] or 0) > 0 and x.get("line_key") in {y.get("line_key") for y in own}]
-+        others = [x for x in stand if (x["paid"] or 0) > 0 and not _same_payer(row_group(x)[0], denier) and same_line(x)] if once and ours else []
-+        together = sum(x["paid"] for x in ours + others)
-+        if others and together >= int(0.99 * f["expected_cents"]):
-+            x = max(others, key=lambda r: r["date"] or "")
-+            return {"rule": "paid_in_full_835s", "cents": together, "date": x["date"], "payer": x["payer"], "check_tail": x["check_tail"],
-+                    "source": "835", "text": f"Paid in full: {f.get('payer_name') or 'the first payer'} paid {usd(sum(y['paid'] for y in ours))} and "
-+                                             f"{x['payer']} paid {usd(sum(y['paid'] for y in others))} on {day(x['date'])} (check ending {x['check_tail']}), "
-+                                             f"together at least the usual allowed amount of {usd(f['expected_cents'])}" + _taken_note(others)}
-         if once and tot["n"] and not tot["several"] and tot["balance"] <= 0 and tot["ins_paid"] + tot["pat_paid"] >= int(0.99 * f["expected_cents"]):
-             return {"rule": "paid_in_full_ema", "cents": tot["ins_paid"], "date": None, "payer": None, "source": "production",
-                     "text": f"Paid in full: EMA shows {usd(tot['ins_paid'])} from insurance and {usd(tot['pat_paid'])} from the patient on this "
-diff --git a/remitwatch/story.py b/remitwatch/story.py
-index ba7c89dc79a8259078608f8ef3a888170c174bdc..df748e6cf625832118d2e2f34dc546fe8a6d33a6 100644
---- a/remitwatch/story.py
-+++ b/remitwatch/story.py
-@@ -1299,7 +1299,7 @@
+ def test_a_claim_before_productions_box_with_no_ema_claim_never_hides_the_other_claim_of_a_payment_with_no_trace(world, tmp_path):
+@@ -1716,24 +1716,26 @@
+     assert ("stale", "detect:no_longer_listed") in logged, logged
  
  
- # ------------------------------------------------------------------------------------------------------- the verdict
--DONE_835_PAY = ("paid_later_835", "paid_in_full_split", "paid_as_secondary")
-+DONE_835_PAY = ("paid_later_835", "paid_in_full_split", "paid_in_full_835s", "paid_as_secondary")
- DONE_PAID_BEFORE = ("paid_before_other_payer", "paid_before_duplicate", "replacement_denied_paid", "paid_before_same_payer",
-                     "paid_first_other_payer")
- DONE_EMA_PAY = ("claim_paid_in_ema", "paid_in_full_ema", "forwarded_paid")
-diff --git a/tests/test_audit_more_short_payments.py b/tests/test_audit_more_short_payments.py
-index a6608650b33c06bc1a5db83fad96c1d84885a813..61ff7db016cfb9ab924669e844bf1fe930b2077b 100644
---- a/tests/test_audit_more_short_payments.py
-+++ b/tests/test_audit_more_short_payments.py
-@@ -712,16 +712,17 @@
-     assert lines == ([(_key(31, LES), 5000)] if teaches else []), (case, lines)
+-def test_a_worked_payment_item_posted_only_in_part_stays_while_money_is_missing(world, tmp_path):
+-    """N3's guard. The biller posted $30 of claim 2's $50: the check is still $20 short, under the $25 floor C4 lists a check
+-    posted short at. C4 still sees money missing: the item a person is working stays on the list (it leaves only when
+-    nothing is left to post, the person decides, or the floor changes). An item nobody worked leaves as before, by the
+-    counter that names it."""
++@pytest.mark.parametrize("worked", [True, False], ids=["a_person_is_working_it", "nobody_worked_it"])
++def test_a_payment_posted_only_in_part_stays_listed_for_the_rest(world, tmp_path, worked):
++    """N3's guard. The biller posted $30 of claim 2's $50: the check is still $20 short. The item stays on the list for those
++    $20, the person's status with it, whether or not anyone was working it. (Under the $25 floor of before, only an item a
++    person was working stayed, at its old amount; one nobody worked left the list with $20 still to post.)"""
+     from remitwatch.detect import _fid
+     store, lg = world
+     tk, rows, ar = _taken_back_beside(store)
+     load(store, lg, tmp_path, rows, ar)
+     run(store)
+     fid = listed(store, tk)[0]["finding_id"]
+-    _start(store, fid)
++    if worked:
++        _start(store, fid)
+     rows += [pay(F.link_no(2), F.check_no(1), 30, patient=1, posted=D(2026, 5, 2)), later(posted=D(2026, 5, 3))]
+     load(store, lg, tmp_path, rows)
+     det = run(store, today="2026-05-04")
+-    assert [(f["finding_id"], f["status"]) for f in listed(store, tk)] == [(fid, "in_progress")], said(store, tk)
+-    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_not_listed", det.retired
+-    assert (summary(store)["short_small_n"], summary(store)["short_small_cents"]) == (1, 2000), summary(store)
++    assert [(f["finding_id"], f["status"], f["shortfall_cents"]) for f in listed(store, tk)] == [
++        (fid, "in_progress" if worked else "open", 2000)], said(store, tk)
++    assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) is None, det.retired
++    assert (summary(store)["short_n"], summary(store)["short_cents"]) == (1, 2000), summary(store)
+     assert not _vanished(store)["info"]["routes"].get("unposted_explained"), _vanished(store)
  
  
--def test_a_later_procedure_short_of_its_share_by_less_than_two_dollars_is_no_money(kind):
--    """The audit's floor holds for a later procedure's share as for a rate: max($2, 3% of the rate). A second procedure
--    whose rate is $20 allowed $8.20 is $1.80 short of its half: no money. One allowed $7.50 is $2.50 short."""
-+def test_a_later_procedure_short_of_its_share_by_less_than_a_dollar_is_no_money(kind):
-+    """The audit's floor holds for a later procedure's share as for a rate: $1 and 3% of the rate (the owner's decisions of 22
-+    Dec 2026; $2 until then). A second procedure whose rate is $10 allowed $4.05 is 95 cents short of its half: no money. One
-+    allowed $3.80 is $1.20 short."""
-     c = kind.conn
--    _rate(c, LES, 20, 60, start=400, charge=30)
-+    _rate(c, LES, 10, 60, start=400, charge=30)
-     _rate(c, EXC, EXC_RATE, 60, start=500, charge=EXC_CHARGE)
--    _day(c, 31, [_first(), (LES, 30, 8.2, [("CO", "59", 11.8)])])
--    _day(c, 32, [_first(), (LES, 30, 7.5, [("CO", "59", 12.5)])])
-+    _day(c, 31, [_first(), (LES, 30, 4.05, [("CO", "59", 5.95)])])
-+    _day(c, 32, [_first(), (LES, 30, 3.8, [("CO", "59", 6.2)])])
-     r, lines, _w = _short(kind)
--    assert lines == [(_key(32, LES), 250)], lines
-+    assert lines == [(_key(32, LES), 120)], lines
+@@ -1863,41 +1865,29 @@
+     assert [f["finding_id"] for f in listed(store, tk)] == ([fid] if worked else []), (said(store, tk), _vanished(store))
  
  
- @pytest.mark.parametrize("taught", [14, 13])
-diff --git a/tests/test_rate_to_patient.py b/tests/test_rate_to_patient.py
-index 639e41a5ae62cf46f045e55657e7e79fed7aaaaf..7c81d6c3db69ec36cd3bce47203576dd2b82c60b 100644
---- a/tests/test_rate_to_patient.py
-+++ b/tests/test_rate_to_patient.py
-@@ -99,26 +99,29 @@
+-# ------------------------------------------------------------------------- NP4 (a): what the $25 floor leaves off the list
+-def test_a_check_posted_15_dollars_short_is_counted_under_the_floor_not_listed(world, tmp_path):
+-    """A check of two claims paid $500; EMA posted $485 (claim 2 is $15 short). Under the $25 floor for a check posted short
+-    (the owner sets it): no item, as before, but counted with its dollars (short_small_n, short_small_cents), so the floor
+-    is visible."""
++# ------------------------------------------------------------------------- NP4 (a): a check posted short by a small amount
++@pytest.mark.parametrize("posted,short", [(235, 1500), (248.99, 101), (249, 0), (249.5, 0)],
++                         ids=["15_dollars", "a_dollar_and_a_cent", "a_dollar", "50_cents"])
++def test_a_check_posted_short_by_more_than_a_dollar_is_listed(world, tmp_path, posted, short):
++    """A check of two claims paid $500, and EMA posted less of claim 2's $250. More than $1 short, the rest is listed as money to
++    post, as a check EMA never posted is (the owner's decision of 22 Dec 2026: "chasing even $1 is worth it"; under $25 it was
++    counted and never listed). $1 or less is rounding."""
+     store, lg = world
+     tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
+                claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 400, 250, [("CO", "45", 150)])]},
+                        {"pcn": F.claim_id(2), "lines": [ln("99213", 400, 250, [("CO", "45", 150)])]}])
+     load(store, lg, tmp_path, [charge(F.link_no(1), amount=400), charge(F.link_no(2), amount=400),
+-                               pay(F.link_no(1), F.check_no(1), 250), pay(F.link_no(2), F.check_no(1), 235), later()], pairs(1, 2))
+-    run(store)
+-    assert said(store, tk) == [], said(store, tk)
+-    s = summary(store)
+-    assert (s["short_small_n"], s["short_small_cents"], s["short_n"]) == (1, 1500, 0), s
+-    assert ec.SHORT_MIN == 2500                         # the floor itself is the owner's to set
+-
+-
+-def test_a_check_posted_50_cents_short_stays_silent(world, tmp_path):
+-    """Guard: a check EMA posted 50 cents short is rounding: no item and nothing counted under the floor."""
+-    store, lg = world
+-    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
+-               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 400, 250, [("CO", "45", 150)])]}])
+-    load(store, lg, tmp_path, [charge(F.link_no(1), amount=400), pay(F.link_no(1), F.check_no(1), 249.50), later()], pairs(1))
++                               pay(F.link_no(1), F.check_no(1), 250), pay(F.link_no(2), F.check_no(1), posted), later()], pairs(1, 2))
+     run(store)
+-    assert said(store, tk) == [], said(store, tk)
++    assert got(store, tk) == ([("post_payment", short)] if short else []), said(store, tk)
+     s = summary(store)
+-    assert (s["short_small_n"], s["short_small_cents"]) == (0, 0), s
++    assert (s["short_n"], s["short_cents"], s["n"]) == ((1, short, 0) if short else (0, 0, 0)), s
+ 
+ 
+-@pytest.mark.parametrize("held,small", [(99.40, (0, 0)), (98.50, (1, 150))], ids=["60_cents", "1_dollar_50"])
+-def test_a_dollar_or_less_left_once_another_check_holds_the_rest_is_not_counted_under_the_floor(world, tmp_path, held, small):
+-    """L3 (the review of this branch). EMA filed claim 1's $100 under the payer's next check, 60 cents short. The guide says
+-    a check short by $1 or less is not counted under the $25 floor, but those 60 cents were, as one check posted short. They
+-    are rounding now. Guard: $1.50 left is counted."""
++@pytest.mark.parametrize("held,left", [(99.40, 0), (98.50, 150)], ids=["60_cents", "1_dollar_50"])
++def test_what_is_left_once_another_check_holds_the_rest_is_listed_above_a_dollar(world, tmp_path, held, left):
++    """L3 (the review of this branch). EMA filed claim 1's $100 under the payer's next check, 60 cents short: rounding, on no list.
++    $1.50 short, the $1.50 is listed (until the owner's decision of 22 Dec 2026 it was counted and never listed)."""
+     store, lg = world
+     tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", claims=[_cl(1, 100), _cl(3, 40)])
+     tk2 = remit(store, trace=F.check_no(2), paid_on="2026-03-21", claims=[_cl(2, 80)])
+@@ -1906,9 +1896,9 @@
+                                pay(F.link_no(1), F.check_no(2), held), later()],
+          pairs(1) + pairs(2, patient=1) + pairs(3, patient=2))
+     run(store)
+-    assert said(store, tk) == [] and said(store, tk2) == [], (said(store, tk), said(store, tk2))
++    assert got(store, tk) == ([("post_payment", left)] if left else []) and said(store, tk2) == [], (said(store, tk), said(store, tk2))
+     s = summary(store)
+-    assert (s["short_small_n"], s["short_small_cents"]) == small and s["offset_n"] == 1, s
++    assert (s["short_n"], s["short_cents"], s["offset_n"]) == ((1, left, 1) if left else (0, 0, 1)), s
+ 
+ 
+ # ----------------------------------------------- a payment the payer took back before it paid again was not paid twice (K8)
+diff --git a/tests/test_ema_checks.py b/tests/test_ema_checks.py
+index 04b9338ae6f05bef0aa09bd75b886a84f6e7d98f..606900e78859b5ff21f2d4425540d21bbde9aa86 100644
+--- a/tests/test_ema_checks.py
++++ b/tests/test_ema_checks.py
+@@ -817,7 +817,7 @@
+     rows = (c5_rows(link=2, cpt="G2211") + c5_rows(link=3, cpt="99024") + c5_rows(link=4, amount=1)
+             + c5_rows(link=5, reason="OA-209") + c5_rows(link=6, status="Inactive/Voided")
+             + c5_rows(link=7) + [adj(F.link_no(7), "CO-197", -150, patient=1, posted=D(2026, 4, 12), payer=P["commercial"])]
+-            + c5_rows(link=8, amount=4))
++            + c5_rows(link=8, amount=0.90))         # (under a dollar: from $1 a denial is listed, the owner, 22 Dec 2026)
+     denial_world(store, ledger, tmp_path, rows)
+     assert c5(store) == []
+ 
+diff --git a/tests/test_ema_pages2.py b/tests/test_ema_pages2.py
+index 82bc444fc82b96c602051739afe3b24753c440cc..038a23b2232f5a728913e95d078abb6bc6523a55 100644
+--- a/tests/test_ema_pages2.py
++++ b/tests/test_ema_pages2.py
+@@ -1990,15 +1990,17 @@
+     assert "1 payment the payer reported but never sent, $524 (ask the payer for it)" in text
+ 
+ 
+-def test_the_unposted_line_names_what_the_25_dollar_floor_leaves_off_the_list(page_run):
+-    """The money-gaps work, NP4 (a): a check EMA posted short by less than $25 (ema_checks.SHORT_MIN, the owner's to set)
+-    is not listed. The Data tab's line names those payments and their dollars, so the floor is never silent."""
++def test_the_unposted_line_names_every_check_posted_short(page_run):
++    """A check EMA posted short is listed from $1.01 (the owner's decision of 22 Dec 2026), so the Data tab's line names two
++    kinds of payments, not posted and posted short, and no third kind too small to list. A figure an earlier run saved for that
++    kind (short_small_n) says nothing any more."""
+     out, ans = page_run()
+     data = json.loads(json.dumps(ans["/api/ema/data"]))
+-    data["reconcile"]["c4"].update(short_small_n=2, short_small_cents=2730)
++    data["reconcile"]["c4"].update(short_n=2, short_cents=2730, short_small_n=2, short_small_cents=2730)
+     out, _ = page_run({"/api/ema/data": data})
+     text = re.sub(r"<[^>]+>", "", out["data_html"])
+-    assert "2 payments posted short by less than $25, $27.30, not listed" in text, text[:2000]
++    assert re.search(r"2 payments posted short, \$27(\.30)?\b", text), text[:2000]
++    assert "not listed" not in text and "less than $25" not in text, text[:2000]
+ 
+ 
+ def test_today_and_the_pattern_counts_take_the_practices_day_not_utcs(server, monkeypatch):
+diff --git a/tests/test_fx_people.py b/tests/test_fx_people.py
+index 271fb8be8573a125e980b03b584809c336bf4363..3ab6268384f0265ae26f4c41ce06f912565a9bae 100644
+--- a/tests/test_fx_people.py
++++ b/tests/test_fx_people.py
+@@ -982,18 +982,26 @@
+ 
+ def test_f1need_a_medicaid_plans_share_taken_back_is_never_billed_to_its_member(tmp_path, tbkind):
+     """The same takeback by the member's Medicaid plan as second payer: Medicaid's payment is payment in full, so the
+-    share is not the member's. Inside the plan's window the item stays the takeback's own work (find out why, dispute it,
+-    or find the plan that covered the day); past it, nothing can be recovered (expired). Neither says bill the patient."""
++    share is not the member's. Inside the plan's windows the item stays the takeback's own work (find out why, dispute it
++    or send the claim again, or find the plan that covered the day): Kentucky Medicaid takes a new claim for 12 months from
++    the service (the owner's decision of 22 Dec 2026), so the item outlives the 30 days to dispute; past both, nothing can
++    be recovered (expired). None of them says bill the patient."""
+     from remitwatch import story
+     from remitwatch import states as S
+     w, r = _taken_back_item(tmp_path, tbkind, gap={"payer": "KENTUCKY MEDICAID", "payer_id": "TMCD1"}, today="2026-08-10")
+     assert r["payer_kind"] == "medicaid", r["payer_kind"]
+     assert not S.second_share_back(r), "a Medicaid plan's share is never billed to its member (Billed the patient does not apply)"
+     assert (r["work_state"], r["state_rule"]) == ("work_now", "fees"), r["state_basis"]
+-    assert "a Medicaid member is not billed for it" in r["state_basis"] and "bill the patient" not in r["state_basis"], r["state_basis"]
++    assert "A Medicaid member is not billed for it" in r["state_basis"] and "bill the patient" not in r["state_basis"], r["state_basis"]
+     nxt = story.explain(w.store.conn, r["finding_id"], today="2026-08-10")["next_step"]
+     assert nxt["route"] == "fees" and "Bill the patient" not in nxt["action"], nxt["action"]
+     w.run("r2", today="2026-09-20")
++    (later,) = w.rows("signal='TAKEBACK' AND COALESCE(stale, 0) = 0")
++    assert later["work_state"] == "work_now" and "send a corrected or new claim by Apr 1, 2027" in later["state_basis"], later["state_basis"]
++    assert "A Medicaid member is not billed for it" in later["state_basis"] and "bill the patient" not in later["state_basis"], later["state_basis"]
++    nxt = story.explain(w.store.conn, later["finding_id"], today="2026-09-20")["next_step"]
++    assert nxt["route"] == "fees" and "Bill the patient" not in nxt["action"], nxt["action"]
++    w.run("r3", today="2027-04-10")
+     (late,) = w.rows("signal='TAKEBACK' AND COALESCE(stale, 0) = 0")
+     assert late["work_state"] == "expired" and "bill the patient" not in (late["state_basis"] or ""), late["state_basis"]
+     w.store.close()
+diff --git a/tests/test_left_on_table.py b/tests/test_left_on_table.py
+index 16104cacbc731c35fb46f6cfc723430882ac69d8..d6b663cb57acf1255a001be60c6415e73161d717 100644
+--- a/tests/test_left_on_table.py
++++ b/tests/test_left_on_table.py
+@@ -744,7 +744,7 @@
  
  @pytest.mark.parametrize("kind", KINDS)
- def test_the_rate_rules_still_hold_for_a_line_on_the_patient(tmp_path, kind):
--    """Allowed at the full rate on the deductible: nothing short. Below the rate by under 5 percent: no item, as for a paid
--    line. A part of the allowed amount on the patient and the rest denied ($0 paid, PR-1 short of the allowed amount): not
--    a rate question for this rule."""
-+    """Allowed at the full rate on the deductible: nothing short. Below the rate by under 3 percent: no item, as for a paid
-+    line; by 4 percent it is listed, as a paid line is (the owner's decision of 22 Dec 2026: from 3 percent, not 5). A part
-+    of the allowed amount on the patient and the rest denied ($0 paid, PR-1 short of the allowed amount): not a rate
-+    question for this rule."""
-     s = _store(tmp_path, kind)
-     base(s, tmp_path)
-     _remits(s, tmp_path, [
-         bill(410, svc("99213", "156.00", "0.00", "94.00", "CAS*PR*1*94.00~CAS*CO*45*62.00~"), pr="94.00"),
--        bill(411, svc("99213", "156.00", "0.00", "90.00", "CAS*PR*1*90.00~CAS*CO*45*66.00~"), pr="90.00"),
-+        bill(411, svc("99213", "156.00", "0.00", "91.50", "CAS*PR*1*91.50~CAS*CO*45*64.50~"), pr="91.50"),
-+        bill(413, svc("99213", "156.00", "0.00", "90.00", "CAS*PR*1*90.00~CAS*CO*45*66.00~"), pr="90.00"),
-         bill(412, svc("99213", "156.00", "0.00", "76.00", "CAS*PR*1*40.00~CAS*CO*45*80.00~CAS*CO*16*36.00~"), pr="40.00"),
-     ], "20260515")
-     rows = run(s, today=TODAY)
-     for i in (410, 411, 412):
-         assert not one(rows, i), (i, one(rows, i))
-+    assert [x["shortfall_cents"] for x in one(rows, 413)] == [400], one(rows, 413)
-     s.close()
- 
- 
- @pytest.mark.parametrize("kind", KINDS)
- def test_no_dollar_floor_for_a_line_on_the_patient_and_the_floor_stays_for_a_paid_line(tmp_path, kind):
-     """The owner set no dollar floor for these lines: $0.50 below a $3.00 rate (17 percent) is listed. A paid line $0.50
--    short keeps the $2.00 floor of a one-off appeal."""
-+    short keeps the $1.00 floor of a one-off appeal (under a dollar is rounding: the owner's decision of 22 Dec 2026)."""
-     s = _store(tmp_path, kind)
-     _remits(s, tmp_path, _visits(300, 25, "36415", "10.00", "3.00"), "20260415")
-     _remits(s, tmp_path, [
-diff --git a/tests/test_short_payments_from_three_percent.py b/tests/test_short_payments_from_three_percent.py
+ @pytest.mark.parametrize("case", ["answered_recently", "an_835_on_file", "the_visits_835_without_the_line", "the_patients_share",
+-                                  "charged_after_the_answer", "paid_since", "under_5_dollars", "settled_in_ema",
++                                  "charged_after_the_answer", "paid_since", "under_a_dollar", "settled_in_ema",
+                                   "rejected_before_the_payer", "the_payment_taken_back", "n1_answered_recently",
+                                   "n1_another_payers_write_down", "n1_paid_since", "n1_taken_back_recently", "n1_taken_back_and_paid_again",
+                                   "n1_another_payers_payment_taken_back"])
+@@ -752,7 +752,7 @@
+     """Guards: the payer's answer under UNPAID_WAIT_DAYS old (EMA may still post the rest); the visit's 835 on file (it
+     decides), with the line or without it (EMA's postings of the other lines are that 835's payment); the patient paid part
+     of the line (the payer's answer went to the patient); the line charged after the payer answered the others (a late
+-    charge the payer has not seen); the payer paid the line since; under $5 open; the claim settled in EMA; rejected before
++    charge the payer has not seen); the payer paid the line since; under $1 open; the claim settled in EMA; rejected before
+     it reached the payer (its own rule's); the payer took its payment of the other lines back (no answer of the biopsy
+     stands: those lines are their own N1 story). N1: answered recently; the write-down posted by another payer than the
+     first; paid since; taken back recently; taken back and paid again; another payer's payment taken back (not the first
+@@ -791,8 +791,8 @@
+         elif case == "paid_since":
+             rows = _e2_rows(svc, extra=[TW.pay(LINK_E2, "PAPER-E2B", 70, cpt="11102", posted=svc + dt.timedelta(days=95),
+                                                payer=P["commercial"], **kw)])
+-        elif case == "under_5_dollars":
+-            rows = _e2_rows(svc, biopsy=4.50)
++        elif case == "under_a_dollar":
++            rows = _e2_rows(svc, biopsy=0.90)
+         elif case == "settled_in_ema":
+             rows = _e2_rows(svc, status="Resolved/Other")
+         elif case == "rejected_before_the_payer":
+diff --git a/tests/test_every_dollar_listed.py b/tests/test_every_dollar_listed.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..ef0df5ff40f1b343f6d237e2bdeaaa1a301281ff
+index 0000000000000000000000000000000000000000..66eceab2699efdf989f6d4a4346a8cad69848753
 --- /dev/null
-+++ b/tests/test_short_payments_from_three_percent.py
-@@ -0,0 +1,369 @@
-+"""
-+Short payments from 3 percent and $1, and only where nothing else paid the rest.
++++ b/tests/test_every_dollar_listed.py
+@@ -0,0 +1,81 @@
++"""No amount is too small to list (the owner's decision of 22 Dec 2026: "chasing even $1 is worth it").
 +
-+The owner's decisions of 22 Dec 2026: list payments 3 to 5 percent under what the payer usually allows ("Yes but make sure 100%
-+they haven't been paid elsewhere like patient portion secondary insurance etc"), and leave no small amount out ("chasing even $1 is
-+worth it"; under a dollar is rounding). The lists left out everything under 5 percent or $2 until then, and the weekly self-audit
-+counted from 3 percent and $2.
++Before, two rules left small amounts off every list: a denial only EMA shows was listed from $5, and a check EMA posted short
++was listed from $25 (less was counted on the Data tab and nobody's work). Both start at $1 now: under a dollar is rounding.
++The checks' half is held in tests/test_detect_unposted_more.py; this file holds the denials' half, on both store kinds, and
++the size of a small denial: never more than what the payer refused or the line still holds open.
 +
-+- The cutoffs, in the lists and in the audit: 3 percent and $1 of the payer's usual amount.
-+- Paid elsewhere: another insurer's 835 that brings the money on the service to its usual amount closes the item
-+  (states: paid_in_full_835s, new), as EMA's figures do where the insurers and the patient together paid it (paid_in_full_ema), and
-+  as a later payment of the same payer does. A second payer that paid only the share left to it, or EMA's line closed by a
-+  write-down, proves nothing: the item stays.
-+- A plan's own price: a plan that pays 3 to 5 percent under its payer's other plans on two codes is read apart (detect.PLAN_GAP
-+  went down with the cutoff), so its lines are held to its own price and never called short of the others'. The audit counts a line
-+  of a plan with a price list of its own apart (own_prices) where nothing on file proves that plan's price for the code.
-+
-+Everything here is invented: payers, plans, claim ids, patients and amounts. The tests run on the server's file store, the compact
-+in-memory store and (the audit's and EMA's) that store's image saved and opened again.
-+"""
++Everything is invented: payers, claim numbers, dates and amounts."""
 +from __future__ import annotations
 +
 +import datetime as dt
@@ -827,342 +627,66 @@ index 0000000000000000000000000000000000000000..ef0df5ff40f1b343f6d237e2bdeaaa1a
 +
 +sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 +
-+from remitwatch import story  # noqa: E402
-+from tests import ema_fixtures as F  # noqa: E402
-+from tests.test_audit_money_rules import OTHER, SP_PAID, _paid_line, _short_gaps, kind  # noqa: E402,F401
-+from tests.test_audit_more_short_payments import (EXC_RATE, LES, LES_CHARGE, _day, _first, _key, _rate as _payer_rate, _rates,  # noqa: E402
-+                                                  _second, _short, _visit)
-+from tests.test_detect_second_payer_more import _env, late, patient_paid, w  # noqa: E402,F401
-+from tests.test_ema_wiring import adj, charge, pay, remit  # noqa: E402
-+from tests.test_plan_rates import many, visit  # noqa: E402
-+from tests.test_selfcheck import add_item  # noqa: E402
-+from tests.test_sizes_and_rates import World  # noqa: E402
++from remitwatch import ema_checks as ec  # noqa: E402
++from tests import ema_fixtures as F, test_ema_wiring as TW  # noqa: E402
++from tests.test_left_on_table import KINDS, _ema_world, _load, ema_env  # noqa: E402,F401
 +
-+D = dt.date
 +P = F.PAYERS
-+SVC, TODAY = "2026-03-02", "2026-05-20"
-+BCBS, CIGNA = "BLUE CROSS TEST", "CIGNA TEST PLAN"
-+SHORT = "signal = 'UNDERPAID_VS_OWN_RATE' AND COALESCE(stale, 0) = 0"
++LINK = F.link_no(3)
++SVC, AFTER = dt.date(2026, 3, 2), 100
 +
 +
-+# ============================================================================================ the lists: the cutoffs
-+@pytest.mark.parametrize("store_kind", ["file", "compact"])
-+@pytest.mark.parametrize("usual,allowed,short", [
-+    ("94.00", "90.00", 400),        # 4.3 percent: under the 5 percent of before
-+    ("94.00", "91.18", 282),        # 3 percent to the cent
-+    ("94.00", "91.19", None),       # under it
-+    ("25.00", "23.80", 120),        # 4.8 percent and $1.20: under the $2 of before too
-+    ("25.00", "24.00", 100),        # $1 to the cent
-+    ("25.00", "24.01", None),       # 99 cents: rounding
-+    ("25.00", "22.50", 250),        # what the lists held before
-+])
-+def test_a_payment_three_percent_and_a_dollar_short_is_listed(tmp_path, store_kind, usual, allowed, short):
-+    """Forty visits allowed the payer's usual amount and one allowed less: an item of the difference from 3 percent and $1 of
-+    it, none under either."""
-+    w = World(tmp_path, store_kind)
-+    w.remit(many(100, 40, "99213", "156.00", usual) + [visit(1, "99213", "156.00", allowed)], "20260415")
-+    w.run(TODAY)
-+    got = [(r["patient_control_number"], r["shortfall_cents"], r["expected_cents"], r["work_state"]) for r in w.rows(SHORT)]
-+    assert got == ([("CB0000001C017", short, round(float(usual) * 100), "work_now")] if short else []), got
++def _rows(*, reason: str = "CO-16", amount: float, charge: float, cpt: str = "J3301", status: str = "Payment Pending",
++          paid=(), extra=()) -> list[dict]:
++    """EMA claim 3's line of `cpt`, charged `charge`: the first payer's $0 answer 30 days after the visit with its reason for
++    `amount`; paid: (dollars, days after the visit) of the same payer."""
++    kw = dict(patient=2, svc=SVC, primary=P["commercial"], status=status)
++    on = SVC + dt.timedelta(days=30)
++    rows = [TW.charge(LINK, cpt=cpt, amount=charge, payer=P["commercial"], **kw),
++            TW.adj(LINK, reason, amount, cpt=cpt, posted=on, payer=P["commercial"], **kw)]
++    rows += [TW.pay(LINK, f"PAPER-{i}", dollars, cpt=cpt, posted=SVC + dt.timedelta(days=d), payer=P["commercial"], **kw)
++             for i, (dollars, d) in enumerate(paid)]
++    return rows + list(extra)
 +
 +
-+@pytest.mark.parametrize("store_kind", ["file", "compact"])
-+def test_a_plans_own_price_three_to_five_percent_lower_is_never_a_short_payment(tmp_path, store_kind):
-+    """An employer plan allows 99213 at $90.50 (twenty-five visits) and 99214 at $125.50 (twelve), where its payer's other plans
-+    allow $94.00 and $130.00: 3.7 and 3.5 percent lower, the plan's own prices. None of those visits is an item. One of its
-+    visits allowed $86.80 is short of the plan's own $90.50, never of the $94.00."""
-+    w = World(tmp_path, store_kind)
-+    own = dict(group="TESTGRP77")
-+    w.remit(many(100, 40, "99213", "156.00", "94.00") + many(200, 40, "99214", "220.00", "130.00")
-+            + many(300, 25, "99213", "156.00", "90.50", **own) + many(400, 12, "99214", "220.00", "125.50", **own)
-+            + [visit(1, "99213", "156.00", "86.80", **own)], "20260415")
-+    w.run(TODAY)
-+    got = [(r["patient_control_number"], r["shortfall_cents"], r["expected_cents"]) for r in w.rows(SHORT)]
-+    assert got == [("CB0000001C017", 370, 9050)], got
++def _items(s, rate=None) -> list[dict]:
++    return [i for i in ec.ema_denials(s.conn, today=(SVC + dt.timedelta(days=AFTER)).isoformat(), rate=rate)
++            if i["key_parts"][0] == LINK]
 +
 +
-+# ==================================================================================== the lists: paid elsewhere, or not
-+def _rate(w, code="99213", amount=150, allowed=94.0, n=30, start=400) -> None:
-+    """Blue Cross's usual amount for a code: n visits of other patients allowed it."""
-+    remit(w.s, trace=F.check_no(start), paid_on="2026-02-20", payer=BCBS, claims=[
-+        {"pcn": F.claim_id(start + i), "last": f"OTHERPT{i:02d}", "first": "GAMMA", "member": f"MEMBER9{i:05d}",
-+         "lines": [("2026-02-10", code, amount, allowed, [("CO", "45", amount - allowed)], {"allowed_cents": round(allowed * 100)})]}
-+        for i in range(n)])
++def _world(tmp_path, kind, rows, rate=None, ar_rows=None):
++    s, lg = _ema_world(tmp_path, kind)
++    try:
++        _load(s, lg, tmp_path, SVC, rows, ar_rows)
++        return _items(s, rate)
++    finally:
++        lg.close()
++        s.close()
 +
 +
-+def _claim(lines, status="1", **kw) -> dict:
-+    return {"pcn": F.claim_id(8), "last": "SAMPLE", "first": "DELTA", "status": status, "lines": lines, **kw}
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("cents,listed", [(499, True), (250, True), (101, True), (100, False), (60, False)])
++def test_a_small_drug_the_payer_refused_whole_is_listed_from_a_dollar(tmp_path, kind, ema_env, cents, listed):
++    """One unit of a drug, refused whole (CO-16), no remittance on file. Under $5 it was on no list. A line charged $1 or less
++    is a token charge (a report of a service, never money), so it stays off."""
++    got = _world(tmp_path, kind, _rows(amount=cents / 100, charge=cents / 100), rate=lambda g, c, y: 5_000)
++    assert [(i["signal"], i["carc"], i["expected_cents"]) for i in got] == ([("EMA_DENIED", "16", cents)] if listed else []), got
 +
 +
-+def _line(paid, allowed, left, code="99213", amount=150):
-+    """One service: paid, the rest of the allowed amount the patient's coinsurance, what is over it written down."""
-+    adjs = [("CO", "45", amount - allowed)] + ([("PR", "2", left)] if left else [])
-+    return (SVC, code, amount, paid, adjs, {"allowed_cents": round(allowed * 100)})
-+
-+
-+def _blue_cross(w, lines=None, *, paid_on="2026-04-01", check=108, status="1") -> None:
-+    """Blue Cross allowed the visit $90.00 where it usually allows $94.00: $72.00 paid, $18.00 left to the patient."""
-+    remit(w.s, trace=F.check_no(check), paid_on=paid_on, payer=BCBS, status=status,
-+          claims=[_claim(lines or [_line(72, 90, 18)], status)])
-+
-+
-+def _ema(*, down, patient=None, second=None) -> list:
-+    """EMA's claim for the visit: Blue Cross's $72.00 under its check, a write-down, what the patient paid, and what a second
-+    insurer paid on a check no 835 carries."""
-+    kk = dict(patient=2, primary=P["bcbs"], secondary=CIGNA)
-+    rows = [charge(F.link_no(8), amount=150, svc=D(2026, 3, 2), **kk),
-+            pay(F.link_no(8), F.check_no(108), 72, svc=D(2026, 3, 2), posted=D(2026, 4, 3), **kk),
-+            adj(F.link_no(8), "CO-45", down, svc=D(2026, 3, 2), posted=D(2026, 4, 3), contractual=True, **kk)]
-+    if patient:
-+        rows.append(patient_paid(8, patient * 100, on_link=True, primary=P["bcbs"], secondary=CIGNA))
-+    if second:
-+        rows.append(pay(F.link_no(8), "PAPER-8", second, svc=D(2026, 3, 2), posted=D(2026, 4, 28), payer=CIGNA, **kk))
-+    return rows
-+
-+
-+def _cigna(w, paid, lines=None, *, paid_on="2026-04-25", check=208) -> None:
-+    """Cigna's 835 as the second payer."""
-+    remit(w.s, trace=F.check_no(check), paid_on=paid_on, payer=CIGNA, status="2",
-+          claims=[_claim(lines or [(SVC, "99213", 150, paid, [("OA", "23", 150 - paid)])], "2")])
-+
-+
-+ELSEWHERE = {
-+    # case: (what else is on file, the item's state and rule)
-+    "nothing_else": ("work_now", "open"),
-+    "a_second_insurer_paid_the_rest": ("done", "paid_in_full_835s"),
-+    "a_second_insurer_paid_only_its_share": ("work_now", "open"),
-+    "the_patient_paid_the_rest_in_ema": ("done", "paid_in_full_ema"),
-+    "a_second_insurer_paid_the_rest_in_ema_alone": ("done", "rebilled_paid"),
-+    "a_second_insurer_paid_only_its_share_in_ema_alone": ("work_now", "open"),
-+    "ema_wrote_the_rest_down": ("work_now", "open"),
-+}
-+
-+
-+@pytest.mark.parametrize("case", sorted(ELSEWHERE))
-+def test_a_short_payment_is_work_only_where_nothing_else_paid_the_rest(w, case):
-+    """Blue Cross allowed $90.00 of its usual $94.00, 4.3 percent short. The $4.00 is work, unless a second insurer or the
-+    patient paid it: Cigna's 835 with $22.00 (the $18.00 left and the $4.00), or EMA's line with $94.00 from insurance and the
-+    patient and no balance. Cigna's $18.00 alone (on its 835, or in EMA with the $4.00 written down), or the patient's, leaves
-+    it owed: EMA's $0 balance is the write-down's."""
-+    _rate(w)
-+    _blue_cross(w)
-+    if case.startswith("a_second_insurer_paid_the_rest") and "ema" not in case:
-+        _cigna(w, 22)
-+    elif case == "a_second_insurer_paid_only_its_share":
-+        _cigna(w, 18)
-+    rows = {"the_patient_paid_the_rest_in_ema": lambda: _ema(down=56, patient=22),
-+            "a_second_insurer_paid_the_rest_in_ema_alone": lambda: _ema(down=56, second=22),
-+            "a_second_insurer_paid_only_its_share_in_ema_alone": lambda: _ema(down=60, second=18),
-+            "ema_wrote_the_rest_down": lambda: _ema(down=60, patient=18)}.get(case)
-+    w.load((rows() if rows else []) + [late(D(2026, 5, 19))])
-+    w.run(TODAY)
-+    got = w.items(SHORT + " AND patient_control_number = ?", F.claim_id(8))
-+    assert [(x["work_state"], x["state_rule"], x["shortfall_cents"]) for x in got] == [ELSEWHERE[case] + (400,)], (case, [
-+        (x["signal"], x["work_state"], x["state_rule"], x["shortfall_cents"]) for x in got])
-+    if case == "a_second_insurer_paid_the_rest":
-+        said = story.explain(w.conn, got[0]["finding_id"], today=TODAY)["verdict"]["sentence"]
-+        assert "Paid in full" in said and "$72.00" in said and "$22.00" in said and "together" in said, said
-+
-+
-+@pytest.mark.parametrize("other,left", [(98, 400), (102, None)], ids=["the_other_line_in_full", "the_other_line_made_it_up"])
-+def test_a_line_paid_in_full_never_hides_a_short_one_of_the_same_code(w, other, left):
-+    """Two specimens of 88305 on one claim: Blue Cross allowed one $94.00 of its usual $98.00 and the other in full, and Cigna
-+    paid each line's share. The money on the other line is not this line's, and $192.00 of $196.00 is not paid in full: the
-+    $4.00 is still owed. (A tolerance of 5 percent over both lines closed it: "not short".) With $102.00 allowed on the other
-+    line the payer spread the $196.00 unevenly, and nothing is short."""
-+    _rate(w, code="88305", amount=200, allowed=98.0)
-+    _blue_cross(w, [_line(75.2, 94, 18.8, "88305", 200), _line(other * 0.8, other, other * 0.2, "88305", 200)])
-+    _cigna(w, 0, [(SVC, "88305", 200, 18.8, [("OA", "23", 181.2)]), (SVC, "88305", 200, other * 0.2, [("OA", "23", 200 - other * 0.2)])])
-+    w.load([late(D(2026, 5, 19))])
-+    w.run(TODAY)
-+    got = [(x["work_state"], x["shortfall_cents"]) for x in w.items(
-+        SHORT + " AND patient_control_number = ? AND work_state = 'work_now'", F.claim_id(8))]
-+    assert got == ([("work_now", left)] if left else []), got
-+
-+
-+@pytest.mark.parametrize("case", ["paid_later", "paid_again_after_a_reversal", "taken_back"])
-+def test_a_short_payment_the_payer_answered_again_is_no_longer_short(w, case):
-+    """Blue Cross pays the $4.00 on a later 835; or reverses its answer and answers again at $94.00; or takes the payment back.
-+    Nothing is short any more in the first two, and a payment taken back is a takeback, never a short payment."""
-+    _rate(w)
-+    _blue_cross(w)
-+    w.load([late(D(2026, 5, 19))])
-+    w.run("2026-04-10")
-+    assert [(x["work_state"], x["shortfall_cents"]) for x in w.items(SHORT)] == [("work_now", 400)]
-+    back = (SVC, "99213", -150, -72, [("CO", "45", -60), ("PR", "2", -18)], {"allowed_cents": -9000})
-+    if case == "paid_later":
-+        remit(w.s, trace=F.check_no(109), paid_on="2026-04-20", payer=BCBS,
-+              claims=[_claim([(SVC, "99213", 4, 4, [], {"allowed_cents": 400})])])
-+    else:
-+        remit(w.s, trace=F.check_no(109), paid_on="2026-04-20", payer=BCBS, claims=[_claim([back], "22")] + (
-+            [_claim([_line(76, 94, 18)])] if case == "paid_again_after_a_reversal" else []))
-+    w.run(TODAY)
-+    left = [(x["work_state"], x["state_rule"], x["shortfall_cents"]) for x in w.items(SHORT + " AND work_state = 'work_now'")]
-+    assert left == [], (case, left)
-+
-+
-+@pytest.mark.parametrize("case", ["topped_up_part_of_the_way", "topped_up_part_of_the_way_and_posted_in_ema",
-+                                  "answered_again_still_short"])
-+def test_what_a_later_payment_still_leaves_short_stays_listed(w, case):
-+    """Blue Cross allowed $80.00 of its usual $94.00, then $10.00 more; or reversed its answer and allowed $90.00. $4.00 is still
-+    missing, 4.3 percent: it stays work, at the $4.00. (Within 5 percent of the usual amount it was closed as paid in full; and
-+    the $10.00 that had already brought the item down to $4.00 was counted a second time, as the payment of those $4.00.)"""
-+    _rate(w)
-+    _blue_cross(w, [_line(64, 80, 16)])
-+    rows = []
-+    if case.startswith("topped_up"):
-+        remit(w.s, trace=F.check_no(109), paid_on="2026-04-20", payer=BCBS,
-+              claims=[_claim([(SVC, "99213", 10, 10, [], {"allowed_cents": 1000})])])
-+        if case.endswith("ema"):
-+            kk = dict(svc=D(2026, 3, 2), patient=2, primary=P["bcbs"])
-+            rows = [charge(F.link_no(8), amount=150, **kk), pay(F.link_no(8), F.check_no(108), 64, posted=D(2026, 4, 3), **kk),
-+                    adj(F.link_no(8), "CO-45", 60, posted=D(2026, 4, 3), contractual=True, **kk),
-+                    pay(F.link_no(8), F.check_no(109), 10, posted=D(2026, 4, 22), **kk)]
-+    else:
-+        back = (SVC, "99213", -150, -64, [("CO", "45", -70), ("PR", "2", -16)], {"allowed_cents": -8000})
-+        remit(w.s, trace=F.check_no(109), paid_on="2026-04-20", payer=BCBS, claims=[_claim([back], "22"), _claim([_line(72, 90, 18)])])
-+    w.load(rows + [late(D(2026, 5, 19))])
-+    w.run(TODAY)
-+    got = [(x["work_state"], x["state_rule"], x["shortfall_cents"]) for x in w.items(SHORT + " AND work_state != 'expired'")
-+           if x["patient_control_number"] == F.claim_id(8) and x["status"] == "open"]
-+    assert got == [("work_now", "open", 400)], (case, got)
-+
-+
-+# ====================================================================================== the weekly check (the self-audit)
-+@pytest.mark.parametrize("usual,allowed,gap", [(94, 90, 400), (94, 91.18, 282), (94, 91.19, 0), (25, 23.8, 120), (25, 24, 100),
-+                                               (25, 24.01, 0)])
-+def test_the_weekly_check_counts_the_same_short_payments_the_lists_hold(kind, usual, allowed, gap):
-+    """Sixty visits allowed the payer's usual amount and one, on no list, allowed less: counted from 3 percent and $1 of it, as
-+    the lists hold them. (It counted from $2, so a $1.20 short payment nobody listed was never missed.)"""
-+    c = kind.conn
-+    _payer_rate(c, "99213", usual, 60, start=400)
-+    _visit(c, 31, "99213", allowed)
-+    _r, lines, _w = _short(kind)
-+    assert lines == ([(_key(31, "99213"), gap)] if gap else []), lines
-+
-+
-+OWN = dict(group="BIG001")          # an employer that pays by a price list of its own
-+
-+
-+def _own_list(c) -> None:
-+    """The payer's rates ($94 for 99213, $130 for 99214, $70 for 17000, eighty lines each) and an employer group of its that
-+    pays 99213 $90 and 99214 $125 (six visits each, under a tenth of the payer's lines: no schedule of the payer's own)."""
-+    for i, (code, usual) in enumerate((("99213", 94), ("99214", 130), ("17000", 70))):
-+        _payer_rate(c, code, usual, 80, start=400 + 100 * i)
-+    for i, (code, price) in enumerate((("99213", 90), ("99214", 125))):
-+        for n in range(6):
-+            _visit(c, 700 + 10 * i + n, code, price, **OWN)
-+
-+
-+@pytest.mark.parametrize("case", ["no_item_holds_it", "an_item_holds_it", "past_its_window"])
-+def test_a_line_of_a_plan_with_a_price_list_of_its_own_is_counted_apart(kind, case):
-+    """An employer pays 99213 $90 and 99214 $125, where its payer's other plans pay $94 and $130: a price list of its own, so
-+    none of those visits is short. Its one 17000 is allowed $56 where the others pay $70. Nothing on file says what this
-+    employer pays for 17000, so nothing proves it $14 short: counted apart, with its words, and no longer once its window has
-+    closed. Where an item holds the line, it is on a list like any other."""
-+    c = kind.conn
-+    _own_list(c)
-+    lk = _visit(c, 31, "17000", 56, **OWN)
-+    if case == "an_item_holds_it":
-+        add_item(c, "a" * 24, signal="UNDERPAID_VS_OWN_RATE", category="underpayment", patient_control_number="ZZ00T0031C001",
-+                 service_date="2026-04-01", procedure_code="17000", line_key=lk, paid_cents=5600, expected_cents=7000,
-+                 shortfall_cents=1400, payer_group="Testcare Health")
-+    r, lines, words = _short(kind, **({"today": "2029-06-01"} if case == "past_its_window" else {}))
-+    assert (r["gap_n"], lines) == (0, []), (case, lines)
-+    apart = (r.get("own_prices_n") or 0, r.get("own_prices_cents") or 0)
-+    assert (apart, r["listed_n"]) == {"no_item_holds_it": ((1, 1400), 0), "an_item_holds_it": ((0, 0), 1),
-+                                      "past_its_window": ((0, 0), 0)}[case], (case, r)
-+    said = ("1 line of a plan that pays by a price list of its own: up to $14 below what the payer's other plans pay. Nothing on "
-+            "file proves that plan pays more for the code: not counted.")
-+    assert (said in words) == (case == "no_item_holds_it"), words
-+
-+
-+@pytest.mark.parametrize("prices,own,apart", [
-+    ((("99213", 90, 7), ("99214", 125, 3)), True, 1),       # ten lines at prices of its own, on two codes
-+    ((("99213", 90, 6), ("99214", 125, 3)), False, 0),      # nine are too few to call it a list
-+    ((("99213", 90, 12),), False, 0),                       # one code is that code's price, not a list
-+    ((("99213", 90, 6), ("99214", 125, 3), ("99213", 94, 8)), False, 6),    # half of its lines are paid as its payer's others:
-+                                                                            # two prices for 99213, no list
-+], ids=["a_list", "too_few_lines", "one_code", "half_at_the_payers_rate"])
-+def test_what_makes_a_price_list_of_a_plans_own(kind, prices, own, apart):
-+    """Ten or more clean lines of its other codes, six in ten of them at another price than the payer's usual one, on two codes or
-+    more. Anything less proves no list of the plan's own: its 17000 allowed $56 is $14 short of the payer's $70. (The short
-+    line's own code is no evidence: with one other code at a price of its own, the 17000 made the second.)"""
-+    c = kind.conn
-+    for i, (code, usual) in enumerate((("99213", 94), ("99214", 130), ("17000", 70))):
-+        _payer_rate(c, code, usual, 60, start=400 + 100 * i)
-+    n = 700
-+    for code, price, many_ in prices:
-+        for _i in range(many_):
-+            n += 1
-+            _visit(c, n, code, price, **OWN)
-+    _visit(c, 31, "17000", 56, **OWN)
-+    r, lines, _w = _short(kind)
-+    assert lines == ([] if own else [(_key(31, "17000"), 1400)]), lines
-+    assert (r.get("own_prices_n") or 0) == apart, r
-+
-+
-+@pytest.mark.parametrize("allowed,apart", [(90, True), (76.5, True), (89, False)], ids=["the_price", "85_percent_of_it", "another"])
-+def test_exactly_another_such_plans_price_is_a_price(kind, allowed, apart):
-+    """An employer the store has seen once was allowed $90.00 for 99213, to the cent what the employer with a price list of its
-+    own pays, or a nurse practitioner's 85 percent of it: priced on that list, under a number too new to tell. Counted apart.
-+    One allowed $89.00 is $5 short of the payer's $94."""
-+    c = kind.conn
-+    _own_list(c)
-+    _visit(c, 31, "99213", allowed, group="NEW002")
-+    r, lines, _w = _short(kind)
-+    assert lines == ([] if apart else [(_key(31, "99213"), 500)]), lines
-+    assert (r.get("own_prices_n") or 0) == (1 if apart else 0), r
-+
-+
-+def test_a_plans_later_procedures_show_its_price_too(kind):
-+    """An employer's smaller excision was the claim's only procedure once, allowed $160 (the payer's usual amount is $200), and
-+    its second procedure twice, allowed $80: the half of $160. Three lines show the employer's $160: nothing is short. One more,
-+    allowed $140 as the only procedure, is $20 short of the employer's price, never $60 short of the payer's."""
-+    c = kind.conn
-+    _rates(c)
-+    _visit(c, 31, LES, 160, charge=LES_CHARGE, **OWN)
-+    for n in (32, 33, 34):
-+        _day(c, n, [_first(), _second(80)], **OWN)
-+    _visit(c, 35, LES, 140, charge=LES_CHARGE, **OWN)
-+    _r, lines, _w = _short(kind)
-+    assert lines == [(_key(35, LES), 2000)], lines
-+
-+
-+@pytest.mark.parametrize("low,apart", [(6, True), (3, False), (2, False)], ids=["one_in_four", "a_repeated_mistake", "two"])
-+def test_a_contract_class_paid_at_two_prices_is_counted_apart(kind, low, apart):
-+    """A plan's contract class (REF*CE) pays 88305 $98 on eighteen lines and $64 on six more, one line in four: two prices, and
-+    nothing on file proves the $64 short. On three of twenty-one, or two of twenty, the same $64 is a mistake made more than
-+    once: each is $34 short."""
-+    c = kind.conn
-+    _payer_rate(c, "88305", 98, 60, start=400)
-+    keys = [_visit(c, 600 + i, "88305", 98) for i in range(18)] + [_visit(c, 31 + i, "88305", 64) for i in range(low)]
-+    c.executemany("UPDATE claims SET contract_class = 'TESTCLASS7' WHERE claim_key = (SELECT claim_key FROM lines WHERE line_key = ?)",
-+                  [(k,) for k in keys])
-+    c.commit()
-+    r, lines, _w = _short(kind)
-+    assert lines == ([] if apart else [(_key(31 + i, "88305"), 3400) for i in range(low)]), lines
-+    assert (r.get("own_prices_n") or 0, r.get("own_prices_cents") or 0) == ((low, low * 3400) if apart else (0, 0)), r
-+
-+
-+@pytest.mark.parametrize("case,gap", [("nobody", 400), ("their_share", 400), ("the_rest_too", 0), ("two_lines", 400),
-+                                      ("taken_back", 400)])
-+def test_the_weekly_check_never_counts_a_line_the_other_payers_paid_up(kind, case, gap):
-+    """Testcare allowed a visit $90 of its usual $94 and paid $72. Another payer that then paid $22 (the $18 left to it and the
-+    $4) paid the rest: nothing is missed. One that paid its $18 did not; nor one whose $22 came back; nor one that paid $22 on a
-+    claim whose code Testcare answered on two lines, where the money may be the other line's."""
-+    c = kind.conn
-+    _payer_rate(c, "99213", 94, 60, start=400)
-+    share = [("CO", "45", 60), ("PR", "2", 18)]
-+    _paid_line(c, 31, 72, share, allowed=90)
-+    if case == "two_lines":
-+        _paid_line(c, 31, 75.2, [("CO", "45", 56), ("PR", "2", 18.8)], allowed=94)
-+    if case != "nobody":
-+        paid = 18 if case == "their_share" else 22
-+        _paid_line(c, 31, paid, [("OA", "23", 150 - paid)], allowed=90, status="2", payer=OTHER, paid_on="2026-05-02")
-+        if case == "taken_back":
-+            _paid_line(c, 31, -paid, [("OA", "23", paid - 150)], allowed=-90, charge=-150, status="22", payer=OTHER,
-+                       paid_on="2026-05-10")
-+    got, lines = _short_gaps(kind)
-+    assert lines == ([(_key(31, "99213"), gap)] if gap else []), (case, lines)
-+    assert got == ((1, gap) if gap else (0, 0)), (case, got)
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("refused,balance,rate,want", [
++    (2.40, 0, 7_000, 240),          # $2.40 refused and the rest written down: $2.40, never the visit's $70
++    (2.40, 147.60, 7_000, 7_000),   # $2.40 refused and $147.60 still open with the payer: the visit's $70, as before
++    (2.40, 30, 7_000, 3_000),       # ... and $30 still open: no more than that
++    (150, 0, 7_000, 7_000),         # refused whole: the visit's $70
++    (0.90, 0, 7_000, None),         # 90 cents is rounding
++], ids=["the_rest_written_down", "the_rest_still_open", "part_still_open", "refused_whole", "rounding"])
++def test_a_denial_is_worth_what_was_refused_or_is_still_open_never_more(tmp_path, kind, ema_env, refused, balance, rate, want):
++    """A $150 visit with one reason of the payer's on it. The size is the payer's usual rate, but never more than the larger of
++    what the reason took and what EMA still holds open."""
++    rest = round(150 - refused - balance, 2)
++    kw = dict(patient=2, svc=SVC, primary=P["commercial"], status="Payment Pending")
++    extra = [TW.adj(LINK, "CO-45", rest, cpt="99213", posted=SVC + dt.timedelta(days=30), contractual=True, payer=P["commercial"],
++                    **kw)] if rest > 0 else []
++    got = _world(tmp_path, kind, _rows(amount=refused, charge=150, cpt="99213", extra=extra), rate=lambda g, c, y: rate)
++    assert [i["expected_cents"] for i in got] == ([want] if want else []), got
