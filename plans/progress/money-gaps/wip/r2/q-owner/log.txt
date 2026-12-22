@@ -1,3 +1,57 @@
+02379efe10e38aaf46d75538f8ecb6f8580c1937 af3821273f26272a5b82ca1c2608234d2f3a5974
+The type of a new argument, named with what the module has [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+af3821273f26272a5b82ca1c2608234d2f3a5974 12284ba598bd7ea466215a61f5bc195ef1e00168
+A resend the first payer denied never drops the bill a person sent to the second payer [skip ci]
+
+A biller marks a bill the first payer put wholly on the patient as sent to the second payer, and the first payer then denies a
+copy of the claim (missing information, CO-16). The biller's item left every list, with its follow-up day, though the second payer
+had not answered. That claim is with the second payer: the item stays the biller's, waits, and comes back on its day.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+12284ba598bd7ea466215a61f5bc195ef1e00168 edbe428ae37e8f95b32d32e57a99d1d5b20a95aa 79876ab9759adecabeaa74d054128c30de3264fb
+Merge q-cuts: one condition less in the archive rules [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+edbe428ae37e8f95b32d32e57a99d1d5b20a95aa 7dcfb4575a21495974fdf0ead43f3c399f1f1286 91fe68ecdafca156084bdf680db91c1c43c5ab2e
+Merge q-short: a second payment that takes the patient's share off too leaves that share with the patient [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+79876ab9759adecabeaa74d054128c30de3264fb deee6dc03f90ff2610a0886cb7a963dcefecbf78
+Archive rules: one condition less where a cut is not closed by its twin line (answers 89d17140) [skip ci]
+
+A biller sees no change. detect.is_surgical already leaves add-on codes out, so the second test of the code was not needed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+91fe68ecdafca156084bdf680db91c1c43c5ab2e 582853ba114b5c16229f54e3063e97c13c0be257
+A second payment that takes the patient's share off too leaves that share with the patient, and a second plan's own price pays nothing [skip ci]
+
+Two answers of one visit were read wrong.
+
+1. The payer allowed $40.00 and left $8.00 of it to the patient, then paid $5.00 more and took off all it had allowed before (reason
+   23 for $40.00). The patient's $8.00 still stand, so it allowed $45.00 in all. The item now asks for the $45.00 still missing of the
+   usual $90.00; since 3cc218ff it asked for $50.00.
+2. The second plan of a couple, with the same payer, can answer as if it paid first: it pays the patient's share and names the
+   usual amount as its own allowed amount. The first plan's short payment closed on that as "paid at the usual rate", though only
+   the patient's share had come. Now only the money beyond what the first plan had allowed counts, so the item stays listed.
+
+The weekly check reads both the same way, by its own count. Tests, on both store kinds, on the lists and in the weekly check: an answer
+that takes the share off too (short of the usual amount, and at it), and a second plan that names a price of its own.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 7dcfb4575a21495974fdf0ead43f3c399f1f1286 610820b5f3cb77b0e1b7af61e7bba0e32e30ff53 9fccdee26c08865041abfd5708d080878d2f0d3e
 Merge q-second: a payment of the whole claim is no answer with $0 [skip ci]
 
@@ -86,6 +140,12 @@ On a bill a biller already sent to the second insurer, two of its answers to the
 since 2458c559 (findings D3 and D2). When it paid, the biller's item left every list until EMA posted the payment: it now stays on
 Work now until then, and closes as Paid with what arrived. When it put the claim on the patient, the item said to work the answer:
 it now says to bill the patient, as it already did for an answer with service lines.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+582853ba114b5c16229f54e3063e97c13c0be257 9ca355c1c08ac48477b6adfb81d2d3bdd8e043ae a8a71d8e525142d44b94261e4ad1804d8773f39a
+Merge q-owner into q-short: the review's fixes so far, and a visit that makes no item is skipped in a review [skip ci]
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

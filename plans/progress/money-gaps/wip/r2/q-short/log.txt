@@ -1,6 +1,0 @@
-582853ba114b5c16229f54e3063e97c13c0be257 9ca355c1c08ac48477b6adfb81d2d3bdd8e043ae a8a71d8e525142d44b94261e4ad1804d8773f39a
-Merge q-owner into q-short: the review's fixes so far, and a visit that makes no item is skipped in a review [skip ci]
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
-
