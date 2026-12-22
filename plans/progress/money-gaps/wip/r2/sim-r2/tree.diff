@@ -32,7 +32,7 @@ index 1b7b5f11729d4f6c0642c2ac952a7d43835b00f7..3609e089740d86e8ca54c39b1b42ad0b
  Rules that keep the two modes equal: a file keeps its own name and date when it is ingested, the most common rate of a group does not depend on the order files were read in (`usual_amount`), and when a payer sends the same payment twice the copy from the newer file wins.
  
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b785cce3e3f 100644
+index b30599cbf1833b87c02c12735e01a6388a3fba73..38e4bc4d9feda40a63f248e3c23b2eb708b7a533 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
 @@ -188,7 +188,8 @@ with how many claims and how many dollars), when nothing answers it:
@@ -190,7 +190,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  listed all the same, marked written off in EMA (no more than its charge, and not when the patient paid it; it is also
  under "Work what EMA wrote off"); none of the statuses in the practice's exports so far says that. A claim known only
  from the Claim & Claim Status report is listed too. With names shown, each shows the patient and the member ID from
-@@ -458,10 +571,41 @@ A sweep of every listed item found items already worked or settled that the rule
+@@ -458,10 +571,44 @@ A sweep of every listed item found items already worked or settled that the rule
    line the A/R shows back on another coverage is "never billed" again. Once every window has closed (the second payer's
    own limit for the claim included), such a follow-up, a rejected claim or a new answer nobody sent is lost to the
    deadline, as any follow-up is, on the later of the two days.
@@ -198,7 +198,10 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
 +  listed. EMA's charge postings show that, never its status alone. The share is counted with its dollars (meta ema:wiring,
 +  snb_ema_voided). When EMA entered the claim again and moved the first payer's payment to it (the same patient, date and
 +  code, or the code the payer paid), the share is listed on the new claim, once. Its step says to bill the new claim, and
-+  Open in EMA opens that one. The second payer's answer on the new claim settles it. An item a person billed stays theirs.
++  Open in EMA opens that one. Its drawer shows the new claim's postings and balance; the claim EMA voided is one row apart,
++  named so and never counted. What the patient paid for that date and code comes off the share on the new claim, also when
++  EMA posted the payment with no claim number, before the void or after it. The second payer's answer on the new claim
++  settles it. An item a person billed stays theirs.
  - An 837 to the second payer dated up to three days before the first payer's answer (an ERA is posted before the payment
    date it carries), or whose claim names the first payer's answer in its coordination of benefits, is the second payer's
    bill. If the first payer answered again after it and the patient's share changed by more than $1, the item says to send
@@ -232,7 +235,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  - A second payer with nothing on file is not "never billed" before the practice's usual time to bill it has passed (Dec
    11, 2026). EMA sends the second claim when it posts the first payer's payment, most often within days. For 30 days after
    the first payer's payment the item waits. The wait counts from the first payer's first answer that left the share: a
-@@ -596,7 +740,8 @@ A sweep of every listed item found items already worked or settled that the rule
+@@ -596,7 +743,8 @@ A sweep of every listed item found items already worked or settled that the rule
    back as a follow-up. EMA keeps one total of each reason for a line, so when two answers each carried a CO-45 (the
    denial priced by the payer, and the paid lesion), EMA's CO-45 runs from the day it posted the first to the day it posted
    the second: that total is still the answers' own, and no work. A contractual adjustment on another day, or of more than
@@ -242,7 +245,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  
  ### Payments EMA posted short (the judge read of Dec 11, 2026)
  
-@@ -630,6 +775,90 @@ is under way, and its answer may be a refund instead of a posting. A person's Se
+@@ -630,6 +778,90 @@ is under way, and its answer may be a refund instead of a posting. A person's Se
  works what the person sent. A Sent the person then set back to To do ends nothing: To do shows the check again, and a
  Started after that keeps it. Only a Sent after the To do (or a fax sent through the app after it) ends the check again.
  
@@ -333,7 +336,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  ### Skin substitutes (the label, and the owner's policy)
  
  Every item that involves a skin substitute carries a quiet "Skin substitute" label beside its code: first on the Work row's
-@@ -655,7 +884,7 @@ The owner's policy of Nov 28, 2026, when turned on: skin substitutes are not pur
+@@ -655,7 +887,7 @@ The owner's policy of Nov 28, 2026, when turned on: skin substitutes are not pur
  The rules apply it at every analysis. An item is set aside when its money is a skin substitute product's (HCPCS Q4100 to Q4999 or A2000 to A2999; never
  Q40xx casting supplies or C9xxx codes), or an application code's (15271 to 15278) on a bill that carries a product on the
  same day, and its work is getting money back: a denial, a short payment, a rate pattern on products only. These stay where
@@ -342,7 +345,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  patient), an item someone started, sent, let go or faxed, an item someone worked or decided in EMA (an appeal or a
  corrected claim sent, a call, a billing note, a follow-up date, a decision not to appeal), and an item already done or
  expired (one lost to its deadline before stays lost).
-@@ -703,7 +932,13 @@ A row past its own deadline and the payer's own limit but still open under a lat
+@@ -703,7 +935,13 @@ A row past its own deadline and the payer's own limit but still open under a lat
  claim, a dispute) shows that window's last day in the Due column ("Reopen by Dec 18", marked late). Every count dates it by the last
  day any of its windows stays open: "Closes in 7 days", "Due soonest", at risk in the next 14 days, and never among the
  closed windows before that day passes. With two later windows, the row shows the last day the counts use and names the
@@ -357,7 +360,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  
  ### The flags and the likeliest wins (the owner's orders of Dec 8, 2026)
  
-@@ -798,7 +1033,12 @@ reason, with what is still inside a window; it is never also counted as given up
+@@ -798,7 +1036,12 @@ reason, with what is still inside a window; it is never also counted as given up
  closes it as a person's decision in EMA, not the owner's policy. The keywords decide this, never the AI. Words that only
  state a fact about the payer ("no appeal rights", "not appealable"), work not done yet ("not yet appealed", "for now"), or
  work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read;
@@ -371,7 +374,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  Where the AI reads the notes, it can keep such a note on Work now (when it reads more in it), never take one off on its
  own reading. A note read before Dec 3, 2026 is read by a person first, until the next A/R reads it again. Reopen in its
  panel puts it back as To do; a payer's answer, a send of the claim or a newer note brings it back by itself. An item's
-@@ -876,9 +1116,11 @@ as the pages do. When the data cannot answer a question, Ask says
+@@ -876,9 +1119,11 @@ as the pages do. When the data cannot answer a question, Ask says
  so and names the page to look on. It knows the screen you are on, so "this screen" and "this item" work with an item
  open. Ask for a document ("Make a Word document of the ten largest items due this week", "an Excel sheet of Work now by
  payer", a CSV or a PDF) and a download link appears under the answer; the file is made from the same figures and kept
@@ -386,7 +389,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  
  Where no page has the figure, Ask writes its own read-only query over the store, as Claude does when it works on a copy
  of the data (the owner's decision of 7 Dec 2026: "any data you have access to, Ask should have access to"): production
-@@ -1047,7 +1289,11 @@ dropped.
+@@ -1047,7 +1292,11 @@ dropped.
    posted, or a check never posted and one EMA posted short, with both reasons kept. Money of different kinds on one
    service is two lines, each in its own row: a check EMA posted short ($110 to post) and the payer's short payment
    against its own rate ($10 to collect). So is the money of two payers: a short payment (the first payer owes more) and
@@ -399,7 +402,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
    postings also reads the payments EMA never posted (or that are too recent to check), so those dollars are never said
    twice: EMA's automatic write-off of a service the payer then paid is no money to collect, never past its window and
    never lost to timely filing; with no usual payment on file it is counted apart once, as part paid. Each line is listed,
-@@ -1067,14 +1313,22 @@ dropped.
+@@ -1067,14 +1316,22 @@ dropped.
    the patient or a next payer. Alone on a first payer's line that paid nothing and put nothing on either, they refused
    the whole line, and it counts as a denial, as detection lists it. Each unit the answer denied counts at the usual
    payment (two lesions of one code on one date are two units), and money the same answer paid on another line of the
@@ -428,7 +431,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
    on the patient or a next payer, by the 835s or by EMA's own postings), what the payer put on the patient's share (the
    835's, or what EMA's allowed amount leaves beyond the insurance money, as far as EMA left that money on the patient's
    side: paid by the patient, adjusted there or still owed) settles it with what came in, and a line whose charge EMA
-@@ -1092,7 +1346,9 @@ dropped.
+@@ -1092,7 +1349,9 @@ dropped.
    payment and its own rules. Its window runs from the payer's 835 when the check EMA posted on the day of the first
    denial, under the payer that denied, is matched exactly to an 835 that answered the service (the newer of two), as
    detection dates its item; another payer's 835 posted that day never dates it, and EMA's posting dates the line
@@ -439,7 +442,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
    claim's second payer on file, denied the share the first payer left, the line counts only up to Medicaid's own rate,
    since Medicaid owes nothing beyond it: at Medicaid's usual payment less what came in, and not at all when the first
    payer paid that much. That share is never read as the patient's there, since a Medicaid member is never billed for it.
-@@ -1112,14 +1368,32 @@ dropped.
+@@ -1112,14 +1371,32 @@ dropped.
    contradicts. Week to week it is the same line under either bill, never a new gap for changing bills. One case is a
    known fault of this version: when a person's decision holds EMA's write-off of a denial and the line's own bill was
    denied again later with nobody deciding it, the audit keeps the write-off on that service, so the newer denial is not
@@ -479,7 +482,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
    (a denial, a takeback, the payer's rate, a claim's chase, the next payer, a payment to post), never beside a current
    item of that work: a denial, or EMA's write-off of one, only when that denial came on or before the decision (or, with
    no day of the decision on file, on or before the answer its item was raised on), and a takeback only when the decision
-@@ -1131,7 +1405,103 @@ dropped.
+@@ -1131,7 +1408,103 @@ dropped.
    it is open. In a group of many payers (the self-funded plans' administrators, the Medicare supplement carriers) each
    payer has its own question, named as its 835s name it, so a G2211 EMA wrote off is held by the question of the payer
    the service's newest 835 of that group names (EMA's payer list can spell an administrator another way). With no 835
@@ -584,7 +587,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  - **Short payments.** A paid one-unit line of 2025 or later, with no modifier, below the payer's own consistent rate
    for the code that year (one amount on at least 60% of at least 8 lines) by more than $2 and 3%, at an amount the
    payer does not pay regularly (a tenth of its lines: another schedule) and that is not a known cut (a PA or NP's 85%,
-@@ -1163,30 +1533,114 @@ dropped.
+@@ -1163,30 +1536,114 @@ dropped.
    makes one. A service the payer split into pieces that share its line control number on one remittance (MA15) is
    judged by its pieces together. A shortfall the same payer made up since (paid again, a supplemental payment, or a
    later answer that allowed 99% of the rate) is no money, nor is one EMA shows paid in full by insurance and the
@@ -719,7 +722,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  - **Credits to refund or fix.** An EMA claim of 2025 or later service whose lines hold more than $1 more than they were
    owed, on the claim and on one line at least (a credit another line of the claim absorbs is a posting to fix, not money
    owed back); the surgery center's claims aside. Owed back, never money on the table (recoverable $0). Medicare's is due
-@@ -1208,14 +1662,26 @@ dropped.
+@@ -1208,14 +1665,26 @@ dropped.
    EMA's newest posting counts when it takes money back or when EMA posted its check (a second payer's recent payment
    never hides the primary's shortfall), less what a payer took back from a whole payment naming one of the bill's claims
    (the 835's PLB, which EMA applies to the claim's line) beyond what that claim's own reversals took back (a takeback
@@ -749,7 +752,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
    checks paid, is placed service by service: a service one payer paid the same amount twice while EMA holds one is
    counted apart (a possible refund, on a check EMA never posted too; a payment of another amount is a supplement, to
    post); then what the checks EMA never posted paid each service ("check never posted"), then what EMA left short on each
-@@ -1251,9 +1717,16 @@ dropped.
+@@ -1251,9 +1720,16 @@ dropped.
    deposited"), never as a line.
  - **Each check judged whole.** Then each check is judged whole, as detection's own check of unposted payments (C4) judges
    a payment: what the 835's claims under the check's number paid against EMA's insurance postings under that number. A
@@ -769,7 +772,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
    takeback EMA posted twice that the payer's own credit gave back). That last one: the payer reversed a claim and paid
    it again for less, and on that same remittance a PLB credit naming that claim alone gave the difference back, so no
    money moved (the refund the practice had already sent, applied; or the takeback deferred and recovered on a later
-@@ -1274,11 +1747,24 @@ dropped.
+@@ -1274,11 +1750,24 @@ dropped.
    reversal's own number, under no 835's number, or under another check of the payer (the payment's own, filed there by
    mistake) from the day the reversal came to 30 days after it; a person's back-out later than that is never read as
    it. A check
@@ -797,7 +800,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
    only as $0 rows (it posted none of the money there) like one EMA never posted under its number: when the payer EMA
    names on that $0 row posted the payment's claims under another number, for their amounts, from a week before to 120
    days after the payment, the payment is posted, never "posted short". Another payer's money there never counts. When
-@@ -1330,7 +1816,10 @@ dropped.
+@@ -1330,7 +1819,10 @@ dropped.
    largest stale EMA report's when it rests on Production. The total is blindness's own figure, once. The figure leaves
    them out; the words give the day of the reading. Payments EMA never posted also counts, apart, the 835 payments it cannot check against EMA's postings: too
    recent (inside three weeks of EMA's newest posting) or outside the span the Production report covers, with their
@@ -809,7 +812,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
    the table, and the recent payment is named apart until EMA's postings reach three weeks past it. A rule the audit
    could not run, or EMA's lines missing, is said with what it leaves out ("Left out of these figures, never counted as
    none: ..."), and a rule that could not run is said on Today's line too.
-@@ -1631,15 +2120,20 @@ Every day (whoever works the claims):
+@@ -1631,15 +2123,20 @@ Every day (whoever works the claims):
  1. Open the site. It opens on Today. If a yellow "Before you start" line is at the top, the numbers are behind (usually no new remittance files): tell the billing lead, then carry on.
  2. Start with Most likely to win at the top of Today: press Start and work the items in order (the likeliest wins first; a red "Closes in N days" marks one whose window closes within a week). A row with a red box (SKIN SUB, 77600 RADIATION, RADIATION, BILL THE PATIENT) is seldom worth the time: press its Let go or Billed the patient once it is dealt with, or Hide flagged to keep them out of the way. Then work the plan from the top. Step 1 is always what closes within seven days. Press its button: the Worklist opens with exactly those items, soonest first, flagged items last.
  3. Open an item. The box at the top says what happened, what to do, what you need and the date. Do it in EMA or the payer's portal, then press "Mark sent and open the next". Use "Started" for something you began and will finish later, "Let go" for something not worth pursuing, and "Lost" when the payer upholds its decision. A claim the payer never answered, or one rejected before it reached the payer, is let go or marked lost one at a time, with a note saying why. Paid is set by itself when a later remittance pays.
@@ -832,7 +835,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  5. Follow-ups appear on Today as their own step once something sent more than 30 days ago is still unpaid, counted from the day it was sent to today. While the remittances are behind they still appear, with a line saying so: check EMA or the payer's portal before asking the payer again.
  6. To look up one claim, type its claim ID (as EMA shows it; the start of it is enough) or the payer's claim number in "Find a claim" at the top. It opens every remittance the payers sent for that bill, oldest first, line by line with every adjustment and remark in words, whatever its status, plus the EMA rows; "Export every line" saves it as a spreadsheet. From an item, "See the whole claim" does the same.
  7. The category tabs (Denials, Bundling & modifiers, Downcoding, Contracts & underpayment) show the same work by category. The red number on a tab is what closes there within 7 days. On each page the boxes at the top filter the list (closes in 7 days, window open, to decide, sent, window closed); a line under "What to do" lists one kind of work, and clicking it lists those items and the reasons behind them. "Start with what closes first" opens the first item. A click on the red number opens just those items. Fees & takebacks opens on the takebacks of the last 90 days, to check against the payer's letter; "Payment fees" lists each payer that took fees, and opening one gives its letter asking for direct deposit with no fee. Send it, then press "Mark asked".
-@@ -1657,7 +2151,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+@@ -1657,7 +2154,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
  6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
     share paid back by payer, and the downcoding rate per payer over time.
  
@@ -841,7 +844,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  
  A line paid short once on a claim whose other line is in such a finding is not appealed on its own when something shows the payer priced it on that lower schedule too: it is paid the same share of its own rate as the finding's code, its code is paid the same amount on the finding's other claims, or the claim, like the finding's claims, is missing the sequestration (CO-253) the payer takes on its standard claims. The finding says which. A line whose code the payer paid in full on the finding's other claims, at an amount and share of its own, stays an appeal of its own. Such a line becomes a finding of its own code for the owner, beside the claim's finding, with its own dollars and window. Its title and its step name the claim's finding, and the claim's finding names it, so the owner asks the payer once about every line of those claims. A finding at 85 percent of the rate (a PA's or NP's rate) or at half (a second procedure that day) is about its own lines, not the claim's schedule, so a line beside it stays an appeal of its own. A line a biller already worked keeps its item.
  
-@@ -1671,7 +2165,7 @@ Each finding shows its filing date and where the window comes from. Read in the
+@@ -1671,7 +2168,7 @@ Each finding shows its filing date and where the window comes from. Read in the
  
  A claim fixed and sent again runs on a different clock from an appeal. Where the payer publishes it, the finding's date is that clock: Medicare Part B takes no corrected claims, so a clerical error (a wrong or missing modifier or code) is fixed by a reopening within one year of the remittance, information or records the claim lacked go in a redetermination within 120 days (a reopening takes no documents), and a claim returned as unprocessable (remark MA130, on the line or the claim) needs a new claim within one calendar year of the date of service; the instructions on the item say which; Humana Medicare Advantage takes a corrected claim within one year (its tip sheet counts from the original determination, its manual's filing limit from the date of service, so the earlier date is shown); Anthem Medicare Advantage within 365 days of the date of service; Humana's Kentucky Medicaid plan within 365 days of the date of service (marked not confirmed, because the remittance does not say whether the member is in the Kentucky or the Indiana plan, and Indiana's limits are shorter). For other payers the participation agreement sets the corrected-claim limit, usually counted from the date of service and often 90 days, so the finding keeps the appeal date, says so, and counts on the Data tab as resting on a window not yet confirmed. UHC Integrated Services (Wausau) is treated like UMR: UnitedHealthcare's 12 months, not confirmed for the plan itself. A participation agreement can set different periods for anything here, so treat the dates as estimates. To change a window, edit `APPEAL_RULES` or `CORRECTED_RULES` in `remitwatch/codes.py`.
  
@@ -850,7 +853,7 @@ index b30599cbf1833b87c02c12735e01a6388a3fba73..78d63a19a742116114d5030e18675b78
  
  The other way round: a denial to fix with a corrected claim (a missing modifier, a code, missing information) at a payer whose window to dispute its answer runs past its corrected-claim limit (for example a corrected claim within 90 days of the date of service, and a dispute within 12 months of the remittance; Humana Medicare Advantage takes a corrected claim within one year of the date of service and a claim dispute within 18 months of its answer). Until the corrected-claim limit passes, the item is a corrected claim as usual. After that, the payer takes no corrected claim, so the item is never sent as one: it stays on Work now until the dispute window closes, its kind of work is "Appeal with the visit note" in every list, count and export, its Due column says "Dispute by" that day (the export's "File by" is the same day), and its next step says not to send a corrected claim. A person's Started keeps the dispute, dated by the dispute window, after the next analysis too: its step, its packet, its kind of work in every list and count, the export's What to do, its File by and the fax from its panel stay the dispute's (the review of 14 Dec 2026). The same holds the other way round, for an appeal's denial a person started past its window to appeal (a corrected claim), and under the other rules that keep a denial's own work (a person's reopen, a follow-up date with nothing sent since the answer, a claim sent again unchanged, and traditional Medicare's own denial that another payer answered: its kind of work, packet, What to do and fax follow its later window too). For an item a biller files, the export's File by is the day the row's Due column shows: our target while it is open, then the payer's own limit, then a later window still open, whatever rule keeps the item on Work now (for an item let go under the owner's skin substitute policy, the last day still open); once every window has closed, the last of them. Two rows differ, by design: an item waiting on the payer with a follow-up date shows that date in its Due column, while its File by stays the day to file by; and a routine-rate review (the owner's work) is dated in the export by the first of its claims still open, which its row shows only when the Worklist is filtered by a deadline (without one, the row shows the review's own date). Where that corrected-claim limit is an estimate, not confirmed for the payer (for example a guide's example of an agreement's limit, marked "not confirmed" in the filing window), the step and the export say so: if the participation agreement allows a corrected claim later, send one instead. Where the limit on file only stands in for the participation agreement's own, which is not on file (UnitedHealthcare's and the Federal Employee Program's, marked `agreement` in `CORRECTED_RULES`: the date shown is a common 90 days), the step says that too, and asks first to check the agreement: if its limit has not passed, send the corrected claim with the fix; if it has, the dispute (the review of 11 Dec 2026). Its packet is the dispute, and "Fax it to the payer" sends it as it sends an appeal. The dispute asks the payer to reprocess the claim as billed where the note supports it; where the note shows the claim went out wrong, it asks for the change a corrected claim would have made, and if the payer takes no change that late, the item is let go. A visit with modifier 57 beside a 90-day procedure is disputed as billed where the note records the decision to operate at that visit, or with modifier 25 in place of 57 where it shows a separate problem instead. Where the item's own facts show how the line went out wrong, the dispute asks for that change, never for the line as billed (which is what the payer denied): modifier 79 added to a line denied inside another surgery's global period while a paid line of the same claim carries 79; modifier 25 in place of 57 on a visit whose same-day procedures all have a 0- or 10-day global period; modifier 25 added to a visit billed with no modifier beside a same-day procedure, or 24 for a post-op visit with no procedure that day, only where the note shows a problem unrelated to the surgery; or what a missing-information remark says the claim lacked: the diagnosis of the condition treated, listed first (remark M76 or MA65, among others; the step, the letter and the export read one table of these remarks), the billing provider's taxonomy, or the referring or ordering provider's name and NPI. Its packet and the export say the same, and the packet never says the claim was billed correctly. A remark that asks only for records is disputed as billed, with the records. The item's last day is the same as before. Traditional Medicare (a claim returned as unprocessable, MA130, has no appeal rights) keeps its own routes, and a payer that takes no appeal of a claim denial (Kentucky Medicaid) has no dispute window: its corrected or new claim's limit is the last day, as before. An item analysed before detection kept which route its last day belongs to is read the same way from the payer's rules.
  
-@@ -1681,6 +2175,10 @@ How a date is counted. A window the payer states in months or years is counted i
+@@ -1681,6 +2178,10 @@ How a date is counted. A window the payer states in months or years is counted i
  
  A window that runs from the payer's original determination (Humana, UnitedHealthcare and the plans it runs, Aetna, Cigna, CHAMPVA) is counted from the first time the payer answered the service with nothing paid. That is its first denial with the same reason, or its first answer of the same claim whatever the reason: the same payer claim number, or the same claim received on the same day. A reprocessing of a claim the payer already answered does not start the window again, even when it gives a new reason (the judge's reads of 11 Dec 2026). A claim the payer received again, such as a corrected claim it answered as a claim of its own, has its own window.
  
@@ -7684,6 +7687,52 @@ index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..ebf39478a1e1b6c04d4262da3302e0cb
                  continue
          ik = (ln["link"], cls)
          it = items.setdefault(ik, {"lines": [], "group": pgrp, "kind": pkind, "payer": top[3], "facility": ln["facility"] or 0,
+diff --git a/remitwatch/ema_ledger.py b/remitwatch/ema_ledger.py
+index 43ebf9cc21d2b64f1b1ff43c439c61d654dc6602..e5a2e8e93bc57068f0b57a7f48377b18ce22878b 100644
+--- a/remitwatch/ema_ledger.py
++++ b/remitwatch/ema_ledger.py
+@@ -1288,8 +1288,10 @@ def sync_catalog(store: Any, ledger: Ledger, file_ids: Iterable[str] | None = No
+ # 37 MB (a serverless image of 894 MB instead of 779 MB, about 0.85 KB a line with the checks and the map).
+ # meta ema:keep_rule: a store summarized by another rule is summarized again, once. "3": the lines also carry the charge
+ # EMA posted off the claim's link beside the patient's money (pat_charge_joined, sweep fix 3 P2), filled by that once. "4":
+-# the patient's own postings no single claim line takes are kept too (er.ema_patient_side, the list fix of 11 Dec 2026)
+-KEEP_RULE = "4"
++# the patient's own postings no single claim line takes are kept too (er.ema_patient_side, the list fix of 11 Dec 2026).
++# "5": the patient's payment is tied to the one claim line of the day and code that stands, never held back by a line EMA
++# took the charge of
++KEEP_RULE = "5"
+ KEEP_RULES = ("nonroutine", "no835", "unmapped", "on_ar", "open_status", "second_payer")
+ 
+ 
+@@ -1459,11 +1461,16 @@ def _part_a(conn: sqlite3.Connection, log: Any) -> dict:
+               SUM(COALESCE(p.charges, 0)) AS charges
+           FROM {L}.postings p WHERE p.link IS NULL AND (p.flags & 16) <> 0 AND p.person IS NOT NULL
+           GROUP BY p.person, p.svc, {cpt}""")
++    # n: the claim lines that could take it. A line whose charge EMA took back (its claim voided, or the code taken off it:
++    # net charges at or below $0 after a charge posting) takes none while another stands: a claim voided and entered again is
++    # one visit, and counted beside the new claim it left the patient's payment on neither, so the second payer was asked for
++    # a share the patient had paid (G2 of the review of the second payer audit). Where none stands, every line, as before
++    lines = f"FROM {W}.pa_agg l WHERE l.person = g.person AND l.svc = g.svc AND l.cpt = g.cpt"
++    stands = "NOT (l.charges < 0 OR (l.charges = 0 AND l.first_charge_posted IS NOT NULL))"
+     x(f"""CREATE TABLE {W}.pa_pj AS SELECT g.person AS person, g.svc AS svc, g.cpt AS cpt, g.pat_paid AS pat_paid,
+               g.pat_adj AS pat_adj, g.rows AS rows, g.charges AS charges,
+-              CAST((SELECT COUNT(*) FROM {W}.pa_agg l WHERE l.person = g.person AND l.svc = g.svc AND l.cpt = g.cpt) AS INTEGER) AS n,
+-              CAST((SELECT MIN(l.link) FROM {W}.pa_agg l WHERE l.person = g.person AND l.svc = g.svc AND l.cpt = g.cpt) AS INTEGER)
+-                  AS link
++              CAST(COALESCE(NULLIF((SELECT COUNT(*) {lines} AND {stands}), 0), (SELECT COUNT(*) {lines})) AS INTEGER) AS n,
++              CAST(COALESCE((SELECT MIN(l.link) {lines} AND {stands}), (SELECT MIN(l.link) {lines})) AS INTEGER) AS link
+           FROM {W}.pa_pat g""")
+     x(f"CREATE UNIQUE INDEX {W}.ix_pa_pj ON pa_pj(person, svc, cpt)")
+     # the same money where no single claim line takes it (er.ema_patient_side): no claim line of the patient's day and code,
+@@ -1523,7 +1530,7 @@ def _part_a(conn: sqlite3.Connection, log: Any) -> dict:
+             LEFT JOIN {L}.names npp ON npp.id = py.primary_payer
+             LEFT JOIN {L}.names nsp ON nsp.id = py.secondary_payer
+             LEFT JOIN {L}.names npl ON npl.id = py.plan
+-            LEFT JOIN {W}.pa_pj j ON j.person = a.person AND j.svc = a.svc AND j.cpt = a.cpt
++            LEFT JOIN {W}.pa_pj j ON j.person = a.person AND j.svc = a.svc AND j.cpt = a.cpt AND (j.n > 1 OR j.link = a.link)
+             LEFT JOIN {W}.pa_pad d ON d.link = a.link AND d.svc = a.svc AND d.cpt = a.cpt
+             LEFT JOIN {W}.pa_alw w ON w.link = a.link AND w.svc = a.svc AND w.cpt = a.cpt""")
+     _drop(conn, "pa_agg", "pa_py", "pa_pat", "pa_pj", "pa_pad", "pa_alw")     # their pages are reused from here on
 diff --git a/remitwatch/ema_reports.py b/remitwatch/ema_reports.py
 index c645f3b4a12f68c50dee1cb153b58cf363fec9fc..0bf247283723c53372cda293ad97e2666406afd4 100644
 --- a/remitwatch/ema_reports.py
@@ -14660,7 +14709,7 @@ index 39ef70c5f2af85a39ee3b432930a5793a8c427a4..8315401a02882dcfe279125e081a0810
      lines = (fx.get("ema") or {}).get("lines") or []
      ready = [ln for ln in lines if "READY FOR POSTING" in str(ln.get("status") or "").upper()]
 diff --git a/remitwatch/states.py b/remitwatch/states.py
-index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df06a39b8b 100644
+index a0375142cac0b0df53c9df7312d2f1b542e167a1..0dc6c3c9ab61b61fb3bc3a8fcd32b602a60cb68a 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
 @@ -310,9 +310,10 @@ SKIN_NOT_RECOVERY = (frozenset({"CREDIT_BALANCE", "TAKEBACK", "FEE_SKIM", "REMIT
@@ -14794,7 +14843,26 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
              for lk, svc, cpt, chk, posted, payer, grp, cents, i8 in conn.execute(
                      f"""SELECT y.link, y.svc, y.cpt, y.check_no, y.posted, y.payer, y.payer_group, y.ins_paid, {in835}
                          FROM temp.st_cl k JOIN ema_line_payments y ON y.link = k.link WHERE COALESCE(y.ins_paid, 0) > 0"""):
-@@ -3144,7 +3184,9 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
+@@ -2330,10 +2370,16 @@ def _context(conn: sqlite3.Connection, today: str) -> dict:
+ 
+ 
+ def _outcomes(conn: sqlite3.Connection, items: list[dict], today: str) -> dict:
+-    """line_outcomes for the items that have one (money items and EMA-only denials), with the store's own rules."""
++    """line_outcomes for the items that have one (money items and EMA-only denials), with the store's own rules. As the run
++    does (detect.Detector._outcome_items), never for an item EMA's own reports made (detect.EMA_NATIVE_SIGNALS): its lines
++    are its own. A second payer's share of a claim EMA voided and entered again is worked on the new claim (the item's EMA
++    claim), and an outcome finds its lines by the bill, whose claim in EMA is the voided one: the drawer then showed the
++    voided claim's money, said the item was done and opened the voided claim (G1 of the review of part B)."""
+     try:
+         from . import ema_checks as ec
+-        if not _table(conn, "ema_lines") or not _table(conn, "ema_link_map"):
++        from .detect import EMA_NATIVE_SIGNALS
++        items = [f for f in items if f.get("signal") not in EMA_NATIVE_SIGNALS]
++        if not items or not _table(conn, "ema_lines") or not _table(conn, "ema_link_map"):
+             return {}
+         return ec.line_outcomes(conn, items, code_once=_code_once_rule(conn), today=today)
+     except sqlite3.Error:
+@@ -3144,7 +3190,9 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
            every denial and short payment, a correct-and-resubmit item too (Humana's 18 months behind its 1-year corrected
            claim, C21 and C25); never for a claim forwarded to another carrier (CO-B11: the first payer denied nothing).
            A payer that counts from the original determination ("original", "initial" in its rule) counts from the first
@@ -14805,7 +14873,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
        the corrected-claim clock (codes.corrected_rule) where the route can be a corrected claim: an authorization number,
            a modifier, a code, missing information
        a Medicare reopening, one year from the remittance, where the fix can be clerical (medicare_reopening): a code or
-@@ -3197,11 +3239,19 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
+@@ -3197,11 +3245,19 @@ def windows(f: dict, deadline: str | None = None, dbasis: str | None = None, fx:
          no_appeal = bool(r.get("no_appeal")) and sig != "TAKEBACK"
          start = first_denial(fx, r) if fx is not None else None
          start = start if start and start < str(pay)[:10] else pay
@@ -14829,7 +14897,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
          cr = None
          if kind != "medicare" and (no_appeal or f.get("actionable") == "correct_and_resubmit" or sig in CORRECTABLE_SIGNALS or carc in AUTH_CARCS):
              cr = codes.corrected_rule(grp, kind, f.get("rarc"), sig, carc, **facts)
-@@ -3289,6 +3339,32 @@ def legal_route(f: dict) -> dict | None:
+@@ -3289,6 +3345,32 @@ def legal_route(f: dict) -> dict | None:
      return later if f.get("legal_deadline") and str(f["legal_deadline"])[:10] == str(later.get("date") or "")[:10] else None
  
  
@@ -14862,7 +14930,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
  def post_payment_review(fx: dict | None) -> bool:
      """The item's own payer paid its line, then reversed that payment on or before the item's answer: the item is the
      payer's re-adjudication of a paid claim (a post-payment review), never a clerical error. False without the facts."""
-@@ -3356,6 +3432,72 @@ def first_denial(fx: dict | None, rule: dict) -> str | None:
+@@ -3356,6 +3438,72 @@ def first_denial(fx: dict | None, rule: dict) -> str | None:
      return days[0] if days else None
  
  
@@ -14935,7 +15003,22 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
  def last_window(f: dict, deadline: str | None = None, dbasis: str | None = None, wins: list | None = None) -> dict | None:
      """The window that closes last (windows()), or None when the item has no date at all. The item's own deadline wins a
      tie, so the basis named is the one the item was dated by."""
-@@ -3581,7 +3723,12 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3472,6 +3620,14 @@ def _ema_line_totals(fx: dict) -> dict:
+     return t
+ 
+ 
++def charge_voided(ln: dict) -> bool:
++    """Whether EMA took a line's charge back (its claim voided, or the code taken off it): net charges at or below $0 after a
++    charge posting, read from the postings and never from EMA's status, as detection reads a void (Detector._snb_voided).
++    A line with no charge posting on file (billed before the Production report begins) shows no void."""
++    charges = ln.get("charges") or 0
++    return charges < 0 or (charges == 0 and bool(ln.get("first_charge_posted")))
++
++
+ def _threshold(f: dict) -> int:
+     from . import ema_checks as ec
+     return ec._threshold(f)
+@@ -3581,7 +3737,12 @@ def paid_proof(fx: dict) -> dict | None:
      settled: rebilled and paid); a later 835 payment on the same service still standing; the payer reprocessed it to the
      patient's share; the line was paid before this denial (another plan's answer, a duplicate, or the denial of a
      replacement claim while the original payment stands); the allowed amounts on the date and code reach the usual rate
@@ -14949,7 +15032,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
      f = fx["item"]
      o = fx.get("outcome") or {}
      sig, cat = f.get("signal"), f.get("category")
-@@ -3662,8 +3809,47 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3662,8 +3823,47 @@ def paid_proof(fx: dict) -> dict | None:
      # every service it bills must be paid (a resend that added a service is not paid by the first send's payment: answers-5)
      whole_claim = sig in CLAIM_SIGNALS and not f.get("line_key")
      after = max(mine, str(_ev(f).get("sent") or "")[:10]) if whole_claim else mine
@@ -14997,7 +15080,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
      if later_paid and cat in MONEY:
          paid = sum(x["paid"] or 0 for x in later_paid)
          # the payer that denied the claim sent to it as primary later paid the same line as the second payer, after the
-@@ -3684,6 +3870,12 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3684,6 +3884,12 @@ def paid_proof(fx: dict) -> dict | None:
              mine_ = [x for x in later_paid if _same_payer(row_group(x)[0], denier) and x["status"] not in SECOND_STATUS]
              taken = sum(x["paid"] or 0 for x in own if x.get("reversed_by") and (x["paid"] or 0) > 0)
              net = sum(x["paid"] or 0 for x in mine_) - taken
@@ -15010,7 +15093,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
              # a line the payer put wholly on the patient (detect's build 1, paid $0): a later payment pays what the patient
              # owed of the allowed amount, and only what the payer allowed above the item's own allowed amount is the gap (the
              # check of 5 Dec, problem 1: paid again at the same allowed amount, the item said to mark it Paid)
-@@ -3706,11 +3898,22 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3706,11 +3912,22 @@ def paid_proof(fx: dict) -> dict | None:
                          "source": "835", "text": got + _taken_note(mine_)}
          else:
              # a denial is settled by a later payment of the line as a payer that pays first; a second payer's payment of its
@@ -15036,7 +15119,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
              if whole_claim:
                  # a service the claim bills at $0.00 (a post-operative visit no payer pays) needs no payment of its own
                  # (T-N7; fx-ledger-r2-6)
-@@ -3880,7 +4083,10 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3880,7 +4097,10 @@ def paid_proof(fx: dict) -> dict | None:
      # a claim RemitWatch saw no answer to, that EMA shows paid
      if sig in CLAIM_SIGNALS and tot["n"]:
          sent = _ev(f).get("sent") or f.get("service_date") or ""
@@ -15048,7 +15131,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
          cents = sum(p["cents"] for p in paid)
          if cents > 0 and tot["balance"] <= 0:
              p0 = paid[0]
-@@ -6642,7 +6848,12 @@ def paid_as_billed(f: dict) -> dict | None:
+@@ -6642,7 +6862,12 @@ def paid_as_billed(f: dict) -> dict | None:
  # appeals.late_fix and late_dispute, api._letter_kind, today.js signalKindFor through the brief's late_kind_rules). The
  # review of 14 Dec 2026 (M1): a person's Started past a corrected claim's limit kept the dispute in its step, while its
  # packet, kind, export and fax went back to the corrected claim the payer no longer takes. None is a rule of WORK_AGAIN.
@@ -15062,7 +15145,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
  
  
  def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
-@@ -7012,10 +7223,11 @@ def _started_check(fx: dict, today: str) -> dict | None:
+@@ -7012,10 +7237,11 @@ def _started_check(fx: dict, today: str) -> dict | None:
      person's is overwritten: the item stays Started, in Work now, and says so. A person's Sent or Billed, or a fax sent
      through the app, after their newest To do (any, with no To do) ends the check (the docs: it holds until the person
      sends the corrected claim or the appeal and marks it Sent): the person's Started works that line, never the check
@@ -15078,7 +15161,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
      f = fx["item"]
      rw = fx.get("rw") or {}
      events = rw.get("events") or []         # ordered by their moments (_rw)
-@@ -7023,9 +7235,15 @@ def _started_check(fx: dict, today: str) -> dict | None:
+@@ -7023,9 +7249,15 @@ def _started_check(fx: dict, today: str) -> dict | None:
      todo = str(events[cut].get("at") or "") if cut >= 0 else ""
  
      def after_todo(e: dict) -> bool:
@@ -15097,7 +15180,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
          return None
      auto = _decide(dict(fx, item=dict(f, status="open"),
                          rw=dict(rw, events=[e for i, e in enumerate(events) if e.get("kind") != "manual" or i <= cut], report=None)),
-@@ -7072,7 +7290,17 @@ def _decide(fx: dict, today: str) -> dict:
+@@ -7072,7 +7304,17 @@ def _decide(fx: dict, today: str) -> dict:
      own_last = _later(deadline, res["legal_deadline"])
      if own_last and today > own_last and lastw and lastw >= today and not lastw_["own"]:
          # past the item's own deadline and the payer's own limit, inside a later window: which one, and what it is for
@@ -15116,7 +15199,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
      past_all = bool(lastw) and today > (_add(lastw, EXPIRE_GRACE_DAYS) or lastw)
  
      handed: list = []           # a Started the run handed on (below): the sentence its basis ends with, and its row
-@@ -9073,9 +9301,12 @@ def _second_payer_paid(fx: dict) -> dict | None:
+@@ -9073,9 +9315,12 @@ def _second_payer_paid(fx: dict) -> dict | None:
  def _second_paid_on_claim(fx: dict, second: Any, since: str) -> dict | None:
      """The second payer's payment EMA posted on another line of the item's claim (sweep 3's judges: a supplement paid a whole
      claim's coinsurance in one posting on one line). It settles this line's share only when the lines it was posted on carry
@@ -15132,7 +15215,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
      e = fx["ema"]
      lines = e.get("claim_lines") or []
      own = {(ln["link"], ln["svc"], ln["cpt"]) for ln in e["lines"]}
-@@ -9088,7 +9319,17 @@ def _second_paid_on_claim(fx: dict, second: Any, since: str) -> dict | None:
+@@ -9088,7 +9333,17 @@ def _second_paid_on_claim(fx: dict, second: Any, since: str) -> dict | None:
      credit = -sum(min(0, ln["balance"]) for ln in lines if (ln["link"], ln["svc"], ln["cpt"]) in on)
      whole = sum(ln["balance"] for ln in lines)
      cents = sum(p["cents"] for p in pays)
@@ -15151,7 +15234,7 @@ index a0375142cac0b0df53c9df7312d2f1b542e167a1..553f43f0084e0f7de21d62b2a27a31df
          return None
      p0 = pays[0]
      codes = sorted({str(p["cpt"]) for p in pays if p.get("cpt")}) or ["other"]
-@@ -9152,7 +9393,10 @@ def _open_basis(fx: dict, late: bool = False, act_by: str | None = None) -> str:
+@@ -9152,7 +9407,10 @@ def _open_basis(fx: dict, late: bool = False, act_by: str | None = None) -> str:
      # the item: its words name the claim, its payer and its status, never 'nobody has worked it' (the review of 7 Dec 2026,
      # K706-3)
      claimed = G.new_claim_words(fx)
@@ -15424,10 +15507,22 @@ index 2c0c1145eb5494be8cc59688c8fd472959b1f6b0..d03d42101db4d5ba4277af198aed7feb
        ${i>=0 ? `<span class="muted small">Item ${i+1} of ${Number(Math.max(state.wlTotal||0, ids.length)).toLocaleString()}</span>` : ''}</div>
      <div class="todo-what">${stake}</div>
 diff --git a/remitwatch/story.py b/remitwatch/story.py
-index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d95fddcce 100644
+index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..31b2dad38e1c4161e1290b42211bc28e6ea9371d 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -90,6 +90,11 @@ def _poss(name: Any) -> str:
+@@ -16,8 +16,9 @@ postings, never from EMA's claim status alone.
+       (the item raised, statuses, faxes, notes). It ends with a balance line that reconciles to the cent (charge =
+       insurer paid + patient paid + contractual + written off + open, a credit as a negative open) or shows the gap and
+       its cause. On a server with the posting ledger every posting is listed; without it (a serverless dashboard) the
+-      store's summaries are, and the story says the detail is kept on the server. The surgery center's facility claim
+-      for the same patient, date and code is shown apart ('twin') and never counted on the line.
++      store's summaries are, and the story says the detail is kept on the server. EMA's other claim for the same
++      patient, date and code (the surgery center's facility claim, or the claim EMA voided when it entered the service
++      again) is shown apart ('twin') and never counted on the line.
+   item_verdict(conn, finding_id, *, ledger=None, today=None)
+       {'state', 'sentence', 'rows', 'strength', 'rule', ...}: the state the detection run stored (work_state), else
+       states.state_of's answer, as plain sentences naming the decisive story rows, with how strong the proof is:
+@@ -90,6 +91,11 @@ def _poss(name: Any) -> str:
      return n + ("'" if n.endswith("s") else "'s")
  
  
@@ -15439,7 +15534,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
  def _same_reason(a: Any, b: Any) -> bool:
      """Two reason codes are one when their codes agree and their groups agree or one has none (EMA's exports write
      'CO-197', 'CO 197' or '197')."""
-@@ -995,6 +1000,9 @@ def _balance(conn: sqlite3.Connection, fx: dict, itemized: dict, rows: list[dict
+@@ -995,6 +1001,9 @@ def _balance(conn: sqlite3.Connection, fx: dict, itemized: dict, rows: list[dict
          elif (f.get("signal") or "") in S.CLAIM_SIGNALS and (f.get("charge_cents") or 0) > 0:
              # no payer answered the claim and no EMA posting is tied to it: all of its charge is open
              out.update(basis="unanswered", as_of=None, charge_cents=f["charge_cents"], open_cents=f["charge_cents"])
@@ -15449,7 +15544,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
              out["checks"].append({"source": "production", "agrees": None, "why": "no EMA posting is tied to this claim"})
          else:
              out["basis"] = "none"
-@@ -1083,8 +1091,8 @@ def _balance_words(b: dict) -> str:
+@@ -1083,8 +1092,8 @@ def _balance_words(b: dict) -> str:
                  f"{usd(b['patient_adjusted_cents'])} + {open_} (EMA's postings on the patient's side, with no claim, through "
                  f"{day(b['as_of'])}; no payer's answer to this claim is on file).")
      elif b["basis"] == "unanswered":
@@ -15460,7 +15555,82 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      else:
          return "No line of money to balance: this item is about a payer, a rate or a fee, not one service."
      if b["reconciles"] is None:
-@@ -1646,8 +1654,12 @@ def _open_answer(st: dict, today: str | None) -> dict | None:
+@@ -1130,10 +1139,11 @@ def _story(conn: sqlite3.Connection, fx: dict, ledger: Any) -> dict:
+         start = len(rows)
+         for tw in fx["ema"]["twins"]:
+             label = _line_label(tw["cpt"], tw["svc"])
++            name, why, _note = TWIN_WORDS[_twin_kind(fx, tw)]
+             rows.append(_row(tw.get("last_posted") or tw.get("first_posted"), "production", "twin",
+-                             f"The surgery center's facility claim for the same patient, date and code ({label}): charged {usd(tw.get('charges'))}, "
+-                             f"insurance paid {usd(tw.get('ins_paid'))}, open {usd(tw.get('balance'))}. It is the facility's claim, not this line, and "
+-                             "it is not counted here.", amount=tw.get("ins_paid"), tags=["twin"], line=label, counted=False))
++                             f"{name[0].upper()}{name[1:]} for the same patient, date and code ({label}): charged {usd(tw.get('charges'))}, "
++                             f"insurance paid {usd(tw.get('ins_paid'))}, open {usd(tw.get('balance'))}. {why}, and it is not counted here.",
++                             amount=tw.get("ins_paid"), tags=["twin"], line=label, counted=False))
+         for i, r in enumerate(rows[start:], start + 1):
+             r["n"] = i
+     notes += _feed_notes(fx)
+@@ -1166,17 +1176,44 @@ def _feed_notes(fx: dict) -> list[str]:
+     return out
+ 
+ 
++# what EMA's other claim for the item's patient, date and code is: its name in the drawer, why it is not this line, and the
++# note's words (before what insurance paid it, and after)
++TWIN_WORDS = {
++    "facility": ("the surgery center's facility claim", "It is the facility's claim, not this line",
++                 ("The surgery center billed its own facility claim for the same patient, date and code",
++                  "That claim is the facility's, shown apart, and never counted on this line.")),
++    "voided": ("the claim EMA voided", "EMA took its charge back, so nothing is billed on it any more",
++               ("EMA voided another claim for the same patient, date and code",
++                "That claim is shown apart and never counted on this line.")),
++    "other": ("EMA's other claim", "EMA took the charge off this line's own claim and shows the service there",
++              ("EMA took this line's charge off its claim and shows the service on another claim",
++               "That claim is shown apart and never counted on this line."))}
++
++
++def _twin_kind(fx: dict, tw: dict) -> str:
++    """Which TWIN_WORDS name EMA's other claim for the item's patient, date and code. The claim EMA voided when it entered
++    the service again, or (this line's own charge taken back) the claim that shows the service now unless its own checks
++    mark it the surgery center's (ema_ledger._facility), is no facility claim; any other is read as the surgery center's."""
++    if S.charge_voided(tw):
++        return "voided"
++    mine = [ln for ln in fx["ema"]["lines"] if (ln["svc"], ln["cpt"]) == (tw["svc"], tw["cpt"])]
++    return "other" if mine and all(map(S.charge_voided, mine)) and not tw.get("facility") else "facility"
++
++
+ def _twin(fx: dict) -> dict | None:
+     tw = fx["ema"]["twins"]
+     if not tw:
+         return None
+-    paid = sum(t.get("ins_paid") or 0 for t in tw)
+     rows = [{"line": _line_label(t["cpt"], t["svc"]), "charges_cents": t.get("charges"), "insurer_paid_cents": t.get("ins_paid"),
+              "contractual_cents": t.get("contractual"), "written_off_cents": t.get("noncontractual"), "patient_paid_cents": t.get("pat_paid_joined"),
+-             "open_cents": t.get("balance"), "status": t.get("status"), "link": t["link"]} for t in tw]
+-    return {"rows": rows, "insurer_paid_cents": paid, "note": (
+-        "The surgery center billed its own facility claim for the same patient, date and code"
+-        + (f"; insurance paid it {usd(paid)}" if paid else "") + ". That claim is the facility's, shown apart, and never counted on this line.")}
++             "open_cents": t.get("balance"), "status": t.get("status"), "link": t["link"], "kind": _twin_kind(fx, t)} for t in tw]
++    note = []
++    for kind, (_name, _why, (what, apart)) in TWIN_WORDS.items():
++        of = [r for r in rows if r["kind"] == kind]
++        paid = sum(r["insurer_paid_cents"] or 0 for r in of)
++        if of:
++            note.append(what + (f"; insurance paid it {usd(paid)}" if paid else "") + ". " + apart)
++    return {"rows": rows, "insurer_paid_cents": sum(r["insurer_paid_cents"] or 0 for r in rows), "note": " ".join(note)}
+ 
+ 
+ def item_story(conn: sqlite3.Connection, finding_id: str | None = None, *, claim_key: str | None = None, ledger: Any = None,
+@@ -1508,7 +1545,8 @@ def _verdict(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: s
+     tw = story.get("twin")
+     if tw and tw["insurer_paid_cents"] and state != "done" and not any((p["cents"] or 0) > 0 for p in fx["ema"]["pays"]):
+         tn = [r["n"] for r in rows if "twin" in r["tags"]]
+-        sent += (f" The payment on this day belongs to the surgery center's facility claim ({usd(tw['insurer_paid_cents'])}), not this line"
++        whose = " and ".join(TWIN_WORDS[k][0] for k in TWIN_WORDS if any(r["kind"] == k and r["insurer_paid_cents"] for r in tw["rows"]))
++        sent += (f" The payment on this day belongs to {whose} ({usd(tw['insurer_paid_cents'])}), not this line"
+                  + (f" {_refs(tn)}" if tn else "") + ".")
+     if st.get("person") and st.get("proof") and state != "done" and rule != "person_billed_paid":
+         sent += " A person's status decides this item: " + (st["proof"].get("text") or "") + ": mark it Paid if that settles it."
+@@ -1646,8 +1684,12 @@ def _open_answer(st: dict, today: str | None) -> dict | None:
  DATED_WORDS = ("medicare_open",)
  
  # the rules whose item may be open only under a later window (states' late_window): its next step is that window's work
@@ -15475,7 +15645,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
  
  
  def _agreement_limit(f: dict) -> bool:
-@@ -1674,7 +1686,9 @@ def _late_words(st: dict, f: dict | None = None) -> str:
+@@ -1674,7 +1716,9 @@ def _late_words(st: dict, f: dict | None = None) -> str:
      if not late or not own:
          return ""
      if f is not None and late.get("process") == "corrected" and S.legal_route(f):
@@ -15486,7 +15656,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
                  f"still go until {day(late['date'])} ({_short(late['basis'], 160)}).")
      if f is not None and late.get("process") == "appeal" and f.get("actionable") == "correct_and_resubmit":
          from . import appeals
-@@ -1688,6 +1702,21 @@ def _late_words(st: dict, f: dict | None = None) -> str:
+@@ -1688,6 +1732,21 @@ def _late_words(st: dict, f: dict | None = None) -> str:
      return f"Its own deadline passed on {day(own)}; {late['what']} is open until {day(late['date'])} ({_short(late['basis'], 120)})."
  
  
@@ -15508,7 +15678,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
  def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: str) -> tuple[str, list[int], str, str | None]:
      f = fx["item"]
      rows = story["rows"]
-@@ -1695,13 +1724,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+@@ -1695,13 +1754,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
      oc = o.get("outcome")
      rule = st.get("rule") or ""
      sig = f.get("signal") or ""
@@ -15523,7 +15693,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      resolved = str(o.get("status") or "").lower().startswith("resolved") or o.get("status_class") in ("paid", "settled")
      carcs = _carcs(fx)
      wo = usd(o.get("written_off") or o.get("contractual_routine"))
-@@ -1746,7 +1772,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+@@ -1746,7 +1802,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
                      "service for sure")
      if hint.startswith(S.CHECK_HINTS):
          ns = _mark(rows, "hint", "own_remit")
@@ -15535,7 +15705,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
                      "a payment found that does not meet every closing test")
      if rule == "possible_overpayment":
          ns = _mark(rows, "own_remit") + _mark(rows, "pay_835", "pay_no835", limit=2)
-@@ -1825,6 +1854,13 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+@@ -1825,6 +1884,13 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
              usual = turnaround_text(f.get("payer_group"), tat)
          except Exception:       # noqa: BLE001  (an older checks module)
              usual = f"{f.get('payer_group') or 'This payer'} answers 95% of claims within {tat} days"
@@ -15549,7 +15719,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
          return done(f"Unanswered: no answer from any payer in {waited} days; {usual} {_refs(ns)}.", ns,
                      "proven" if both and fx["ema"]["lines"] else "one_source")
      if rule == "payment_never_arrived":
-@@ -1846,7 +1882,8 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+@@ -1846,7 +1912,8 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
              # decides on, never "never posted" alone
              return done(_posted_short_sentence(f, ev_, ns), ns, "proven" if ns else "one_source")
          paid = f.get("paid_cents") or f.get("shortfall_cents")
@@ -15559,7 +15729,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
                      "proven" if ns else "one_source")
      if sig == "SECONDARY_NOT_BILLED":
          return done(*_secondary_sentence(fx, story, st, today)[:2])
-@@ -1969,6 +2006,13 @@ def _secondary_sentence(fx: dict, story: dict, st: dict, today: str) -> tuple[st
+@@ -1969,6 +2036,13 @@ def _secondary_sentence(fx: dict, story: dict, st: dict, today: str) -> tuple[st
      deadline = st.get("deadline")
      by = (f" Bill {second} by {day(deadline)} (its filing limit)." if deadline and deadline >= today else
            (f" {_poss(second)} filing limit passed on {day(deadline)}." if deadline else ""))
@@ -15573,7 +15743,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      return (f"Not billed to {second}: {first} paid {usd(f.get('paid_cents'))} on {day(f.get('payment_date'))} and left {usd(share)}"
              + (f" {word}" if word else "") + f" {_refs(ns)}{how}.{by}", ns)
  
-@@ -2016,7 +2060,7 @@ def _short_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, t
+@@ -2016,7 +2090,7 @@ def _short_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, t
          ns += en
          ema = f" A person wrote the difference off in EMA on {day(o.get('outcome_on'))} {_refs(en)}."
      chk = _short_check(conn, fx)
@@ -15582,7 +15752,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      if chk and chk["kind"] == "reduced":
          return (f"Check first: {chk['text']}. {head}{ema}", ns, "inferred", "a same-day procedure or the facility rate may explain the cut")
      if chk and chk["kind"] == "top_cut":
-@@ -2255,8 +2299,9 @@ def _global_days(code: Any) -> int | None:
+@@ -2255,8 +2329,9 @@ def _global_days(code: Any) -> int | None:
  
  
  def _corrected_change(f: dict, fx: dict, tail: bool = True) -> str:
@@ -15594,7 +15764,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      code = f.get("procedure_code") or "the line"
      sig = f.get("signal") or ""
      rarcs = {x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()}
-@@ -2265,7 +2310,13 @@ def _corrected_change(f: dict, fx: dict, tail: bool = True) -> str:
+@@ -2265,7 +2340,13 @@ def _corrected_change(f: dict, fx: dict, tail: bool = True) -> str:
      tail_ = (f"; resubmit as a corrected claim, frequency 7, with the original claim number {pccn}" if pccn else
               "; resubmit as a corrected claim, frequency 7, with the payer's original claim number")
      if not tail:
@@ -15609,7 +15779,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      same = _same_day(None, f)
      minor = bool(same) and all((_global_days(c) or 0) in (0, 10) for c in same)
      if sig == "EM_BUNDLED_NO_MODIFIER":
-@@ -2813,8 +2864,8 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
+@@ -2813,8 +2894,8 @@ SIZE_BASIS = {"reversed_share": "the share the payer's own first answer, since r
                            "claim's paid lines), so the share the payer would put on the patient cannot be billed; the rate times "
                            "what the payer paid of its allowed amount on those lines, less a deductible or a copay they carried (each "
                            "taken once)",
@@ -15620,7 +15790,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
                S.PREOP_SIZE: "nothing: pre-op care inside the surgery's global package (the visit's rate only if the note shows a "
                              "separate new problem, on a corrected claim with 25)",
                # (the patient's payments alone may be under the charge: what was taken off their balance can make the credit,
-@@ -2962,6 +3013,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+@@ -2962,6 +3043,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
          deadline, basis = st.get("follow_up_on"), "the payer's usual answer time after the work was seen" if st.get("follow_up_on") else None
          if rule == "ema_follow_up":
              basis = "the follow-up date a person set in EMA"
@@ -15629,7 +15799,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
          if rule == "second_bill_wait":
              basis = (f"the practice bills the second payer within {S.SECOND_BILL_DAYS} days of the first payer's payment, and the "
                       f"check falls {S.FOLLOW_UP_MARGIN} days before the second payer's filing limit at the latest")
-@@ -3002,7 +3055,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+@@ -3002,7 +3085,10 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
              # a Medicaid member's missing referral is fixed with the plan by a corrected claim, inside its window: worth the
              # plan's rate where it is on file (states.MEDICAID_REFERRAL_SIZE), as the list stores it
              if st.get("size_by") == S.MEDICAID_REFERRAL_SIZE and int(st.get("size_cents") or 0) > 0:
@@ -15641,7 +15811,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
              else:
                  expected, expected_basis = owed, ("what the plan put on the patient for the missing referral (no rate of the plan's own "
                                                    "for the code is on file)")
-@@ -3039,18 +3095,33 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+@@ -3039,18 +3125,33 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
                        f"{second} is on file ({usd(owed)}, {share}).")
              steps.append(f"Check {_poss(second)} portal or call about the claim; if it has no record of it, bill it from EMA with {_poss(first_payer)} "
                           "remittance attached.")
@@ -15676,7 +15846,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      elif route == "contract":
          action = ("A contract or billing-policy question for the owner, not a claim to appeal: bring it to the payer's contract review with the "
                    "rates and volumes shown." if sig != "G2211_DENIED" else
-@@ -3378,6 +3449,12 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+@@ -3378,6 +3479,12 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
      last_day = max(d for d in (deadline, st.get("legal_deadline"), (late or {}).get("date")) if d) if (
          deadline or st.get("legal_deadline") or late) else None
      appeal_ok = route in ("appeal", "rate") and st["work_state"] == "work_now" and not appeal_block and not (last_day and last_day < t)
@@ -15689,7 +15859,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      instructions = _instructions(f, fx, action, steps, needs, deadline, basis)
      btn = []
      for b in buttons:
-@@ -3520,6 +3597,11 @@ def _wait_step(f: dict, fx: dict, st: dict) -> tuple[str, list[str], str]:
+@@ -3520,6 +3627,11 @@ def _wait_step(f: dict, fx: dict, st: dict) -> tuple[str, list[str], str]:
      who = "A/R follow-up biller"
      if not follow:
          return (f"Check {_poss(grp)} portal now: nothing says when its answer is due.", [_facts_line(f, fx)], who)
@@ -15701,7 +15871,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      if rule == "forwarded":
          fwd = S._forwarded(fx) or {}
          carrier = fwd.get("carrier") or "the carrier"
-@@ -3768,6 +3850,33 @@ def _post_step(f: dict, fx: dict, st: dict):
+@@ -3768,6 +3880,33 @@ def _post_step(f: dict, fx: dict, st: dict):
      steps = ["Find the deposit on the bank statement (or the payer's portal) for that date and amount.",
               "Post each claim line of the remittance in EMA under that trace: payment, contractual adjustment and patient share as the 835 shows.",
               "If EMA posted it under another number, correct the number; if it never arrived, ask the payer to reissue it."]
@@ -15735,7 +15905,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      bonus = int(ev.get("bonus_cents") or 0) if f.get("signal") == "REMIT_NOT_POSTED" else 0
      if bonus:
          # ema_checks: a payer's bonus beside the claims is never part of the money to post, but it moves the deposit
-@@ -3920,6 +4029,15 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
+@@ -3920,6 +4059,15 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
      if held:
          steps.append(held + " If it is in fact a claim's money posted on the wrong claim, move it to that claim and post only what "
                       "is still missing.")
@@ -15751,7 +15921,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      for u in ev.get("unfiled_reversals") or []:
          if not isinstance(u, dict):
              continue
-@@ -3938,6 +4056,70 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
+@@ -3938,6 +4086,70 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
      return steps
  
  
@@ -15822,7 +15992,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
  def _short_paid(ev: dict) -> tuple[int, str]:
      """What the 835 paid under a payment EMA posted short, as its remittance shows it: (cents, the parts in words). The
      claims' money (ema_checks 'claim_paid_cents'); when the rules left the payer's bonus beside them out of it
-@@ -3963,17 +4145,28 @@ _EXPLAINED = (("taken_back", "taken back by the payer since"), ("elsewhere", "po
+@@ -3963,17 +4175,28 @@ _EXPLAINED = (("taken_back", "taken back by the payer since"), ("elsewhere", "po
  
  def _short_gap(f: dict, ev: dict, payer: str) -> str | None:
      """Why a payment EMA posted short is short by less than what its claims paid less what EMA holds under it: what its
@@ -15856,7 +16026,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      if explained:
          parts = [(int(ev.get(k + "_cents") or 0), words) for k, words in _EXPLAINED if int(ev.get(k + "_cents") or 0) > 0]
          if len(parts) > 1 and sum(c for c, _w in parts) == explained:
-@@ -4034,7 +4227,8 @@ def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
+@@ -4034,7 +4257,8 @@ def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
      trace = ev.get("trace_tail")
      if not ev.get("short"):
          head = (f"The 835 paid {usd(f.get('paid_cents') or f.get('shortfall_cents'))}"
@@ -15866,7 +16036,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
          return " ".join([head] + _missing_claims_bits(f, ev))
      paid, parts = _short_paid(ev)
      head = (f"The 835 paid {usd(paid)}" + (f" under the trace ending {trace}" if trace else "")
-@@ -4566,6 +4760,49 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
+@@ -4566,6 +4790,49 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
                  [f"Change the payer on the patient's insurance in EMA to payer ID {use}, so this patient's other claims go there too.",
                   "Keep the clearinghouse acceptance report as proof of timely filing.", facts,
                   "Paid or denied: get the EOB and post or work it here."], "A/R follow-up biller")
@@ -15916,7 +16086,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      steps = ["First check the clearinghouse (TriZetto) for the claim: was it accepted (999) and acknowledged by the payer (277CA), or "
               "rejected? A rejection there means it never reached the payer.",
               f"Ask {grp}: \"Do you have a claim for {codes}, billed {usd(billed)}, date of service {day(f.get('service_date'))}? "
-@@ -4840,8 +5077,15 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+@@ -4840,8 +5107,15 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
                  "waiver).", ["The owner signs any refund to the patient; post it in EMA so the line shows it."],
                  "Biller; the owner signs a refund", ["build_packet", "copy_instructions", "log_outcome", "let_go"])
      if rule == "decided_no_appeal":
@@ -15934,7 +16104,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      if rule == "note_says_paid":
          return (f"{S.NOTE_PAID_WORDS}. If the payer's payment is there, post it and the item closes on it; if it is not, ask the "
                  "payer when and how it paid (check or EFT number, date, amount), or work the denial.", [], "Biller", check)
-@@ -4902,6 +5146,17 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+@@ -4902,6 +5176,17 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
          return ("Written off for late filing: appeal only with proof the claim reached the payer in time (the clearinghouse acceptance report or "
                  "277CA). Without it, Let go with the reason \"lost to timely filing\" (provider liability: do not bill the patient).",
                  [], "Biller", std)
@@ -15952,7 +16122,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..1942d2618019f70e4d6ecb1eefd9d71d
      if hint.startswith(S.CHECK_HINTS):
          what = ("a payment on another claim" if hint.startswith("Possibly") else "an answer on another claim" if hint.startswith("Processed")
                  else "fewer units paid than billed")
-@@ -5165,12 +5420,17 @@ def _expected(f: dict, fx: dict, story: dict | None = None) -> tuple[int, str |
+@@ -5165,12 +5450,17 @@ def _expected(f: dict, fx: dict, story: dict | None = None) -> tuple[int, str |
      """What working the item is worth, with the basis of the figure (orchestrator decision 5): its shortfall (a $0 shortfall
      is worth $0), else its expected amount; never more than the charge, never more than the payer's own allowed amount when
      its remittance shows one (the charge less its contractual reduction), and for a denial only EMA saw, never more than
@@ -25069,10 +25239,10 @@ index 9b4f130c7d13c72bea109ba2401f9a63abcd3b5f..bb1bc190ab4e5ea268b1f9da18045a7a
  def test_a_stale_decision_holds_the_write_off_emas_posting_made_after_it_of_the_denial_it_decided(kind, monkeypatch):
 diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_payer_more.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b36834dc9dc6c5c503bc975f0ef499f2f879608
+index 0000000000000000000000000000000000000000..59f279ab1ecece33afd306abc1531abd081952b3
 --- /dev/null
 +++ b/tests/test_audit_second_payer_more.py
-@@ -0,0 +1,3579 @@
+@@ -0,0 +1,3739 @@
 +"""
 +The weekly self-audit's second payer and open balance (selfcheck._cov_secondary, _second_end and _Facts), made to agree
 +with detection (detect.Detector.run_secondary_not_billed) for the same money: the catalog's SB14, SB6, SB15, SB16 with its
@@ -28385,12 +28555,13 @@ index 0000000000000000000000000000000000000000..1b36834dc9dc6c5c503bc975f0ef499f
 +    assert lines(kind.conn) == one(K8, "gap", 3000, "2026-05-31", reason=reason)
 +
 +
-+def void_rows(n: int, *, posted=D(2026, 4, 20), **kw) -> list[dict]:
-+    """EMA's void of its claim n on April 20: the charge, the first payer's payment and its write-down each taken back."""
-+    kk = dict(patient=2, secondary=CIGNA, primary=P["bcbs"], **kw)
-+    return [WR.charge(F.link_no(n), amount=-150, posted=posted, **kk),
-+            WR.pay(F.link_no(n), F.check_no(100 + n), -90, posted=posted, payer=P["bcbs"], **kk),
-+            WR.adj(F.link_no(n), "CO-45", -30, posted=posted, contractual=True, payer=P["bcbs"], **kk)]
++def void_rows(n: int, *, posted=D(2026, 4, 20), units: float = -1.0, cpt="99213", amount=150, paid=90, co45=30, **kw) -> list[dict]:
++    """EMA's void of its claim n on April 20: the charge taken back with its unit (or the unit left on it: units=1.0), the
++    first payer's payment and its write-down each taken back."""
++    kk = {**dict(patient=2, secondary=CIGNA, primary=P["bcbs"]), **kw}
++    return [WR.charge(F.link_no(n), cpt=cpt, amount=-amount, units=units, posted=posted, **kk),
++            WR.pay(F.link_no(n), F.check_no(100 + n), -paid, cpt=cpt, posted=posted, payer=P["bcbs"], **kk),
++            WR.adj(F.link_no(n), "CO-45", -co45, cpt=cpt, posted=posted, contractual=True, payer=P["bcbs"], **kk)]
 +
 +
 +@pytest.mark.parametrize("ar_names", [True, False])
@@ -28652,6 +28823,165 @@ index 0000000000000000000000000000000000000000..1b36834dc9dc6c5c503bc975f0ef499f
 +    f = item(w)
 +    assert (f["finding_id"], f["status"], f["work_state"]) == (fid, "resolved", "done"), (f["status"], f["work_state"], f["title"])
 +    assert w.audit(TODAY)[0] == EMPTY
++
++
++# --------------------------------------------------------------- the review of N1 (G1): the drawer of a followed item
++def followed(w, monkeypatch, *, units: float = -1.0, ar_names: bool = True) -> str:
++    """Claim 8 listed on May 1, then voided and entered again as claim 9 ($30 open there), its unit taken back with the
++    charge or left; the item's id. A link to EMA's claims is set, so the drawer has its Open in EMA button."""
++    monkeypatch.setenv("REMITWATCH_EMA_CLAIM_URL", "https://ema.example.test/claim/{claim}")
++    first_payer(w, 8)
++    w.load(ema_claim(8) + [late(D(2026, 4, 15))], [ar(8)])
++    w.run("2026-05-01")
++    w.load(ema_claim(8) + void_rows(8, units=units) + again() + [late(D(2026, 5, 8))],
++           [ar(8, current=0)] + ([ar(9)] if ar_names else []))
++    return item(w)["finding_id"]
++
++
++def reads_claim_9(x: dict) -> None:
++    """Every part of a drawer reads the claim entered again: its verdict is the list's, its money is claim 9's to the cent,
++    its rows hold no posting of claim 8's void, and Open in EMA opens claim 9."""
++    v, b, rows = x["verdict"], x["story"]["balance"], x["story"]["rows"]
++    assert v["sentence"].startswith(("Not billed to Cigna: Anthem / BCBS paid $90.00 on Apr 1, 2026 and left $30.00",
++                                     "Work now: Nothing from Cigna on file: bill it for the share the first payer left")), v["sentence"]
++    assert "would say" not in v["sentence"] and "reversed this charge" not in v["sentence"], v["sentence"]
++    assert (b["charge_cents"], b["insurer_paid_cents"], b["contractual_cents"], b["open_cents"], b["reconciles"]) == (
++        15000, 9000, 3000, 3000, True), b["text"]
++    assert not [r for r in rows if r["kind"] in ("charge_void", "takeback")], rows
++    assert x["next_step"]["claim_url"] == f"https://ema.example.test/claim/{F.link_no(9)}", x["next_step"]["claim_url"]
++    assert ON9 in " ".join(x["next_step"]["steps"])
++
++
++@pytest.mark.parametrize("ar_names", [True, False])
++@pytest.mark.parametrize("units", [-1.0, 1.0])
++def test_G1_the_drawer_reads_the_claim_the_list_works(w, monkeypatch, units, ar_names):
++    """The share of the voided claim 8 is worked on claim 9. Before, the drawer read claim 8: 'On the newest data RemitWatch
++    would say Done: EMA took this charge off the claim' (no later run did; on a server, with the void's unit left on it,
++    'Check first: EMA reversed this charge'), a balance $120 apart, and a button that opened the voided claim beside the
++    step that says it opens the new one. Now the drawer reads what the run read, on each day, whether the void took the
++    charge's unit back (as EMA posts it) or left it, on the summaries and on a server's posting ledger; so does the state
++    a Paid with $0 is checked against (states.state_of)."""
++    fid = followed(w, monkeypatch, units=units, ar_names=ar_names)
++    for day in (TODAY, "2026-05-11", "2026-05-17"):
++        w.run(day)
++        f = item(w)
++        assert (f["finding_id"], f["work_state"], f["state_rule"], f["shortfall_cents"], f["ema_link"]) == (
++            fid, "work_now", "open", 3000, F.link_no(9)), f
++        assert states.state_of(w.conn, dict(f), today=day)["rule"] == "open"
++        for lg in (None, w.lg) if w.kind == "file" else (None,):
++            reads_claim_9(story.explain(w.conn, fid, ledger=lg, today=day))
++
++
++def test_G1_the_dashboards_copy_reads_the_claim_entered_again(w, monkeypatch, tmp_path):
++    """The serverless dashboard's copy of the store: the same drawer (before: the voided claim's rows, balance and button)."""
++    import sqlite3
++
++    from remitwatch import cloud
++    fid = followed(w, monkeypatch)
++    w.run(TODAY)
++    path = str(tmp_path / "serving.sqlite")
++    cloud.build_serving(w.conn, path)
++    c = sqlite3.connect(path)
++    try:
++        reads_claim_9(story.explain(c, fid, today=TODAY))
++    finally:
++        c.close()
++
++
++@pytest.mark.parametrize("units", [-1.0, 1.0])
++def test_G1_a_closure_on_the_new_claim_is_shown_with_its_own_proof(w, units):
++    """Two services, both entered again on claim 9, where EMA posted Cigna's one payment for both ($70) on the 11102 line:
++    the 99213's $30 is done, paid by it. Before, the drawer gave the voided claim's takeback as the reason, so the closure
++    was shown without its proof."""
++    first_payer(w, 8, lines_=[(S, "99213", 150, 90, [("CO", "45", 30), ("PR", "2", 30)], {"allowed_cents": 12000}),
++                              (S, "11102", 200, 100, [("CO", "45", 60), ("PR", "2", 40)], {"allowed_cents": 14000})])
++    second = dict(cpt="11102", amount=200, paid=100, co45=60)
++    w.load(ema_claim(8) + ema_claim(8, **second) + [late(D(2026, 4, 15))], [ar(8, current=70)])
++    w.run("2026-05-01")
++    w.load(ema_claim(8) + ema_claim(8, **second) + void_rows(8, units=units) + void_rows(8, units=units, **second)
++           + again() + again(**second) + [WR.pay(F.link_no(9), F.check_no(777), 70, cpt="11102", posted=D(2026, 5, 4), payer=CIGNA, **KK),
++                                          late(D(2026, 5, 8))], [ar(8, current=0), ar(9, current=0)])
++    w.run(TODAY)
++    f = next(f for f in w.items("signal = 'SECONDARY_NOT_BILLED'") if f["procedure_code"] == "99213")
++    assert (f["work_state"], f["state_rule"], f["ema_link"]) == ("done", "second_payer_paid", F.link_no(9)), f
++    x = story.explain(w.conn, f["finding_id"], today=TODAY)
++    assert "Paid by Cigna: EMA shows $70.00 from it" in x["verdict"]["sentence"], x["verdict"]["sentence"]
++    assert "took this charge off" not in x["verdict"]["sentence"], x["verdict"]["sentence"]
++
++
++def test_G1_the_drawer_names_the_voided_claim_as_what_it_is(w, monkeypatch):
++    """The drawer shows EMA's other claim for the patient, date and code beside the item, never counted: here the claim EMA
++    voided. Before, it was called 'the surgery center's facility claim', in the row and in a note."""
++    fid = followed(w, monkeypatch)
++    w.run(TODAY)
++    x = story.explain(w.conn, fid, today=TODAY)
++    tw = [r for r in x["story"]["rows"] if "twin" in r["tags"]]
++    assert len(tw) == 1 and tw[0]["counted"] is False and "EMA voided" in tw[0]["text"], tw
++    said = " ".join([x["verdict"]["sentence"], *x["story"]["notes"], *[str(r["text"]) for r in x["story"]["rows"]]])
++    assert "surgery center" not in said and "EMA voided" in x["story"]["twin"]["note"], said
++
++
++# --------------------------------------------------------- the review of N1 (G2): the patient's payment on such a claim
++def tie(w) -> list[tuple]:
++    """How EMA's lines of the visit's 99213 hold the patient's money: (claim, tie, what the patient paid, open)."""
++    return [(lk - 90_000_000, *r) for lk, *r in w.conn.execute(
++        "SELECT link, pat_join, pat_paid_joined, balance FROM ema_lines WHERE svc = ? AND cpt = '99213' ORDER BY link", (S,))]
++
++
++@pytest.mark.parametrize("cents", [3000, 1000])
++@pytest.mark.parametrize("posted,units,ar_names", [(D(2026, 4, 10), -1.0, True), (D(2026, 5, 2), -1.0, True), (D(2026, 4, 10), 1.0, True),
++                                                   (D(2026, 5, 2), -1.0, False)],
++                         ids=["before_the_void", "after_the_new_entry", "the_unit_left", "no_ar_row_names_the_new_claim"])
++def test_G2_what_the_patient_paid_comes_off_the_share_on_the_claim_entered_again(w, posted, units, ar_names, cents):
++    """EMA voided claim 8 and entered it again as claim 9; the patient paid the $30 coinsurance, or $10 of it, before the
++    void or after the new entry, posted with no claim number as EMA posts a patient's payment. The voided claim counted
++    beside the new one, so the payment was tied to neither: Work now asked Cigna for the whole $30, and the audit counted
++    $30 as listed. It is claim 9's: nothing is left to bill, or $20, in the list, the drawer and the audit, as on a claim
++    never voided."""
++    first_payer(w, 8)
++    w.load(ema_claim(8) + [late(D(2026, 4, 15))], [ar(8)])
++    w.run("2026-05-01")
++    fid, left = item(w)["finding_id"], 3000 - cents
++    w.load(ema_claim(8) + void_rows(8, units=units) + again() + [patient_paid(8, cents, posted=posted), late(D(2026, 5, 8))],
++           [ar(8, current=0)] + ([ar(9, current=left / 100)] if ar_names else []))
++    w.run(TODAY)
++    assert tie(w) == [(8, None, 0, 0), (9, "one", cents, left)], tie(w)
++    got, _ = w.audit(TODAY)
++    if not left:
++        assert w.snb() == [] and gone_rule(w, fid) == "detect:no_longer_raised", w.snb()       # as on a claim never voided
++        assert got == EMPTY, got
++        return
++    f = item(w)
++    assert (f["finding_id"], f["work_state"], f["shortfall_cents"], f["expected_cents"], f["ema_link"]) == (
++        fid, "work_now", left, left, F.link_no(9)), f
++    assert got["gap"] == [] and [x[3] for x in got["listed"]] == [left], got
++    for lg in (None, w.lg) if w.kind == "file" else (None,):
++        x = story.explain(w.conn, fid, ledger=lg, today=TODAY)
++        b = x["story"]["balance"]
++        assert (b["charge_cents"], b["insurer_paid_cents"], b["patient_paid_cents"], b["contractual_cents"], b["open_cents"],
++                b["reconciles"]) == (15000, 9000, cents, 3000, left, True), b["text"]
++        assert x["next_step"]["expected_cents"] == left and "Bill Cigna for $20.00" in steps_of(x), steps_of(x)
++
++
++def steps_of(x: dict) -> str:
++    return " ".join([x["next_step"]["action"], *x["next_step"]["steps"]])
++
++
++def test_G2_a_store_summarized_before_is_made_again_once(w):
++    """On release: a store whose lines an older build summarized (the payment tied to neither claim) and whose ledger has
++    not changed is summarized again at the next refresh, so the share is right at once; then not again."""
++    first_payer(w, 8)
++    w.load(ema_claim(8) + void_rows(8) + again() + [patient_paid(8, 3000), late(D(2026, 5, 8))], [ar(8, current=0), ar(9, current=0)])
++    for rule in ("3", "4"):         # this branch's build before, and the released one
++        w.conn.execute("UPDATE ema_lines SET pat_join = 'several', pat_paid_joined = 0, balance = CASE WHEN link = ? THEN 3000 ELSE 0 END "
++                       "WHERE cpt = '99213' AND svc = ?", (F.link_no(9), S))
++        w.conn.execute("UPDATE meta SET value = ? WHERE key = 'ema:keep_rule'", (rule,))
++        w.conn.commit()
++        assert el.refresh(w.s, w.lg, parts="auto", log=WR.Log())["part_a"]
++        assert tie(w) == [(8, None, 0, 0), (9, "one", 3000, 0)], tie(w)
++        assert not el.refresh(w.s, w.lg, parts="auto", log=WR.Log())["part_a"]
++    w.run(TODAY)
++    assert w.snb() == [] and w.audit(TODAY)[0] == EMPTY
 diff --git a/tests/test_audit_unanswered_more.py b/tests/test_audit_unanswered_more.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..6661cc2989edf04c50bd4dc9fb90aa33a0e6423c
@@ -41549,6 +41879,65 @@ index 0000000000000000000000000000000000000000..88e149b62665892e9ab79fdbba1d16c4
 +    cell = _due_cell(row, "2026-12-10")
 +    if cell:
 +        assert (cell["l1"], cell["l2"]) == ("Act by Mar 20, 2027", "late, in 100 days; correct by Dec 18 first"), cell
+diff --git a/tests/test_ema_ledger.py b/tests/test_ema_ledger.py
+index a9d4b48ff6a9820198e1087920de55e706d679a8..df7c0fd7d581ec168a0f050a8edc84505c2b748f 100644
+--- a/tests/test_ema_ledger.py
++++ b/tests/test_ema_ledger.py
+@@ -421,6 +421,54 @@ def test_summaries_add_up_to_hand_totals(store, ledger, tmp_path):
+     assert line["status_class"] == "paid" and line["checks"] == 3
+ 
+ 
++def test_the_patients_payment_is_tied_to_the_one_claim_line_that_stands(store, ledger, tmp_path):
++    """A patient's payment carries no claim number: it is tied to a claim line only when one line of the patient, day and
++    code can take it. A line whose charge EMA took back (its claim voided, or the code taken off it) takes none while
++    another stands: before, it counted, and after a claim was voided and entered again the payment was tied to neither. Two
++    lines that stand still tie to neither, and where no other line stands nothing changes."""
++    def paid(cpt, cents, **kw):
++        return F.production_row(payer="Patient", link=None, svc=SVC, posted=kw.pop("posted", D(2026, 4, 25)), cpt=cpt, pat_paid=cents / 100, **kw)
++
++    def on(link, cpt):
++        return charge(link, cpt=cpt, amount=100)
++
++    def void(link, cpt, amount=100, units=-1.0):
++        return charge(link, cpt=cpt, amount=-amount, units=units, posted=D(2026, 4, 20))
++    A, B, C = F.link_no(1), F.link_no(2), F.link_no(3)
++    rows_ = [
++        # voided and entered again, the unit taken back or left; the patient's adjustment, a charge posted off the claim and
++        # what was paid after the payer's denial go with the payment
++        on(A, "11102"), void(A, "11102"), on(B, "11102"), paid("11102", 1000), paid("11102", 0, pat_adj=2, reason="Adjustment"),
++        paid("11102", 0, charges=3), on(A, "11103"), void(A, "11103", units=1.0), on(B, "11103"), paid("11103", 1000),
++        F.production_row(link=B, cpt="11103", svc=SVC, posted=D(2026, 4, 22), noncontractual=50, reason="CO-197"),
++        # the charge posted before the report begins, then taken back: below $0
++        void(A, "17000"), on(B, "17000"), paid("17000", 1000),
++        # voided and entered again beside another claim of the day and code (a reading and its technical part): two stand
++        on(A, "88305"), void(A, "88305"), on(B, "88305"), on(C, "88305"), paid("88305", 1000),
++        # part of the charge taken back: the line stands
++        on(A, "17003"), void(A, "17003", amount=40, units=0.0), on(B, "17003"), paid("17003", 1000),
++        # a line that never carried a charge here (only the payer's $0 answer is on it) was not taken back
++        payment(A, F.check_no(1), 0, cpt="17110"), on(B, "17110"), paid("17110", 1000),
++        # no line stands: one voided claim keeps the payment (a credit to give back), two take none
++        on(A, "17111"), void(A, "17111"), paid("17111", 1000),
++        on(A, "17004"), void(A, "17004"), on(B, "17004"), void(B, "17004"), paid("17004", 1000)]
++    apply(store, ledger, prod_file(tmp_path, rows_))
++    el.refresh(store, ledger, parts="A", log=Log())
++    got: dict = {}
++    for cpt, lk, join, cents, adj_, bal in rows(store.conn, "SELECT cpt, link, pat_join, pat_paid_joined, pat_adj_joined, balance FROM ema_lines"):
++        got.setdefault(cpt, {})["ABC"[lk - A]] = (join, cents, adj_, bal)
++    neither = ("several", 0, 0)
++    assert got == {
++        "11102": {"A": (None, 0, 0, 0), "B": ("one", 1000, 200, 8800)}, "11103": {"A": (None, 0, 0, 0), "B": ("one", 1000, 0, 4000)},
++        "17000": {"A": (None, 0, 0, -10000), "B": ("one", 1000, 0, 9000)},
++        "88305": {"A": (*neither, 0), "B": (*neither, 10000), "C": (*neither, 10000)},
++        "17003": {"A": (*neither, 6000), "B": (*neither, 10000)}, "17110": {"A": (*neither, 0), "B": (*neither, 10000)},
++        "17111": {"A": ("one", 1000, 0, -1000)}, "17004": {"A": (*neither, 0), "B": (*neither, 0)}}, got
++    more = {(c, "ABC"[lk - A]): (off, after) for c, lk, off, after in rows(store.conn, """SELECT cpt, link, pat_charge_joined, pat_after_denial
++                                                                                      FROM ema_lines WHERE cpt IN ('11102', '11103')""")}
++    assert more == {("11102", "A"): (None, 0), ("11102", "B"): (300, 0), ("11103", "A"): (None, 0), ("11103", "B"): (0, 1000)}, more
++
++
+ def test_months_measures(store, ledger, tmp_path):
+     rows_ = summary_rows() + [
+         F.production_row(link=F.link_no(4), svc=SVC, posted=D(2026, 5, 3), noncontractual=60, reason="CO-197"),
 diff --git a/tests/test_ema_pages2.py b/tests/test_ema_pages2.py
 index 09c6a846a658248ea58dbdafb6fc89510a21dfdf..aaf373812c54ecf98bbf7837c4ba6b49e001990f 100644
 --- a/tests/test_ema_pages2.py
@@ -44010,6 +44399,46 @@ index 0000000000000000000000000000000000000000..fab9af2854578d1e02dd21da0d810ad7
 +    store.conn.row_factory = None
 +    nxt = story.explain(store.conn, r["finding_id"], today=TODAY)["next_step"]
 +    assert nxt["route"] == "decide" and nxt["action"].startswith("Refund or apply the patient's credit of $22.00"), nxt["action"]
+diff --git a/tests/test_story.py b/tests/test_story.py
+index 4b2678d9864d195c01c24932e9a380d9be9b2061..93209579524a2757079bfdf01a445bf255b16952 100644
+--- a/tests/test_story.py
++++ b/tests/test_story.py
+@@ -268,6 +268,35 @@ def test_the_facility_twin_is_shown_apart_and_never_counted_on_the_line(store, l
+     assert out["verdict"]["state"] == "work_now"
+ 
+ 
++@pytest.mark.parametrize("own", ["entered_again", "voided"])
++def test_the_claim_ema_voided_and_the_one_it_entered_again_are_named_as_they_are(store, ledger, tmp_path, own):
++    """EMA voided claim 1 (its charge and unit taken back, the $90 it had posted still on it) and entered the service again on
++    claim 2. The drawer of an item on either claim shows the other apart, never counted, as what it is. Before, it called
++    both 'the surgery center's facility claim'."""
++    n = 2 if own == "entered_again" else 1
++    tk = denied(store, trace=F.check_no(n), pcn=F.claim_id(n))
++    item(store, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk, patient_control_number=F.claim_id(n))
++    rows = [charge(F.link_no(1)), charge(F.link_no(1), amount=-150, units=-1.0, posted=D(2026, 4, 10)), charge(F.link_no(2)),
++            pay(F.link_no(n), F.check_no(n), 0)]
++    rows.append(pay(F.link_no(3 - n), "PAPER7", 90, posted=D(2026, 4, 2)))
++    load(store, ledger, tmp_path, rows + [later()])
++    out = story.explain(store.conn, "F1", ledger=ledger, today=TODAY)
++    tw = out["story"]["twin"]
++    row, = [r for r in out["story"]["rows"] if "twin" in r["tags"]]
++    assert (tw["insurer_paid_cents"], row["amount_cents"], row["counted"]) == (9000, 9000, False) and tw["note"] in out["story"]["notes"]
++    if own == "entered_again":
++        assert row["text"].startswith("The claim EMA voided for the same patient, date and code"), row["text"]
++        assert tw["note"].startswith("EMA voided another claim for the same patient, date and code; insurance paid it $90.00."), tw["note"]
++        assert "The payment on this day belongs to the claim EMA voided ($90.00), not this line" in out["verdict"]["sentence"]
++    else:
++        assert row["text"].startswith("EMA's other claim for the same patient, date and code"), row["text"]
++        assert tw["note"].startswith("EMA took this line's charge off its claim and shows the service on another claim; "
++                                     "insurance paid it $90.00."), tw["note"]
++        assert out["verdict"]["state"] == "done" and out["verdict"]["code"] == "charge_moved"
++    assert not [t for t in texts(out) if "surgery center" in t]
++    plain(out)
++
++
+ def test_a_whole_claim_story_by_claim_key(store, ledger, tmp_path):
+     auto_writeoff_world(store, ledger, tmp_path)
+     out = story.item_story(store.conn, claim_key=F.claim_id(1), ledger=ledger, today=TODAY)
 diff --git a/tests/test_unposted_bonus_audit.py b/tests/test_unposted_bonus_audit.py
 index b63a26558db703e366b78c6786644ba5cb6e9244..754622dba3e964fd80ebc0e9451f06fa026a3107 100644
 --- a/tests/test_unposted_bonus_audit.py

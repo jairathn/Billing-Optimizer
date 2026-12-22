@@ -1,0 +1,3 @@
+{"type":"launched","inputSha256":"836d9e65a36ca1abdebe2f835b93674a4e79c8d3e3d7c73721b09fe1c11bfb7e"}
+{"type":"started","key":"v2:902e8c1005822bc55f42f778e272e3654f464cb471ac05aa04338f60c918469d","agentId":"a852e4bb38a33d78f","label":"r3-unposted","phase":"Fix"}
+{"type":"started","key":"v2:66fa1f1de43548c57bd6e2be9fd6c930a9cdfc8610b149ede33d98a1f679f34d","agentId":"a76ee45ea2105fe2e","label":"r3-second","phase":"Fix"}

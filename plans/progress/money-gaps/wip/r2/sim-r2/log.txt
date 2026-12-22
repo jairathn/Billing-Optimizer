@@ -1,3 +1,13 @@
+65f4d31439cb9fc2d9fb14311382d450a26f8ce1 fc55e3df1ffbbc297e437973014ba5148bb01dad fc37a1071530119c503523ad1a7483367c33c6f0
+Merge g3-second_audit up to fc37a107: a claim entered again is worked on the claim that stands
+
+The drawer of a second payer's item, and what it says of the item's claim, reads the claim EMA holds now, never the one it
+voided (G1). The patient's payment on such a claim is tied to the line that stands, so it comes off the share (G2). The
+ledger's summaries are made by rule 5: a store with older ones makes them once more, in one run.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 fc55e3df1ffbbc297e437973014ba5148bb01dad fbddd07e4b39ac9f3c1cff48e4b142fc4e0cf74b
 Audit: a check short for one claim is never charged to another claim EMA posted it on
 
@@ -21,8 +31,69 @@ its two $1 bars.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
 
+fc37a1071530119c503523ad1a7483367c33c6f0 563420fdda40a1fbc195adef08866d5a099037d3
+What the patient paid comes off the share on the claim entered again, though EMA posts it with no claim number (G2)
+
+EMA voided a claim and entered it again, and the patient had paid the $30
+coinsurance. Work now still said "Bill Cigna for $30.00", and the audit
+counted $30 as listed. When the patient had paid $10 of it, both said $30,
+not $20.
+
+EMA posts a patient's payment with no claim number, so the ledger ties it to
+a claim line only when one line of the patient, day and code can take it. The
+voided claim's line still counted. After a void and a new entry there were
+always two, and the payment was tied to neither.
+
+A line whose charge EMA took back (net charges at or below $0 after a charge
+posting) now takes none of the patient's money while another line stands. The
+payment is the new claim's, whether it came before the void or after the new
+entry. The list, the drawer's balance, the audit and every other reader of
+EMA's line then hold it. Two lines that stand (the surgery center's claim, a
+reading and its technical part) still tie to neither, and a voided claim with
+no other line keeps its payment, as before.
+
+Stores already built are summarized again once: the keep rule goes to "5"
+("4" is the released build's).
+
+Tests in the ledger, and through the run, the audit and the drawer on the
+file store, the compact store and its image.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 fbddd07e4b39ac9f3c1cff48e4b142fc4e0cf74b 054e1f763992986d3d8f4eda7bf4d93d3325f69b
 Main's own two lines of the money tests stay as main has them
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+563420fdda40a1fbc195adef08866d5a099037d3 480f9a399c9881779b2a8a14fb2e1787295bf7ff
+The drawer of a share followed to the claim entered again reads that claim, as the list does (G1)
+
+EMA voided a claim and entered it again; the list worked the second payer's
+share on the new claim. The drawer worked it on the voided one. It said "On
+the newest data RemitWatch would say Done: EMA took this charge off the
+claim", which no later run did, showed a balance $120 apart, and its Open in
+EMA button opened the voided claim beside a step that says it opens the new
+one. Where the second payer paid on the new claim, the closure was shown with
+the voided claim's takeback as its reason, not with the payment.
+
+The run never works out a line outcome for an item EMA's own reports made (a
+second payer never billed): the item's EMA claim says where its line is. The
+drawer, the check of a Paid with $0 and the trace of closed items did work
+one out, and an outcome finds its lines by the bill, whose claim in EMA is
+the voided one. They now leave it out as the run does, so one rule reads one
+set of facts: the verdict, the postings, the balance, the button and the
+proof are the new claim's.
+
+EMA's other claim for the patient, date and code is shown apart in the
+drawer. It was always called the surgery center's facility claim. It is now
+named as what the postings show: the claim EMA voided, or, on an item of the
+voided claim, EMA's other claim.
+
+Tests on the file store, the compact store and its image, the dashboard's
+copy and a server's posting ledger, with the void posted as EMA posts it (the
+unit taken back) and with the unit left on the charge.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
