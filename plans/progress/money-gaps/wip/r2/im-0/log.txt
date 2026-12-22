@@ -1,3 +1,130 @@
+ade3583a7b3a0c0adbfc4879630a0dff97ca19fe 763f062c03622e7cd5314a47933109bfd55f6511 5f710af1f57c13a5c55bfe5057890b1e130b2543
+The insurer map's page joins its readers and endpoints [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+763f062c03622e7cd5314a47933109bfd55f6511 f34440ce9788f02a0b0c5302d9f6d6166d283ab6 3797d5a2c9ffd182163dfba9c82c28b02833ad3b
+The insurer map's readers and endpoints join its frame [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3797d5a2c9ffd182163dfba9c82c28b02833ad3b 45de31cbaed1fa9f940f1539e20ca75a7a0718c1
+The readers' tests write their exact limits as sums [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5f710af1f57c13a5c55bfe5057890b1e130b2543 4ff96dbd94998d97e792382c6c0870042ab66be1
+The test for em dashes on the Insurers page names the character by its code [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+45de31cbaed1fa9f940f1539e20ca75a7a0718c1 870a6d469befddba8ab9dbfb4e87818cdffab896
+Insurer map: count an open short payment on a plan that paid nothing lately [skip ci]
+
+The list held only plans with money in the last twelve months, so a short payment still open on any other plan was in no figure
+of the page, though the Worklist counted it. Such a plan now stands with its insurer while something is open or waiting on it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+4ff96dbd94998d97e792382c6c0870042ab66be1 691e4659b9a48818f664985de084560dce240409
+On the meeting sheet a table's title stays on the same page as its table [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+870a6d469befddba8ab9dbfb4e87818cdffab896 2cb0acf78f74c1d76a993b99be5ffa2e689ea329
+Insurer map: six addresses that serve it behind the owner's password [skip ci]
+
+One connection and one state of the store for a whole request, so a rebuild between two reads never mixes two maps.
+A value the page does not have is refused without repeating it, and nothing of it is logged.
+README's layout has to name the three new modules: tests/test_docs.py says so until the documents are written.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+2cb0acf78f74c1d76a993b99be5ffa2e689ea329 a8d6570ddecdb04cea3930de4a7a07676c057e4e
+Insurer map: a test for every rule the readers follow [skip ci]
+
+Each rule of the readers was broken on purpose. Those no test noticed have one now. No figure was wrong.
+A run lock that cannot be read is logged, not passed over in silence.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+691e4659b9a48818f664985de084560dce240409 3fd2f6830ffe6ee820b2ec0f7290574c8b4d2ea6
+Pressing Insurers in the sidebar takes the page's own steps out of the browser's Back [skip ci]
+
+A reader three steps deep who pressed Insurers in the sidebar had to press Back three times before it did anything.
+Back now leaves the page at the first press.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3fd2f6830ffe6ee820b2ec0f7290574c8b4d2ea6 d26f89bcf0c3cbf3323515bda70ea4b2b02c8676
+On Insurers only the meeting sheet prints, and typing goes on while an answer comes [skip ci]
+
+A plan's page holds codes with few patients behind them, and the views under it name clinicians and single claims. None
+of it may leave on paper, so Ctrl P there prints one sentence that says so and where the sheet is.
+
+An answer that came while a person was typing in Find put the cursor back at the start of the word. It now stays put.
+
+On a phone a price held to the practice's own charge said "of Medicare's fee". It now says of the charge, as the table does.
+
+The headings of the list keep to two lines, and its table scrolls in its own box on narrower windows. The sheet's page
+says which prices are left out. Tests cover the half hour without use on this page alone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+d26f89bcf0c3cbf3323515bda70ea4b2b02c8676 00db8aecf958973bccbba77ac3f2d681fba66768
+The meeting sheet prints on its side with its mark on every page; the sidebar opens Insurers at its list [skip ci]
+
+On paper the sheet lies on its side, so that eleven columns have room, and its left edge is no longer cut. The mark
+"For you only" is printed again on every page. The other views print as they stand, and only this sheet sets its page.
+
+A plan with many short payments shows the largest 25 first, with a button for all of them. Table heads stay in sight
+under the top bar. A code billed at many offices scrolls in a box of its own, with the verdict always in sight.
+
+A press on Insurers in the sidebar, the tab bar or Go to opens the list. The browser's own Back still opens the page
+where the reader stood.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+00db8aecf958973bccbba77ac3f2d681fba66768 f34440ce9788f02a0b0c5302d9f6d6166d283ab6
+The Insurers page: what each plan pays, code by code, and a sheet for the contract meeting [skip ci]
+
+The owner opens Insurers (in the sidebar's Owner group, behind the owner's
+password) and sees which insurer to talk to first, how much a year it is
+worth and why. From there: one plan's codes against Medicare's fee and the
+other insurers, who is paid what and where, the lines behind a price, one
+code at every insurer, and the meeting sheet in two halves with a file.
+
+All that the page holds is in state.im, which the lock drops. The Overview's
+contract tile says that it counts every year on file.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a8d6570ddecdb04cea3930de4a7a07676c057e4e f34440ce9788f02a0b0c5302d9f6d6166d283ab6
+Insurer map: read every figure of the page from its tables [skip ci]
+
+One function for each request (list, plan, code, who, lines, sheet), each
+given a connection and what was asked. Every answer equals unit 0's for the
+invented practice, on both kinds of store. Tests of their own cover what
+that practice does not hold: the design's own plan to the cent, the middle
+of three and four insurers, the charge as a cap, a price far from
+Medicare's fee, folds, archived lines, a person's press on an item, and why
+the map is behind.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 f34440ce9788f02a0b0c5302d9f6d6166d283ab6 c69bcc4fb67fd7d289692bc4bf04a770a9f71189 c2c07c8be72e6e4dd12abe7958b67973fdb6b93b
 Take in the finished code of release 3 [skip ci]
 

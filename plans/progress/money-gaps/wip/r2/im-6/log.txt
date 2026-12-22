@@ -1,0 +1,125 @@
+4075eabf4f419fe6a9d36113d4aa61cf54d89bfd e79eb81e47b8889f88633972898671ee8ec7cf48
+The Insurers page starts with the insurer to talk to, and reads a price on five payments that agree [skip ci]
+
+A contract is with an insurer, so the first box adds up an insurer's commercial plans, or its Medicare Advantage ones, as
+Raise the rates does, and names the plan with the largest part. A payer pays one fee for a code, to the cent, so a price
+on 5 to 19 payments of which 60 percent agree now counts in a plan's percent, its gain and the middle of the other
+insurers; the page says on how many payments it rests. What is printed or given to Ask keeps its 20 payments and 11
+patients.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+e79eb81e47b8889f88633972898671ee8ec7cf48 854eba04c86c9fa0e0acbc18a07850675eec5c40
+A plan that pays Medicare's fee is never read as paying more than it because of an old charge [skip ci]
+
+The comparison price was held to the practice's average charge a unit even where that average lies under what the plan
+already pays (bills from before the practice raised its fees), so Medicare's own rows read as a little over 100%. The
+plan's own price now stands in the average's place there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+854eba04c86c9fa0e0acbc18a07850675eec5c40 3d6e567b215317a8d9d04f332b7ab7aeb89cfdb3 ffe4f589c7059466c23bc67115dbc1165e4aca51
+The insurer map's build joins its readers, page and endpoints [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ffe4f589c7059466c23bc67115dbc1165e4aca51 b3cb51d673bb87b1de9311bdab6ea2fd130ae185
+A price five times Medicare's fee is kept beside the fee, for the pages to say it is not compared [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3d6e567b215317a8d9d04f332b7ab7aeb89cfdb3 1437099c593a74ec8c414bbca5b119a186b6641a
+The insurer map in the documents [skip ci]
+
+README names the page, ARCHITECTURE says how the map is made and read, OPERATIONS how the owner uses it and what its figures mean,
+TROUBLESHOOTING what to do when it has no figures or one looks wrong, and CLAUDE.md where the code is.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+1437099c593a74ec8c414bbca5b119a186b6641a ade3583a7b3a0c0adbfc4879630a0dff97ca19fe
+One insurer, one percent of Medicare: Bigger wins, Contracts, Today and Ask read the insurer map [skip ci]
+
+"Raise the rates" and the pages beside it compared last calendar year's usual rate times the number of lines with what Medicare
+paid. The Insurers page compares the money of the last twelve months with Medicare's published fee. Both named a percent for the same
+insurer. insights.contract_levers now adds up the map's own plans, by insurer and line of business, and says which months they are
+of. Where there is no map it works as it did and says the year.
+
+The rate book reads the allowed amount as detection does where a payer gives what it paid as that figure (one function for both), so
+the Rates tab, the worklist and the Insurers page read one price. The Rates tab and Payers and rates point to Insurers for each plan.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+b3cb51d673bb87b1de9311bdab6ea2fd130ae185 9e1986b8d9fef3923232f9ea9e7cd2202003c7ba
+Each rule of the insurer map's build was broken on purpose, and a test notices it [skip ci]
+
+A hundred rules, one at a time. Those no test noticed have one now: a fault in the middle of the writing, prices read on fewer
+lines than there are, a day no calendar has, the reading and the technical part as two services, another insurer's later
+answer, a payer that pays PAs by the state of the office, a year the archive took bills of, a PA only the 837 names.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9e1986b8d9fef3923232f9ea9e7cd2202003c7ba 02561fdcedd6fe98113f957781563f18bf5a0134
+The insurer map's edges: exact thresholds, reviews over two plans, locked years [skip ci]
+
+Tests of the last line and the last percent before a price is one, of a price list read on PAs alone, of a clinician not
+named by the year they were paid in, of a review whose claims are on two plans, of a year the archive took bills out of, and
+that a cycle that sheds its optional steps does not analyse for the map.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+02561fdcedd6fe98113f957781563f18bf5a0134 0a743f2451ec6a848a4d3bfa26c0571a4dae31f3
+The insurer map's build is held by tests of every case it can meet [skip ci]
+
+Every use of a line and the store's own totals, each step of a price, money answered more than once, Medicare's fee by state,
+place and year, odd dates and files, what may never be stored, and that a fault, a full disk, a store held by another program
+or the clock each leave a finished run and the last good map.
+
+Three changes to the build on the way: a payment month no calendar has is no month of the year; small plans of two lines of
+business on one price list that a named plan uses show its prices; and an item that asks for nothing any more is not missed
+when it names no line.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0a743f2451ec6a848a4d3bfa26c0571a4dae31f3 cfc66d0f7a556792a59b211c745230b4200d99fc
+A new way of making the insurer map asks for one analysis, and its key stays in the store [skip ci]
+
+The server's cycle analyses once when only the map's own version changed. It never does so again after a build that failed
+under that version, nor in a cycle that put off its optional steps. The copy made of one archived bill leaves the map's key
+out, as it does the salt of the other keyed ids.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+cfc66d0f7a556792a59b211c745230b4200d99fc ef6265103558d4cdbde89525f3684f75fd9e67ce
+The insurer map is made from each finished analysis [skip ci]
+
+The step after detection reads the finished run in memory and replaces every imap_ table at once: one use for every line on
+file, the plans with the small ones folded, the price of each code as detection reads it, Medicare's fee beside it, the
+lines behind each row and the short payments on each plan. Its totals have to come out or nothing is saved, it stops itself
+at 60 seconds, and whatever goes wrong the run is unhurt and the last good tables stay. A build of the shared invented
+practice gives its rows one by one, on both kinds of store.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ef6265103558d4cdbde89525f3684f75fd9e67ce f34440ce9788f02a0b0c5302d9f6d6166d283ab6
+Detection hands its finished run to the insurer map, and decides nothing differently [skip ci]
+
+run_detection calls the map's step between the run and the moment the detector's memory is given back, and not in a
+cycle that put off its optional steps. The two arrays that say which lines gave a price are kept for it when asked. Two
+pieces of code became functions, so that the map reads a price and a line left wholly to the patient exactly as
+detection does: read_rate (the body of the loop in _build_yardsticks) and whole_pt_share (_pt_share without its switch).
+The map's module is on the list of modules that are no rule files: it decides nothing the analysis stores.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+

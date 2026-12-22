@@ -1,3 +1,35 @@
+1e66c1d48afe75b8d750193c99207e09794e339e fa47162414adbfbc142385d5c59208c04cff983d
+Two page tests wait for the page and not for the clock [skip ci]
+
+On a busy machine they looked at the page before its script had run, or before the answer it draws the weeks from was in,
+and failed on pages that were right. They now wait for the marked tab, and for the page's requests to end.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+fa47162414adbfbc142385d5c59208c04cff983d 88d78643c28f6243492ae8e1c148c18af78010f0
+The handoff: release 3, the owner's eight answers [skip ci]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+88d78643c28f6243492ae8e1c148c18af78010f0 9669987e0fde4ffdc9cb7d48d45b600895afc174
+A bundled cut another insurer paid a part of asks for the rest: the test's figure follows the rule [skip ci]
+
+Twenty dollars of the ninety were paid by another insurer since, so seventy are still missing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+9669987e0fde4ffdc9cb7d48d45b600895afc174 1b76351b6db6e66e595def5f9066da09a41cf992
+A test's two remittances agree on what the first payer paid and left [skip ci]
+
+The supplement plan's answer named $66.15 as the first payer's payment and paid $10.00, while the first payer's own said $76.15 with
+nothing left: read together that is $10.00 more than the service was allowed, which now comes off the item.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 1b76351b6db6e66e595def5f9066da09a41cf992 c2c07c8be72e6e4dd12abe7958b67973fdb6b93b
 Two tests of the weekly check follow the rule: a short payment is only what is still missing [skip ci]
 
