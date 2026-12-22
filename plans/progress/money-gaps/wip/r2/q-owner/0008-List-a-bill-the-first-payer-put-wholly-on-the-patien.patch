@@ -1,3 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 15:43:34 +0000
+Subject: [PATCH 8/9] List a bill the first payer put wholly on the patient
+ when a second payer on file never answered [skip ci]
+
+The owner's decision of 22 Dec 2026 (question 7): a deductible, or a copay or coinsurance as large as the price, is a
+share a second payer may cover. The second payer rule read only first payers that had paid something, so these bills were
+on no list.
+
+- detect: run_secondary_not_billed takes the services a first payer allowed, paid nothing on and put wholly on the
+  patient (_snb_whole). Left out, each counted with its share: paid, denied or taken back since, denied in part beside
+  the share, or answered after another payer. A later $0 notice that denies nothing leaves the share as it was.
+- The item says the first payer put the whole allowed amount on the patient, whether that payer sent the claim on (then
+  the step is to ask for the answer, never "not billed"), and what to do with each answer. It is ranked by what the
+  second payer did with this patient's last such bill, else by its own record, else by every second payer's (_snb_odds).
+- selfcheck: the weekly check counts the same bills by rules of its own (rules version 6), where it only noted them
+  before. Two mistakes of its own are fixed: an answer that put the service on the patient left its share standing after
+  the same payer paid the service since, and a payer first asked as the second that then answered as the first had no line.
+- Documents and tests; the weekly alert's words name the new rule.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ ARCHITECTURE.md                               |   2 +-
+ docs/OPERATIONS.md                            |  26 +-
+ docs/TROUBLESHOOTING.md                       |   8 +-
+ remitwatch/detect.py                          | 196 +++++++-
+ remitwatch/insights.py                        |   5 +-
+ remitwatch/selfcheck.py                       | 171 +++++--
+ remitwatch/states.py                          |  37 +-
+ remitwatch/story.py                           |  42 +-
+ tests/test_audit_gaps_with_no_item.py         |  92 ++--
+ tests/test_audit_money_rules.py               |  23 +
+ .../test_deductible_with_a_second_insurer.py  | 465 ++++++++++++++++++
+ tests/test_money_table.py                     |   2 +-
+ 12 files changed, 959 insertions(+), 110 deletions(-)
+ create mode 100644 tests/test_deductible_with_a_second_insurer.py
+
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
 index 9efc76e1e276c95a613aed03a46143e11fc0d47a..8148e6b87af124a1745bdc9953a7c5074123ed91 100644
 --- a/ARCHITECTURE.md
@@ -11,21 +50,6 @@ index 9efc76e1e276c95a613aed03a46143e11fc0d47a..8148e6b87af124a1745bdc9953a7c507
  
  Rules that keep the two modes equal: a file keeps its own name and date when it is ingested, the most common rate of a group does not depend on the order files were read in (`usual_amount`), and when a payer sends the same payment twice the copy from the newer file wins.
  
-diff --git a/CLAUDE.md b/CLAUDE.md
-index 086c77acdfc4725b26bf2b784b4a0f12e8a6b886..d42cb13faaee7c509d24808e8495e950636de796 100644
---- a/CLAUDE.md
-+++ b/CLAUDE.md
-@@ -6,7 +6,9 @@
- its evidence, its verdict and its exact next step, and claims that look open but were already worked or settled, which
- must not cost anyone time. It runs itself every day on two hosts from the same code: a server (AWS, Docker, store on
- disk) and a serverless site (Vercel, store image in a private Dropbox folder). The billers and the practice manager use
--it in a browser; the software is meant to become the source of truth, so a silent mistake is the worst kind.
-+it in a browser; the software is meant to become the source of truth, so a silent mistake is the worst kind. The Vercel
-+site is being retired (the owner's decision of 22 Dec 2026; docs/SERVER_RUNBOOK.md, "Turning the Vercel site off"): until
-+it is off, main still deploys it, so its code and its tests stay, and nothing new is built for it alone.
- 
- Read this file first, then plans/HANDOFF.md (its newest block says where the work stands and the plan), and
- docs/TROUBLESHOOTING.md when something is wrong. README.md and ARCHITECTURE.md describe the product and the design in
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 72a2d8d4d9459d12a6a32d4afebfab2ada8682d1..0f8708ea81de2c8a086e0f3ccb0995a585e07e39 100644
 --- a/docs/OPERATIONS.md
@@ -70,47 +94,6 @@ index 72a2d8d4d9459d12a6a32d4afebfab2ada8682d1..0f8708ea81de2c8a086e0f3ccb0995a5
    While the last analysis's second payer rule failed, or EMA's reports or a remittance arrived after the last
    analysis, a next payer's line no item holds is not checked: its dollars are named in the row's note and above the
    table as money RemitWatch could not check, never counted as a gap and never as none. A line an item holds is counted
-diff --git a/docs/SERVER_RUNBOOK.md b/docs/SERVER_RUNBOOK.md
-index 665d9761994ea64ca5a66f7099e3949c274c1a8c..9f5dddc48ad2cd506b09008f589bb15bbc6252e5 100644
---- a/docs/SERVER_RUNBOOK.md
-+++ b/docs/SERVER_RUNBOOK.md
-@@ -185,8 +185,34 @@
-    sends faxes from now on.
- 4. Dropbox app console, Settings, Webhooks: replace the Vercel address with `https://<SITE_ADDRESS>/api/dropbox/webhook`.
- 5. ModMed: register `https://<SITE_ADDRESS>/.well-known/jwks.json` as the app's key address (and keep `MODMED_CLIENT_ID`).
--6. Turn the Vercel project off (delete it, or remove its environment variables and redeploy), so that two sites never
--   pull the same files or send the same fax.
-+6. Turn the Vercel project off (below), so that two sites never pull the same files or send the same fax.
-+
-+### Turning the Vercel site off (the owner's decision of 22 Dec 2026)
-+
-+The server does all that the Vercel site did: it reads the files, analyses every day, sends the mail and the faxes, and
-+is where the billers work. Nothing on the server reads the Vercel site or its folder once the move is done. Three
-+addresses may still point at the old site, so check them first:
-+
-+1. Staff open the server's address. A bookmark of the old one stops working.
-+2. Dropbox app console, Settings, Webhooks: the server's address is there (`https://<SITE_ADDRESS>/api/dropbox/webhook`),
-+   and the Vercel one is removed.
-+3. ModMed, only if the app was registered with a key address: it is the server's
-+   (`https://<SITE_ADDRESS>/.well-known/jwks.json`). ModMed reads the key there, so with the old address the visit notes
-+   stop. If the key itself was given to ModMed, there is nothing to change.
-+
-+Then, in Vercel: the project, Settings, General, Delete Project. Its page stops answering, it no longer builds each new
-+version, and its daily call for the fax line ends. That call does nothing while the server sends the faxes. If Vercel has
-+`REMITWATCH_FAX_SENDER=serverless`, the faxes go out from there: give the server the fax settings first and remove that name
-+on both sites (`configure.sh`; the server is the sender by default).
-+
-+- **Do not revoke a key or a password because it was on Vercel.** The server uses the same ones: the Dropbox app's access,
-+  the Claude key, the mail and fax passwords. To replace one, make the new one, set it on the server (`configure.sh`), see
-+  a cycle finish, and only then revoke the old one.
-+- **Keep the site's folder in Dropbox for now** (`/RemitWatch-state`). It holds the old site's store, with patient data,
-+  and the server never reads it. When the site has been off for a month and nobody missed anything, delete the folder in
-+  Dropbox.
-+- Tell whoever works on the code that it is off. The parts only that site used can then go: `vercel.json`, `api/`, the
-+  serverless cycle and its store image, and the test environment with Vercel's SQLite.
- 
- ## What carries over, and what does not
- 
 diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index 760828158e2843cf87b715691c9763f8f60cd464..330af292413298a81064f0da349aadad9b12a0b8 100644
 --- a/docs/TROUBLESHOOTING.md
@@ -130,19 +113,6 @@ index 760828158e2843cf87b715691c9763f8f60cd464..330af292413298a81064f0da349aadad
  dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
  
  **The weekly email did not come this week, or came twice.** It goes out once per ISO week (Monday to Sunday where the
-diff --git a/docs/VERCEL_SETUP.md b/docs/VERCEL_SETUP.md
-index f03b8360a0f9ee964965cd5e10c09c7880a4ae49..a282bc107df86ad4ce925332f62269e8bc126653 100644
---- a/docs/VERCEL_SETUP.md
-+++ b/docs/VERCEL_SETUP.md
-@@ -1,5 +1,8 @@
- # Running RemitWatch on Vercel
- 
-+**This site is being retired** (the owner's decision of 22 Dec 2026): the server does everything it did. How to turn it
-+off, and what to check first, is in [SERVER_RUNBOOK.md](SERVER_RUNBOOK.md), "Turning the Vercel site off".
-+
- Pushing to `main` deploys the site on Vercel. Vercel keeps no files between requests and has no long-running process, so
- on Vercel the app runs in its serverless mode: the store lives in a private folder of the practice's own Dropbox and each
- update is one time-boxed run. Nothing else has to be hosted.
 diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 2dfc0108fc0593d97b74a085c83a8c4559d20793..3bc4cd2ed746c45123f6a981dc09c32fcdf27756 100644
 --- a/remitwatch/detect.py
@@ -1130,19 +1100,6 @@ index 5b5be0bd71131809062cc1f049d3b99a7a46baed..d275be7699226ec0d0021bd4e3fd5e5c
  def test_a_new_credit_alone_raises_the_alert_with_no_money_to_recover(kind):
      """Decision 9: any new gap of any kind raises AUDIT_GAPS. A week whose only new gap is a credit owed back: the alert is
      raised and counts it, its money to recover is none, and its words name the credit with its dollars."""
-diff --git a/tests/test_money_table.py b/tests/test_money_table.py
-index ab2863feef0dbd7f8e5c06809e22bac1f8bd5df1..1144477c22707a0fbccbba637cd319187adebb30 100644
---- a/tests/test_money_table.py
-+++ b/tests/test_money_table.py
-@@ -128,7 +128,7 @@
-     assert t["share_cents"] == 0.375 and t["share_n"] == 0.25
-     assert t["by_kind"]["collect"]["on_table_cents"] == 19000 and t["by_kind"]["post"]["on_table_cents"] == 5000
-     assert t["beside"] == {"owed_back_cents": 0, "withheld_cents": 0, "moved_n": 0, "moved_cents": 0}
--    assert a["week"] == "2026-W47" and a["audit_version"] == sc.AUDIT_VERSION == "5"
-+    assert a["week"] == "2026-W47" and a["audit_version"] == sc.AUDIT_VERSION == "6"
-     # the counts by category and the coverage read as before
-     assert a["covered_by_category"]["denial_in_window"] == {"lines": 3, "listed": 1, "reason": 1, "gap": 1}
-     assert a["covered_by_category"]["short_vs_payer_rate"] == {"lines": 1, "listed": 0, "reason": 0, "gap": 1}
 diff --git a/tests/test_deductible_with_a_second_insurer.py b/tests/test_deductible_with_a_second_insurer.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..1238f77b904dc62c9c3026a0a63d3c02497b2b28
@@ -1614,3 +1571,19 @@ index 0000000000000000000000000000000000000000..1238f77b904dc62c9c3026a0a63d3c02
 +    f = item(w)
 +    assert (f["expected_value_cents"], f["recovery_rate"]) == (12000, None), f
 +    assert f["recovery_basis"], "the words say there is no record"
+diff --git a/tests/test_money_table.py b/tests/test_money_table.py
+index ab2863feef0dbd7f8e5c06809e22bac1f8bd5df1..1144477c22707a0fbccbba637cd319187adebb30 100644
+--- a/tests/test_money_table.py
++++ b/tests/test_money_table.py
+@@ -128,7 +128,7 @@
+     assert t["share_cents"] == 0.375 and t["share_n"] == 0.25
+     assert t["by_kind"]["collect"]["on_table_cents"] == 19000 and t["by_kind"]["post"]["on_table_cents"] == 5000
+     assert t["beside"] == {"owed_back_cents": 0, "withheld_cents": 0, "moved_n": 0, "moved_cents": 0}
+-    assert a["week"] == "2026-W47" and a["audit_version"] == sc.AUDIT_VERSION == "5"
++    assert a["week"] == "2026-W47" and a["audit_version"] == sc.AUDIT_VERSION == "6"
+     # the counts by category and the coverage read as before
+     assert a["covered_by_category"]["denial_in_window"] == {"lines": 3, "listed": 1, "reason": 1, "gap": 1}
+     assert a["covered_by_category"]["short_vs_payer_rate"] == {"lines": 1, "listed": 0, "reason": 0, "gap": 1}
+-- 
+2.43.0
+
