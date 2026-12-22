@@ -107,7 +107,7 @@ index 12ebe4289535d946aebfe90f1280724f3b14b044..760828158e2843cf87b715691c9763f8
  person's Started and their note), and `unposted_bonus`, a payer's bonus
  check (every line procedure code BONUS), or a check whose claims EMA holds once the payer's bonus beside them is left
 diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
-index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3d79f2dcd 100644
+index 8fcd19747109fe11e372b7998cea222d21a90849..94d8fdcfa3efe405ec8a8b085d3528f12f2b6b06 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
 @@ -114,14 +114,16 @@
@@ -140,7 +140,30 @@ index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3
  # a payer's policy, not a denial to appeal line by line: the code paid on this share or less of this many answered lines
  POLICY_SINCE, POLICY_MIN_ANSWERED, POLICY_MAX_PAID_SHARE = "2025-01-01", 20, 0.05
  PAID_SINCE_SHARE = 0.50
-@@ -1385,8 +1387,8 @@
+@@ -1325,6 +1327,22 @@
+     return out, alone
+ 
+ 
++def _held_unseen(d: dict, j: dict) -> int:
++    """What EMA holds under a payment's own number (`d`) on none of the claims it can be read on (`j`, the claim by claim
++    reading): the money, first, of the payment's claims with no EMA claim to read (none on file, or its link in conflict).
++    Such a claim shows nothing, so all of its payment reads as missing, up to what the check is short by; and a check is
++    short by what its other claims explain too. A payer's own $40, added to a line and kept back, or a payment taken back
++    since, was then money to post on a claim whose money EMA held (found when the owner's decision of 22 Dec 2026 took away
++    the $25 floor that hid the small ones; a real check carried $135.85 this way). A claim before Production's box is counted
++    apart already (NP6), a number on several 835s is read as one check (unposted_remits' by_split), and an 835 with no
++    number has nothing under it."""
++    if d.get("split") or d.get("blank"):
++        return 0
++    blind = sum(int(m.get("cents") or 0) for m in j.get("missing_claims") or () if m.get("how") == "no_ema_claim"
++                and _bill(m.get("claim")) not in (d.get("outside_bills") or ()))
++    return min(blind, max(0, int(d["posted"]) - int(j.get("seen") or 0)))
++
++
+ def _whole_check(sp: dict, read: dict, nets: dict) -> None:
+     """One check of a payer that came on several 835s (`sp`, a split of _shared_numbers), judged as a whole from what the
+     claim by claim reading (`read`, _claims_unposted's results) found of each. An 835 of it can take money back, and EMA's
+@@ -1385,8 +1403,8 @@
      apart, outside_box_n and outside_box_cents, the evidence's 'outside_box'), when either:
        - its trace matches no EMA check exactly or loosely, its claims paid over $1, and C1 did not pair it with a
          misnumbered EMA check ("not posted in EMA"); or
@@ -151,7 +174,7 @@ index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3
      Such a difference is then judged claim by claim (_claims_unposted, K8): what the payer took back since, the payer's
      newer word on a claim, a recoupment of another claim EMA posted under the check, money EMA posted under another
      number, a payment the same payer made twice with EMA holding one, and the payment's own fee are not money to post. A
-@@ -1418,11 +1420,11 @@
+@@ -1418,11 +1436,11 @@
      (selfcheck's vanished check keeps an item that leaves without a route): 'unposted_explained' where nothing is left to
      post ($1 or less) by its own claims (EMA holds the money under its check, under another number or on its own claims,
      or the claims explain the rest), so even an item a person is working leaves; 'unposted_not_listed' where money is
@@ -168,7 +191,7 @@ index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3
      A takeback EMA posted twice, where the payer's PLB credit naming the claim gave one back on the same remittance (the
      practice's refund applied, or a takeback deferred and recovered later: _credit_given_back), is no money to post either:
      a posting to tidy in EMA with no cash in it, counted apart (credited_n, credited_cents).
-@@ -1445,10 +1447,10 @@
+@@ -1445,10 +1463,10 @@
      check) is never offset: it stays listed for what EMA lacks. A difference counts only
      above max($1, 0.5%). An 835 EMA may have posted under a check number a spreadsheet damaged (scientific notation) is
      not listed: it is counted apart (H7 holds a file with many of them). Needs Production at most 14 days old: an absence
@@ -183,7 +206,7 @@ index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3
      _prepare(conn)
      fr = freshness(conn, today)
      t = fr["today"]
-@@ -1460,7 +1462,7 @@
+@@ -1460,7 +1478,7 @@
                       "offset_self_cents": 0, "bonus_n": 0, "bonus_cents": 0, "credited_n": 0, "credited_cents": 0,
                       "no_trace_n": 0, "no_trace_cents": 0, "no_trace_copy_n": 0, "no_trace_copy_cents": 0,
                       "trace_copy_n": 0, "trace_copy_cents": 0,
@@ -192,7 +215,7 @@ index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3
                       "by_group": {}, "by_month": {}, "rows": []}
      if not _full_store(conn) or not fr["production_fresh"] or not _table(conn, "transactions"):
          if save and _full_store(conn):
-@@ -1551,9 +1553,9 @@
+@@ -1551,9 +1569,9 @@
                  ema = None if unmatched else sh["posted"]
              else:
                  lacks, rounding = split["lacks"], max(DIFF_MIN, DIFF_SHARE * abs(split["paid"]))
@@ -205,7 +228,7 @@ index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3
                      # its own 835's over-posting, less what nets a payment of this check EMA has not posted either ('back':
                      # left in, it was set off against a later check's payment of the claim, which was on no list; the last
                      # review of release 2). What EMA holds beyond the whole check is one over-posting more, on the 835 whose
-@@ -1570,7 +1572,7 @@
+@@ -1570,7 +1588,7 @@
                      ema, unmatched = split["held"][tk], not split["any"][tk]
                      if informational:
                          split["told"] = split.get("told", 0) + max(0, paid - ema)       # by_split, below
@@ -214,7 +237,7 @@ index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3
                          shared_done.append(tk)
                          continue
          if unmatched and tk in paired:
-@@ -1606,10 +1608,10 @@
+@@ -1606,10 +1624,10 @@
              continue                    # EMA may have posted it under a number a spreadsheet changed: never itemized
          diff = paid - posted
          # a large check EMA posted short by no more than max($1, 0.5%) of it (NP12: $40 of a $10,000 check, all of it one
@@ -229,7 +252,29 @@ index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3
                    and abs(diff) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)))
          if abs(diff) <= max(DIFF_MIN, DIFF_SHARE * abs(paid)) and not inside:
              if beside:
-@@ -1979,14 +1981,13 @@
+@@ -1746,7 +1764,7 @@
+         if j is None or d["diff"] <= 0:
+             continue
+         d["judged"] = j
+-        missing = j["missing"]
++        missing = j["missing"] - _held_unseen(d, j)
+         if d.get("outside_bills"):
+             # NP6: only the claims Production covers are judged. What the others lack is what the report cannot show: counted
+             # apart, never listed. Never all they paid (the review of this branch, L2): what EMA shows posted of a claim only
+@@ -1811,7 +1829,11 @@
+                                              if m.get("how") != "no_ema_claim"
+                                              and _bill(m.get("claim")) not in (d.get("outside_bills") or ()))) for d in ds}
+         took = dict.fromkeys(shown, 0)
+-        for part in (shown, {d["tk"]: d["left"] - shown[d["tk"]] for d in ds}):
++        blind = {d["tk"]: d["left"] - shown[d["tk"]] for d in ds if not d["informational"]}
++        loose = max(0, splits[key]["posted"] - sum(splits[key]["held"].values()))       # as _held_unseen, for the whole check
++        for part in (shown, blind):
++            if part is blind:
++                room = min(room, max(0, sum(blind.values()) - loose))
+             for d in sorted((d for d in ds if not d["informational"]), key=lambda d: (-part[d["tk"]], d["paid_on"], d["tk"])):
+                 take = min(part[d["tk"]], room)
+                 took[d["tk"]] += take
+@@ -1979,14 +2001,13 @@
                      del ev["over_claims"]
          payer = d["payer"] or d["grp"]
          over = int((j or {}).get("overpaid") or 0) if j else 0
@@ -246,7 +291,7 @@ index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3
              # P4: what the payment added to its own lines it took back on the same remittance, and EMA holds what the payer
              # kept: nothing to post. No item is made; one an earlier release listed for it is closed as done with that
              # proof (detect.run_ema_unposted makes it only when it is on record, open)
-@@ -2028,12 +2029,7 @@
+@@ -2028,12 +2049,7 @@
              m["n"] += 1
              m["cents"] += left
          else:
@@ -260,7 +305,24 @@ index 8fcd19747109fe11e372b7998cea222d21a90849..a2d6b6e4a08c7f4f29d5ffce5f464bb3
                  continue
              title = (f"Paid {_usd(gave)} by {payer} on {d['paid_on']} ({_trace_words(d['trace'])}{of_n}): EMA posted "
                       f"{_usd(d['posted'])}, {_usd(left)} short")
-@@ -7437,6 +7433,13 @@
+@@ -3507,7 +3523,7 @@
+         res = {"missing": 0, "kept": 0, "paid": 0, "taken_back": 0, "under_check": 0, "elsewhere": 0, "twice": 0, "fee": 0,
+                "copy": 0, "claims": 0, "claims_missing": 0, "overpaid": 0, "overpaid_on": "", "overpaid_how": [], "offset_self": 0,
+                "bonus": bonus_of.get(tk, 0), "credited": 0, "check_takeback": 0, "held": 0, "any": False, "owed": {},
+-               "blind": (0, 0), "beyond": 0, "untaken": {}}
++               "blind": (0, 0), "beyond": 0, "untaken": {}, "seen": 0}
+         here: dict[str, list] = defaultdict(list)       # bill -> what this 835 did there, and what the other 835s of its check
+         beside: dict[str, list] = defaultdict(list)     # did (NP2, _part_of_check)
+         ours = (mates or {}).get(tk) or ()
+@@ -3641,6 +3657,7 @@
+             only = bool(names) and n_rows > 0 and n_rows == n_zero
+             under = sum(r[6] for r in rows if (r[2], r[3]) in mine)
+             told[b] = (0, max(0, x["paid"] - max(0, under)))        # until the bill proves short, below
++            res["seen"] += sum(r[6] for r in rows_of.get(b) or () if (r[2], r[3]) in all_mine)     # for _held_unseen
+             part, owed = under, {}
+             if (mates or {}).get(tk):
+                 # NP2: the other 835s of the check may have paid this claim too, on other lines, or taken it back
+@@ -7437,6 +7454,13 @@
              routine_contr = (ln["contractual"] or 0) - sum(r[4] for r in rs)
              left = charge - sum(p[4] for p in paid_before) - max(0, routine_contr)
              expected, basis = max(0, left), "the balance left when this payer denied it, after the first payer's payment"
@@ -303,8 +365,91 @@ index 06b21d106094f7cad58b54cc14e661c9d012b465..be59af05437010210dbec79644fa5412
      ${dtItemsHtml('post', it)}</div>`;
  }
  
+diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
+index 7aa9c38d38b8bc2e0a6c8e5b3241e2b5267c3726..5b5be0bd71131809062cc1f049d3b99a7a46baed 100644
+--- a/tests/test_audit_money_rules.py
++++ b/tests/test_audit_money_rules.py
+@@ -1836,13 +1836,15 @@
+         _paid_line(c, 33, 20, [("CO", "45", 60), ("OA", "B13", 70)], allowed=90, paid_on="2026-05-20")
+     elif case == "corrected_claim_paid_in_full":
+         _paid_line(c, 33, 90, [("CO", "45", 60)], paid_on="2026-05-20", suffix="C002")
+-    elif case == "another_payer_paid_since":
++    elif case == "another_payer_paid_the_rest_since":
+         _paid_line(c, 33, 20, [("CO", "45", 130)], paid_on="2026-05-20", payer=OTHER)
++    elif case == "another_payer_paid_part_of_the_rest":
++        _paid_line(c, 33, 12, [("CO", "45", 138)], paid_on="2026-05-20", payer=OTHER)
+ 
+ 
+ PAID_SINCE = {"reversed_and_paid_again_at_the_rate": 0, "reprocessed_at_the_same_amount": 2000,
+               "paid_again_with_the_patients_share": 0, "supplemental_payment": 0, "corrected_claim_paid_in_full": 0,
+-              "another_payer_paid_since": 2000}
++              "another_payer_paid_the_rest_since": 0, "another_payer_paid_part_of_the_rest": 2000}
+ 
+ 
+ @pytest.mark.parametrize("case", sorted(PAID_SINCE))
+@@ -1850,8 +1852,9 @@
+     """A visit paid $70 against the payer's $90. The same payer made it up since: a reversal and a payment again at $90, a
+     payment again of $60 with $30 on the deductible ($90 allowed), a supplemental $20 (OA-B13 for what it paid before), or
+     the corrected claim paid $90. RemitWatch closes such an item with its proof (states: paid_later_835), and the audit,
+-    reading on its own, finds nothing left either. A reprocessing at the same $70, or another payer's $20, leaves the $20
+-    (thirty lines at $90: two at $70 are no schedule of the payer's own)."""
++    reading on its own, finds nothing left either. Another payer's $20 brings the visit to its $90 too: the money came from
++    elsewhere, so nothing is owed (the owner, 22 Dec 2026). A reprocessing at the same $70, or another payer's $12, leaves
++    the $20 (thirty lines at $90: two at $70 are no schedule of the payer's own)."""
+     c = kind.conn
+     usual(c, n=30, paid=90)
+     _paid_since(c, case)
+diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.py
+index 974f5983743716244fc580cf30f98c0ee9d861dc..b04d55751f4a78bbaa547d1b8a7128d1cc8c78f8 100644
+--- a/tests/test_audit_unposted_more.py
++++ b/tests/test_audit_unposted_more.py
+@@ -1575,18 +1575,20 @@
+ 
+ def test_np11_a_recovery_that_does_not_match_the_money_added_is_never_netted(world, monkeypatch):
+     """The payer added $5 to the line and kept back $20: the two do not match (C4 nets only to $1), so the recovery is no
+-    own offset. EMA posted the $90 deposit of the $110 the claim was paid: $20 short, still money to post (no item: C4's
+-    posted-short floor), as before."""
++    own offset. EMA posted the $90 deposit of the $110 the claim was paid: $20 short, still money to post. C4 lists it (from $1
++    since the owner's decision of 22 Dec 2026; its $25 floor left it a gap no item held), so the audit holds it."""
+     o = posted_after(world, monkeypatch, conflict=True, added=5)
+-    assert [g[:3] for g in o["gaps"]] == [gap(101, 2000, "posted_short")[:3]], (o["gaps"], o["row"])
+-    assert not o["row"].get("explained_cents"), o["row"]
++    assert o["items"] == [(2000, "work_now", "post_payment")]
++    assert o["gaps"] == [] and not o["row"].get("explained_cents"), (o["gaps"], o["row"])
+ 
+ 
+-def test_np11_once_the_payer_answers_the_claim_again_its_own_recovery_is_no_longer_netted(world, monkeypatch):
++@pytest.mark.parametrize("linked", [False, True], ids=["link_in_conflict", "linked"])
++def test_np11_once_the_payer_answers_the_claim_again_its_own_recovery_is_no_longer_netted(world, monkeypatch, linked):
+     """The payer reversed claim 101 on 1 Apr ($110, the $20 it had added and kept back among it) and answered it again at
+     $100; EMA posted all of it ($80 in all). The P4 payment is no longer the payer's last word, so C4 no longer nets the $20
+-    (its bring-back), and neither does the audit: the payer took that $20 twice, and it stays counted (C4's $25 floor lists
+-    nothing: a gap), never explained away."""
++    (its bring-back), and neither does the audit: the payer took that $20 twice, and it stays counted, never explained away.
++    With a link it can read, C4 lists it (from $1 since the owner's decision of 22 Dec 2026); with the link in conflict C4 sees
++    nothing of the claim in EMA, both checks are posted in full, and the $20 is a gap no item holds."""
+     w = world
+     rows, pcns = [], []
+     own_recovery(w.s, rows, pcns)
+@@ -1602,11 +1604,13 @@
+     pcns += [102]
+     frame(w.s, rows, pcns)
+     G.load(w.s, w.lg, w.tmp, rows, G.pairs(*sorted(set(pcns))))
+-    w.s.conn.execute("UPDATE ema_link_map SET conflict = 1 WHERE bill = ?", (F.claim_id(101)[:-4],))
+-    w.s.conn.commit()
++    if not linked:
++        w.s.conn.execute("UPDATE ema_link_map SET conflict = 1 WHERE bill = ?", (F.claim_id(101)[:-4],))
++        w.s.conn.commit()
+     G.run(w.s, today=TODAY)
+     o = observe(w, TODAY, monkeypatch)
+-    assert [g[:3] for g in o["gaps"]] == [gap(101, 2000, "posted_short")[:3]], (o["gaps"], o["row"])
++    assert items(w) == ([(2000, "work_now", "post_payment")] if linked else []), items(w)
++    assert [g[:3] for g in o["gaps"]] == ([] if linked else [gap(101, 2000, "posted_short")[:3]]), (o["gaps"], o["row"])
+     assert not o["row"].get("explained_cents"), o["row"]
+ 
+ 
 diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
-index 1c9cb8b40cabd59dc6ca7d604ae1d03be04638c8..658d8430a9d9277849f43f8a99921a380239f81f 100644
+index 1c9cb8b40cabd59dc6ca7d604ae1d03be04638c8..393972556840c5a64838ff012ae7615087df9815 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
 @@ -15,8 +15,8 @@
@@ -450,28 +595,28 @@ index 1c9cb8b40cabd59dc6ca7d604ae1d03be04638c8..658d8430a9d9277849f43f8a99921a38
                         {"pcn": F.claim_id(2), "lines": [ln("99213", 400, 250, [("CO", "45", 150)])]}])
      load(store, lg, tmp_path, [charge(F.link_no(1), amount=400), charge(F.link_no(2), amount=400),
 -                               pay(F.link_no(1), F.check_no(1), 250), pay(F.link_no(2), F.check_no(1), 235), later()], pairs(1, 2))
--    run(store)
++                               pay(F.link_no(1), F.check_no(1), 250), pay(F.link_no(2), F.check_no(1), posted), later()], pairs(1, 2))
+     run(store)
 -    assert said(store, tk) == [], said(store, tk)
--    s = summary(store)
++    assert got(store, tk) == ([("post_payment", short)] if short else []), said(store, tk)
+     s = summary(store)
 -    assert (s["short_small_n"], s["short_small_cents"], s["short_n"]) == (1, 1500, 0), s
 -    assert ec.SHORT_MIN == 2500                         # the floor itself is the owner's to set
--
--
++    assert (s["short_n"], s["short_cents"], s["n"]) == ((1, short, 0) if short else (0, 0, 0)), s
+ 
+ 
 -def test_a_check_posted_50_cents_short_stays_silent(world, tmp_path):
 -    """Guard: a check EMA posted 50 cents short is rounding: no item and nothing counted under the floor."""
 -    store, lg = world
 -    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20",
 -               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 400, 250, [("CO", "45", 150)])]}])
 -    load(store, lg, tmp_path, [charge(F.link_no(1), amount=400), pay(F.link_no(1), F.check_no(1), 249.50), later()], pairs(1))
-+                               pay(F.link_no(1), F.check_no(1), 250), pay(F.link_no(2), F.check_no(1), posted), later()], pairs(1, 2))
-     run(store)
+-    run(store)
 -    assert said(store, tk) == [], said(store, tk)
-+    assert got(store, tk) == ([("post_payment", short)] if short else []), said(store, tk)
-     s = summary(store)
+-    s = summary(store)
 -    assert (s["short_small_n"], s["short_small_cents"]) == (0, 0), s
-+    assert (s["short_n"], s["short_cents"], s["n"]) == ((1, short, 0) if short else (0, 0, 0)), s
- 
- 
+-
+-
 -@pytest.mark.parametrize("held,small", [(99.40, (0, 0)), (98.50, (1, 150))], ids=["60_cents", "1_dollar_50"])
 -def test_a_dollar_or_less_left_once_another_check_holds_the_rest_is_not_counted_under_the_floor(world, tmp_path, held, small):
 -    """L3 (the review of this branch). EMA filed claim 1's $100 under the payer's next check, 60 cents short. The guide says
@@ -484,7 +629,7 @@ index 1c9cb8b40cabd59dc6ca7d604ae1d03be04638c8..658d8430a9d9277849f43f8a99921a38
      store, lg = world
      tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", claims=[_cl(1, 100), _cl(3, 40)])
      tk2 = remit(store, trace=F.check_no(2), paid_on="2026-03-21", claims=[_cl(2, 80)])
-@@ -1906,9 +1896,9 @@
+@@ -1906,9 +1896,69 @@
                                 pay(F.link_no(1), F.check_no(2), held), later()],
           pairs(1) + pairs(2, patient=1) + pairs(3, patient=2))
      run(store)
@@ -493,6 +638,66 @@ index 1c9cb8b40cabd59dc6ca7d604ae1d03be04638c8..658d8430a9d9277849f43f8a99921a38
      s = summary(store)
 -    assert (s["short_small_n"], s["short_small_cents"]) == small and s["offset_n"] == 1, s
 +    assert (s["short_n"], s["short_cents"], s["offset_n"]) == ((1, left, 1) if left else (0, 0, 1)), s
++
++
++# ------------------------ what EMA holds under the number on no claim it can be read on is an unreadable claim's money first
++def _explained_beside_unread(store, how, *, split=False):
++    """A check that paid claim 1 $110 and claim 2 $50. $20 of claim 1's is money nobody posts: with `how` "kept_back" the payer
++    added it to the line and kept it back on the same remittance (a PLB WO), with "taken_back" it took it back a week later
++    on a check so large that EMA's silence on it is inside its rounding. With `split`, claim 2 came on a second 835 of the
++    check. Returns the keys of the two claims' remittances."""
++    one = {"pcn": F.claim_id(1), "lines": [ln("99213", 150, 110, [("CO", "45", 60), ("CO", "45", -20)])]} if how == "kept_back" else \
++        {"pcn": F.claim_id(1), "lines": [ln("99213", 150, 110, [("CO", "45", 40)])]}
++    kept = dict(plb=[("WO", "RECOVERY 0001", 20)]) if how == "kept_back" else {}
++    if split:
++        a = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[one], **kept)
++        b = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[_cl(2, 50)])
++    else:
++        a = b = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[one, _cl(2, 50)], **kept)
++    if how == "taken_back":
++        remit(store, trace=F.check_no(6), paid_on="2026-03-27", claims=[
++            {"pcn": F.claim_id(1), "status": "22", "lines": [ln("99213", -150, -110, [("CO", "45", -40)])]},
++            {"pcn": F.claim_id(1), "lines": [ln("99213", 150, 90, [("CO", "45", 60)])]},
++            {"pcn": F.claim_id(3), "last": F.x12_name(2)[0], "first": F.x12_name(2)[1],
++             "lines": [ln("15275", 9000, 8000, [("CO", "45", 1000)])]}])
++    return a, b
++
++
++@pytest.mark.parametrize("split", [False, True], ids=["one_835", "two_835s"])
++@pytest.mark.parametrize("how", ["kept_back", "taken_back"])
++@pytest.mark.parametrize("on_2,left", [(50, 0), (30, 20), (0, 50)], ids=["posted_in_full", "posted_in_part", "never_posted"])
++def test_money_another_claim_explains_is_never_to_post_on_a_claim_nobody_can_read(world, tmp_path, how, on_2, left, split):
++    """The check is short in EMA by the $20 nobody posts and by what EMA lacks of claim 2's $50. Claim 2's link with its EMA
++    claim is in conflict, so nothing shows EMA's side of it, and all of its $50 read as missing, up to what the check is
++    short by: $20 to post on a claim EMA had posted in full. (Found when the owner's decision of 22 Dec 2026 took away the
++    $25 floor that hid it; a real check carried $135.85 this way.) What EMA holds under the number on no claim it can be
++    read on is claim 2's money first: only what EMA lacks of it is listed."""
++    store, lg = world
++    a, b = _explained_beside_unread(store, how, split=split)
++    rows = [charge(F.link_no(n), patient=n - 1) for n in (1, 2)] + [charge(F.link_no(3), cpt="15275", amount=9000, patient=2), later()]
++    rows += [pay(F.link_no(1), SPLIT, 90)] + ([pay(F.link_no(2), SPLIT, on_2, patient=1)] if on_2 else [])
++    if how == "taken_back":
++        rows += [pay(F.link_no(3), F.check_no(6), 8000, cpt="15275", patient=2, posted=D(2026, 4, 1))]
++    load(store, lg, tmp_path, rows, [r for n in (1, 2, 3) for r in pairs(n, patient=n - 1)])
++    _unread(store, 2)
++    run(store)
++    assert got(store, b) == ([("post_payment", left * 100)] if left else []), (said(store, a), said(store, b))
++    if split:
++        assert got(store, a) == [], said(store, a)
++
++
++@pytest.mark.parametrize("dollars", [20, 40], ids=["under_the_old_floor", "over_it"])
++def test_a_payers_own_recovery_on_a_claim_nobody_can_read_is_never_to_post(world, tmp_path, dollars):
++    """The payer added `dollars` to claim 1's line and kept the same back on the same remittance (P4): EMA's posting of the
++    deposit is the whole payment. With claim 1's link in conflict, the $25 floor alone kept $20 off the list, and $40 was
++    listed as money to post."""
++    store, lg = world
++    tk = remit(store, trace=F.check_no(1), paid_on="2026-03-20", plb=[("WO", "RECOVERY 0001", dollars)],
++               claims=[{"pcn": F.claim_id(1), "lines": [ln("99213", 150, 90 + dollars, [("CO", "45", 60), ("CO", "45", -dollars)])]}])
++    load(store, lg, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), F.check_no(1), 90), later()], pairs(1))
++    _unread(store, 1)
++    run(store)
++    assert got(store, tk) == [], said(store, tk)
  
  
  # ----------------------------------------------- a payment the payer took back before it paid again was not paid twice (K8)
