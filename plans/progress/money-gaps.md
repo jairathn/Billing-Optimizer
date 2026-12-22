@@ -64,13 +64,14 @@ notes-only commits. None of it is on main. The session works in a second checkou
 reviewed, and the answers to the whole release's review of 21 Dec (`wip/results/release_review_answers_a.json` and `_b.json`,
 `r3_r1left_review.json`). It is not `merge/r2`, which stopped at an earlier merge.
 
-**Being finished on 22 Dec, 05:30 UTC** (last fix round, then one fresh read; nothing new is started after it):
-- Builders on their own branches, merged into sim-r2 as they commit: `r3-unposted` (payments EMA never posted, read by whole check:
-  G1, G2 in, G3 and the rest coming), `r3-second` (a second payer's denial of the share: A, B, D in, C, F, E, G, H coming),
-  `r3-holdings` (what an audit item holds: all in), `r3-pages` (the export, Ask and the box say the drawer's step: all in).
-  A commit with an open fault that matters and that release 1 does not have stays out.
-- Fresh readers of everything changed since 054e1f76, by part (`wip/scratch/release/mk_skeptic.py`): the self-audit, the amounts,
-  days and pages, then payments and second payers.
+**Where it stands, 22 Dec, 07:35 UTC:** every fix is in and committed; sim-r2's head is 13b3ec4e. Both builders' runs and every
+fresh reader ended; what they found and what was left is in `wip/results/` (sk_audit, sk_pages, sk_unposted, sk_second, last_readers,
+r3_fix_a, r3_fix_b) and, in short, in `wip/scratch/release/handoff_draft2.md`. Never release b4d11366 or 8eee24ec: they hold a crash (a
+first payer's one line of two units, the second payer's two), fixed in 86a59d2a. Nothing new is started after 13b3ec4e: a fault found
+from here on goes in only when it is worse than release 1 and its fix is a few lines with a test.
+- Measured now: 86a59d2a without its four never-posted fixes, fresh, into `m_rel2` of the private folder (steps in 1 below).
+- The upgrade from release 1's own copy (c71c4fb4) is measured: safe mode stays off, all 13 self-checks pass on both runs, 24 items
+  reopen, 2 close, 642 are raised (76 of them on Work now), 251 amounts change.
 
 **Then, in this order:**
 1. The measure of the final head: fresh (plans/tools/world3/measure.sh against main's copy) and from main's own measured copy, which
