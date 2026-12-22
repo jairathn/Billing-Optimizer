@@ -64,21 +64,22 @@ notes-only commits. None of it is on main. The session works in a second checkou
 reviewed, and the answers to the whole release's review of 21 Dec (`wip/results/release_review_answers_a.json` and `_b.json`,
 `r3_r1left_review.json`). It is not `merge/r2`, which stopped at an earlier merge.
 
-**Where it stands, 22 Dec, 08:15 UTC:** sim-r2's head is c0f14713 and is what is released. 9906b729 (the last reader's one fault worth a
-fix: the rest of one lesion's share closed by the other lesion's smaller answer) passed the whole suite in the three environments
-on GitHub (run 51004313508); c0f14713 changes docs/VERCEL_SETUP.md only. Both last readers ended (`wip/results/last_readers.json`).
-Never release b4d11366 or 8eee24ec: they hold a crash. Nothing new goes into release 2.
-- Running on the machine: the newest Python's suite (`/tmp/rw-runs/o5_full`), and one more measure of the final code over m_rel2's
-  copy into `m_fin` of the private folder (nothing may leave the lists wrongly).
-- The upgrade from release 1's own copy (c71c4fb4) is measured: safe mode stays off, all 13 self-checks pass on both runs, 24 items
-  reopen, 2 close, 642 are raised (76 of them on Work now), 251 amounts change.
-- **The Vercel site** has not analysed since 24 Nov (nobody pressed), and a press may not finish: detection on its image takes 422
-  seconds and 2,086 MB with release 1, 467 and 2,174 MB with release 2 (300 seconds and 2,278 MB there). Not a stop for the release;
-  the owner is told. A third of the time was two lookups with no index: the branch `r2-fast` (8a65acbc, saved as a bundle) reads
-  them once, with tests, and is not in this release. Left there: a run on the real image that shows the same items to the row
-  (`tools/p2_lines.py` of the private folder prints a digest), the four environments, then its own release.
+**Release 2 is live: main is a7c4d820 since 22 Dec, 08:49 UTC** (Vercel built it at 08:49, the server runs it since 08:51 and says it
+is healthy). Its tree is sim-r2's c0f14713 with main's own plans/ and the new HANDOFF block. Every check passed: the newest Python
+(23,516 tests; four of them read plans/, which the test copy left out, and pass on the release tree), the pinned libraries, 3.12 and
+3.11 on GitHub (run 51004313508), both node checks, the scans, and the last measure of the final code: the same lists as m_rel2.
 
-**Then, in this order:**
+**What is in hand, 22 Dec, 09:00 UTC: the Vercel site's analysis (branch `r2-fast`, saved as a bundle), its own small release.**
+- That site has not analysed since 24 Nov (nobody pressed), and a press could not finish: the analysis takes 368 seconds on a copy of
+  its image with release 2 on a quiet test machine, and a run there has 300.
+- 98fe6cec: four lookups the image has no index for are read once, or by the claims. 202 seconds side by side with those 368; the same
+  19,263 items to the row (`tools/p2_lines.py` of the private folder, digests alike). GitHub's three environments passed on it (run
+  51014047690).
+- Next there: let go of the tables only the rules read before the save (peak 2,172 MB, then 2,014, the same items: p2_free.py).
+- Then: the server's copy gives the same items (measure.sh over m_fin), the newest Python's whole suite on a checkout with plans/,
+  docs/VERCEL_SETUP.md's numbers, the scans, one signed commit on main, both sites' health.
+
+**How release 2 was made, in this order (the same steps for the next one):**
 1. The measure of the final head: fresh (plans/tools/world3/measure.sh against main's copy) and from main's own measured copy, which
    is what the live server's first run after the update sees. Done 22 Dec, 07:37 UTC: 93.0% of the lines with money still
    recoverable are on the lists (2,322 of 2,497; release 1: 64.7%, 1,913 of 2,958), precision 97.6% (release 1: 97.7%), Work now
