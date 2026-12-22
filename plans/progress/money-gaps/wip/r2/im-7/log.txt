@@ -1,3 +1,71 @@
+498ff775e90b715e1dafb86af35d937caf8faf83 f5587e1e6a86a961c1af12986589149c43e2dfdf
+The insurer map's check runs from any folder of the repository, and its test takes only invented ids main has [skip ci]
+
+Also tested now: that only a procedure whose fee covers no later day brings Medicare's 2027 day rule in. Each rule of the script was
+broken once on purpose, and each time a test noticed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+f5587e1e6a86a961c1af12986589149c43e2dfdf bb43fc5f9886ce758464d3a96c7b0f712ab02030
+The insurer map's check is held to the program's facts, to detection's reading of each line, and to two stores [skip ci]
+
+Also tested: the clinician the practice's own claim names and the price lists read again with them, the gain held to the practice's
+own charge, few payments, the first box, the steps of a price, honest differences that must pass with their reason, that nothing
+private is ever printed, and that the store is only read.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bb43fc5f9886ce758464d3a96c7b0f712ab02030 3c711ee80d9ef56d9f133fa1cb04d56f0d4d81aa
+The insurer map's check takes who is a person from the Providers tab's rule [skip ci]
+
+The map only borrows that rule, so a second copy of it checked nothing. The script's opening words say what it takes from the
+program: Medicare's fees and this.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3c711ee80d9ef56d9f133fa1cb04d56f0d4d81aa 08064b3f8536b1a70e641b69e7d889ab47c9221c
+The insurer map's check judges Medicare's 2027 day rule by itself [skip ci]
+
+The procedures that bring the rule in are written in the script, as those Medicare halves are, so it no longer takes the map's word
+for which claims are under it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+08064b3f8536b1a70e641b69e7d889ab47c9221c ba2b0cb0b2d3f57b6585ec0d756198401dded1e5
+The insurer map's check is tested on two invented practices and on a hundred planted mistakes [skip ci]
+
+One practice is plain, the other has the odd but honest lines, where every difference has to be given its reason. Each mistake is
+planted in a copy of the plain one, and the check has to name it and leave with 1.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+ba2b0cb0b2d3f57b6585ec0d756198401dded1e5 848095b137cb33fccbec17d33726fe570f69a719
+The insurer map's check knows Medicare's 2027 day rule on lines of no row [skip ci]
+
+From January every visit with a procedure of Medicare's is read by that rule, and a line paid after the year's last month is on no
+row: the check would have called each a fault. Now a claim is taken for one of these as a whole, counted and named. Also: one unit is
+rounded as detection rounds it, an employer group's payers are followed in payer_rates, and what the archive moves out after the
+analysis is named in the exposure months too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+848095b137cb33fccbec17d33726fe570f69a719 049e33c969dbd1edc53087e24d33f138cce961e2
+The insurer map's check names the clinician the practice's own claim names [skip ci]
+
+Who billed a line is read as the design now has it: a number that is nobody's (the practice's own, sent by some insurers with each
+clinician's name) gives way to the clinician of the claim's latest 837, on the line and in the price list's record behind it.
+Also: more lines find their plan, a plan of 11 patients folded away or left out is noticed, an item with no plan and a fee of
+Medicare's that says no source are faults, and an employer group's own price list may hold several classes and payers.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 049e33c969dbd1edc53087e24d33f138cce961e2 ade3583a7b3a0c0adbfc4879630a0dff97ca19fe
 A check works the insurer map out again from the store, by its own reading [skip ci]
 

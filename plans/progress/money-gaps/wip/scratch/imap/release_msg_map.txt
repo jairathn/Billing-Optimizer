@@ -1,0 +1,19 @@
+The Insurers page: what every insurer and plan pays, code by code [skip ci]
+
+Insurers in the menu, behind the owner's password, on the server:
+- Every insurer and its plans: what each allowed in the last 12 full months, what it pays as a percent of Medicare's published fee and of
+  the middle of the other insurers, what changed since last year, what a year at Medicare's fee (or another percent, the other insurers'
+  middle, or one plan's prices) would bring, and the short payments still open. On top: the insurer to start with.
+- One plan: each code by place and type of clinician, its price now and a year ago, what each clinician was paid at each office, and the
+  lines behind every figure.
+- One code at every insurer.
+- The meeting sheet in two halves, printed one at a time: one to hand to the insurer (its own prices and Medicare's fee, nothing else),
+  one for the practice only.
+Ask answers from the same figures. Bigger wins, Contracts and Today give the same percents as the page.
+
+The figures are made after each analysis, from the finished run and with detection's own reading of a price, in tables of their own. A
+build that fails or counts one line or one cent otherwise than the store saves nothing, keeps the last good figures and never touches the
+lists. No list, amount or state changes with this release.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

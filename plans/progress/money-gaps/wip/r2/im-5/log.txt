@@ -1,3 +1,21 @@
+08df9d8ffe21465a20e44040f8dcb4a715075243 5483033836206ca9f3e3ac1a325cb3be03965ae0
+A price that moved but may not be given is never called no move [skip ci]
+
+A test only. Two rules of the changes view were held by none: such a price stays out of the compared count, and the
+answer does not say that no price moved.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+5483033836206ca9f3e3ac1a325cb3be03965ae0 adf0b6e27654f577aa5025ae4e0bf02ce016cd47
+Ask's insurer tests hold more edges [skip ci]
+
+Whole code rows against the page's, names as people type them, twins on one price list, many drugs, many plans for one
+service, an older year's price, and every list that is cut and says so.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 adf0b6e27654f577aa5025ae4e0bf02ce016cd47 c93f3d8e943ef27cb6bddaa589629646a7d1830f
 The README names the insurer map's modules [skip ci]
 
