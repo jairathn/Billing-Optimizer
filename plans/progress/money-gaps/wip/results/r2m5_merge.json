@@ -1,0 +1,88 @@
+{
+ "run": "wf_f735e844-6d5",
+ "what": "the merge of critic5 and the review of the detection merge (stopped after the review; the findings are answered on the release tree)",
+ "results": [
+  {
+   "verdict": "fix",
+   "findings": [
+    {
+     "id": "m5-1",
+     "severity": "high",
+     "summary": "The merge lists the same money twice. When the first payer recoded the line, a second payer's $0 denial of the share (DN7, from g-detection) gets its own Work now item beside the 'second payer never billed' item a person already billed. Each parent alone gives one item. Since SB13 (g3-second_detect) the billed item is keyed by the code billed, but DN7 looks it up by its own line's code, so its guard misses. OPERATIONS says nothing is listed there because 'that item works the answer'. No per-run check flags it.",
+     "scenario": "Anthem answers a 99213 as 99212 (SVC06) and leaves $30. A person bills Cigna from the item and marks it Sent. Cigna denies the $30 as second payer ($0, CO-16, claim status 2), naming 99212. Merged head: SECONDARY_NOT_BILLED $30 and DENIED_MISSING_INFO $30, both in Work now, on the file, compact and image stores, whether EMA holds 99212 or 99213. First parent: one item. g-detection alone, with EMA holding 99212: one item.",
+     "where": "remitwatch/detect.py 8784 (_second_share_denied, its test against facts['billed']) and 8867 (_second_share_facts), against _snb_billed_rows at 17279. Trial fix in a scratch copy: also add the billed line's own code to that set. It gives one item, and test_detect_more_money_gaps, test_detect_second_payer_more and test_ema_wiring pass (1083 passed, with m5-2's trial fix also in)."
+    },
+    {
+     "id": "m5-2",
+     "severity": "medium",
+     "summary": "DN7 lists money the patient already paid where the claim map holds the bill only as a conflict. Since SB9 and OB6 the second payer rule finds EMA's line there by its posting and reads the patient's payment. DN7 reads EMA's line through the map only, so it takes the whole share, and the merged lists contradict themselves.",
+     "scenario": "The first payer left $30, the map holds the bill only as a conflict, then Cigna denies the share ($0, CO-16, claim status 2). Patient paid $20: the second payer item said $10, the denial item says $30. Patient paid all $30: nothing was listed, and the denial puts $30 in Work now with nothing owed. When the map pairs the bill, the same cases give $10 and nothing. Same on all three store kinds. g-detection alone also says $30; the first parent lists nothing after the denial.",
+     "where": "remitwatch/detect.py 8868 (_second_share_facts calls _ema_lines_for only). Trial fix: for the services it misses, use _snb_ema_by_posting (17387), as the second payer rule does. It gives $30, $10 and nothing."
+    },
+    {
+     "id": "m5-3",
+     "severity": "medium",
+     "summary": "DN7 misreads a line the first payer recoded, in both directions. It matches the first payer's payment and EMA's line by the code on its own line, while SB13 reads the service by the code billed.",
+     "scenario": "Anthem answers 99213 as 99212 and leaves $30; nobody billed Cigna from an item. (a) Cigna's $0 CO-16 names 99213, or both codes: no item. The $30 is only in the counter snb_second_answered_835, and the audit shows no gap: it says nothing, or calls the $30 listed under Anthem's DOWNCODE_SVC06 item, which has no amount. This is the gap DN7 closes for plain codes. (b) EMA shows the patient paid the $30 on its 99213 line and Cigna denies 99212: listed at $30 with nothing owed (the first parent lists nothing). Same on all store kinds.",
+     "where": "remitwatch/detect.py 8784 to 8868: the paid_events key and ema_key. The second payer rule's readings to share: paid_as in run_secondary_not_billed, and _snb_ema_lines (17344)."
+    },
+    {
+     "id": "m5-4",
+     "severity": "medium",
+     "summary": "The audit overstates a line by another payer's share that was itself taken back. _others_shares, the shared reading behind gates N3 and L2, says it nets such reversals. But a reversal has claim status 22, so it is netted only when it also carries CARC 22 or 23. With CO-45 alone, the share is still subtracted from what came back. The first parent had these figures right.",
+     "scenario": "Share sent with claim status 2 and reversed with status 22, CO-45 only. Medicare's $72 taken back, $30 repaid, the supplement's $18 paid and reversed: audit $60, right figure $42. Testcare's $80 taken back, $30 repaid, a $20 share reversed: $70, right figure $50. N3: Medicare paid $40 of $50 allowed after its denial, a $10 share reversed: audit $50 beside the item's $40. With OA-23 on the lines all three are right. Same on all store kinds.",
+     "where": "remitwatch/selfcheck.py 6848. Trial fix: net each payer's reversals against its own share answers. It gives $42, $50 and $40, and tests/test_audit_more_takebacks.py passes (1006 passed, with m5-5's trial fix also in)."
+    },
+    {
+     "id": "m5-5",
+     "severity": "medium",
+     "summary": "Gate L2's port in _cov_takebacks also applies where the payment taken back was itself a second payer's share, so the audit stops agreeing with detection there. Another supplement paying the same coinsurance does repay that share.",
+     "scenario": "Otherplan's $20 share is taken back and Thirdplan, another supplement, paid $8 of it. Paid before the takeback: detection's TAKEBACK says $12 and the audit $20. Paid after: detection lists nothing and the audit shows a $20 gap. The first parent's audit says $12 in both. Same with CO-45 or OA-23, on all store kinds.",
+     "where": "remitwatch/selfcheck.py 9152. Trial fix: skip the port when the newest payment taken back was a second payer's (claim status 2, 3, 20 or 21, or processed after another payer's). It gives $12 in both."
+    },
+    {
+     "id": "m5-6",
+     "severity": "medium",
+     "summary": "A DN7 item can show one amount in the list and another when opened. Its share is not held to the price the second payer put on its own line, but the drawer applies that price. OPERATIONS (line 1732) says a denial's amount is the same in the list and in the item, and that this price is the most it is worth.",
+     "scenario": "The first payer left $18. The second payer's $0 line carries CO-45 $140 and CO-16 $10 of a $150 charge. List and audit say $18, the drawer says $10. g-detection alone does the same. All store kinds.",
+     "where": "remitwatch/detect.py 8161 (share2's amount is used without _priced_size, 5183) and remitwatch/story.py 5178 (_expected)."
+    },
+    {
+     "id": "m5-7",
+     "severity": "medium",
+     "summary": "Another payer's share sent with claim status 1 is still misread when the first payer recoded the line. The DN2 fourth review's fix, 'never rated as an underpayment of its own', holds for plain codes only. Both parents do the same, so the merge did not cause it and it could wait for a later round.",
+     "scenario": "Medicare answers 99213 as 99212, $30 short, and leaves $12. The supplement pays the $12 with claim status 1 and OA-23. If it names 99213, a false $78 underpayment of the supplement is listed, and Medicare's own $30 downcode closes as 'Paid on a later remittance' on that $12. If it names 99212, a false $78 DOWNCODE_CHARGE is listed on the supplement. The same share sent with claim status 2 is read right in both cases.",
+     "where": "remitwatch/detect.py 5660 (_second_payers_answer keys the service by procedure_code), 8019 (DOWNCODE_CHARGE is listed without asking it) and 5525 (later_payment, as the downcode rule calls it)."
+    },
+    {
+     "id": "m5-8",
+     "severity": "low",
+     "summary": "Narrow: when a bill has three lines of one code and the second payer paid one of them, its denials of the others list less than is owed. An older archive rule takes the paid line's money off the share and still divides by every unit. The first parent does the same for a denial sent as primary; DN7's items now reach that rule.",
+     "scenario": "Three 88305 lines, $18 left on each. The second payer pays one and denies two. $36 is owed, the two items list $12 each ($24), and the audit counts the full $36 as listed.",
+     "where": "remitwatch/archive_rules.py, other_payer_paid_first (1275), the line left = int(round(left * mine / units))."
+    },
+    {
+     "id": "m5-9",
+     "severity": "low",
+     "summary": "Detection and the audit use different bars for a part-paid denial that has a price. Detection closes it at half of the price the payer put on its answer (release 1); the audit measures half of the usual rate. OPERATIONS calls detection's bar the audit's own test.",
+     "scenario": "Usual rate $90, a denial priced at $50 on its own answer, and the payer later pays $26. Detection closes the denial and the audit shows a $64 gap. The first parent shows that gap too; g-detection alone kept the item listed at $64.",
+     "where": "remitwatch/detect.py 5525 (later_payment with denied=True, sized by _zero_paid_worth) and remitwatch/selfcheck.py 6662 (_cov_denials)."
+    },
+    {
+     "id": "m5-10",
+     "severity": "low",
+     "summary": "Wording only: c19f317d's message says the changed takeback tests carry 'the expected dollars detection gives'. In three of those cases ($42 to $50, $85 to $90, $70 to $90) detection lists no TAKEBACK. The new figures are right by the money.",
+     "where": "The commit message of c19f317d."
+    },
+    {
+     "id": "m5-11",
+     "severity": "low",
+     "summary": "5fb7c33e's new check misses two written forms of the planted birth date that the old check caught: month first in digits, and the date with more digits after it. The rest of the change is sound, and its 'once in six hundred keys' figure is right.",
+     "scenario": "(month, day, year) and (year, month, day, time) pass as clean. 1960, 02/29/1960, 1960-02-29 and 19600229 are still caught.",
+     "where": "tests/test_ask_privacy_sweep.py 31. The pattern (?<!\\d)(?:0229)?1960(?:0229)?(?!\\d) also catches (month, day, year)."
+    }
+   ],
+   "tests_run": "All on 5fb7c33e. 122 test files: the ones the task lists plus four I added.\n\nPython 3.13.18 with SQLite 3.53.1: 10271 passed, 1 skipped, 0 failed.\n\nPython 3.11.1 with SQLite 3.40.0, the same files: 8558 passed, 1479 skipped, 122 failed, 113 errors. I read the reason of all 235: every one comes from that build having no Connection.serialize (or deserialize, twice), which CLAUDE.md allows. Of the skips, 1478 are store-image cases.\n\nNot run: the one other skip on both Pythons, tests/test_docs.py's private-words scan. It needs REMITWATCH_PRIVATE_WORDS, a file outside the repository. The Python 3.12 and pinned-library environments were not part of this task. Node checks were not needed: static/ did not change.\n\ntests/test_ask_privacy_sweep.py was also run three more times: 14 passed each time.\n\nBreak checks, both matching the merge message: putting g-detection's old _zero_paid_worth body back fails 14 tests in tests/test_expected_amounts.py; switching the L2 port off fails 36 in tests/test_audit_more_takebacks.py.\n\nAbout 25 invented-data probe files, under /tmp/claude-0/s/878973820359/scratchpad/merge_review_m5_pre/t, run on the merged head and compared with the parents. Findings m5-1 to m5-7 were seen on the file, compact and image stores; m5-8 on the file store only.\n\nWhat held:\n- Every resolution in git show --remerge-diff matches the message.\n- _zero_paid_worth is right: it is release 1's sizing unchanged, and both the rule and _settled_on read it.\n- _cov_takebacks: the L2 reading is right for the cases it was written for. All the changed figures are right by the money, and the $80 ones and TB14's $50 equal detection's TAKEBACK. Takebacks-3, TB14 and takebacks-2 are not reopened. Its two faults are m5-4 and m5-5.\n- Docs: plain English, no em dashes in the added lines or the three messages, and tests/test_docs.py passes apart from the scan above.\n\nThe trial fixes exist only in my scratch copy. Nothing was committed or pushed, and the worktree is unchanged."
+  }
+ ]
+}
