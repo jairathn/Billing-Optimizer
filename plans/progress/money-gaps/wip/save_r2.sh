@@ -60,12 +60,16 @@ for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps
       git -C "$w" log --format='%H %P%n%B' "$BASE"..HEAD | cut -c1-400 > "$tmp/log.txt"
     fi
   elif [ "$n" != 0 ]; then git -C "$w" format-patch -q --zero-commit --full-index "$BASE"..HEAD -o "$tmp"; fi
+  # git repeats the enclosing function's line after a change's "@@ ... @@": main's own words at a new path, which held the
+  # saves up on 22 Dec. The line is only for reading, so it is left out
+  sed -i -E 's/^(@@ -[0-9,]+ \+[0-9,]+ @@).*/\1/' "$tmp"/*.patch 2> /dev/null || true
   {
     git -C "$w" diff --binary --full-index --no-renames HEAD -- . "${SCRATCH[@]}"
     git -C "$w" diff --binary --full-index --no-renames --diff-filter=a HEAD -- 'tests/test_scratch_*' '*.keep'
     git -C "$w" ls-files -z --others --exclude-standard -- . "${SCRATCH[@]}" |
       while IFS= read -r -d '' f; do (cd "$w" && git diff --binary --full-index --no-index -- /dev/null "$f") || true; done
   } > "$tmp/uncommitted.diff"
+  sed -i -E 's/^(@@ -[0-9,]+ \+[0-9,]+ @@).*/\1/' "$tmp/uncommitted.diff"
   [ -s "$tmp/uncommitted.diff" ] || rm "$tmp/uncommitted.diff"
   if [ -z "$(ls -A "$tmp")" ]; then rmdir "$tmp"; tmp=; echo "$name: nothing to save, its folder left as it was"; continue; fi
   old="$HERE/.old.$name"

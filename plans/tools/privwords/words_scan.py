@@ -14,6 +14,9 @@ or more of main's files use; a phrase (letters only) that stands as that phrase 
 that stand side by side in five or more. The live sites' addresses (core_extra.txt) are never left out. With --vocab
 it writes the core list it keeps, people's names included, to $RW_PRIV/words/core_scan.txt (mode 600): the list for
 the diff scan of HANDOFF's mistake 9.
+In a saved patch of the work branch (SAVED) the unchanged lines git shows around a change are not read again: each is a line
+of main's own file or one an earlier patch added, and is read there. Everything else in it is: the message, every line
+added or taken out.
 Prints counts, and each hit as path:line with its list and the list's line number, never a word. A path that holds a
 private word (a path_ hit) is never printed: it shows as "path withheld" with a digest of it; --json keeps it.
 usage: RW_PRIV=<private folder> python3 -I -B words_scan.py TREE [--vocab MAIN_TREE] [--max N] [--json OUT.json]"""
@@ -50,6 +53,27 @@ def text_of(tree, f):
     except (IsADirectoryError, NotADirectoryError, FileNotFoundError):
         return None
     return None if b"\0" in data[:8192] else data.decode("utf-8", errors="replace")
+
+
+SAVED = re.compile(r"plans/progress/money-gaps/wip/.*\.(patch|diff)")
+HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
+def without_context(text):
+    """A patch's text with its unchanged lines blank (the line numbers stay): only inside a hunk, by the hunk's own counts."""
+    out, old, new = [], 0, 0
+    for line in text.split("\n"):
+        if old > 0 or new > 0:
+            if line[:1] in (" ", ""):
+                old, new, line = old - 1, new - 1, ""
+            elif line[0] == "-":
+                old -= 1
+            elif line[0] == "+":
+                new -= 1
+        elif m := HUNK.match(line):
+            old, new = (int(m[1]) if m[1] else 1), (int(m[2]) if m[2] else 1)
+        out.append(line)
+    return "\n".join(out)
 
 
 def weak_id(t):
@@ -205,7 +229,7 @@ for f in files:
     text = text_of(TREE, f)
     if text is not None:
         scanned += 1
-        scan_text(f, text)
+        scan_text(f, without_context(text) if SAVED.fullmatch(f) else text)
 if "--json" in sys.argv:
     with open(sys.argv[sys.argv.index("--json") + 1], "w") as fh:
         json.dump(RAW, fh)

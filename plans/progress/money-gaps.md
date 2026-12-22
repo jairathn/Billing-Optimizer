@@ -58,6 +58,33 @@ notes-only commits. None of it is on main. The session works in a second checkou
   (plans/tools/README.md). apply.sh and save.sh were checked in a fresh clone: the thirteen worktrees came back the same,
   commits and work in hand. No build agent was restarted.
 
+## Resume here, 22 Dec, 13:00 UTC (release 3: the owner's answers; session on `claude/epic-davinci-imb6tj`)
+
+**The owner answered HANDOFF's questions and the Vercel one on 22 Dec, in their words:** 1 (Kentucky Medicaid takebacks stay 12
+months) "yes". 2 (list payments 3 to 5% short) "Yes but make sure 100% they haven't been paid elsewhere like patient portion secondary
+insurance etc". 3 (bundled cuts on lines paid in part) "Yes and explain the cuts clearly for a biller to read it and not think it was
+just "fine"". 4 (Medicaid missing referral, few payments that disagree) "Whatever you think is best". 5 (small amounts left out) "How
+small? I think we should include it all in case we get to a future where AI can send the appeals, then chasing even $1 is worth it". 6
+(a duplicate refusal opens no new window) "Yes". 7 (bills left wholly to the deductible with a second insurer nobody asked) "Yes". 8:
+"We're retiring the Vercel site".
+
+**Release 3 is built in the worktree `q-owner`**, made at main's 6bc83a2b and saved in `wip/r2/q-owner/`. To make it again: `git
+worktree add -b q-owner .claude/worktrees/q-owner 6bc83a2b`, then `git am` its patches in order and `git apply` its uncommitted.diff.
+- Done: question 1, question 4 (the middle of the plan's few payments), each with tests on both store kinds.
+- In hand: question 2. Detection lists from $1 and 3% (it was $2 and 5%), a plan's own price list is read from 3% too, and an item
+  closes where the payer's money and the other insurers' together reach what the service is worth. The weekly check holds the same two
+  cutoffs and counts apart a plan that pays by a price list of its own. Measured on the private copy: 69 new items, none gone.
+- Next: question 5 (one floor of $1 everywhere), 3, 7, a test for 6, the switch-off steps for 8 (nothing is turned off or deleted
+  without the owner's word). Then a review, the four environments, the measure against m_fast, the scans and the release.
+
+**GitHub's checks no longer start by themselves (22 Dec).** The owner asked us to change how we work if we were the cause of a warning
+about GitHub minutes. The warning turned out to be about another account, and this repository's runs are free (public, billed $0.00).
+But the suite holds 23,607 tests and ran whole on every push: 7,638 minutes in December, nothing hanging (679 runs, the longest 156
+minutes). So the change stays: tests.yml starts only by hand, on this branch and in release 3, and release-checks.yml is off (it can
+come back if the owner wants the final checks in 17 minutes). Until release 3 is on main, main's own copy still starts on a push: every
+commit pushed carries [skip ci], the release commit too. The four environments run in the session's container (`wip/scratch/release/snap.sh`, `group.sh`,
+`groupwait.sh`: a copy of the tree, then test files in parts side by side), about two hours in all, never across 05:00 UTC.
+
 ## Resume here, 22 Dec (release 2: the last fixes, then the release; session on `claude/epic-davinci-imb6tj`)
 
 **The release tree is the branch `sim-r2`** (saved as a bundle of commits in `wip/r2/sim-r2/`): every group of release 2, merged and
@@ -81,11 +108,10 @@ worked out faster. Vercel built it at 09:29.
   machine's library versions, `ci/newest.txt`), no failure; the scans of tree 7a5133fc, nothing new.
 - What would come next, if the owner wants a cheaper analysis there: HANDOFF's Vercel paragraph lists it, with the seconds.
 
-**Nothing is in hand. Everything left waits on the owner's answers** (HANDOFF, "The owner's questions", and the Vercel site).
+**Nothing was in hand until the owner's answers came** (22 Dec, about 11:50 UTC: the section above).
 - Main's own test job passed on release 2 (22 Dec, 11:24 UTC). It takes about two and a half hours now, in one part; `release checks`
   runs the same suite in four environments in about 17 minutes.
-- The save loop is stopped since 22 Dec, 11:31 UTC: there is nothing new to save. Start it again when work is in hand
-  (`wip/autosave.sh`, its usage line). A save with nothing new changes no file now: git packed the same bundles a little differently
+- The save loop runs again since 22 Dec, 11:50 UTC (`wip/autosave.sh`, its usage line). A save with nothing new changes no file now: git packed the same bundles a little differently
   each time, and the loop pushed about 7 MB with every round.
 
 **How release 2 was made, in this order (the same steps for the next one):**
