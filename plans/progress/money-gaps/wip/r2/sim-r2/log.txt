@@ -1,3 +1,12 @@
+c0f1471346cb0682d9742bfd1eae5a5de3920a6f 9906b729932ec0c15ba5ae60e404a646e5e91083
+The Vercel guide says a pressed analysis may no longer fit in one run
+
+Measured on a copy of that site's image: the analysis step needs about 400 CPU seconds and 2.1 GB since the release of 14
+December, and a run there has 300 seconds and 2 GB. The guide still said it fits. Words only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 9906b729932ec0c15ba5ae60e404a646e5e91083 13b3ec4e52d0e9330cb6eb1cf44addb54b060cca
 The rest of one lesion's share is never closed by the other lesion's smaller answer
 

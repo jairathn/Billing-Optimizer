@@ -1093,6 +1093,34 @@ index 554f7f8aec3ec72575fffc76b596eb5c9b04d086..12ebe4289535d946aebfe90f1280724f
  this one, so the alert does not repeat. Lines with no usual payment on file show with their charge, not in the
  dollars; lines past RemitWatch's own windows are counted apart ("Past its window"), never on the table.
  
+diff --git a/docs/VERCEL_SETUP.md b/docs/VERCEL_SETUP.md
+index c76cc9783a31428a98321b9db2208964793dbe03..9f60f05fbb585b187956c556f8f655b9d0d33ee8 100644
+--- a/docs/VERCEL_SETUP.md
++++ b/docs/VERCEL_SETUP.md
+@@ -147,6 +147,12 @@ be compared (`docs/SERVER_RUNBOOK.md`, "Which commit runs").
+   memory): the pressed analysis used about 128 CPU seconds and peaked near 1.9 GB, inside one run. With EMA's A/R and
+   Production tables in the image (893 MB) it needed about 280 CPU seconds and 2.3 GB, more than one run has: keep
+   `REMITWATCH_EMA_REPORTS` at its default here while the server reads Production.
++- **A pressed analysis may no longer fit in one run.** Measured again on 2026-12-22 on the same copy, on a test machine:
++  the analysis step alone took 422 seconds and 2.09 GB with the release of 2026-12-14, and 467 seconds and 2.17 GB with the
++  one after it. A run here has 300 seconds and 2 GB. No analysis has run on this site since 2026-11-24, so nobody has seen
++  it stop yet. A run that stops saves nothing and the page says so: the lists stay as they were, and the server, which has
++  neither limit, is not affected. Until the analysis is made cheaper, work from the server; Vercel's Pro plan also allows
++  a function up to 800 seconds and 4 GB (`maxDuration` in `vercel.json`, and the function's memory in the project's settings).
+ - Keep `"framework": null` in `vercel.json`. Under Vercel's FastAPI preset the function is given the rewritten path, so
+   every request would arrive as `/api/index`.
+ - Vercel refuses to build when `CRON_SECRET` has a space or a line break at either end.
+@@ -203,8 +209,8 @@ be compared (`docs/SERVER_RUNBOOK.md`, "Which commit runs").
+ 
+ | Limit | Value | What it means here |
+ | --- | --- | --- |
+-| Memory | 2 GB on Vercel's standard function (the only size on the Hobby plan). 4 GB with Function CPU set to Performance (Pro plan). | A full re-analysis of the live store (420K service lines, November 2026) peaks at 1.37 GB. It grows with the archive, about 3 KB per line and 13K lines a month: the 2 GB limit is near 640K lines, around early 2028. `/setup` and the Data tab show the last run's peak. |
+-| Time | 300 seconds per run | The run budget is 240 seconds and the work is split across runs. A pressed analysis of the live store took 170 to 240 seconds of it in November 2026 (about 128 CPU seconds), so a press often hands the analysis to the chain's next run. A statement still running at 240 seconds is stopped and the run ends with an error on `/setup` and the Data tab, rather than being cut off by the platform. |
++| Memory | 2 GB on Vercel's standard function (the only size on the Hobby plan). 4 GB with Function CPU set to Performance (Pro plan). | A full re-analysis of the live store (420K service lines, November 2026) peaked at 1.37 GB; measured again on 2026-12-22 it needs about 2.1 GB, which may be more than a run has (above, "A pressed analysis may no longer fit in one run"). It grows with the archive, about 3 KB per line and 13K lines a month: the 2 GB limit is near 640K lines, around early 2028. `/setup` and the Data tab show the last run's peak. |
++| Time | 300 seconds per run | The run budget is 240 seconds and the work is split across runs. A pressed analysis of the live store took 170 to 240 seconds of it in November 2026 (about 128 CPU seconds), so a press often hands the analysis to the chain's next run; measured again on 2026-12-22 the analysis alone needs about 400 CPU seconds, more than one run has. A statement still running at 240 seconds is stopped and the run ends with an error on `/setup` and the Data tab, rather than being cut off by the platform. |
+ | Upload size | 4.5 MB per request | A visit note uploaded for an appeal packet can be 3 MB at most on Vercel (15 MB on a VM). |
+ | Scheduler | Once a day on the Hobby plan | Used only for the fax line's daily call. This site analyses only on a press (the owner's decision 1): neither a schedule nor a Dropbox notification starts an analysis here. |
+ | Store size | 1 GB uncompressed (SQLite's limit for a database held this way) | The store is about 0.5 GB today. |
 diff --git a/remitwatch/api.py b/remitwatch/api.py
 index 50eb8fe5c5f4699c12200e50a24df26ecf557bff..0c80c04f6fe32a0145cc3ad046a08a2e7ada367e 100644
 --- a/remitwatch/api.py
