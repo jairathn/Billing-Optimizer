@@ -20,6 +20,8 @@ BASE=5a4e0ae9d89814f2c7e0f776f2405add15153654
 # the last fix round (22 Dec): r3-* branches were made at this commit of the release tree (in sim-r2's bundle), so their
 # commits are saved as patches on it
 BASE_R3=65f4d31439cb9fc2d9fb14311382d450a26f8ce1
+# the owner's answers of 22 Dec (release 3): q-owner starts at main's own commit
+BASE_Q=6bc83a2b61f1426158f8c30de34516bfe70d7dbd
 BASE_R2=$BASE
 HERE=$(cd "$(dirname "$0")" && pwd)/r2; mkdir -p "$HERE"
 for o in "$HERE"/.old.*; do
@@ -38,9 +40,9 @@ restore() {
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
 SCRATCH=(':(exclude)tests/test_scratch_*' ':(exclude)*.keep')
-for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages; do
+for name in g2-unposted_detect g2-unanswered_detect g4-critic5 g4-r1left g5-gaps m-r2 r2-next sim-r2 r2-fast r3-unposted r3-second r3-holdings r3-pages q-owner; do
   w="$WT/$name"; d="$HERE/$name"
-  case "$name" in r3-*) BASE=$BASE_R3 ;; *) BASE=$BASE_R2 ;; esac
+  case "$name" in r3-*) BASE=$BASE_R3 ;; q-*) BASE=$BASE_Q ;; *) BASE=$BASE_R2 ;; esac
   if [ ! -d "$w" ]; then echo "$name: no worktree, left as it is"; continue; fi
   n=$(git -C "$w" rev-list --count "$BASE"..HEAD)
   tmp=$(mktemp -d "$HERE/.save.XXXXXX")
