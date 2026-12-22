@@ -1,0 +1,14 @@
+The analysis looks things up faster on the serverless site; the lists are the same
+
+On that site's store, which keeps two of the server's indexes, deciding the items' states read whole
+tables again for each item. A run now reads the weekly exports once, keeps each patient's claims by
+member id while it decides, reads each payer's fee days once, and finds a bill's lines and a claim
+file's lines by their claims. On a copy of the live store the analysis step takes 202 seconds where it
+took 368, with the same 19,263 items to the row. The server's lists do not change.
+
+The Vercel guide says what a pressed analysis there still needs: that site ran about 1.75 times slower
+than the test machine in November, so it may still not finish in the 300 seconds a run has. Until then,
+work from the server.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

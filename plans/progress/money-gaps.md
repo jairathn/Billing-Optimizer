@@ -69,15 +69,19 @@ is healthy). Its tree is sim-r2's c0f14713 with main's own plans/ and the new HA
 (23,516 tests; four of them read plans/, which the test copy left out, and pass on the release tree), the pinned libraries, 3.12 and
 3.11 on GitHub (run 51004313508), both node checks, the scans, and the last measure of the final code: the same lists as m_rel2.
 
-**What is in hand, 22 Dec, 09:00 UTC: the Vercel site's analysis (branch `r2-fast`, saved as a bundle), its own small release.**
-- That site has not analysed since 24 Nov (nobody pressed), and a press could not finish: the analysis takes 368 seconds on a copy of
-  its image with release 2 on a quiet test machine, and a run there has 300.
-- 98fe6cec: four lookups the image has no index for are read once, or by the claims. 202 seconds side by side with those 368; the same
-  19,263 items to the row (`tools/p2_lines.py` of the private folder, digests alike). GitHub's three environments passed on it (run
-  51014047690).
-- Next there: let go of the tables only the rules read before the save (peak 2,172 MB, then 2,014, the same items: p2_free.py).
-- Then: the server's copy gives the same items (measure.sh over m_fin), the newest Python's whole suite on a checkout with plans/,
-  docs/VERCEL_SETUP.md's numbers, the scans, one signed commit on main, both sites' health.
+**The small release after it is live too: main is 6bc83a2b since 22 Dec, 09:28 UTC** (branch `r2-fast`, a386f473): the same lists,
+worked out faster. Vercel built it at 09:29.
+- Why: the Vercel site has not analysed since 24 Nov (nobody pressed), and a press may not finish there. The analysis step took 368
+  seconds on a copy of its image with release 2 and takes 202 now, timed side by side on a quiet test machine; a run there has 300, and
+  in November that site ran about 1.75 times slower than a test machine. So it is still likely not to finish: the owner's choice.
+- What changed: four lookups the image has no index for are read once, or by the claims. The same 19,263 items to the row there; on
+  the server's kind of store all 84 tables are the same but the run's own row (`same_store.py` of the private folder, m_fin against
+  m_fast), and a cycle takes 471 seconds where it took 535.
+- Checks: GitHub ran the suite in all four environments (run 51018895003: "newest" is new in the workflow, Python 3.13.18 with this
+  machine's library versions, `ci/newest.txt`), no failure; the scans of tree 7a5133fc, nothing new.
+- What would come next, if the owner wants a cheaper analysis there: HANDOFF's Vercel paragraph lists it, with the seconds.
+
+**Nothing is in hand. Everything left waits on the owner's answers** (HANDOFF, "The owner's questions", and the Vercel site).
 
 **How release 2 was made, in this order (the same steps for the next one):**
 1. The measure of the final head: fresh (plans/tools/world3/measure.sh against main's copy) and from main's own measured copy, which

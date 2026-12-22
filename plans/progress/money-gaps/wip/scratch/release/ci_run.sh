@@ -7,7 +7,7 @@ SHA=$(git rev-parse "$1^{commit}"); BR=claude/epic-davinci-imb6tj
   flock -w 900 9
   git diff --cached --quiet || { echo "something else is staged:"; git diff --cached --stat | tail -3; exit 1; }
   mkdir -p plans/progress/money-gaps/ci; printf '%s\nstarted %s\n' "$SHA" "$(date -u +%FT%TZ)" > plans/progress/money-gaps/ci/ref.txt
-  git add plans/progress/money-gaps/ci/ref.txt .github/workflows/release-checks.yml
+  git add plans/progress/money-gaps/ci .github/workflows/release-checks.yml
   git diff --cached --quiet && { echo "ref.txt names it already"; exit 1; }
   git commit -q -m "GitHub's release checks on ${SHA:0:8}
 
