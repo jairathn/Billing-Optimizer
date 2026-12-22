@@ -23,7 +23,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 96a477ea771682a75b0bae55329b5363439ef71f..c9e25f2d8f7ef97ecdd6c7c7af0b0a9bea597e8d 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -836,7 +836,13 @@ dropped.
+@@ -836,7 +836,13 @@
    not checked line by line.
  - **Each check judged whole.** Then each check is judged whole, as detection's own check of unposted payments (C4) judges
    a payment: what the 835's claims under the check's number paid against EMA's insurance postings under that number. A

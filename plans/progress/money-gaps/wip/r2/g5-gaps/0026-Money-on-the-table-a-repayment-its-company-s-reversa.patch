@@ -29,7 +29,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 3035a180efa7d37d4e2bbae679d85883a5b24add..b65548a354c71b7da1a760d0780bb1f873ce8d29 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7536,11 +7536,13 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7536,11 +7536,13 @@
      company: once it has taken what its own payer's payments stand at, it takes that payment of its amount made before
      it, as detection's ledger pairs it (Wausau for UMR: _what_stands, the third review of takebacks-2), and the payer of
      the payment one of the taking payer's takebacks took so answers the service as the taking payer, in the share moved,
@@ -48,7 +48,7 @@ index 3035a180efa7d37d4e2bbae679d85883a5b24add..b65548a354c71b7da1a760d0780bb1f8
      if not facts.has_835:
          return []
      conn = facts.conn
-@@ -7647,11 +7649,15 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7647,11 +7649,15 @@
          # name never stops the audit (the review's takebacks-6). A payment the same payer took back after it is no
          # payment again (nothing of that payer stands: its own payments say the price), and the usual amount, one unit's,
          # is the price of every unit a payment of the service paid (the review's takebacks-1): its payer by payer id, else
@@ -72,7 +72,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index dcbf2533a8ee5afc2bb2c05588062b63ddb1fe34..f83a74051d4fbba385c44cd0000a7581f9ff03f0 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -1486,6 +1486,80 @@ def test_detection_and_the_audit_read_the_paying_payers_recode_after_its_company
+@@ -1486,6 +1486,80 @@
      w.store.close()
  
  

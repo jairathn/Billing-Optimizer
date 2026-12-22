@@ -25,7 +25,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index ed3a5af2324e82c42e3c0574b93ce712d11ed513..6f615486f055f62b3a0a3612e04782af282b05ff 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7518,19 +7518,23 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7518,19 +7518,23 @@
      one answered again onto the patient (PR-204, PR-96) is the patient's, counted apart (TB10: _redenied). Else worth
      what was taken, up to W less
      N and that share, dated by the window of the payer that took it back from the newest takeback (a line past it is
@@ -57,7 +57,7 @@ index ed3a5af2324e82c42e3c0574b93ce712d11ed513..6f615486f055f62b3a0a3612e04782af
      if not facts.has_835:
          return []
      conn = facts.conn
-@@ -7569,13 +7573,13 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7569,13 +7573,13 @@
              d = per.setdefault((b, day, code), {"taken": 0, "day": None, "first": None, "who": None, "top": 0,
                                                  "firsts": [], "paid1": None, "svcs": set(), "elsewhere": 0, "again": [],
                                                  "also": {(b, day, c) for c in merged.get(code, ())}, "rows": [],
@@ -73,7 +73,7 @@ index ed3a5af2324e82c42e3c0574b93ce712d11ed513..6f615486f055f62b3a0a3612e04782af
                  if d["first"] is None or paid_on < d["first"]:
                      d["first"] = paid_on
                  d["taken_by"].append((_payer_key(payer, pid), paid_on))      # whose takeback, and when (_same_payer)
-@@ -7611,7 +7615,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7611,7 +7615,7 @@
          # the table, and a payment on file that stands settles it as it would beside the payment on file (the review's
          # takebacks-2: worth nothing, the takeback dropped out with no trace, and a repayment of it read as no money)
          top = max(d["top"], max((-r[2] for r in d["rows"] if r[2] < 0), default=0))
@@ -82,7 +82,7 @@ index ed3a5af2324e82c42e3c0574b93ce712d11ed513..6f615486f055f62b3a0a3612e04782af
          left = on_835 + off_feed + d["elsewhere"]
          # what the service is worth: once a payer has paid it as primary since the first takeback (paid again, or the right
          # primary paid: coordination of benefits), that payer's usual amount for the code when known and below the largest
-@@ -7643,7 +7647,14 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7643,7 +7647,14 @@
          payer, cfi, plan, pid = d["who"]
          # the payer group by the filing indicator dates the line and names it; the taking payer's own rows are told from the
          # others by its payer key (payer id, else name), as its takebacks are paired with its payments: a reversal with its
@@ -98,7 +98,7 @@ index ed3a5af2324e82c42e3c0574b93ce712d11ed513..6f615486f055f62b3a0a3612e04782af
          grp, kind = _group_kind(payer, cfi)
          taker = _payer_key(payer, pid)
          deadline = _appeal_end(grp, kind, d["day"], key[1], **_rule_facts(plan=plan, payer_name=payer, payer_id=pid, cfi=cfi,
-@@ -7701,21 +7712,24 @@ def _takeback_settled(on_835s: int, came_back: int, worth: int) -> bool:
+@@ -7701,21 +7712,24 @@
      return on_835s >= SETTLED_SHARE * worth or came_back >= TAKEBACK_REPAID_SHARE * worth
  
  
@@ -137,7 +137,7 @@ index ed3a5af2324e82c42e3c0574b93ce712d11ed513..6f615486f055f62b3a0a3612e04782af
      pool = 0
      events = [(r[1], r[2], False, r) for r in rows if r[2]]
      if off_feed:
-@@ -7727,24 +7741,23 @@ def _what_stands(rows: list[tuple], off_feed: int = 0, since: str = "") -> tuple
+@@ -7727,24 +7741,23 @@
              pays.append([r, _payer_key(r[3], r[6]), cents])
          else:
              need, g = -cents, _payer_key(r[3], r[6])
@@ -177,7 +177,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 4c0548006eba01bfdd76b195a2151a9f4ef52d91..046f13ef6f42070a85f71c5ba3c691888addbce6 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -18,7 +18,8 @@ every unit it paid, and a repayment its payer took back again is no repayment; t
+@@ -18,7 +18,8 @@
  835 on file carries took that payment, as if it were on file: counted, never dropped, and in every part of the rule the
  taking payer's rows are told from another payer's by payer id, else name (two ids under one name are one payer), never
  by the filing indicator, and two ids under two names are two payers unless the reversal names the payment's own claim
@@ -187,7 +187,7 @@ index 4c0548006eba01bfdd76b195a2151a9f4ef52d91..046f13ef6f42070a85f71c5ba3c69188
  with claim status 1) is never the service's price; takebacks-5, money paid again on a check no 835 on file carries
  settles a takeback only at the bar its item closes on.
  
-@@ -1154,6 +1155,98 @@ def test_detection_and_the_audit_read_a_reversal_by_claim_number_within_the_comp
+@@ -1154,6 +1155,98 @@
      w.store.close()
  
  

@@ -33,7 +33,7 @@ diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
 index c980648c50fad12b27750f6e7b009484e08ad1c6..40cec024e3f02609fcb950512a5834a4c75bf243 100644
 --- a/remitwatch/archive_rules.py
 +++ b/remitwatch/archive_rules.py
-@@ -1478,7 +1478,8 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive:
+@@ -1478,7 +1478,8 @@
      The payer's payments of the service (any claim, any date, the code the practice billed) are tied to the submission's
      billed lines (_attribute: line control number, the code billed once, the unit-making modifiers):
      - zero-paid, and the item's own line was paid on or after its remittance (another line of the claim was the one
@@ -43,7 +43,7 @@ index c980648c50fad12b27750f6e7b009484e08ad1c6..40cec024e3f02609fcb950512a5834a4
      - zero-paid, and the payer paid other lines of the submission but not this one: the item is the unit (or units)
        denied, sized at the payer's own rate per unit, never above its own expected amount;
      - zero-paid, payments that cannot be tied to a line: by units, every unit paid with a paid line on the same claim
-@@ -1553,6 +1554,11 @@ def units_split(conn: sqlite3.Connection, items: Iterable[Mapping], *, archive:
+@@ -1553,6 +1554,11 @@
              # answer came). The owner's decision 3 (2026-11-26): what arrived after the denial is the recovery, and what
              # the payer still owes for the service in that role stays listed, with its proof
              switched = (p.status in PRIMARY_STATUSES) != (a.status in PRIMARY_STATUSES)
@@ -59,7 +59,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index cf49a60408dbcbec59a13856544f7756ddc92d51..a643d315726a83610af91f6be9aa6c356433afac 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -1808,6 +1808,10 @@ class Detector:
+@@ -1808,6 +1808,10 @@
                 WHERE t.superseded = 0 AND TRIM(cl.claim_frequency_code) = '8'""")}
          self.standing = self._build_ledger()
          self.partly_paid: dict[str, tuple] = {}         # line_key -> (first later payment, units paid, units billed)
@@ -70,7 +70,7 @@ index cf49a60408dbcbec59a13856544f7756ddc92d51..a643d315726a83610af91f6be9aa6c35
          self.rest_denied: dict[str, dict] = {}          # line_key -> what a later part payment left denied (rest_denied)
          self.used_payments: set[tuple] = set()          # payments already counted as recovered on a finding (EMA's, by date)
          # an 835 payment counted as recovered, by its paying line: [units of it used, cents credited from it]. Each unit pays
-@@ -4874,13 +4878,20 @@ class Detector:
+@@ -4874,13 +4878,20 @@
          return cache[claim_key]
  
      def later_payment(self, l: dict, code: str | None = None, expected: int | None = None, min_paid: int | None = None,
@@ -92,7 +92,7 @@ index cf49a60408dbcbec59a13856544f7756ddc92d51..a643d315726a83610af91f6be9aa6c35
          The event carries (LaterPayment.wants) what the closure's recovery is measured from (_recover): the service, the
          line's own units, every later payment of the service that counts as paying it, and the part of the service the
          line bills. A payment pays the line's own part only (component_of, pays_part): a TC payment on the same bill never
-@@ -4921,8 +4932,90 @@ class Detector:
+@@ -4921,8 +4932,90 @@
          bill = bill_of(l.get("patient_control_number"))
          out.wants = [((bill, code, l.get("service_date")), self.billed_units_of(l),
                        self.with_second_shares(bill, code, l.get("service_date"), later, part), part)]
@@ -183,7 +183,7 @@ index cf49a60408dbcbec59a13856544f7756ddc92d51..a643d315726a83610af91f6be9aa6c35
      def _events_of(self, key: tuple) -> list:
          """The standing payments of a service key (bill, code, date): its dated payments, or the bill's undated payments of
          the code where the key has no date (paid_cover's rule)."""
-@@ -6981,7 +7074,7 @@ class Detector:
+@@ -6981,7 +7074,7 @@
                      self._emit("DENIED_MISSING_MODIFIER", "denial", "high", "correct_and_resubmit",
                                 f"{code}-{','.join(mods)} denied CO-16 N657 (bill with the appropriate code): the modifier on a procedure "
                                 f"day, not the visit's level ({l['payer_group']})", l, exp, exp, top or "16", rarc, {"basis": basis},
@@ -192,7 +192,7 @@ index cf49a60408dbcbec59a13856544f7756ddc92d51..a643d315726a83610af91f6be9aa6c35
                      continue
                  # a lower-level visit line paid on the same claim and date means the payer swapped the line rather than denied the visit
                  swap = next((o for o in self.lines_by_claim[l["claim_key"]] if o["line_key"] != l["line_key"] and (o.get("paid_cents") or 0) > 0
-@@ -6997,7 +7090,7 @@ class Detector:
+@@ -6997,7 +7090,7 @@
                      self._emit("DOWNCODE_LEVEL_DENIED", "downcoding", "high", "appeal",
                                 f"{code}: payer says documentation does not support the level ({top or ','.join(sorted(carcs & LEVEL_CARCS)) or rarc})",
                                 l, exp, exp, top or next(iter(carcs & LEVEL_CARCS), None), rarc, {"basis": basis},
@@ -201,7 +201,7 @@ index cf49a60408dbcbec59a13856544f7756ddc92d51..a643d315726a83610af91f6be9aa6c35
                      continue
  
              # ---- the whole charge taken as a contractual reduction (CO-45) with nothing allowed: the payer paid nothing for
-@@ -7024,7 +7117,7 @@ class Detector:
+@@ -7024,7 +7117,7 @@
                  # back before this answer, or Medicare's share once another payer paid the coinsurance, is what it is worth
                  # to this payer (answered_worth, K14). A G2211 at a payer with no G2211 rate yet: what it allows (_g2211_size)
                  exp, basis = self.answered_worth(l, code, *(self._g2211_size(l) if code == "G2211" else self.line_expected(l, code)))
@@ -210,7 +210,7 @@ index cf49a60408dbcbec59a13856544f7756ddc92d51..a643d315726a83610af91f6be9aa6c35
                  emit = self._emit
                  self._emit = lambda *a, **k: emit(*a, **dict(k, resolved_by=later))  # noqa: E731
                  if top in FORWARD_CARCS:
-@@ -7324,6 +7417,7 @@ class Detector:
+@@ -7324,6 +7417,7 @@
          self._settle_co45_candidates()
          self._settle_unpaid_lines()
          self._emit_rests()
@@ -218,7 +218,7 @@ index cf49a60408dbcbec59a13856544f7756ddc92d51..a643d315726a83610af91f6be9aa6c35
          self.__dict__.pop("_svc_by_payer", None)       # (_svc_index: no rule reads it after the line rules)
  
      def _emit_rests(self) -> None:
-@@ -7560,7 +7654,7 @@ class Detector:
+@@ -7560,7 +7654,7 @@
                      ev["basis"] = basis
              self._emit("DENIED_OTHER", "denial", "low", "review",
                         f"{code} paid $0: the whole charge was taken as a contractual reduction (CO-45), nothing allowed",
@@ -231,7 +231,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index c44e30cdeebc40f2d849f58c8358b1f05f011634..7dbede5a327ccc0ee0e91f61f1acc94df9e2b92e 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -1654,7 +1654,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+@@ -1654,7 +1654,10 @@
                      "service for sure")
      if hint.startswith(S.CHECK_HINTS):
          ns = _mark(rows, "hint", "own_remit")
@@ -243,7 +243,7 @@ index c44e30cdeebc40f2d849f58c8358b1f05f011634..7dbede5a327ccc0ee0e91f61f1acc94d
                      "a payment found that does not meet every closing test")
      if rule == "possible_overpayment":
          ns = _mark(rows, "own_remit") + _mark(rows, "pay_835", "pay_no835", limit=2)
-@@ -3802,6 +3805,17 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+@@ -3802,6 +3805,17 @@
          return ("Written off for late filing: appeal only with proof the claim reached the payer in time (the clearinghouse acceptance report or "
                  "277CA). Without it, Let go with the reason \"lost to timely filing\" (provider liability: do not bill the patient).",
                  [], "Biller", std)

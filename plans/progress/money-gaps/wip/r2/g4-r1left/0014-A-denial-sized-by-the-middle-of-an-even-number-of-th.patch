@@ -25,7 +25,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index c28565a53538140efac1a30f067c974b4860c95d..73e12eee4675c05ad8888ce249e4a2b08e63b06a 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1642,7 +1642,7 @@ Every day (whoever works the claims):
+@@ -1642,7 +1642,7 @@
     A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
     A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
  4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. An item's row names the same kind of work as its list and count: a denial only EMA shows (no remittance on file) is sorted as a whole claim's denial is, by what it needs (a corrected claim, or the kind of work its reason names). About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
@@ -38,7 +38,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index bccfb140a75722547ed4fc8b6676aa0fca75820f..3cb346be6ec6b0877ef12ce13a4928b89865f936 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -3080,7 +3080,8 @@ class Detector:
+@@ -3080,7 +3080,8 @@
          halves and, for a clinician's own service, the PA/NP lines are left out (the full rate is read without them). Its
          plan's lines first, else the payer group's, as _few_own reads them: never the lines of another plan read apart from
          the payer group (the review of 11 Dec 2026: the payer's rate book holds every plan's lines, and a large employer
@@ -48,7 +48,7 @@ index bccfb140a75722547ed4fc8b6676aa0fca75820f..3cb346be6ec6b0877ef12ce13a4928b8
          np_few = self.__dict__.get("yard_np_few") or {}
          for g in ((rg, grp) if rg != grp else (rg,)):
              key = (g, year, code, pos, comp)
-@@ -3092,7 +3093,9 @@ class Detector:
+@@ -3092,7 +3093,9 @@
              full = self._halves_dropped(cnt, code)
              n = sum(full.values())
              if n >= OWN_MEDIAN_MIN:
@@ -59,7 +59,7 @@ index bccfb140a75722547ed4fc8b6676aa0fca75820f..3cb346be6ec6b0877ef12ce13a4928b8
          return None
  
      def _few_own_other_year(self, grp: str, year: str, code: str, pos: str, comp: str) -> tuple[str, int, int, int] | None:
-@@ -3896,7 +3899,8 @@ class Detector:
+@@ -3896,7 +3899,8 @@
                  med = None          # the gated item of a Medicaid plan: amounts that do not agree size nothing there, another year's agreeing ones do
              if med:
                  rate = int(round(med[0] * NP_TIER)) if tier == "nonphysician" and professional_service(code) and np_q == NP_TIER else med[0]
@@ -114,7 +114,7 @@ diff --git a/tests/test_expected_amounts.py b/tests/test_expected_amounts.py
 index d2395b625be0797f2a76fd7561d4bdb677ba1ff2..3165fe64d00202a660827a1f88ec5d3da4112f0b 100644
 --- a/tests/test_expected_amounts.py
 +++ b/tests/test_expected_amounts.py
-@@ -353,10 +353,12 @@ def _spread_items(w: World) -> dict[str, dict]:
+@@ -353,10 +353,12 @@
      return {r["signal"]: r for r in w.rows("procedure_code='99203' AND signal IN ('DENIED_AUTH', 'DENIED_REFERRAL')")}
  
  
@@ -131,7 +131,7 @@ index d2395b625be0797f2a76fd7561d4bdb677ba1ff2..3165fe64d00202a660827a1f88ec5d3d
  
  
  @pytest.mark.parametrize("kind", KINDS)
-@@ -365,7 +367,7 @@ def test_lines_that_agree_on_no_amount_size_a_denial_by_their_middle_never_their
+@@ -365,7 +367,7 @@
      """Five lines make a rate record, but a usual rate needs a clear majority of them at one amount (FULL_SHARE, as the
      underpayment rule reads it). With each amount on one line, the record's mode is only the highest of the tied amounts:
      five lines sized the denial at $200.00, "usual 2026 rate (n=5)", about three times what the plan paid on the other
@@ -140,7 +140,7 @@ index d2395b625be0797f2a76fd7561d4bdb677ba1ff2..3165fe64d00202a660827a1f88ec5d3d
      many: the denial is worth their middle in the list and the drawer, and so is the payer's rate rule 8 shows beside the
      missing referral."""
      from remitwatch import story
-@@ -375,7 +377,7 @@ def test_lines_that_agree_on_no_amount_size_a_denial_by_their_middle_never_their
+@@ -375,7 +377,7 @@
      auth, ref = got["DENIED_AUTH"], got["DENIED_REFERRAL"]
      basis, ref_ev = ev(auth).get("basis") or "", ev(ref)
      assert (auth["expected_cents"], auth["shortfall_cents"]) == (middle, middle), (auth["expected_cents"], basis)

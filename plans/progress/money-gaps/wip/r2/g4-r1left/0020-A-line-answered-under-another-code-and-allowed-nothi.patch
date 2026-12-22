@@ -30,7 +30,7 @@ diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
 index f6d5a3bac69bb93b92fa4ec1a8f4f9d94275aacf..c3fbf6ed47daa5c42227b9effa70372805da2836 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -33,7 +33,7 @@ The office state of a visit (`Detector._office_state`, used by a payer's PA and
+@@ -33,7 +33,7 @@
  - A line paid short once on a claim whose other line a routine-rate review lists (`Detector._second_schedule_lines`, after the routine-rate pass), where something shows the payer priced it on that lower schedule (`Detector._schedule_mark`: its share of its own rate is the review's, within two points; its code is allowed the same amount on another claim the review lists; or the payer takes sequestration, CO-253, on 90 percent of its other paid claims that year and neither the line's claim nor most of the review's carry it; else it stays a one-off), the one-off becomes a routine-rate review of its own code and amount (`SECOND_RATE`, the owner's work), its evidence naming the claim's review (`with_review`, kept by `_emit_pattern` on a worked review) and its step naming it (`story._with_review_words`; the claim's review names it back, `_companion_words`); the one-off leaves by its rule (`claim_on_second_schedule`). Not beside a review at the PA/NP 85 percent or a multiple-procedure half, nor for a one-off with an argument of its own (`Detector.OWN_ARGUMENT`), one a later payment closed or a person worked.
  - Expected amount for a downcoded line: the payer's usual rate for the billed code; where the payer has no baseline for that setting, the amount actually allowed scaled by the payer's office-setting ratio between the two codes.
  - Expected amount for a denied line the payer priced on its own answer (`detect.answer_price`: the charge less CO-45 and any CO-59 cut, a reason of its own denying the rest, the amounts adding up to the charge): never more than that price, and that price where no rate sizes the line. Not where a reason priced it without the contract (`detect.PRICED_OFF_CONTRACT`: CO-147, CO-242), whose fix reprocesses the line at the contract rate. `story._expected` reads the same function, so the list and the drawer agree.
@@ -43,7 +43,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 9b61ad192792bfcc89ea2e34be557e54a52423ab..558dd5ae5f97db10921c515e31995281c4dfc16f 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1651,7 +1651,7 @@ Every day (whoever works the claims):
+@@ -1651,7 +1651,7 @@
     A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
     A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
  4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. An item's row names the same kind of work as its list and count: a denial only EMA shows (no remittance on file) is sorted as a whole claim's denial is, by what it needs (a corrected claim, or the kind of work its reason names). About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
@@ -56,7 +56,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 2b5b583276044d648e421c1861c3199ee388b29c..af2e2adc64167f545867de7c377510ef44338139 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -92,7 +92,7 @@ import sqlite3
+@@ -92,7 +92,7 @@
  from array import array
  from bisect import bisect_left, bisect_right
  from collections import Counter, defaultdict
@@ -65,7 +65,7 @@ index 2b5b583276044d648e421c1861c3199ee388b29c..af2e2adc64167f545867de7c377510ef
  from datetime import date, datetime, timedelta, timezone
  
  from .codes import (ADD_ON_CODES, AGREEMENT_FILING_NOTE, DRUG_RE, EM_CODES, EM_LEVEL, GLOBAL_DAYS, MEDICARE_SAME_DAY_EM, MPPR_CODES,
-@@ -3802,6 +3802,14 @@ class Detector:
+@@ -3802,6 +3802,14 @@
          finally:
              self._sizing_denial = was
  
@@ -80,7 +80,7 @@ index 2b5b583276044d648e421c1861c3199ee388b29c..af2e2adc64167f545867de7c377510ef
      def _record(self, key: tuple) -> dict | None:
          """The payer's rate record for a key as the reader at hand reads one: where a denial is sized (denial_sizing), a usual
          rate only (_usual_record); where a paid line is judged, any record (five lines or more: full_rate), whose readers
-@@ -7840,7 +7848,8 @@ class Detector:
+@@ -7840,7 +7848,8 @@
                                 id_signal="DOWNCODE_SVC06")
                      continue
                  if is_downcode(orig, code):
@@ -90,7 +90,7 @@ index 2b5b583276044d648e421c1861c3199ee388b29c..af2e2adc64167f545867de7c377510ef
                      short = (exp - allowed) if exp else None
                      ev = {"basis": basis, "original_modifiers": l.get("original_modifiers"), "claim_status": status}
                      if level_flag:
-@@ -7849,7 +7858,8 @@ class Detector:
+@@ -7849,7 +7858,8 @@
                                 f"Billed {orig}, paid as {code} ({l['payer_group']})", l, exp, short, top, rarc, ev,
                                 resolved_by=self.later_payment(l, orig, expected=exp))
                  else:
@@ -100,7 +100,7 @@ index 2b5b583276044d648e421c1861c3199ee388b29c..af2e2adc64167f545867de7c377510ef
                      short = (exp - allowed) if exp else None
                      if short and short > 100:
                          # a line answered under another code and paid nothing is settled, as a downcode is, by the billed
-@@ -7875,7 +7885,8 @@ class Detector:
+@@ -7875,7 +7885,8 @@
                  # the claim file or EMA shows a higher level was billed and the remit does not admit to a change
                  hb = self.billed_higher(l, code)
                  if hb:
@@ -110,7 +110,7 @@ index 2b5b583276044d648e421c1861c3199ee388b29c..af2e2adc64167f545867de7c377510ef
                      short = (exp - allowed) if exp else None
                      self._emit("DOWNCODE_VS_BILLED", "downcoding", "high", "appeal",
                                 f"Billed {hb[0]} per the {hb[1]}, remit shows {code} with no code change reported ({l['payer_group']})",
-@@ -7884,7 +7895,8 @@ class Detector:
+@@ -7884,7 +7895,8 @@
                      continue
                  implied = self.fees.implied_original(l["year"], code, l.get("charge_cents"))
                  if implied:

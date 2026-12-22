@@ -19,7 +19,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 046f13ef6f42070a85f71c5ba3c691888addbce6..6dac103e97de1b6dd22b9e722d90e1f48c8d984a 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -582,6 +582,24 @@ def test_a_takeback_filed_under_another_code_and_paid_again_without_svc06_is_pai
+@@ -582,6 +582,24 @@
      assert takeback_rows(kind.conn) == ([] if want is None else [("gap", "ZZ00T0391|2026-03-02|11103", want, None)])
  
  

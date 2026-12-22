@@ -25,7 +25,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 6623737072d7ea66d9a4e58eab988208ba7d8bc3..f0d77e611fd2dfa1057257ec1ef964b1735fe1ab 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -2259,8 +2259,9 @@ def _global_days(code: Any) -> int | None:
+@@ -2259,8 +2259,9 @@
  
  
  def _corrected_change(f: dict, fx: dict, tail: bool = True) -> str:
@@ -37,7 +37,7 @@ index 6623737072d7ea66d9a4e58eab988208ba7d8bc3..f0d77e611fd2dfa1057257ec1ef964b1
      code = f.get("procedure_code") or "the line"
      sig = f.get("signal") or ""
      rarcs = {x.strip() for x in str(f.get("rarc") or "").split(",") if x.strip()}
-@@ -2269,7 +2270,13 @@ def _corrected_change(f: dict, fx: dict, tail: bool = True) -> str:
+@@ -2269,7 +2270,13 @@
      tail_ = (f"; resubmit as a corrected claim, frequency 7, with the original claim number {pccn}" if pccn else
               "; resubmit as a corrected claim, frequency 7, with the payer's original claim number")
      if not tail:

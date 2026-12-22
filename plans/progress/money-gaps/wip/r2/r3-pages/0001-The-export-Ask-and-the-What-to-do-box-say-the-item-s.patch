@@ -50,7 +50,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 38e4bc4d9feda40a63f248e3c23b2eb708b7a533..7041c4dd6794a993113eaa0e0ed55a35bc76319f 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -665,6 +665,20 @@ A sweep of every listed item found items already worked or settled that the rule
+@@ -665,6 +665,20 @@
    and counts until the next analysis moves it back to Work now. The same holds for a person's "Already worked, waiting
    on the payer" on its follow-up day. On the server the analysis runs when new files come in or a person changes an
    item; on the serverless site, when someone presses "Run the analysis now" (the Data tab).
@@ -75,7 +75,7 @@ diff --git a/remitwatch/api.py b/remitwatch/api.py
 index 0a2d57a00152070f730f566d054afa1805591895..0c80c04f6fe32a0145cc3ad046a08a2e7ada367e 100644
 --- a/remitwatch/api.py
 +++ b/remitwatch/api.py
-@@ -2162,15 +2162,17 @@ def file_by_day(r: dict, today: str, own: str | None = None) -> str | None:
+@@ -2162,15 +2162,17 @@
  def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list) -> StreamingResponse:
      """The worklist as the page shows it: the date it must be done by, the kind of work, what happened and what to do in
      plain words, the amount (a routine-rate pattern's claims in the date range), the status in the page's words."""
@@ -97,7 +97,7 @@ index 0a2d57a00152070f730f566d054afa1805591895..0c80c04f6fe32a0145cc3ad046a08a2e
      evidence: dict[str, Any] = {}
      for i in range(0, len(need), 500):
          part = need[i:i + 500]
-@@ -2194,7 +2196,8 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list)
+@@ -2194,7 +2196,8 @@
          out = csv.writer(buf)
          out.writerow(cols)
          for i, r in enumerate(data):
@@ -107,7 +107,7 @@ index 0a2d57a00152070f730f566d054afa1805591895..0c80c04f6fe32a0145cc3ad046a08a2e
              cents, _due, _n = each.get(r["finding_id"], (r.get("shortfall_cents"), None, 0))
              code = (r.get("original_procedure_code") + " to " if r.get("original_procedure_code") else "") + (r.get("procedure_code") or "")
              kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("late_kind")), "")
-@@ -2202,8 +2205,8 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list)
+@@ -2202,8 +2205,8 @@
              # step its evidence decides (a step that rests on it reads it, as the drawer does)
              again = due_now(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("state_basis"),
                              state=r.get("work_state"), item=r, today=today)
@@ -118,7 +118,7 @@ index 0a2d57a00152070f730f566d054afa1805591895..0c80c04f6fe32a0145cc3ad046a08a2e
                     r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
                  + ([r.get("patient"), r.get("member_id")] if SHOW_PHI else []) \
                  + [f"{cents / 100:.2f}" if cents else "", STATUS_LABELS.get(r.get("status") or "", r.get("status")),
-@@ -2399,10 +2402,12 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
+@@ -2399,10 +2402,12 @@
          now = _report_state(rep, f)
          f.update(work_state=now[0], follow_up_on=now[1], state_basis=now[2], state_by_status=True)
      # the What to do box, drawn when the next step cannot be worked out (today.js whatToDoHtml), says next_step before its
@@ -137,7 +137,7 @@ diff --git a/remitwatch/appeals.py b/remitwatch/appeals.py
 index 5031c60a3e869480e7cc53a2a79ffa6151bafebe..6724c0ebca1af8f81d8348861dcfaf66d416e0e9 100644
 --- a/remitwatch/appeals.py
 +++ b/remitwatch/appeals.py
-@@ -244,9 +244,18 @@ GLOBAL_PERIOD_HAS_79_MEDICARE_NEXT = ("File a redetermination with the operative
+@@ -244,9 +244,18 @@
  
  
  # The signals whose next_step reads the item's evidence (a payer's record of paying the denial as billed, the 79 a paid twin
@@ -159,7 +159,7 @@ index 5031c60a3e869480e7cc53a2a79ffa6151bafebe..6724c0ebca1af8f81d8348861dcfaf66
  
  
  def global_period_remarks(f: dict) -> list[str]:
-@@ -287,10 +296,16 @@ def as_billed(f: dict) -> dict | None:
+@@ -287,10 +296,16 @@
  
  
  def next_step(f: dict) -> str | None:
@@ -184,7 +184,7 @@ diff --git a/remitwatch/ask_items.py b/remitwatch/ask_items.py
 index 560fda22751fc2fcdc19d2a5340d07348a5291d5..306113e9ef22ec7938400ae328a2fea80b89abf6 100644
 --- a/remitwatch/ask_items.py
 +++ b/remitwatch/ask_items.py
-@@ -363,7 +363,7 @@ def _work_kind(f: dict) -> dict:
+@@ -363,7 +363,7 @@
  def _base(f: dict, secrets: tuple) -> dict:
      """The fields every answer about an item carries."""
      from .api import SERVICE_ROW_WORDS
@@ -193,7 +193,7 @@ index 560fda22751fc2fcdc19d2a5340d07348a5291d5..306113e9ef22ec7938400ae328a2fea8
      from .runtime import practice_today
      from .states import LABELS
      sig = f.get("signal")
-@@ -378,7 +378,7 @@ def _base(f: dict, secrets: tuple) -> dict:
+@@ -378,7 +378,7 @@
                      today=practice_today())
      step = None if again else next_step(f)
      return {
@@ -206,7 +206,7 @@ diff --git a/remitwatch/insights.py b/remitwatch/insights.py
 index 07f6408e77c268b36306986b4d7657e1fe53b809..c465e2b59486bf8dedfc49812212a0e7097e5ebb 100644
 --- a/remitwatch/insights.py
 +++ b/remitwatch/insights.py
-@@ -164,6 +164,11 @@ SIGNAL_LABELS: dict[str, tuple[str, str]] = {
+@@ -164,6 +164,11 @@
      "CREDIT_BALANCE": ("Insurance paid more than was owed", "Decide with the owner: refund the payer, or let it recoup. Medicare credits are due back within 60 days."),
  }
  STATUS_LABELS = {"open": "To do", "in_progress": "Started", "appealed": "Sent", "resolved": "Paid", "lost": "Lost", "dismissed": "Let go"}
@@ -218,7 +218,7 @@ index 07f6408e77c268b36306986b4d7657e1fe53b809..c465e2b59486bf8dedfc49812212a0e7
  # The same findings in six words or fewer, for list rows and the recurring causes; the full label above is the tooltip and
  # the item's title.
  SHORT_LABELS: dict[str, str] = {
-@@ -326,6 +331,20 @@ def due_now(signal: str | None, actionable: str | None, carc: str | None, rule:
+@@ -326,6 +331,20 @@
      return str(basis or "").strip() or next(t["short"] for t in WORK_TYPES if t["key"] == kind)
  
  
@@ -243,7 +243,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 31b2dad38e1c4161e1290b42211bc28e6ea9371d..c1a2c88280e49f702e94584146274e75f6c8f015 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -3128,8 +3128,7 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+@@ -3128,8 +3128,7 @@
          elif ev.get("first_remittance") == "not on file":
              # the first payer's payment is in EMA alone (detect.run_secondary_ema_alone): its EOB says what it left, and whether
              # it sent the claim on to the second payer itself
@@ -253,7 +253,7 @@ index 31b2dad38e1c4161e1290b42211bc28e6ea9371d..c1a2c88280e49f702e94584146274e75
              steps.append(f"{_poss(first_payer)} remittance is not on file here: get the EOB from its portal, or the paper one the payment was "
                           f"posted from, and check the share it left. If it says the claim was forwarded to {second}, ask {second} for its "
                           "payment instead of sending the claim again.")
-@@ -3886,11 +3885,10 @@ def _post_step(f: dict, fx: dict, st: dict):
+@@ -3886,11 +3885,10 @@
          dep = int(ev.get("deposit_cents") or 0)
          whole = dep > 0 and dep != int(f.get("shortfall_cents") or 0) and not ev.get("bonus_cents")
          steps = [(f"Find the deposit of {usd(dep)} on the bank statement (or the payer's portal) for that date" if whole else
@@ -269,7 +269,7 @@ index 31b2dad38e1c4161e1290b42211bc28e6ea9371d..c1a2c88280e49f702e94584146274e75
          unlinked = int(ev.get("no_trace_unlinked_cents") or 0)
          if unlinked:
              steps.insert(2, f"The 835 also paid {usd(unlinked)} on claims RemitWatch finds no EMA claim for. That part is not in this item: "
-@@ -4609,10 +4607,125 @@ def _policy_step(f: dict):
+@@ -4609,10 +4607,125 @@
      return action, steps, "Owner, with the billing lead", f"{grp}|||{reason}"
  
  
@@ -396,7 +396,7 @@ index 31b2dad38e1c4161e1290b42211bc28e6ea9371d..c1a2c88280e49f702e94584146274e75
      billed = ev.get("billed_cents") or f.get("charge_cents")
      facts = _facts_line(f, fx)
      rule = st.get("rule") or ""
-@@ -4779,50 +4892,42 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
+@@ -4779,50 +4892,42 @@
                   "If none was ever paid, ask the payer to reprocess this line."]
          return f"Call {grp} (or use its portal) to find the first payment this denial points to.", steps, "A/R follow-up biller"
      filing = st.get("deadline")
@@ -457,7 +457,7 @@ index 31b2dad38e1c4161e1290b42211bc28e6ea9371d..c1a2c88280e49f702e94584146274e75
          chk = f", check ending {ip['check_tail']}" if ip.get("check_tail") else ""
          from .ema_checks import whole_check_words
          whole = whole_check_words(ip, codes)
-@@ -4831,8 +4936,7 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
+@@ -4831,8 +4936,7 @@
                   "Paid or denied there: post it in EMA as the answer says (a denial is then worked as a denial).", facts,
                   f"Left off: ask {grp} to process {codes} (call or portal), or send a corrected claim with every line.",
                   "Pending: ask what is missing and send it."]
@@ -467,7 +467,7 @@ index 31b2dad38e1c4161e1290b42211bc28e6ea9371d..c1a2c88280e49f702e94584146274e75
      steps = ["First check the clearinghouse (TriZetto) for the claim: was it accepted (999) and acknowledged by the payer (277CA), or "
               "rejected? A rejection there means it never reached the payer.",
               f"Ask {grp}: \"Do you have a claim for {codes}, billed {usd(billed)}, date of service {day(f.get('service_date'))}? "
-@@ -5181,17 +5285,13 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+@@ -5181,17 +5285,13 @@
          # a denial the payer paid in part on a later answer, under half of what the service brings (detect._paid_short, DN2):
          # that payment settles nothing, so marking the item Paid with it would drop the rest. The rest is asked of the payer on
          # that answer, unless its contract pays this service no more

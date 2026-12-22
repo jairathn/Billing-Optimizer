@@ -24,7 +24,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index eefdece4ce456dba4f3b50bc985b4fb94b78674c..e2a0d7c950dc4d9e413f4f32757850d3063d0feb 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -665,6 +665,10 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -665,6 +665,10 @@
    the others is counted apart with its dollars (outside_box_n, outside_box_cents in meta ema:unposted), and the step
    names that money so the biller checks it while posting. A payment whose every claim is before the report's dates is
    still not judged.
@@ -39,7 +39,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index c8c36ac53df7fdbdd5374f4bf4230d7dc48ab94f..6c527b59adb44dc0725c83751cd05ed0c6f19dc8 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1126,7 +1126,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1126,7 +1126,8 @@
      outside_box_cents, the evidence's 'outside_box'), when either:
        - its trace matches no EMA check exactly or loosely, its claims paid over $1, and C1 did not pair it with a
          misnumbered EMA check ("not posted in EMA"); or
@@ -49,7 +49,7 @@ index c8c36ac53df7fdbdd5374f4bf4230d7dc48ab94f..6c527b59adb44dc0725c83751cd05ed0
      Such a difference is then judged claim by claim (_claims_unposted, K8): what the payer took back since, the payer's
      newer word on a claim, a recoupment of another claim EMA posted under the check, money EMA posted under another
      number, a payment the same payer made twice with EMA holding one, and the payment's own fee are not money to post. A
-@@ -1189,7 +1190,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1189,7 +1190,7 @@
                       "twice_cents": 0, "copy_n": 0, "copy_cents": 0, "overpaid_n": 0, "overpaid_cents": 0, "offset_self_n": 0,
                       "offset_self_cents": 0, "bonus_n": 0, "bonus_cents": 0, "credited_n": 0, "credited_cents": 0,
                       "no_trace_n": 0, "no_trace_cents": 0, "no_trace_copy_n": 0, "no_trace_copy_cents": 0,
@@ -58,7 +58,7 @@ index c8c36ac53df7fdbdd5374f4bf4230d7dc48ab94f..6c527b59adb44dc0725c83751cd05ed0
                       "by_group": {}, "by_month": {}, "rows": []}
      if not _full_store(conn) or not fr["production_fresh"] or not _table(conn, "transactions"):
          if save and _full_store(conn):
-@@ -1652,6 +1653,11 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1652,6 +1653,11 @@
              m["cents"] += left
          else:
              if left < SHORT_MIN:
@@ -74,7 +74,7 @@ diff --git a/remitwatch/static/data.js b/remitwatch/static/data.js
 index 6edf36a9f1fed4e0681d6fab20abd3dccc57c1ff..f255594d7fee94c489044a8782311137702f6c7a 100644
 --- a/remitwatch/static/data.js
 +++ b/remitwatch/static/data.js
-@@ -263,9 +263,9 @@ function dtUnpostedHtml(e){
+@@ -263,9 +263,9 @@
    const c4 = (e.reconcile || {}).c4 || {}, it = (e.items || {}).post || {}, bs = e.basis || {};
    // the run's list also holds payments a remittance reported whose money never arrived (ask the payer for them): every row
    // of the file it links is counted here
@@ -90,7 +90,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index c7029fcf5291be2d621c4f72ab2bd75b9a1d67ee..9448ccab767fdc1b42183454d3a6c44db1facab6 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -23,6 +23,8 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -23,6 +23,8 @@
          as a whole: any new 835, about anything, let it leave as "new facts" when a rule stopped making it. It is now
          fingerprinted by the bills of the payment's own claims (and EMA's checks of it), versioned so the build's first
          run never excuses a fingerprint the build before stored.
@@ -99,7 +99,7 @@ index c7029fcf5291be2d621c4f72ab2bd75b9a1d67ee..9448ccab767fdc1b42183454d3a6c44d
    NP11  A payment item a person worked (in progress) left the lists, stale, by new facts alone. A worked item about a
          payment EMA did not post now leaves only by EMA posting it, its remittance superseded or a person's decision.
  
-@@ -774,3 +776,33 @@ def test_a_payment_item_a_person_worked_still_leaves_once_ema_posts_it(world, tm
+@@ -774,3 +776,33 @@
      run(store)
      assert listed(store, tk) == [], said(store, tk)
      assert not (_vanished(store).get("keys") or []), _vanished(store)
@@ -137,7 +137,7 @@ diff --git a/tests/test_ema_pages2.py b/tests/test_ema_pages2.py
 index 09c6a846a658248ea58dbdafb6fc89510a21dfdf..aaf373812c54ecf98bbf7837c4ba6b49e001990f 100644
 --- a/tests/test_ema_pages2.py
 +++ b/tests/test_ema_pages2.py
-@@ -1963,6 +1963,17 @@ def test_the_unposted_line_counts_every_row_of_its_file(page_run):
+@@ -1963,6 +1963,17 @@
      assert "1 payment the payer reported but never sent, $524 (ask the payer for it)" in text
  
  

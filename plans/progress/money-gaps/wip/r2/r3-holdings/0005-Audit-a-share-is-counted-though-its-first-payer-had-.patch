@@ -34,7 +34,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 7944fb38d08c945fd75f5fe30462e72a505d3f01..6ce258b58d5d88e2d4850ac1915d36ebc64518f9 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1606,6 +1606,8 @@ dropped.
+@@ -1606,6 +1606,8 @@
    says so.
  - **A second payer never billed, and an open balance.** The first payer paid more than 30 days ago and left a share,
    a second payer is on file (not Medicaid, not the patient, not the first payer itself), and no other payer answered.
@@ -47,7 +47,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index d4c8f402d1285a163255ae7942f5cfeca3d70160..239733b7fe69b407e1cdd2401aa5c481fc68da5c 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -397,11 +397,11 @@ payer's money or the patient's deductible; a second payer's share settling a den
+@@ -397,11 +397,11 @@
  reaches half of the usual amount on its own; a second lesion denied as the first's copy; a denial read on the payer's
  newest answer, whatever bill or code that answer is under; a claim never answered waited for as long as its item
  waits; a claim EMA calls resolved with no answer and a balance open; a claim never answered that EMA entered again
@@ -68,7 +68,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 178f64954829318422f3753b34d126fade5026fa..440bd9f2ea8ff19eb1bcfeb1a119eb23d83285fb 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5892,7 +5892,8 @@ ON_TABLE_KINDS = ("collect", "post")
+@@ -5892,7 +5892,8 @@
  # wrote off (other finding 5); an item holding only the money it is about (the release review's holdings: a next payer's
  # line read by its turn, _next_payers_entries; a first payer's never held by a share to bill to the second payer or a
  # credit, _first_payers_entries), which counts as a gap a line an item about other money held; and that review's lines
@@ -78,7 +78,7 @@ index 178f64954829318422f3753b34d126fade5026fa..440bd9f2ea8ff19eb1bcfeb1a119eb23
  # takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once; a
  # G2211 EMA wrote off held by the question of the payer its 835 names; takebacks-6; NP8 (3), NP8 (4), NP6b, NP11 and
  # NP12's payment fee; a G2211 detection would not list counted apart; the denials review's DN3, DN4, DN5, DN9, DN10 and
-@@ -5925,10 +5926,11 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+@@ -5925,10 +5926,11 @@
                          "read on the payer's newest answer, whatever bill or code that answer is under; a claim never "
                          "answered waited for as long as its item waits; a claim EMA calls resolved with no answer and a "
                          "balance open; a claim never answered that EMA entered again after voiding the first; a claim "
@@ -94,7 +94,7 @@ index 178f64954829318422f3753b34d126fade5026fa..440bd9f2ea8ff19eb1bcfeb1a119eb23
  AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
  PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
  PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
-@@ -10253,6 +10255,9 @@ def _own_payer(group: Any, kind: Any, own_group: Any, own_kind: Any) -> bool:
+@@ -10253,6 +10255,9 @@
      return _same_payer(group, own_group) or (kind == "medicare" and own_kind == "medicare")
  
  
@@ -104,7 +104,7 @@ index 178f64954829318422f3753b34d126fade5026fa..440bd9f2ea8ff19eb1bcfeb1a119eb23
  def _first_paid_on(ans: list, own_group: Any, own_kind: Any) -> str | None:
      """The day the first payer paid a service, as detection dates a second payer's turn from the first payer's
      remittance (its candidate in run_secondary_not_billed): the first payer's newest own 835 payment on the service
-@@ -10263,16 +10268,20 @@ def _first_paid_on(ans: list, own_group: Any, own_kind: Any) -> str | None:
+@@ -10263,16 +10268,20 @@
      payment that still stands left a share (only 209 money, or a share taken back and paid again without it), its newest
      own payment, as before. None where no 835 of its paid the service (the second-payer rule then has only EMA's
      posting of the payment)."""
@@ -129,7 +129,7 @@ index 178f64954829318422f3753b34d126fade5026fa..440bd9f2ea8ff19eb1bcfeb1a119eb23
  
  
  def _put_on_patient(ans: list, own_group: Any, own_kind: Any) -> tuple[str, int] | None:
-@@ -10434,7 +10443,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -10434,7 +10443,8 @@
      a second payer on file (not Medicaid, by the one test detection's rule calls: ema_reports.medicaid_payer; not the
      patient: self pay, cash or no insurance, codes.SELF_PAY as detection reads the name; and not the first payer itself,
      matched as detection matches the two: ema_checks._same_payer), no money or answer from any other payer in EMA or the
@@ -139,7 +139,7 @@ index 178f64954829318422f3753b34d126fade5026fa..440bd9f2ea8ff19eb1bcfeb1a119eb23
      inside the second payer's filing limit as detection dates it (_second_end: from that same day, and from the date of
      service for a payer silent on how it counts a claim it gets second; a line past it is counted past its window).
      Worth the second payer's share as the 835s name it, where they answered the service: the patient's share (PR 1-3 net
-@@ -10532,8 +10542,13 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -10532,8 +10542,13 @@
                  for (who,) in conn.execute("""SELECT DISTINCT payer FROM ema_line_reasons WHERE link = ? AND svc = ? AND cpt = ?
                                                AND COALESCE(grp, '') NOT IN ('', 'PR') AND payer IS NOT NULL""", (link, key[1], key[2]))):
              continue
@@ -159,7 +159,7 @@ diff --git a/tests/test_audit_same_money.py b/tests/test_audit_same_money.py
 index 407e499d4c01f085aeb84961d7ad421d279a5b0d..496fff22130de4619e02e3f2cae43809feab84ba 100644
 --- a/tests/test_audit_same_money.py
 +++ b/tests/test_audit_same_money.py
-@@ -4,6 +4,8 @@ detection's item for it is worth. The release review found where the two differe
+@@ -4,6 +4,8 @@
  
  - H6: EMA voided a claim and entered it again under the same bill. The never-answered rule left the whole service out, since
    one of its EMA claims was voided, so the claim that stands, its balance open and never answered, was in no figure.
@@ -168,7 +168,7 @@ index 407e499d4c01f085aeb84961d7ad421d279a5b0d..496fff22130de4619e02e3f2cae43809
  
  Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
  tests/test_detect_second_payer_more.py). Every test runs on the server's file store, the serverless host's compact store and
-@@ -22,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+@@ -22,7 +24,7 @@
  from remitwatch import selfcheck as sc  # noqa: E402
  from tests import ema_fixtures as F  # noqa: E402
  from tests.test_audit_money_rules import _env, audit, gaps, kind, usual  # noqa: E402,F401  (kind, _env: fixtures)
@@ -177,7 +177,7 @@ index 407e499d4c01f085aeb84961d7ad421d279a5b0d..496fff22130de4619e02e3f2cae43809
  from tests.test_selfcheck import add_item, ema_line  # noqa: E402
  
  D = dt.date
-@@ -135,3 +137,56 @@ def test_a_claim_entered_again_is_listed_and_counted_alike(w):
+@@ -135,3 +137,56 @@
      assert (item["work_state"], item["ema_link"], item["shortfall_cents"]) == ("work_now", F.link_no(9), 9000), item
      sc.self_audit(w.conn, today="2026-05-25", force=True)
      assert lines(w.conn, UNANSWERED) == [("listed", f"{F.bill_id(8)}|{SVC}|99213", 9000, item["finding_id"])], lines(w.conn)

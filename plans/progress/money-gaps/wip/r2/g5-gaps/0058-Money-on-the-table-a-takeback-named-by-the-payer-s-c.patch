@@ -33,7 +33,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 6d14142ca72f683b31fcf8603346c365c06dabcd..674c8ecac1b460670101c017bcd14ed0cb318945 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6642,16 +6642,18 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
+@@ -6642,16 +6642,18 @@
      cut (money paid back after it is not checked yet). A takeback counts whatever its day, as a negative line does: EMA
      applies it to the claim's own line, so the bill's 835 money is compared with EMA's less it, beyond what that claim's own
      reversals took back (_plb_beyond: a payer that reversed a claim and carried the balance forward recovers it later under
@@ -55,7 +55,7 @@ index 6d14142ca72f683b31fcf8603346c365c06dabcd..674c8ecac1b460670101c017bcd14ed0
                 FROM plb p JOIN transactions t ON t.transaction_key = p.transaction_key
                 WHERE COALESCE(t.superseded, 0) = 0 AND COALESCE(p.payment_date, t.payment_date) >= ?
                   AND UPPER(TRIM(COALESCE(p.reason_code, ''))) IN ({','.join("'" + c + "'" for c in LEDGER_NET_PLB)})""", (lo,)):
-@@ -6660,7 +6662,11 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
+@@ -6660,7 +6662,11 @@
              continue                    # a payment vendor's fee (the fees' bucket), or not a takeback
          if amt < 0 and cut and str(day or "") > cut:
              continue                    # paid back after the cut: like a payment, not checked yet
@@ -68,7 +68,7 @@ index 6d14142ca72f683b31fcf8603346c365c06dabcd..674c8ecac1b460670101c017bcd14ed0
          if named:
              n = nets.setdefault(named, [0, False])
              n[0] += amt
-@@ -6671,6 +6677,49 @@ def _plb_by_bill(conn: sqlite3.Connection, lo: str, cut: str) -> dict[str, dict[
+@@ -6671,6 +6677,49 @@
      return out
  
  
@@ -118,7 +118,7 @@ index 6d14142ca72f683b31fcf8603346c365c06dabcd..674c8ecac1b460670101c017bcd14ed0
  def _plb_beyond(plb_b: int, reversed_b: int) -> int:
      """A claim's PLB takeback (_plb_by_bill) that its own lines do not already take back. A takeback is counted only beyond
      the claim's reversals (its lines paid below zero, which its 835 money already holds): a payer that reverses a claim and
-@@ -6741,8 +6790,9 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+@@ -6741,8 +6790,9 @@
      back from whole payments naming the bill's claims (PLB: EMA applies that to the claim's line); EMA's is its insurance
      money on the bill's lines, less what a payer that sent no 835 for the bill posted (a second payer that paid on paper).
      What is missing, up to what the checks EMA never posted and the checks it posted paid the bill, is placed once
@@ -130,7 +130,7 @@ index 6d14142ca72f683b31fcf8603346c365c06dabcd..674c8ecac1b460670101c017bcd14ed0
      'NON' or $0, no recovery took it, no EMA check under its number) is no bill's 835 money (NP8 (3)): the money it reports
      came, if at all, on another 835, so counting it would make EMA's posting of that one look short. The candidates are
      found in one pass over the run's own 835 table; only their bills are read again (through the claim index the compact
-@@ -6909,10 +6959,16 @@ def _place_bill(facts: _Facts, idx: dict, b: str, d: dict, ema_by_bill: dict, pl
+@@ -6909,10 +6959,16 @@
      if b not in ema_by_bill:
          if ck_total > 0:
              facts.note("era_payment_not_posted", nolines_n=1, nolines_cents=ck_total)
@@ -154,7 +154,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index 5294c77086b3c3b92fb4ee9702ed956a9940ec75..64b09511c6b4112d82e28dff111405c5fc963745 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -14,6 +14,9 @@ each fixed in the audit's own rule (never detection's code):
+@@ -14,6 +14,9 @@
  - NP8 (3): a remittance that moved no money (BPR04 'NON', or a $0 deposit) funds nothing unless the payer took the money
    by a recovery (a PLB reason of C4's OFFSET_PLB that took money): its claims' money is no money to post, whoever else paid
    them (C4 counts it informational, or asks the payer for it).
@@ -164,7 +164,7 @@ index 5294c77086b3c3b92fb4ee9702ed956a9940ec75..64b09511c6b4112d82e28dff111405c5
  
  Each scenario builds a store with the builders of tests/test_guard_unposted_claims.py (835s written straight into the
  store, EMA's Production and A/R reports read by the real readers and the ledger), runs the real detection, then the weekly
-@@ -665,3 +668,148 @@ def test_np8_3_a_remittance_that_moved_no_money_ema_posted_a_check_under_stays_t
+@@ -665,3 +668,148 @@
          return out
      o = one_run(world, monkeypatch, build)
      assert [(k, c) for k, c, _h in held(o)] == [(lk(73), 9000)], (held(o), o["elsewhere"], o["row"])

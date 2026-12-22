@@ -24,7 +24,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 3dfc8377b704910a17e3fa267e72cb1e802f9fa7..ea7b6ff29d54a6f5447037d81213f778c002257e 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -793,6 +793,8 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -793,6 +793,8 @@
    payer of the number (the plan the administrator runs). So what EMA posted under the number on the claims only one
    payer's 835s paid counts as that payer's, whatever name it is under: up to what those 835s paid there, and never as
    the other payer's. A claim both payers' 835s paid keeps its postings with the payer whose check holds them.
@@ -37,7 +37,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 871505e9d7d17990a7696e0df756f561f7624afe..151cd3523b72efa9a27730ebfaca914337173805 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -3282,7 +3282,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3282,7 +3282,7 @@
          return None, ""
      # EMA's side: the payments' checks, the bills' EMA claims and their insurance postings
      checks_of: dict[str, set] = defaultdict(set)
@@ -46,7 +46,7 @@ index 871505e9d7d17990a7696e0df756f561f7624afe..151cd3523b72efa9a27730ebfaca9143
      own_checks = own_checks or {}
      for part in _chunks(tks):
          _temp(conn, "ec_jk", ["tk TEXT PRIMARY KEY"], [(x,) for x in part])
-@@ -3293,24 +3293,18 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3293,24 +3293,18 @@
                  if t == tk and t != pt and t in own_checks:
                      continue        # a shared number: its own checks are given below
                  checks_of[t].add((chk, payer))
@@ -74,7 +74,7 @@ index 871505e9d7d17990a7696e0df756f561f7624afe..151cd3523b72efa9a27730ebfaca9143
      bills = sorted({_bill(pcn) for v in own.values() for _ck, pcn, _st, _p in v if pcn} - {None})
      links_of: dict[str, set] = defaultdict(set)
      for part in _chunks(bills):
-@@ -3355,11 +3349,6 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3355,11 +3349,6 @@
          day = when.get(tk) or ""
          lo, hi = _add(day, -ELSEWHERE_BEFORE) or "", _add(day, ELSEWHERE_AFTER) or "~"
          mine = checks_of.get(tk, set())
@@ -86,7 +86,7 @@ index 871505e9d7d17990a7696e0df756f561f7624afe..151cd3523b72efa9a27730ebfaca9143
          res = {"missing": 0, "kept": 0, "paid": 0, "taken_back": 0, "under_check": 0, "elsewhere": 0, "twice": 0, "fee": 0,
                 "copy": 0, "claims": 0, "claims_missing": 0, "overpaid": 0, "overpaid_on": "", "overpaid_how": [], "offset_self": 0,
                 "bonus": bonus_of.get(tk, 0), "credited": 0, "check_takeback": 0, "held": 0, "any": False, "owed": {},
-@@ -3479,6 +3468,13 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3479,6 +3468,13 @@
              drop = drop_of.get(b) or set()
              rows = [r for i, r in enumerate(rows_of.get(b) or ()) if i not in drop]
              mine = {c for c in all_mine if c not in held_at or b in held_at[c]} if held_at else all_mine
@@ -104,7 +104,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index 4f4c86dd6bf0345d27953039756f825971af5a32..c473edb4c9a29f3c21e3ec48ef379ecc9e670de9 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -53,6 +53,8 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -53,6 +53,8 @@
          takeback read as money posted too much, and hid a payment EMA lacked on another 835 of the check (G1). What EMA
          holds beyond the whole check is read on the claims that hold it (G2). A claim on two versions of one remittance
          under one number was listed on both; it counts once (G3).
@@ -113,7 +113,7 @@ index 4f4c86dd6bf0345d27953039756f825971af5a32..c473edb4c9a29f3c21e3ec48ef379ecc
    K8    A claim the payer took back and paid again (often corrected, on one remittance) read as "paid the same lines twice":
          the money the correction added, never posted, was an overpayment to wait on. A payment the payer took back is not
          one of two: what EMA still holds of it, net of the takeback, is all that counts for the new one. And what EMA
-@@ -2436,3 +2438,25 @@ def test_the_step_of_a_second_version_says_what_the_other_one_carries(world, tmp
+@@ -2436,3 +2438,25 @@
      assert ("The 835 also paid $90.00 on 2 claims that the payer's 835 of Mar 20, 2026 (trace ending 0005) paid the same. That is "
              "one payment on two remittances, so it is not in this item: do not post it twice.") in d["text"], d["text"]
      assert "together they paid $350.00, and EMA holds $30.00 under the number" in d["text"], d["text"]

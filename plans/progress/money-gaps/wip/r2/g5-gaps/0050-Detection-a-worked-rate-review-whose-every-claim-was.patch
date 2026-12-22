@@ -36,7 +36,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 48808e3f4074d73e62b1b8a6d75f22e2f7f41f8e..495956724fecc4291ca10d987d6af321510e94cf 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1186,7 +1186,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+@@ -1186,7 +1186,7 @@
  6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
     share paid back by payer, and the downcoding rate per payer over time.
  
@@ -49,7 +49,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 38846cd32de70c540b4cc1fe54812ac80803fc42..b594c2153627780f370dce3ee5286b607d0789e8 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -5875,14 +5875,27 @@ class Detector:
+@@ -5875,14 +5875,27 @@
  
      def _emit_pattern_settled(self, kp: tuple, lines: list, left: list, w: dict) -> None:
          """A worked routine-rate review every claim of which the payer took back or paid more since: listed closed, the
@@ -83,7 +83,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index de37a4e72456cfb7995bdecdd7bd0e26a1be797c..fe61f2d21b5e5a2a998e0e47906b14189d0f231f 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -678,6 +678,98 @@ def test_a_worked_review_whose_claims_were_all_paid_more_since_closes_with_its_p
+@@ -678,6 +678,98 @@
      assert open_ == [("UNDERPAID_VS_OWN_RATE", rest)], open_
  
  

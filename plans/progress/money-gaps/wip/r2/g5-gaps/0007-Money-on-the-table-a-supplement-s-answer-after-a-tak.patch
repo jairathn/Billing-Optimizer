@@ -34,7 +34,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 02fb0adffdf2d01e6616711a2c9124dda10536f0..ae569be398aded5ae1c7b6ae3a64b68359d69d73 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7478,43 +7478,45 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7478,43 +7478,45 @@
      group under one other code of the same SVC01 exactly, with none of its own amount before it under its own code,
      joins that payment's service (TB14: _one_service). W is the usual amount for the code paid of the payer that has
      paid the service as primary since the first takeback (or under such a key) by a payment that stands (one its payer
@@ -102,7 +102,7 @@ index 02fb0adffdf2d01e6616711a2c9124dda10536f0..ae569be398aded5ae1c7b6ae3a64b683
      for (b, day), rows in list(days.items()):
          rows, merged = _one_service(rows)
          days[(b, day)] = rows
-@@ -7543,19 +7545,22 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7543,19 +7545,22 @@
                  if d["paid1"] is None or (paid_on, str(ck)) < d["paid1"]:
                      d["paid1"] = (paid_on, str(ck))     # the service's first payment, and its claim (its patient: TB9)
                  if st in ("1", "19"):
@@ -130,7 +130,7 @@ index 02fb0adffdf2d01e6616711a2c9124dda10536f0..ae569be398aded5ae1c7b6ae3a64b683
      out = []
      for key, d in per.items():
          taken = d["taken"]
-@@ -7577,9 +7582,12 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7577,9 +7582,12 @@
          # found by comparing the answers' values with a missing one read as empty: an 835 with no filing indicator or payer
          # name never stops the audit (the review's takebacks-6). A payment the same payer group took back after it is no
          # payment again (nothing of that payer stands: its own payments say the price), and the usual amount, one unit's,
@@ -146,7 +146,7 @@ index 02fb0adffdf2d01e6616711a2c9124dda10536f0..ae569be398aded5ae1c7b6ae3a64b683
          usual_again = facts.usual.get((_group_kind(again[1], again[2])[0], again[3])) if again else None
          if usual_again:
              usual_again = int(round(usual_again * d["units"]))
-@@ -7644,9 +7652,40 @@ def _what_stands(rows: list[tuple], off_feed: int = 0, since: str = "") -> tuple
+@@ -7644,9 +7652,40 @@
      return sum(stand.values()), pool
  
  
@@ -188,7 +188,7 @@ index 02fb0adffdf2d01e6616711a2c9124dda10536f0..ae569be398aded5ae1c7b6ae3a64b683
      return tuple("" if v is None else str(v) for v in p)
  
  
-@@ -7660,7 +7699,8 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+@@ -7660,7 +7699,8 @@
      day each paid under its own code (a takeback that matches its own code's payment) are never joined, nor a takeback of
      another payer group, nor one that matches no payment or several codes' payments. Returns the day's rows with their
      codes so joined (rows as _cov_takebacks reads them: code, paid on, paid, payer, filing indicator, plan, payer id,
@@ -198,7 +198,7 @@ index 02fb0adffdf2d01e6616711a2c9124dda10536f0..ae569be398aded5ae1c7b6ae3a64b683
      group = lambda r: _group_kind(r[3], r[4])[0]       # noqa: E731
      moves: dict[tuple, str] = {}
      for r in rows:
-@@ -7698,7 +7738,7 @@ def _replaced_payments(rows: list[tuple], code: str, first: str, grp: str) -> li
+@@ -7698,7 +7738,7 @@
      """TB9 (a): the code that replaced `code` on its claim when the payer that took its payment back recoded it, and the
      rows that paid it ([(new code, rows)]), read from the rows of the bill's date of service (_cov_takebacks: code, paid
      on, paid, payer, filing indicator, plan, payer id, claim status, remittance, claim, date, SVC01, patient's share,
@@ -207,7 +207,7 @@ index 02fb0adffdf2d01e6616711a2c9124dda10536f0..ae569be398aded5ae1c7b6ae3a64b683
      the payer group (a claim that pays: PAID_ANSWERS, with money on it) that either came in the remittance of a takeback
      of `code`, or answered the claim again whole after it (every other code the first answer had beside it): exactly
      `code` gone of the first answer's codes and exactly one code new is a recode (14301 answered again as 14021), as
-@@ -7737,14 +7777,15 @@ def _replaced_payments(rows: list[tuple], code: str, first: str, grp: str) -> li
+@@ -7737,14 +7777,15 @@
  
  
  def _rebilled_payments(facts: _Facts, want: dict[tuple, dict]) -> None:
@@ -231,7 +231,7 @@ index 02fb0adffdf2d01e6616711a2c9124dda10536f0..ae569be398aded5ae1c7b6ae3a64b683
      if not want:
          return
      from .detect import patient_keys
-@@ -7767,10 +7808,11 @@ def _rebilled_payments(facts: _Facts, want: dict[tuple, dict]) -> None:
+@@ -7767,10 +7808,11 @@
                           sorted({(s, k[2]) for k, d in want.items() for s in d["svcs"]}))
          conn.execute("CREATE INDEX temp.ix_sc_tbw ON sc_tbw(svc, code)")
          found: dict[tuple, list] = defaultdict(list)
@@ -247,7 +247,7 @@ index 02fb0adffdf2d01e6616711a2c9124dda10536f0..ae569be398aded5ae1c7b6ae3a64b683
      finally:
          conn.execute("DROP TABLE IF EXISTS temp.sc_tbw")
      who = patients({d["paid1"][1] for d in want.values()} | {r[6] for rs in found.values() for r in rs})
-@@ -7778,14 +7820,14 @@ def _rebilled_payments(facts: _Facts, want: dict[tuple, dict]) -> None:
+@@ -7778,14 +7820,14 @@
          me = who.get(d["paid1"][1])
          if not me:
              continue
@@ -268,7 +268,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 4dff12f4b740e33f6e96ae665ff3353615774ca1..bd71ecccb328795bc32dd9e1f1a1d6cc2bc691c3 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -9,7 +9,8 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own
+@@ -9,7 +9,8 @@
  And the independent review's findings on the rule (plans/progress/money-gaps/review/), each under its id: takebacks-6, a
  malformed 835 (a value missing) never stops the audit; takebacks-1, a takeback paid again is worth the usual amount of
  every unit it paid, and a repayment its payer took back again is no repayment; takebacks-2, a takeback of a payment no
@@ -278,7 +278,7 @@ index 4dff12f4b740e33f6e96ae665ff3353615774ca1..bd71ecccb328795bc32dd9e1f1a1d6cc
  
  Invented data only: made-up claim ids (ZZ00T...), payers (TESTCARE HEALTH, OTHERPLAN HEALTH), members, names and amounts
  (tests/test_selfcheck.py's builders). Every test runs on the server's file store, the compact store of the serverless host
-@@ -471,3 +472,84 @@ def test_a_takeback_of_a_payment_no_835_on_file_carries_is_counted(kind, case, g
+@@ -471,3 +472,84 @@
      got = [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")]
      assert got == ([] if gap is None else [("ZZ00T0141|2026-03-02|99213", gap)])
      assert a["rows"]["takebacks"]["gap_cents"] == (gap or 0)

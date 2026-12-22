@@ -27,7 +27,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 5ef04cce492dc63218d2fc4db5e989db48e45c8e..b8a17f58089ccfa886c39327037f5e0ac47fe56f 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -275,8 +275,10 @@ never sent, has no answer of the plan's to check: it gets no such words and is f
+@@ -275,8 +275,10 @@
  none of the plan's answers paid more only where every answer of the plan's on file was read against its rate; otherwise
  it says how many were not read, and why. An answer whose service has no answer of the payer before it on file (what that
  payer paid is in EMA only, say) cannot be read against the rate. Where the figure is $0, the Data tab's "Running on its
@@ -44,7 +44,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 5be350a5b7c42716e49b95aa879c6dd8023ab3b8..784d10c96bf685ad5bca791e3887b430bc13fc41 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -10105,12 +10105,26 @@ def second_payer_past_limit(conn: sqlite3.Connection) -> dict | None:
+@@ -10105,12 +10105,26 @@
  def medicaid_nothing_owed(conn: sqlite3.Connection) -> dict | None:
      """The claims to a Medicaid plan as a later payer on which the newest analysis found nothing owed: the plan's own rate
      less what the payers before it paid is $0 on every service, and its own answers as a later payer show it pays so
@@ -81,7 +81,7 @@ diff --git a/tests/test_list_never_answered.py b/tests/test_list_never_answered.
 index ed338df985bf73cc10388667685c759af2598151..6f2dfd79163f4fe1138fa3f118fcebe5b40a5b15 100644
 --- a/tests/test_list_never_answered.py
 +++ b/tests/test_list_never_answered.py
-@@ -663,8 +663,8 @@ def test_m1_a_claim_priced_at_the_plans_own_rate_is_sized_and_shown_at_that_rate
+@@ -663,8 +663,8 @@
  @pytest.mark.parametrize("kind", KINDS)
  def test_m1_the_claims_not_chased_and_their_dollars_are_on_the_data_tab(tmp_path, kind, monkeypatch):
      """The review of 11 Dec 2026 (F5): a claim the rule does not chase is off every list, so its share's dollars must be on a

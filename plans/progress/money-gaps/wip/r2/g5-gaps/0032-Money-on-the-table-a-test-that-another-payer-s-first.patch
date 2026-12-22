@@ -23,7 +23,7 @@ diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
 index 259407286c0378111cdd0ad10d47a945303e2d5f..6671547f928d006bb17ab8ffb238fc7300db4c57 100644
 --- a/tests/test_audit_money_rules.py
 +++ b/tests/test_audit_money_rules.py
-@@ -415,21 +415,26 @@ def _taken_to_patient(c, case: str) -> None:
+@@ -415,21 +415,26 @@
          _paid_then_taken(c)
      new = {"all": (0, [("CO", "45", 60), ("PR", "1", 90)]), "part": (0, [("CO", "45", 120), ("PR", "1", 30)]),
             "coins_all": (0, [("CO", "45", 60), ("PR", "1", 90)]), "other_payer": (0, [("CO", "45", 60), ("PR", "1", 90)]),
@@ -54,7 +54,7 @@ index 259407286c0378111cdd0ad10d47a945303e2d5f..6671547f928d006bb17ab8ffb238fc73
      c = kind.conn
      _taken_to_patient(c, case)
      kind.reopen()
-@@ -439,9 +444,10 @@ def test_a_takeback_the_payer_moved_to_the_patients_share_is_the_patients(kind,
+@@ -439,9 +444,10 @@
      r = a["rows"]["takebacks"]
      words = " ".join(next(x for x in sc.money_table(kind.conn, "2026-06-01")["latest"]["rows"] if x["key"] == "takebacks")["notes"])
      if gap is None:

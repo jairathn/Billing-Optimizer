@@ -17,7 +17,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 54bc5a21739840d2219dbff77a9ca2942803fba1..b35ccb47bac52276a271bc1b45727d4670a461bc 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7189,9 +7189,9 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7189,9 +7189,9 @@
      split over two 835s), or EMA's money for the check was first posted more than 3 days before its first 835 that stays
      was paid: that posting is an older payment's, made in the span, and the 835s left out that it can be (paid in the 45
      days before it) stay. A remittance that moved no money (`info`, NP8 (3)) is no part of any check: what it reports paid

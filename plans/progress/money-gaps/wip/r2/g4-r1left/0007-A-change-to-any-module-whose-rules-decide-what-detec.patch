@@ -27,7 +27,7 @@ diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
 index 8e5a56d9fc7040517907fdc236cf7660dde8fb8a..c8f8b4a9d57f9fa0d3af4355988ed7690b42f024 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -79,7 +79,7 @@ An automatic closure applies only to findings that are open, in progress or appe
+@@ -79,7 +79,7 @@
  
  An underpaid line at an amount the payer allowed on at least five clean lines of the line's own payer group, year, code, provider type and place of service becomes part of one `SECOND_RATE` finding (underpayment category, action "review") only when the remittances support a reason for at least 80 percent of its lines: 83 to 87 percent of usual on lines by PAs or NPs or with no clinician named (refused when a clinician on the lines is paid the usual rate on other visits; an NPI counts as a clinician when any remittance gives it a first name, so an individual whose remittances never do is taken for a group), 48 to 52 percent with another primary surgical procedure still paid that day, one state's office where the usual-rate lines are mostly from the other, or one plan 25 points more common than at the usual rate (the office or plan must also have at least 80 percent of its own lines at the lower amount, so a payer's main plan or office cannot explain a recurring cut), or every line after the last usual-rate visit (a rate change). It keeps each claim's filing deadline and shows the last on its row. It lists only the claims a one-off finding would be made for: a claim already past its own due date joins it only when a routine-rate finding on file already lists it, and is otherwise left to its one-off finding, which is not made new past its due date (`Detector._listed_or_due`). Its reason still reads every line, so its note says how many lines it leaves out. The summary, the "due" filter, Progress, the deadline alert and the weekly report count its claims by their own deadlines. Once someone works it, it keeps exactly its lines (their keys, and their claim id, code, date and amount for a remittance delivered again, are in its evidence) whatever later runs find, including when the lower amount becomes the year's commonest, and later lines at that amount go to a new finding. The weekly report and the breakdown count it as still appealable only for its claims whose windows are open. Lines without a supported reason, and lines someone already worked as one-off findings, stay one-off appeals.
  
@@ -40,7 +40,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index b9736b2f3043cd2483f77584defe2384b5b1fe37..7ea66c97d7e437f2edeb5c99e4f0de7de0b8dc01 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -119,7 +119,8 @@ EMA_CLOSES = os.environ.get("REMITWATCH_EMA_CLOSES", "1") != "0"
+@@ -119,7 +119,8 @@
  # the files whose rules a run applies: any change re-analyses the archive once (a module not in this release is left out)
  RULE_FILES = ("detect.py", "codes.py", "fees.py", "link.py", "pfs.py", "ema_reports.py", "ema_ledger.py", "ema_checks.py",
                "states.py", "story.py", "archive_rules.py", "archive.py", "rarely_paid.py", "once.py", "settled.py", "stakes.py",
@@ -50,7 +50,7 @@ index b9736b2f3043cd2483f77584defe2384b5b1fe37..7ea66c97d7e437f2edeb5c99e4f0de7d
  
  
  def _rules_hash() -> str:
-@@ -130,8 +131,13 @@ def _rules_hash() -> str:
+@@ -130,8 +131,13 @@
      the takeback netting, the credit sizing, one item per piece of work), the work and decisions already on file and what
      is at stake (settled.py, stakes.py: the states' own rules), the flags each item's row carries (flags.py: a change to
      them is saved on every item by the next analysis), the researched rules of codes a payer almost never pays

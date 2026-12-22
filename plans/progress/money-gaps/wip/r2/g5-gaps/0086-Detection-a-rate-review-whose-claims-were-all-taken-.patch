@@ -27,7 +27,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index bbea4180f3160449f987701bd5c76140a08a512e..c0331c0528e5c2e507f7ce46d382cc2e378ee3ef 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1189,7 +1189,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+@@ -1189,7 +1189,7 @@
  6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
     share paid back by payer, and the downcoding rate per payer over time.
  
@@ -40,7 +40,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index a896bfa4bfc053ba35acde552fc8114b7ec2f383..f62bd0085e0514ea9cec67f761843de3ae70464f 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -5933,8 +5933,8 @@ class Detector:
+@@ -5933,8 +5933,8 @@
          """A worked routine-rate review every claim of which the payer took back or paid more since: listed closed, the
          claims named (evidence left), its recovery what the payer's money on them rose by, as a repricing request whose
          every claim was repriced is (emit_old_schedules). Where that money did not rise (every claim taken back, none paid
@@ -51,7 +51,7 @@ index a896bfa4bfc053ba35acde552fc8114b7ec2f383..f62bd0085e0514ea9cec67f761843de3
          self._emit_pattern(kp, lines, w.get("usual_cents"), w.get("note") or "", w.get("continues"), left=left)
          f = self.findings.get(_fid("SECOND_RATE", *kp))
          if f is None:
-@@ -5943,13 +5943,13 @@ class Detector:
+@@ -5943,13 +5943,13 @@
          back = sum(max(int(x[4] or 0) - paid.get(x[3], 0), 0) for x in left)
          if back <= 0:
              # every claim was taken back (in full or in part) and none pays more than it first did: nothing was recovered,
@@ -72,7 +72,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index d4f13d3dade7a83f04ecbdc1156ae91b926ed7ce..7d0b6240c3ce862c22406394289d88138619c513 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -678,9 +678,11 @@ def test_a_worked_review_whose_claims_were_all_paid_more_since_closes_with_its_p
+@@ -678,9 +678,11 @@
      assert open_ == [("UNDERPAID_VS_OWN_RATE", rest)], open_
  
  

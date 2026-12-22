@@ -45,7 +45,7 @@ diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
 index 68e9defd72461f4d2334be620618e47ea1a73033..320a218ea1e36434a95cfa1c22dc78bc56363b9c 100644
 --- a/remitwatch/archive_rules.py
 +++ b/remitwatch/archive_rules.py
-@@ -2251,13 +2251,17 @@ def second_payer_share(conn: sqlite3.Connection, items: Iterable[Mapping], *, ar
+@@ -2251,13 +2251,17 @@
                         standing: Mapping[str, int] | None = None) -> list[dict]:
      """A zero-paid denial by a payer answering as primary, after which another payer paid the line as secondary for less
      than half the expected amount and its remittance reports what a prior payer settled (OA-23), while no primary payment
@@ -70,7 +70,7 @@ index 68e9defd72461f4d2334be620618e47ea1a73033..320a218ea1e36434a95cfa1c22dc78bc
      items = list(items)
      arch = archive or load_archive(conn, items, standing=standing)
      out = []
-@@ -2272,15 +2276,19 @@ def second_payer_share(conn: sqlite3.Connection, items: Iterable[Mapping], *, ar
+@@ -2272,15 +2276,19 @@
          if any(_same_payer(x, a) and x.line_key != a.line_key and x.status != REVERSAL_STATUS and _after(x, a)
                 and _attribute(a, x, gm) != "other" for x in ans):
              continue                    # the payer answered again since: its newest answer counts
@@ -99,7 +99,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 8db7aee90fdce5d433987fb6958f11f749b7c780..656490f0dc19f06eaa074f64559fc73a0051f114 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -4693,7 +4693,11 @@ class Detector:
+@@ -4693,7 +4693,11 @@
          that answer's claim paid on its other services and the new answer no longer pays them though it allows them alike
          (the denial moved the deductible onto them: _shifted_by_denial), never more than the line was allowed then. Else, for
          traditional Medicare, its 80 percent share of the line's worth where another payer's payment of the coinsurance
@@ -112,7 +112,7 @@ index 8db7aee90fdce5d433987fb6958f11f749b7c780..656490f0dc19f06eaa074f64559fc73a
          if not code or not l.get("service_date"):
              return exp, basis
          key = (bill_of(l.get("patient_control_number")), code, l["service_date"])
-@@ -4740,7 +4744,13 @@ class Detector:
+@@ -4740,7 +4744,13 @@
          if exp and l.get("payer_kind") == "medicare":
              payer = l.get("payer_id") or l.get("payer_name")
              events = [e for e in self.paid_events.get(key, ()) if (e[2] or 0) > 0 and pays_part(event_part(e), part)]
@@ -127,7 +127,7 @@ index 8db7aee90fdce5d433987fb6958f11f749b7c780..656490f0dc19f06eaa074f64559fc73a
              # Medicare paid the service again since (its own payment stands): the item is closed by that payment, and what came
              # back after the denial is both shares, its own and the coinsurance the other payer paid on it: the whole worth
              again = any(e[6] == payer and e[3] in ("1", "19") for e in events)
-@@ -4989,7 +4999,7 @@ class Detector:
+@@ -4989,7 +4999,7 @@
  
      @staticmethod
      def _who_answered(x: dict) -> tuple:
@@ -136,7 +136,7 @@ index 8db7aee90fdce5d433987fb6958f11f749b7c780..656490f0dc19f06eaa074f64559fc73a
          and in a group of many payers (MANY_PAYER_GROUPS: the Medigap carriers, the self-funded plans' administrators) its
          payer's name too. Never the payer id alone: the company's Medicaid product shares its id, and one company answers
          under two (DN2 review)."""
-@@ -5006,10 +5016,18 @@ class Detector:
+@@ -5006,10 +5016,18 @@
          its $4.38 and the supplement's $0.88 coinsurance leave $85.62 of Medicare's $90, where the denial closed on them.
          Only an answer with claim status 1 or 19 can be one here: paid_cover keeps any other answer only at half or more.
          The denying payer's own answer after another payer's is its payment, measured like any of its answers."""
@@ -162,7 +162,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index fb08f6d0bfe744785813d7ecea4e4fb525d6387c..7895783ef8e9a40e6ea2eabe2563105e4693c96c 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -10,7 +10,10 @@ held.
+@@ -10,7 +10,10 @@
    payer's payment as primary (another payer group, the company's Medicaid or Medicare Advantage product among them, or
    another payer name in a group of many payers) is that payer's answer at its own rate and closes it as before. A
    supplement's share sent with claim status 1 after the denying payer's answer (CARC 22 or 23) is a second payer's share,
@@ -174,7 +174,7 @@ index fb08f6d0bfe744785813d7ecea4e4fb525d6387c..7895783ef8e9a40e6ea2eabe2563105e
    short payment is listed, or a rate review for many claims lists it (a review a person worked, too: Started, Sent, Lost
    or Let go), that item carries the rest and the denial closes. The precision checks (the per-run guard and the weekly
    list precision) and the item states (a level denial is settled at 95% of its size) read that payment as counted in the
-@@ -31,8 +34,8 @@ held.
+@@ -31,8 +34,8 @@
    payer that left no share or denied the service, a share the patient paid or EMA closed, or a service whose second payer
    a person billed from its SECONDARY_NOT_BILLED item (that item works the answer).
  
@@ -185,7 +185,7 @@ index fb08f6d0bfe744785813d7ecea4e4fb525d6387c..7895783ef8e9a40e6ea2eabe2563105e
  Every test runs on the server's file store, the compact store of the serverless host and that store's image opened again.
  """
  from __future__ import annotations
-@@ -727,6 +730,147 @@ def test_the_denying_payers_own_answer_after_another_payers_is_its_own_payment(k
+@@ -727,6 +730,147 @@
      assert got[0]["evidence"]["paid_short"]["paid_cents"] == 350, got
  
  

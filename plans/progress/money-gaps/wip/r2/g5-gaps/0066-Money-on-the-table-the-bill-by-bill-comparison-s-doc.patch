@@ -20,7 +20,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 0d8d868a76c48de8a470c8f8e68e905e207fbb3e..a2f316d91b2a66f4984e86a07f3fe85377fe640d 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6905,11 +6905,12 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+@@ -6905,11 +6905,12 @@
      (_place_bill). A bill EMA has no lines for: what a check EMA never posted paid it is to post, less what a takeback
      naming its claims took beyond what the checks EMA posted paid it (NP8 (4)), and what a check EMA posted paid it is
      counted apart (nolines: not checked line by line). A remittance that moved no money (`info`: BPR04

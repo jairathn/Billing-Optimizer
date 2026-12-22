@@ -29,7 +29,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 5649db3efdc992868c25eacc88aea4871f754951..5232375aa132039a5fe70b7e8cce0b12c905c14a 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -15741,7 +15741,8 @@ class Detector:
+@@ -15741,7 +15741,8 @@
          posting or reason of its own on EMA's line after the first payer's payment, no payment by another payer in EMA,
          the patient has not paid the share, and EMA still shows a balance. A product EMA sold on the claim has no second
          payer; a line on which EMA posted the patient's own payment on the claim still has one (SB10: its patient money is
@@ -39,7 +39,7 @@ index 5649db3efdc992868c25eacc88aea4871f754951..5232375aa132039a5fe70b7e8cce0b12
          charge holds it, and the item keeps the code paid; another payer's line naming the code paid answers it too, and
          EMA's line of the code paid stands in where EMA holds none of the code billed (SB13: _snb_ema_lines). One item per
          line, sized at the share left (at
-@@ -15860,8 +15861,14 @@ class Detector:
+@@ -15860,8 +15861,14 @@
                      or (l.get("payer_id") or l.get("payer_name")) == (c.get("payer_id") or c.get("payer_name")):
                  continue
              if (self.standing.get(l["line_key"]) or 0) > 0:
@@ -60,7 +60,7 @@ diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_p
 index 7c00bbd3ae03c2f69c48c9902cdb842c6a6e259b..9ccb44deb927ad634f070d7f46ff9a7efa117798 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -21,6 +21,8 @@ test's name), each turned into the behaviour the rules have now:
+@@ -21,6 +21,8 @@
    none of the code billed, unless the first payer answered another service of that code or two services were paid as it.
  - Other finding 7: every share the rule leaves out is counted under its reason, once, with the share it leaves out (meta
    ema:wiring, snb_*), never silent.
@@ -69,7 +69,7 @@ index 7c00bbd3ae03c2f69c48c9902cdb842c6a6e259b..9ccb44deb927ad634f070d7f46ff9a7e
  
  Every row is invented (tests/ema_fixtures.py, the builders of tests/test_ema_wiring.py): ZZ00T bills, invented checks,
  payers and patients. EMA's reports go through the real readers and the posting ledger, the Detector runs as the cycle
-@@ -1286,3 +1288,42 @@ def test_finding7_a_share_listed_after_an_earlier_answer_the_account_paid_is_cou
+@@ -1286,3 +1288,42 @@
      w.run("2026-05-20")
      assert [x[:5] for x in w.snb()] == [("work_now", "open", "open", 0, 3000)], w.snb()
      assert not {k: v for k, v in w.wiring().items() if v and k.split("_cents")[0] in COUNTERS}, w.wiring()

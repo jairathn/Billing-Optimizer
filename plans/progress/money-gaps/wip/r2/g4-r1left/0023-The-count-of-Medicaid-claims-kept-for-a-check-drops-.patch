@@ -27,7 +27,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 9292af0a7a391fb8ae757d6c413577e5bdf4756c..629dba661db2d2b1f794a74c02e76d639a8dc0f6 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -276,8 +276,8 @@ none of the plan's answers paid more only where every answer of the plan's on fi
+@@ -276,8 +276,8 @@
  it says how many were not read, and why. An answer whose service has no answer of the payer before it on file (what that
  payer paid is in EMA only, say) cannot be read against the rate. Where the figure is $0, the Data tab's "Running on its
  own" panel counts these claims with their shares' dollars, as claims kept on the list for a check, and Ask reads the same
@@ -42,7 +42,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 784d10c96bf685ad5bca791e3887b430bc13fc41..841fc96c9b75d669684b3004781273b4f09d7800 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -10110,20 +10110,26 @@ def medicaid_nothing_owed(conn: sqlite3.Connection) -> dict | None:
+@@ -10110,20 +10110,26 @@
      the Data tab's panel counts them with their dollars (the shares those claims carry) as claims kept for that check (the
      review of 11 Dec 2026, F5, and the second review's R2-3). Read from the items as their states left them, the ones on
      Work now that no person closed since: detection counted each claim as it emitted it, before its state was decided, so a
@@ -77,7 +77,7 @@ diff --git a/tests/test_medicaid_kept_count_after_states.py b/tests/test_medicai
 index b69e8fcf147a9d89eacb22a1ff2765ed47868bb1..516450403b2a00ddb7d00cf8ea4f186ade91caca 100644
 --- a/tests/test_medicaid_kept_count_after_states.py
 +++ b/tests/test_medicaid_kept_count_after_states.py
-@@ -50,3 +50,50 @@ def test_a_claim_a_person_let_go_is_no_longer_counted_as_kept_on_the_list(tmp_pa
+@@ -50,3 +50,50 @@
          assert panel.get("medicaid_nothing_owed") == {"n": 1, "cents": 4300}, panel.get("medicaid_nothing_owed")
          assert money["claims_to_medicaid_kept_for_a_check"]["claims"] == 1, money
      s.close()

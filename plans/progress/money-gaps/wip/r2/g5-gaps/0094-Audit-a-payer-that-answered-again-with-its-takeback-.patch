@@ -28,7 +28,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 1f77ab5b838d1d54f55086c98b596e2bdb25cc78..c1108889e73542e002284a671e205ec6cb34a956 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5690,13 +5690,13 @@ PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_
+@@ -5690,13 +5690,13 @@
  # file for the code and no item that holds it (medicaid_second: its charge), a line in a facility setting whose payer has
  # no facility rate of its own to judge it by (no_facility_rate), a line short of a rate too few of the payer's lines show
  # to prove it (thin_rate), a payer's bonus paid as a claim of its own on a check EMA never posted (bonus: money outside any
@@ -44,7 +44,7 @@ index 1f77ab5b838d1d54f55086c98b596e2bdb25cc78..c1108889e73542e002284a671e205ec6
  PLB_BUCKETS = ("fee", "recouped", "returned", "interest", "adjustment", "other")
  PLB_CODE = re.compile(r"^[A-Z0-9]{1,3}$")     # an 835 PLB adjustment reason code (WO, FB, L6, 72...): the only shape kept by name
  WEEKS_SHOWN = 26                    # ISO weeks of money on the table kept in meta and drawn on Results
-@@ -9239,12 +9239,13 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -9239,12 +9239,13 @@
          # moved is (TB10). The taking payer's answers are its takers', and a reversal that took a payment of its company
          # by claim number undoes that payment, never its own new answer beside it (the fourth review of takebacks-2)
          paired = {t[14]: p[14] for t, p in by_number}
@@ -61,7 +61,7 @@ index 1f77ab5b838d1d54f55086c98b596e2bdb25cc78..c1108889e73542e002284a671e205ec6
              continue
          # the patient's share the taking payer's answers since the first takeback moved (its reversals' own netted): money
          # the patient owes, never the payer, settling the line with what came back by the same bars (the review's
-@@ -9464,6 +9465,43 @@ def _after_other_payer(conn: sqlite3.Connection, answers: set[tuple]) -> set[tup
+@@ -9464,6 +9465,43 @@
      return {a for a in answers if a[0] in lines or a[1] in claims}
  
  
@@ -105,7 +105,7 @@ index 1f77ab5b838d1d54f55086c98b596e2bdb25cc78..c1108889e73542e002284a671e205ec6
  def _newest_first(p: tuple) -> tuple:
      """The order _cov_takebacks finds the newest answer since a takeback by: its date, then its other values (payer, filing
      indicator, code, line, claim), each missing one read as empty, so two answers of a day never compare a missing value
-@@ -10435,6 +10473,10 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+@@ -10435,6 +10473,10 @@
                     f"({_dollars(r['explained_cents'])}: taken back since, the payer's newer word, a recoupment, posted under "
                     "another number, paid twice, the payment's fee, or a takeback EMA posted twice that the payer's own "
                     "credit gave back): not money to post.")
@@ -120,7 +120,7 @@ diff --git a/tests/test_audit_gaps_with_no_item.py b/tests/test_audit_gaps_with_
 index fa2f17f8e60a80bd1e4d111f60c69aa1ecf75ebf..046a128ca80fc646e0e3e7872c3fe2ab143a7ff7 100644
 --- a/tests/test_audit_gaps_with_no_item.py
 +++ b/tests/test_audit_gaps_with_no_item.py
-@@ -4,7 +4,11 @@ money at all: the audit read a line the payer owes nothing on as money left on t
+@@ -4,7 +4,11 @@
  read it right. Each rule here is the audit reading such a line as the lists do:
  
  - a line billed at a token ($1 or less: a drug the practice did not buy, billed at a penny so the line goes out) is
@@ -133,7 +133,7 @@ index fa2f17f8e60a80bd1e4d111f60c69aa1ecf75ebf..046a128ca80fc646e0e3e7872c3fe2ab
  
  Invented data only (tests/test_selfcheck.py's and tests/test_audit_money_rules.py's builders). Every rule test runs on
  the server's file store, the compact store of the serverless host and that store's image opened again.
-@@ -178,3 +182,97 @@ def test_a_note_the_payer_took_back_leaves_the_other_answer_as_it_is(kind):
+@@ -178,3 +182,97 @@
      back(c, pcn, "2026-10-25", "99213", 150, 0, [("CO", "129", 150)])
      notice(c, pcn, "2026-10-28", [("99213", 150, SVC)])
      assert on_list(kind) == {}

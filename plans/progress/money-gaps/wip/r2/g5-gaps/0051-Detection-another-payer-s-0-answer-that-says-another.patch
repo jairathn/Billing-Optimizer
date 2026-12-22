@@ -30,7 +30,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 495956724fecc4291ca10d987d6af321510e94cf..3982e0a31e195dbbf8d8de2abb80f3ad13df76e5 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1186,7 +1186,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+@@ -1186,7 +1186,7 @@
  6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
     share paid back by payer, and the downcoding rate per payer over time.
  
@@ -43,7 +43,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index b594c2153627780f370dce3ee5286b607d0789e8..9226639b28c492b1ee7e3cb1da39eaad98fe0ca2 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -5044,19 +5044,27 @@ class Detector:
+@@ -5044,19 +5044,27 @@
          payer's answer (CARC 22 or 23 on its line or its claim: _after_other_payer, fx-ledger-r1-3), where another payer
          (_who_answered: another payer group, or another name in a group of many payers) answered the same service (bill,
          code, date) on any claim, paid or not. A payer's own answer with CARC 23 and no other payer's answer of the service
@@ -78,7 +78,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index fe61f2d21b5e5a2a998e0e47906b14189d0f231f..753b830b189d64cca6e5eea7d09a9d30bcec3b80 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -1232,6 +1232,27 @@ def test_a_payers_own_answer_with_carc_23_and_no_other_payer_is_still_rated(kind
+@@ -1232,6 +1232,27 @@
      assert failing_checks(det) == []
  
  

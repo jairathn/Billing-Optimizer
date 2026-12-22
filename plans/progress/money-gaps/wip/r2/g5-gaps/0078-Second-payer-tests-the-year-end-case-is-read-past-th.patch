@@ -24,7 +24,7 @@ diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_p
 index 03a9699e89c3f97cccf2ac4893530593c4aa2c0e..04edc179a80f79e9ce9fa3233dda1729c1903bfe 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -856,13 +856,15 @@ def test_SB9_the_surgery_centers_facility_claim_is_never_taken(w):
+@@ -856,13 +856,15 @@
  
  
  def test_SB9_a_year_end_service_is_found_by_its_posting(w):

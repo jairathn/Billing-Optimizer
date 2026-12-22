@@ -31,7 +31,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 629dba661db2d2b1f794a74c02e76d639a8dc0f6..fc495f64684cf4ac4334ad75da1461d4e79e07e2 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -889,9 +889,11 @@ as the pages do. When the data cannot answer a question, Ask says
+@@ -889,9 +889,11 @@
  so and names the page to look on. It knows the screen you are on, so "this screen" and "this item" work with an item
  open. Ask for a document ("Make a Word document of the ten largest items due this week", "an Excel sheet of Work now by
  payer", a CSV or a PDF) and a download link appears under the answer; the file is made from the same figures and kept
@@ -50,7 +50,7 @@ diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
 index 0901ac88389738692c9bf8d77f15b39ff1476a60..61039fbd2e42c253f10d6b6936bfd79d36d9d971 100644
 --- a/remitwatch/api_chat.py
 +++ b/remitwatch/api_chat.py
-@@ -1003,9 +1003,19 @@ def _full_list(flt: Any) -> dict:
+@@ -1003,9 +1003,19 @@
  
      def amount(it: dict) -> Any:
          return it["window_cents"] if it.get("window_cents") is not None else it.get("shortfall_cents")
@@ -76,7 +76,7 @@ diff --git a/remitwatch/ask_query.py b/remitwatch/ask_query.py
 index 9a8abb8c71e62e916498472c0d1e8cfd0efd0005..bb8e492baa41a48c84651299c87143cce2eb4a1f 100644
 --- a/remitwatch/ask_query.py
 +++ b/remitwatch/ask_query.py
-@@ -46,8 +46,10 @@ TABLES = {
+@@ -46,8 +46,10 @@
      "findings": "One row per worklist item: finding_id, signal (the finding type), category, payer_group, "
                  "procedure_code, shortfall_cents (dollars at stake), expected_value_cents (likely money back), work_state "
                  "(work_now, waiting, done, accepted, expired, cant_check), status, state_rule, appeal_deadline (act by), "

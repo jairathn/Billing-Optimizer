@@ -33,7 +33,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 6ce258b58d5d88e2d4850ac1915d36ebc64518f9..61e74c411da5eea278e044df4df444895212e1cb 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1612,7 +1612,9 @@ dropped.
+@@ -1612,7 +1612,9 @@
    Where no remittance of the first payer is on file to say so, it waits 45 days too, unless an item lists it already.
    The line is worth the share the first payer's remittance left (the deductible, coinsurance and copay, less what the
    patient's spending account and the patient paid), never more than EMA's balance, and is dated as detection dates its
@@ -48,7 +48,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 440bd9f2ea8ff19eb1bcfeb1a119eb23d83285fb..6c8a257cd709c589f4a2e5fa84b2a87a994de713 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6074,8 +6074,8 @@ def _one_per_kind(lines: list[dict]) -> tuple[list[dict], set]:
+@@ -6074,8 +6074,8 @@
      of two payers, on one service are different money (a check EMA posted short and a short payment against the payer's
      own rate; a short payment and the coinsurance the second payer owes): each stays, in its own row, judged by that
      service's items. A next payer's line sized from EMA's balance (basis 'ema': no 835 named its share) keeps only what is
@@ -59,7 +59,7 @@ index 440bd9f2ea8ff19eb1bcfeb1a119eb23d83285fb..6c8a257cd709c589f4a2e5fa84b2a87a
      and for a second line on one service the key with its row added (a list keeps one line per key), and whose turn it is
      for a line whose category does not say (_line_turn: read back by _line_id). Returns the lines
      and the (service, kind, turn) triples the rules found inside a window, the other bill's of one service under two
-@@ -6097,7 +6097,10 @@ def _one_per_kind(lines: list[dict]) -> tuple[list[dict], set]:
+@@ -6097,7 +6097,10 @@
              # EMA's balance holds the first payer's money still owed, never money EMA's posting rule wrote off (an automatic
              # write-off still appealable is out of the balance: the next payer's share is the balance as it is)
              if fp is not None and fp.get("category") != "auto_written_off_appealable":
@@ -71,7 +71,7 @@ index 440bd9f2ea8ff19eb1bcfeb1a119eb23d83285fb..6c8a257cd709c589f4a2e5fa84b2a87a
                  if left <= 0:
                      continue
                  ln["cents"] = left
-@@ -10451,7 +10454,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -10451,7 +10454,8 @@
      of PR-187, the part the patient's spending account paid through the payer, less what EMA shows the patient paid on
      the line, as detection's rule reads it, and nothing when that leaves $1 or less) and the money for a next payer
      (CO/OA-209), never more than EMA's balance (a payment EMA never posted, or money it adjusted off, is no second
@@ -81,7 +81,7 @@ index 440bd9f2ea8ff19eb1bcfeb1a119eb23d83285fb..6c8a257cd709c589f4a2e5fa84b2a87a
      patient cannot be billed for it; it may go to a next payer) counts even when EMA's balance is $0 (written off):
      reason 209_to_second_payer, worth the 209 money (hole 3). A share the second payer paid with the whole claim's in
      one posting on another line of the claim is settled, as the state closes detection's item done
-@@ -10612,15 +10616,17 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -10612,15 +10616,17 @@
                  share = sum(int(sh or 0) for _d, _p, _st, _py, _c, sh, _lk in ans) - max(0, int(e["pat_paid"] or 0))
                  cents, basis = min((share if share > 100 else 0) + c209, int(e["balance"])), "835"
              else:
@@ -103,7 +103,7 @@ index 440bd9f2ea8ff19eb1bcfeb1a119eb23d83285fb..6c8a257cd709c589f4a2e5fa84b2a87a
          if not ans and early and not ln.get("held"):
              # with no remittance of the first payer on file nothing says whether it sent the claim on, so the line waits those 45
              # days too, as detection's rule for a payment known to EMA alone does (detect.run_secondary_ema_alone); one an item
-@@ -10643,6 +10649,23 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -10643,6 +10649,23 @@
      return out
  
  
@@ -131,7 +131,7 @@ diff --git a/tests/test_audit_same_money.py b/tests/test_audit_same_money.py
 index 496fff22130de4619e02e3f2cae43809feab84ba..b86307018c4c9c9f9b3c1ab0f727359c6bba572e 100644
 --- a/tests/test_audit_same_money.py
 +++ b/tests/test_audit_same_money.py
-@@ -6,6 +6,9 @@ detection's item for it is worth. The release review found where the two differe
+@@ -6,6 +6,9 @@
    one of its EMA claims was voided, so the claim that stands, its balance open and never answered, was in no figure.
  - H25: the first payer first answered as the second payer (CO-22), then paid as the first and left a share. The rule for a
    second payer never billed read the first payer's own earlier answer as the second payer's, so the share was in no figure.
@@ -141,7 +141,7 @@ index 496fff22130de4619e02e3f2cae43809feab84ba..b86307018c4c9c9f9b3c1ab0f727359c
  
  Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
  tests/test_detect_second_payer_more.py). Every test runs on the server's file store, the serverless host's compact store and
-@@ -24,8 +27,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+@@ -24,8 +27,9 @@
  from remitwatch import selfcheck as sc  # noqa: E402
  from tests import ema_fixtures as F  # noqa: E402
  from tests.test_audit_money_rules import _env, audit, gaps, kind, usual  # noqa: E402,F401  (kind, _env: fixtures)
@@ -153,7 +153,7 @@ index 496fff22130de4619e02e3f2cae43809feab84ba..b86307018c4c9c9f9b3c1ab0f727359c
  
  D = dt.date
  SVC = "2026-03-02"
-@@ -190,3 +194,60 @@ def test_another_payers_answer_as_second_still_answers_the_share(w):
+@@ -190,3 +194,60 @@
      w.load(ema_claim(8) + [late(D(2026, 5, 22))], [ar(8)])
      w.run("2026-05-25")
      assert _shares(w) == [] and _audited(w, "2026-05-25") == [], lines(w.conn)

@@ -33,7 +33,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 565a8b87ac87115dc4735219f9b225fb19691dcd..a586d6d3f8de2306b7d592a950aa049c7bfd491f 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -231,6 +231,8 @@ A line is not listed either when the owner accepted, on the Write-off policy pag
+@@ -231,6 +231,8 @@
  decides, the line is listed, as the payer's denials of the code are.
  A payment below the line's charge, posted with no write-down and no patient share beside it, may be the whole check too,
  and EMA cannot show it: the open line stays listed, and the item says that check may have paid it (Dec 21, 2026).
@@ -46,7 +46,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 6be65b00bf59f1999278d923a2bff83e68caed4c..5147296614750161742e987dfe23303392214c04 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -12987,7 +12987,8 @@ class Detector:
+@@ -12987,7 +12987,8 @@
          other id and the claim that shows it ('payer_id_twin': {'sent_to', 'use', 'service_date', 'resent', 'paid_on'}, the
          newest such claim), and its step says to send it there. One patient as the one-visit rule tells one: the 837's keyed
          name and its member id's core. A claim its payer answered under the first id, or one paid only before the second
@@ -56,7 +56,7 @@ index 6be65b00bf59f1999278d923a2bff83e68caed4c..5147296614750161742e987dfe233033
          want: dict[str, tuple] = {}
          for fid, f in self.findings.items():
              if f.get("signal") != "NO_ANSWER" or f.get("stale") or not f.get("payer_group"):
-@@ -12999,6 +13000,8 @@ class Detector:
+@@ -12999,6 +13000,8 @@
                  runlog.caught(exc, "detect.payer_id_twins", level="warning")
                  continue
              s8 = ev.get("sent_837") if isinstance(ev, dict) else None
@@ -69,7 +69,7 @@ diff --git a/remitwatch/insights.py b/remitwatch/insights.py
 index 8517fa698f3083ef29f2fe6950ef3189416f64bd..6d65c701fa0b82830808bf946f6a12bf82c01a6f 100644
 --- a/remitwatch/insights.py
 +++ b/remitwatch/insights.py
-@@ -858,7 +858,9 @@ def unanswered_weeks(conn: sqlite3.Connection) -> dict:
+@@ -858,7 +858,9 @@
      send (the item's evidence 'sent_837'), against the claims the 837s show sent that week (detect.WAITING_837_META's
      sent_by_week): {"weeks": [{"week", "unanswered", "cents", "sent", "share", "payers": [[group, n]]}], "usual_share",
      "stand_out": [the weeks that stand out]}. Both sides count the same claims, the 837s' sends: a claim no 837 carried
@@ -80,7 +80,7 @@ index 8517fa698f3083ef29f2fe6950ef3189416f64bd..6d65c701fa0b82830808bf946f6a12bf
      Reads only the findings and the meta, so the dashboard's copy shows it too."""
      from .detect import WAITING_837_META, week_of
      from . import runlog
-@@ -874,9 +876,12 @@ def unanswered_weeks(conn: sqlite3.Connection) -> dict:
+@@ -874,9 +876,12 @@
          rows = []
      for ev, cents, grp in rows:
          try:
@@ -99,7 +99,7 @@ diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered
 index 8663c270dfed1b9dd7400927b7305ab390afa8c1..9b2f2344f59c2c233c366706924fa608be5da5ba 100644
 --- a/tests/test_detect_unanswered_more.py
 +++ b/tests/test_detect_unanswered_more.py
-@@ -636,6 +636,35 @@ def test_NA9_c_an_837_claim_answered_in_part_weeks_ago_waits_and_is_never_retire
+@@ -636,6 +636,35 @@
      s.close()
  
  

@@ -25,7 +25,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 476f2b80107db63e6f93af9888b3fe78518485aa..7f9e4f7449085a10c6aea9266fb83bb3dc261c0f 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1186,7 +1186,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+@@ -1186,7 +1186,7 @@
  6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
     share paid back by payer, and the downcoding rate per payer over time.
  
@@ -38,7 +38,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 9bb605982a23a2b9daef9b1577bc2a1caa5a528a..34a46616620c6e810370f36e628f011eea634a20 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -5037,6 +5037,29 @@ class Detector:
+@@ -5037,6 +5037,29 @@
          x = self._line_of(e[8])
          return x is not None and self._who_answered(x) != denier and self._after_other_payer(x)
  
@@ -68,7 +68,7 @@ index 9bb605982a23a2b9daef9b1577bc2a1caa5a528a..34a46616620c6e810370f36e628f011e
      def _line_of(self, line_key: str) -> dict | None:
          """A line by its key (a payment event names its paying line only): the index is built once a run, when first asked,
          and let go when the line rules end (run_line_rules)."""
-@@ -7385,12 +7408,13 @@ class Detector:
+@@ -7385,12 +7408,13 @@
                      # payer took back or paid more since leaves it below, as any line taken back does)
                      self.old_worked_lines[old_in].append(l)
                      continue
@@ -88,7 +88,7 @@ index 9bb605982a23a2b9daef9b1577bc2a1caa5a528a..34a46616620c6e810370f36e628f011e
                      self.ema_counts["after_other_payer_not_rated"] += 1
                      for sig in ("UNDERPAID_VS_OWN_RATE", "MPPR_EXCESS"):
                          self._retire(_fid(sig, l["line_key"]), "after_other_payer_not_rated")
-@@ -7544,6 +7568,7 @@ class Detector:
+@@ -7544,6 +7568,7 @@
          self._note_second_shares()      # a second payer's denial of the share: the share in its item's evidence (DN7)
          self.__dict__.pop("_svc_by_payer", None)       # (_svc_index: no rule reads it after the line rules)
          self.__dict__.pop("_line_by_key", None)        # (_line_of: _paid_short's, read by the line rules only)
@@ -100,7 +100,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index e47f6539455a650b7545bf814ce64845790b1254..77509092936b993b247133eb765f152e49ecd74e 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -1046,6 +1046,24 @@ def test_a_supplements_status_1_answer_with_no_carc_22_or_23_is_still_rated(kind
+@@ -1046,6 +1046,24 @@
      assert failing_checks(det) == []
  
  

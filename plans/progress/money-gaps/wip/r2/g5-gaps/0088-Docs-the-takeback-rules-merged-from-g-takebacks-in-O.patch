@@ -40,7 +40,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index c7effcdfc9dd542f587c403b5a88be0b28d21bcd..0ae55b61f5751a344f65d137e610278928636613 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1168,28 +1168,50 @@ dropped.
+@@ -1168,28 +1168,50 @@
    the claim row beside it when a remittance delivered again gave the line a new key), on the owner's line while it is
    open. It never holds a takeback or a denial of the same service: its rate is all it asks for.
  - **Takebacks.** A service a payer paid and then took back (a reversal, or a line paid below zero), never paid again:
@@ -117,7 +117,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index 554f7f8aec3ec72575fffc76b596eb5c9b04d086..b5cd6760ae495e71107410e18293c0583a56e758 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -351,10 +351,17 @@ write-off pattern read with the modifier the line was billed with, a Medicaid se
+@@ -351,10 +351,17 @@
  Medicaid's rate, and a denial the payer priced that EMA wrote off counted, its allowed amount the patient's share only
  as far as EMA left that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing
  on the patient or a next payer counted as the denial of the whole line; a short payment read in its setting, and a
@@ -143,7 +143,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index e4c221cfb7f71cb6c930cb7f868b6c6a8da55e4c..0c15635866e16f3ea98d3e6978b9161ae82b598e 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5610,9 +5610,10 @@ ON_TABLE_KINDS = ("collect", "post")
+@@ -5610,9 +5610,10 @@
  # Medicaid second payer's denial counted up to Medicaid's rate (AW9b, AW2, AW6c, AW8 (ii)), and a denial the payer priced
  # that EMA wrote off counted, its allowed amount the patient's only as far as EMA left it on the patient's side; CO-42 or
  # B6 alone on a line that brought nothing counted as the whole line's denial (step 5's denials and write-offs); a short
@@ -157,7 +157,7 @@ index e4c221cfb7f71cb6c930cb7f868b6c6a8da55e4c..0c15635866e16f3ea98d3e6978b9161a
  # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
  AUDIT_VERSION = "4"
  NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
-@@ -5632,7 +5633,15 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+@@ -5632,7 +5633,15 @@
                          "where EMA posted a patient's share under the payer that denied); CO-42 or B6 alone on a line that "
                          "brought nothing and put nothing on the patient or a next payer counted as the denial of the whole "
                          "line; a short payment read in its setting (a facility line held to the payer's facility rate), and a "

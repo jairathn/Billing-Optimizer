@@ -22,7 +22,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 64cfb45d50932eb20d085b5e78c84a9d37607150..fde6e5a86231b5b254ab710ee1418560e05a3af7 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7558,7 +7558,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7558,7 +7558,7 @@
              d = per.setdefault((b, day, code), {"taken": 0, "day": None, "first": None, "who": None, "top": 0,
                                                  "firsts": [], "paid1": None, "svcs": set(), "elsewhere": 0, "again": [],
                                                  "also": {(b, day, c) for c in merged.get(code, ())}, "rows": [],
@@ -31,7 +31,7 @@ index 64cfb45d50932eb20d085b5e78c84a9d37607150..fde6e5a86231b5b254ab710ee1418560
              d["svcs"].add(svc)
              d["rows"].append(r)
              if paid < 0:
-@@ -7567,8 +7567,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7567,8 +7567,7 @@
                      d["day"], d["who"] = paid_on, (payer, cfi, plan, pid)
                  if d["first"] is None or paid_on < d["first"]:
                      d["first"] = paid_on
@@ -41,7 +41,7 @@ index 64cfb45d50932eb20d085b5e78c84a9d37607150..fde6e5a86231b5b254ab710ee1418560
              elif paid > 0:
                  d["top"] = max(d["top"], paid)
                  d["units"] = max(d["units"], r[13])        # the most units a payment of it paid (one at least)
-@@ -7576,6 +7575,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7576,6 +7575,7 @@
                      d["paid1"] = (paid_on, str(ck))     # the service's first payment, and its claim (its patient: TB9)
                  if st in ("1", "19"):
                      d["firsts"].append((paid_on, payer, cfi, code, r[14], ck))
@@ -49,7 +49,7 @@ index 64cfb45d50932eb20d085b5e78c84a9d37607150..fde6e5a86231b5b254ab710ee1418560
      for (b, day), rows in days.items():
          for code in {r[0] for r in rows if r[2] < 0 and r[0] is not None}:
              d = per[(b, day, code)]
-@@ -7612,11 +7612,12 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7612,11 +7612,12 @@
          # found by comparing the answers' values with a missing one read as empty: an 835 with no filing indicator or payer
          # name never stops the audit (the review's takebacks-6). A payment the same payer group took back after it is no
          # payment again (nothing of that payer stands: its own payments say the price), and the usual amount, one unit's,
@@ -65,7 +65,7 @@ index 64cfb45d50932eb20d085b5e78c84a9d37607150..fde6e5a86231b5b254ab710ee1418560
          again = max(stands + [p for p in d["again"] if p[4:] not in after], default=None, key=_newest_first)
          usual_again = facts.usual.get((_group_kind(again[1], again[2])[0], again[3])) if again else None
          if usual_again:
-@@ -7689,13 +7690,15 @@ def _what_stands(rows: list[tuple], off_feed: int = 0, since: str = "") -> tuple
+@@ -7689,13 +7690,15 @@
      _cov_takebacks reads them (code, paid on, paid, payer, filing indicator...) and what EMA posted from payers off the
      835 feed after its first takeback (off_feed, first posted on `since`: _ema_paid_back). By date, a takeback before a
      payment or posting of its day (a reversal takes back a payment made before it; one beside it is a repayment), each
@@ -83,7 +83,7 @@ index 64cfb45d50932eb20d085b5e78c84a9d37607150..fde6e5a86231b5b254ab710ee1418560
      if off_feed:
          events.append((since, off_feed, True, None))
      for _day, cents, posted_off_feed, g in sorted(events, key=lambda e: (e[0], e[1] > 0)):
-@@ -7704,12 +7707,36 @@ def _what_stands(rows: list[tuple], off_feed: int = 0, since: str = "") -> tuple
+@@ -7704,12 +7707,36 @@
          elif cents > 0:
              stand[g] += cents
          else:
@@ -126,7 +126,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index f9d9aea2c0d8ecf0c56f3585d62e3756e95b50ce..2feccbb3fc02a477ab0998cfce8b7d89aae9ea92 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -479,6 +479,60 @@ def test_a_takeback_of_a_payment_no_835_on_file_carries_is_counted(kind, case, g
+@@ -479,6 +479,60 @@
      assert a["rows"]["takebacks"]["gap_cents"] == (gap or 0)
  
  

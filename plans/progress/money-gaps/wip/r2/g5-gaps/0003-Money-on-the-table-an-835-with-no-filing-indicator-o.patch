@@ -24,7 +24,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index b7bd58f256457e99b7c070b68434838678116076..81cadf172c0bf8f725c3c2c58c106680f6e22c8c 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7555,8 +7555,10 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7555,8 +7555,10 @@
          # file carries is no money, and a usual amount above the payment taken back never raises the bar (what a repayment
          # leaves short of the usual amount is a short payment, the same payer's money on this service: _one_per_kind). A
          # payment under another key (the code that replaced it, the bill it was billed again on: TB9) came after the
@@ -37,7 +37,7 @@ index b7bd58f256457e99b7c070b68434838678116076..81cadf172c0bf8f725c3c2c58c106680
          usual_again = facts.usual.get((_group_kind(again[1], again[2])[0], again[3])) if again else None
          worth = min(usual_again, top) if usual_again else top
          if taken < 100 or left >= SETTLED_SHARE * worth or not key[0]:
-@@ -7593,6 +7595,12 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7593,6 +7595,12 @@
      return out
  
  
@@ -54,7 +54,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 03cec5eddd43346759802a2970562a90056f48b0..3fd96ba9f1c2969dc6163dd998026de2a32bd2fa 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -4,6 +4,10 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own
+@@ -4,6 +4,10 @@
  
  - TB9: paid again under another code on the same claim (the payer recoded it, or a corrected claim replaced the code),
    or billed again on another bill of the same patient and paid there; a denial of that new bill holds the line.
@@ -65,7 +65,7 @@ index 03cec5eddd43346759802a2970562a90056f48b0..3fd96ba9f1c2969dc6163dd998026de2
  
  Invented data only: made-up claim ids (ZZ00T...), payers (TESTCARE HEALTH, OTHERPLAN HEALTH), members, names and amounts
  (tests/test_selfcheck.py's builders). Every test runs on the server's file store, the compact store of the serverless host
-@@ -317,3 +321,22 @@ def test_a_takeback_of_one_service_under_two_codes_is_held_by_an_item_under_eith
+@@ -317,3 +321,22 @@
      kind.reopen()
      audit(kind.conn, ON)
      assert takeback_rows(kind.conn) == [("listed", "ZZ00T0091|2026-03-02|17311", 20000, "F-svc06")]

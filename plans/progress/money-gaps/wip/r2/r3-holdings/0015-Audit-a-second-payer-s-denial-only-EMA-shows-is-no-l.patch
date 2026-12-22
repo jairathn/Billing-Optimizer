@@ -26,7 +26,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 06b863fbef0e2a6829385c23d2be0073aa450857..8b8dd511d4ff0631a0f0766f58a0a94361e3fd77 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1301,11 +1301,12 @@ dropped.
+@@ -1301,11 +1301,12 @@
    twice: EMA's automatic write-off of a service the payer then paid is no money to collect, never past its window and
    never lost to timely filing; with no usual payment on file it is counted apart once, as part paid. Each line is listed,
    decided or a gap by the items on its own service that are about its own money. A next payer's line (a second payer never
@@ -48,7 +48,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index cc7e776bf1457d43a48e7d5b39b7122a4bac57a3..7eafe3d83f509905c7f93dcb0fb7205e54f7fb88 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6009,7 +6009,7 @@ def _turn_of(category: Any) -> str:
+@@ -6009,7 +6009,7 @@
  
  def _line_turn(ln: dict) -> str:
      """Whose turn a line's money is: its category's (_turn_of), unless its rule says so ('turn': EMA's write-off of a denial
@@ -57,7 +57,7 @@ index cc7e776bf1457d43a48e7d5b39b7122a4bac57a3..7eafe3d83f509905c7f93dcb0fb7205e
      return ln.get("turn") or _turn_of(ln.get("category"))
  
  
-@@ -8771,13 +8771,14 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -8771,13 +8771,14 @@
          # payer, which need not be the payer whose denial EMA posted (a Medicare denial is dated by Medicare's window)
          by = facts.denier(key, e["den_first"])
          dgrp, dkind = facts.group_of(by)
@@ -73,7 +73,7 @@ index cc7e776bf1457d43a48e7d5b39b7122a4bac57a3..7eafe3d83f509905c7f93dcb0fb7205e
              # Medicaid, the second payer on file, denied the share the first payer left: it owes nothing beyond its own
              # rate (the answer key's R3). Detection's C5 leaves out every such line whatever that rate (second_payer_medicaid)
              second_medicaid = bool(sgrp) and _same_payer(dgrp, sgrp) and "medicaid" in (skind, dkind)
-@@ -8846,6 +8847,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -8846,6 +8847,10 @@
          # counts it again. It is one share, so an item for any next payer that denied it is its work ('second_group')
          nexts = sorted({g for k in keys for g in facts.second_denied.get(k, ()) if g})
          of_next = any(not dgrp or _same_payer(g, dgrp) for g in nexts)
@@ -88,7 +88,7 @@ diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoff
 index cbb2f1d877bbbf43edb44deb0ff9959face18fe7..7bf683e753e23e14c00f6a61b10501e98ab8a39a 100644
 --- a/tests/test_audit_more_writeoffs.py
 +++ b/tests/test_audit_more_writeoffs.py
-@@ -503,7 +503,8 @@ def test_a_medicaid_second_payers_share_is_never_read_as_the_patients(kind):
+@@ -503,7 +503,8 @@
          written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000 - paid, ins_paid=paid, allowed=9000,
                      secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000 - paid, POSTED),))
      got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
@@ -98,7 +98,7 @@ index cbb2f1d877bbbf43edb44deb0ff9959face18fe7..7bf683e753e23e14c00f6a61b10501e9
      d = audit(kind.conn, TODAY)["rows"]["denials"]
      assert (d.get("medicaid_second_n"), d.get("medicaid_second_charge_cents")) == (1, 9000)
  
-@@ -568,8 +569,8 @@ def test_a_medicaid_second_payer_owes_its_rate_less_the_first_payers_money_whate
+@@ -568,8 +569,8 @@
          written_off(c, n, code=code, payer=BC_EMA, charges=15000, written=9000 - paid, ins_paid=paid, allowed=9000,
                      secondary_payer="Kentucky Medicaid", reasons=(("CO", "16", "info", "Kentucky Medicaid", 9000 - paid, POSTED),))
      got = [(k, cents, grp) for k, cents, grp, _d in rows_of(kind)]
@@ -113,7 +113,7 @@ diff --git a/tests/test_audit_other_money.py b/tests/test_audit_other_money.py
 index 519eb7a313be93571ad3c32b3b09f174aafe68f9..ffb9d20803ec0773a4a591005336685bb6afec7d 100644
 --- a/tests/test_audit_other_money.py
 +++ b/tests/test_audit_other_money.py
-@@ -18,12 +18,14 @@ from __future__ import annotations
+@@ -18,12 +18,14 @@
  import json
  import os
  import sys
@@ -128,7 +128,7 @@ index 519eb7a313be93571ad3c32b3b09f174aafe68f9..ffb9d20803ec0773a4a591005336685b
  from tests import test_detect_line_left_out as left_out  # noqa: E402
  from tests.test_audit_holdings import _listed_holders_of_gaps  # noqa: E402
  from tests.test_audit_money_rules import _env, _paid_then_taken, audit, gaps, kind, plus, usual  # noqa: E402,F401  (kind, _env: fixtures)
-@@ -51,15 +53,25 @@ NEXT_PAYERS = dict(FIRST_PAYERS, signal="DENIED_MISSING_INFO", category="denial"
+@@ -51,15 +53,25 @@
                     payer_name="OTHERPLAN HEALTH", payment_date="2026-03-27", shortfall_cents=2000)
  
  
@@ -157,7 +157,7 @@ index 519eb7a313be93571ad3c32b3b09f174aafe68f9..ffb9d20803ec0773a4a591005336685b
      add_item(c, "F-first-690", **{**FIRST_PAYERS, **(DECIDED if decided else {})})
      kind.reopen()
      a = audit(kind.conn, "2026-05-03")
-@@ -70,17 +82,17 @@ def test_the_first_payers_item_never_holds_a_next_payers_denial_ema_wrote_off(ki
+@@ -70,17 +82,17 @@
  
  
  @pytest.mark.parametrize("item,lst", [({}, "listed"), (DECIDED, "held")], ids=["in_work_now", "let_go"])

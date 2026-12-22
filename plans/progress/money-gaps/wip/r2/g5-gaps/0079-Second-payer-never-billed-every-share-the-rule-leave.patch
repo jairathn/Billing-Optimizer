@@ -36,7 +36,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb..5649db3efdc992868c25eacc88aea4871f754951 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -15728,6 +15728,13 @@ class Detector:
+@@ -15728,6 +15728,13 @@
              n += 1
          return n
  
@@ -50,7 +50,7 @@ index 8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb..5649db3efdc992868c25eacc88aea487
      def run_secondary_not_billed(self) -> None:
          """The primary paid and left the patient's share (deductible, coinsurance, copay), a second insurer is on file in
          EMA, and the second payer never answered: no remittance from it as second payer (at any amount, $0 included), no
-@@ -15745,9 +15752,16 @@ class Detector:
+@@ -15745,9 +15752,16 @@
          EMA's line is the one on which EMA posted the first payer's own payment, or, for a crossover that names no
          carrier, the patient's one line of the date and code (SB9, OB6: _snb_ema_by_posting); the item says how its line
          was found. Medicaid as the second payer is never listed: it pays the share only
@@ -70,7 +70,7 @@ index 8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb..5649db3efdc992868c25eacc88aea487
          from . import ema_reports as er
          from . import ema_checks as ec
          cands: dict[tuple, Line] = {}
-@@ -15760,16 +15774,27 @@ class Detector:
+@@ -15760,16 +15774,27 @@
          crossed_nil: dict[tuple, str] = {}                      # (bill, date, code) -> first crossover that carried no share of it
          by_account: dict[tuple, Line] = {}                      # (bill, date, code) -> a line whose share PR-187 set off
          as_first: dict[tuple, set] = defaultdict(set)           # (bill, date, code) -> payer groups that answered it as first payer
@@ -99,7 +99,7 @@ index 8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb..5649db3efdc992868c25eacc88aea487
              if st in ("2", "3", "20", "21", "22"):
                  # processed as a second (or third) payer, or reversed: an answer from a second payer, whatever it paid
                  second_835[key].append((l.get("payment_date") or l.get("txn_payment_date") or "", l.get("payer_id") or l.get("payer_name")))
-@@ -15795,6 +15820,13 @@ class Detector:
+@@ -15795,6 +15820,13 @@
              was = cands.get(key)
              if was is None or (l.get("payment_date") or "") > (was.get("payment_date") or ""):
                  cands[key] = l
@@ -113,7 +113,7 @@ index 8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb..5649db3efdc992868c25eacc88aea487
          # another payer's line of a service the first payer recoded may name the code paid, with no code billed beside it:
          # the pass below reads it as the service's (SB13), unless the first payer answered another service of the bill and
          # day billed with that code, or two recoded services were paid as it
-@@ -15808,7 +15840,7 @@ class Detector:
+@@ -15808,7 +15840,7 @@
              who = c.get("payer_id") or c.get("payer_name")
              if any(p != who for _d, p in second_835.get(key, [])):
                  other_paid.add(key)
@@ -122,7 +122,7 @@ index 8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb..5649db3efdc992868c25eacc88aea487
          # a second line of the code on the bill and date from another payer: paid by it, or answered by another payer group
          # after the first payer's remittance (a supplement's own $0 answer as if primary, a deductible it does not cover)
          for l in self.lines:
-@@ -15829,10 +15861,11 @@ class Detector:
+@@ -15829,10 +15861,11 @@
                  continue
              if (self.standing.get(l["line_key"]) or 0) > 0:
                  other_paid.add(key)
@@ -135,7 +135,7 @@ index 8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb..5649db3efdc992868c25eacc88aea487
          keys = [k for k in cands if k not in other_paid or cands[k]["line_key"] in billed or k in billed_keys]
          # a line a person billed whose service has no candidate line any more (the first payer took its payment back, or
          # paid the line again with no share left on it): its own line is still read for the second payer's answer, so the
-@@ -15895,15 +15928,19 @@ class Detector:
+@@ -15895,15 +15928,19 @@
                  # remittance
                  carrier = self.crossover_carrier(l["claim_key"]) if crossed else None
                  if not carrier:
@@ -156,7 +156,7 @@ index 8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb..5649db3efdc992868c25eacc88aea487
                      continue
                  # the second payer answered in EMA after the first payer's payment: a $0 payment row or a reason of its own
                  ans = [a for a in e.get("answers") or [] if (a[0] or "") >= paid_on[:10]]
-@@ -15914,19 +15951,23 @@ class Detector:
+@@ -15914,19 +15951,23 @@
                      # share (review fx-ema-r1-4, its line the review called right to list)
                      ans = [a for a in ans if a[3] != "same_check"]
                  if ans:
@@ -182,7 +182,7 @@ index 8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb..5649db3efdc992868c25eacc88aea487
              if skind == "medicaid":
                  # Medicaid pays the share only up to its own rate (normally nothing after a Medicare or commercial payment)
                  # and the member cannot be billed: no money to chase (the answer key's R3)
-@@ -15934,14 +15975,16 @@ class Detector:
+@@ -15934,14 +15975,16 @@
                  self.ema_counts["snb_medicaid_second_cents"] += max(0, owed)
                  continue
              if owed <= 100:
@@ -205,7 +205,7 @@ diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_p
 index 04edc179a80f79e9ce9fa3233dda1729c1903bfe..7c00bbd3ae03c2f69c48c9902cdb842c6a6e259b 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -19,6 +19,8 @@ test's name), each turned into the behaviour the rules have now:
+@@ -19,6 +19,8 @@
  - SB13: a line the first payer recoded (SVC06) is keyed by the code billed, as EMA holds it; the item keeps the code
    paid. Another payer's line naming the code paid answers it, and EMA's line of the code paid stands in where EMA holds
    none of the code billed, unless the first payer answered another service of that code or two services were paid as it.
@@ -214,7 +214,7 @@ index 04edc179a80f79e9ce9fa3233dda1729c1903bfe..7c00bbd3ae03c2f69c48c9902cdb842c
  
  Every row is invented (tests/ema_fixtures.py, the builders of tests/test_ema_wiring.py): ZZ00T bills, invented checks,
  payers and patients. EMA's reports go through the real readers and the posting ledger, the Detector runs as the cycle
-@@ -1148,3 +1150,139 @@ def test_SB13_another_payers_line_naming_both_codes_answers_the_recoded_line_bes
+@@ -1148,3 +1150,139 @@
                             late(D(2026, 5, 8))], [ar(8)])
      w.run("2026-05-10")
      assert w.snb() == [], w.snb()

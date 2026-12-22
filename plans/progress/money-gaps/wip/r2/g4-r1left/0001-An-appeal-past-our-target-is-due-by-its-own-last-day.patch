@@ -34,7 +34,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index b30599cbf1833b87c02c12735e01a6388a3fba73..8e668ebcadc5f2009580f0869c860ee234a3e34f 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1671,7 +1671,7 @@ Each finding shows its filing date and where the window comes from. Read in the
+@@ -1671,7 +1671,7 @@
  
  A claim fixed and sent again runs on a different clock from an appeal. Where the payer publishes it, the finding's date is that clock: Medicare Part B takes no corrected claims, so a clerical error (a wrong or missing modifier or code) is fixed by a reopening within one year of the remittance, information or records the claim lacked go in a redetermination within 120 days (a reopening takes no documents), and a claim returned as unprocessable (remark MA130, on the line or the claim) needs a new claim within one calendar year of the date of service; the instructions on the item say which; Humana Medicare Advantage takes a corrected claim within one year (its tip sheet counts from the original determination, its manual's filing limit from the date of service, so the earlier date is shown); Anthem Medicare Advantage within 365 days of the date of service; Humana's Kentucky Medicaid plan within 365 days of the date of service (marked not confirmed, because the remittance does not say whether the member is in the Kentucky or the Indiana plan, and Indiana's limits are shorter). For other payers the participation agreement sets the corrected-claim limit, usually counted from the date of service and often 90 days, so the finding keeps the appeal date, says so, and counts on the Data tab as resting on a window not yet confirmed. UHC Integrated Services (Wausau) is treated like UMR: UnitedHealthcare's 12 months, not confirmed for the plan itself. A participation agreement can set different periods for anything here, so treat the dates as estimates. To change a window, edit `APPEAL_RULES` or `CORRECTED_RULES` in `remitwatch/codes.py`.
  
@@ -47,7 +47,7 @@ diff --git a/remitwatch/api.py b/remitwatch/api.py
 index 50eb8fe5c5f4699c12200e50a24df26ecf557bff..a9de589069e4ab53790659e54f513072e986049a 100644
 --- a/remitwatch/api.py
 +++ b/remitwatch/api.py
-@@ -836,6 +836,12 @@ def _finding_cols() -> str:
+@@ -836,6 +836,12 @@
      if "service_family" in have:
          # the family the filters count it under (_family_expr): a stored value that is no family is none, as NULL is
          cols[cols.index("service_family")] = f"NULLIF({_family_expr(have)}, 'unlabeled') AS service_family"
@@ -64,7 +64,7 @@ diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
 index 759eeff0541ca91bfa23138415171b17d7f9d68b..2dc0a311a1a310b4ba117f05abf5b0140aeaaf11 100644
 --- a/remitwatch/api_chat.py
 +++ b/remitwatch/api_chat.py
-@@ -492,7 +492,9 @@ def due_words(f: dict) -> Optional[str]:
+@@ -492,7 +492,9 @@
      """The Due cell of an item's row, as the Worklist draws it (static/desk.js dueOf), with days in place of dates: a
      waiting item by its follow-up day; an item past its own date and the payer's limit by the later window it is open
      under, marked late; else the day to act by, the payer's own limit as the last chance, or the window closed."""
@@ -75,7 +75,7 @@ index 759eeff0541ca91bfa23138415171b17d7f9d68b..2dc0a311a1a310b4ba117f05abf5b014
      if f.get("work_state") == "waiting" and f.get("follow_up_on"):
          n = _days_left(f["follow_up_on"])
          return None if n is None else ("Follow up: due now" if n <= 0 else f"Follow up {_when_words(n)}")
-@@ -528,8 +530,9 @@ def due_words(f: dict) -> Optional[str]:
+@@ -528,8 +530,9 @@
  def day_fields(f: dict) -> dict:
      """An item's days, as the lists and the item's panel give them (one helper, so the list and the item cannot drift
      apart): days from today to each day the store keeps, and the Due cell in words (due_words)."""
@@ -90,7 +90,7 @@ diff --git a/remitwatch/states.py b/remitwatch/states.py
 index a0375142cac0b0df53c9df7312d2f1b542e167a1..ec9c0212830a241020159252d6f35ba3dbd1084d 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
-@@ -3289,6 +3289,32 @@ def legal_route(f: dict) -> dict | None:
+@@ -3289,6 +3289,32 @@
      return later if f.get("legal_deadline") and str(f["legal_deadline"])[:10] == str(later.get("date") or "")[:10] else None
  
  

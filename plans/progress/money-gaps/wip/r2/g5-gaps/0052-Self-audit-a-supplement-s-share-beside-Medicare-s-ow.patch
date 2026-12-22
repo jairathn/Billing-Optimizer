@@ -34,7 +34,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 3982e0a31e195dbbf8d8de2abb80f3ad13df76e5..eb939e112a98a1f3887fc508c8d2a3923701d9f6 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -754,7 +754,10 @@ dropped.
+@@ -754,7 +754,10 @@
    than those answers allow (a second lesion denied as the first's duplicate). What came back and what a later answer
    put on the patient (a claim sent again and allowed: part paid, the rest on the deductible) settle it together at 80%
    of the usual amount; short of that, it is worth what both leave of the usual amount, as the patient's share is never
@@ -50,7 +50,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index fea145b1d279cec75d9a56c482231bf43fa33663..37cb8a281b29a3b49f0661e21d4291d8db3bbe17 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6112,7 +6112,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6112,7 +6112,8 @@
      (nothing paid, a denial reason other than the routine ones, the reporting code 246 and the money for a next payer,
      209; on the line, or written at the claim's level for a line with none of its own; the claim denied as a whole, status
      4, too), with no money for it since or before from any payer (835 or EMA) reaching half its usual amount, nor that
@@ -60,7 +60,7 @@ index fea145b1d279cec75d9a56c482231bf43fa33663..37cb8a281b29a3b49f0661e21d4291d8
      answers), worth the usual amount less what came in and what moved to the patient. Each unit
      the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
      answer paid on another line of the code pays that line, never the denied one (a copy of a paid line, CO-18 or B13, is
-@@ -6203,9 +6204,9 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6203,9 +6204,9 @@
          if not denied:
              continue                            # only copies of a service the payer's answers allow
          n_units, charge = len(denied), sum(c for c, _r in denied)
@@ -71,7 +71,7 @@ index fea145b1d279cec75d9a56c482231bf43fa33663..37cb8a281b29a3b49f0661e21d4291d8
          # what came back and what a later answer moved to the patient settle it together at 80% of the usual amount (a
          # claim sent again, allowed: part paid, the rest on the deductible); half paid settles it alone
          shared = max(0, moved)
-@@ -6247,6 +6248,30 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6247,6 +6248,30 @@
      return out + _second_denials(facts, idx, later, set(latest))
  
  
@@ -106,7 +106,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index 753b830b189d64cca6e5eea7d09a9d30bcec3b80..0c9028a53a00b92b0e0843a69fa2a0d458178499 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -1129,6 +1129,66 @@ def test_medicares_part_payment_beside_the_supplements_share_stays_listed_with_e
+@@ -1129,6 +1129,66 @@
      assert failing_checks(det) == []
  
  

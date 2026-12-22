@@ -21,7 +21,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 0d34a1081831a0481e71e9881fddd45b977fca5f..414eef60c681fb73ac1e8fa35e283b9595b4260e 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6114,6 +6114,11 @@ def _usual_rates(conn: sqlite3.Connection, since: str | None = "default") -> dic
+@@ -6114,6 +6114,11 @@
  # it). Capitation (24) and timely filing (29) are judged: 24 as a denial the owner's write-off policy can hold, 29 by proof
  # of a timely send (_cov_timely).
  EXCLUDED_DENIAL_CARCS = frozenset({"209", "246"})
@@ -33,7 +33,7 @@ index 0d34a1081831a0481e71e9881fddd45b977fca5f..414eef60c681fb73ac1e8fa35e283b95
  _MOD = re.compile(r"[A-Za-z0-9]{2}")
  
  
-@@ -6728,7 +6733,8 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6728,7 +6733,8 @@
                             s.payer_id, COALESCE(d.timely, cd.timely), s.mods, s.st, s.ck, COALESCE(d.carcs, cd.carcs)
                      FROM temp.sc_svc s LEFT JOIN temp.sc_den d ON d.line_key = s.line_key
                      LEFT JOIN temp.sc_cden cd ON cd.claim_key = s.ck AND d.line_key IS NULL
@@ -43,7 +43,7 @@ index 0d34a1081831a0481e71e9881fddd45b977fca5f..414eef60c681fb73ac1e8fa35e283b95
                        AND (d.line_key IS NOT NULL OR cd.claim_key IS NOT NULL)"""):
              key = (b, str(svc)[:10], code)
              if not b or is_facility(pcn):
-@@ -6992,6 +6998,8 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6992,6 +6998,8 @@
              continue
          if e["charges"] < 0 or (e["charges"] == 0 and e["first_charge"]):
              continue                            # EMA reversed the charge (a claim voided): nothing is billed, nothing owed
@@ -52,7 +52,7 @@ index 0d34a1081831a0481e71e9881fddd45b977fca5f..414eef60c681fb73ac1e8fa35e283b95
          rs = facts.reasons.get(key, set())
          codes = {c for c, _cls in rs if c not in ROUTINE_CARCS}
          cuts = {c for c, _cls in rs if c in PRICE_CUT_CARCS}
-@@ -7213,6 +7221,8 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7213,6 +7221,8 @@
              continue
          if e["status"] & {"paid", "settled", "void", "gave_up"}:
              continue

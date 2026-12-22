@@ -30,7 +30,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 1a01bdb1f83c78c420d4c1d1665cc62551c9cc70..c21245a9cab46dc5f74b8ae8b37274e42e0f05ad 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -641,14 +641,15 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -641,14 +641,15 @@
    use the same paper number. EMA's check of a number counts only for the 835s of its own payer, so another payer's 835
    under the same number is judged as its own payment ("not posted in EMA" when EMA holds nothing of that payer under
    it). A check EMA files under a payer name that no 835 of the number has (a plan's administrator EMA names by the plan,
@@ -58,7 +58,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 8fd88fb430c6db837414b739a8304f72c10466ac..ffedc879d1d1e009fa32d3e240b7b1ceda899e6c 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1060,13 +1060,14 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+@@ -1060,13 +1060,14 @@
      Here the payments of one number are taken by payer (the payer family, _family: a Medicare Advantage or Medicaid plan
      by its company), and so are EMA's checks of the number (exactly the number, or given to one of the payments). A check
      of a payer none of the payments has (EMA's name for a plan's administrator, say) is the one payer's whose own checks
@@ -80,7 +80,7 @@ index 8fd88fb430c6db837414b739a8304f72c10466ac..ffedc879d1d1e009fa32d3e240b7b1ce
      by_key: dict[str, list] = defaultdict(list)
      for r in rows:
          if r[-1]:
-@@ -1109,35 +1110,38 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+@@ -1109,35 +1110,38 @@
              if f:
                  mine[f][c] = (cents, n, z)
          plan[k] = (fams, mine)
@@ -132,7 +132,7 @@ index 8fd88fb430c6db837414b739a8304f72c10466ac..ffedc879d1d1e009fa32d3e240b7b1ce
          for f, v in fams.items():
              cs = mine.get(f) or {}
              posted = sum(x[0] for x in cs.values())
-@@ -1147,7 +1151,8 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+@@ -1147,7 +1151,8 @@
                  splits[split] = {"members": [r[0] for r in sorted(v, key=lambda r: (r[1] or "", r[0]))],
                                   "paid": sum(int(r[5] or 0) for r in v), "posted": posted}
              for r in v:
@@ -142,7 +142,7 @@ index 8fd88fb430c6db837414b739a8304f72c10466ac..ffedc879d1d1e009fa32d3e240b7b1ce
      return own, splits
  
  
-@@ -2701,7 +2706,7 @@ def payment_shortfalls(conn: sqlite3.Connection, payments: Sequence[dict], taken
+@@ -2701,7 +2706,7 @@
  
  
  def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | None = None,
@@ -151,7 +151,7 @@ index 8fd88fb430c6db837414b739a8304f72c10466ac..ffedc879d1d1e009fa32d3e240b7b1ce
                       leave: dict[str, set] | None = None) -> dict[str, dict]:
      """K8 (the review of 2026-12-01: 18 payments EMA had posted, or nobody had to post, were listed to post): each 835
      payment judged claim by claim, never as one sum. EMA's claims map to bills, so the payment's claims are taken bill by
-@@ -2726,8 +2731,9 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -2726,8 +2731,9 @@
      payment under a number no 835 carries (_unfiled_reversals), is no word on this payment: it and EMA's postings of that
      payment are set aside ('unfiled': their facts, for the item's evidence; 'unfiled_tks': {the remittances of those
      reversals later than this payment: what the reversals took back that EMA did not post there}, an amount never offset
@@ -163,7 +163,7 @@ index 8fd88fb430c6db837414b739a8304f72c10466ac..ffedc879d1d1e009fa32d3e240b7b1ce
      `leave` ({transaction key: claim keys}): claims never judged here, as another 835 of the payer carries their money
      (_no_trace_copies).
      Returns {transaction key: {'missing', 'kept', 'paid', 'taken_back', 'under_check', 'elsewhere', 'twice', 'fee', 'copy',
-@@ -2989,6 +2995,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -2989,6 +2995,8 @@
                      if d_ > day:
                          res.setdefault("unfiled_tks", {})
                          res["unfiled_tks"][t] = res["unfiled_tks"].get(t, 0) + int(c_)
@@ -172,7 +172,7 @@ index 8fd88fb430c6db837414b739a8304f72c10466ac..ffedc879d1d1e009fa32d3e240b7b1ce
          by_bill: dict[str, dict] = {}
          named: list = []                    # the claims whose money EMA lacks, as the item names them (_missing_claim)
          overs: list = []                    # the claims EMA holds more of under the payment's checks than it left there
-@@ -3034,6 +3042,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3034,6 +3042,7 @@
              links = links_of.get(b) or set()
              drop = drop_of.get(b) or set()
              rows = [r for i, r in enumerate(rows_of.get(b) or ()) if i not in drop]
@@ -184,7 +184,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index 840c43400fec6749bc77bf37d33aa4e66589c69b..dcba9591b1de95d446466dafa96b97859080ffb9 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -34,7 +34,9 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -34,7 +34,9 @@
          payer's 835 carries, and one with a payer's bonus beside its claims, leave once posted too; one with no trace
          whose claims EMA no longer has on file stays, as nothing of it can be checked.
    N1    (the review of this branch) EMA filed another payer's payment under the first payer's name on a shared number:
@@ -195,7 +195,7 @@ index 840c43400fec6749bc77bf37d33aa4e66589c69b..dcba9591b1de95d446466dafa96b9785
    N2    (the review of this branch) Only an exact copy of a remittance with no trace was one payment: the same one sent
          again a day later, or an earlier version beside a fuller one, was listed twice, or read as the payer paying
          twice. A claim another 835 of the payer processed the same within 7 days is now the same money: a remittance with
-@@ -354,6 +356,75 @@ def test_more_than_the_other_payer_paid_under_the_first_payers_name_stays_an_ove
+@@ -354,6 +356,75 @@
      assert (s["over_n"], s["over_cents"], s["n"]) == (1, 2000, 0), s
  
  

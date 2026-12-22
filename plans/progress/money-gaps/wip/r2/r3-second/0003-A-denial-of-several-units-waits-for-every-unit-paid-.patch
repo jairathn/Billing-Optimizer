@@ -22,7 +22,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index d5c112493a6684e36dc85b9237a879ad77c0d765..a9a2943d2521965b905dedceb49d320269f7edfa 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -1971,7 +1971,7 @@ class Detector:
+@@ -1971,7 +1971,7 @@
          # line_key -> the share a second payer's $0 answer denied (_second_share_denied, DN7): its item's evidence
          self.second_shares: dict[str, dict] = {}
          # line_key -> the first payer behind that share: {'by': who answered (_who_answered), 'paid': its standing payments}. Its
@@ -31,7 +31,7 @@ index d5c112493a6684e36dc85b9237a879ad77c0d765..a9a2943d2521965b905dedceb49d3202
          self.share_first: dict[str, dict] = {}
          # the whole-charge CO-45 lines whose only answer elsewhere was a payment taken back since: their item carries the
          # takeback (_settle_co45_candidates, _taken_back_items: TB7)
-@@ -5712,7 +5712,7 @@ class Detector:
+@@ -5712,7 +5712,7 @@
          return cache[claim_key]
  
      def later_payment(self, l: dict, code: str | None = None, expected: int | None = None, min_paid: int | None = None,
@@ -40,7 +40,7 @@ index d5c112493a6684e36dc85b9237a879ad77c0d765..a9a2943d2521965b905dedceb49d3202
          """The later remit that paid this bill, code and date of service (a reworked or appealed line), as one event: its
          date, trace and claim are the earliest payment's; amount and units are those of every payment counted.
          A primary payment counts; a secondary payment counts only when it covers at least half the expected amount.
-@@ -5730,7 +5730,7 @@ class Detector:
+@@ -5730,7 +5730,7 @@
          coinsurance with claim status 1 after the denying payer's answer: _second_payers_share, fx-ledger-r1-3) is neither:
          it counts only at half of `expected`, as the same share sent with claim status 2 does. With no rate for the code
          (`expected` unknown), any later payment settles it.
@@ -49,7 +49,7 @@ index d5c112493a6684e36dc85b9237a879ad77c0d765..a9a2943d2521965b905dedceb49d3202
          (_second_share_denied). What the first payer pays, whenever it pays it, is its own part of the service, never money on
          that share: its payments are left out (it sent its $90 answer again and the $30 its second payer denied closed as Paid;
          the review of release 2). The money decides there, never the units: the share is the patient's part of them all.
-@@ -5742,8 +5742,8 @@ class Detector:
+@@ -5742,8 +5742,8 @@
          code = code or l.get("procedure_code")
          part = component_of(l.get("modifiers_list"))
          standing = self.paid_cover(bill_of(l.get("patient_control_number")), code, l.get("service_date"), expected, part=part)
@@ -60,7 +60,7 @@ index d5c112493a6684e36dc85b9237a879ad77c0d765..a9a2943d2521965b905dedceb49d3202
          # later: after this remittance, or in it on another claim of the bill (a corrected claim paid as the original was denied),
          # or in it on this claim's -59 twin line of the code (remitwatch.once.twin_paid: the code billed twice, the line with
          # the distinct-service modifier paid)
-@@ -5759,7 +5759,7 @@ class Detector:
+@@ -5759,7 +5759,7 @@
              # (and every unit the bill's claim file billed of them, where the payer answered the bill's lines apart: D1)
              need = max(self.units_billed(l["claim_key"], code, l.get("service_date"), part), self._billed_on_837(l, code, part))
              got = self.units_paid(standing, part)
@@ -69,7 +69,7 @@ index d5c112493a6684e36dc85b9237a879ad77c0d765..a9a2943d2521965b905dedceb49d3202
                  if got > 0:
                      self.partly_paid[l["line_key"]] = (first, got, need)
                  return None
-@@ -7734,7 +7734,7 @@ class Detector:
+@@ -7734,7 +7734,7 @@
              dup = f.get("signal") == "DENIED_DUPLICATE_UNPAID" or (f.get("signal") == "CLAIM_DENIED_UNPAID" and f.get("carc") in DUP_CARCS)
              closable = f["category"] == "denial" or f.get("procedure_code") in EM_CODES
              # a second payer's denial of the share the first payer left (DN7): the first payer's money, on another bill or in
@@ -78,7 +78,7 @@ index d5c112493a6684e36dc85b9237a879ad77c0d765..a9a2943d2521965b905dedceb49d3202
              first = self.share_first.get(f.get("line_key") or "")
              first_paid = first["paid"] if first else []
              strict, name = who.get(f["claim_key"], (None, None))
-@@ -8389,7 +8389,7 @@ class Detector:
+@@ -8389,7 +8389,7 @@
                      exp, basis = self._zero_paid_worth(l, code)
                  # a second payer's denial of the share closes on the money of the payers asked for it, half of it or more, never
                  # on the first payer's own later payment, which is its part of the service (DN7)
@@ -91,7 +91,7 @@ diff --git a/tests/test_second_payer_denies_the_share.py b/tests/test_second_pay
 index 5d2fc1b356ebf01fc9615d9d10d9d01ffb7f704e..ce3ac479bd6782c9136d17a736c004d0176f9fe1 100644
 --- a/tests/test_second_payer_denies_the_share.py
 +++ b/tests/test_second_payer_denies_the_share.py
-@@ -425,3 +425,20 @@ def test_a_first_payer_that_takes_its_answer_back_and_pays_it_in_full_leaves_no_
+@@ -425,3 +425,20 @@
      w.run(TODAY)
      assert [f["shortfall_cents"] for f in w.items("payer_group = 'Cigna' AND COALESCE(stale, 0) = 0")] == [], shares(w)
      assert audited(w) == [], audited(w)

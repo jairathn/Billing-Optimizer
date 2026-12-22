@@ -33,7 +33,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 61e74c411da5eea278e044df4df444895212e1cb..be2b3cee5c21679e770140b4d1dcb7092ce70054 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1498,10 +1498,11 @@ dropped.
+@@ -1498,10 +1498,11 @@
      by each claim's newest status (the A/R's, Production's or the weekly exports'). A status no newer than the bill's
      newest send is about the send before it: the claim went out again since.
    - The day its answer is due. A claim that went out is due 30 days after its newest send, or by the payer's own usual
@@ -53,7 +53,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 6c8a257cd709c589f4a2e5fa84b2a87a994de713..655bd38093fd0401187a13f0e4e61b9159967db6 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -9014,6 +9014,22 @@ def _claims_that_stand(facts: _Facts, key: tuple, e: dict) -> dict | None:
+@@ -9014,6 +9014,22 @@
              "first_charge": min((r[11] for r in rows if r[11]), default=None), "status": {r[12] for r in rows}}
  
  
@@ -76,7 +76,7 @@ index 6c8a257cd709c589f4a2e5fa84b2a87a994de713..655bd38093fd0401187a13f0e4e61b91
  def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
      """Unanswered claims (answer key R7, R11, simplified): a 2025+ EMA line billed to insurance with no answer in EMA or in
      the 835 archive and a balance open, whatever EMA's status says but voided (Resolved/Paid or Resolved/Other with no
-@@ -9035,13 +9051,15 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+@@ -9035,13 +9051,15 @@
      line past that day is counted past its window. Worth the payer's usual payment, up to EMA's amount (said beside it:
      the owner's choice 2); with no usual payment on file it is counted with EMA's amount as its charge (in the lines, not
      in the dollars). Counted apart, never a line: a line not yet due that no item lists (waiting; never one every one of
@@ -94,7 +94,7 @@ index 6c8a257cd709c589f4a2e5fa84b2a87a994de713..655bd38093fd0401187a13f0e4e61b91
      turn = meta_get(facts.conn, "ema:turnaround", {}) or {}
      groups = (turn.get("groups") or {}) if isinstance(turn, dict) else {}
      out, found = [], []
-@@ -9074,6 +9092,7 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+@@ -9074,6 +9092,7 @@
          found.append((key, e))
      # each EMA claim's status as detection routes the claim by it (NA2): one read, for the claims of the lines left
      classes = facts.claim_classes((lk, key[1], key[2]) for key, e in found for lk in e["links"])
@@ -102,7 +102,7 @@ index 6c8a257cd709c589f4a2e5fa84b2a87a994de713..655bd38093fd0401187a13f0e4e61b91
      for key, e in found:
          # the last day its item is worked, as detection dates the item (NA2): before, the payer's appeal window was added to
          # every first-filing limit, so Medicare's firm year, a claim charged too late and one that never reached the payer
-@@ -9154,7 +9173,15 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+@@ -9154,7 +9173,15 @@
              continue
          # its service's items, else its bill's claim items, as every reader reads them
          held = _covered(_line_entries(idx, {"key": "|".join(key), "category": "unanswered_in_filing_limit"}))
@@ -119,7 +119,7 @@ index 6c8a257cd709c589f4a2e5fa84b2a87a994de713..655bd38093fd0401187a13f0e4e61b91
              # not yet due by the clock detection waits by: counted apart with its dollars, neither a gap nor dropped (it is
              # a line once due). Before, the audit waited the 835s' service-to-answer time from EMA's first charge, judged
              # against today, and counted a claim sent again, sent late or slow to answer as a gap detection would not list
-@@ -13242,7 +13269,8 @@ def _row_notes(key: str, r: dict, plb: dict) -> list[str]:
+@@ -13242,7 +13269,8 @@
                     "another number, paid twice, the payment's fee, or a takeback EMA posted twice that the payer's own "
                     "credit gave back): not money to post.")
      if r.get("waiting_n"):
@@ -133,7 +133,7 @@ diff --git a/tests/test_audit_same_money.py b/tests/test_audit_same_money.py
 index b86307018c4c9c9f9b3c1ab0f727359c6bba572e..64507620e5965a9c2fd0ed3f20fb474dd52949db 100644
 --- a/tests/test_audit_same_money.py
 +++ b/tests/test_audit_same_money.py
-@@ -9,10 +9,12 @@ detection's item for it is worth. The release review found where the two differe
+@@ -9,10 +9,12 @@
  - H19, H20: the first payer's payment is known to EMA alone. The audit counted all of EMA's balance as the second payer's
    share, where detection's item is worth no more than the first payer's allowed amount leaves, and counted a balance of
    cents as a line.
@@ -149,7 +149,7 @@ index b86307018c4c9c9f9b3c1ab0f727359c6bba572e..64507620e5965a9c2fd0ed3f20fb474d
  """
  from __future__ import annotations
  
-@@ -26,10 +28,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+@@ -26,10 +28,11 @@
  
  from remitwatch import selfcheck as sc  # noqa: E402
  from tests import ema_fixtures as F  # noqa: E402
@@ -162,7 +162,7 @@ index b86307018c4c9c9f9b3c1ab0f727359c6bba572e..64507620e5965a9c2fd0ed3f20fb474d
  
  D = dt.date
  SVC = "2026-03-02"
-@@ -251,3 +254,110 @@ def test_what_the_first_payer_still_owes_comes_off_emas_balance_never_off_the_sh
+@@ -251,3 +254,110 @@
      assert left(10000) == {"denial_in_window": 6000, NEVER_BILLED: 3000}
      assert left(8000) == {"denial_in_window": 6000, NEVER_BILLED: 2000}
      assert left(6000) == {"denial_in_window": 6000}

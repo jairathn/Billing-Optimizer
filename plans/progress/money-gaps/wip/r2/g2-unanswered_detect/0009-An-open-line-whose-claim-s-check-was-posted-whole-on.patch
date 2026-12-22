@@ -29,7 +29,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 639bb1f410383b9e11d6f8b95352df7766e6a367..00398e0baab248b9349cb39176cacf40405b034f 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -225,6 +225,8 @@ the newest answer, as the check for a line left unpaid does, since EMA posts the
+@@ -225,6 +225,8 @@
  is not listed when its balance is $0, when a reason code is posted on it, when a $0 row is posted on
  it under the check that paid the visit, when it is a code payers fold into the visit (G2211, 99024), or when any line of
  the claim is paid above its charge (the whole check was likely posted on one line; the credit check reads that claim).
@@ -42,7 +42,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 2eb5e27cc86d85e8db3c74c7b645bbb7505e0d11..8142940dc053e89423c6b051e9536be038ebdbc7 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -3665,20 +3665,24 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+@@ -3665,20 +3665,24 @@
      answer within weeks, and a payer may hold one line for its records: E2's wait). A claim
      with a line whose balance is below $0 is never read in part: a payment above its line's charge most likely covers the
      other lines too (EMA posting a whole check on one line: the fix_risk of NA9), and the credit check reads that claim;
@@ -71,7 +71,7 @@ index 2eb5e27cc86d85e8db3c74c7b645bbb7505e0d11..8142940dc053e89423c6b051e9536be0
          for lk, svc, cpt, posted, chk, role in conn.execute(
                  f"""SELECT y.link, y.svc, y.cpt, y.posted, y.check_no, y.role FROM temp.ec_ip x JOIN ema_line_payments y ON y.link = x.link
                      WHERE {answer_row_sql('y')}"""):
-@@ -3692,16 +3696,19 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+@@ -3692,16 +3696,19 @@
              theirs = {d for d, _chk, sec in posts[(lk, svc, cpt)] if sec}
              day = last if str(last or "")[:10] not in theirs else first
              posts[(lk, svc, cpt)].append((str(day or "")[:10], "", bool(second)))
@@ -93,7 +93,7 @@ index 2eb5e27cc86d85e8db3c74c7b645bbb7505e0d11..8142940dc053e89423c6b051e9536be0
                  elif chg >= 100 and bal > 0 and not pat and str(cpt or "").strip().upper() not in POLICY_CODES:
                      open_[(svc, cpt)] = bal
              if not answered or not open_:
-@@ -3710,7 +3717,7 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+@@ -3710,7 +3717,7 @@
              out[lk] = {"open": open_, "codes": sorted({c for c, _d in answered if c}),
                         "lines": [[c, d] for c, d in sorted(answered, key=lambda x: (x[1] or "", x[0] or ""))],
                         "on": on or None, "check_tail": _tail(chk) if chk else None,
@@ -102,7 +102,7 @@ index 2eb5e27cc86d85e8db3c74c7b645bbb7505e0d11..8142940dc053e89423c6b051e9536be0
      return out
  
  
-@@ -3719,9 +3726,18 @@ def answered_in_part_words(ip: dict, grp: str, label: str) -> str:
+@@ -3719,9 +3726,18 @@
      when, and that its answer (the EOB) is read before anything is sent again."""
      acodes = ", ".join(ip.get("codes") or []) or "part of the claim"
      chk = f" (check ending {ip['check_tail']})" if ip.get("check_tail") else ""
@@ -126,7 +126,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 5b4730708f07fe94e94aa8e3584b4a4468adaed9..c579dc3d165afdbc8a5a48fef189e2b487a58061 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -4591,7 +4591,10 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
+@@ -4591,7 +4591,10 @@
          # it may pay or deny these lines too and EMA only lacks the posting
          acodes, on = ", ".join(ip["codes"]), day(ip.get("on"))
          chk = f", check ending {ip['check_tail']}" if ip.get("check_tail") else ""
@@ -142,7 +142,7 @@ diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered
 index f1b35438e8fb8411bc3a12cf2e67c0be0a3a5567..57fc1a9474952fa62cec53879b20f44e32264b23 100644
 --- a/tests/test_detect_unanswered_more.py
 +++ b/tests/test_detect_unanswered_more.py
-@@ -592,6 +592,57 @@ def test_NEW5_control_a_second_payers_later_payment_is_not_the_first_payers_answ
+@@ -592,6 +592,57 @@
      s.close()
  
  

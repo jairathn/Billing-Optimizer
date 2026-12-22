@@ -38,7 +38,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index e5fb73f7bcc1bdc56a7883c045ab2c90577af496..d141aeed11ed532c2a422fe45bb7ad392233e825 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7117,7 +7117,9 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7117,7 +7117,9 @@
      EMA's checks are keyed by the check's number and the payer group (ema_reports' groups for the 835's payer name and
      for EMA's, compared by company where the two can spell a product apart: ema_checks._family), so a number another
      payer used is another check; EMA's money under the number goes to the 835 the ledger matched it to (its trace_key,
@@ -49,7 +49,7 @@ index e5fb73f7bcc1bdc56a7883c045ab2c90577af496..d141aeed11ed532c2a422fe45bb7ad39
      Production's first posting (`lo`) that no EMA check names is left out (the audit counts it unchecked: it may be an old
      payment under a number the payer used again), unless an 835 of the check that stays was paid the same day (one check
      split over two 835s). A remittance that moved no money (`info`, NP8 (3)) is no part of any check: what it reports paid
-@@ -7152,10 +7154,11 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7152,10 +7154,11 @@
      has_ema = _has_table(conn, "ema_checks")
      ema_cols = set(_cols(conn, "ema_checks")) if has_ema else set()
      pair = "pair_trace" if "pair_trace" in ema_cols else "NULL"
@@ -65,7 +65,7 @@ index e5fb73f7bcc1bdc56a7883c045ab2c90577af496..d141aeed11ed532c2a422fe45bb7ad39
      numbers = {k for k, _f in keys}
      members: dict[tuple, list] = defaultdict(list)      # every check of those numbers -> [(payment, its day)]
      for tk, k, f, day in rows:
-@@ -7169,6 +7172,26 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7169,6 +7172,26 @@
          for k, ms in members.items():
              days = {day for tk, day in ms if day >= lo or tk in named or tk in want}
              members[k] = [(tk, day) for tk, day in ms if day in days]
@@ -92,7 +92,7 @@ index e5fb73f7bcc1bdc56a7883c045ab2c90577af496..d141aeed11ed532c2a422fe45bb7ad39
      check_of: dict[str, tuple] = {}     # every 835 of those numbers that stays -> its check (another payer's too)
      by_number: dict[str, set] = defaultdict(set)
      for k, ms in members.items():
-@@ -7192,19 +7215,16 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7192,19 +7215,16 @@
      finally:
          conn.execute("DROP TABLE IF EXISTS temp.sc_wc")
      posted: dict[tuple, int] = defaultdict(int)
@@ -126,7 +126,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index ed69506d71a2639298464341a797870aa49d0116..51701b5ea719464b012369fbc0d510122d68a8a1 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -6,6 +6,8 @@ each fixed in the audit's own rule (never detection's code):
+@@ -6,6 +6,8 @@
  - NP7: a check is one payer's. Its 835s and EMA's money under its number are keyed by the number and the payer group, so a
    number another payer used is another check; an 835 paid before Production's first posting that no EMA check names is
    left out (the audit counts it unchecked), unless another 835 of the check was paid the same day (one check split in two).
@@ -135,7 +135,7 @@ index ed69506d71a2639298464341a797870aa49d0116..51701b5ea719464b012369fbc0d51012
  - NP12: a check is posted in full only within $1 (or over), never within C4's 0.5% share: a large check's short line goes
    to the posted-elsewhere note only up to what EMA posted over the 835 on the check's other bills; the rest stays a line.
  - NP-L (the line lookup): a line of money to post is listed and named only by an item that asks someone to post it (the
-@@ -378,6 +380,72 @@ def test_np7_emas_check_the_ledger_matched_to_another_payers_835_is_that_payers(
+@@ -378,6 +380,72 @@
      assert {k: (v["paid"], v["posted"]) for k, v in checks.items()} == {("PAPER0959", "=testcare health"): (9000, 0)}
  
  

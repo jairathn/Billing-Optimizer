@@ -23,7 +23,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index f27e71883e390e5906475061ed7561bee874d311..31e3308a36ac8e753cc0274842e2ba2e50c81f49 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -4998,8 +4998,10 @@ class Detector:
+@@ -4998,8 +4998,10 @@
          it, so the money is on one item. So it does where the rate rules sent the paying line to a review for many claims,
          made after the line rules: the payer's routine lower amount or one plan's (emit_second_rates), a clinician's own
          level (emit_provider_gaps), the payer's previous year's schedule (emit_old_schedules). That review lists the line
@@ -36,7 +36,7 @@ index f27e71883e390e5906475061ed7561bee874d311..31e3308a36ac8e753cc0274842e2ba2e
          if not self.paid_short:
              return
          # the open short payments measured on a line (an underpayment or a downcode of the paying line itself)
-@@ -5009,6 +5011,12 @@ class Detector:
+@@ -5009,6 +5011,12 @@
          # them the denial and the review both listed the same rest (DN2 review: $100 on Work now for $50 of money)
          for groups in (self.second_rates, self.provider_gaps, self.old_schedule):
              carried.update(x[0]["line_key"] for xs in groups.values() for x in xs)
@@ -53,7 +53,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index b0b76cf2ae958c41cb1455896b8e1d3297e0f285..388de36911cbbffe1d4b09c8772f6afa73c3ecf6 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -9,9 +9,10 @@ held.
+@@ -9,9 +9,10 @@
    $90) or $40 of $90 leaves the denial listed, sized at the rest, the payment its evidence and a hint to check it. Another
    payer's payment as primary (another payer group, the company's Medicaid or Medicare Advantage product among them, or
    another payer name in a group of many payers) is that payer's answer at its own rate and closes it as before. Where the
@@ -67,7 +67,7 @@ index b0b76cf2ae958c41cb1455896b8e1d3297e0f285..388de36911cbbffe1d4b09c8772f6afa
  - TB7: a payment the payer took back, then an answer of the same payer paying $0 with a reason no rule lists. The whole
    charge as CO-45: the payment taken back answers nothing, so the CO-45 is listed as the payer's denial with the takeback
    named on it. OA-23 (another payer adjudicated it) with no other payer's answer on file: the takeback stays listed. A
-@@ -42,6 +43,7 @@ import pytest
+@@ -42,6 +43,7 @@
  
  sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
  
@@ -75,7 +75,7 @@ index b0b76cf2ae958c41cb1455896b8e1d3297e0f285..388de36911cbbffe1d4b09c8772f6afa
  from remitwatch import selfcheck as sc  # noqa: E402
  from remitwatch.detect import Detector  # noqa: E402
  from tests.test_audit_money_rules import _env, kind  # noqa: E402,F401  (the three store kinds, the clean environment)
-@@ -476,15 +478,9 @@ def _rate_world(c, world: str) -> dict:
+@@ -476,15 +478,9 @@
      return {}
  
  
@@ -94,7 +94,7 @@ index b0b76cf2ae958c41cb1455896b8e1d3297e0f285..388de36911cbbffe1d4b09c8772f6afa
      who = _rate_world(c, world)
      plan = who.pop("plan", None)
      paid = round(allowed * 0.8, 2)
-@@ -497,6 +493,21 @@ def test_a_part_payment_a_rate_review_lists_closes_the_denial_on_it(kind, world,
+@@ -497,6 +493,21 @@
      c.execute("""UPDATE claims SET rendering_provider_first = 'ONE', rendering_provider_last = 'DOCTOR'
                   WHERE rendering_provider_npi IS NOT NULL""")
      c.commit()
@@ -116,7 +116,7 @@ index b0b76cf2ae958c41cb1455896b8e1d3297e0f285..388de36911cbbffe1d4b09c8772f6afa
      detect(kind)
      c = kind.conn
      got = items(c, "ZZ00T0118")
-@@ -511,6 +522,37 @@ def test_a_part_payment_a_rate_review_lists_closes_the_denial_on_it(kind, world,
+@@ -511,6 +522,37 @@
      assert lk in ev["line_keys"], ev
  
  

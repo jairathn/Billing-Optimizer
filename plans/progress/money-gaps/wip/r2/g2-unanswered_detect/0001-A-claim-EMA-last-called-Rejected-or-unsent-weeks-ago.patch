@@ -31,7 +31,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index b30599cbf1833b87c02c12735e01a6388a3fba73..adcaf8e98d9d04506716b7b3780f7470d1bc3ef8 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -295,7 +295,15 @@ payer's portal or call; not on file, send it again within the first-filing limit
+@@ -295,7 +295,15 @@
  rejected, correct and resend; denied or paid, get the remittance or EOB and work it here. A claim EMA calls rejected is
  listed at once, under "Fix and resubmit". A claim still in EMA's print batch ("Batched for Printing") with no submission
  date was never sent: it is listed under "Fix and resubmit" too ("In EMA's print batch, never sent"), once 30 days have
@@ -52,7 +52,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..1966163c2c64f5e6ffa731595f47ecb72f3c4d2f 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -3003,6 +3003,14 @@ def _paid_elsewhere_other(lines: Iterable[tuple], paid_other: dict[tuple, dict])
+@@ -3003,6 +3003,14 @@
      return {"cents": cents, "payers": sorted(payers)} if cents > 0 else None
  
  
@@ -67,7 +67,7 @@ index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..1966163c2c64f5e6ffa731595f47ecb7
  def not_sent(conn: sqlite3.Connection, *, today: str | None = None, rate: Callable | None = None,
               skip_claim_ids: Iterable[str] = (), parts: Callable | None = None) -> list[dict]:
      """C3b: claims that never left EMA. A claim (A/R rows or Production lines) whose newest status, across the reports,
-@@ -3036,7 +3044,7 @@ def not_sent(conn: sqlite3.Connection, *, today: str | None = None, rate: Callab
+@@ -3036,7 +3044,7 @@
          if st is None or st["class"] != "not_sent":
              continue                    # a newer report shows the claim moved on
          as_of = st["as_of"] or t
@@ -76,7 +76,7 @@ index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..1966163c2c64f5e6ffa731595f47ecb7
              continue                    # too old to say the claim is still waiting in EMA
          days_ = sorted({svc for (_c, svc) in k["lines"] if svc})
          if not days_:
-@@ -3116,7 +3124,7 @@ def rejected_claims(conn: sqlite3.Connection, *, today: str | None = None, rate:
+@@ -3116,7 +3124,7 @@
          if st is None:
              st = max((statuses[lk] for lk in k["links"] if lk in statuses), key=lambda s: _status_order(s["source"], s["as_of"]),
                       default=None)
@@ -85,7 +85,7 @@ index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..1966163c2c64f5e6ffa731595f47ecb7
              continue
          days_ = sorted({svc for (_c, svc) in k["lines"] if svc})
          if not days_:
-@@ -3679,7 +3687,7 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3679,7 +3687,7 @@
              continue
          p95 = int(_by_group(tat, grp, {}).get("charge_p95") or DEFAULT_TURNAROUND) if tat else DEFAULT_TURNAROUND
          due = _add(fc, max(NO_ANSWER_DAYS, p95))
@@ -94,7 +94,7 @@ index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..1966163c2c64f5e6ffa731595f47ecb7
              continue
          lp = _by_group(last, grp, None)
          if not lp or lp < (_add(prod, -30) or ""):
-@@ -3689,7 +3697,24 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3689,7 +3697,24 @@
      if not cands:
          return []
      statuses = claim_statuses(conn, links=[c["link"] for c in cands])
@@ -120,7 +120,7 @@ index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..1966163c2c64f5e6ffa731595f47ecb7
      # the claim's lines, and whether an 835 answered its bill or its patient-day-codes
      lines: dict[int, list] = defaultdict(list)
      for part in _chunks([c["link"] for c in cands]):
-@@ -3739,7 +3764,15 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3739,7 +3764,15 @@
          legal = _legal_deadline(c["svc"], rule_f)
          legal = legal if legal and file_by and legal > file_by else None
          deadline, basis = file_by, f"If the payer has no record of the claim, it must reach the payer by this date: {limit}"
@@ -137,7 +137,7 @@ index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..1966163c2c64f5e6ffa731595f47ecb7
              ap = appeal_rule(grp, kind, payer_name=c["payer"])     # the plan's state by its name, as the 837 pass reads it (fx-windows r2-1)
              start = max(file_by, c["due"] or file_by)
              deadline = _add(start, ap["days"])
-@@ -3750,9 +3783,20 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3750,9 +3783,20 @@
                       f"acceptance report). The date shown runs the payer's appeal window past that limit ({ap['label']}), not "
                       "confirmed for a claim the payer never answered")
          soon = bool(file_by) and file_by <= (_add(t, 30) or "")
@@ -159,7 +159,7 @@ index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..1966163c2c64f5e6ffa731595f47ecb7
          out.append(_proto(
              "NO_ANSWER", "denial", "high" if soon else "medium", "review", title, id_signal="EMA_OPEN_CLAIM",
              key_parts=(cid or f"link:{lk}",),
-@@ -3764,11 +3808,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3764,11 +3808,8 @@
                        "days_waiting": waited, "production_as_of": prod, "turnaround_days": c["p95"],
                        "turnaround": turnaround_text(grp, c["p95"]) + " of the charge being posted",
                        "balance_cents": c["balance"], "source": "production", "ema_link": lk,
@@ -177,7 +177,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..d84e2b4af3c4a8d41ad76593e9178a835657f4be 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -4566,6 +4566,18 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
+@@ -4566,6 +4566,18 @@
                  [f"Change the payer on the patient's insurance in EMA to payer ID {use}, so this patient's other claims go there too.",
                   "Keep the clearinghouse acceptance report as proof of timely filing.", facts,
                   "Paid or denied: get the EOB and post or work it here."], "A/R follow-up biller")

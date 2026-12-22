@@ -35,7 +35,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index ae569be398aded5ae1c7b6ae3a64b68359d69d73..80296b1a5a57c5b759fab2c799fee0bb8c601350 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7463,41 +7463,50 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+@@ -7463,41 +7463,50 @@
      return out
  
  
@@ -116,7 +116,7 @@ index ae569be398aded5ae1c7b6ae3a64b68359d69d73..80296b1a5a57c5b759fab2c799fee0bb
      if not facts.has_835:
          return []
      conn = facts.conn
-@@ -7592,7 +7601,11 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7592,7 +7601,11 @@
          if usual_again:
              usual_again = int(round(usual_again * d["units"]))
          worth = min(usual_again, top) if usual_again else top
@@ -129,7 +129,7 @@ index ae569be398aded5ae1c7b6ae3a64b68359d69d73..80296b1a5a57c5b759fab2c799fee0bb
              continue
          payer, cfi, plan, pid = d["who"]
          grp, kind = _group_kind(payer, cfi)
-@@ -7605,9 +7618,10 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7605,9 +7618,10 @@
                  facts.note("taken_back_in_window", not_chased_n=1, not_chased_cents=int(min(taken, worth - left)))
              continue
          # the patient's share the taking payer's answers since the first takeback moved (its reversals' own netted): money
@@ -142,7 +142,7 @@ index ae569be398aded5ae1c7b6ae3a64b68359d69d73..80296b1a5a57c5b759fab2c799fee0bb
              if deadline and deadline >= facts.today:
                  facts.note("taken_back_in_window", to_patient_n=1, to_patient_cents=int(min(taken, worth - left)))
              continue
-@@ -7626,6 +7640,16 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7626,6 +7640,16 @@
      return out
  
  
@@ -159,7 +159,7 @@ index ae569be398aded5ae1c7b6ae3a64b68359d69d73..80296b1a5a57c5b759fab2c799fee0bb
  def _what_stands(rows: list[tuple], off_feed: int = 0, since: str = "") -> tuple[int, int]:
      """What stands of a service's payments once its takebacks are applied: (on the 835s, off the feed), from its rows as
      _cov_takebacks reads them (code, paid on, paid, payer, filing indicator...) and what EMA posted from payers off the
-@@ -7832,13 +7856,15 @@ def _rebilled_payments(facts: _Facts, want: dict[tuple, dict]) -> None:
+@@ -7832,13 +7856,15 @@
  
  
  def _ema_paid_back(facts: _Facts, since: dict[tuple, str]) -> dict[tuple, tuple[int, str]]:
@@ -186,7 +186,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index bd71ecccb328795bc32dd9e1f1a1d6cc2bc691c3..fe265a35d259bc7341b9ca37126e186886fb79a4 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -10,7 +10,8 @@ And the independent review's findings on the rule (plans/progress/money-gaps/rev
+@@ -10,7 +10,8 @@
  malformed 835 (a value missing) never stops the audit; takebacks-1, a takeback paid again is worth the usual amount of
  every unit it paid, and a repayment its payer took back again is no repayment; takebacks-2, a takeback of a payment no
  835 on file carries took that payment, as if it were on file: counted, never dropped; takebacks-3, an answer processed
@@ -196,7 +196,7 @@ index bd71ecccb328795bc32dd9e1f1a1d6cc2bc691c3..fe265a35d259bc7341b9ca37126e1868
  
  Invented data only: made-up claim ids (ZZ00T...), payers (TESTCARE HEALTH, OTHERPLAN HEALTH), members, names and amounts
  (tests/test_selfcheck.py's builders). Every test runs on the server's file store, the compact store of the serverless host
-@@ -26,7 +27,7 @@ import pytest
+@@ -26,7 +27,7 @@
  sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
  
  from remitwatch import selfcheck as sc  # noqa: E402
@@ -205,7 +205,7 @@ index bd71ecccb328795bc32dd9e1f1a1d6cc2bc691c3..fe265a35d259bc7341b9ca37126e1868
  from tests.test_selfcheck import add_item, ema_line, payment, remit  # noqa: E402
  
  SVC_DAY, PAID_ON, TAKEN_ON, ON = "2026-03-02", "2026-03-10", "2026-05-01", "2026-06-01"
-@@ -553,3 +554,137 @@ def test_a_supplements_answer_under_another_key_is_never_the_services_price(kind
+@@ -553,3 +554,137 @@
      kind.reopen()
      audit(kind.conn, ON)
      assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == want

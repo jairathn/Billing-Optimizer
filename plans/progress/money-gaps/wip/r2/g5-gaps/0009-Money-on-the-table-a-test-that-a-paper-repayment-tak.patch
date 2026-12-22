@@ -23,7 +23,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index fe265a35d259bc7341b9ca37126e186886fb79a4..74baab6e9e130a8fd58a85fdb49a0418e97709fe 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -688,3 +688,20 @@ def test_a_takeback_paid_again_on_paper_is_listed_while_its_item_stays_open(kind
+@@ -688,3 +688,20 @@
      kind.reopen()
      audit(kind.conn, ON)
      assert takeback_rows(kind.conn) == ([] if cents is None else [("listed", "ZZ00T0191|2026-03-02|99213", cents, "F-paper")])

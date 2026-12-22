@@ -19,7 +19,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index c46a0075aebda05e2e882b3b4d0d6a6d00379a09..22d4f9b0d5320882533136d47f546c5c43bda17c 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -15913,6 +15913,9 @@ class Detector:
+@@ -15913,6 +15913,9 @@
                  continue
              share = ", ".join(w for rc, w in (("1", "deductible"), ("2", "coinsurance"), ("3", "copay"))
                                if any(g == "PR" and c == rc for g, c, _a in self.adj.get(l["line_key"], [])))
@@ -33,7 +33,7 @@ diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_p
 index c0f7de787c4e12906dcd6abc32389b90429c0378..663fbb7454e45d8bc6d23d4eed921b41782ff504 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -14,6 +14,7 @@ test's name), each turned into the behaviour the rules have now:
+@@ -14,6 +14,7 @@
    line is the one on which EMA posted this 835's own payment (its check, date, code and amount, under the patient's keyed
    name where EMA's row has one); for a crossover that names no carrier and whose payment no posting shows, the patient's
    one EMA line of the date and code.
@@ -41,7 +41,7 @@ index c0f7de787c4e12906dcd6abc32389b90429c0378..663fbb7454e45d8bc6d23d4eed921b41
  
  Every row is invented (tests/ema_fixtures.py, the builders of tests/test_ema_wiring.py): ZZ00T bills, invented checks,
  payers and patients. EMA's reports go through the real readers and the posting ledger, the Detector runs as the cycle
-@@ -841,3 +842,30 @@ def test_OB6_the_patients_own_other_claim_under_another_payer_does_not_hide_medi
+@@ -841,3 +842,30 @@
      kk = dict(patient=2, primary=P["bcbs"])
      _crossed_no_carrier(w, check="PAPER-10", extra=[charge(F.link_no(18), **kk)])
      assert [x[4:] for x in w.snb()] == [(1800, "99213", F.link_no(10))], w.snb()

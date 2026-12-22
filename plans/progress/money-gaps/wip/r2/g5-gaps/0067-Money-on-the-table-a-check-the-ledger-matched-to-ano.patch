@@ -38,7 +38,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index a2f316d91b2a66f4984e86a07f3fe85377fe640d..b64617a223460b5fa40e4ce141da1912a6aaa055 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7181,8 +7181,9 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7181,8 +7181,9 @@
      for EMA's, compared by company where the two can spell a product apart: ema_checks._family), so a number another
      payer used is another check; EMA's money under the number goes to the 835 the ledger matched it to (its trace_key,
      or C1's pair), else to the check of its own payer group, else to the number's only check. A number two payer groups'
@@ -50,7 +50,7 @@ index a2f316d91b2a66f4984e86a07f3fe85377fe640d..b64617a223460b5fa40e4ce141da1912
      Production's first posting (`lo`) that no EMA check names is left out (the audit counts it unchecked: it may be an old
      payment under a number the payer used again), unless an 835 of the check that stays was paid the same day (one check
      split over two 835s). A remittance that moved no money (`info`, NP8 (3)) is no part of any check: what it reports paid
-@@ -7236,18 +7237,24 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7236,18 +7237,24 @@
              days = {day for tk, day in ms if day >= lo or tk in named or tk in want}
              members[k] = [(tk, day) for tk, day in ms if day in days]
      # a number two payer groups' 835s carry, under which an EMA check names a group neither has (say the company's Medicare
@@ -84,7 +84,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index 8831731810a705799085c79f83636e0213cf7d00..ce8eeeca453b4251e1460cafb3e0925f908c34bb 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -6,8 +6,9 @@ each fixed in the audit's own rule (never detection's code):
+@@ -6,8 +6,9 @@
  - NP7: a check is one payer's. Its 835s and EMA's money under its number are keyed by the number and the payer group, so a
    number another payer used is another check; an 835 paid before Production's first posting that no EMA check names is
    left out (the audit counts it unchecked), unless another 835 of the check was paid the same day (one check split in two).
@@ -96,7 +96,7 @@ index 8831731810a705799085c79f83636e0213cf7d00..ce8eeeca453b4251e1460cafb3e0925f
  - NP12: a check is posted in full only within $1 (or over), never within C4's 0.5% share: a large check's short line goes
    to the posted-elsewhere note only up to what EMA posted over the 835 on the check's other bills; the rest stays a line.
    A payment with no link the audit trusts has its own fee read as C4 reads it: a shortfall no larger than the fee (and
-@@ -372,16 +373,22 @@ def test_np7_a_payment_the_audit_judges_is_never_left_out_of_its_check(kind):
+@@ -372,16 +373,22 @@
      assert checks == {("PAPER0957", "=testcare health"): {"paid": 9000, "posted": 0, "short": 9000, "cap": 9000, "full": False}}
  
  
@@ -124,7 +124,7 @@ index 8831731810a705799085c79f83636e0213cf7d00..ce8eeeca453b4251e1460cafb3e0925f
  
  
  def two_payers_ema_names_neither(s, rows, pcns, *, ema_payer="Blue Cross Test Medicare Advantage"):
-@@ -417,6 +424,48 @@ def test_np7_a_number_two_payers_used_whose_ema_check_names_neither_keeps_the_mo
+@@ -417,6 +424,48 @@
      assert o["gaps"] == [gap(24, 7000, reason)] and not moved(o)[0], (o["gaps"], o["elsewhere"])
  
  

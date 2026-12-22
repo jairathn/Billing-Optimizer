@@ -29,7 +29,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 602fadddce5f4a7f0d81dd19eb61db5e6602248c..3c4168e10de4fdef4fb1c6d2595ec30769c0d4b4 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -637,24 +637,26 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -637,24 +637,26 @@
  - Every payment inside the span Production covers. That is the last 365 days, or from Production's first posting when
    the report reaches back further, never before Jan 1, 2025 (the same population the weekly self-audit measures). A
    payment paid before Production's first posting is not judged: EMA may have posted it before the report starts.
@@ -77,7 +77,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index b8949baf02a6ac03f9e0ef21c26cc355972a6eca..15af76418c73a72a551c2a0efc40d812c619cf0c 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1382,8 +1382,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1382,8 +1382,9 @@
      # a check number several standing 835s carry (NP2): EMA's checks of the number are each payment's only as far as they
      # are of its payer, and one payer's 835s under one number are one check, judged claim by claim
      own, splits = _shared_numbers(conn, rows, _earlier_under(conn, rows, since))
@@ -88,7 +88,7 @@ index b8949baf02a6ac03f9e0ef21c26cc355972a6eca..15af76418c73a72a551c2a0efc40d812
      shared_done: list[str] = []         # the payments of a shared number EMA holds in full: an item listed before leaves on purpose
      diffs = []
      for tk, paid_on, grp, kind, payer, paid, deposit, trace, ema, zero_only, unmatched, informational, _ckey in rows:
-@@ -1557,7 +1558,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1557,7 +1558,7 @@
      # claims, bonus_on_claims)
      judged = _claims_unposted(conn, [d for d in diffs if d["diff"] > 0 or d.get("bonus_maybe")], taken, fees,
                                own_checks={d["tk"]: d["own"] for d in diffs if d.get("own") is not None},
@@ -97,7 +97,7 @@ index b8949baf02a6ac03f9e0ef21c26cc355972a6eca..15af76418c73a72a551c2a0efc40d812
      # a payer's bonus EMA may hold on a claim ('maybe'): a claim, or the claims together, holding the bonus beyond what the
      # payment left on them under its check, or on the lines it paid there (bonus_on_claims; when EMA holds more under the
      # check than its claims paid, the claims together holding the bonus and at most what the check's own claims lack
-@@ -2778,7 +2779,7 @@ def payment_shortfalls(conn: sqlite3.Connection, payments: Sequence[dict], taken
+@@ -2778,7 +2779,7 @@
  
  def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | None = None,
                       fees: dict[str, int] | None = None, own_checks: dict[str, dict] | None = None,
@@ -106,7 +106,7 @@ index b8949baf02a6ac03f9e0ef21c26cc355972a6eca..15af76418c73a72a551c2a0efc40d812
      """K8 (the review of 2026-12-01: 18 payments EMA had posted, or nobody had to post, were listed to post): each 835
      payment judged claim by claim, never as one sum. EMA's claims map to bills, so the payment's claims are taken bill by
      bill (the claim id less its submission suffix).
-@@ -2806,7 +2807,9 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -2806,7 +2807,9 @@
      payment's own checks in place of those the ledger gave its trace: a number other 835s carry too (C1's paired checks
      stay its). One with bills is another payer's check, the payment's own on those bills only.
      `leave` ({transaction key: claim keys}): claims never judged here, as another 835 of the payer carries their money
@@ -117,7 +117,7 @@ index b8949baf02a6ac03f9e0ef21c26cc355972a6eca..15af76418c73a72a551c2a0efc40d812
      Returns {transaction key: {'missing', 'kept', 'paid', 'taken_back', 'under_check', 'elsewhere', 'twice', 'fee', 'copy',
      'bonus', 'credited', 'claims', 'claims_missing', 'unfiled' and 'unfiled_tks' where any, 'missing_claims' and
      'over_claims' where any (_missing_claim), 'own_overs' where any (what of the over claims' excess sits on the lines
-@@ -3132,6 +3135,15 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3132,6 +3135,15 @@
                  continue
              if kept <= 0:
                  continue
@@ -137,7 +137,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index ce735e75ee25e0a0073d87f179e08ef119b8c468..7253e3e28e44e438f0e612f56618b546819ff925 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -9,7 +9,8 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -9,7 +9,8 @@
    NP2   One check number carried by several standing 835s. EMA's check of the number is given to one of them (the
          ledger's trace_key), and C4 skipped every other one as "matched by a key no EMA check carries": a payer's check
          split over two 835s, or another payer's 835 under the same paper number, was on no list. One payer's 835s under
@@ -147,7 +147,7 @@ index ce735e75ee25e0a0073d87f179e08ef119b8c468..7253e3e28e44e438f0e612f56618b546
    NP10  An 835 with no trace number: C4 never read it. It is now judged by its claims: listed when a claim EMA has a
          claim for lacks the money, counted (never listed) where no EMA claim is on file; copies of one such remittance
          are one payment.
-@@ -42,6 +43,12 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -42,6 +43,12 @@
          again a day later, or an earlier version beside a fuller one, was listed twice, or read as the payer paying
          twice. A claim another 835 of the payer processed the same within 7 days is now the same money: a remittance with
          no trace is judged on its other claims only, and not at all when it has none.
@@ -160,7 +160,7 @@ index ce735e75ee25e0a0073d87f179e08ef119b8c468..7253e3e28e44e438f0e612f56618b546
  
  Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
  (the server's file store and the serverless compact image) run the same detection.
-@@ -538,6 +545,29 @@ def test_a_second_payers_share_ema_posted_under_another_number_is_posted_whateve
+@@ -538,6 +545,29 @@
      assert said(store, a) == [] and said(store, b) == []
  
  

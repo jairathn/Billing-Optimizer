@@ -36,7 +36,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index adcaf8e98d9d04506716b7b3780f7470d1bc3ef8..f6048230662071ad7cd6e8c1c076ab35ac1123c1 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -213,6 +213,19 @@ with how many claims and how many dollars), when nothing answers it:
+@@ -213,6 +213,19 @@
    posted that day). A $0 row with no reason, no allowed amount and no adjustment is no answer: a batch check can list a
    claim it does not pay. Such a claim stays listed, and its item says EMA shows that row.
  
@@ -60,7 +60,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..6d72d37347e3d79d64e6adfdaf4f0bc930076151 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -10436,6 +10436,13 @@ class Detector:
+@@ -10436,6 +10436,13 @@
          claim a bridge found, EMA's patient, the patient its 837 names); a member id's one remitted name stands in only when
          none of that names anyone (an 837 read before x12_837.READ_VERSION 2), as in the before-send bridge: a subscriber's
          id covers the family, and a dependent never remitted takes the subscriber's name there (catch-up review A-4).
@@ -74,7 +74,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..6d72d37347e3d79d64e6adfdaf4f0bc9
          cds: [{'pcn', 'b', 'items', 'sent', 'after', 'grp', 'ema_payer', 'secondary', 'k'?, 'ema_patients'?}]. {claim id:
          the services left unanswered} ([] when it is answered)."""
          who = self._ema_step(step + "_patient_keys", self._who, cds, answers) or {}
-@@ -10445,11 +10452,28 @@ class Detector:
+@@ -10445,11 +10452,28 @@
              for cd in cds if cd.get("secondary")]) or set()
          by_patient = self._ema_step(step + "_by_patient", self._ema_by_patient, cds, answers, keys_of) or {}
          by_name = self._ema_step(step + "_by_name", self._answered_by_name, cds, keys_of) or {}
@@ -104,7 +104,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..6d72d37347e3d79d64e6adfdaf4f0bc9
                  continue
              if a.get("second_payer"):
                  # found through its EMA claim's second payer: only that payer's own postings answer it (claim_answers), never
-@@ -11934,6 +11958,9 @@ class Detector:
+@@ -11934,6 +11958,9 @@
              ev["not_pursued"] = left        # the owner's rule for a code from every payer: its lines, left out of this claim
          if cd.get("ema_bare_zero"):
              ev["ema_bare_zero"] = cd["ema_bare_zero"]       # the $0 row on a check EMA shows, which is no answer
@@ -114,7 +114,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..6d72d37347e3d79d64e6adfdaf4f0bc9
          if cd.get("no_era"):
              # its payer's claims never get an ERA (the 837 pass's judgment, meta feed:no_era_837): its answer can reach
              # RemitWatch only through EMA's postings, so a figure no posting confirms is the payer's rate, never its answer
-@@ -12172,6 +12199,8 @@ class Detector:
+@@ -12172,6 +12199,8 @@
              said = f" (EMA: {status})" if gave_up else ""
              waited = (f"the primary payer's remittance is missing ({sec_payer} denied it as primary, another payer covers it first, "
                        f"then answered as secondary){said}: {label}" if cob and sec else
@@ -123,7 +123,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..6d72d37347e3d79d64e6adfdaf4f0bc9
                        f"no answer from {grp} in {ev['days_waiting']} days{other}{said}: {label}")
              if cd["basis"] == SENT_837:
                  # the 837 shows the day it went out: sent again since the exports' date, or (still in EMA's print batch)
-@@ -12204,6 +12233,9 @@ class Detector:
+@@ -12204,6 +12233,9 @@
              f["written_off_cents"] = min(expected, owed) if expected else owed
              f["written_off_on"] = (k["status_at"][0] or "")[:10] or None
          hints = []
@@ -133,7 +133,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..6d72d37347e3d79d64e6adfdaf4f0bc9
          if sec and cob:
              hints.append(f"{sec_payer} denied this claim as the primary payer on {cob['denied_on']} (another payer covers it first: "
                           f"{cob['reason']}) and processed it as secondary on {sec_on}, "
-@@ -14464,6 +14496,11 @@ class Detector:
+@@ -14464,6 +14496,11 @@
              a = answers.get(cd["pcn"]) or {}
              ne = no_era.get(cd.get("no_era") or "")
              left = rule.get(cd["pcn"], cd["items"])
@@ -145,7 +145,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..6d72d37347e3d79d64e6adfdaf4f0bc9
              if not left:
                  self.ema_counts["837_answered_in_ema"] += 1
                  # EMA shows it answered: an item an earlier run listed (before the bridge found its EMA claim, or before the
-@@ -14475,6 +14512,8 @@ class Detector:
+@@ -14475,6 +14512,8 @@
                  continue
              if len(left) < len(cd["items"]):
                  cd = dict(cd, items=left)      # the services EMA shows answered for this patient leave the item
@@ -154,7 +154,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..6d72d37347e3d79d64e6adfdaf4f0bc9
              # the claim's newest status: by its claim id, else by the EMA claim it was matched to. A claim found through its
              # EMA claim's second payer takes only its own: EMA's claim's status is its first payer's (gapfix G6)
              st = statuses.get(cd["pcn"]) or (statuses.get(a["link"]) if a.get("link") is not None and not a.get("second_payer")
-@@ -15397,6 +15436,11 @@ class Detector:
+@@ -15397,6 +15436,11 @@
          for cd in cds:
              a = answers.get(cd["pcn"]) or {}
              items = rule.get(cd["pcn"], cd["items"])
@@ -166,7 +166,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..6d72d37347e3d79d64e6adfdaf4f0bc9
              if not items:
                  if not (cd.get("unsent") and paid_dup.get(cd["pcn"])):
                      self.ema_counts["export_answered_in_ema"] += 1
-@@ -16151,7 +16195,8 @@ class Detector:
+@@ -16151,7 +16195,8 @@
              cid = claim.get("patient_control_number")
              cds.append({"pcn": key, "b": bill_of(cid) if cid else None, "items": items, "sent": first or "",
                          "after": (first or None) if p["signal"] == "REJECTED_PRE_PAYER" else None,
@@ -176,7 +176,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..6d72d37347e3d79d64e6adfdaf4f0bc9
              answers[key] = {"answered": False, "how": None, "on": None, "paid_cents": 0, "link": lk, "bridge": "report"}
          if not cds:
              return protos
-@@ -16199,6 +16244,14 @@ class Detector:
+@@ -16199,6 +16244,14 @@
                  stakes.retire_answered_rejections(self)     # guard JLM (C14): a claim its payer answered on an 835 all the same
              held_protos = [p for p in protos if p.get("held")]
              protos = [p for p in protos if not p.get("held")]
@@ -191,7 +191,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..6d72d37347e3d79d64e6adfdaf4f0bc9
              if name != "not_sent" and protos:
                  # the one answered rule every never-answered claim meets; should it fail, every claim stays listed
                  kept = self._ema_step(name + "_answered", self._protos_answered, name, protos)
-@@ -16267,7 +16320,10 @@ class Detector:
+@@ -16267,7 +16320,10 @@
      def _listed_before(self, p: dict) -> bool:
          """Whether the item a report check's proto makes is on record from an earlier run, open and not stale (the store
          holds the earlier run's items until this run saves)."""
@@ -207,7 +207,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 1966163c2c64f5e6ffa731595f47ecb72f3c4d2f..9bca329b77276d7dc9d8bbceeccc0c22ce0fb697 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -3649,12 +3649,82 @@ def _routine_sql() -> str:
+@@ -3649,12 +3649,82 @@
      return ",".join(f"'{c}'" for c in ROUTINE_CLASSES)
  
  
@@ -291,7 +291,7 @@ index 1966163c2c64f5e6ffa731595f47ecb72f3c4d2f..9bca329b77276d7dc9d8bbceeccc0c22
      of the not-sent, rejected or voided classes; its bill has no 835 claim (by the map, or by an 835 line for its patient,
      date, code and part of the service); it is due (first charge posting + the longer of NO_ANSWER_DAYS and the group's p95
      from charge to first answer) by Production's as_of; Production is at most 14 days old and the payer group has an EMA
-@@ -3676,13 +3746,13 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3676,13 +3746,13 @@
      rows = conn.execute(f"""SELECT link, MIN(svc), MIN(first_charge_posted), SUM(COALESCE(charges, 0)), SUM(COALESCE(balance, 0)),
                                    SUM(COALESCE(ins_answer_rows, 0)), MAX(COALESCE(flags, 0) & 17), MAX(payer_group), MAX(payer_kind),
                                    MAX(primary_payer), MAX(COALESCE(facility, 0)), MAX(bill), MAX(name_key),
@@ -308,7 +308,7 @@ index 1966163c2c64f5e6ffa731595f47ecb72f3c4d2f..9bca329b77276d7dc9d8bbceeccc0c22
          if not ins_chg:
              continue
          p95 = int(_by_group(tat, grp, {}).get("charge_p95") or DEFAULT_TURNAROUND) if tat else DEFAULT_TURNAROUND
-@@ -3693,7 +3763,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3693,7 +3763,8 @@
          if not lp or lp < (_add(prod, -30) or ""):
              continue
          cands.append({"link": lk, "svc": svc0, "fc": fc, "charges": charges, "balance": bal, "group": grp or "Unknown",
@@ -318,7 +318,7 @@ index 1966163c2c64f5e6ffa731595f47ecb72f3c4d2f..9bca329b77276d7dc9d8bbceeccc0c22
      if not cands:
          return []
      statuses = claim_statuses(conn, links=[c["link"] for c in cands])
-@@ -3703,9 +3774,12 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3703,9 +3774,12 @@
          cls = st.get("class")
          if cls == "void":
              continue
@@ -334,7 +334,7 @@ index 1966163c2c64f5e6ffa731595f47ecb72f3c4d2f..9bca329b77276d7dc9d8bbceeccc0c22
              # NA7: EMA last called it Rejected, or never sent, longer ago than either check reads a status: no report since
              # shows it again. As far as EMA shows it never reached the payer, so there is no answer to wait for: listed as
              # never answered from the day those checks let it go, with what EMA last called it
-@@ -3714,7 +3788,15 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3714,7 +3788,15 @@
          elif c["due"] > prod:
              continue
          kept.append(c)
@@ -351,7 +351,7 @@ index 1966163c2c64f5e6ffa731595f47ecb72f3c4d2f..9bca329b77276d7dc9d8bbceeccc0c22
      # the claim's lines, and whether an 835 answered its bill or its patient-day-codes
      lines: dict[int, list] = defaultdict(list)
      for part in _chunks([c["link"] for c in cands]):
-@@ -3723,6 +3805,15 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3723,6 +3805,15 @@
                                                              WHERE link IN (SELECT link FROM temp.ec_ul) ORDER BY svc, cpt"""):
              lines[lk].append((svc, cpt, chg or 0, units, nk))
      _drop(conn, "ec_ul")
@@ -367,7 +367,7 @@ index 1966163c2c64f5e6ffa731595f47ecb72f3c4d2f..9bca329b77276d7dc9d8bbceeccc0c22
      bills835 = _bills_with_835(conn, {c["bill"] for c in cands if c["bill"]})
      keys = {(ln[4], ln[0], ln[1]) for c in cands for ln in lines[c["link"]] if ln[4] is not None}
      seen835 = _name_day_codes_835(conn, keys, with_parts=True)
-@@ -3783,7 +3874,10 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3783,7 +3874,10 @@
                       f"acceptance report). The date shown runs the payer's appeal window past that limit ({ap['label']}), not "
                       "confirmed for a claim the payer never answered")
          soon = bool(file_by) and file_by <= (_add(t, 30) or "")
@@ -378,7 +378,7 @@ index 1966163c2c64f5e6ffa731595f47ecb72f3c4d2f..9bca329b77276d7dc9d8bbceeccc0c22
                   f"Charged {c['fc']}, no answer from {grp} in {waited} days: {label}")
          if c["facility"]:
              title = "ASC facility claim: " + title
-@@ -3792,11 +3886,15 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3792,11 +3886,15 @@
              hint = (f"EMA last called this claim {word} on {on}, and no report since shows it sent again or answered: read why in "
                      f"EMA (the claim's history, or the clearinghouse report), look it up on the payer's portal, and if it is not on "
                      f"file fix it and send it as a new claim" + (f". {note}" if note else ""))
@@ -394,7 +394,7 @@ index 1966163c2c64f5e6ffa731595f47ecb72f3c4d2f..9bca329b77276d7dc9d8bbceeccc0c22
          out.append(_proto(
              "NO_ANSWER", "denial", "high" if soon else "medium", "review", title, id_signal="EMA_OPEN_CLAIM",
              key_parts=(cid or f"link:{lk}",),
-@@ -3812,6 +3910,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3812,6 +3910,8 @@
              hint=hint, link=lk, heir_keys=[("EMA_OPEN_CLAIM", f"link:{lk}")] if cid else []))
          if held:
              out[-1]["held"] = True      # another pass lists this claim: never emitted, it only carries an older charge
@@ -407,7 +407,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index d84e2b4af3c4a8d41ad76593e9178a835657f4be..4c7cf33efb5f1a12bcc39fccf3b26ffb85716183 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -4578,6 +4578,18 @@ def _call_step(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today: str
+@@ -4578,6 +4578,18 @@
          return (f"EMA last called this claim {word} on {on}, and no report since shows it sent again or answered: check {_poss(grp)} "
                  "portal for it, and if it is not on file, fix it and send it as a new claim." + _send_by_words(ev, grp, filing, today),
                  steps, "A/R follow-up biller")
@@ -453,7 +453,7 @@ index a46e48013fd3444c05d6a1b15442768044af98d3..980975eb03c48d6513e982baf33f5728
  Every patient, claim, EMA claim number, check, date and amount here is invented (tests/ema_fixtures.py, the builders of
  tests/test_ema_wiring.py and tests/test_837_sends.py).
  """
-@@ -225,3 +234,296 @@ def test_NA7_an_old_rejected_status_never_waits_for_the_payers_usual_answer_time
+@@ -225,3 +234,296 @@
      assert ev["status_as_of"] == "2026-05-10" and ev["answer_due"] == "2026-05-25", ev
      lg.close()
      s.close()

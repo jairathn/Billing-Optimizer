@@ -34,7 +34,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index d19833b8daee8d94d3ed9fb378053dbbcc6e35da..3c51360337d4c85ceacc5f8640f3993141d53c85 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1643,11 +1643,12 @@ dropped.
+@@ -1643,11 +1643,12 @@
    EMA's charge postings show that, never its status alone. Where EMA entered the claim again and moved the first payer's
    payment to it (the same patient, date and code, or the code the payer paid), the new claim's share is counted, once,
    by the voided claim's remittance, and the item on that remittance holds it.
@@ -54,7 +54,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 238e5c1d492a792f5bc8699b64988590a0d46a3c..cc7e776bf1457d43a48e7d5b39b7122a4bac57a3 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -10356,6 +10356,13 @@ def _own_payments(ans: list, own_group: Any, own_kind: Any) -> list[tuple]:
+@@ -10356,6 +10356,13 @@
      return [(d, sh, d >= back) for d, sh in paid]
  
  
@@ -68,7 +68,7 @@ index 238e5c1d492a792f5bc8699b64988590a0d46a3c..cc7e776bf1457d43a48e7d5b39b7122a
  def _put_on_patient(ans: list, own_group: Any, own_kind: Any) -> tuple[str, int] | None:
      """(the day, the share) of the first payer's newest answer of a service it paid nothing on (_first_paid_on found no payment):
      more than $1 put on the patient (a deductible, a coinsurance or a copay; _Facts.second_answers' share), and no reversal
-@@ -10536,11 +10543,13 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -10536,11 +10543,13 @@
      share, whatever its 835 left (_voided_line, as the write-off rule reads one: N1 of the review of part B); where EMA
      entered the claim again, the live line is read by the voided one's 835 answers and held by its items
      (_entered_again), so one share is counted once. Another payer group's answer on or after the first payer's
@@ -87,7 +87,7 @@ index 238e5c1d492a792f5bc8699b64988590a0d46a3c..cc7e776bf1457d43a48e7d5b39b7122a
      A service the first payer paid nothing on and put on the patient (a deductible) is no line, and no list holds it: the
      second payers paid well under half of such shares where they were asked, so whether to list them is the owner's to say.
      Where nobody asked and nothing else settles it, it is counted apart in the row with what is left of it (on_patient)."""
-@@ -10588,11 +10597,11 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -10588,11 +10597,11 @@
          # EMA closed the line at $1 or less with the share still the second payer's (other finding 5): EMA wrote the share
          # off, as detection reads it ('EMA wrote the share off': the share less what the patient paid, never capped by a
          # balance EMA wrote off). Read from the 835s only: with no 835 answer there is no share to name
@@ -101,7 +101,7 @@ index 238e5c1d492a792f5bc8699b64988590a0d46a3c..cc7e776bf1457d43a48e7d5b39b7122a
          # the day the first payer paid the service, the one day both waits and the second payer's limit count from, as
          # detection counts them from the first payer's remittance that left the share: its newest own 835 payment that
          # left more than $1 of it and still stands, else its newest own payment (_first_paid_on; a check EMA never posted
-@@ -10615,20 +10624,22 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -10615,20 +10624,22 @@
                  for (who,) in conn.execute("""SELECT DISTINCT payer FROM ema_line_reasons WHERE link = ? AND svc = ? AND cpt = ?
                                                AND COALESCE(grp, '') NOT IN ('', 'PR') AND payer IS NOT NULL""", (link, key[1], key[2]))):
              continue
@@ -136,7 +136,7 @@ index 238e5c1d492a792f5bc8699b64988590a0d46a3c..cc7e776bf1457d43a48e7d5b39b7122a
          if e["persons"] and _paid_for_person(conn, e["persons"], e["links"], key, own_group, own_kind, paid_on):
              # the second payer paid the service on another of the patient's EMA claims (SB11, OB4; SB20: the payment the
              # item a person billed closed on), as detection reads one: answered
-@@ -10682,7 +10693,8 @@ def _cov_secondary(facts: _Facts, idx: dict) -> list[dict]:
+@@ -10682,7 +10693,8 @@
                  # payer's write-down is no second payer's money; a refund to the patient pays none of it), and $1 or less
                  # is no second payer's money (detection makes no item of it). The patient's payment pays the patient's
                  # share, never the 209 money a next payer may owe
@@ -150,7 +150,7 @@ diff --git a/tests/test_audit_same_money.py b/tests/test_audit_same_money.py
 index a8f82169cf02e68e226fea9da5d777e06672d151..dddb2c97442ef2a0382e429b75424fc816b59e60 100644
 --- a/tests/test_audit_same_money.py
 +++ b/tests/test_audit_same_money.py
-@@ -6,6 +6,9 @@ detection's item for it is worth. The release review found where the two differe
+@@ -6,6 +6,9 @@
    one of its EMA claims was voided, so the claim that stands, its balance open and never answered, was in no figure.
  - H25: the first payer first answered as the second payer (CO-22), then paid as the first and left a share. The rule for a
    second payer never billed read the first payer's own earlier answer as the second payer's, so the share was in no figure.
@@ -160,7 +160,7 @@ index a8f82169cf02e68e226fea9da5d777e06672d151..dddb2c97442ef2a0382e429b75424fc8
  - H19, H20: the first payer's payment is known to EMA alone. The audit counted all of EMA's balance as the second payer's
    share, where detection's item is worth no more than the first payer's allowed amount leaves, and counted a balance of
    cents as a line.
-@@ -209,6 +212,73 @@ def test_another_payers_answer_as_second_still_answers_the_share(w):
+@@ -209,6 +212,73 @@
      assert _shares(w) == [] and _audited(w, "2026-05-25") == [], lines(w.conn)
  
  

@@ -27,7 +27,7 @@ diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
 index c8f8b4a9d57f9fa0d3af4355988ed7690b42f024..7d66b156fc18bc7b816298dc087de80962f20a6e 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -32,7 +32,7 @@ The office state of a visit (`Detector._office_state`, used by a payer's PA and
+@@ -32,7 +32,7 @@
  - Multiple procedures: each payer's own routine allowance for the second and for later same-day procedures is learned from its remittances (snapped to 100, 75, 50 or 25 percent). A payer whose routine is below the standard 50 percent gets one contract-level finding instead of hundreds of line findings. A denied procedure is ranked among its day's procedures (`detect._unpaid_rank`): its claim's other lines, the payer's standing payments on the other part of a claim it split (MA15, `_split_halves`: the same claim id answered on claims of their own), and the patient's other bills that day by the same clinician to the same payer group. The units rule (`archive_rules.units_split`) never sizes a denied unit above that.
  - A line paid short once on a claim whose other line a routine-rate review lists (`Detector._second_schedule_lines`, after the routine-rate pass), where something shows the payer priced it on that lower schedule (`Detector._schedule_mark`: its share of its own rate is the review's, within two points; its code is allowed the same amount on another claim the review lists; or the payer takes sequestration, CO-253, on 90 percent of its other paid claims that year and neither the line's claim nor most of the review's carry it; else it stays a one-off), the one-off becomes a routine-rate review of its own code and amount (`SECOND_RATE`, the owner's work), its evidence naming the claim's review (`with_review`, kept by `_emit_pattern` on a worked review) and its step naming it (`story._with_review_words`; the claim's review names it back, `_companion_words`); the one-off leaves by its rule (`claim_on_second_schedule`). Not beside a review at the PA/NP 85 percent or a multiple-procedure half, nor for a one-off with an argument of its own (`Detector.OWN_ARGUMENT`), one a later payment closed or a person worked.
  - Expected amount for a downcoded line: the payer's usual rate for the billed code; where the payer has no baseline for that setting, the amount actually allowed scaled by the payer's office-setting ratio between the two codes.
@@ -40,7 +40,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 9a4e52c06f3a45c2270099f255bd2550bd6ba936..c28565a53538140efac1a30f067c974b4860c95d 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1642,7 +1642,7 @@ Every day (whoever works the claims):
+@@ -1642,7 +1642,7 @@
     A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
     A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
  4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. An item's row names the same kind of work as its list and count: a denial only EMA shows (no remittance on file) is sorted as a whole claim's denial is, by what it needs (a corrected claim, or the kind of work its reason names). About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
@@ -53,7 +53,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index de0ffd90dee9f0477021b16ac1218dabd5e394fd..bccfb140a75722547ed4fc8b6676aa0fca75820f 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -886,6 +886,11 @@ def is_surgical(code: str | None) -> bool:
+@@ -886,6 +886,11 @@
      return bool(code) and code in MPPR_CODES and code not in ADD_ON_CODES
  
  
@@ -65,7 +65,7 @@ index de0ffd90dee9f0477021b16ac1218dabd5e394fd..bccfb140a75722547ed4fc8b6676aa0f
  def answer_price(charge: int | None, adj) -> int | None:
      """The price a payer put on a line it answered with nothing paid, from that answer's own amounts (adjustments as
      (group, reason, cents)): the charge less its contractual reduction (CO-45) and its multiple-procedure cut (CO-59),
-@@ -894,9 +899,14 @@ def answer_price(charge: int | None, adj) -> int | None:
+@@ -894,9 +899,14 @@
      Reversing that denial pays that price, so an item is never worth more (the check of 11 Dec 2026: a radiation code the
      payer priced at its own fee and denied for authorization was listed at other plans' typical amount, a quarter above
      it, and a lesion's coding denial at the payer group's usual rate above the payer's price). Detection's denials and

@@ -29,7 +29,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 27c0eedb3fad293ad19b3238059c654769552221..33366a5a83047deaaaea76cabc719cf1b72a365d 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -793,11 +793,12 @@ dropped.
+@@ -793,11 +793,12 @@
    from a payer after the takeback, on a check no 835 on file carries (a paper check), count as paid again, the proof
    the takeback's own item closes on; a posting of an 835's check never counts twice. What the taking payer's new
    answer put on the patient (a deductible, a coinsurance or a copay) is the patient's to pay, and so is what another
@@ -51,7 +51,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index dc6faec58cd04717912de96d2171dcd1c89171d0..2be06acfaf480630acd78fa494241573b281c504 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7509,14 +7509,14 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7509,14 +7509,14 @@
      below it the item stays in Work now, and no other rule sees what is still owed: _takeback_settled, the review's
      takebacks-5). The share the taking payer's answers since the first takeback put on the patient (PR 1-3, net of the
      reversals' own: re-processed to a deductible or a coinsurance) is the patient's to pay, never the payer's, and so is
@@ -74,7 +74,7 @@ index dc6faec58cd04717912de96d2171dcd1c89171d0..2be06acfaf480630acd78fa494241573
      an answer that stands and denies the service, is the denial rule's line when that rule counted it sized by a usual
      amount (its window, its reading of EMA, the denial's items; detection makes no TAKEBACK beside the new answer), and
      one answered again onto the patient (PR-204, PR-96) is the patient's, counted apart (TB10: _redenied). Else worth
-@@ -7725,10 +7725,10 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7725,10 +7725,10 @@
          # takebacks-2), and so is UMR's new answer onto the deductible after Wausau's reversal took its payment (its
          # fourth review)
          moved = max(0, sum(r[12] for r in d["rows"] if r[1] >= d["first"] and _of_payers(r, takers)))
@@ -89,7 +89,7 @@ index dc6faec58cd04717912de96d2171dcd1c89171d0..2be06acfaf480630acd78fa494241573
          others = _others_onto_patient(d)
          if others:
              stand = {r[14] for r in _standing(d["rows"], why, paired)}
-@@ -7754,10 +7754,14 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7754,10 +7754,14 @@
  
  def _others_onto_patient(d: dict) -> list[tuple]:
      """Of a taken service's rows (as _cov_takebacks reads them), the answers of a payer other than the taking payer's (its
@@ -112,7 +112,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index d885f169703b15cf61772ee80d3a20d31037e367..341170b93b3d70bad007a70a6f27e77a0a15669a 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -2539,3 +2539,69 @@ def test_detection_and_the_audit_read_another_payers_first_answer_onto_the_deduc
+@@ -2539,3 +2539,69 @@
      w.remit([_answer_as(pcn, status, "223.65", "0.00", ded, "12", ctl="PC300C", patient="117.60")], "20260620", **UMR)
      assert _both_read(w) == want
      w.store.close()

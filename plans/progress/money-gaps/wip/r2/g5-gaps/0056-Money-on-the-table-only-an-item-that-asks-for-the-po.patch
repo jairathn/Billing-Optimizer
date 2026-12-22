@@ -29,7 +29,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index a6af7e8b4c794b26e9a2e3c13438db7bc0802364..0719e20f36919dde39731b5ca3cf977d3dae7dd8 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -4807,6 +4807,9 @@ LISTED_LINES_SIGNALS = ("EMA_DENIED",)
+@@ -4807,6 +4807,9 @@
  # lists their lines (line_keys) with a claim row for each, as detection keeps a worked one's claims with it (Detector.__init__).
  # (The owner's E/M-25 question lists visits billed with 25, which the short-payment rule never reads.)
  RATE_LINES_SIGNALS = ("SECOND_RATE", "OLD_FEE_SCHEDULE", "PROVIDER_RATE_GAP")
@@ -39,7 +39,7 @@ index a6af7e8b4c794b26e9a2e3c13438db7bc0802364..0719e20f36919dde39731b5ca3cf977d
  
  
  def _item_index(conn: sqlite3.Connection) -> dict:
-@@ -5010,16 +5013,28 @@ def _line_entries(idx: dict, ln: dict) -> list:
+@@ -5010,16 +5013,28 @@
      holds it, the items that name no code but are about the line: an unanswered claim's bill (a claim item), a denial's
      whole-claim denial of its bill, the owner's G2211 question of a G2211 denial's payer and year (its 'g2211': the payer
      group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence lists a short payment's
@@ -71,7 +71,7 @@ index a6af7e8b4c794b26e9a2e3c13438db7bc0802364..0719e20f36919dde39731b5ca3cf977d
      if cat == "unanswered_in_filing_limit":
          more = idx["bill"].get(parts[0]) or []
      elif cat in WHOLE_CLAIM_HELD:
-@@ -5029,9 +5044,6 @@ def _line_entries(idx: dict, ln: dict) -> list:
+@@ -5029,9 +5044,6 @@
              # a G2211 denied under its payer's G2211 policy: the owner's question for that payer and year holds it
              g = idx.get("g2211") or {}
              more = list(more) + list(g.get((who[0], who[1], parts[1][:4])) or []) + list(g.get((who[0], "*", parts[1][:4])) or [])
@@ -85,7 +85,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index a6002062f3c4d5e24977511e2a4a59ef8c1481bc..3e4f234d51d5c14eada07dc86464a1b876904f6f 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -8,6 +8,9 @@ each fixed in the audit's own rule (never detection's code):
+@@ -8,6 +8,9 @@
    left out (the audit counts it unchecked), unless another 835 of the check was paid the same day (one check split in two).
  - NP12: a check is posted in full only within $1 (or over), never within C4's 0.5% share: a large check's short line goes
    to the posted-elsewhere note only up to what EMA posted over the 835 on the check's other bills; the rest stays a line.
@@ -95,7 +95,7 @@ index a6002062f3c4d5e24977511e2a4a59ef8c1481bc..3e4f234d51d5c14eada07dc86464a1b8
  
  Each scenario builds a store with the builders of tests/test_guard_unposted_claims.py (835s written straight into the
  store, EMA's Production and A/R reports read by the real readers and the ledger), runs the real detection, then the weekly
-@@ -33,8 +36,8 @@ from remitwatch import selfcheck as sc  # noqa: E402
+@@ -33,8 +36,8 @@
  from remitwatch.store import Store  # noqa: E402
  from tests import ema_fixtures as F  # noqa: E402
  import tests.test_guard_unposted_claims as G  # noqa: E402
@@ -106,7 +106,7 @@ index a6002062f3c4d5e24977511e2a4a59ef8c1481bc..3e4f234d51d5c14eada07dc86464a1b8
  
  D = dt.date
  TODAY = "2026-05-03"
-@@ -414,3 +417,118 @@ def test_np12_the_payments_own_fee_explains_what_the_big_check_is_short_by(world
+@@ -414,3 +417,118 @@
      explains it (the payment's own fee), never money to post nor a posting to move."""
      o = one_run(world, monkeypatch, lambda s, r, p: big_check(s, r, p, fee=40))
      assert o["gaps"] == [] and not moved(o)[0] and o["row"].get("explained_cents") == 4000

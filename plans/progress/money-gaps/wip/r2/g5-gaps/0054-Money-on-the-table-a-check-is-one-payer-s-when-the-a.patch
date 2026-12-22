@@ -32,7 +32,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index c9c434b0f26b8cb8a837679b465275ecc847a380..b68b14cbf1aefe477ab407fa6b22b7f984014ad5 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6578,7 +6578,7 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6578,7 +6578,7 @@
                                                "pay_by": dict(by_tk)}))
      if np_bills or checked:
          lines += _bill_postings(facts, idx, np_bills, set(unposted), checked, recent, recent_by_bill, lo, cut, early)
@@ -41,7 +41,7 @@ index c9c434b0f26b8cb8a837679b465275ecc847a380..b68b14cbf1aefe477ab407fa6b22b7f9
  
  
  PAID_STATUSES = frozenset({"1", "2", "3", "19", "20", "21", "22"})     # the claim statuses whose lines carry a payer's money
-@@ -6946,7 +6946,8 @@ def _post_line(idx: dict, b: str, sc: tuple, s: dict, np_cents: int, ck_cents: i
+@@ -6946,7 +6946,8 @@
                              "pay_by": dict(pay_by)})
  
  
@@ -51,7 +51,7 @@ index c9c434b0f26b8cb8a837679b465275ecc847a380..b68b14cbf1aefe477ab407fa6b22b7f9
      """The checks the 835 payments `tks` came on, each judged whole, as detection's own check of unposted payments (ema_checks
      C4) judges a payment: what the 835's claims under the check's number paid (CLP04, every remittance of that number not
      superseded) against EMA's insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1
-@@ -6956,29 +6957,70 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
+@@ -6956,29 +6957,70 @@
      (C4's own claim-by-claim reading, ema_checks.payment_shortfalls: taken back since, the payer's newer word, a recoupment
      of another claim, money posted under another number, a payment made twice, the payment's own fee), read for a payment
      whose every bill has an EMA claim on file (the claim-link map C4 reads: without it C4 sees nothing of EMA's side, and
@@ -136,7 +136,7 @@ index c9c434b0f26b8cb8a837679b465275ecc847a380..b68b14cbf1aefe477ab407fa6b22b7f9
      paid: dict[str, int] = defaultdict(int)
      bills_of: dict[str, set] = defaultdict(set)
      conn.execute("DROP TABLE IF EXISTS temp.sc_wc")
-@@ -6991,14 +7033,19 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
+@@ -6991,14 +7033,19 @@
              bills_of[tk].add(er.bill_of_claim(pcn) if pcn else "")
      finally:
          conn.execute("DROP TABLE IF EXISTS temp.sc_wc")
@@ -164,7 +164,7 @@ index c9c434b0f26b8cb8a837679b465275ecc847a380..b68b14cbf1aefe477ab407fa6b22b7f9
                  posted[k] += int(ins or 0)
      for k, ms in members.items():
          p = sum(paid.get(tk, 0) for tk, _d in ms)
-@@ -7035,7 +7082,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str]) -> tuple[dict[st
+@@ -7035,7 +7082,7 @@
      return out_tk, checks
  
  
@@ -173,7 +173,7 @@ index c9c434b0f26b8cb8a837679b465275ecc847a380..b68b14cbf1aefe477ab407fa6b22b7f9
      """The money to post judged by whole check (_whole_checks), as C4 judges it: a line's money is money to post only as far
      as the checks that paid it (its 'pay_by': what each payment paid the line's service) are short after what their claims
      explain. Lines are taken largest first; each draws on its checks' shortfalls (the largest left first, never more than a
-@@ -7046,14 +7093,14 @@ def _by_whole_check(facts: _Facts, lines: list[dict]) -> list[dict]:
+@@ -7046,14 +7093,14 @@
      tks = {tk for ln in lines for tk in (ln.get("pay_by") or {})}
      if not tks:
          return lines

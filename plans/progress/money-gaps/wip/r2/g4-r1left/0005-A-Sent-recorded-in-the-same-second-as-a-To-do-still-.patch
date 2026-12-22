@@ -24,7 +24,7 @@ diff --git a/remitwatch/states.py b/remitwatch/states.py
 index ec9c0212830a241020159252d6f35ba3dbd1084d..d835754e789655577aa0abd81ffa30116e568a4c 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
-@@ -7038,10 +7038,11 @@ def _started_check(fx: dict, today: str) -> dict | None:
+@@ -7038,10 +7038,11 @@
      person's is overwritten: the item stays Started, in Work now, and says so. A person's Sent or Billed, or a fax sent
      through the app, after their newest To do (any, with no To do) ends the check (the docs: it holds until the person
      sends the corrected claim or the appeal and marks it Sent): the person's Started works that line, never the check
@@ -40,7 +40,7 @@ index ec9c0212830a241020159252d6f35ba3dbd1084d..d835754e789655577aa0abd81ffa3011
      f = fx["item"]
      rw = fx.get("rw") or {}
      events = rw.get("events") or []         # ordered by their moments (_rw)
-@@ -7049,9 +7050,15 @@ def _started_check(fx: dict, today: str) -> dict | None:
+@@ -7049,9 +7050,15 @@
      todo = str(events[cut].get("at") or "") if cut >= 0 else ""
  
      def after_todo(e: dict) -> bool:

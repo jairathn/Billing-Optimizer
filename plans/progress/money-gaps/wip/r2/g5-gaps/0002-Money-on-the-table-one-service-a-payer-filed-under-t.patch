@@ -24,7 +24,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 6cf420c48cbd35f3b5fbef07636c50e495a96cbd..b7bd58f256457e99b7c070b68434838678116076 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7471,7 +7471,10 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7471,7 +7471,10 @@
      (paid again off the feed: _ema_paid_back, the proof the takeback's own state rule closes it on), and what the service
      was paid again under another key (TB9): the payment of the one code that replaced it on the claim when the taking
      payer recoded it (_replaced_payments), and the payments of the same code and date on the patient's other bills since
@@ -36,7 +36,7 @@ index 6cf420c48cbd35f3b5fbef07636c50e495a96cbd..b7bd58f256457e99b7c070b684348386
      payer that has paid the service as primary since the first takeback (or under such a key), when known and below the
      largest payment (paid again at the payer's own rate after an overpayment, or the right primary paid after a
      coordination of benefits), else the largest payment: one payment's worth at most, so a second takeback of a payment
-@@ -7482,8 +7485,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7482,8 +7485,8 @@
      W is counted apart (the row's note), never a line, and so is a takeback of G2211 or 99024, which detection never
      chases (detect._taken_back_items). Else worth what was taken, up to W less N and that share, dated by the window
      of the payer that took it back from the newest takeback (a line past it is counted past its window), and held by the
@@ -47,7 +47,7 @@ index 6cf420c48cbd35f3b5fbef07636c50e495a96cbd..b7bd58f256457e99b7c070b684348386
      recoupments a payer takes from whole payments (PLB WO, FB, J1) are counted in the account of the payments' own
      adjustments (_cov_fees), not judged claim by claim here: that needs detection's ledger of what each took
      (ledger_taken)."""
-@@ -7491,23 +7494,32 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7491,23 +7494,32 @@
          return []
      conn = facts.conn
      per: dict[tuple, dict] = {}
@@ -89,7 +89,7 @@ index 6cf420c48cbd35f3b5fbef07636c50e495a96cbd..b7bd58f256457e99b7c070b684348386
              if paid < 0:
                  d["taken"] -= paid
                  if d["day"] is None or paid_on > d["day"]:
-@@ -7561,8 +7573,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7561,8 +7573,7 @@
              continue
          # the patient's share the taking payer's answers since the first takeback moved (its reversals' own netted): money
          # the patient owes, never the payer
@@ -99,7 +99,7 @@ index 6cf420c48cbd35f3b5fbef07636c50e495a96cbd..b7bd58f256457e99b7c070b684348386
          if moved and left + moved >= SETTLED_SHARE * worth:
              if deadline and deadline >= facts.today:
                  facts.note("taken_back_in_window", to_patient_n=1, to_patient_cents=int(min(taken, worth - left)))
-@@ -7582,6 +7593,45 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7582,6 +7593,45 @@
      return out
  
  
@@ -145,7 +145,7 @@ index 6cf420c48cbd35f3b5fbef07636c50e495a96cbd..b7bd58f256457e99b7c070b684348386
  # the answers that pay (a payer's first answer, or a second or third payer's share): a claim that replaced a code taken
  # back must be one, with money on it, to have paid the service again (once.PAYING)
  PAID_ANSWERS = ("1", "19", "2", "3")
-@@ -7590,14 +7640,14 @@ PAID_ANSWERS = ("1", "19", "2", "3")
+@@ -7590,14 +7640,14 @@
  def _replaced_payments(rows: list[tuple], code: str, first: str, grp: str) -> list[tuple[str, list]]:
      """TB9 (a): the code that replaced `code` on its claim when the payer that took its payment back recoded it, and the
      rows that paid it ([(new code, rows)]), read from the rows of the bill's date of service (_cov_takebacks: code, paid
@@ -172,7 +172,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 7b924615c6b0e1eca3e1b702939410ab01628195..03cec5eddd43346759802a2970562a90056f48b0 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -236,3 +236,84 @@ def test_a_service_billed_again_paid_and_taken_back_there_too_is_one_line(kind):
+@@ -236,3 +236,84 @@
      kind.reopen()
      audit(kind.conn, ON)
      assert [(x[1], x[2]) for x in takeback_rows(kind.conn)] == [("ZZ00T0082|2026-03-02|99213", 9000)]

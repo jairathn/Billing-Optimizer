@@ -27,7 +27,7 @@ diff --git a/remitwatch/states.py b/remitwatch/states.py
 index be6762227be570808f9dc3bff46a94ecb587ccde..260586cc25bc0bf89eacfbd7f989add2ea6f959b 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
-@@ -3179,7 +3179,10 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3179,7 +3179,10 @@
      settled: rebilled and paid); a later 835 payment on the same service still standing; the payer reprocessed it to the
      patient's share; the line was paid before this denial (another plan's answer, a duplicate, or the denial of a
      replacement claim while the original payment stands); the allowed amounts on the date and code reach the usual rate
@@ -39,7 +39,7 @@ index be6762227be570808f9dc3bff46a94ecb587ccde..260586cc25bc0bf89eacfbd7f989add2
      f = fx["item"]
      o = fx.get("outcome") or {}
      sig, cat = f.get("signal"), f.get("category")
-@@ -3260,8 +3263,20 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3260,8 +3263,20 @@
      # every service it bills must be paid (a resend that added a service is not paid by the first send's payment: answers-5)
      whole_claim = sig in CLAIM_SIGNALS and not f.get("line_key")
      after = max(mine, str(_ev(f).get("sent") or "")[:10]) if whole_claim else mine
@@ -60,7 +60,7 @@ index be6762227be570808f9dc3bff46a94ecb587ccde..260586cc25bc0bf89eacfbd7f989add2
      if later_paid and cat in MONEY:
          paid = sum(x["paid"] or 0 for x in later_paid)
          # the payer that denied the claim sent to it as primary later paid the same line as the second payer, after the
-@@ -3306,9 +3321,13 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3306,9 +3321,13 @@
              # a denial is settled by a later payment of the line as a payer that pays first; a second payer's payment of its
              # share (claim status 2, 3, 20, 21 from another payer) never settles the primary's denial. With no expected
              # amount, a payment must reach half of what the payer allowed (else half the charge less its reductions)
@@ -76,7 +76,7 @@ index be6762227be570808f9dc3bff46a94ecb587ccde..260586cc25bc0bf89eacfbd7f989add2
              if whole_claim:
                  # a service the claim bills at $0.00 (a post-operative visit no payer pays) needs no payment of its own
                  # (T-N7; fx-ledger-r2-6)
-@@ -3478,7 +3497,10 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3478,7 +3497,10 @@
      # a claim RemitWatch saw no answer to, that EMA shows paid
      if sig in CLAIM_SIGNALS and tot["n"]:
          sent = _ev(f).get("sent") or f.get("service_date") or ""

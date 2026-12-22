@@ -28,7 +28,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 6170beae2c89810794e3cc20a65c53ef2083f671..639bb1f410383b9e11d6f8b95352df7766e6a367 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -218,9 +218,11 @@ another with nothing at all: no payment, no $0 answer, no reason code, nothing o
+@@ -218,9 +218,11 @@
  on the claim took all of it off the never-answered lists, so the line left open was on no list. Now the claim stays
  listed as never answered for the lines left open, under the same id, so the work people recorded on it stays. The item
  says what the payer answered and when, and its next step is to read that answer (the EOB) first: if it paid or denied the
@@ -47,7 +47,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 0f67e486202c0f830d1d9abafa8c656d1730960c..2eb5e27cc86d85e8db3c74c7b645bbb7505e0d11 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -3651,14 +3651,17 @@ def _routine_sql() -> str:
+@@ -3651,14 +3651,17 @@
  
  def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int, dict]:
      """NA9: the EMA claims among these that a payer answered on some lines and left others unanswered. {link: {'open':
@@ -68,7 +68,7 @@ index 0f67e486202c0f830d1d9abafa8c656d1730960c..2eb5e27cc86d85e8db3c74c7b645bbb7
      answer within weeks, and a payer may hold one line for its records: E2's wait). A claim
      with a line whose balance is below $0 is never read in part: a payment above its line's charge most likely covers the
      other lines too (EMA posting a whole check on one line: the fix_risk of NA9), and the credit check reads that claim;
-@@ -3674,34 +3677,39 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+@@ -3674,34 +3677,39 @@
                             COALESCE(l.pat_paid_joined, 0) <> 0 OR COALESCE(l.pat_adj_joined, 0) <> 0
                      FROM temp.ec_ip x JOIN ema_lines l ON l.link = x.link"""):
              lines[lk].append((svc, cpt, int(chg or 0), int(bal or 0), int(paid or 0), bool(ans), first, bool(pat)))
@@ -131,7 +131,7 @@ diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered
 index 4ffaa96c104c35fbb4d750eea473d542dda66034..f1b35438e8fb8411bc3a12cf2e67c0be0a3a5567 100644
 --- a/tests/test_detect_unanswered_more.py
 +++ b/tests/test_detect_unanswered_more.py
-@@ -12,7 +12,8 @@ NA7, NA9, NA4), each on the server's file store and on the compact in-memory ima
+@@ -12,7 +12,8 @@
         EMA claim as answering all of it, for Production's, the 837s' and the weekly exports' claims alike: the line left
         open was on no list, and a person's work on the item was dropped with it. The claim now stays listed as never
         answered for the lines left open (ema_checks.answered_in_part), under the same id, saying what was answered and
@@ -141,7 +141,7 @@ index 4ffaa96c104c35fbb4d750eea473d542dda66034..f1b35438e8fb8411bc3a12cf2e67c0be
         guards: a line written down to $0, given a reason, a $0 row under the check that paid the visit, paid later, paid
         in part by the patient, or a code payers fold into the visit; and a claim with a line paid above its charge.
  
-@@ -534,6 +535,63 @@ def test_NA9_c_a_weekly_exports_claim_answered_in_ema_on_one_line_keeps_the_line
+@@ -534,6 +535,63 @@
      s.close()
  
  

@@ -33,7 +33,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index ce905f1193fafafcf3493ebab62b10377c1754e1..80aa521766a57aa3ccca4398db12d238a96c99c5 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1047,7 +1047,9 @@ dropped.
+@@ -1047,7 +1047,9 @@
    posted, or a check never posted and one EMA posted short, with both reasons kept. Money of different kinds on one
    service is two lines, each in its own row: a check EMA posted short ($110 to post) and the payer's short payment
    against its own rate ($10 to collect). So is the money of two payers: a short payment (the first payer owes more) and
@@ -48,7 +48,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index 554f7f8aec3ec72575fffc76b596eb5c9b04d086..715520b7c9e841e93bbf82e5e046bef62e76f10d 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -351,7 +351,8 @@ write-off pattern read with the modifier the line was billed with, a Medicaid se
+@@ -351,7 +351,8 @@
  Medicaid's rate, and a denial the payer priced that EMA wrote off counted, its allowed amount the patient's share only
  as far as EMA left that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing
  on the patient or a next payer counted as the denial of the whole line; a short payment read in its setting, and a
@@ -62,7 +62,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 3298ae94bff34f889abd200b58ce72e4558a1682..2d522b727662c7f2616b0c40a06e63772e20dc00 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5064,7 +5064,7 @@ def _key_entries(idx: dict, key: Any) -> list | None:
+@@ -5064,7 +5064,7 @@
      return None
  
  
@@ -71,7 +71,7 @@ index 3298ae94bff34f889abd200b58ce72e4558a1682..2d522b727662c7f2616b0c40a06e6377
  # the lines a whole claim's denial (stakes.WHOLE_CLAIM_SIGNALS: one item for the claim, no code) holds, of the services its
  # evidence lists (_whole_entries): a denial, EMA's write-off of it at posting, and a payment the payer took back when it
  # answered the claim again with that denial since the payment (the denial is then the work: detect._taken_back_items)
-@@ -5115,6 +5115,7 @@ NEXT_PAYER_SIGNALS = ("SECONDARY_NOT_BILLED", "FORWARDED_TO_CARRIER")
+@@ -5115,6 +5115,7 @@
  # the payer answered it with since, and one on a denial never holds the short payment the payer paid it with since
  LINE_WORKS = {"denial_in_window": (("denial", "downcoding"), ("G2211_DENIED",)),
                "auto_written_off_appealable": (("denial", "downcoding"), ("G2211_DENIED",)),
@@ -79,7 +79,7 @@ index 3298ae94bff34f889abd200b58ce72e4558a1682..2d522b727662c7f2616b0c40a06e6377
                "taken_back_in_window": (("TAKEBACK", "denial"),),
                "short_vs_payer_rate": (("rate", "downcoding"),),
                "unanswered_in_filing_limit": (("claim",),),
-@@ -5544,11 +5545,12 @@ def audit_figures(summary: dict) -> dict:
+@@ -5544,11 +5545,12 @@
  # one category per line, the most actionable first (the answer key's R20): a line two rules find is counted once, by the
  # first of these that finds it
  CATEGORY_ORDER = ("era_payment_not_posted", "taken_back_in_window", "auto_written_off_appealable", "denial_in_window",
@@ -93,7 +93,7 @@ index 3298ae94bff34f889abd200b58ce72e4558a1682..2d522b727662c7f2616b0c40a06e6377
                    "short_vs_payer_rate": "paid below the payer's own rate", "secondary_not_billed": "a second payer never billed",
                    "open_balance_in_window": "an open balance nobody answered",
                    "unanswered_in_filing_limit": "never answered, still inside the filing limit",
-@@ -5564,8 +5566,8 @@ CATEGORY_WORDS = {"era_payment_not_posted": "an 835 payment EMA never posted", "
+@@ -5564,8 +5566,8 @@
  # audit's). feeds: the data the row's rules read, for its blind dollars (selfcheck.blindness's sources: the 835s, EMA's
  # Production report). Other: any category no row names, shown and never dropped.
  CATEGORY_ROWS: tuple[dict, ...] = (
@@ -104,7 +104,7 @@ index 3298ae94bff34f889abd200b58ce72e4558a1682..2d522b727662c7f2616b0c40a06e6377
      {"key": "short_payments", "label": "Short payments", "kind": "collect", "audit": ("short_vs_payer_rate",), "feeds": ("835",)},
      {"key": "never_answered", "label": "Never answered", "kind": "collect", "audit": ("unanswered_in_filing_limit",),
       "feeds": ("production", "835")},
-@@ -5602,7 +5604,8 @@ ON_TABLE_KINDS = ("collect", "post")
+@@ -5602,7 +5604,8 @@
  # Medicaid second payer's denial counted up to Medicaid's rate (AW9b, AW2, AW6c, AW8 (ii)), and a denial the payer priced
  # that EMA wrote off counted, its allowed amount the patient's only as far as EMA left it on the patient's side; CO-42 or
  # B6 alone on a line that brought nothing counted as the whole line's denial (step 5's denials and write-offs); a short
@@ -114,7 +114,7 @@ index 3298ae94bff34f889abd200b58ce72e4558a1682..2d522b727662c7f2616b0c40a06e6377
  # only takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once;
  # a G2211 EMA wrote off held by the question of the payer its 835 names; a G2211 detection would not list counted apart)
  # needs no new version.
-@@ -5625,7 +5628,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+@@ -5625,7 +5628,9 @@
                          "where EMA posted a patient's share under the payer that denied); CO-42 or B6 alone on a line that "
                          "brought nothing and put nothing on the patient or a next payer counted as the denial of the whole "
                          "line; a short payment read in its setting (a facility line held to the payer's facility rate), and a "
@@ -125,7 +125,7 @@ index 3298ae94bff34f889abd200b58ce72e4558a1682..2d522b727662c7f2616b0c40a06e6377
  AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
  PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
  PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
-@@ -5670,14 +5675,16 @@ def _kind_of(ln: dict) -> str:
+@@ -5670,14 +5675,16 @@
      return ROWS[row_of(ln.get("category"))]["kind"]
  
  
@@ -147,7 +147,7 @@ index 3298ae94bff34f889abd200b58ce72e4558a1682..2d522b727662c7f2616b0c40a06e6377
      return "next" if str(category or "") in NEXT_PAYER else "first"
  
  
-@@ -6891,7 +6898,9 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
+@@ -6891,7 +6898,9 @@
      payer's), dated by the second payer's window from its answer. Nothing when the first payer denied the service itself
      (that denial is the line), when the share was paid in half or more, or when EMA shows it paid. The owner's acceptance
      of the second payer's policy for the code holds it when its evidence named every reason of the lines that answer
@@ -158,7 +158,7 @@ index 3298ae94bff34f889abd200b58ce72e4558a1682..2d522b727662c7f2616b0c40a06e6377
      out = []
      for key, (paid_on, payer, cfi, carc, charge, plan, pid, timely, mods, ck) in later.items():
          if key in first_denied:
-@@ -6918,8 +6927,9 @@ def _second_denials(facts: _Facts, idx: dict, later: dict, first_denied: set, sa
+@@ -6918,8 +6927,9 @@
          cents = max(0, min(int(charge), share - max(0, got)))
          if cents <= 0:
              continue
@@ -174,7 +174,7 @@ diff --git a/remitwatch/static/ops.js b/remitwatch/static/ops.js
 index 1eb558384225e803ad3361749145591c093379a3..35d341ab1b53594607a834bf21ef87414e2d64dc 100644
 --- a/remitwatch/static/ops.js
 +++ b/remitwatch/static/ops.js
-@@ -14,7 +14,8 @@ const OP_STATUS = {ok: ['Passed', 'ok'], fail: ['Failing', 'sev-high'], error: [
+@@ -14,7 +14,8 @@
  // the self-audit's categories in plain words (selfcheck.CATEGORY_WORDS says the same; selfcheck.CATEGORY_ROWS names the
  // kinds of money they count in)
  const OP_CATEGORY = {era_payment_not_posted: 'an 835 payment EMA never posted', auto_written_off_appealable: 'written off by EMA, still appealable',
@@ -188,7 +188,7 @@ diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
 index 054e2d1f5e08ce25bc82d8193bff8aec1dfa4bbb..1a97ad0edd29fbf173610c6d8ad57a4ca248eada 100644
 --- a/tests/test_audit_money_rules.py
 +++ b/tests/test_audit_money_rules.py
-@@ -1391,7 +1391,58 @@ def test_the_second_payers_denied_share_is_money_to_collect(kind, answer):
+@@ -1391,7 +1391,58 @@
          return
      assert a["totals"]["on_table_cents"] == 3000, (a["totals"]["on_table_cents"], lines)
      assert [(k, cat) for k, cat, _c in lines] == [("ZZ00T0961|2026-08-20|99213",
@@ -252,7 +252,7 @@ diff --git a/tests/test_audit_more_writeoffs.py b/tests/test_audit_more_writeoff
 index 906353b09ba146a028b3f7ddded974ae53a02d0f..ebe0c0e8207db4c26c3934758679c52bbf5a8b09 100644
 --- a/tests/test_audit_more_writeoffs.py
 +++ b/tests/test_audit_more_writeoffs.py
-@@ -120,8 +120,9 @@ def evidence(c, pairs: dict[str, tuple]) -> None:
+@@ -120,8 +120,9 @@
      c.commit()
  
  
@@ -264,7 +264,7 @@ index 906353b09ba146a028b3f7ddded974ae53a02d0f..ebe0c0e8207db4c26c3934758679c52b
      kind.reopen()
      audit(kind.conn, today)
      return {lst: sorted((x["key"], x["category"], x["cents"]) for x in gaps(kind.conn, lst=lst) if x["category"] in categories)
-@@ -184,11 +185,11 @@ def test_a_second_payers_denial_under_its_accepted_payer_policy_is_held(kind):
+@@ -184,11 +185,11 @@
      usual(c, code="77600", paid=150, charge=400, **BC)
      remit(c, "2026-03-20", "ZZ00T0614C001", [("77600", 400, 100, [("CO", "45", 150), ("PR", "1", 150)], "2026-03-02")])
      remit(c, POSTED, "ZZ00T0614C001", [("77600", 400, 0, [("CO", "96", 150)], "2026-03-02")], status="2", **BC)
@@ -279,7 +279,7 @@ index 906353b09ba146a028b3f7ddded974ae53a02d0f..ebe0c0e8207db4c26c3934758679c52b
      assert after["held"] == want and not after["gap"]
  
  
-@@ -232,13 +233,14 @@ def test_a_remittance_denial_is_held_only_when_the_evidence_named_every_reason_o
+@@ -232,13 +233,14 @@
          c.execute("""INSERT INTO adjustments (transaction_key, claim_key, line_key, level, group_code, reason_code, amount_cents)
                       VALUES (?, ?, NULL, 'claim', 'CO', ?, ?)""", (tk, ck, carc, dollars * 100))
      c.commit()
@@ -301,7 +301,7 @@ diff --git a/tests/test_audit_review_fixes_denials_writeoffs.py b/tests/test_aud
 index e68b4942b1cb84405d059d6b6687385c00d09bdd..b6bc0247dff1038902a96f5b9dd02e5c8fd737c3 100644
 --- a/tests/test_audit_review_fixes_denials_writeoffs.py
 +++ b/tests/test_audit_review_fixes_denials_writeoffs.py
-@@ -425,8 +425,8 @@ def test_a_second_payers_co42_on_the_share_the_first_payer_left_stays_its_cut(ki
+@@ -425,8 +425,8 @@
            payer="TESTCARE HEALTH", payer_id="TC001", status="2")
      kind.reopen()
      audit(kind.conn, TODAY_IN_WINDOW)

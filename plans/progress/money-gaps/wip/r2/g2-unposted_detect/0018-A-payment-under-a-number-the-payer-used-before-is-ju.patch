@@ -33,7 +33,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 60b5f9e251b7624031e85745b853d522120a1098..602fadddce5f4a7f0d81dd19eb61db5e6602248c 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -651,7 +651,10 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -651,7 +651,10 @@
    title says "one of 2 remittances under this number", and its step says what the whole check paid and what EMA holds
    under it. A payer can also use one number for separate payments, such as the placeholder 000000. When the first and the
    last remittance are more than 7 days apart, the title says "a number this payer used on 3 remittances" instead. The step
@@ -49,7 +49,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 6d07c0ab510fe4ddf5f5d768b8f6564b7fdaefb3..b8949baf02a6ac03f9e0ef21c26cc355972a6eca 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1052,7 +1052,25 @@ def _unposted_since(conn: sqlite3.Connection, t: str) -> str:
+@@ -1052,7 +1052,25 @@
      return since
  
  
@@ -76,7 +76,7 @@ index 6d07c0ab510fe4ddf5f5d768b8f6564b7fdaefb3..b8949baf02a6ac03f9e0ef21c26cc355
      """The money-gaps catalog's NP2: the payments among C4's `rows` (unposted_remits' query: key first, payment date, group,
      kind, payer, claims paid, ..., the trace's check key last) whose check number another of them carries too. The ledger
      gives each EMA check (number, payer) to one 835 of the number (its trace_key: the one of its payer group, then the
-@@ -1064,15 +1082,21 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+@@ -1064,15 +1082,21 @@
      are missing there, when exactly one is; else it stays with the payment the ledger gave it to. EMA files some of a
      payer's money under another payer's name, so each payer also has as its own what EMA posted under the number, whatever
      the name, on the bills only its own 835s of the number paid: at most what they paid there beyond what its own checks
@@ -101,7 +101,7 @@ index 6d07c0ab510fe4ddf5f5d768b8f6564b7fdaefb3..b8949baf02a6ac03f9e0ef21c26cc355
          if r[-1]:
              by_key[str(r[-1])].append(r)
      keys = {k: v for k, v in by_key.items() if len(v) > 1}
-@@ -1118,10 +1142,13 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+@@ -1118,10 +1142,13 @@
      # payer's own 835s of the number paid is that payer's, at most what they paid there beyond what its own checks hold; it
      # leaves the posted total of the payer whose check holds it, which never paid those bills under the number
      many = {k for k, (fams, _mine) in plan.items() if len(fams) > 1 and checks.get(k)}
@@ -116,7 +116,7 @@ index 6d07c0ab510fe4ddf5f5d768b8f6564b7fdaefb3..b8949baf02a6ac03f9e0ef21c26cc355
          for f in (list(fams) if k in many else ()):
              others = {b for g, v in fams.items() if g != f for r in v for b in paid_of.get(r[0], {})}
              on: dict[str, int] = defaultdict(int)          # what the payer's own 835s of the number paid on each bill
-@@ -1142,13 +1169,34 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+@@ -1142,13 +1169,34 @@
                      if g is not None:
                          x = mine[g][c]
                          mine[g][c] = (x[0] - take, x[1], x[2])
@@ -152,7 +152,7 @@ index 6d07c0ab510fe4ddf5f5d768b8f6564b7fdaefb3..b8949baf02a6ac03f9e0ef21c26cc355
              split = f"{k}|{f}" if len(v) > 1 and _tail(k) else None         # punctuation alone is no number they share (L4)
              if split:
                  days = sorted(str(r[1] or "")[:10] for r in v)
-@@ -1157,7 +1205,8 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+@@ -1157,7 +1205,8 @@
                                   "apart": (days[0], days[-1]) if (_days(days[0], days[-1]) or 0) > ONE_CHECK_DAYS else None}
              for r in v:
                  own[r[0]] = {"checks": {c: frozenset(only[f][c]) if c in only[f] else None for c in cs}, "posted": posted,
@@ -162,7 +162,7 @@ index 6d07c0ab510fe4ddf5f5d768b8f6564b7fdaefb3..b8949baf02a6ac03f9e0ef21c26cc355
      return own, splits
  
  
-@@ -1332,7 +1381,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1332,7 +1381,7 @@
          copies_of[k].append(("REMIT_NOT_POSTED", tk))
      # a check number several standing 835s carry (NP2): EMA's checks of the number are each payment's only as far as they
      # are of its payer, and one payer's 835s under one number are one check, judged claim by claim
@@ -171,7 +171,7 @@ index 6d07c0ab510fe4ddf5f5d768b8f6564b7fdaefb3..b8949baf02a6ac03f9e0ef21c26cc355
      pre = _claims_unposted(conn, [{"tk": r[0], "paid_on": r[1]} for r in rows if (own.get(r[0]) or {}).get("split")], taken,
                             own_checks={tk: o["checks"] for tk, o in own.items()}) if splits else {}
      shared_done: list[str] = []         # the payments of a shared number EMA holds in full: an item listed before leaves on purpose
-@@ -1354,7 +1403,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1354,7 +1403,8 @@
              if split is None:
                  # the only payment of its payer under a number another payer's 835 carries too: the checks of its own payer
                  # under the number (or of a payer no other 835 there has) are its, and with none it is never posted there
@@ -181,7 +181,7 @@ index 6d07c0ab510fe4ddf5f5d768b8f6564b7fdaefb3..b8949baf02a6ac03f9e0ef21c26cc355
                  ema = None if unmatched else sh["posted"]
              else:
                  g = split["paid"] - split["posted"]
-@@ -1445,7 +1495,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1445,7 +1495,8 @@
                        "trace": trace, "posted": posted, "diff": diff, "unmatched": bool(unmatched), "left": diff, "bonus": beside,
                        "bonus_held": 0, "bonus_maybe": maybe, "zero_only": bool(zero_only) and not unmatched,
                        "informational": bool(informational) and diff > 0, "split": sh.get("split") if sh else None,
@@ -191,7 +191,7 @@ index 6d07c0ab510fe4ddf5f5d768b8f6564b7fdaefb3..b8949baf02a6ac03f9e0ef21c26cc355
      dates = _claim_dates_of(conn, [d["tk"] for d in diffs])
      for d in diffs:
          info = dates.get(d["tk"]) or {"svcs": [], "pcns": []}
-@@ -1695,6 +1746,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1695,6 +1746,9 @@
                  ev["shared_check"]["first"], ev["shared_check"]["last"] = sp["apart"]
              if moved:
                  ev["shared_check"]["on_other_claims_cents"] = moved
@@ -205,7 +205,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 40b5bf38437dee66eeebcd915481acf83373a838..280a32d062df0dc0b93054b815467d459ddc9e79 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -3793,6 +3793,9 @@ def _post_step(f: dict, fx: dict, st: dict):
+@@ -3793,6 +3793,9 @@
      shared = _shared_check_words(ev, _payer_words(f), f.get("shortfall_cents")) if f.get("signal") == "REMIT_NOT_POSTED" else None
      if shared:
          steps.insert(0, shared)
@@ -215,7 +215,7 @@ index 40b5bf38437dee66eeebcd915481acf83373a838..280a32d062df0dc0b93054b815467d45
      bonus = int(ev.get("bonus_cents") or 0) if f.get("signal") == "REMIT_NOT_POSTED" else 0
      if bonus:
          # ema_checks: a payer's bonus beside the claims is never part of the money to post, but it moves the deposit
-@@ -3948,6 +3951,9 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
+@@ -3948,6 +3951,9 @@
      shared = _shared_check_words(ev, payer)
      if shared:
          steps.insert(0, shared)
@@ -225,7 +225,7 @@ index 40b5bf38437dee66eeebcd915481acf83373a838..280a32d062df0dc0b93054b815467d45
      outside = _outside_box_words(ev)
      if outside:
          steps.append(outside)
-@@ -4020,6 +4026,19 @@ def _shared_check_words(ev: dict, payer: str, left: Any = None) -> str | None:
+@@ -4020,6 +4026,19 @@
      return words
  
  
@@ -249,7 +249,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index 3c49ce3a9ead5fb50c3ca60961b24d6eec0984f9..ce735e75ee25e0a0073d87f179e08ef119b8c468 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -622,6 +622,117 @@ def test_two_835s_whose_trace_is_the_same_punctuation_are_not_one_check(world, t
+@@ -622,6 +622,117 @@
          assert "remittances" not in f["title"] and "shared_check" not in json.loads(f["evidence"]), f["title"]
  
  

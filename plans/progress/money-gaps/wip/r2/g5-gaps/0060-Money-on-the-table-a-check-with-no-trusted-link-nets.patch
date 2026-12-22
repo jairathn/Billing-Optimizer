@@ -35,7 +35,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 3de6367e548812f1e0425d9352ae4f6881f4967c..1f302c24e405d0686dd55c8e4b9fdd6001b5bced 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7110,7 +7110,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+@@ -7110,7 +7110,10 @@
      (C4's own claim-by-claim reading, ema_checks.payment_shortfalls: taken back since, the payer's newer word, a recoupment
      of another claim, money posted under another number, a payment made twice, the payment's own fee), read for a payment
      whose every bill has an EMA claim on file (the claim-link map C4 reads: without it C4 sees nothing of EMA's side, and
@@ -47,7 +47,7 @@ index 3de6367e548812f1e0425d9352ae4f6881f4967c..1f302c24e405d0686dd55c8e4b9fdd60
      EMA's checks are keyed by the check's number and the payer group (ema_reports' groups for the 835's payer name and
      for EMA's, compared by company where the two can spell a product apart: ema_checks._family), so a number another
      payer used is another check; EMA's money under the number goes to the 835 the ledger matched it to (its trace_key,
-@@ -7229,13 +7232,54 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+@@ -7229,13 +7232,54 @@
          except sqlite3.Error as exc:
              _caught(exc, "whole_check")
              missing = {}
@@ -107,7 +107,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index 7f050b86da8728b82f21d018058eb24bba163926..856825c1d60ddfd5830899a484bfcbeec29b42a5 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -20,6 +20,9 @@ each fixed in the audit's own rule (never detection's code):
+@@ -20,6 +20,9 @@
  - NP6b: a claim of a payment EMA never posted whose service dates no current Production service box covers (with an as-of
    at least 21 days after the payment), on a payment no posted-date box covers, is the test of ema_checks._remit_covered,
    per claim: Production cannot show whether EMA posted it, so its money is counted unchecked, never a line.
@@ -117,7 +117,7 @@ index 7f050b86da8728b82f21d018058eb24bba163926..856825c1d60ddfd5830899a484bfcbee
  
  Each scenario builds a store with the builders of tests/test_guard_unposted_claims.py (835s written straight into the
  store, EMA's Production and A/R reports read by the real readers and the ledger), runs the real detection, then the weekly
-@@ -956,3 +959,112 @@ def test_np6b_a_box_reported_too_soon_after_the_payment_cannot_show_it(world, mo
+@@ -956,3 +959,112 @@
      assert sorted((b["svc_lo"], b["svc_hi"], b["as_of"]) for b in er.coverage(w.s.conn)["production"]) == [
          ("2025-06-02", "2025-06-30", "2025-06-30"), ("2026-03-02", "2026-03-20", "2026-05-01")]
      assert o["gaps"] == [] and o["lines"] == [] and unchecked(o) == (1, 8500), (o["lines"], o["row"])

@@ -22,7 +22,7 @@ diff --git a/tests/test_audit_same_money.py b/tests/test_audit_same_money.py
 index 64507620e5965a9c2fd0ed3f20fb474dd52949db..a8f82169cf02e68e226fea9da5d777e06672d151 100644
 --- a/tests/test_audit_same_money.py
 +++ b/tests/test_audit_same_money.py
-@@ -189,6 +189,16 @@ def test_a_first_payer_that_took_its_payment_back_to_pay_second_leaves_no_share(
+@@ -189,6 +189,16 @@
      assert _shares(w) == [] and _audited(w, "2026-05-25") == [], lines(w.conn)
  
  

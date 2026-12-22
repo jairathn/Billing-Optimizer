@@ -24,7 +24,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 29dfe95e5a68b5312fd4944d5d67ef7b6415ac4c..c46a0075aebda05e2e882b3b4d0d6a6d00379a09 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -15216,28 +15216,37 @@ class Detector:
+@@ -15216,28 +15216,37 @@
      # the line's pat_paid_joined: such a line still has a second payer to bill (SB10 of the money-gaps catalog)
      SNB_LINE_SQL = "(COALESCE({p}flags,0) & 1) = 0 AND COALESCE({p}facility,0) = 0"
  
@@ -75,7 +75,7 @@ index 29dfe95e5a68b5312fd4944d5d67ef7b6415ac4c..c46a0075aebda05e2e882b3b4d0d6a6d
              pays: dict[tuple, list] = defaultdict(list)
              elsewhere: dict[tuple, list] = defaultdict(list)     # (person, date, code) -> payments on the patient's other EMA claims
              reasons: dict[tuple, list] = defaultdict(list)       # the payers' own reasons (not PR) on the line, with who and when
-@@ -15298,7 +15307,8 @@ class Detector:
+@@ -15298,7 +15307,8 @@
  
      # the evidence a SECONDARY_NOT_BILLED item keeps from its listing when a person billed it and the second payer answered
      SNB_KEEP = ("first_payer", "first_paid_cents", "patient_share_cents", "share", "second_payer", "second_payer_kind",
@@ -85,7 +85,7 @@ index 29dfe95e5a68b5312fd4944d5d67ef7b6415ac4c..c46a0075aebda05e2e882b3b4d0d6a6d
  
      def _snb_billed_rows(self) -> dict[str, dict]:
          """The SECONDARY_NOT_BILLED items a person billed (the page's Mark billed sets Sent; a person's own Started counts
-@@ -15369,6 +15379,122 @@ class Detector:
+@@ -15369,6 +15379,122 @@
          return {"link": r[0], "secondary_payer": r[1], "primary_payer": r[2], "payer_group": r[3], "balance": r[4], "pat_paid": r[5],
                  "charges": r[6], "other_paid": 0, "answers": [], "by_item_link": True}
  
@@ -208,7 +208,7 @@ index 29dfe95e5a68b5312fd4944d5d67ef7b6415ac4c..c46a0075aebda05e2e882b3b4d0d6a6d
      def _snb_billed_answer(self, key: tuple, l: dict, e: dict | None, row: dict, seconds: list, ans: list) -> bool:
          """A SECONDARY_NOT_BILLED line a person billed, once the second payer answered or the patient paid the share
          (replay-fix-2a A4). The rule lists a line only while nobody answered it, so the run in which the answer showed used
-@@ -15584,7 +15710,10 @@ class Detector:
+@@ -15584,7 +15710,10 @@
          most EMA's balance), dated by the second payer's filing limit as it counts a second claim (codes.second_claim_window). A claim
          the first payer forwarded itself (claim status 19, or a carrier named) is listed only once that second payer's
          usual time has passed, to be chased rather than billed; one whose EMA line the store does not hold is listed from
@@ -220,7 +220,7 @@ index 29dfe95e5a68b5312fd4944d5d67ef7b6415ac4c..c46a0075aebda05e2e882b3b4d0d6a6d
          up to its own rate and the member cannot be billed (the answer key's R3). Every line left out is counted (meta
          ema:wiring). A line a person billed is never dropped when the second payer answers: it closes as Paid with that
          payment as its proof, or stays listed to work the answer (_snb_billed_answer)."""
-@@ -15677,6 +15806,17 @@ class Detector:
+@@ -15677,6 +15806,17 @@
          if not keys:
              return
          ema = self._ema_lines_for(keys)
@@ -238,7 +238,7 @@ index 29dfe95e5a68b5312fd4944d5d67ef7b6415ac4c..c46a0075aebda05e2e882b3b4d0d6a6d
          groups: dict[str, tuple] = {}
          boxes = (self._ema_step("freshness", ec.freshness, self.conn, self.today) or {}).get("boxes") or []
          for key in keys:
-@@ -15779,7 +15919,7 @@ class Detector:
+@@ -15779,7 +15919,7 @@
              ev = {"first_payer": l["payer_group"], "first_paid_cents": self.standing.get(l["line_key"]), "patient_share_cents": pr,
                    "share": share, "second_payer": sgrp, "second_payer_kind": skind, "ema_balance_cents": bal,
                    "ema_patient_paid_cents": pat, "crossover": crossed, "ema_link": link, "ema_wrote_off_share": wrote_off,
@@ -251,7 +251,7 @@ diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_p
 index 4cc088166d087c7c80974234f7e318ba419319c0..c0f7de787c4e12906dcd6abc32389b90429c0378 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -10,6 +10,10 @@ test's name), each turned into the behaviour the rules have now:
+@@ -10,6 +10,10 @@
    only a product line (flag 1) has no second payer. The patient's payment there is in the line's patient money already.
  - SB12 and OB4: another patient of the same keyed name, seen the same day for the same code and paid by another payer,
    no longer stops the rule: the patient's other EMA claims are found by name and date of birth (ema_lines.person).
@@ -262,7 +262,7 @@ index 4cc088166d087c7c80974234f7e318ba419319c0..c0f7de787c4e12906dcd6abc32389b90
  
  Every row is invented (tests/ema_fixtures.py, the builders of tests/test_ema_wiring.py): ZZ00T bills, invented checks,
  payers and patients. EMA's reports go through the real readers and the posting ledger, the Detector runs as the cycle
-@@ -562,3 +566,278 @@ def test_OB4_the_supplement_paid_on_the_patients_own_other_claim_answers_the_cro
+@@ -562,3 +566,278 @@
             [ar(10, second=SUP, current=18, primary=P["medicare"])])
      w.run("2026-05-25")
      assert w.snb() == [], w.snb()

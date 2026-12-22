@@ -26,7 +26,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index ad6e0211b645848d0b984093edc9972896d764aa..5ef04cce492dc63218d2fc4db5e989db48e45c8e 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -655,7 +655,7 @@ The owner's policy of Nov 28, 2026, when turned on: skin substitutes are not pur
+@@ -655,7 +655,7 @@
  The rules apply it at every analysis. An item is set aside when its money is a skin substitute product's (HCPCS Q4100 to Q4999 or A2000 to A2999; never
  Q40xx casting supplies or C9xxx codes), or an application code's (15271 to 15278) on a bill that carries a product on the
  same day, and its work is getting money back: a denial, a short payment, a rate pattern on products only. These stay where
@@ -39,7 +39,7 @@ diff --git a/remitwatch/states.py b/remitwatch/states.py
 index d835754e789655577aa0abd81ffa30116e568a4c..fc74ed45040ebbe745b84016755e85e6c1a992ce 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
-@@ -310,9 +310,10 @@ SKIN_NOT_RECOVERY = (frozenset({"CREDIT_BALANCE", "TAKEBACK", "FEE_SKIM", "REMIT
+@@ -310,9 +310,10 @@
                       | (frozenset(CONTRACT) - frozenset(WINDOWED_CONTRACT)))
  # the states whose next step is a refund to a payer or a patient, or a posting in EMA: what the practice may owe back is
  # never the policy's (patient_paid_co: the patient paid a denial the payer put on the practice, so it is appealed or the

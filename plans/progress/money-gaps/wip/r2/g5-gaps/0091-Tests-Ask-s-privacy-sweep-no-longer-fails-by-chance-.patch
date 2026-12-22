@@ -19,7 +19,7 @@ diff --git a/tests/test_ask_privacy_sweep.py b/tests/test_ask_privacy_sweep.py
 index 9f2560b6cd85114aa545f788633f9f1868ff96b1..f354792eef328c59c736206572e1eb93dade3e55 100644
 --- a/tests/test_ask_privacy_sweep.py
 +++ b/tests/test_ask_privacy_sweep.py
-@@ -7,6 +7,7 @@ identifier. Invented data only."""
+@@ -7,6 +7,7 @@
  import base64
  import io
  import json
@@ -27,7 +27,7 @@ index 9f2560b6cd85114aa545f788633f9f1868ff96b1..f354792eef328c59c736206572e1eb93
  import sqlite3
  import types
  import zipfile
-@@ -23,6 +24,14 @@ PLANTED = [LAST, FIRST, "Vexmoorstad", "Thaddeusine", MEMBER, MRN, "1960", "02/2
+@@ -23,6 +24,14 @@
  # the tax id is planted in the payee loop, REF*TJ and PLB01 (plb.provider_id, which no query reads since the review)
  
  
@@ -42,7 +42,7 @@ index 9f2560b6cd85114aa545f788633f9f1868ff96b1..f354792eef328c59c736206572e1eb93
  def _world(tmp_path, monkeypatch) -> str:
      from remitwatch import actions, pipeline, x12_837
      from remitwatch.store import Store
-@@ -143,7 +152,7 @@ def test_no_planted_identifier_reaches_the_model_with_names_off(site):
+@@ -143,7 +152,7 @@
      for name, args in _calls(site):
          out, err = site.chat.run_tool(name, args, {"files": []})
          seen.append((name, args, json.dumps(out, default=str)))
@@ -51,7 +51,7 @@ index 9f2560b6cd85114aa545f788633f9f1868ff96b1..f354792eef328c59c736206572e1eb93
      assert len(seen) > 100 and not hits, hits[:20]
  
  
-@@ -175,4 +184,11 @@ def test_a_documents_files_hold_no_name_with_names_off(site):
+@@ -175,4 +184,11 @@
          else:
              blob += data
      text_ = blob.decode("utf-8", "ignore")

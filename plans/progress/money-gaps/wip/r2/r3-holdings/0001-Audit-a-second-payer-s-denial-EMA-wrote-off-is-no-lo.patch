@@ -35,7 +35,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 38e4bc4d9feda40a63f248e3c23b2eb708b7a533..839aa0c088a5e74609ce73b5a026109da88703f6 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1300,7 +1300,10 @@ dropped.
+@@ -1300,7 +1300,10 @@
    postings also reads the payments EMA never posted (or that are too recent to check), so those dollars are never said
    twice: EMA's automatic write-off of a service the payer then paid is no money to collect, never past its window and
    never lost to timely filing; with no usual payment on file it is counted apart once, as part paid. Each line is listed,
@@ -51,7 +51,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 7b684db66ab8a732e33d1b632751480cb14214cf..7111f001db5392740277cd752efb7791a594367d 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5190,6 +5190,15 @@ def _taken(ln: dict) -> tuple[str | None, str]:
+@@ -5190,6 +5190,15 @@
      return took, (min(str(ln.get("paid_on") or "")[:10] or took, took) if took else "")
  
  
@@ -67,7 +67,7 @@ index 7b684db66ab8a732e33d1b632751480cb14214cf..7111f001db5392740277cd752efb7791
  def _whole_entries(idx: dict, parts: tuple, ln: dict) -> list:
      """The whole-claim items of a line's bill that hold it: each whose evidence lists the line's service, or lists none (a
      claim with no service lines: its whole bill), as detection reads the services it pursues (idx['whole_of'],
-@@ -5212,7 +5221,7 @@ def _whole_entries(idx: dict, parts: tuple, ln: dict) -> list:
+@@ -5212,7 +5221,7 @@
      for e in (idx.get("whole") or {}).get(parts[0]) or ():
          answered, services, paid = whole_of.get(e[0], ("", None, frozenset()))
          if (services is not None and (len(parts) < 3 or not ({(parts[1], parts[2]), (None, parts[2])} & services))
@@ -76,7 +76,7 @@ index 7b684db66ab8a732e33d1b632751480cb14214cf..7111f001db5392740277cd752efb7791
              continue                    # a service it does not list (a pair with no date lists its code on any date)
          if took is not None and not (since and answered and answered >= since):
              continue                    # its denial came before the payment the payer took back
-@@ -5311,15 +5320,15 @@ def _live(idx: dict, ents: list, more: list, ln: dict) -> tuple[list, list]:
+@@ -5311,15 +5320,15 @@
      return [e for e in ents if held_by(e)], [e for e in more if held_by(e)]
  
  
@@ -97,7 +97,7 @@ index 7b684db66ab8a732e33d1b632751480cb14214cf..7111f001db5392740277cd752efb7791
  
  
  def _g2211_em_items(idx: dict, parts: tuple) -> list:
-@@ -5392,7 +5401,8 @@ def _line_entries(idx: dict, ln: dict) -> list:
+@@ -5392,7 +5401,8 @@
      decision on any item of the service still holds it (_decided: the decision owns the service's money), one on an item
      the rules no longer raise only when it was about the posting (_live, LINE_WORKS). An item of another kind on the
      service (a short payment's in Work now, a denial's RemitWatch set aside) neither lists it nor is named by its gap.
@@ -107,7 +107,7 @@ index 7b684db66ab8a732e33d1b632751480cb14214cf..7111f001db5392740277cd752efb7791
      payer's claim items that list it while they are open or decided, those of the voided line it took the place of (its
      'also_keys': _entered_again), and a G2211's with the second payer item listed on an E/M of its bill and date
      (_g2211_em_items)."""
-@@ -5400,13 +5410,14 @@ def _line_entries(idx: dict, ln: dict) -> list:
+@@ -5400,13 +5410,14 @@
      if own is not None:
          return own
      parts = tuple(str(ln["key"]).split("|"))
@@ -128,7 +128,7 @@ index 7b684db66ab8a732e33d1b632751480cb14214cf..7111f001db5392740277cd752efb7791
          keys = [parts] + [tuple(str(k).split("|")) for k in ln.get("also_keys") or ()]
          ents = list(idx["service"].get(parts) or ())
          ents += [e for k in keys[1:] for e in idx["service"].get(k) or () if e not in ents]
-@@ -6105,10 +6116,10 @@ def _past_window(past: list[tuple], inwin: set, idx: dict, today: str) -> tuple[
+@@ -6105,10 +6116,10 @@
              if not sized:
                  r["recent_unsized_n"] += 1
                  r["recent_unsized_charge_cents"] += int(charge or 0)
@@ -142,7 +142,7 @@ index 7b684db66ab8a732e33d1b632751480cb14214cf..7111f001db5392740277cd752efb7791
              else:
                  ents = _key_entries(idx, key)
                  ents = idx["service"].get(tuple(str(key).split("|"))) if ents is None else ents
-@@ -8729,8 +8740,9 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -8729,8 +8740,9 @@
          # EMA wrote off the denial an 835 shows this payer gave as the second payer (the first payer's own answer is no
          # denial: _second_denials), whichever next payer's it is where EMA names none: that payer's money, one line with the
          # denial rule's, never the first payer's. Where the denials row counts that denial already, no figure of this rule
@@ -154,7 +154,7 @@ index 7b684db66ab8a732e33d1b632751480cb14214cf..7111f001db5392740277cd752efb7791
          counted = of_next and facts.share_counted(keys)
          if any(facts.denial_closed(k, lambda who: who[3] == "gone" and _same_payer(who[2], grp)) for k in keys) or (
                  not dgrp and any(facts.next_closed(k) for k in keys)):
-@@ -8779,7 +8791,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -8779,7 +8791,7 @@
          if alt:
              hold["alt"] = alt
          if of_next:
@@ -163,7 +163,7 @@ index 7b684db66ab8a732e33d1b632751480cb14214cf..7111f001db5392740277cd752efb7791
          held = _covered(_line_entries(idx, hold))
          # the write-off pattern names the line's first modifier, as detection's item for it does: a pattern for '59' holds a
          # line billed with 59, and the pattern with none never holds it (read only when the owner accepted any pattern)
-@@ -8827,7 +8839,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -8827,7 +8839,7 @@
          ln = {"key": "|".join(key), "category": "auto_written_off_appealable", "reason": ",".join(top) or "posting_rule",
                "payer_group": grp, "month": key[1][:7], "cents": cents, "deadline": deadline, "held": held,
                "sized": bool(usual), "charge_cents": amount, "basis": "ema", "g2211": who, "denied_on": denied_on}
@@ -172,7 +172,7 @@ index 7b684db66ab8a732e33d1b632751480cb14214cf..7111f001db5392740277cd752efb7791
              if hold.get(k):
                  ln[k] = hold[k]
          if only_timely and deadline >= facts.today:
-@@ -10544,7 +10556,7 @@ def _zero_answered(facts: _Facts, idx: dict, ln: dict, named: list, said: set) -
+@@ -10544,7 +10556,7 @@
              grp, kind = _group_kind(payer, cfi)
              as_denied = {"category": "second_payer_denied", "payer_group": grp}
              ents = [e for x in named for e in [*(idx["service"].get(x) or ()), *_whole_entries(idx, x, as_denied)]]

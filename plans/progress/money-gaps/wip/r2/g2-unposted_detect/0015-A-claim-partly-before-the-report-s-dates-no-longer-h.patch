@@ -30,7 +30,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index ebb1b96056a76436d8656daaa4704432c2290158..4730799202cb528cfc61f27589e796d13720c6ea 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -673,10 +673,11 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -673,10 +673,11 @@
    other payment, is an "Overpaid" item to wait on, as on any other check.
  - A payment some of whose claims are for services before Production's service dates. The report cannot show EMA's
    postings of those claims, so the payment used to be skipped whole. It is now judged on the claims the report covers.
@@ -50,7 +50,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index ec4f75d8f8bf8f0cfde3030c3bf60429a8f5abb0..4f64e62e28829c2148c3f98e24db9721313ac9e6 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1202,8 +1202,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1202,8 +1202,8 @@
      days, or since Production's first posting when that is older (never before 2025: _unposted_since), that Production
      covers (a current service-date box holding every claim's service date with an as_of at least 21 days after the
      payment, or posted-date boxes covering 3 days before to 21 days after it; or, NP6, such a box holding some of its
@@ -61,7 +61,7 @@ index ec4f75d8f8bf8f0cfde3030c3bf60429a8f5abb0..4f64e62e28829c2148c3f98e24db9721
        - its trace matches no EMA check exactly or loosely, its claims paid over $1, and C1 did not pair it with a
          misnumbered EMA check ("not posted in EMA"); or
        - EMA posted less under it than its claims paid (CLP04, never the deposit) by $25 or more ("posted short"; what is
-@@ -1464,12 +1464,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1464,12 +1464,7 @@
                  d["covered"] = "service"
                  d["svcs"] = [x for c in inn for x in c[1]]
                  d["pcns"] = sorted({c[0] for c in inn if c[0]})
@@ -75,7 +75,7 @@ index ec4f75d8f8bf8f0cfde3030c3bf60429a8f5abb0..4f64e62e28829c2148c3f98e24db9721
      diffs = [d for d in diffs if d["covered"]]
      judged_tks = [d["tk"] for d in diffs]       # the payments this run judges: one it no longer lists left on purpose
      # an informational remittance whose every paid claim another, funded 835 also paid (the plan's own payment beside its
-@@ -1541,9 +1536,16 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1541,9 +1536,16 @@
          d["judged"] = j
          missing = j["missing"]
          if d.get("outside_bills"):
@@ -95,7 +95,7 @@ index ec4f75d8f8bf8f0cfde3030c3bf60429a8f5abb0..4f64e62e28829c2148c3f98e24db9721
          if missing < d["left"]:
              d["accounted"] = d["left"] - missing
              d["left"] = missing
-@@ -1571,7 +1573,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1571,7 +1573,8 @@
              continue
          j = d.get("judged")
          cut = d["left"] if d["informational"] or j is None else min(d["left"], sum(
@@ -105,7 +105,7 @@ index ec4f75d8f8bf8f0cfde3030c3bf60429a8f5abb0..4f64e62e28829c2148c3f98e24db9721
          if cut > 0:
              d["left"] -= cut
              d["no_trace"] = cut
-@@ -1661,7 +1664,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1661,7 +1664,7 @@
          ev = {"trace_tail": _tail(d["trace"]), "claims": len(d["pcns"]), "claim_paid_cents": d["paid"], "deposit_cents": d["deposit"],
                "ema_posted_cents": d["posted"], "payment_date": d["paid_on"], "production_as_of": fr["production_as_of"],
                "covered_by": d["covered"], "offset_cents": d["diff"] - accounted - moved - unlinked - left}
@@ -114,7 +114,7 @@ index ec4f75d8f8bf8f0cfde3030c3bf60429a8f5abb0..4f64e62e28829c2148c3f98e24db9721
              # NP6: what it paid on claims for services before Production's box, which the item leaves out: the step says so
              ev["outside_box"] = {"claims": d["outside_claims"], "cents": d["outside_cents"]}
          if d.get("blank"):
-@@ -1682,7 +1685,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1682,7 +1685,7 @@
                  ev["shared_check"]["on_other_claims_cents"] = moved
          j = d.get("judged")
          named = [m for m in (j or {}).get("missing_claims") or () if not (d.get("blank") and m.get("how") == "no_ema_claim")
@@ -127,7 +127,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index 13c0a8eafec43b67c4250f01943fd5400ab58bf5..8fbc007bfd37a31d761b9053008cd23ba86aa908 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -1117,6 +1117,71 @@ def test_a_payment_beside_a_claim_before_productions_box_whose_covered_claim_ema
+@@ -1117,6 +1117,71 @@
      assert (s["accounted_n"], s["accounted_cents"], s["outside_box_cents"]) == (1, 7000, 9000), s
  
  

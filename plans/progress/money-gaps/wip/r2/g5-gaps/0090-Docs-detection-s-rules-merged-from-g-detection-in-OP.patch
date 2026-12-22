@@ -21,7 +21,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 4cf988e54b362c3b3a0ba080dae1e7fb07e68d6d..3e7cfb096b2ffcf3bb65cde1cf5921e413d211ce 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1100,8 +1100,8 @@ dropped.
+@@ -1100,8 +1100,8 @@
    the payer's money. Where the denying payer paid part of it since, another payer's share of the patient's part (sent
    as secondary, or after the first payer's answer with reason 22 or 23, as a supplement sends it) counts toward
    settling it only when that share reaches half of the usual amount on its own, as the item reads it: otherwise the
@@ -32,7 +32,7 @@ index 4cf988e54b362c3b3a0ba080dae1e7fb07e68d6d..3e7cfb096b2ffcf3bb65cde1cf5921e4
    on the patient or a next payer, by the 835s or by EMA's own postings), what the payer put on the patient's share (the
    835's, or what EMA's allowed amount leaves beyond the insurance money, as far as EMA left that money on the patient's
    side: paid by the patient, adjusted there or still owed) settles it with what came in, and a line whose charge EMA
-@@ -1206,8 +1206,8 @@ dropped.
+@@ -1206,8 +1206,8 @@
    (sent as secondary, or after the first payer's answer with reason 22 or 23, as a supplement sends it), before the
    takeback or after it, is the patient's coinsurance paid, not the taken money come back: it counts only when it
    reaches half of the worth on its own, as detection reads it. Paid under another key (below), it is a payment
@@ -43,7 +43,7 @@ index 4cf988e54b362c3b3a0ba080dae1e7fb07e68d6d..3e7cfb096b2ffcf3bb65cde1cf5921e4
    another key is paid again too: by the one code that replaced it on the claim when the taking payer recoded it, or by
    the same code and date on another bill of the patient since its first payment (billed again). One service a payer
    filed under two codes (the billed code in SVC06 on some answers and not on others) is one takeback, and its
-@@ -1719,6 +1719,10 @@ Every day (whoever works the claims):
+@@ -1719,6 +1719,10 @@
     A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too. A Medicaid plan's member is never billed for a missing referral: the item asks for the retroactive referral and the corrected claim (its hint, "Who should pay ... What to fix", says so too and never offers a bill), and is worth what the plan pays for the service once the referral is on the claim (its own rate, where one is on file), not the charge it put on the member (the judge's reads of 11 Dec 2026). A Medicaid plan's own rate is read from its own lines only: five clean lines make a rate when a clear majority of them (three of five, say) are at one amount, and fewer that agree (at least two at one amount, more than half of them) count as its own too, and where the year's own lines do not agree, or there are none, the nearest other year's that agree. The year's own lines that do not agree size nothing, however many there are: another year's agreeing amounts size the item, and with none it keeps the charge (the review of 14 Dec 2026). This holds only for what a Medicaid plan put on the patient (these items). Every other item, a Medicaid plan's other denials among them, is sized by the middle of the year's own lines before another year's amounts. One of them is a line the plan paid or priced with its answer that the clinician's contracted rate is not on file (CO-147). It is read from the plan's own lines only, and keeps that order. When three or more of the year's own lines do not agree, its size is not known: their middle comes first, and lines that do not agree size nothing for a Medicaid plan. When the year has only one or two such lines, or none, the nearest other year's agreeing amounts size it. The plan often paid such a line, at a rate without the contract, so the item is the gap between that figure and what the plan allowed: another year's amounts can call a paid line short there (the review of 14 Dec 2026). Another plan's amounts and Medicare's fee schedule never size these items or that line. A CO-147 line the plan denied in full is a credentialing denial: it is sized by the middle of the year's own lines, like the plan's other denials.
     A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
     When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
@@ -58,7 +58,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index 1c697c2ba5093a594b2e5de7104fa161634b2241..082a1ff6eb86984121fd2c8d46a4f3674ad0e0b7 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -359,7 +359,9 @@ window of the payment it took, money paid again off the 835 feed settling a take
+@@ -359,7 +359,9 @@
  second payer's share taken back after the first payer's denial counted as that denial, and a takeback its payer
  answered again with a denial counted as that denial (onto the patient, the patient's); a check of money to post
  judged as one payer's and posted in full only within $1 (never C4's 0.5% share), and a line of money to post held only
@@ -73,7 +73,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 05bc8ca0036a53637ee28e607c14a57bcec9ad23..0d34a1081831a0481e71e9881fddd45b977fca5f 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5638,7 +5638,10 @@ ON_TABLE_KINDS = ("collect", "post")
+@@ -5638,7 +5638,10 @@
  # B6 alone on a line that brought nothing counted as the whole line's denial (step 5's denials and write-offs); a short
  # payment read in its setting and a later procedure held to the payer's own share of the rate (SP3, SP8); the takebacks
  # review's rules (TB9, TB14, takebacks-1, -2, -3 and -5; TB10 and TB15 move a takeback's money to the denials row); the
@@ -85,7 +85,7 @@ index 05bc8ca0036a53637ee28e607c14a57bcec9ad23..0d34a1081831a0481e71e9881fddd45b
  # them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once; a G2211 EMA wrote off held
  # by the question of the payer its 835 names; takebacks-6; NP8 (3), NP8 (4), NP6b, NP11 and NP12's payment fee) needs no
  # new version.
-@@ -5671,7 +5674,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+@@ -5671,7 +5674,9 @@
                          "denial, and a takeback its payer answered again with a denial counted as that denial (onto the "
                          "patient, the patient's); a check of money to post judged as one payer's and posted in full only "
                          "within $1 (never C4's 0.5% share), and a line of money to post held only by an item that asks "

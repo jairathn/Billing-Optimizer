@@ -32,7 +32,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index be2b3cee5c21679e770140b4d1dcb7092ce70054..41459912342caf8c06614657658f273371bad55d 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1511,7 +1511,8 @@ dropped.
+@@ -1511,7 +1511,8 @@
    - An item for a claim no payer answered, one rejected before the payer or one never sent holds the lines it lists, on
      the EMA claim it names as well as on its own bill. An item that lists no line holds its whole claim. A line of the
      same claim that the item does not list is a line no item holds: one that no file can tell about, say, or a code the
@@ -46,7 +46,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 655bd38093fd0401187a13f0e4e61b9159967db6..1bb98be1f0bbefc50274d8f5a27900f4db5bb2db 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6857,6 +6857,13 @@ class _Facts:
+@@ -6857,6 +6857,13 @@
              named = named | self._named_reasons(dec["from_key"])
          return rs <= named
  
@@ -60,7 +60,7 @@ index 655bd38093fd0401187a13f0e4e61b9159967db6..1bb98be1f0bbefc50274d8f5a27900f4
      def _named_reasons(self, key: str | None) -> set:
          """The reason codes (CO-96 is '96') a payer-policy pattern's evidence named on its unpaid lines, read once per audit."""
          if self._named is None:
-@@ -9178,6 +9185,11 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+@@ -9178,6 +9185,11 @@
          # judged against today, as is the remittance's on a claim EMA alone knows; one of a claim an 837 shows sent against
          # the day the payer's answers are known through (detect._run_837_left_out), as the claim's own due day is
          on, by_835 = max((left_out.get((int(lk), key[1], key[2])) or ("", False) for lk in e["links"]), default=("", False))
@@ -76,7 +76,7 @@ diff --git a/tests/test_audit_other_money.py b/tests/test_audit_other_money.py
 index 0d6bc0e0377cade956d02e24ca486518ea82d4a7..519eb7a313be93571ad3c32b3b09f174aafe68f9 100644
 --- a/tests/test_audit_other_money.py
 +++ b/tests/test_audit_other_money.py
-@@ -300,3 +300,27 @@ def test_a_line_no_file_tells_about_is_no_part_of_its_claims_item(tmp_path, stor
+@@ -300,3 +300,27 @@
      assert (a["rows"]["never_answered"]["listed_cents"], a["rows"]["never_answered"]["gap_cents"]) == (10000, 10000)
      lg.close()
      s.close()

@@ -29,7 +29,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 1f302c24e405d0686dd55c8e4b9fdd6001b5bced..e5fb73f7bcc1bdc56a7883c045ab2c90577af496 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6619,7 +6619,7 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6619,7 +6619,7 @@
              n_out += 1
              cents_out += cents
      note = [{"category": "era_payment_not_posted", "unchecked_n": n_out, "unchecked_cents": cents_out}] if n_out else []
@@ -38,7 +38,7 @@ index 1f302c24e405d0686dd55c8e4b9fdd6001b5bced..e5fb73f7bcc1bdc56a7883c045ab2c90
  
  
  PAID_STATUSES = frozenset({"1", "2", "3", "19", "20", "21", "22"})     # the claim statuses whose lines carry a payer's money
-@@ -7097,8 +7097,8 @@ def _post_line(idx: dict, b: str, sc: tuple, s: dict, np_cents: int, ck_cents: i
+@@ -7097,8 +7097,8 @@
                              "pay_by": dict(pay_by)})
  
  
@@ -49,7 +49,7 @@ index 1f302c24e405d0686dd55c8e4b9fdd6001b5bced..e5fb73f7bcc1bdc56a7883c045ab2c90
      """The checks the 835 payments `tks` came on, each judged whole, as detection's own check of unposted payments (ema_checks
      C4) judges a payment: what the 835's claims under the check's number paid (CLP04, every remittance of that number not
      superseded) against EMA's insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1
-@@ -7120,7 +7120,8 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+@@ -7120,7 +7120,8 @@
      or C1's pair), else to the check of its own payer group, else to the number's only check. An 835 paid before
      Production's first posting (`lo`) that no EMA check names is left out (the audit counts it unchecked: it may be an old
      payment under a number the payer used again), unless an 835 of the check that stays was paid the same day (one check
@@ -59,7 +59,7 @@ index 1f302c24e405d0686dd55c8e4b9fdd6001b5bced..e5fb73f7bcc1bdc56a7883c045ab2c90
      'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment with no check number has no
      check."""
      from . import ema_reports as er
-@@ -7141,9 +7142,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+@@ -7141,9 +7142,10 @@
          if name not in families:
              families[name] = _family(er.payer_group_of(conn, name)[0])
          return families[name]
@@ -71,7 +71,7 @@ index 1f302c24e405d0686dd55c8e4b9fdd6001b5bced..e5fb73f7bcc1bdc56a7883c045ab2c90
      keys = {(k, f) for tk, k, f, _d in rows if tk in want and k}
      if not keys:
          return out_tk, checks
-@@ -7280,18 +7282,19 @@ def _own_recoveries(conn: sqlite3.Connection, payments: dict[str, str]) -> dict[
+@@ -7280,18 +7282,19 @@
      return out
  
  
@@ -98,7 +98,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index 856825c1d60ddfd5830899a484bfcbeec29b42a5..0277e2a5d4dc58a258275c22adc34d2617a9876e 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -13,7 +13,7 @@ each fixed in the audit's own rule (never detection's code):
+@@ -13,7 +13,7 @@
    lists it nor is named by its gap, and a person's decision on the service still holds it.
  - NP8 (3): a remittance that moved no money (BPR04 'NON', or a $0 deposit) funds nothing unless the payer took the money
    by a recovery (a PLB reason of C4's OFFSET_PLB that took money): its claims' money is no money to post, whoever else paid
@@ -107,7 +107,7 @@ index 856825c1d60ddfd5830899a484bfcbeec29b42a5..0277e2a5d4dc58a258275c22adc34d26
  - NP8 (4): a takeback (PLB) whose reference holds no claim id names the claim whose payer's own claim number it is, when
    that payer's number is on exactly one claim; on a bill EMA has no line for, a takeback takes from the money to post as
    the bill-by-bill comparison takes it (after what the checks EMA posted paid the bill).
-@@ -676,6 +676,26 @@ def test_np8_3_a_remittance_that_moved_no_money_ema_posted_a_check_under_stays_t
+@@ -676,6 +676,26 @@
      assert [(k, c) for k, c, _h in held(o)] == [(lk(73), 9000)], (held(o), o["elsewhere"], o["row"])
  
  

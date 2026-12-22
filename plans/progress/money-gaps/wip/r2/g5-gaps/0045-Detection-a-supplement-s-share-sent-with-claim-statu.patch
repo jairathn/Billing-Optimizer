@@ -30,7 +30,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 63e7ee80feabc79d41a6d9abbf02da95df4b4f3b..476f2b80107db63e6f93af9888b3fe78518485aa 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1186,7 +1186,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+@@ -1186,7 +1186,7 @@
  6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
     share paid back by payer, and the downcoding rate per payer over time.
  
@@ -43,7 +43,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index adf089406dfeb059ae54725fe419e8554e3d9285..9bb605982a23a2b9daef9b1577bc2a1caa5a528a 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -7385,6 +7385,16 @@ class Detector:
+@@ -7385,6 +7385,16 @@
                      # payer took back or paid more since leaves it below, as any line taken back does)
                      self.old_worked_lines[old_in].append(l)
                      continue
@@ -64,7 +64,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index 9d9e22da29070a393cde1a13f9702a0e7871fbf5..e47f6539455a650b7545bf814ce64845790b1254 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -998,6 +998,54 @@ def test_a_persons_decision_on_the_share_alone_item_stands(kind, person):
+@@ -998,6 +998,54 @@
      assert failing_checks(det) == []
  
  

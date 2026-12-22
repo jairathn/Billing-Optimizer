@@ -29,7 +29,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index c449d4968992b3bbb2bc1977b30a01af9848210b..25bb0fe624497028da1a802c38f2c8487e9eb949 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -684,6 +684,10 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -684,6 +684,10 @@
    claim was never paid twice: what the correction left on it, and EMA lacks, is now listed to post. When the takeback
    came on a remittance of its own, what EMA still holds of the first payment counts for the new one. Only two payments
    that both stand are a claim paid twice.
@@ -44,7 +44,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index eca32dd13eccd59eac0f6779ae5e0aa91938aa73..892d3c328996376ede7aa0b1c86d8992df583f38 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -2305,6 +2305,25 @@ def _one_payment(a: tuple, b: tuple, sent: dict, procs_of: Sequence[tuple]) -> b
+@@ -2305,6 +2305,25 @@
      return not any(p[2] == "22" and lo <= p[1] <= hi and _same_835_payer(p[4], a[4]) for p in procs_of)
  
  
@@ -70,7 +70,7 @@ index eca32dd13eccd59eac0f6779ae5e0aa91938aa73..892d3c328996376ede7aa0b1c86d8992
  def _taken_back_first(procs_of: Sequence[tuple], lines_of: dict, code: Any, svc: Any, cents: int, tk: str, day: str,
                        me: tuple, sent: dict) -> dict[str, str]:
      """The payer's other payments of one line, of `cents` or more, that it took back by `day`, the day `tk` paid the line:
-@@ -3160,13 +3179,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3160,13 +3179,8 @@
                  continue
              if (mates or {}).get(tk):
                  # NP2: the other 835s of the check may have paid this claim too, on other lines
@@ -86,7 +86,7 @@ index eca32dd13eccd59eac0f6779ae5e0aa91938aa73..892d3c328996376ede7aa0b1c86d8992
              if not links:
                  rest = took_back(b, kept)           # no EMA claim on file for it: nothing shows it posted
                  if rest > 0 and (rest > 100 or rest == kept):
-@@ -3191,8 +3205,17 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3191,8 +3205,17 @@
              later_payer = bool(x["statuses"] & LATER_PAYER_STATUSES)
              first_payer = bool(x["statuses"] & FIRST_PAYER_STATUSES)
              wrong_role = {"primary"} if later_payer and not first_payer else {"secondary"} if first_payer and not later_payer else set()
@@ -110,7 +110,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index d15d1643ef99c654673b857ac088e883dedb0580..89282799a685358c0e30233473fb06d4b2c08ef5 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -51,7 +51,9 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -51,7 +51,9 @@
          newer payment EMA never posted is listed (L5).
    K8    A claim the payer took back and paid again (often corrected, on one remittance) read as "paid the same lines twice":
          the money the correction added, never posted, was an overpayment to wait on. A payment the payer took back is not
@@ -121,7 +121,7 @@ index d15d1643ef99c654673b857ac088e883dedb0580..89282799a685358c0e30233473fb06d4
  
  Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
  (the server's file store and the serverless compact image) run the same detection.
-@@ -1921,3 +1923,55 @@ def test_a_payment_made_twice_beside_a_takeback_of_other_money_is_still_an_overp
+@@ -1921,3 +1923,55 @@
      assert got(store, tk) == [("overpaid_wait", 9000)], said(store, tk)
      s = summary(store)
      assert (s["twice_n"], s["twice_cents"], s["overpaid_n"]) == (1, 9000, 1), s

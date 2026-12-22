@@ -25,7 +25,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 2a2d02074e671e3f7b3c0c5dfbde2ae342a0aef2..6621b8e4a4f9234c672bc6de0dc4f2f3f190ae85 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -740,3 +740,38 @@ def test_a_claim_that_answered_the_code_again_after_the_takeback_is_no_first_ans
+@@ -740,3 +740,38 @@
      kind.reopen()
      audit(kind.conn, ON)
      assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0251|2026-03-02|17311", 8000)]

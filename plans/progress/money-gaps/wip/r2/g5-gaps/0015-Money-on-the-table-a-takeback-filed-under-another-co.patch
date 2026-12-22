@@ -26,7 +26,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index c246bf34cf964506b6a8500f5c84c7efba5d0d52..7794dcbab7384195abf314b888daf3b35a2beed4 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7488,7 +7488,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7488,7 +7488,8 @@
      and date on the patient's other bills since its first payment (billed again on another bill: _rebilled_payments). A
      payer that writes the billed code in SVC06 on some processings of a service and not on others files it under two
      codes: a takeback that matches a payment of its payer under one other code of the same SVC01 exactly, with none of
@@ -36,7 +36,7 @@ index c246bf34cf964506b6a8500f5c84c7efba5d0d52..7794dcbab7384195abf314b888daf3b3
      usual amount for the code paid of the payer that has paid the service as primary since the first takeback (or under
      such a key) by a payment that stands (one its payer took back after it is no payment again: nothing of that
      payer stands, and its own payments say the price; an answer processed after another payer's, CARC 22 or 23 by the
-@@ -7919,11 +7920,21 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+@@ -7919,11 +7920,21 @@
      SVC01, is a processing of that payment's service: the rows of the two codes that carry that SVC01 are one service,
      under the SVC01's code when one of the two is it (else under the payment's). Two services of a day each paid under its
      own code (a takeback that matches its own code's payment) are never joined, nor a takeback of another payer, nor one
@@ -61,7 +61,7 @@ index c246bf34cf964506b6a8500f5c84c7efba5d0d52..7794dcbab7384195abf314b888daf3b3
      for r in rows:
          if r[2] >= 0 or r[0] is None or not r[11]:
              continue
-@@ -7934,19 +7945,24 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+@@ -7934,19 +7945,24 @@
          if len(to) != 1:
              continue
          other = next(iter(to))
@@ -96,7 +96,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index ae85aab015e7a5c370c0c8a2b42574e6a9c57af9..7527ae844d829bc85c50c277e0deb790d4d74211 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -4,7 +4,8 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own
+@@ -4,7 +4,8 @@
  
  - TB9: paid again under another code on the same claim (the payer recoded it, or a corrected claim replaced the code),
    or billed again on another bill of the same patient and paid there; a denial of that new bill holds the line.
@@ -106,7 +106,7 @@ index ae85aab015e7a5c370c0c8a2b42574e6a9c57af9..7527ae844d829bc85c50c277e0deb790
  - TB15: a second payer's share taken back after the first payer's standing denial (nothing paid, nothing on the patient)
    was owed nothing: no takeback; the money is the first payer's denial.
  - TB10: the payer that took a payment back answered the service again with a denial: the denial rule's line (its window,
-@@ -369,6 +370,163 @@ def test_a_takeback_of_one_service_under_two_codes_is_held_by_an_item_under_eith
+@@ -369,6 +370,163 @@
      assert takeback_rows(kind.conn) == [("listed", "ZZ00T0091|2026-03-02|17311", 20000, "F-svc06")]
  
  

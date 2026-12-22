@@ -23,7 +23,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 2d207947037117df63172c869b8af831a94e8de2..6be65b00bf59f1999278d923a2bff83e68caed4c 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -12257,8 +12257,9 @@ class Detector:
+@@ -12257,8 +12257,9 @@
                           + f". The primary's remittance, from {grp}, is not on file: look it up on the payer's portal, or ask the "
                           "payer to send it again, before sending the claim again")
          if cd.get("status_context"):
@@ -39,7 +39,7 @@ diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered
 index 96116b2e7e3d1dcfa0bb266c4562d01c7a177473..8663c270dfed1b9dd7400927b7305ab390afa8c1 100644
 --- a/tests/test_detect_unanswered_more.py
 +++ b/tests/test_detect_unanswered_more.py
-@@ -592,6 +592,20 @@ def test_NA9_c_an_837_claim_answered_in_ema_on_one_line_keeps_the_line_left_unan
+@@ -592,6 +592,20 @@
      s.close()
  
  

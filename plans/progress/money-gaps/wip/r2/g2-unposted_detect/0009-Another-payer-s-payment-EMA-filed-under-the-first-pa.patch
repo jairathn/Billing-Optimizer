@@ -30,7 +30,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 2728f684a825715cf2883f9325f0351cb75a7d91..fa28ad1985f0c1e54ac5d63f44f045dc1f0d5ffb 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -641,7 +641,10 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -641,7 +641,10 @@
    use the same paper number. EMA's check of a number counts only for the 835s of its own payer, so another payer's 835
    under the same number is judged as its own payment ("not posted in EMA" when EMA holds nothing of that payer under
    it). A check EMA files under a payer name that no 835 of the number has (a plan's administrator EMA names by the plan,
@@ -46,7 +46,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index d128867984972dfa95882537baca4126b2eb56f7..14e2fa629f893e1c4ab01228b15900c0e53ca194 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1059,7 +1059,10 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+@@ -1059,7 +1059,10 @@
      Here the payments of one number are taken by payer (the payer family, _family: a Medicare Advantage or Medicaid plan
      by its company), and so are EMA's checks of the number (exactly the number, or given to one of the payments). A check
      of a payer none of the payments has (EMA's name for a plan's administrator, say) is the one payer's whose own checks
@@ -58,7 +58,7 @@ index d128867984972dfa95882537baca4126b2eb56f7..14e2fa629f893e1c4ab01228b15900c0
      own {transaction key: {'checks': {(check, EMA payer)}, 'posted': cents, 'zero_only': bool, 'split': key or None}}
      for each payment of such a number; splits {key: {'members': [transaction keys, oldest first], 'paid', 'posted'}}
      for the payers with two or more 835s under one number: one check, judged together (unposted_remits)."""
-@@ -1085,6 +1088,7 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+@@ -1085,6 +1088,7 @@
      _drop(conn, "ec_sk", "ec_sm")
      own: dict[str, dict] = {}
      splits: dict[str, dict] = {}
@@ -66,7 +66,7 @@ index d128867984972dfa95882537baca4126b2eb56f7..14e2fa629f893e1c4ab01228b15900c0
      for k, rs in keys.items():
          fams: dict[str, list] = defaultdict(list)
          for r in rs:
-@@ -1103,6 +1107,36 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+@@ -1103,6 +1107,36 @@
              f = orphans[0] if len(orphans) == 1 else fam_of.get(tk)
              if f:
                  mine[f][c] = (cents, n, z)
@@ -103,7 +103,7 @@ index d128867984972dfa95882537baca4126b2eb56f7..14e2fa629f893e1c4ab01228b15900c0
          for f, v in fams.items():
              cs = mine.get(f) or {}
              posted = sum(x[0] for x in cs.values())
-@@ -1116,6 +1150,46 @@ def _shared_numbers(conn: sqlite3.Connection, rows: Sequence[tuple]) -> tuple[di
+@@ -1116,6 +1150,46 @@
      return own, splits
  
  
@@ -154,7 +154,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index fd63a5863486a37830b0b9213e500efa039d917c..47605ec091d61b0ef5a62467f4f4955affff0f39 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -31,6 +31,8 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -31,6 +31,8 @@
          trace, or a payment judged on part of its claims posted in full, so such an item a person worked stayed on Work
          now after its money was posted. C4's own verdict, nothing left to post (unposted_explained), now lets it go;
          money C4 still sees missing but does not list (unposted_not_listed) keeps it.
@@ -163,7 +163,7 @@ index fd63a5863486a37830b0b9213e500efa039d917c..47605ec091d61b0ef5a62467f4f4955a
  
  Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
  (the server's file store and the serverless compact image) run the same detection.
-@@ -299,6 +301,53 @@ def test_another_payers_835_ema_posted_under_the_number_with_a_name_of_a_third_g
+@@ -299,6 +301,53 @@
      assert summary(store)["over_n"] == 0, summary(store)
  
  

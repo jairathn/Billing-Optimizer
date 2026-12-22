@@ -24,7 +24,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 7ea66c97d7e437f2edeb5c99e4f0de7de0b8dc01..de0ffd90dee9f0477021b16ac1218dabd5e394fd 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -5299,7 +5299,13 @@ class Detector:
+@@ -5299,7 +5299,13 @@
          why = (f"what {l.get('payer_group') or 'the payer'} allowed for {code} on the same patient's visit of {x['service_date'][:10]}, "
                 f"same plan, clinician and setting{', at an office in the same state' if by_state else ''} (${amount / 100:,.2f}): "
                 "the plan's price for this service then")

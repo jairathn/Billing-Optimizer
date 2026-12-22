@@ -29,7 +29,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 6d0e4704b5de39de9d093dfec6fab99754a0b028..45f87fe992e944624e37181e57bbdcb744c76d21 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -268,7 +268,10 @@ A line has its answer, and is not listed, when:
+@@ -268,7 +268,10 @@
    leaves the line listed, and the item says what to check first;
  - a remittance answers the same service of the same patient on another bill;
  - EMA shows a payment, a $0 answer or a reason on it, money on the patient's side, a balance of $0, or a charge to the
@@ -45,7 +45,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index fcec20a5d11da2b1b25ef6d7e551002682f236f7..8ded7b879878c29b4a3aa3feceee6026572e5f2a 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -146,7 +146,7 @@ left for it, or a share the patient paid; `837_paid_under_another_bill`, `export
+@@ -146,7 +146,7 @@
  `visit_answered_on_newer_bill`, a claim whose visit a payer paid, or answered as primary with nothing left to work, on
  another bill (a bill made again); `payer_policy_open_lines`, a claim whose only open lines are codes the owner accepted as
  the payer's policy, or codes the payer never pays that a remittance left out and the owner has not decided;
@@ -54,7 +54,7 @@ index fcec20a5d11da2b1b25ef6d7e551002682f236f7..8ded7b879878c29b4a3aa3feceee6026
  `837_left_out_under_newer_bill`, a claim whose lines a remittance left out, and the other `left_out_` counts, one whose
  lines the files can no longer tell about (below); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
  `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
-@@ -174,16 +174,19 @@ and resubmit" item. Waiting for the 60 days: `unanswered_claims_in_part_waits`,
+@@ -174,16 +174,19 @@
  record (meta feed:waiting_837). Off the list because the line is worked or answered on another bill:
  `837_left_out_answered_elsewhere` and, for a claim only Production shows, `left_out_answered_elsewhere` (a remittance
  answers the same service of the patient there, or EMA shows it paid there), and `837_left_out_under_newer_bill` (the
@@ -88,7 +88,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 2e2b4573f7c41e5c8e460ffa0e46c892030ec6df..dd61e3be36bc7d1f672cb938bce4893eb1ce56c1 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -15629,6 +15629,9 @@ class Detector:
+@@ -15629,6 +15629,9 @@
            - a G2211 of a payer that paid half or fewer of its G2211 answers that year (ten or more of them): the owner's
              question for the payer and year (G2211_DENIED; _g2211_correctable reads a denied one the same way). The research's
              own rule for it, the visit's modifier 25, is judged claim by claim in left_out_by_835.
@@ -98,7 +98,7 @@ index 2e2b4573f7c41e5c8e460ffa0e46c892030ec6df..dd61e3be36bc7d1f672cb938bce4893e
          A line of Production's claim that the 837 pass has on the same bill (_837_services) is left to that pass: one line,
          one item. A claim whose item a person worked keeps its lines (archive_rules.worked_ids): their work is never taken
          away. An item with no line left leaves by the counter that holds it. What cannot be told (left_out_by_835's second
-@@ -15661,16 +15664,21 @@ class Detector:
+@@ -15661,16 +15664,21 @@
          have = (self.__dict__.get("_837_services") or set()) if got else set()
          out: dict = {}
          for key, ip in got.items():
@@ -126,7 +126,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 64424c8e70bb755acd2bd23e93f9e2214079a9dc..a4d3e2b941c7c88c050c80837a97df609d9bb605 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -54,8 +54,8 @@ from . import ema_reports as er
+@@ -54,8 +54,8 @@
  from . import rarely_paid
  from . import runlog
  from . import stakes            # guard JLM: EMA's items read against the 835s (C14, C17)
@@ -137,7 +137,7 @@ index 64424c8e70bb755acd2bd23e93f9e2214079a9dc..a4d3e2b941c7c88c050c80837a97df60
  from .codes import legal_deadline as _legal_deadline
  from .ema_reports import status_class  # noqa: F401  (re-exported: the spec's ema_checks.status_class)
  
-@@ -3858,6 +3858,86 @@ def _adjusted_beyond_lines(conn: sqlite3.Connection, remits: Iterable[dict]) ->
+@@ -3858,6 +3858,86 @@
      return out
  
  
@@ -224,7 +224,7 @@ index 64424c8e70bb755acd2bd23e93f9e2214079a9dc..a4d3e2b941c7c88c050c80837a97df60
  def left_out_by_835(conn: sqlite3.Connection, claims: Iterable[dict], *,
                      not_primary: Iterable[str] = ()) -> tuple[dict, list[tuple]]:
      """NA1: the services of these claims that their payer's remittance leaves out. The payer answered the claim, as its
-@@ -3875,7 +3955,7 @@ def left_out_by_835(conn: sqlite3.Connection, claims: Iterable[dict], *,
+@@ -3875,7 +3955,7 @@
         its remittances answer, 'on' and 'check_tail' the newest answer's day and the last four of its check, 'first_on' the
         first one's day, 'paid_cents' the payer's payments on the bill, 'payer_group', 'payer_kind', 'payer_name', 'payer_id',
         'other_codes' [[code, cents]] services it answers that the practice never billed, 'paid_beyond_cents' money it paid
@@ -233,7 +233,7 @@ index 64424c8e70bb755acd2bd23e93f9e2214079a9dc..a4d3e2b941c7c88c050c80837a97df60
      A service is answered, whatever the amount, when any remittance of the bill (any submission, any payer, a reversal too)
        - names it: its date and its code, the one billed (SVC06) or the one paid, for its own part (part_fits). A line with no
          date of its own has its one-day service period's or its claim's one-day statement's (archive.LINE_DAY_SQL);
-@@ -3946,6 +4026,7 @@ def left_out_by_835(conn: sqlite3.Connection, claims: Iterable[dict], *,
+@@ -3946,6 +4026,7 @@
                  held.append((c, rs, own, paid, left))
      if not held:
          return out, aside
@@ -241,7 +241,7 @@ index 64424c8e70bb755acd2bd23e93f9e2214079a9dc..a4d3e2b941c7c88c050c80837a97df60
      known = _billed_on_bills(conn, {h[0]["bill"] for h in held})
      beyond = _adjusted_beyond_lines(conn, (r for h in held for r in h[2]))
      for c, rs, own, paid, left in held:
-@@ -4013,6 +4094,7 @@ def left_out_by_835(conn: sqlite3.Connection, claims: Iterable[dict], *,
+@@ -4013,6 +4094,7 @@
          left = {k: cents for k, cents in left.items() if c.get("want") is None or k[:2] in c["want"]}
          if not left:
              continue
@@ -249,7 +249,7 @@ index 64424c8e70bb755acd2bd23e93f9e2214079a9dc..a4d3e2b941c7c88c050c80837a97df60
          newest = max((r for r, _names in told), key=lambda r: (r["on"], str(r["check"] or "")))
          done = sorted(set().union(*(names for _r, names in told)))
          paid_more = max(beyond[r["key"]][1] for r in own)
-@@ -4021,11 +4103,19 @@ def left_out_by_835(conn: sqlite3.Connection, claims: Iterable[dict], *,
+@@ -4021,11 +4103,19 @@
              "on": newest["on"] or None, "first_on": min(r["on"] for r, _names in told) or None,
              "check_tail": _tail(newest["check"]) or None, "paid_cents": paid,
              "payer_group": newest["group"], "payer_kind": newest["kind"], "payer_name": newest["name"], "payer_id": newest["id"],
@@ -269,7 +269,7 @@ index 64424c8e70bb755acd2bd23e93f9e2214079a9dc..a4d3e2b941c7c88c050c80837a97df60
  def answered_in_part_words(ip: dict, grp: str, label: str) -> str:
      """The never-answered item's words for a claim its payer answered in part (answered_in_part): what was answered and
      when, and that its answer (the EOB) is read before anything is sent again. For a line the payer's remittance leaves out
-@@ -4067,13 +4157,15 @@ def left_out_ema_calls(st: dict) -> dict | None:
+@@ -4067,13 +4157,15 @@
  
  
  def left_out_check_first(ip: dict, label: str) -> str | None:
@@ -289,7 +289,7 @@ index 64424c8e70bb755acd2bd23e93f9e2214079a9dc..a4d3e2b941c7c88c050c80837a97df60
              if others else None,
              f"EMA calls the claim {calls['status']}{on}: read why in EMA first, since a claim sent again may never have reached the payer"
              if calls.get("class") == "rejected" else None,
-@@ -4373,7 +4465,15 @@ def _left_out_in_ema(conn: sqlite3.Connection, cands: list[dict], skip: set, lef
+@@ -4373,7 +4465,15 @@
                 "lines": [(svc, cpt, chg, own_part(of.get((c["link"], svc, cpt))), None) for svc, cpt, chg, _u in lines[c["link"]]],
                 "units": {(svc, cpt): u for svc, cpt, _c, u in lines[c["link"]]},
                 "want": {k: b for k, b in left[c["link"]].items() if b is not None}} for c in cands]
@@ -310,7 +310,7 @@ diff --git a/tests/test_detect_line_left_out.py b/tests/test_detect_line_left_ou
 index 62dcf08092ea5ee0c9d5de926673963734ead913..b265fd11b42434496a0161d13287c4e538e2608f 100644
 --- a/tests/test_detect_line_left_out.py
 +++ b/tests/test_detect_line_left_out.py
-@@ -490,6 +490,151 @@ def test_NA1_guard_a_line_ema_shows_answered_settled_or_the_patients(tmp_path, k
+@@ -490,6 +490,151 @@
  
  
  # ---------------------------------------------------------------------------------- the payer's policy and the owner's
@@ -462,7 +462,7 @@ index 62dcf08092ea5ee0c9d5de926673963734ead913..b265fd11b42434496a0161d13287c4e5
  def _owner_decides(s, key: str, decision: str) -> None:
      """The owner's choice for one pattern on the policy page: "pursue" or "accept"."""
      from remitwatch import ema_checks as ec
-@@ -1260,13 +1405,14 @@ def test_NA1_the_denial_that_answers_the_line_takes_over_the_work_on_it(tmp_path
+@@ -1260,13 +1405,14 @@
      s.close()
  
  
@@ -480,7 +480,7 @@ index 62dcf08092ea5ee0c9d5de926673963734ead913..b265fd11b42434496a0161d13287c4e5
      from remitwatch import selfcheck as sc
      if (way, why) == ("837", "posted_in_ema"):
          return                                      # (no report of EMA's on hand)
-@@ -1278,6 +1424,8 @@ def test_NA1_the_item_leaves_when_its_line_is_answered_away_from_the_claims_own_
+@@ -1278,6 +1424,8 @@
      fid = _chased(s, 473)[0]["finding_id"]
      if why == "another_bill":
          _on_another_bill(s, 473, 503, [(SVC, "17110", 130, 100, [("CO", "45", 30)], {"allowed_cents": 10000})], "2026-06-12")
@@ -489,7 +489,7 @@ index 62dcf08092ea5ee0c9d5de926673963734ead913..b265fd11b42434496a0161d13287c4e5
      else:
          load(s, lg, tmp_path, _posted(473, {"99214": 90}) + _posted(473, {"17110": 100}, on=D(2026, 6, 11))[len(VISIT):] + activity(D(2026, 6, 12), 487))
      det = run(s, lg, today="2026-06-13")
-@@ -1286,7 +1434,8 @@ def test_NA1_the_item_leaves_when_its_line_is_answered_away_from_the_claims_own_
+@@ -1286,7 +1434,8 @@
      checks = {c["id"]: c for c in sc.meta_get(s.conn, sc.K_LAST)["checks"]}
      assert checks["vanished"]["status"] == "ok", (checks["vanished"], det.retired.get(fid))
      log = s.conn.execute("SELECT kind, rule FROM item_decisions WHERE finding_id = ? ORDER BY id DESC LIMIT 1", (fid,)).fetchone()

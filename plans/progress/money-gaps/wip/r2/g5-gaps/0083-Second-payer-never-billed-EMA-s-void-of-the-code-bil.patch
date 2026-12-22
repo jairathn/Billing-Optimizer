@@ -33,7 +33,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 5232375aa132039a5fe70b7e8cce0b12c905c14a..ce1386ff7a9a8a6424eb997e4dffb8e8aa67073f 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -15380,11 +15380,13 @@ class Detector:
+@@ -15380,11 +15380,13 @@
  
      def _snb_ema_lines(self, keys: list[tuple], line_of: dict, as_first: dict) -> dict[tuple, dict]:
          """EMA's line of each service (_ema_lines_for) by the code billed; for a service the payer recoded whose code billed
@@ -51,7 +51,7 @@ index 5232375aa132039a5fe70b7e8cce0b12c905c14a..ce1386ff7a9a8a6424eb997e4dffb8e8
          alt = {k: l["procedure_code"] for k, l in alt.items() if l.get("procedure_code") and l["procedure_code"] != k[2]
                 and not self._snb_answered_by(as_first.get((k[0], k[1], l["procedure_code"])), l.get("payer_group"))}
          twice = Counter((k[0], k[1], p) for k, p in alt.items())
-@@ -15397,15 +15399,17 @@ class Detector:
+@@ -15397,15 +15399,17 @@
          """EMA's line for the service on the item's own EMA claim, where the link map no longer pairs the bill with it (a
          vote split, a claim mapped again): the person billed this claim's line, so its postings are still its answer. The
          line of the code billed (the key's), else of the code the payer paid it as (`paid_as`: EMA's charge corrected to
@@ -77,7 +77,7 @@ diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_p
 index 7291cc0a0ec27a63f79cd1f4650a7b4e7754ad84..260f4910b9e8638db6f8534c69d65c38df29ea90 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -21,7 +21,8 @@ test's name), each turned into the behaviour the rules have now:
+@@ -21,7 +21,8 @@
  - Found on the way: the item's title names the item's own code (it named the code of the last line the rule read).
  - SB13: a line the first payer recoded (SVC06) is keyed by the code billed, as EMA holds it; the item keeps the code
    paid. Another payer's line naming the code paid answers it, and EMA's line of the code paid stands in where EMA holds
@@ -87,7 +87,7 @@ index 7291cc0a0ec27a63f79cd1f4650a7b4e7754ad84..260f4910b9e8638db6f8534c69d65c38
  - Other finding 7: every share the rule leaves out is counted under its reason, once, with the share it leaves out (meta
    ema:wiring, snb_*), never silent.
  - SB18: a payment of the first payer's own group under another payer name is no other payer's answer; a true second
-@@ -1053,7 +1054,8 @@ def test_SB13_a_persons_decision_on_the_first_payers_downcode_leaves_the_second_
+@@ -1053,7 +1054,8 @@
      w.run("2026-05-10")
      down = w.items("signal = 'DOWNCODE_SVC06'")
      assert len(down) == 1, [(f["signal"], f["procedure_code"]) for f in w.items()]
@@ -97,7 +97,7 @@ index 7291cc0a0ec27a63f79cd1f4650a7b4e7754ad84..260f4910b9e8638db6f8534c69d65c38
      w.run("2026-05-11")
      assert w.snb() == [("work_now", "open", "open", 0, 3000, "99212", F.link_no(8))], w.snb()
  
-@@ -1099,6 +1101,59 @@ def test_SB13_emas_line_holding_the_code_paid_is_still_read(w):
+@@ -1099,6 +1101,59 @@
      assert [x[2:] for x in got] == [("open", 0, 3000, "99212", F.link_no(8))] and got[0][0] in LISTED, got
  
  
@@ -157,7 +157,7 @@ index 7291cc0a0ec27a63f79cd1f4650a7b4e7754ad84..260f4910b9e8638db6f8534c69d65c38
  def test_SB13_a_recoded_line_a_person_billed_stays_one_item_when_the_first_payer_pays_it_again(w):
      """A person billed Cigna for the recoded line's share (Sent). Blue Cross then processed the claim again (a new 835 line
      of the service, paid as a 99212 again): the person's item stays the one item of the service, never a second beside
-@@ -1107,7 +1162,7 @@ def test_SB13_a_recoded_line_a_person_billed_stays_one_item_when_the_first_payer
+@@ -1107,7 +1162,7 @@
      w.load(ema_claim(8) + [late(D(2026, 5, 8))], [ar(8)])
      w.run("2026-05-10")
      fid = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]["finding_id"]
@@ -166,7 +166,7 @@ index 7291cc0a0ec27a63f79cd1f4650a7b4e7754ad84..260f4910b9e8638db6f8534c69d65c38
      recoded(w, paid_on="2026-05-12", trace=F.check_no(300))
      w.load([late(D(2026, 5, 14))])
      w.run("2026-05-15")
-@@ -1124,7 +1179,7 @@ def test_SB13_a_billed_recoded_line_closes_on_the_second_payers_payment_on_emas_
+@@ -1124,7 +1179,7 @@
      w.load(ema_claim(8, cpt="99212") + [late(D(2026, 5, 8))], [ar(8, cpt="99212")])
      w.run("2026-05-10")
      fid = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]["finding_id"]
@@ -175,7 +175,7 @@ index 7291cc0a0ec27a63f79cd1f4650a7b4e7754ad84..260f4910b9e8638db6f8534c69d65c38
      w.load([pay(F.link_no(8), "CIGNA-8", 30, cpt="99212", posted=D(2026, 5, 20), payer=SEC, **kk), late(D(2026, 5, 22))])
      forced_conflict(w, 8)
      w.run("2026-05-25")
-@@ -1197,7 +1252,7 @@ def test_SB13_the_patients_payment_on_emas_line_of_the_code_paid_closes_a_billed
+@@ -1197,7 +1252,7 @@
      w.load(ema_claim(8, cpt="99212") + [late(D(2026, 5, 8))], [ar(8, cpt="99212")])
      w.run("2026-05-10")
      fid = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]["finding_id"]
@@ -184,7 +184,7 @@ index 7291cc0a0ec27a63f79cd1f4650a7b4e7754ad84..260f4910b9e8638db6f8534c69d65c38
      w.load([patient_paid(8, 3000, on_link=True, cpt="99212", posted=D(2026, 5, 20), **kk), late(D(2026, 5, 22))])
      w.run("2026-05-25")
      f = w.items("finding_id = ?", fid)[0]
-@@ -1215,7 +1270,7 @@ def test_SB13_a_billed_recoded_line_the_first_payer_took_back_reads_the_second_p
+@@ -1215,7 +1270,7 @@
      w.load(ema_claim(8, cpt="99212") + [late(D(2026, 5, 8))], [ar(8, cpt="99212")])
      w.run("2026-05-10")
      fid = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]["finding_id"]

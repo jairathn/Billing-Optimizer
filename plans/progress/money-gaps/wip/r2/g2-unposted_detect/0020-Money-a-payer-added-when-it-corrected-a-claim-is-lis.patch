@@ -34,7 +34,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 3c4168e10de4fdef4fb1c6d2595ec30769c0d4b4..c449d4968992b3bbb2bc1977b30a01af9848210b 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -678,6 +678,12 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -678,6 +678,12 @@
    the payment vendor's fee. A check split over two remittances is read the same way: when EMA posted all of it but one
    small remittance of $25 or more, that remittance stays listed. A claim the payer paid twice, with EMA holding the
    other payment, is an "Overpaid" item to wait on, as on any other check.
@@ -51,7 +51,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 15af76418c73a72a551c2a0efc40d812c619cf0c..eca32dd13eccd59eac0f6779ae5e0aa91938aa73 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -2305,6 +2305,29 @@ def _one_payment(a: tuple, b: tuple, sent: dict, procs_of: Sequence[tuple]) -> b
+@@ -2305,6 +2305,29 @@
      return not any(p[2] == "22" and lo <= p[1] <= hi and _same_835_payer(p[4], a[4]) for p in procs_of)
  
  
@@ -81,7 +81,7 @@ index 15af76418c73a72a551c2a0efc40d812c619cf0c..eca32dd13eccd59eac0f6779ae5e0aa9
  def _final_word_gap(x: dict, rows: list[tuple], under: int, procs: dict, me: tuple, mine: set, checks_other: dict,
                      lo: str, sent: dict | None = None, plbs: Callable[[str], list] | None = None,
                      bill: str | None = None, names: set | frozenset = frozenset(), only: bool = False) -> tuple[int, int]:
-@@ -3172,8 +3195,11 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3172,8 +3195,11 @@
                          and _payers_posting(r, wrong_role, names, only))
              twice, twice_on, copy = 0, "", 0
              used: set = set()
@@ -93,7 +93,7 @@ index 15af76418c73a72a551c2a0efc40d812c619cf0c..eca32dd13eccd59eac0f6779ae5e0aa9
                  for p in procs.get(pcn, ()):
                      if p[0] == tk or p[2] in ("22", "4") or not _same_835_payer(p[4], who.get(tk) or (None, None)):
                          continue
-@@ -3181,6 +3207,9 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3181,6 +3207,9 @@
                                  and lk2 not in used), None)
                      if hit is None:
                          continue
@@ -103,7 +103,7 @@ index 15af76418c73a72a551c2a0efc40d812c619cf0c..eca32dd13eccd59eac0f6779ae5e0aa9
                      theirs = checks_other.get(p[0], set())
                      if sum(r[6] for r in rows if (r[2], r[3]) in theirs and r[0] == svc and r[1] == code) >= lp - 100:
                          used.add(hit)
-@@ -3190,6 +3219,23 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3190,6 +3219,23 @@
                              twice += k
                              twice_on = max(twice_on, p[1] or "")
                          break
@@ -131,7 +131,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index 7253e3e28e44e438f0e612f56618b546819ff925..d15d1643ef99c654673b857ac088e883dedb0580 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -49,6 +49,9 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -49,6 +49,9 @@
          A number a payer used for payments months apart is not called one check, and a trace of punctuation alone is no
          trace (L4). An older payment under the number, too old to be judged, keeps EMA's posting of its own claims, so a
          newer payment EMA never posted is listed (L5).
@@ -141,7 +141,7 @@ index 7253e3e28e44e438f0e612f56618b546819ff925..d15d1643ef99c654673b857ac088e883
  
  Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
  (the server's file store and the serverless compact image) run the same detection.
-@@ -1782,3 +1785,139 @@ def test_a_dollar_or_less_left_once_another_check_holds_the_rest_is_not_counted_
+@@ -1782,3 +1785,139 @@
      assert said(store, tk) == [] and said(store, tk2) == [], (said(store, tk), said(store, tk2))
      s = summary(store)
      assert (s["short_small_n"], s["short_small_cents"]) == small and s["offset_n"] == 1, s

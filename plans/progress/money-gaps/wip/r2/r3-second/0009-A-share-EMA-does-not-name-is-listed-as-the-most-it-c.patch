@@ -26,7 +26,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 18029c791154577e9830f8f7982fedec689298da..fbdeee9d1e1fe8516103c6e8cd5fccae10283c84 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -601,7 +601,9 @@ A sweep of every listed item found items already worked or settled that the rule
+@@ -601,7 +601,9 @@
  - A second payer never billed, where the first payer's remittance is not on file (release 2). Some payers pay by a check
    no 835 carries, so EMA's postings are all there is. The item is made from EMA's own line: the first payer's payment is
    posted, a second payer is on file, nothing from it is posted, and more than $1 is open. It is worth EMA's balance, never
@@ -41,7 +41,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 49c60400b40af08e33f4296bb4e214ad53c2a0fd..2e5532d4580730eba2e4cf165f7f9fa6cd5e6b63 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -19569,16 +19569,20 @@ class Detector:
+@@ -19569,16 +19569,20 @@
                  self.retired[fid] = "snb_past_limit"
                  continue
              first, pkind = e["payer_group"], group_of(str(e["primary_payer"] or ""))[1]
@@ -67,7 +67,7 @@ index 49c60400b40af08e33f4296bb4e214ad53c2a0fd..2e5532d4580730eba2e4cf165f7f9fa6
                                  owed, ev, deadline, last, f"{sgrp}'s filing limit, {counted}: {rule['label']}"
                                  + ("" if rule["verified"] else ", not confirmed against the payer's current manual"))
              self.ema_counts["snb_from_ema_only"] += 1
-@@ -19646,7 +19650,10 @@ class Detector:
+@@ -19646,7 +19650,10 @@
              return
          f["ema_link"], f["source"], f["payment_date"], f["paid_cents"] = key[0], "ema", claim["payment_date"], claim["paid_cents"]
          f["appeal_deadline"], f["legal_deadline"], f["deadline_basis"] = deadline, last, basis
@@ -83,7 +83,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 31b2dad38e1c4161e1290b42211bc28e6ea9371d..c9f19debd5af4a2bbdb05dca5a9bc675d89c8454 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -2041,8 +2041,8 @@ def _secondary_sentence(fx: dict, story: dict, st: dict, today: str) -> tuple[st
+@@ -2041,8 +2041,8 @@
          # payer forwarded the claim
          ns = _mark(rows, "pay_no835", limit=1)
          return (f"Nothing from {second} on file: EMA posted {_poss(first)} payment of {usd(f.get('paid_cents'))} on "
@@ -94,7 +94,7 @@ index 31b2dad38e1c4161e1290b42211bc28e6ea9371d..c9f19debd5af4a2bbdb05dca5a9bc675
      return (f"Not billed to {second}: {first} paid {usd(f.get('paid_cents'))} on {day(f.get('payment_date'))} and left {usd(share)}"
              + (f" {word}" if word else "") + f" {_refs(ns)}{how}.{by}", ns)
  
-@@ -3128,7 +3128,9 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+@@ -3128,7 +3128,9 @@
          elif ev.get("first_remittance") == "not on file":
              # the first payer's payment is in EMA alone (detect.run_secondary_ema_alone): its EOB says what it left, and whether
              # it sent the claim on to the second payer itself
@@ -105,7 +105,7 @@ index 31b2dad38e1c4161e1290b42211bc28e6ea9371d..c9f19debd5af4a2bbdb05dca5a9bc675
                        f"(posted {day(f.get('payment_date'))}), and nothing from {second} is on file.")
              steps.append(f"{_poss(first_payer)} remittance is not on file here: get the EOB from its portal, or the paper one the payment was "
                           f"posted from, and check the share it left. If it says the claim was forwarded to {second}, ask {second} for its "
-@@ -3150,7 +3152,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+@@ -3150,7 +3152,8 @@
              steps.append("Medicaid pays last: never bill the patient for what Medicaid covers.")
          who = "Biller"
          buttons += ["copy_instructions", "mark_billed"]
@@ -119,7 +119,7 @@ diff --git a/tests/test_second_payer_known_to_ema_alone.py b/tests/test_second_p
 index 3ac338cb605411275f80153a49148742a5c421e7..97fd6a98f8b00a0e5195963b03254c745de27e7e 100644
 --- a/tests/test_second_payer_known_to_ema_alone.py
 +++ b/tests/test_second_payer_known_to_ema_alone.py
-@@ -108,6 +108,38 @@ def test_a_balance_beyond_what_the_first_payer_left_is_not_the_second_payers(w):
+@@ -108,6 +108,38 @@
      assert the_item(w)["shortfall_cents"] == 3000
  
  

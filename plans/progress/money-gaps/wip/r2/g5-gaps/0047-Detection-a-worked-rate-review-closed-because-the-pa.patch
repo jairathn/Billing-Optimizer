@@ -28,7 +28,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 7f9e4f7449085a10c6aea9266fb83bb3dc261c0f..19dd9e29bc3982ede49d80249d7a929b494c77aa 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1186,7 +1186,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+@@ -1186,7 +1186,7 @@
  6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
     share paid back by payer, and the downcoding rate per payer over time.
  
@@ -41,7 +41,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 34a46616620c6e810370f36e628f011eea634a20..f8b27e60b8432e35b721cb38761f6f3ca2621190 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -5888,6 +5888,13 @@ class Detector:
+@@ -5888,6 +5888,13 @@
          ev = json.loads(f["evidence"]) if f.get("evidence") else {}
          ev["paid_later"] = {"payment_date": when, "paid_cents": back, "how": "every claim answered again since",
                              "claims": [[x[0], x[1], x[2], x[4]] for x in left]}
@@ -59,7 +59,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index 77509092936b993b247133eb765f152e49ecd74e..090983b26e491c7ee04e8adab37d74391e5b85a5 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -644,6 +644,40 @@ def test_a_level_denial_sized_at_the_rest_is_never_settled_by_the_payment_it_is_
+@@ -644,6 +644,40 @@
      assert audit_line(kind.conn, "ZZ00T0119|2026-09-10|99213") == []
  
  

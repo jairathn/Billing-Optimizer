@@ -28,7 +28,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index dec19f33738d4a90b6a050fda0fb07f244959ab0..ed3a5af2324e82c42e3c0574b93ce712d11ed513 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7526,8 +7526,11 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7526,8 +7526,11 @@
      (ledger_taken). In every part of the rule (what stands, the share moved, the recode, TB10, TB14 and TB15) a payer's
      rows are told from another's by payer id, else name (_payer_key, _same_payer: two ids under one name are one payer),
      never by the filing indicator, as detection's ledger pairs a reversal with a payment: a reversal that names none, or
@@ -42,7 +42,7 @@ index dec19f33738d4a90b6a050fda0fb07f244959ab0..ed3a5af2324e82c42e3c0574b93ce712
      if not facts.has_835:
          return []
      conn = facts.conn
-@@ -7536,18 +7539,20 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7536,18 +7539,20 @@
      # recoded the service paid it again: TB9, _replaced_payments), with its SVC01 (by its line's own key) and the patient's
      # share it moved (one service a payer filed under two codes is read as one: TB14, _one_service), the units it paid
      # (a usual amount is one unit's: the review's takebacks-1) and its line's key (whether it answered after another
@@ -69,7 +69,7 @@ index dec19f33738d4a90b6a050fda0fb07f244959ab0..ed3a5af2324e82c42e3c0574b93ce712
      # the reasons of each of these answers (on its line, or at its claim's level for a line with none of its own): a second
      # payer's share the first payer's denial left it nothing of (TB15), and a takeback its payer answered with a denial
      # since (TB10)
-@@ -7698,34 +7703,58 @@ def _takeback_settled(on_835s: int, came_back: int, worth: int) -> bool:
+@@ -7698,34 +7703,58 @@
  
  def _what_stands(rows: list[tuple], off_feed: int = 0, since: str = "") -> tuple[int, int]:
      """What stands of a service's payments once its takebacks are applied: (on the 835s, off the feed), from its rows as
@@ -149,7 +149,7 @@ index dec19f33738d4a90b6a050fda0fb07f244959ab0..ed3a5af2324e82c42e3c0574b93ce712
  
  
  def _payer_key(name: Any, payer_id: Any) -> tuple[str, str, str]:
-@@ -7745,7 +7774,9 @@ def _same_payer(a: tuple[str, str, str], b: tuple[str, str, str]) -> bool:
+@@ -7745,7 +7774,9 @@
      a name carries, detect's join and one_payer; the review of takebacks-2); else the same group by name when both carry a
      name. A side with neither (or an id on one side and only a name on the other) cannot be told apart, so it pairs: a
      takeback naming no payer takes any payment before it, the cautious reading (the takeback stays counted). Two ids under
@@ -160,7 +160,7 @@ index dec19f33738d4a90b6a050fda0fb07f244959ab0..ed3a5af2324e82c42e3c0574b93ce712
      if a[0] and b[0]:
          return a[0] == b[0] or (bool(a[2]) and a[2] == b[2])
      if a[1] and b[1]:
-@@ -7935,9 +7966,9 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+@@ -7935,9 +7966,9 @@
      counted, and the other code's items hold it too. Two payments of the other code on two answers are one service paid
      twice, as detection's once.correction_net reads a duplicate returned (by its answers): joined as before. Returns the
      day's rows with their codes so joined (rows as _cov_takebacks reads them: code, paid on, paid, payer, filing
@@ -177,7 +177,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 2cb820cbe3fb34d8f4a86a0f4e97a6ab1c4a8994..4c0548006eba01bfdd76b195a2151a9f4ef52d91 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -17,7 +17,8 @@ malformed 835 (a value missing) never stops the audit; takebacks-1, a takeback p
+@@ -17,7 +17,8 @@
  every unit it paid, and a repayment its payer took back again is no repayment; takebacks-2, a takeback of a payment no
  835 on file carries took that payment, as if it were on file: counted, never dropped, and in every part of the rule the
  taking payer's rows are told from another payer's by payer id, else name (two ids under one name are one payer), never
@@ -187,7 +187,7 @@ index 2cb820cbe3fb34d8f4a86a0f4e97a6ab1c4a8994..4c0548006eba01bfdd76b195a2151a9f
  with claim status 1) is never the service's price; takebacks-5, money paid again on a check no 835 on file carries
  settles a takeback only at the bar its item closes on.
  
-@@ -1061,6 +1062,98 @@ def test_detection_and_the_audit_read_a_reversal_answered_onto_the_deductible_al
+@@ -1061,6 +1062,98 @@
      w.store.close()
  
  

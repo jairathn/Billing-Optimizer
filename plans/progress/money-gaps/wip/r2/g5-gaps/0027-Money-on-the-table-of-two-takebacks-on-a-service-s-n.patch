@@ -28,7 +28,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index b65548a354c71b7da1a760d0780bb1f873ce8d29..1e8afcecbf5d3669e616f16fbe7af003b226dd05 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7586,7 +7586,12 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7586,7 +7586,12 @@
              d["rows"].append(r)
              if paid < 0:
                  d["taken"] -= paid
@@ -46,7 +46,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index f83a74051d4fbba385c44cd0000a7581f9ff03f0..1825530cd1b279d1a729c19ccc5a0639f9bc5f27 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -1534,6 +1534,36 @@ def test_a_repayment_its_companys_reversal_took_again_stays_taken_under_another_
+@@ -1534,6 +1534,36 @@
      assert takeback_rows(kind.conn) == [("gap", "ZZ00T0442|2026-03-02|99213", 9000, None)]
  
  

@@ -34,7 +34,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index c04c06ee0c2f45c25d88964ab01b28aa66273527..7b3e5621cb8bb13ff35420324f1ecb8e9a1aa90f 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1505,7 +1505,10 @@ dropped.
+@@ -1505,7 +1505,10 @@
      counted apart and never a gap. Each answered line takes one copy, so a second service that day stays a gap. A claim
      the practice withdrew is no answered service: the claim sent in its place is still money never answered.
    - A G2211 beside a visit its payer answered billed with modifier 25 that day is no money, as in the denials.
@@ -50,7 +50,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index d334e7bfc2527fef5ad22bcb0eabe91ccbcb0404..d8d5f89007d17bae07ca3b24db2f88d59d0a28de 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -4919,7 +4919,9 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+@@ -4919,7 +4919,9 @@
      the day of its status), and the day of the answer each item about a takeback's money, or decided and no longer raised,
      was raised on ('answered'). And each item's payer group ('groups'), so a next payer's line is held only by that payer's
      own items (_line_entries), and the lines each claim item lists while it is listed or decided ('claim_lines': a next
@@ -61,7 +61,7 @@ index d334e7bfc2527fef5ad22bcb0eabe91ccbcb0404..d8d5f89007d17bae07ca3b24db2f88d5
      from .runtime import practice_date
      from .stakes import WHOLE_CLAIM_SIGNALS
      link_bill = _link_bills(conn)
-@@ -5006,8 +5008,11 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+@@ -5006,8 +5008,11 @@
      # claim's largest line) and lists every line of its claim in its evidence: for a next payer's line it holds each of
      # them (SB19), only while it is listed or a person decided it, so a closure the rules made (a wrong one included: the
      # first payer's own payment read as the next payer's) never holds a line it does not name. Whose claim it is decides
@@ -74,7 +74,7 @@ index d334e7bfc2527fef5ad22bcb0eabe91ccbcb0404..d8d5f89007d17bae07ca3b24db2f88d5
      if "evidence" in cols:
          for fid, pcn, wk, st, sig, is_auto, lk, ev, stale in conn.execute(
                  f"""SELECT finding_id, patient_control_number, {ws}, status, signal, {auto}, {link}, evidence, COALESCE(stale, 0)
-@@ -5015,9 +5020,14 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+@@ -5015,9 +5020,14 @@
                  CLAIM_SIGNALS):
              b = bill_of(pcn) or ((link_bill.get(int(lk)) or _link_key(lk)) if lk is not None else None)
              entry = (fid, wk, st, sig, bool(is_auto))
@@ -91,7 +91,7 @@ index d334e7bfc2527fef5ad22bcb0eabe91ccbcb0404..d8d5f89007d17bae07ca3b24db2f88d5
                  if entry not in by_claim_lines[(b, svc, code)]:
                      by_claim_lines[(b, svc, code)].append(entry)
      # the owner's G2211 question (one per payer and service year: detect's _g2211_counts) holds that payer's G2211 lines of
-@@ -5039,7 +5049,7 @@ def _item_index(conn: sqlite3.Connection) -> dict:
+@@ -5039,7 +5049,7 @@
      return {"service": by_service, "link": by_link, "bill": by_bill, "whole": by_whole, "whole_of": whole_of,
              "payment": by_payment, "credit_link": by_credit, "fee": by_fee, "g2211": by_g2211,
              "rate": _rate_index(conn, cols, ws, auto), "matter": matter, "stale_on": stale_on, "answered": answered,
@@ -100,7 +100,7 @@ index d334e7bfc2527fef5ad22bcb0eabe91ccbcb0404..d8d5f89007d17bae07ca3b24db2f88d5
  
  
  def _whole_services(evidence: Any, svc: Any) -> tuple[frozenset | None, frozenset]:
-@@ -5072,9 +5082,9 @@ def _whole_services(evidence: Any, svc: Any) -> tuple[frozenset | None, frozense
+@@ -5072,9 +5082,9 @@
      return frozenset(got) or None, frozenset(c for c in (paid if isinstance(paid, list) else []) if isinstance(c, str) and c)
  
  
@@ -113,7 +113,7 @@ index d334e7bfc2527fef5ad22bcb0eabe91ccbcb0404..d8d5f89007d17bae07ca3b24db2f88d5
      try:
          lines = (json.loads(evidence) or {}).get("lines") if isinstance(evidence, (str, bytes)) else None
      except (TypeError, ValueError, AttributeError) as exc:
-@@ -5082,8 +5092,18 @@ def _listed_lines(evidence: Any) -> list[tuple[str, str]]:
+@@ -5082,8 +5092,18 @@
          return []
      if not isinstance(lines, list):
          return []
@@ -134,7 +134,7 @@ index d334e7bfc2527fef5ad22bcb0eabe91ccbcb0404..d8d5f89007d17bae07ca3b24db2f88d5
  
  
  def _rate_lines(evidence: Any) -> tuple[list[str], list]:
-@@ -5376,7 +5396,13 @@ def _more_entries(idx: dict, parts: tuple, ln: dict) -> list:
+@@ -5376,7 +5396,13 @@
      """The items that name no code but are about a line, by its category (_line_entries)."""
      cat = ln.get("category")
      if cat == "unanswered_in_filing_limit":
@@ -149,7 +149,7 @@ index d334e7bfc2527fef5ad22bcb0eabe91ccbcb0404..d8d5f89007d17bae07ca3b24db2f88d5
      if cat in WHOLE_CLAIM_HELD:
          more = _whole_entries(idx, parts, ln)
          who = ln.get("g2211")
-@@ -5414,8 +5440,8 @@ def _line_entries(idx: dict, ln: dict) -> list:
+@@ -5414,8 +5440,8 @@
      """The items of a line, as every reader of the audit reads them (the rules' 'held', the listed and held lists, a gap's
      holding): a credit's or a month's payment fees' own (_key_entries); else its service's, less those about other money
      there (_first_payers_entries), and when nothing on the service holds it, the items that name no code but are about the
@@ -164,7 +164,7 @@ diff --git a/tests/test_audit_other_money.py b/tests/test_audit_other_money.py
 index f82f25b44f02eafba32d23a44f0822ba1a15f5ef..0d6bc0e0377cade956d02e24ca486518ea82d4a7 100644
 --- a/tests/test_audit_other_money.py
 +++ b/tests/test_audit_other_money.py
-@@ -7,6 +7,7 @@ other money on the same service or bill, so the coverage figure read better than
+@@ -7,6 +7,7 @@
    the service, or by a person's decision on that item.
  - H1: a first payer's short payment read as held by the item that bills the second payer for its share, by the second
    payer's own denial, or by a credit to give back.
@@ -172,7 +172,7 @@ index f82f25b44f02eafba32d23a44f0822ba1a15f5ef..0d6bc0e0377cade956d02e24ca486518
  
  Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
  tests/test_audit_more_writeoffs.py). Every test runs on the server's file store, the serverless host's compact store and
-@@ -23,12 +24,14 @@ import pytest
+@@ -23,12 +24,14 @@
  sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
  
  from remitwatch import selfcheck as sc  # noqa: E402
@@ -188,7 +188,7 @@ index f82f25b44f02eafba32d23a44f0822ba1a15f5ef..0d6bc0e0377cade956d02e24ca486518
  
  
  def lines(c, lst: str) -> list[tuple]:
-@@ -207,3 +210,93 @@ def test_a_short_payment_past_its_window_never_names_the_item_about_other_money(
+@@ -207,3 +210,93 @@
      audit(kind.conn, plus(closed, 10))
      past = [x for x in lines(kind.conn, "past_window") if x[1] == SHORT]
      assert past == [(SHORT_KEY, SHORT, 1000, None)], lines(kind.conn, "past_window")

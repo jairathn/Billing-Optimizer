@@ -39,7 +39,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index eb74b20fb9ace8190cdc3efff90c41082ca90494..8af3522c2911aa416e4a32d06e3d14f73dfa3f89 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -223,8 +223,12 @@ held waits 60 days after that answer, as the check for a line left unpaid does,
+@@ -223,8 +223,12 @@
  within weeks. A line is not listed when its balance is $0, when a reason code is posted on it, when a $0 row is posted on
  it under the check that paid the visit, when it is a code payers fold into the visit (G2211, 99024), or when any line of
  the claim is paid above its charge (the whole check was likely posted on one line; the credit check reads that claim).
@@ -58,7 +58,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index ed8bc2889547a1d6197d29feabf169778a96b52f..cc97a4a097b9d0a9caf15935779a6e20df296fd4 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -16431,6 +16431,9 @@ class Detector:
+@@ -16431,6 +16431,9 @@
          # a claim to the visit's second payer and the first payer's denial EMA posted on the same lines are about one
          # remainder: counted once (gapfix review r1-4)
          self._ema_step("second_remainder_once", self._second_remainder_once)
@@ -68,7 +68,7 @@ index ed8bc2889547a1d6197d29feabf169778a96b52f..cc97a4a097b9d0a9caf15935779a6e20
          # a claim listed as unanswered whose denial EMA posted: C5's item is the claim's answer (it inherits the chase's work
          # through its heir keys), so the chase is not listed beside it
          for p in protos:
-@@ -16590,6 +16593,119 @@ class Detector:
+@@ -16590,6 +16593,119 @@
              n += 1
          return n
  
@@ -192,7 +192,7 @@ diff --git a/remitwatch/once.py b/remitwatch/once.py
 index 79de8dd0b810af730b2775a033bda9b5a713ee81..313c660c511f2b93af616673703bf6c1bcb30136 100644
 --- a/remitwatch/once.py
 +++ b/remitwatch/once.py
-@@ -465,6 +465,11 @@ KEEPER_WORDS = {"CREDIT_BALANCE": "the credit balance item", "EMA_DENIED": "the
+@@ -465,6 +465,11 @@
                  "CLAIM_DENIED_UNPAID": "the item of the claim's newest answer"}
  STATE_WORDS = {"expired": "expired there", "done": "settled there"}
  CARRIER_DECIDED = tuple(STATE_WORDS)     # the states of a decided carrier a claim nobody answered waits under (C10)
@@ -204,7 +204,7 @@ index 79de8dd0b810af730b2775a033bda9b5a713ee81..313c660c511f2b93af616673703bf6c1
  YIELD_RULES = ("credit_refund", "patient_paid_co")       # a denial whose state is the credit on its line (F)
  SETTLED_CREDIT_RULE = "credit_settled_by_patient"   # a credit the patient's own payment settled (states.credit_off_claim, #677)
  SETTLED_CREDIT_WORDS = ("Listed under the credit balance item ({keep}), settled there: the patient paid for this service after the "
-@@ -631,6 +636,44 @@ def _is_denial(f: dict) -> bool:
+@@ -631,6 +636,44 @@
      return f.get("signal") == "EMA_DENIED" or (f.get("category") in ("denial", "bundling") and f.get("signal") not in ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT"))
  
  
@@ -249,7 +249,7 @@ index 79de8dd0b810af730b2775a033bda9b5a713ee81..313c660c511f2b93af616673703bf6c1
  _LINE_REASON = re.compile(r"^[A-Z]{2}-([A-Z0-9]+)$")      # a line of a denial EMA alone shows: 'CO-16' (ema_checks._reason_text)
  
  
-@@ -683,6 +726,11 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
+@@ -683,6 +726,11 @@
             (remainder_also_on) and nothing of its own is left. When the items it names were decided by the clock or the
             payer (expired, settled), their verdict is this money's: it waits under the first of them all the same
             (77e83f2c), never listed again for dollars counted there; a person's write-off in EMA (accepted) is no answer;
@@ -261,7 +261,7 @@ index 79de8dd0b810af730b2775a033bda9b5a713ee81..313c660c511f2b93af616673703bf6c1
        Q    with `conn` (the store: its EMA lines), the items still listed on one EMA line whose money together is more
             than the line can still be owed (_line_caps): the newest answer's item carries the line, the others wait under
             it as far as they go past what is left (two answers to one unit are one item; two units each denied once are
-@@ -711,6 +759,7 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
+@@ -711,6 +759,7 @@
          return listed(fid) and f.get("status") == "open" and not st.get("person") and fid not in under
      under: dict[str, str] = {}
      keepers: dict[tuple, list] = defaultdict(list)          # (bill, date, code) -> [(kind, fid)]
@@ -269,7 +269,7 @@ index 79de8dd0b810af730b2775a033bda9b5a713ee81..313c660c511f2b93af616673703bf6c1
      for fid, f in rows.items():
          sig = f.get("signal")
          if sig == "CREDIT_BALANCE":
-@@ -719,6 +768,8 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
+@@ -719,6 +768,8 @@
          elif _is_denial(f):
              for k in _svc_keys(f, None if f.get("line_key") else ev(fid)):
                  keepers[k].append(("denial", fid))
@@ -278,7 +278,7 @@ index 79de8dd0b810af730b2775a033bda9b5a713ee81..313c660c511f2b93af616673703bf6c1
  
      def wait(fid: str, keep: str, why: str | None = None) -> None:
          k = rows[keep]
-@@ -842,8 +893,24 @@ def listed_once(items: list[dict], got: dict[str, dict], today: str | None = Non
+@@ -842,8 +893,24 @@
              money = sum(int(rows[k].get("shortfall_cents") or 0) for k in set(by_key.values()))
              if keys and len(by_key) == len(keys) and money + TOLERANCE_CENTS >= int(f.get("shortfall_cents") or 0):
                  keep = min(set(by_key.values()), key=lambda k: (-int(rows[k].get("shortfall_cents") or 0), k))
@@ -308,7 +308,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 4c7cf33efb5f1a12bcc39fccf3b26ffb85716183..5b4730708f07fe94e94aa8e3584b4a4468adaed9 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -2962,6 +2962,8 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+@@ -2962,6 +2962,8 @@
          deadline, basis = st.get("follow_up_on"), "the payer's usual answer time after the work was seen" if st.get("follow_up_on") else None
          if rule == "ema_follow_up":
              basis = "the follow-up date a person set in EMA"
@@ -317,7 +317,7 @@ index 4c7cf33efb5f1a12bcc39fccf3b26ffb85716183..5b4730708f07fe94e94aa8e3584b4a44
          if rule == "second_bill_wait":
              basis = (f"the practice bills the second payer within {S.SECOND_BILL_DAYS} days of the first payer's payment, and the "
                       f"check falls {S.FOLLOW_UP_MARGIN} days before the second payer's filing limit at the latest")
-@@ -3520,6 +3522,11 @@ def _wait_step(f: dict, fx: dict, st: dict) -> tuple[str, list[str], str]:
+@@ -3520,6 +3522,11 @@
      who = "A/R follow-up biller"
      if not follow:
          return (f"Check {_poss(grp)} portal now: nothing says when its answer is due.", [_facts_line(f, fx)], who)
@@ -333,7 +333,7 @@ diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered
 index 7c7257fdc5f959037dccaecc85fe48f5954bdefb..f3ec736070e41509da3acb1af7331b68bb638bff 100644
 --- a/tests/test_detect_unanswered_more.py
 +++ b/tests/test_detect_unanswered_more.py
-@@ -639,3 +639,240 @@ def test_NA4_a_claim_listed_before_its_payer_went_quiet_stays_listed_and_is_not_
+@@ -639,3 +639,240 @@
      assert _unseen_claim(s, f"link:{lk}") is None, unseen(s).get("claims")
      lg.close()
      s.close()

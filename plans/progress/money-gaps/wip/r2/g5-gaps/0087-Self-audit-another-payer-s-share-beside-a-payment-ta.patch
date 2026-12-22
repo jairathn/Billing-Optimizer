@@ -37,7 +37,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index c0331c0528e5c2e507f7ce46d382cc2e378ee3ef..a4c479d76b18979503216a9db01b77863c64adde 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -796,10 +796,14 @@ dropped.
+@@ -796,10 +796,14 @@
    from a payer after the takeback, on a check no 835 on file carries (a paper check), count as paid again, the proof
    the takeback's own item closes on; a posting of an 835's check never counts twice. What the taking payer's new
    answer put on the patient (a deductible, a coinsurance or a copay) is the patient's to pay: a line it brings to half
@@ -60,7 +60,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 37cb8a281b29a3b49f0661e21d4291d8db3bbe17..f584daa61b0c2a08b0172aa6d0005c2cb8bfc1eb 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6260,16 +6260,26 @@ def _shares_beside(conn: sqlite3.Connection, ans: list, grp: str, exp: int | Non
+@@ -6260,16 +6260,26 @@
      amount is on file, or where the shares reach half of it."""
      if not exp or sum(int(p or 0) for _d, p, _st, py, cf, _pr, _lk in ans if _group_kind(py, cf)[0] == grp) <= 0:
          return 0
@@ -92,7 +92,7 @@ index 37cb8a281b29a3b49f0661e21d4291d8db3bbe17..f584daa61b0c2a08b0172aa6d0005c2c
  
  
  def _visits_with_25(conn: sqlite3.Connection) -> set[tuple]:
-@@ -7505,20 +7515,27 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7505,20 +7515,27 @@
      payer's answers since the first takeback put on the patient (PR 1-3, net of the reversals' own: re-processed to a
      deductible or a coinsurance) is the patient's to pay, never the payer's: a line it brings to half of W is counted
      apart (the row's note), never a line, and so is a takeback of G2211 or 99024, which detection never chases
@@ -125,7 +125,7 @@ index 37cb8a281b29a3b49f0661e21d4291d8db3bbe17..f584daa61b0c2a08b0172aa6d0005c2c
          d = per.setdefault(key, {"taken": 0, "day": None, "first": None, "who": None, "top": 0, "pos": 0, "firsts": []})
          paid = int(paid or 0)
          if paid < 0:
-@@ -7531,8 +7548,23 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7531,8 +7548,23 @@
              d["top"] = max(d["top"], paid)
              d["pos"] += paid
              if st in ("1", "19"):
@@ -150,7 +150,7 @@ index 37cb8a281b29a3b49f0661e21d4291d8db3bbe17..f584daa61b0c2a08b0172aa6d0005c2c
      out = []
      for key, d in per.items():
          taken, top = d["taken"], d["top"]
-@@ -7542,9 +7574,21 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7542,9 +7574,21 @@
          # payment; else the largest payment. Never more than one payment's worth: a second takeback of a payment no 835 on
          # file carries is no money, and a usual amount above the payment taken back never raises the bar (what a repayment
          # leaves short of the usual amount is a short payment, the same payer's money on this service: _one_per_kind)
@@ -177,7 +177,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index 7d0b6240c3ce862c22406394289d88138619c513..991b7022ab10a9d32b385bfc7ff948cb7be2cad6 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -1191,6 +1191,93 @@ def test_the_self_audit_still_counts_a_supplements_share_where_detection_does(ki
+@@ -1191,6 +1191,93 @@
      assert audit_line(c, SUPP_KEY) == [("listed", 7200)]
  
  

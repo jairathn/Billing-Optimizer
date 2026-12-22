@@ -24,7 +24,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index dc9e8435bbfcdf342d82356c30f3429d1e3d399c..6f3ba474baf81bc34cf61eba07d569830cbc30c2 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -326,7 +326,8 @@ passed since the bill was made, dated by the first-filing limit: print and mail
+@@ -326,7 +326,8 @@
  reports show a claim's status only while they show the claim. A claim EMA's newest report called Rejected, or left
  unsent, is listed under "Fix and resubmit" while that status is at most 14 days old. Once it is older and no report since
  shows the claim, it is listed as never answered the next day (Dec 17, 2026), with no wait for the payer's usual answer
@@ -38,7 +38,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 190f959bbc62e28944a72a1f0ff302bcde3d93fe..0f67e486202c0f830d1d9abafa8c656d1730960c 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -3732,7 +3732,8 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3732,7 +3732,8 @@
      insurance posting in the 30 days before that as_of. A claim that fails only those last two tests is not listed: EMA may
      have posted its answer since, or its payer's postings may have stopped. It comes back marked 'unseen' with the reason
      (production_stale: Production is older, and then every claim due by today; payer_quiet: the group posted nothing in
@@ -48,7 +48,7 @@ index 190f959bbc62e28944a72a1f0ff302bcde3d93fe..0f67e486202c0f830d1d9abafa8c656d
      dollars (meta ema:unanswered_unseen) unless its item is on record (NA4: before, such a claim was skipped and counted
      nowhere); without unseen they are left out, as before. Keyed EMA_OPEN_CLAIM by the claim id when the A/R knows it, else
      'link:<n>'; a claim id the weekly exports already listed is skipped (that path wins). The ASC's facility claims are
-@@ -3771,8 +3772,6 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3771,8 +3772,6 @@
              continue
          lp = _by_group(last, grp, None)
          quiet = not lp or lp < (_add(prod, -30) or "")
@@ -57,7 +57,7 @@ index 190f959bbc62e28944a72a1f0ff302bcde3d93fe..0f67e486202c0f830d1d9abafa8c656d
          cands.append({"unseen": "production_stale" if stale else "payer_quiet" if quiet else None, "link": lk, "svc": svc0,
                        "fc": fc, "charges": charges, "balance": bal, "group": grp or "Unknown", "kind": kind or "other",
                        "payer": payer, "facility": fac, "bill": bill, "p95": p95, "due": due, "answered": bool(answered)})
-@@ -3796,8 +3795,12 @@ def unanswered_claims(conn: sqlite3.Connection, *, today: str | None = None, ski
+@@ -3796,8 +3795,12 @@
              # never answered from the day those checks let it go, with what EMA last called it
              c["old_status"] = st
              c["due"] = min(c["due"], _add(st.get("as_of"), PRODUCTION_FRESH_DAYS + 1) or c["due"])
@@ -74,7 +74,7 @@ diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered
 index 7367494ff5dc9c16abd116848d9ceeca7b8f2bb6..7e8d06588f1cb69e67c0f8b07dc65e05de651ab8 100644
 --- a/tests/test_detect_unanswered_more.py
 +++ b/tests/test_detect_unanswered_more.py
-@@ -641,6 +641,35 @@ def test_NA4_a_claim_listed_before_its_payer_went_quiet_stays_listed_and_is_not_
+@@ -641,6 +641,35 @@
      s.close()
  
  

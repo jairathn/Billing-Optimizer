@@ -26,7 +26,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 8af3522c2911aa416e4a32d06e3d14f73dfa3f89..dc9e8435bbfcdf342d82356c30f3429d1e3d399c 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -228,7 +228,8 @@ The never-answered item then stays listed for the claim's other open lines alone
+@@ -228,7 +228,8 @@
  first line has an item of its own; with no other line open, it waits under that item. A person's decision on that item
  covers the line too: a line let go, marked lost or marked paid there does not come back as never answered, even after EMA
  closes the claim (Dec 21, 2026). It comes back if the decision is taken back, or if the claim is sent again. An item that
@@ -40,7 +40,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index cc97a4a097b9d0a9caf15935779a6e20df296fd4..db321ae3a2a87f637a4a48ec0d85b67ac6c3dafb 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -16442,6 +16442,11 @@ class Detector:
+@@ -16442,6 +16442,11 @@
                  fid = _fid(*h)
                  f = self.findings.get(fid)
                  if f is not None and f.get("signal") == "NO_ANSWER" and into in self.findings:
@@ -52,7 +52,7 @@ index cc97a4a097b9d0a9caf15935779a6e20df296fd4..db321ae3a2a87f637a4a48ec0d85b67a
                      del self.findings[fid]
                      if h[0] == OPEN_837_ID:
                          self.ema_counts["837_answered_by_ema_denial"] += 1
-@@ -16593,6 +16598,17 @@ class Detector:
+@@ -16593,6 +16598,17 @@
              n += 1
          return n
  
@@ -74,7 +74,7 @@ diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered
 index f3ec736070e41509da3acb1af7331b68bb638bff..7367494ff5dc9c16abd116848d9ceeca7b8f2bb6 100644
 --- a/tests/test_detect_unanswered_more.py
 +++ b/tests/test_detect_unanswered_more.py
-@@ -876,3 +876,86 @@ def test_NEW1_g_a_claim_sent_again_after_the_decision_is_a_new_matter():
+@@ -876,3 +876,86 @@
      assert rows("2026-06-20") == (0, "work_now")
      assert rows("2026-03-20", status="resolved", auto_note="Paid on a later remittance") == (0, "work_now")
      assert rows("2026-03-20", status="open") == (0, "work_now")

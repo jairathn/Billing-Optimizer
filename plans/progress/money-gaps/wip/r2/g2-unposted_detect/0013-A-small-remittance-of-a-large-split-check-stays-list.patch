@@ -27,7 +27,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index c21245a9cab46dc5f74b8ae8b37274e42e0f05ad..ebb1b96056a76436d8656daaa4704432c2290158 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -668,8 +668,9 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -668,8 +668,9 @@
    $10,000 check that is up to $50, which can be one claim EMA never posted. So a check short by $25 or more inside that
    margin is now read claim by claim. It is listed as posted short only when its claims lack at least $25, and never for
    more than the check lacks. A few cents short on many claims (none short by more than $1) stays rounding, and so does
@@ -43,7 +43,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index ffedc879d1d1e009fa32d3e240b7b1ceda899e6c..ec4f75d8f8bf8f0cfde3030c3bf60429a8f5abb0 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1353,9 +1353,11 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1353,9 +1353,11 @@
                  ema = None if unmatched else sh["posted"]
              else:
                  g = split["paid"] - split["posted"]
@@ -57,7 +57,7 @@ index ffedc879d1d1e009fa32d3e240b7b1ceda899e6c..ec4f75d8f8bf8f0cfde3030c3bf60429
                  if g < 0:
                      # EMA holds more under the number than the whole check paid: one over-posting of the payer, on the first
                      if tk != split["members"][0]:
-@@ -1367,7 +1369,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1367,7 +1369,7 @@
                      # the check's money sits on the payer's other remittances' claims
                      ema = min(max(paid, 0), int((pre.get(tk) or {}).get("under_check") or 0))
                      unmatched = ema <= 0
@@ -70,7 +70,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index dcba9591b1de95d446466dafa96b97859080ffb9..e719298d7cdeb6d34be819c6150dcc60751fd5a0 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -15,7 +15,8 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -15,7 +15,8 @@
          are one payment.
    NP12  A large check EMA posted short by no more than max($1, 0.5%) of it was taken as posted in full, though a claim
          lacked $40 of a $10,000 check. Such a check is now read claim by claim (K8) and listed when claims lack at
@@ -80,7 +80,7 @@ index dcba9591b1de95d446466dafa96b97859080ffb9..e719298d7cdeb6d34be819c6150dcc60
    NP6   A payment one of whose claims is for a service before Production's service box was dropped whole, though its
          other claim EMA never posted is in the box. It is now judged on the claims Production covers, and what it paid on
          the others is counted apart (outside_box_n, outside_box_cents), never listed and never read as short.
-@@ -250,6 +251,72 @@ def test_a_split_checks_item_leaves_on_purpose_once_ema_posts_the_rest(world, tm
+@@ -250,6 +251,72 @@
      assert det.retired.get(_fid("REMIT_NOT_POSTED", b)) == "unposted_explained", det.retired
  
  

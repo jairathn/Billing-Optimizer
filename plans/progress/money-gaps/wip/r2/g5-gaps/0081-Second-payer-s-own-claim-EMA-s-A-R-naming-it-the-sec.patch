@@ -36,7 +36,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 96a477ea771682a75b0bae55329b5363439ef71f..2d02d54491e4a9bf3ffa5a07967e3d1baf5170b7 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -175,7 +175,7 @@ payer's portal or call; not on file, send it again within the first-filing limit
+@@ -175,7 +175,7 @@
  rejected, correct and resend; denied or paid, get the remittance or EOB and work it here. A claim EMA calls rejected is
  listed at once, under "Fix and resubmit". A claim still in EMA's print batch ("Batched for Printing") with no submission
  date was never sent: it is listed under "Fix and resubmit" too ("In EMA's print batch, never sent"), once 30 days have
@@ -49,7 +49,7 @@ diff --git a/remitwatch/states.py b/remitwatch/states.py
 index cb6e766d041c5fd7669c16034acd262032010ea7..8e0e5abb2deab1b4326104a67cb5263346306c99 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
-@@ -3181,8 +3181,9 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3181,8 +3181,9 @@
      replacement claim while the original payment stands); the allowed amounts on the date and code reach the usual rate
      (a line the payer split across claims); a claim no payer seemed to answer that EMA shows paid. A claim item with no
      date of its own is dated from the day EMA's report read its status. The claim to a next payer (another payer answered
@@ -61,7 +61,7 @@ index cb6e766d041c5fd7669c16034acd262032010ea7..8e0e5abb2deab1b4326104a67cb52633
      f = fx["item"]
      o = fx.get("outcome") or {}
      sig, cat = f.get("signal"), f.get("category")
-@@ -3275,12 +3276,21 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3275,12 +3276,21 @@
      # left. Only its own payer's payment settles it: the first payer's payment, or that payer paying again later, never
      # answers the claim to the next payer (NEW1). An answer that payer reversed since made the claim a next payer's all the
      # same: its new answer after the item's day is still the first payer's money (the share is read from the answers that
@@ -85,7 +85,7 @@ index cb6e766d041c5fd7669c16034acd262032010ea7..8e0e5abb2deab1b4326104a67cb52633
      if later_paid and cat in MONEY:
          paid = sum(x["paid"] or 0 for x in later_paid)
          # the payer that denied the claim sent to it as primary later paid the same line as the second payer, after the
-@@ -3329,8 +3339,12 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3329,8 +3339,12 @@
                      and not (next_payer and not _same_payer(row_group(x)[0], denier))]
              paid = sum(x["paid"] or 0 for x in prim)
              # the claim to a next payer with no expected amount: its payment must reach half of what the first payer's
@@ -103,7 +103,7 @@ diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_p
 index 9ccb44deb927ad634f070d7f46ff9a7efa117798..a057d3b9f9cb5a5c60e332e0b8ee65e837b4a5ad 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -6,7 +6,9 @@ test's name), each turned into the behaviour the rules have now:
+@@ -6,7 +6,9 @@
  - NEW1: the second payer's own claim (REJECTED_PRE_PAYER or NOT_SENT for it) is never closed by the FIRST payer's
    payment, made before that claim was even sent. A claim item with no date of its own is dated from the day EMA's
    report read its status. An answer the first payer reversed since still makes the claim a next payer's: the first
@@ -114,7 +114,7 @@ index 9ccb44deb927ad634f070d7f46ff9a7efa117798..a057d3b9f9cb5a5c60e332e0b8ee65e8
  - SB10: a 'Patient' row EMA posted on the claim's own link flags EMA's line (flag 16), and the rule no longer drops it:
    only a product line (flag 1) has no second payer. The patient's payment there is in the line's patient money already.
  - SB12 and OB4: another patient of the same keyed name, seen the same day for the same code and paid by another payer,
-@@ -429,6 +431,73 @@ def test_NEW1_a_payment_before_the_day_emas_report_read_the_status_is_not_this_c
+@@ -429,6 +431,73 @@
      assert [x[:3] + (x[4],) for x in got] == [("NOT_SENT", "99213", "work_now", "Cigna")], claim_items(w)
  
  

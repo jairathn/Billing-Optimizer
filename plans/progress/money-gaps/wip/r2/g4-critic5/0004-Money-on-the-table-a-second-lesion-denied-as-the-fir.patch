@@ -32,7 +32,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 80aa521766a57aa3ccca4398db12d238a96c99c5..0721119f80e4f294d60abe29a8b016456d134eb0 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1069,10 +1069,13 @@ dropped.
+@@ -1069,10 +1069,13 @@
    the patient or a next payer. Alone on a first payer's line that paid nothing and put nothing on either, they refused
    the whole line, and it counts as a denial, as detection lists it. Each unit the answer denied counts at the usual
    payment (two lesions of one code on one date are two units), and money the same answer paid on another line of the
@@ -54,7 +54,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index 715520b7c9e841e93bbf82e5e046bef62e76f10d..993a417f31410794cd2f51ffdaf0b881df0241a9 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -352,7 +352,8 @@ Medicaid's rate, and a denial the payer priced that EMA wrote off counted, its a
+@@ -352,7 +352,8 @@
  as far as EMA left that money on the patient's side; CO-42 or B6 alone on a line that brought nothing and put nothing
  on the patient or a next payer counted as the denial of the whole line; a short payment read in its setting, and a
  later procedure held to the payer's own share of its rate; a second payer's denial counted as the second payer's own
@@ -68,7 +68,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 2d522b727662c7f2616b0c40a06e63772e20dc00..8a028c2e8db3b2bb951d6c41cb65ce8fddbfc6da 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5605,7 +5605,8 @@ ON_TABLE_KINDS = ("collect", "post")
+@@ -5605,7 +5605,8 @@
  # that EMA wrote off counted, its allowed amount the patient's only as far as EMA left it on the patient's side; CO-42 or
  # B6 alone on a line that brought nothing counted as the whole line's denial (step 5's denials and write-offs); a short
  # payment read in its setting and a later procedure held to the payer's own share of the rate (SP3, SP8); a second
@@ -78,7 +78,7 @@ index 2d522b727662c7f2616b0c40a06e63772e20dc00..8a028c2e8db3b2bb951d6c41cb65ce8f
  # only takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once;
  # a G2211 EMA wrote off held by the question of the payer its 835 names; a G2211 detection would not list counted apart)
  # needs no new version.
-@@ -5630,7 +5631,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+@@ -5630,7 +5631,9 @@
                          "line; a short payment read in its setting (a facility line held to the payer's facility rate), and a "
                          "later procedure held to the payer's own share of its rate; a second payer's denial counted as the "
                          "second payer's own line beside the first payer's money on the service (a short payment or a "
@@ -89,7 +89,7 @@ index 2d522b727662c7f2616b0c40a06e63772e20dc00..8a028c2e8db3b2bb951d6c41cb65ce8f
  AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
  PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
  PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
-@@ -6154,8 +6157,8 @@ class _Facts:
+@@ -6154,8 +6157,8 @@
          self._c209: dict[tuple, int] | None = None
          self._v25: set[tuple] | None = None
          self._g2c: set[str] | None = None           # the G2211 lines detection lists to correct (g2211_listed)
@@ -100,7 +100,7 @@ index 2d522b727662c7f2616b0c40a06e63772e20dc00..8a028c2e8db3b2bb951d6c41cb65ce8f
          # an EMA claim number's bill: from the map (835 claims) and from the A/R's claim ids (claims no 835 answered)
          self.bill_of_link: dict[int, str] = _link_bills(conn)
          if _has_table(conn, "ema_lines"):
-@@ -6510,27 +6513,31 @@ class _Facts:
+@@ -6510,27 +6513,31 @@
              self._g2c = _g2211_correctable(self.conn) if self.has_835 else set()
          return any(lk in self._g2c for lk in line_keys)
  
@@ -153,7 +153,7 @@ index 2d522b727662c7f2616b0c40a06e63772e20dc00..8a028c2e8db3b2bb951d6c41cb65ce8f
  
      def cost_share_209(self) -> dict[tuple, int]:
          """{service: the money its payers put on CO/OA-209} (2025+ service, remittances not superseded): the lines sc_pr
-@@ -6627,15 +6634,20 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6627,15 +6634,20 @@
      answer moved to the patient reaching 80% of it, not a code the payer never pays (5% of 20 answers), worth the usual
      amount less what came in and what moved to the patient. Each unit
      the answer denied counts (two lines of one code on one date, two lesions: twice the usual amount), and money the same
@@ -183,7 +183,7 @@ index 2d522b727662c7f2616b0c40a06e63772e20dc00..8a028c2e8db3b2bb951d6c41cb65ce8f
      and a G2211 is never paid beside a visit the payer answered billed with modifier 25 that day (MLN Matters MM13473):
      neither is money. A G2211 its payer denies under its G2211 policy is held by the owner's question for that payer and
      year (G2211_DENIED: _line_entries); detection lists a G2211 denial only as a claim to correct (_g2211_correctable),
-@@ -6720,27 +6732,38 @@ def _cov_denials(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6720,27 +6732,38 @@
          ans = facts.answers(key)
          r835 = sum(p for _d, p, st, _py, _c, _pr, _lk in ans if st in ("1", "2", "3", "19", "20", "21", "22"))
          moved = sum(pr for d2, _p, _st, _py, _c, pr, _lk in ans if str(d2) > str(paid_on))
@@ -239,7 +239,7 @@ diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
 index 1a97ad0edd29fbf173610c6d8ad57a4ca248eada..1a85a11a050517462761bbaa65bddaadf1bb73c8 100644
 --- a/tests/test_audit_money_rules.py
 +++ b/tests/test_audit_money_rules.py
-@@ -1540,25 +1540,116 @@ def test_a_denial_a_later_answer_settled_between_payment_and_the_patients_share_
+@@ -1540,25 +1540,116 @@
      assert (d["gap_n"], d["gap_cents"]) == ((1, gap) if gap else (0, 0)), (case, lines)
  
  
@@ -365,7 +365,7 @@ index 1a97ad0edd29fbf173610c6d8ad57a4ca248eada..1a85a11a050517462761bbaa65bddaad
  def test_a_claim_file_of_another_bill_never_counts_for_this_one(kind):
      """Bill 9812's claim file billed two lines of 99213 that day: its id begins with bill 981's, and its lines are its own.
      Bill 981's copy is still a copy."""
-@@ -1587,8 +1678,9 @@ def test_a_copy_denied_after_a_denial_is_still_a_denial(kind):
+@@ -1587,8 +1678,9 @@
  @pytest.mark.parametrize("second_line", ["denied_16", "copy_18"])
  def test_a_second_lesion_denied_beside_a_paid_one_of_the_same_code_is_counted(kind, second_line):
      """Bill 972: 11402 paid $100 and 11402-59 (a second lesion) denied CO-16 (information missing, correctable): the first
@@ -377,7 +377,7 @@ index 1a97ad0edd29fbf173610c6d8ad57a4ca248eada..1a85a11a050517462761bbaa65bddaad
      c = kind.conn
      usual(c, code="11402", paid=100, charge=250, n=3)
      reason = ("CO", "16", 250) if second_line == "denied_16" else ("CO", "18", 250)
-@@ -1598,8 +1690,7 @@ def test_a_second_lesion_denied_beside_a_paid_one_of_the_same_code_is_counted(ki
+@@ -1598,8 +1690,7 @@
               status_class="pending", first_charge_posted="2026-09-21")
      kind.reopen()
      d = audit(kind.conn)["rows"]["denials"]

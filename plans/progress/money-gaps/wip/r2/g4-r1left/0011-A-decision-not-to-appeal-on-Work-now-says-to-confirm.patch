@@ -29,7 +29,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index b8a17f58089ccfa886c39327037f5e0ac47fe56f..9a4e52c06f3a45c2270099f255bd2550bd6ba936 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -800,7 +800,8 @@ reason, with what is still inside a window; it is never also counted as given up
+@@ -800,7 +800,8 @@
  closes it as a person's decision in EMA, not the owner's policy. The keywords decide this, never the AI. Words that only
  state a fact about the payer ("no appeal rights", "not appealable"), work not done yet ("not yet appealed", "for now"), or
  work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read;
@@ -43,7 +43,7 @@ diff --git a/remitwatch/api.py b/remitwatch/api.py
 index 8b304130dd98e51ea7780739bb61ac2e22dee688..3cc392282a0aa76a8a7bd86133393f0b0a895318 100644
 --- a/remitwatch/api.py
 +++ b/remitwatch/api.py
-@@ -2199,7 +2199,8 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list)
+@@ -2199,7 +2199,8 @@
              kind = "For the owner" if r.get("signal") in OWNER_WORK_SIGNALS else kinds.get(work_type(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("late_kind")), "")
              # what is due now under a follow-up or a check first (insights.due_now), never its first problem's step; else the
              # step its evidence decides (a step that rests on it reads it, as the drawer does)
@@ -53,7 +53,7 @@ index 8b304130dd98e51ea7780739bb61ac2e22dee688..3cc392282a0aa76a8a7bd86133393f0b
              row = [file_by(r) or "", kind, label,
                     again or next_step(dict(r, evidence=evidence[r["finding_id"]]) if r["finding_id"] in evidence else r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
                     r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
-@@ -2399,7 +2400,8 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
+@@ -2399,7 +2400,8 @@
      # the What to do box, drawn when the next step cannot be worked out (today.js whatToDoHtml), says next_step before its
      # signal's step: under a follow-up or a check first, what is due now, as the export and Ask say it (insights.due_now)
      from .insights import due_now
@@ -67,7 +67,7 @@ diff --git a/remitwatch/ask_items.py b/remitwatch/ask_items.py
 index d8404699ca909227f6ea3f86f443957f9a451dd2..3807c9baf90bfc83f1ac477b110d288253e38a18 100644
 --- a/remitwatch/ask_items.py
 +++ b/remitwatch/ask_items.py
-@@ -362,8 +362,9 @@ def _work_kind(f: dict) -> dict:
+@@ -362,8 +362,9 @@
  
  def _base(f: dict, secrets: tuple) -> dict:
      """The fields every answer about an item carries."""
@@ -78,7 +78,7 @@ index d8404699ca909227f6ea3f86f443957f9a451dd2..3807c9baf90bfc83f1ac477b110d2882
      from .states import LABELS
      sig = f.get("signal")
      said = SIGNAL_LABELS.get(sig or "")
-@@ -373,7 +374,8 @@ def _base(f: dict, secrets: tuple) -> dict:
+@@ -373,7 +374,8 @@
      # the export and the item's What to do box say it (appeals.next_step: a dispute past a corrected claim's limit, a
      # corrected claim past the window to appeal, a Medicare route; the review of 14 Dec 2026, L2), else its signal's step
      from .appeals import next_step
@@ -92,7 +92,7 @@ diff --git a/remitwatch/insights.py b/remitwatch/insights.py
 index 0935104eb793ea927488a461a26c5905c47880ff..cbda53375067bb19170d65dbb0364a984410a165 100644
 --- a/remitwatch/insights.py
 +++ b/remitwatch/insights.py
-@@ -239,14 +239,29 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
+@@ -239,14 +239,29 @@
      return own
  
  
@@ -128,7 +128,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 15ef2fb56972be5d4c674d3b80c7a01c4287a9aa..6623737072d7ea66d9a4e58eab988208ba7d8bc3 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -4844,8 +4844,9 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
+@@ -4844,8 +4844,9 @@
                  "waiver).", ["The owner signs any refund to the patient; post it in EMA so the line shows it."],
                  "Biller; the owner signs a refund", ["build_packet", "copy_instructions", "log_outcome", "let_go"])
      if rule == "decided_no_appeal":

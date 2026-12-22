@@ -28,7 +28,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 0721119f80e4f294d60abe29a8b016456d134eb0..527eb7f0825c3a948f8e6988cab7b784a5787608 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1139,8 +1139,9 @@ dropped.
+@@ -1139,8 +1139,9 @@
    of the service on file, EMA's name is all there is, and a name no question carries never holds the line. A G2211
    denial is money on the table only where detection lists it as a claim to correct: denied for missing or wrong
    information, at a payer that paid G2211 on more than half of at least 10 answers that year, beside an office visit
@@ -44,7 +44,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 8a028c2e8db3b2bb951d6c41cb65ce8fddbfc6da..c5e753d6cdae728b877a2eea5800cbab2dc8fa4a 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6839,16 +6839,20 @@ def _g2211_correctable(conn: sqlite3.Connection) -> set[str]:
+@@ -6839,16 +6839,20 @@
      invalid information (detect.INFO_CARCS: CO-16 and its kin), at a payer that paid G2211 on more than half of at least 10
      answers in the line's year (counted as detection counts them: stakes.g2211_answer, each payer of a group of many payers
      on its own, stakes.g2211_who), beside an office visit the payer answered for that patient and day (on the G2211's own
@@ -71,7 +71,7 @@ index 8a028c2e8db3b2bb951d6c41cb65ce8fddbfc6da..c5e753d6cdae728b877a2eea5800cbab
      if not rows:
          return set()
      conn.execute("DROP TABLE IF EXISTS temp.sc_g2")
-@@ -6867,23 +6871,46 @@ def _g2211_correctable(conn: sqlite3.Connection) -> set[str]:
+@@ -6867,23 +6871,46 @@
  
      counts: dict[tuple, list] = defaultdict(lambda: [0, 0])      # (payer, year): [paid, denied], as detect._g2211_counts
      cands = []
@@ -129,7 +129,7 @@ diff --git a/tests/test_audit_holdings.py b/tests/test_audit_holdings.py
 index b27f5c1453b485d08b132da63bae09fb983c3036..59026e94159189e243d9d263e0df9a376bf7cfae 100644
 --- a/tests/test_audit_holdings.py
 +++ b/tests/test_audit_holdings.py
-@@ -559,6 +559,59 @@ def test_a_g2211_denial_detection_lists_to_correct_is_held_by_its_item_and_a_gap
+@@ -559,6 +559,59 @@
      assert not a["rows"]["denials"].get("g2211_policy_n")
  
  

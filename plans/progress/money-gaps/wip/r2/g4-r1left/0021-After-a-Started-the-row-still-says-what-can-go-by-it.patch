@@ -29,7 +29,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 558dd5ae5f97db10921c515e31995281c4dfc16f..9292af0a7a391fb8ae757d6c413577e5bdf4756c 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -705,7 +705,8 @@ A row past its own deadline and the payer's own limit but still open under a lat
+@@ -705,7 +705,8 @@
  claim, a dispute) shows that window's last day in the Due column ("Reopen by Dec 18", marked late). Every count dates it by the last
  day any of its windows stays open: "Closes in 7 days", "Due soonest", at risk in the next 14 days, and never among the
  closed windows before that day passes. With two later windows, the row shows the last day the counts use and names the
@@ -43,7 +43,7 @@ diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
 index 2dc0a311a1a310b4ba117f05abf5b0140aeaaf11..0901ac88389738692c9bf8d77f15b39ff1476a60 100644
 --- a/remitwatch/api_chat.py
 +++ b/remitwatch/api_chat.py
-@@ -522,7 +522,10 @@ def due_words(f: dict) -> Optional[str]:
+@@ -522,7 +522,10 @@
          return "Act by the payer's own limit: " + ("last day" if m == 0 else f"{m} day{'s' if m != 1 else ''} left") + ", last chance"
      k = _days_left(closes) if closes and str(closes) > str(own) else None
      if k is not None and k >= 0:
@@ -59,7 +59,7 @@ diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
 index a918464ef1e14dd9872dad477dfa0f146828634e..2451a7d8248a4da91aedbe4533f65e86d62f5c84 100644
 --- a/remitwatch/static/desk.js
 +++ b/remitwatch/static/desk.js
-@@ -590,12 +590,13 @@ function dueOf(b, r){
+@@ -590,12 +590,13 @@
      return {l1: d ? `${open.length ? 'Window open until' : 'Window closed'} ${shortDay(d)}` : 'No filing date', l2: 'not pursued', cls: 'muted', title: SKIN_TIP}; }
    // past its own deadline and the payer's own limit, open under a later window (a Medicare reopening, a corrected claim):
    // that window's own last day, marked late, the state's basis on hover; never "Window closed" over a window still open
@@ -76,7 +76,7 @@ index a918464ef1e14dd9872dad477dfa0f146828634e..2451a7d8248a4da91aedbe4533f65e86
    if(!own) return {l1: 'No filing date', l2: '', cls: 'muted', title: 'No filing date: a person says what the item is'};
    const n = daysUntil(own), limit = legal && legal > own ? `; the payer's own limit is ${shortDay(legal)}` : '';
    if(n >= 0) return {l1: `${verb} ${shortDay(own)}`, l2: left(n), cls: n < 7 ? 'due-now' : '',
-@@ -603,11 +604,11 @@ function dueOf(b, r){
+@@ -603,11 +604,11 @@
    if(legal && daysUntil(legal) >= 0){ const m = daysUntil(legal);
      return {l1: `${verb} ${shortDay(legal)}`, l2: (m === 0 ? 'last day' : `${m} day${m === 1 ? '' : 's'} left`) + ', last chance', cls: m < 7 ? 'due-now' : 'due-soon', last: true,
              title: `Last chance: our target ${shortDay(own)} passed; the payer's own limit is ${shortDay(legal)}${est}`}; }

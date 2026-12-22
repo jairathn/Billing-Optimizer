@@ -22,7 +22,7 @@ diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
 index 1b7b5f11729d4f6c0642c2ac952a7d43835b00f7..f1cce3e1e807c24d507108acb919c6c60eb970a2 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -324,7 +324,7 @@ Every number on Today is a link to a worklist filter that lists exactly the item
+@@ -324,7 +324,7 @@
  
  Measured on the archive (almost three years of remittances): first load in two runs (54 and 36 seconds on a 2.1 GHz core), 1.43 GB peak. A full re-analysis of the live store (420K lines, November 2026) takes 56 seconds and peaks at 1.37 GB, in detection and again in saving. Results match the disk-based store's: the same rates and alerts, and findings within two of 17,400 and about a hundred dollars of $3.7M. The difference is eight pairs of duplicate remittances from late 2024 of which a different copy survives depending on the order the files are read in.
  
@@ -35,7 +35,7 @@ diff --git a/tests/test_docs.py b/tests/test_docs.py
 index c6545de4507caeecd5a31990a0297f51c29a9358..f1091058869cd92e51f29cf51097b01850405337 100644
 --- a/tests/test_docs.py
 +++ b/tests/test_docs.py
-@@ -799,3 +799,15 @@ def test_the_audit_gaps_entry_names_every_rule_the_current_audits_alert_names():
+@@ -799,3 +799,15 @@
      entry = text.split("**A large AUDIT_GAPS alert after a release.**", 1)[1].split("**", 1)[0]
      missing = [c for c in _clauses(selfcheck.NEW_RULES_WORDS[selfcheck.AUDIT_VERSION]) if c not in entry]
      assert not missing, missing

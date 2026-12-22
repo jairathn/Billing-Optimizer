@@ -22,7 +22,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 4f64e62e28829c2148c3f98e24db9721313ac9e6..3dfb4469b990463979dff82874e8e4c5f4c8bbae 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1772,9 +1772,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1772,9 +1772,9 @@
              m["cents"] += left
          else:
              if left < SHORT_MIN:
@@ -38,7 +38,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index 8fbc007bfd37a31d761b9053008cd23ba86aa908..81551948261fe99ec362f7c75fe2d517f6e11b68 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -1539,3 +1539,21 @@ def test_a_check_posted_50_cents_short_stays_silent(world, tmp_path):
+@@ -1539,3 +1539,21 @@
      assert said(store, tk) == [], said(store, tk)
      s = summary(store)
      assert (s["short_small_n"], s["short_small_cents"]) == (0, 0), s

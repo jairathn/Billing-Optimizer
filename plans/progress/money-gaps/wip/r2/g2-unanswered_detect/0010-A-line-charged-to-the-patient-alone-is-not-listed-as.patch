@@ -27,7 +27,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 00398e0baab248b9349cb39176cacf40405b034f..0947691dfefcc340ac93304342a37f647fd9b8c9 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -223,7 +223,8 @@ answered more than once (a denial in March, a payment in May), the item names it
+@@ -223,7 +223,8 @@
  (Dec 21, 2026); a second payer's later payment is not the first payer's answer. A claim no list held waits 60 days after
  the newest answer, as the check for a line left unpaid does, since EMA posts the rest of an answer within weeks. A line
  is not listed when its balance is $0, when a reason code is posted on it, when a $0 row is posted on
@@ -41,7 +41,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 8142940dc053e89423c6b051e9536be038ebdbc7..26e2f3ef11c33180a60298ab813f422a196dbb86 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -3658,9 +3658,11 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+@@ -3658,9 +3658,11 @@
      as the check for a line left unpaid dates it (E2, _left_unpaid).
      A line is answered when line_answered_sql reads it so, or an answer row (answer_row_sql: a $0 row under the check that
      paid another line of the claim is that payer's answer for this one) or the payer's reason (a CARC of any group, a
@@ -56,7 +56,7 @@ index 8142940dc053e89423c6b051e9536be038ebdbc7..26e2f3ef11c33180a60298ab813f422a
      caller waits UNPAID_WAIT_DAYS after that answer before it lists a claim no list held (EMA posts the rest of an
      answer within weeks, and a payer may hold one line for its records: E2's wait). A claim
      with a line whose balance is below $0 is never read in part: a payment above its line's charge most likely covers the
-@@ -3673,13 +3675,13 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+@@ -3673,13 +3675,13 @@
      for part in _chunks(lks):
          _temp(conn, "ec_ip", ["link INTEGER PRIMARY KEY"], [(x,) for x in part])
          lines: dict[int, list] = defaultdict(list)
@@ -73,7 +73,7 @@ index 8142940dc053e89423c6b051e9536be038ebdbc7..26e2f3ef11c33180a60298ab813f422a
          # (link, date, code): each answer posted on the line, (its day, its check, whether it is the second payer's)
          posts: dict[tuple, list] = defaultdict(list)
          reasoned: set[tuple] = set()
-@@ -3702,14 +3704,14 @@ def answered_in_part(conn: sqlite3.Connection, links: Iterable[int]) -> dict[int
+@@ -3702,14 +3704,14 @@
              if any(ln[3] < 0 for ln in ls) or sum(ln[3] for ln in ls) <= 0:
                  continue
              answered, open_, answers, whole = [], {}, [], set()
@@ -94,7 +94,7 @@ diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered
 index 57fc1a9474952fa62cec53879b20f44e32264b23..0381a2fd4313d3947742ce587c125c48e5f7bc04 100644
 --- a/tests/test_detect_unanswered_more.py
 +++ b/tests/test_detect_unanswered_more.py
-@@ -390,6 +390,26 @@ def test_NA9_guard_a_whole_payment_posted_on_one_line_lists_no_line_as_never_ans
+@@ -390,6 +390,26 @@
      s.close()
  
  

@@ -34,7 +34,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index dbc2ce3c625463ce77cab52de295bb70dd97cade..3035a180efa7d37d4e2bbae679d85883a5b24add 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7535,11 +7535,12 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7535,11 +7535,12 @@
      Two ids under two names are two payers, unless the reversal names the payment's own claim number within one payer
      company: once it has taken what its own payer's payments stand at, it takes that payment of its amount made before
      it, as detection's ledger pairs it (Wausau for UMR: _what_stands, the third review of takebacks-2), and the payer of
@@ -52,7 +52,7 @@ index dbc2ce3c625463ce77cab52de295bb70dd97cade..3035a180efa7d37d4e2bbae679d85883
      if not facts.has_835:
          return []
      conn = facts.conn
-@@ -7596,10 +7597,24 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7596,10 +7597,24 @@
                  if st in ("1", "19"):
                      d["firsts"].append((paid_on, payer, cfi, code, r[14], ck))
                      d["pid_of"][r[14]] = pid
@@ -78,7 +78,7 @@ index dbc2ce3c625463ce77cab52de295bb70dd97cade..3035a180efa7d37d4e2bbae679d85883
                  d["also"].add((b, day, new))
                  for r in paid_rows:
                      d["elsewhere"] += r[2]
-@@ -7607,7 +7622,6 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7607,7 +7622,6 @@
                          d["again"].append((r[1], r[3], r[4], new, r[14], r[9]))
      del days
      _rebilled_payments(facts, {k: d for k, d in per.items() if d["taken"] >= 100 and k[0] and d["paid1"]})
@@ -86,7 +86,7 @@ index dbc2ce3c625463ce77cab52de295bb70dd97cade..3035a180efa7d37d4e2bbae679d85883
      # the answers since a takeback that were processed after another payer's: a second payer's share, never the price
      after = _after_other_payer(conn, {p[4:] for d in per.values() if d["taken"] >= 100
                                        for p in d["again"] + [f for f in d["firsts"] if f[0] >= d["first"]]})
-@@ -7620,7 +7634,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7620,7 +7634,7 @@
          # the table, and a payment on file that stands settles it as it would beside the payment on file (the review's
          # takebacks-2: worth nothing, the takeback dropped out with no trace, and a repayment of it read as no money)
          top = max(d["top"], max((-r[2] for r in d["rows"] if r[2] < 0), default=0))
@@ -95,7 +95,7 @@ index dbc2ce3c625463ce77cab52de295bb70dd97cade..3035a180efa7d37d4e2bbae679d85883
          left = on_835 + off_feed + d["elsewhere"]
          # what the service is worth: once a payer has paid it as primary since the first takeback (paid again, or the right
          # primary paid: coordination of benefits), that payer's usual amount for the code when known and below the largest
-@@ -7650,14 +7664,9 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7650,14 +7664,9 @@
          if taken < 100 or _takeback_settled(on_835 + d["elsewhere"], left, worth) or not key[0]:
              continue
          payer, cfi, plan, pid = d["who"]
@@ -113,7 +113,7 @@ index dbc2ce3c625463ce77cab52de295bb70dd97cade..3035a180efa7d37d4e2bbae679d85883
          # the line is dated and named as detection's TAKEBACK, which is the paying line's own claim (the states date it
          # by that line's payer group and kind, and its plan facts): by the whole payment the newest takeback took, its
          # payer's name and id, its filing indicator as filed (none included) and its plan, whatever the takeback names.
-@@ -7819,7 +7828,7 @@ def _same_payer(a: tuple[str, str, str], b: tuple[str, str, str]) -> bool:
+@@ -7819,7 +7828,7 @@
  def _of_payers(r: tuple, keys: list[tuple]) -> bool:
      """Whether a row (as _cov_takebacks reads them) is the answer of one of these payers (their _payer_key values: the
      taking payer, and the payer of a payment one of its takebacks took by claim number within its company), by
@@ -122,7 +122,7 @@ index dbc2ce3c625463ce77cab52de295bb70dd97cade..3035a180efa7d37d4e2bbae679d85883
      k = _payer_key(r[3], r[6])
      return any(_same_payer(k, t) for t in keys)
  
-@@ -8078,28 +8087,30 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+@@ -8078,28 +8087,30 @@
  PAID_ANSWERS = ("1", "19", "2", "3")
  
  
@@ -167,7 +167,7 @@ index dbc2ce3c625463ce77cab52de295bb70dd97cade..3035a180efa7d37d4e2bbae679d85883
      reversals = {r[8] for r in rows if r[0] == code and r[2] < 0}
      out: list[tuple[str, list]] = []
      seen: set = set()
-@@ -8108,7 +8119,7 @@ def _replaced_payments(rows: list[tuple], code: str, first: str, taker: tuple) -
+@@ -8108,7 +8119,7 @@
          at0 = max(r[1] for r in claims[ck0])
          others = had - {code}
          for ck, rs in claims.items():
@@ -180,7 +180,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index cb5b8ae61f460b869d9b1b68a917910d9c88305b..dcbf2533a8ee5afc2bb2c05588062b63ddb1fe34 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -1388,6 +1388,104 @@ def test_detection_and_the_audit_read_a_new_answer_beside_a_reversal_by_claim_nu
+@@ -1388,6 +1388,104 @@
      w.store.close()
  
  

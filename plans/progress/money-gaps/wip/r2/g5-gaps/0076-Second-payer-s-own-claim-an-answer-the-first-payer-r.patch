@@ -31,7 +31,7 @@ diff --git a/remitwatch/states.py b/remitwatch/states.py
 index 260586cc25bc0bf89eacfbd7f989add2ea6f959b..cb6e766d041c5fd7669c16034acd262032010ea7 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
-@@ -3273,9 +3273,13 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3273,9 +3273,13 @@
      # the claim to a next payer: another payer group answered the claim as first payer by the item's own day (a payment,
      # or a share it left to the patient), so the claim item is the second (or third) payer's claim for what that answer
      # left. Only its own payer's payment settles it: the first payer's payment, or that payer paying again later, never
@@ -52,7 +52,7 @@ diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_p
 index 663fbb7454e45d8bc6d23d4eed921b41782ff504..611694ecb58d3a530e3abe687c2901b1df157350 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -5,7 +5,8 @@ test's name), each turned into the behaviour the rules have now:
+@@ -5,7 +5,8 @@
  
  - NEW1: the second payer's own claim (REJECTED_PRE_PAYER or NOT_SENT for it) is never closed by the FIRST payer's
    payment, made before that claim was even sent. A claim item with no date of its own is dated from the day EMA's
@@ -62,7 +62,7 @@ index 663fbb7454e45d8bc6d23d4eed921b41782ff504..611694ecb58d3a530e3abe687c2901b1
  - SB10: a 'Patient' row EMA posted on the claim's own link flags EMA's line (flag 16), and the rule no longer drops it:
    only a product line (flag 1) has no second payer. The patient's payment there is in the line's patient money already.
  - SB12 and OB4: another patient of the same keyed name, seen the same day for the same code and paid by another payer,
-@@ -319,6 +320,43 @@ def test_NEW1_the_first_payer_left_all_to_the_deductible_and_paid_later(w, statu
+@@ -319,6 +320,43 @@
      assert [x[:3] + (x[4],) for x in got] == [(CLAIM_SIG[status], "99213", "work_now", "Cigna")], claim_items(w)
  
  

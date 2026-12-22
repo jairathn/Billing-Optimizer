@@ -20,7 +20,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index f0cbd340b749e4a34f1f8228f2d2eaa8bff51a0c..f43f69fa31c2b66555405aa33ccd5ec9fb0e7d27 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -1922,8 +1922,9 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+@@ -1922,8 +1922,9 @@
          return done(*_secondary_sentence(fx, story, st, today)[:2])
      if sig in ("REJECTED_PRE_PAYER", "NOT_SENT"):
          ns = _mark(rows, "ar", "ema_status", "claim_status", limit=2)
@@ -36,7 +36,7 @@ diff --git a/tests/test_step_from_evidence.py b/tests/test_step_from_evidence.py
 index 16e956cac88aec3b994dbe0fe9352868b013ec82..1eb10fc02858ddc84ac12305ef5462f7aec1a27b 100644
 --- a/tests/test_step_from_evidence.py
 +++ b/tests/test_step_from_evidence.py
-@@ -330,6 +330,28 @@ def test_the_why_line_of_a_claim_answered_in_part_says_so(build, said, host, tmp
+@@ -330,6 +330,28 @@
      assert got["why"].startswith(said), got["why"]
  
  

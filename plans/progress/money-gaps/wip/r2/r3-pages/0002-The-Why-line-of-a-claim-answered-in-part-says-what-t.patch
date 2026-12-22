@@ -27,7 +27,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 7041c4dd6794a993113eaa0e0ed55a35bc76319f..246378963be188fc91dd313b5f440f84ef85ad88 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -219,7 +219,8 @@ another with nothing at all: no payment, no $0 answer, no reason code, nothing o
+@@ -219,7 +219,8 @@
  on the claim took all of it off the never-answered lists, so the line left open was on no list. Now the claim stays
  listed as never answered for the lines left open, under the same id, so the work people recorded on it stays. The item
  says what the payer answered and when, and its next step is to read that answer (the EOB) first: if it paid or denied the
@@ -41,7 +41,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index c1a2c88280e49f702e94584146274e75f6c8f015..f0cbd340b749e4a34f1f8228f2d2eaa8bff51a0c 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -1885,12 +1885,15 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+@@ -1885,12 +1885,15 @@
          except Exception:       # noqa: BLE001  (an older checks module)
              usual = f"{f.get('payer_group') or 'This payer'} answers 95% of claims within {tat} days"
          ip = ev.get("answered_in_part")
@@ -67,7 +67,7 @@ diff --git a/tests/test_step_from_evidence.py b/tests/test_step_from_evidence.py
 index 8a8d9361a89e5e80d42581744574a50255c0aa6a..16e956cac88aec3b994dbe0fe9352868b013ec82 100644
 --- a/tests/test_step_from_evidence.py
 +++ b/tests/test_step_from_evidence.py
-@@ -198,6 +198,7 @@ def _says(host, tmp_path, monkeypatch, store, f: dict, today: str) -> dict:
+@@ -198,6 +198,7 @@
      drawn = _drawn(c.get("/api/brief").json(), page=page)
      box = _text(drawn["box"]) if drawn else f"What to do: {page['finding']['next_step'] or LABEL[f['signal']]} You need"
      return {"drawer": page["explain"]["next_step"]["action"], "steps": page["explain"]["next_step"]["steps"],
@@ -75,7 +75,7 @@ index 8a8d9361a89e5e80d42581744574a50255c0aa6a..16e956cac88aec3b994dbe0fe9352868
              "export": rows[0]["What to do"], "export_what": rows[0]["What happened"], "amount": rows[0]["Amount ($)"],
              "ask": ask["what_to_do"], "ask_what": ask["what_happened"],
              "box": box.split("What to do: ", 1)[1].split(" You need", 1)[0]}
-@@ -314,6 +315,21 @@ def test_a_payment_with_no_trace_is_found_by_its_date_and_amount(build, deposit,
+@@ -314,6 +315,21 @@
          assert said in steps, (said, steps)
  
  

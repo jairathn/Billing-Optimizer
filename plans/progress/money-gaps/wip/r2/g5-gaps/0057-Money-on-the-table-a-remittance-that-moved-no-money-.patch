@@ -29,7 +29,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 0719e20f36919dde39731b5ca3cf977d3dae7dd8..6d14142ca72f683b31fcf8603346c365c06dabcd 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6496,7 +6496,12 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6496,7 +6496,12 @@
      EMA never posted paid it is to post as it is. A payment outside that span (too recent to say EMA never posted it, or
      before the first posting Production holds and matched to none, or every one when no Production is on file) cannot be
      checked: counted in one note row {category, unchecked_n, unchecked_cents} after the lines, never dropped and never a
@@ -43,7 +43,7 @@ index 0719e20f36919dde39731b5ca3cf977d3dae7dd8..6d14142ca72f683b31fcf8603346c365
      conn = facts.conn
      if not _has_table(conn, "transactions"):
          return []
-@@ -6506,10 +6511,15 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6506,10 +6511,15 @@
          lo, hi = conn.execute("SELECT MIN(first_posted), MAX(last_posted) FROM ema_checks").fetchone()
          matched = {tk for (tk,) in conn.execute("SELECT DISTINCT trace_key FROM ema_checks WHERE trace_key IS NOT NULL")}
      cut = _add(min(facts.today, hi), -21) if lo and hi else None
@@ -61,7 +61,7 @@ index 0719e20f36919dde39731b5ca3cf977d3dae7dd8..6d14142ca72f683b31fcf8603346c365
      checked: set = set()            # matched to an EMA check, paid up to the cut: its bills are checked line by line
      early: set = set()              # of those, paid before Production's first posting (EMA posted it on or after it)
      recent: set = set()             # matched to an EMA check, paid after the cut: EMA's postings of it are known
-@@ -6523,10 +6533,14 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6523,10 +6533,14 @@
                 WHERE COALESCE(superseded, 0) = 0 AND payment_date >= ?
                   AND ((COALESCE(payment_amount_cents, 0) > 0 AND COALESCE(payment_method, '') <> 'NON')
                        OR COALESCE(claim_paid_total_cents, 0) > 0)""", (cut, cut, lo, SERVICE_FROM)):
@@ -79,7 +79,7 @@ index 0719e20f36919dde39731b5ca3cf977d3dae7dd8..6d14142ca72f683b31fcf8603346c365
          if tk in matched:
              if cut and str(paid_on) > cut:
                  recent.add(tk)
-@@ -6589,7 +6603,7 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6589,7 +6603,7 @@
                                                "cents": int(cents), "deadline": None, "tks": sorted(tks),
                                                "pay_by": dict(by_tk)}))
      if np_bills or checked:
@@ -88,7 +88,7 @@ index 0719e20f36919dde39731b5ca3cf977d3dae7dd8..6d14142ca72f683b31fcf8603346c365
      return _by_whole_check(facts, lines, lo) + note
  
  
-@@ -6717,7 +6731,7 @@ def _paid_twice(pays: dict, held: int) -> int:
+@@ -6717,7 +6731,7 @@
  
  
  def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, checked: set, recent: set,
@@ -97,7 +97,7 @@ index 0719e20f36919dde39731b5ca3cf977d3dae7dd8..6d14142ca72f683b31fcf8603346c365
      """Money to post, bill by bill (plan step 3c, hole 2): every bill a check EMA never posted paid, and every bill a check
      EMA posted (matched, paid up to the cut) paid whose 835 money is more than EMA holds on it by over $1. A bill's 835
      money is every remittance not superseded (claim statuses 1, 2, 3 and 19 to 22, from Production's first posting on, or
-@@ -6728,12 +6742,16 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+@@ -6728,12 +6742,16 @@
      money on the bill's lines, less what a payer that sent no 835 for the bill posted (a second payer that paid on paper).
      What is missing, up to what the checks EMA never posted and the checks it posted paid the bill, is placed once
      (_place_bill). A bill EMA has no lines for: what a check EMA never posted paid it is to post, and what a check EMA
@@ -116,7 +116,7 @@ index 0719e20f36919dde39731b5ca3cf977d3dae7dd8..6d14142ca72f683b31fcf8603346c365
      ema_by_bill: dict[str, int] = defaultdict(int)
      for (b, _s, _c), e in facts.ema.items():
          ema_by_bill[b] += int(e["ins_paid"] or 0)
-@@ -6743,22 +6761,28 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+@@ -6743,22 +6761,28 @@
          # what EMA holds from payers other than a line's primary (a second payer on paper is no 835's money): the candidates
          # are compared without it (a superset: _place_bill keeps only the payers that sent no 835 for the bill)
          others_by_bill = _ema_others_by_bill(facts)
@@ -147,7 +147,7 @@ index 0719e20f36919dde39731b5ca3cf977d3dae7dd8..6d14142ca72f683b31fcf8603346c365
      if not bills:
          return []
      keys_of: dict[str, list] = defaultdict(list)
-@@ -6779,6 +6803,8 @@ def _bill_postings(facts: _Facts, idx: dict, np_bills: set, unposted: set, check
+@@ -6779,6 +6803,8 @@
              if above and str(svc or "") >= SERVICE_FROM and (not has_lines or tk in unposted):
                  rows.append((b, svc, "", above, st, tk, paid_on, payer, cfi, None, pcn))
          for b, svc, code, paid, st, tk, paid_on, payer, cfi, mods, pcn in rows:
@@ -160,7 +160,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index 3e4f234d51d5c14eada07dc86464a1b876904f6f..5294c77086b3c3b92fb4ee9702ed956a9940ec75 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -11,6 +11,9 @@ each fixed in the audit's own rule (never detection's code):
+@@ -11,6 +11,9 @@
  - NP-L (the line lookup): a line of money to post is listed and named only by an item that asks someone to post it (the
    payment's REMIT_NOT_POSTED item, or one of that kind on the service); an item of another kind on the service neither
    lists it nor is named by its gap, and a person's decision on the service still holds it.
@@ -170,7 +170,7 @@ index 3e4f234d51d5c14eada07dc86464a1b876904f6f..5294c77086b3c3b92fb4ee9702ed956a
  
  Each scenario builds a store with the builders of tests/test_guard_unposted_claims.py (835s written straight into the
  store, EMA's Production and A/R reports read by the real readers and the ledger), runs the real detection, then the weekly
-@@ -21,6 +24,7 @@ serverless host, and that store's image opened again (the `world` fixture).
+@@ -21,6 +24,7 @@
  from __future__ import annotations
  
  import datetime as dt
@@ -178,7 +178,7 @@ index 3e4f234d51d5c14eada07dc86464a1b876904f6f..5294c77086b3c3b92fb4ee9702ed956a
  import os
  import sys
  
-@@ -532,3 +536,132 @@ def test_np_l_other_kinds_of_money_are_still_held_by_their_services_items():
+@@ -532,3 +536,132 @@
      for cat in ("denial_in_window", "short_vs_payer_rate", "unanswered_in_filing_limit", "taken_back_in_window"):
          assert sc._line_entries(idx, {"key": KEY_L, "category": cat}) == [work], cat
      assert sc._line_entries(idx, {"key": KEY_L, "category": "era_payment_not_posted", "tks": ["TX1"]}) == []

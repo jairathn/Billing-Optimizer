@@ -43,7 +43,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index b64617a223460b5fa40e4ce141da1912a6aaa055..54bc5a21739840d2219dbff77a9ca2942803fba1 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7186,12 +7186,14 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7186,12 +7186,14 @@
      chose between their 835s by date alone, so whose check EMA posted cannot be told. An 835 paid before
      Production's first posting (`lo`) that no EMA check names is left out (the audit counts it unchecked: it may be an old
      payment under a number the payer used again), unless an 835 of the check that stays was paid the same day (one check
@@ -60,7 +60,7 @@ index b64617a223460b5fa40e4ce141da1912a6aaa055..54bc5a21739840d2219dbff77a9ca294
      from .ema_ledger import check_key
      want = {str(t) for t in tks if t}
      out_tk: dict[str, tuple] = {}
-@@ -7220,9 +7222,9 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7220,9 +7222,9 @@
      pair = "pair_trace" if "pair_trace" in ema_cols else "NULL"
      grp = "payer_group" if "payer_group" in ema_cols else "NULL"
      # EMA's checks (one row a check and payer: a small table): its number, payer, payer group, money and the 835 it names
@@ -73,7 +73,7 @@ index b64617a223460b5fa40e4ce141da1912a6aaa055..54bc5a21739840d2219dbff77a9ca294
      numbers = {k for k, _f in keys}
      members: dict[tuple, list] = defaultdict(list)      # every check of those numbers -> [(payment, its day)]
      for tk, k, f, day in rows:
-@@ -7232,9 +7234,31 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7232,9 +7234,31 @@
      if lo:
          # an 835 paid before Production's first posting that no EMA check names is counted unchecked, never part of a check
          # EMA posted in the span: an old payment under a number its payer used again would make that check look short.
@@ -106,7 +106,7 @@ index b64617a223460b5fa40e4ce141da1912a6aaa055..54bc5a21739840d2219dbff77a9ca294
              members[k] = [(tk, day) for tk, day in ms if day in days]
      # a number two payer groups' 835s carry, under which an EMA check names a group neither has (say the company's Medicare
      # Advantage plan in EMA, the company on the 835), or that the ledger matched to an 835 of a group other than the one
-@@ -7250,7 +7274,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7250,7 +7274,7 @@
              for tk, _d in ms:
                  num_of[tk], fam_of[tk] = n, f
      merged = set()
@@ -115,7 +115,7 @@ index b64617a223460b5fa40e4ce141da1912a6aaa055..54bc5a21739840d2219dbff77a9ca294
          t = next((x for x in (str(trace_key or ""), str(pair_trace or "")) if x in num_of), None)
          n = num_of[t] if t else check_key(chk)
          f = family(name, group)
-@@ -7285,7 +7309,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7285,7 +7309,7 @@
      finally:
          conn.execute("DROP TABLE IF EXISTS temp.sc_wc")
      posted: dict[tuple, int] = defaultdict(int)
@@ -128,7 +128,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index ce8eeeca453b4251e1460cafb3e0925f908c34bb..c40cfd0482c8b191925f73f6b2e5e63269e67728 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -5,7 +5,9 @@ each fixed in the audit's own rule (never detection's code):
+@@ -5,7 +5,9 @@
  
  - NP7: a check is one payer's. Its 835s and EMA's money under its number are keyed by the number and the payer group, so a
    number another payer used is another check; an 835 paid before Production's first posting that no EMA check names is
@@ -139,7 +139,7 @@ index ce8eeeca453b4251e1460cafb3e0925f908c34bb..c40cfd0482c8b191925f73f6b2e5e632
    A number two payer groups used, whose EMA check names a group neither has or was matched by the ledger to the other
    group's 835 (by date alone: it takes an 835 of EMA's own group first), is one check: whose check EMA posted cannot be
    told.
-@@ -310,11 +312,12 @@ def test_np7_an_over_posting_of_one_payers_check_never_pays_another_payers_check
+@@ -310,11 +312,12 @@
  
  
  # The checks of one number, read straight (hand-built stores: the `kind` fixture's file store, compact store and image)
@@ -155,7 +155,7 @@ index ce8eeeca453b4251e1460cafb3e0925f908c34bb..c40cfd0482c8b191925f73f6b2e5e632
      c.commit()
  
  
-@@ -499,6 +502,99 @@ def test_np7_a_number_one_payer_used_keeps_its_payer_group_whatever_group_emas_c
+@@ -499,6 +502,99 @@
      assert [(v["paid"], v["posted"], v["full"]) for v in checks.values()] == [(9000, 9000, True)]
  
  

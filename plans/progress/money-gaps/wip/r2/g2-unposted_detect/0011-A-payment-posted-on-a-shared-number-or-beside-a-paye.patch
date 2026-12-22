@@ -32,7 +32,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index edc42179a68b25ee3df4ebee4fe160375f8c1736..1a01bdb1f83c78c420d4c1d1665cc62551c9cc70 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -682,13 +682,14 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -682,13 +682,14 @@
  
  Once listed, a payment's item leaves the list only for a reason the store shows. The self-check compares the item with
  its own claims only, so an 835 about another claim never lets it go. An item a person is working (in progress or
@@ -58,7 +58,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index c111883cedf6a5909e6957be9bac92c3f9f4ac4b..f083ef37f9d8ebe4d77241b2fadc77e452beccab 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -151,7 +151,8 @@ another bill (a bill made again); `g2211_not_denials`, `g2211_payer_policy`, `g2
+@@ -151,7 +151,8 @@
  paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
  `unposted_explained`, a payment to post whose own claims now explain what EMA lacks (nothing left to post, $1 or less),
  `unposted_not_listed`, one with money still missing that the check does not list (less than the $25 floor for a check
@@ -68,7 +68,7 @@ index c111883cedf6a5909e6957be9bac92c3f9f4ac4b..f083ef37f9d8ebe4d77241b2fadc77e4
  or an earlier version of another 835 of the payer (that 835's item carries its money, and takes the person's Started and
  their note), and `unposted_bonus`, a payer's bonus
  check (every line procedure code BONUS), or a check whose claims EMA holds once the payer's bonus beside them is left
-@@ -163,9 +164,10 @@ payer's remittances never empties the list in silence. Detection hands the check
+@@ -163,9 +164,10 @@
  log names the same counter as the rule of the item's "gone" row (`detect:snb_past_limit`, where it used to say
  `detect:no_longer_raised`). The retired route is only for an item nobody worked: one a person worked stays on the list.
  New facts alone never let go a payment to post (REMIT_NOT_POSTED) that a person is working (in progress or appealed):
@@ -86,7 +86,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index bde5fafc3c1fd51f3585a0cec536df9ad4aaf79d..8fd88fb430c6db837414b739a8304f72c10466ac 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1234,7 +1234,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1234,7 +1234,8 @@
      post ($1 or less) by its own claims (EMA holds the money under its check, under another number or on its own claims,
      or the claims explain the rest), so even an item a person is working leaves; 'unposted_not_listed' where money is
      still missing that C4 does not list (less than SHORT_MIN on a check posted short, or set against another check of the
@@ -96,7 +96,7 @@ index bde5fafc3c1fd51f3585a0cec536df9ad4aaf79d..8fd88fb430c6db837414b739a8304f72
      835 with no trace is a copy or an earlier version of another 835 of its payer (that one carries its money, so even a
      worked item leaves, N2; the item that carries it takes its status and notes).
      A takeback EMA posted twice, where the payer's PLB credit naming the claim gave one back on the same remittance (the
-@@ -1324,7 +1325,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1324,7 +1325,7 @@
      own, splits = _shared_numbers(conn, rows)
      pre = _claims_unposted(conn, [{"tk": r[0], "paid_on": r[1]} for r in rows if (own.get(r[0]) or {}).get("split")], taken,
                             own_checks={tk: o["checks"] for tk, o in own.items()}) if splits else {}
@@ -105,7 +105,7 @@ index bde5fafc3c1fd51f3585a0cec536df9ad4aaf79d..8fd88fb430c6db837414b739a8304f72
      diffs = []
      for tk, paid_on, grp, kind, payer, paid, deposit, trace, ema, zero_only, unmatched, informational, _ckey in rows:
          if tk in blank:
-@@ -1406,6 +1407,10 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1406,6 +1407,10 @@
                  # release listed for it leaves on purpose (the review of 11 Dec 2026: with no route, the self-check kept it
                  # on Work now as vanished)
                  bonus_tks.append(tk)
@@ -116,7 +116,7 @@ index bde5fafc3c1fd51f3585a0cec536df9ad4aaf79d..8fd88fb430c6db837414b739a8304f72
              continue
          if (bonus.get(tk) or {}).get("all"):
              # a bonus check: every claim it pays is the payer's bonus paid as a claim of its own (bonus_claim_sql), money
-@@ -1787,6 +1792,10 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1787,6 +1792,10 @@
          made = {p["key_parts"][0] for p in out}
          missing = {d["tk"] for d in diffs if d["tk"] not in made and d["diff"] > 0 and not (d.get("inside") and d.get("judged") is None)
                     and (int(d.get("offset_took") or 0) > 0 or d["left"] > UNPOSTED_MIN_CENTS)}
@@ -131,7 +131,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index e72eb88063ba88b9666a40ae3c6086619ba63b75..1e09c62091284ff300a24c8ba238326c2c4ddc6d 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -1834,8 +1834,9 @@ def check_vanished(conn: sqlite3.Connection, before: dict[str, dict], after: dic
+@@ -1834,8 +1834,9 @@
              rt[gone_by_rule[fid]] += 1
          else:
              (cands if listed else ucands).append(r)
@@ -143,7 +143,7 @@ index e72eb88063ba88b9666a40ae3c6086619ba63b75..1e09c62091284ff300a24c8ba238326c
      offs = [(r["finding_id"], int(r.get("shortfall_cents") or 0), r["finding_id"]) for r in left]
      by_signal = Counter(r.get("signal") for r in left)
      out = _result("vanished", offs, info={"routes": dict(routes), "by_signal": dict(by_signal.most_common(10)),
-@@ -1847,10 +1848,11 @@ def check_vanished(conn: sqlite3.Connection, before: dict[str, dict], after: dic
+@@ -1847,10 +1848,11 @@
      return out
  
  
@@ -158,7 +158,7 @@ index e72eb88063ba88b9666a40ae3c6086619ba63b75..1e09c62091284ff300a24c8ba238326c
      superseded: set[str] = set()
      tks = sorted({r.get("transaction_key") for r in cands if r.get("transaction_key")})
      if tks and _has_table(conn, "transactions"):
-@@ -1859,7 +1861,8 @@ def _no_route(conn: sqlite3.Connection, cands: list[dict], routes: Counter, fact
+@@ -1859,7 +1861,8 @@
              have = {tk: sup for tk, sup in conn.execute(f"SELECT transaction_key, COALESCE(superseded, 0) FROM transactions "
                                                          f"WHERE transaction_key IN ({','.join('?' * len(part))})", part)}
              superseded.update(tk for tk in part if have.get(tk, 1))     # gone from the store, or superseded
@@ -168,7 +168,7 @@ index e72eb88063ba88b9666a40ae3c6086619ba63b75..1e09c62091284ff300a24c8ba238326c
      claim_items = [r for r in cands if not r.get("line_key") and r.get("signal") in CLAIM_SIGNALS]
      answered = _answered_since(conn, claim_items)
      sent_again = _sent_again(conn, claim_items)
-@@ -1975,16 +1978,20 @@ def _ema_checks_of(conn: sqlite3.Connection, tks: Iterable[Any]) -> dict[str, li
+@@ -1975,16 +1978,20 @@
      return out
  
  
@@ -192,7 +192,7 @@ index e72eb88063ba88b9666a40ae3c6086619ba63b75..1e09c62091284ff300a24c8ba238326c
      paid: dict[str, int] = {}
      for i in range(0, len(tks), 500):
          part = tks[i:i + 500]
-@@ -1994,6 +2001,8 @@ def _posted_in_ema(conn: sqlite3.Connection, items: list[dict]) -> set[str]:
+@@ -1994,6 +2001,8 @@
      for r in items:
          tk = str(r.get("transaction_key") or "")
          p = paid.get(tk)
@@ -205,7 +205,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index 78e8fc9b7b0dce352998ffc0ad7d75567b41f4e2..840c43400fec6749bc77bf37d33aa4e66589c69b 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -30,7 +30,9 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -30,7 +30,9 @@
    N3    (the review of this branch) EMA's checks of an 835's own trace never show a split check's member, an 835 with no
          trace, or a payment judged on part of its claims posted in full, so such an item a person worked stayed on Work
          now after its money was posted. C4's own verdict, nothing left to post (unposted_explained), now lets it go;
@@ -216,7 +216,7 @@ index 78e8fc9b7b0dce352998ffc0ad7d75567b41f4e2..840c43400fec6749bc77bf37d33aa4e6
    N1    (the review of this branch) EMA filed another payer's payment under the first payer's name on a shared number:
          what EMA posted under the number on the claims only that payer's 835 paid is now its own.
    N2    (the review of this branch) Only an exact copy of a remittance with no trace was one payment: the same one sent
-@@ -1192,6 +1194,107 @@ def test_a_worked_payment_item_set_against_another_check_of_the_payer_stays(worl
+@@ -1192,6 +1194,107 @@
      assert det.retired.get(_fid("REMIT_NOT_POSTED", tk)) == "unposted_not_listed", det.retired
  
  

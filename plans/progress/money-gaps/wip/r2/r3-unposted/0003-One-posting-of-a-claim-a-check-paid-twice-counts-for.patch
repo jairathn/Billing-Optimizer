@@ -28,7 +28,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index a4970552d581f1f0cc4f161ea7e1d81ec36842f5..e5c4e02ea762faea92fa6de9ed61421af677152c 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -803,7 +803,8 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -803,7 +803,8 @@
    One of them can take money back. EMA's posting of that takeback counts for that remittance alone. So a takeback, posted
    or not, never hides a payment on the other remittance that EMA lacks. One can take a claim's older payment back while
    the other pays the claim again. When EMA has posted neither, only the difference is listed, and the step names the
@@ -42,7 +42,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 57d9eb400f5b7a4439d8e319ff701fcc7d57444c..e9306ceb6f255bf5d03b1032056d8970af07d45a 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -40,6 +40,7 @@ Every list-returning check returns proto-findings: dicts the wiring hands to Det
+@@ -40,6 +40,7 @@
  """
  from __future__ import annotations
  
@@ -50,7 +50,7 @@ index 57d9eb400f5b7a4439d8e319ff701fcc7d57444c..e9306ceb6f255bf5d03b1032056d8970
  import json
  import math
  import os
-@@ -2441,40 +2442,77 @@ def _on_others_lines(rows: Sequence[tuple], lines_of: dict, items: set, others:
+@@ -2441,40 +2442,77 @@
                 for line, cents in on_line.items() if line not in items)
  
  
@@ -153,7 +153,7 @@ index 57d9eb400f5b7a4439d8e319ff701fcc7d57444c..e9306ceb6f255bf5d03b1032056d8970
  
  
  def _standing(procs_of: Sequence[tuple], tk: str, me: tuple) -> list[tuple]:
-@@ -3035,14 +3073,16 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3035,14 +3073,16 @@
      fees = fees if fees is not None else _trace_fees(conn, tks)
      when = {d["tk"]: str(d.get("paid_on") or "")[:10] for d in diffs}
      who: dict[str, tuple] = {}
@@ -172,7 +172,7 @@ index 57d9eb400f5b7a4439d8e319ff701fcc7d57444c..e9306ceb6f255bf5d03b1032056d8970
          for ck, tk, pcn, st, paid, is_bonus in conn.execute(f"""SELECT c.claim_key, c.transaction_key, c.patient_control_number,
                                                                        c.claim_status_code, COALESCE(c.paid_cents, 0), {bonus_claim_sql('c')}
                                                                 FROM claims c WHERE c.transaction_key IN (SELECT tk FROM temp.ec_jt)"""):
-@@ -3187,6 +3227,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3187,6 +3227,7 @@
              links_of[b].add(lk)
          _drop(conn, "ec_jb")
      pays: dict[int, list] = defaultdict(list)           # link -> [(date, code, check, payer, posted, role, cents, in 835, trace)]
@@ -180,7 +180,7 @@ index 57d9eb400f5b7a4439d8e319ff701fcc7d57444c..e9306ceb6f255bf5d03b1032056d8970
      bal_of: dict[int, int] = {}                         # link -> EMA's open balance on its lines
      for part in _chunks(sorted({lk for v in links_of.values() for lk in v})):
          _temp(conn, "ec_jy", ["link INTEGER PRIMARY KEY"], [(x,) for x in part])
-@@ -3194,6 +3235,11 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3194,6 +3235,11 @@
                                            COALESCE(in_835, 0), trace_key FROM ema_line_payments
                                     WHERE link IN (SELECT link FROM temp.ec_jy) AND COALESCE(ins_paid, 0) <> 0"""):
              pays[row[0]].append(tuple(row[1:]))
@@ -192,7 +192,7 @@ index 57d9eb400f5b7a4439d8e319ff701fcc7d57444c..e9306ceb6f255bf5d03b1032056d8970
          # what EMA leaves open on each EMA claim: a payment a person backed out of a claim with nothing open is an overpayment
          for lk, bal in conn.execute("""SELECT link, SUM(COALESCE(balance, 0)) FROM ema_lines
                                         WHERE link IN (SELECT link FROM temp.ec_jy) GROUP BY link"""):
-@@ -3225,10 +3271,11 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3225,10 +3271,11 @@
                 "copy": 0, "claims": 0, "claims_missing": 0, "overpaid": 0, "overpaid_on": "", "overpaid_how": [], "offset_self": 0,
                 "bonus": bonus_of.get(tk, 0), "credited": 0, "check_takeback": 0, "held": 0, "any": False, "owed": {},
                 "blind": (0, 0), "beyond": 0}
@@ -207,7 +207,7 @@ index 57d9eb400f5b7a4439d8e319ff701fcc7d57444c..e9306ceb6f255bf5d03b1032056d8970
          off = own_off.get(tk)
          cut = dict(off["by_bill"]) if off else {}
          cap = [int(off["cents"]) if off else 0]
-@@ -3344,25 +3391,30 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3344,25 +3391,30 @@
              part, owed = under, {}
              if (mates or {}).get(tk):
                  # NP2: the other 835s of the check may have paid this claim too, on other lines, or taken it back
@@ -244,7 +244,7 @@ index 57d9eb400f5b7a4439d8e319ff701fcc7d57444c..e9306ceb6f255bf5d03b1032056d8970
                  if gap > 100:
                      res["missing"] += gap
                      res["claims_missing"] += 1
-@@ -3374,9 +3426,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3374,9 +3426,7 @@
              if (mates or {}).get(tk):
                  under = part
                  told[b] = (0, max(0, x["paid"] - max(0, under)))
@@ -259,7 +259,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 541f619b17eedcfb72f3958f3655f485e3c34209..e44ad44d00ca3be413d0fc47e01465832d77bca5 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -4138,8 +4138,9 @@ def _shared_check_words(ev: dict, payer: str, left: Any = None) -> str | None:
+@@ -4138,8 +4138,9 @@
      # same claim, it comes off what is listed; of another claim, it is a posting of its own that the check needs to add up
      this = "of this check" if not sc.get("first") else "under this number"
      if int(ev.get("check_takeback_cents") or 0) > 0:
@@ -275,7 +275,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index ed10689dde6093bd6b6462d0bd0881446b8cfba4..881265780dc4143e8e987a0184cd2b512cdaa760 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -2113,7 +2113,8 @@ def test_a_claim_taken_back_on_one_835_of_a_check_and_paid_again_on_the_other(wo
+@@ -2113,7 +2113,8 @@
          return
      d = _drawer(store, listed(store, ta)[0], "2026-05-03")
      assert d["expected"] == want and "move that" not in d["text"], d["text"]
@@ -285,7 +285,7 @@ index ed10689dde6093bd6b6462d0bd0881446b8cfba4..881265780dc4143e8e987a0184cd2b51
      if want == 3000:
          # the figures reconcile to the cent: $190 paid, $60 held, $100 taken back beside, $30 to post
          assert "$130.00 less" in d["text"] and "$30.00 short" in d["text"], d["text"]
-@@ -2129,7 +2130,8 @@ def test_a_payment_and_a_takeback_of_one_claim_on_two_835s_of_a_check_never_post
+@@ -2129,7 +2130,8 @@
      run(store)
      assert got(store, ta) == [("post_payment", 5000)] and listed(store, tb) == [], (said(store, ta), said(store, tb))
      d = _drawer(store, listed(store, ta)[0], "2026-05-03")
@@ -295,7 +295,7 @@ index ed10689dde6093bd6b6462d0bd0881446b8cfba4..881265780dc4143e8e987a0184cd2b51
      assert "move that" not in d["text"] and d["expected"] == 5000, d["text"]
  
  
-@@ -2263,3 +2265,23 @@ def test_two_takebacks_under_one_number_are_each_read_on_their_own_claims(world,
+@@ -2263,3 +2265,23 @@
      run(store)
      assert sum(c for _r, c in got(store, ts)) == 7000, said(store, ts)
      assert listed(store, ta) == listed(store, tb) == [], (said(store, ta), said(store, tb))

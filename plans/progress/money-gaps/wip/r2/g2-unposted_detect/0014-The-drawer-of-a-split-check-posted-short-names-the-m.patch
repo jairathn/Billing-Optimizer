@@ -22,7 +22,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index a84e48dda473149005c3e0d76a79300b5484e486..86e0a4e690d6d265c9161b03c21346c004bd5ac3 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -4037,19 +4037,24 @@ _EXPLAINED = (("taken_back", "taken back by the payer since"), ("elsewhere", "po
+@@ -4037,19 +4037,24 @@
  
  def _short_gap(f: dict, ev: dict, payer: str) -> str | None:
      """Why a payment EMA posted short is short by less than what its claims paid less what EMA holds under it: what its
@@ -57,7 +57,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index e719298d7cdeb6d34be819c6150dcc60751fd5a0..13c0a8eafec43b67c4250f01943fd5400ab58bf5 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -217,6 +217,19 @@ def test_a_split_check_whose_money_ema_put_on_the_other_claim_lists_only_what_th
+@@ -217,6 +217,19 @@
      assert d["expected"] == 3000 and "Only $30.00 is left to post" in d["text"], d["text"]
  
  

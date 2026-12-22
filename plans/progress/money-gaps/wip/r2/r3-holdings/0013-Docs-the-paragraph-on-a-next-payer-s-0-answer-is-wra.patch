@@ -17,7 +17,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 3c51360337d4c85ceacc5f8640f3993141d53c85..06b863fbef0e2a6829385c23d2be0073aa450857 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1644,11 +1644,12 @@ dropped.
+@@ -1644,11 +1644,12 @@
    payment to it (the same patient, date and code, or the code the payer paid), the new claim's share is counted, once,
    by the voided claim's remittance, and the item on that remittance holds it.
    Another payer's answer after the first payer's payment answers the line, at any status, as detection reads it. So does an

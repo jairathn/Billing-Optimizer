@@ -29,7 +29,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index f109c1ce0863e7f11e90c34aafaf51cca5cab372..ac5c9902f9f9e8a3a750c9132fd91a17ac4df468 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -2127,7 +2127,7 @@ Every day (whoever works the claims):
+@@ -2127,7 +2127,7 @@
     A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
     When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
     A payment after a denial closes it only when it settles it: what the payer that denied the service paid on its later answers has to reach half of what the service brings, or 80 percent of it with what those answers put on the patient's share. (The weekly self-audit asks for the same half, of the payer's usual payment. Where the payer priced the line on its denial below its usual payment, the item closes at half of that price, and the audit still counts what is left up to the usual one.) Short of that (a token $3.50 of a usual $90, or $40 of it), the denial stays in Work now for the rest, with the payment as its evidence and a hint that starts "Partly paid": check that answer first. No batch takes such an item. Where the paying line's own short payment is listed (an underpayment or a downcoding measured on it), or the paying line goes to a review of many claims (the payer's routine lower amount, one plan's, a clinician's own level, the payer's previous year's schedule), that item carries the rest and the denial closes on the payment, so the money is on one item. A review a person worked carries it the same way: the denial never comes back beside it, and money a person gave up (Lost, Let go) is never listed again. Another payer's payment as the payer that pays first (another payer group, the company's Medicaid or Medicare Advantage plan among them, or another name in a group of many payers) is that payer's answer at its own rate and closes the denial at any amount. Another payer's share as second payer (claim status 2, 3, 20 or 21, or reason 22 or 23 on its answer) never counts toward settling the denial while it is under half of the amount. With no usual rate for the code, any later payment closes the denial. The per-run check that no item to work was already paid after its denial and the weekly list precision count only money beyond the payment the item is already sized net of, and so do the item states for a visit's level denial.
@@ -42,7 +42,7 @@ diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
 index c8eef6d8d9fb449b65befe68155df48e6628e10e..16c8d2d2ed9d886f9906e69704d293028d187b5a 100644
 --- a/remitwatch/archive_rules.py
 +++ b/remitwatch/archive_rules.py
-@@ -1322,6 +1322,12 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
+@@ -1322,6 +1322,12 @@
              continue
          share = sum(x.pr_cents(COST_SHARE_CARCS) for x in prim)
          taken = {x.line_key for x in prim}
@@ -55,7 +55,7 @@ index c8eef6d8d9fb449b65befe68155df48e6628e10e..16c8d2d2ed9d886f9906e69704d29302
          later = [x for x in ans if x.line_key != a.line_key and x.line_key not in taken and x.status != REVERSAL_STATUS
                   and not any(_same_payer(x, q) for q in prim)
                   and (x.standing > 0 or (x.status in SECONDARY_STATUSES and x.pr_cents(COST_SHARE_CARCS)))]
-@@ -1336,7 +1342,9 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
+@@ -1336,7 +1342,9 @@
          units = _units_paid(prim)
          left = max(0, share - settled)
          mine = _denied_units(a, prim)
@@ -70,7 +70,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 6ebf5dd7ad5f915a1ac67b2e08297bdeafd41096..368726eaaff84c28c3ae44e1de1b3735c41a9f22 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -397,6 +397,14 @@ REST_CLASSES = tuple(REST_SIGNALS)
+@@ -397,6 +397,14 @@
  REST_MIN_CENTS = 100            # a rest under a dollar is no work
  
  
@@ -85,7 +85,7 @@ index 6ebf5dd7ad5f915a1ac67b2e08297bdeafd41096..368726eaaff84c28c3ae44e1de1b3735
  def rest_denied(answers: list, expected: int | None) -> dict | None:
      """What the first of the later answers that paid a denied service denied of it again (the owner, 2 Dec 2026: worked,
      then partly paid, comes back for the rest). answers: [(date, cents paid and still standing, [(group, reason, cents)],
-@@ -9024,6 +9032,7 @@ class Detector:
+@@ -9024,6 +9032,7 @@
          standing: the share is the one its newest standing answer leaves, whichever side of this denial it came on, as the
          self-audit reads it (the review of release 2: the item left the lists). A later answer that leaves no share beside an
          older one that still stands (a payment more, with no reversal on file) leaves the older one's.
@@ -93,7 +93,7 @@ index 6ebf5dd7ad5f915a1ac67b2e08297bdeafd41096..368726eaaff84c28c3ae44e1de1b3735
          None for a Medicaid second payer (it pays the share only up to its own rate, and its member is never billed: the
          answer key's R3); with no standing answer of the service by another payer as primary that left a share (a first payer
          that denied the service: its denial is the service's item); with $1 or less of share left, or second payers' payments
-@@ -9050,6 +9059,9 @@ class Detector:
+@@ -9050,6 +9059,9 @@
              share = sum(pr_of(rc) for rc in COST_SHARE)
              if share > 100 or day <= on:
                  break
@@ -103,7 +103,7 @@ index 6ebf5dd7ad5f915a1ac67b2e08297bdeafd41096..368726eaaff84c28c3ae44e1de1b3735
          e = facts["ema"].get(key)
          # what second payers paid of it by then (their 835s; or EMA's money from payers other than the first, where more)
          back = sum(c for d, c, lk in facts["pays"].get(key, ()) if lk != l["line_key"] and d <= on)
-@@ -9071,14 +9083,25 @@ class Detector:
+@@ -9071,14 +9083,25 @@
              if owed <= 100 or balance <= 100:
                  return None             # the patient paid the share, or EMA closed the line
              left = min(owed, balance)
@@ -131,7 +131,7 @@ index 6ebf5dd7ad5f915a1ac67b2e08297bdeafd41096..368726eaaff84c28c3ae44e1de1b3735
          # what the first payer did after this denial, for the person who sends the claim again
          since = [x for x in every if when(x) > on]
          if since and day > on:
-@@ -9095,13 +9118,77 @@ class Detector:
+@@ -9095,13 +9118,77 @@
          by = {"by": {self._who_answered(x) for x in every}, "paid": [c for x in every if (c := self.standing.get(x["line_key"]) or 0) > 0]}
          return left, basis, ev, by
  
@@ -210,7 +210,7 @@ index 6ebf5dd7ad5f915a1ac67b2e08297bdeafd41096..368726eaaff84c28c3ae44e1de1b3735
          service -> the lines on which a payer answered it as primary, its payment or the share it put on the patient still
          standing: never a supplement's answer after another payer's, _after_other_payer); 'first_ever' (those lines and the ones
          whose payment or share was taken back since); 'pays' (second payers' payments as
-@@ -9152,12 +9239,14 @@ class Detector:
+@@ -9152,12 +9239,14 @@
                  if k2 != key and share(x) > 100 and not self._snb_answered_by(as_first.get(k2), x.get("payer_group")):
                      paid_as[k2] = key if paid_as.get(k2, key) == key else None
          of: dict[str, tuple] = {}
@@ -225,7 +225,7 @@ index 6ebf5dd7ad5f915a1ac67b2e08297bdeafd41096..368726eaaff84c28c3ae44e1de1b3735
              cents = self.standing.get(x["line_key"], 0) if x["claim_status_code"] in ("2", "3") else max(x.get("paid_cents") or 0, 0)
              if cents > 0:
                  pays[key].append((when(x), cents, x["line_key"]))
-@@ -9171,7 +9260,7 @@ class Detector:
+@@ -9171,7 +9260,7 @@
              for k, e in (self._ema_lines_for(list(found), links={k: v[0] for k, v in found.items()}) if found else {}).items():
                  ema[k] = dict(e, found_by=found[k][1])
          got = self.__dict__["_second_share_cache"] = {
@@ -238,7 +238,7 @@ diff --git a/tests/test_second_payer_denies_the_share.py b/tests/test_second_pay
 index 3312765a7494611dbd9532038132ac5e83e15624..8208a9b4cc5b8b97c91c509a1e1747032c69ca6b 100644
 --- a/tests/test_second_payer_denies_the_share.py
 +++ b/tests/test_second_payer_denies_the_share.py
-@@ -498,3 +498,99 @@ def test_a_first_payers_denial_of_two_units_still_waits_for_both(w):
+@@ -498,3 +498,99 @@
      w.run(TODAY)
      it = [f for f in w.items("procedure_code = '11102'") if f["signal"].startswith("DENIED")]
      assert [(f["status"], f["work_state"]) for f in it] == [("open", "work_now")], [(f["signal"], f["status"], f["state_basis"]) for f in it]

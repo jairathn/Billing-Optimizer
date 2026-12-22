@@ -20,7 +20,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 414eef60c681fb73ac1e8fa35e283b9595b4260e..1f77ab5b838d1d54f55086c98b596e2bdb25cc78 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6283,6 +6283,7 @@ class _Facts:
+@@ -6283,6 +6283,7 @@
                              FROM adjustments a WHERE a.line_key IS NOT NULL AND (a.group_code = 'PR' OR a.reason_code = '209')
                              GROUP BY a.line_key""")
              conn.execute("CREATE INDEX temp.ix_sc_pr ON sc_pr(line_key)")
@@ -28,7 +28,7 @@ index 414eef60c681fb73ac1e8fa35e283b9595b4260e..1f77ab5b838d1d54f55086c98b596e2b
          self.usual = _usual_rates(conn) if self.has_835 else {}
          # each payer group's pay share for a code over its answered 2025+ primary lines (the answer key's policy rule R9)
          self.share: dict[tuple, tuple] = {}
-@@ -6296,6 +6297,45 @@ class _Facts:
+@@ -6296,6 +6297,45 @@
                  a[1] += paid_n or 0
              self.share = {k: (v[0], v[1]) for k, v in agg.items()}
  
@@ -78,7 +78,7 @@ diff --git a/tests/test_audit_gaps_with_no_item.py b/tests/test_audit_gaps_with_
 index c1435a1a875c5e0f86b37bff76f77a731731c6c9..fa2f17f8e60a80bd1e4d111f60c69aa1ecf75ebf 100644
 --- a/tests/test_audit_gaps_with_no_item.py
 +++ b/tests/test_audit_gaps_with_no_item.py
-@@ -82,3 +82,99 @@ def test_a_claim_never_answered_owes_nothing_on_a_line_under_a_dollar(kind):
+@@ -82,3 +82,99 @@
  def test_the_token_bars_are_detections_own():
      from remitwatch import detect
      assert sc.TOKEN_CHARGE_CENTS == 100 and detect.NO_CHARGE_CENTS == 100

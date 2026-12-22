@@ -37,7 +37,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index cf9f6895dc7c96fdd3716a3aead4996f20bc7c3e..8bd4284b4f6b6030edff992d0356ef070b436ea6 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -705,7 +705,10 @@ A row past its own deadline and the payer's own limit but still open under a lat
+@@ -705,7 +705,10 @@
  claim, a dispute) shows that window's last day in the Due column ("Reopen by Dec 18", marked late). Every count dates it by the last
  day any of its windows stays open: "Closes in 7 days", "Due soonest", at risk in the next 14 days, and never among the
  closed windows before that day passes. With two later windows, the row shows the last day the counts use and names the
@@ -49,7 +49,7 @@ index cf9f6895dc7c96fdd3716a3aead4996f20bc7c3e..8bd4284b4f6b6030edff992d0356ef07
  
  ### The flags and the likeliest wins (the owner's orders of Dec 8, 2026)
  
-@@ -1678,7 +1681,7 @@ Each finding shows its filing date and where the window comes from. Read in the
+@@ -1678,7 +1681,7 @@
  
  A claim fixed and sent again runs on a different clock from an appeal. Where the payer publishes it, the finding's date is that clock: Medicare Part B takes no corrected claims, so a clerical error (a wrong or missing modifier or code) is fixed by a reopening within one year of the remittance, information or records the claim lacked go in a redetermination within 120 days (a reopening takes no documents), and a claim returned as unprocessable (remark MA130, on the line or the claim) needs a new claim within one calendar year of the date of service; the instructions on the item say which; Humana Medicare Advantage takes a corrected claim within one year (its tip sheet counts from the original determination, its manual's filing limit from the date of service, so the earlier date is shown); Anthem Medicare Advantage within 365 days of the date of service; Humana's Kentucky Medicaid plan within 365 days of the date of service (marked not confirmed, because the remittance does not say whether the member is in the Kentucky or the Indiana plan, and Indiana's limits are shorter). For other payers the participation agreement sets the corrected-claim limit, usually counted from the date of service and often 90 days, so the finding keeps the appeal date, says so, and counts on the Data tab as resting on a window not yet confirmed. UHC Integrated Services (Wausau) is treated like UMR: UnitedHealthcare's 12 months, not confirmed for the plan itself. A participation agreement can set different periods for anything here, so treat the dates as estimates. To change a window, edit `APPEAL_RULES` or `CORRECTED_RULES` in `remitwatch/codes.py`.
  
@@ -62,7 +62,7 @@ diff --git a/remitwatch/api.py b/remitwatch/api.py
 index 6b561ea55c86d8e498f73c048eca84d15ff0aa18..0a2d57a00152070f730f566d054afa1805591895 100644
 --- a/remitwatch/api.py
 +++ b/remitwatch/api.py
-@@ -2413,6 +2413,13 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
+@@ -2413,6 +2413,13 @@
      _with_similar_reports([f])
      if story:
          out.update(_explained(out["finding"]))
@@ -80,7 +80,7 @@ diff --git a/remitwatch/api_ema.py b/remitwatch/api_ema.py
 index 391d82afd16336f367ffeb317b008cf21ca6d9d8..468ebcbfaf8383ce79a094f88a023cfffdb822c9 100644
 --- a/remitwatch/api_ema.py
 +++ b/remitwatch/api_ema.py
-@@ -1198,6 +1198,7 @@ def policy_items(pattern: str = Query(..., max_length=200), page: int = Query(1,
+@@ -1198,6 +1198,7 @@
      """One page of a key's items: what its count counts, the items EMA posted as contractual for the reason first, then
      the written-off items, most dollars first. No patient names. A code a payer almost never pays lists nothing here: the
      run sets its denials aside and lists them in the Worklist once the owner chooses Pursue."""
@@ -88,7 +88,7 @@ index 391d82afd16336f367ffeb317b008cf21ca6d9d8..468ebcbfaf8383ce79a094f88a023cff
      kind = kind_of(pattern)
      empty = {"pattern": pattern, "kind": kind, "count": 0, "cents": 0, "written_off_cents": 0, "rows": [], "page": page, "size": PAGE}
      if kind == "payer_policy":
-@@ -1217,11 +1218,14 @@ def policy_items(pattern: str = Query(..., max_length=200), page: int = Query(1,
+@@ -1217,11 +1218,14 @@
          rows = c7[start:start + PAGE]
          if n and len(rows) < PAGE:
              cols = [x for x in ("finding_id", "signal", "service_date", "procedure_code", "payer_group", "shortfall_cents",
@@ -110,7 +110,7 @@ diff --git a/remitwatch/static/policy.js b/remitwatch/static/policy.js
 index 45ac8a45d76177268edbb38131d669373eadfd2d..8109d837f111146ccedd569ad5df874729efce8f 100644
 --- a/remitwatch/static/policy.js
 +++ b/remitwatch/static/policy.js
-@@ -329,12 +329,18 @@ function polAmt(x){
+@@ -329,12 +329,18 @@
      return `<span title="No rate prices this line: EMA wrote off this much, the charge less what was paid">up to ${money2(x.written_off_cents)}</span>`;
    return `<span title="Estimate: the shortfall against the payer's usual rate">${money2(x.shortfall_cents)}</span>`;
  }
@@ -136,7 +136,7 @@ diff --git a/remitwatch/static/today.js b/remitwatch/static/today.js
 index 2c0c1145eb5494be8cc59688c8fd472959b1f6b0..9a06a089987e7a8d52d757f556644bc23dc5a636 100644
 --- a/remitwatch/static/today.js
 +++ b/remitwatch/static/today.js
-@@ -728,7 +728,10 @@ function whatToDoHtml(f, letter){
+@@ -728,7 +728,10 @@
    const lastOf = (due, own) => due && due < today && own && own > due ? own : due;
    const wins = (ev.deadlines||[]).filter(x=>Array.isArray(x) && x[0]).map(x=>[lastOf(x[0], x[3]), x[1], x[2]]).filter(x=>x[0] >= today);
    const open = [...new Set(wins.map(x=>x[0]))].sort();      // two rows can close on one day (one due date, two last days)
@@ -148,7 +148,7 @@ index 2c0c1145eb5494be8cc59688c8fd472959b1f6b0..9a06a089987e7a8d52d757f556644bc2
    const next = f.next_step || ((f.signal === 'CLAIM_DENIED_UNPAID' && kk !== 'check') ? k.how : lb.next);
    const openCents = wins.reduce((s,x)=>s+(x[2]||0), 0);
    const stake = (ev.deadlines||[]).length ? `${money2(openCents)} at stake on the claims still inside their windows (of ${money2(f.shortfall_cents)} in all).`
-@@ -741,7 +744,7 @@ function whatToDoHtml(f, letter){
+@@ -741,7 +744,7 @@
    const shut = !waiting && !!due && due < today;        // a closed window: nothing to send, so no send button and no letter
    // an item already sent, paid or let go: its filing date is history, not an alarm
    const head = waiting ? `<span class="muted">${esc(STATUS_WORDS[f.status]||f.status)}${f.status==='appealed' && f.appealed_at ? ' '+longDate(practiceDate(f.appealed_at)) : ''}${due ? ` · filing date ${longDate(due)}` : ''}</span>`

@@ -45,7 +45,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index a3fef79b4876c0151c029b11bc646ce16160d0c5..bbea4180f3160449f987701bd5c76140a08a512e 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1189,7 +1189,7 @@ The steps below describe the same work in more detail. The earlier Appeals queue
+@@ -1189,7 +1189,7 @@
  6. Progress tab: dollars paid back by month on listed items (worked or not: Results counts what RemitWatch recovered), the
     share paid back by payer, and the downcoding rate per payer over time.
  
@@ -58,7 +58,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 9226639b28c492b1ee7e3cb1da39eaad98fe0ca2..a896bfa4bfc053ba35acde552fc8114b7ec2f383 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -5045,9 +5045,13 @@ class Detector:
+@@ -5045,9 +5045,13 @@
          (_who_answered: another payer group, or another name in a group of many payers) answered the same service (bill,
          code, date) on any claim, paid or not. A payer's own answer with CARC 23 and no other payer's answer of the service
          on file (its reprocessing naming its own earlier adjudication) is its own answer, rated as any. Another payer's $0
@@ -75,7 +75,7 @@ index 9226639b28c492b1ee7e3cb1da39eaad98fe0ca2..a896bfa4bfc053ba35acde552fc8114b
          if not (l.get("paid_cents") or 0) > 0 or not self._after_other_payer(l):
              return False
          idx = self.__dict__.get("_svc_answerers")
-@@ -5061,14 +5065,58 @@ class Detector:
+@@ -5061,14 +5065,58 @@
                      any(rc == "22" and g != "PR" for g, rc, _a in self.adj.get(x["line_key"], []))
                      or any(rc == "22" and g != "PR" for g, rc, _a in self.claim_adj.get(x.get("claim_key"), [])))
              want = {key(x) for x in self.lines if (x.get("paid_cents") or 0) > 0 and self._after_other_payer(x)}
@@ -138,7 +138,7 @@ index 9226639b28c492b1ee7e3cb1da39eaad98fe0ca2..a896bfa4bfc053ba35acde552fc8114b
  
      def _line_of(self, line_key: str) -> dict | None:
          """A line by its key (a payment event names its paying line only): the index is built once a run, when first asked,
-@@ -7278,7 +7326,7 @@ class Detector:
+@@ -7278,7 +7326,7 @@
                      exp, basis = share2[0], share2[1]
                      self.second_shares[l["line_key"]] = share2[2]
                  else:
@@ -151,7 +151,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index 0c9028a53a00b92b0e0843a69fa2a0d458178499..d4f13d3dade7a83f04ecbdc1156ae91b926ed7ce 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -1313,6 +1313,129 @@ def test_another_payers_zero_answer_that_names_another_payer_first_is_no_prior_p
+@@ -1313,6 +1313,129 @@
      assert audit_line(c, "ZZ00T0143|2026-09-10|99213", "short_vs_payer_rate") == [("listed", 4500)]
  
  

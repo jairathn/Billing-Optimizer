@@ -36,7 +36,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index e2a0d7c950dc4d9e413f4f32757850d3063d0feb..2728f684a825715cf2883f9325f0351cb75a7d91 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -672,8 +672,12 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -672,8 +672,12 @@
  
  Once listed, a payment's item leaves the list only for a reason the store shows. The self-check compares the item with
  its own claims only, so an 835 about another claim never lets it go. An item a person is working (in progress or
@@ -55,7 +55,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index 6ddeae069dfcef2a782b2bc7ad6267ccee50a519..e28f8470a8987fc7473bfc0d8075cabc04365428 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -149,9 +149,11 @@ left for it, or a share the patient paid; `837_paid_under_another_bill`, `export
+@@ -149,9 +149,11 @@
  another bill (a bill made again); `g2211_not_denials`, `g2211_payer_policy`, `g2211_visit_25`, `g2211_no_visit` and
  `g2211_per_payer`, a G2211 question or G2211 line the G2211 rules no longer raise (the payer's answers moved across half
  paid, a visit with modifier 25 or no visit that day, a group of many payers now asked payer by payer);
@@ -69,7 +69,7 @@ index 6ddeae069dfcef2a782b2bc7ad6267ccee50a519..e28f8470a8987fc7473bfc0d8075cabc
  counted in meta ema:unanswered_unseen and on the Data tab, the others in meta ema:wiring). A claim whose payer's
  remittances stop before its due day is counted unseen too,
  but it is not retired: a listed one stays on Work now and an expired one is counted by `left_record`, so an outage of a
-@@ -159,7 +161,10 @@ payer's remittances never empties the list in silence. Detection hands the check
+@@ -159,7 +161,10 @@
  log names the same counter as the rule of the item's "gone" row (`detect:snb_past_limit`, where it used to say
  `detect:no_longer_raised`). The retired route is only for an item nobody worked: one a person worked stays on the list.
  New facts alone never let go a payment to post (REMIT_NOT_POSTED) that a person is working (in progress or appealed):
@@ -85,7 +85,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 6c527b59adb44dc0725c83751cd05ed0c6f19dc8..d128867984972dfa95882537baca4126b2eb56f7 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1153,7 +1153,11 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1153,7 +1153,11 @@
      backed out of EMA with nothing left open on the claim: C04) is never money to post: when nothing else is missing the
      item says so ('overpaid'), and states.py has it wait for the payer to take it back. `gone` ({transaction key: reason}),
      when given, receives the payments this run judged and no longer lists, for the detector to retire their items on purpose
@@ -98,7 +98,7 @@ index 6c527b59adb44dc0725c83751cd05ed0c6f19dc8..d128867984972dfa95882537baca4126
      A takeback EMA posted twice, where the payer's PLB credit naming the claim gave one back on the same remittance (the
      practice's refund applied, or a takeback deferred and recovered later: _credit_given_back), is no money to post either:
      a posting to tidy in EMA with no cash in it, counted apart (credited_n, credited_cents).
-@@ -1523,6 +1527,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1523,6 +1527,7 @@
                  if take <= 0:
                      continue
                  s["left"] -= take
@@ -106,7 +106,7 @@ index 6c527b59adb44dc0725c83751cd05ed0c6f19dc8..d128867984972dfa95882537baca4126
                  room -= take
              o["left"] = -room
      out: list[dict] = []
-@@ -1677,9 +1682,14 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1677,9 +1682,14 @@
          _set_meta(conn, UNPOSTED_KEY, summary)
          conn.commit()
      if gone is not None:
@@ -127,7 +127,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 35322627a396a5bcbf58179cca2609e55774e1e3..a0b53c017de88d54b0108561ac0e5b6bbe12de63 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -1753,7 +1753,9 @@ def check_vanished(conn: sqlite3.Connection, before: dict[str, dict], after: dic
+@@ -1753,7 +1753,9 @@
      one item the other delivery keeps; or detection stopped raising it on purpose and counts its dollars elsewhere
      (`retired`: {finding id: the counter}, Detector.retired: a second payer's share past its limit and a month's grace,
      snb_past_limit; a claim no source can show the answer to, the unseen count). That route is only for an item nobody
@@ -138,7 +138,7 @@ index 35322627a396a5bcbf58179cca2609e55774e1e3..a0b53c017de88d54b0108561ac0e5b6b
      if not before:
          return _skip("vanished", "no items before this run")
      again = {str(x) for x in (delivered_again or ()) if x}
-@@ -1822,6 +1824,12 @@ def check_vanished(conn: sqlite3.Connection, before: dict[str, dict], after: dic
+@@ -1822,6 +1824,12 @@
              rt["delivered_again"] += 1          # one answer delivered twice is one item: the other delivery keeps it (T-I3)
          elif a is None and fid in gone_by_rule:
              rt["retired:" + gone_by_rule[fid]] += 1     # retired by its rule on purpose, its dollars in that counter
@@ -151,7 +151,7 @@ index 35322627a396a5bcbf58179cca2609e55774e1e3..a0b53c017de88d54b0108561ac0e5b6b
          else:
              (cands if listed else ucands).append(r)
      left = _no_route(conn, cands, routes, facts)
-@@ -1876,7 +1884,8 @@ def _no_route(conn: sqlite3.Connection, cands: list[dict], routes: Counter, fact
+@@ -1876,7 +1884,8 @@
              old, new = facts.get(r["finding_id"]), now_fp.get(r["finding_id"])
              if old and new and old != new and r.get("signal") == "REMIT_NOT_POSTED" and r.get("status") in WORKED_STATUSES:
                  # NP11: a payment EMA did not post that a person is working leaves only by EMA posting it, its remittance
@@ -165,7 +165,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index 9448ccab767fdc1b42183454d3a6c44db1facab6..fd63a5863486a37830b0b9213e500efa039d917c 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -27,6 +27,10 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -27,6 +27,10 @@
          owner sets it); what it leaves off the list is counted (short_small_n, short_small_cents) and shown on the Data tab.
    NP11  A payment item a person worked (in progress) left the lists, stale, by new facts alone. A worked item about a
          payment EMA did not post now leaves only by EMA posting it, its remittance superseded or a person's decision.
@@ -176,7 +176,7 @@ index 9448ccab767fdc1b42183454d3a6c44db1facab6..fd63a5863486a37830b0b9213e500efa
  
  Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
  (the server's file store and the serverless compact image) run the same detection.
-@@ -778,6 +782,122 @@ def test_a_payment_item_a_person_worked_still_leaves_once_ema_posts_it(world, tm
+@@ -778,6 +782,122 @@
      assert not (_vanished(store).get("keys") or []), _vanished(store)
  
  

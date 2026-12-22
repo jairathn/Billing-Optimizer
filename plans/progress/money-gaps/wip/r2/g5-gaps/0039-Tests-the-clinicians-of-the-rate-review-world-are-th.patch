@@ -19,7 +19,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index 02b6118f56e18b762dd0d1797508670c6304c808..b0b76cf2ae958c41cb1455896b8e1d3297e0f285 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -46,6 +46,7 @@ from remitwatch import selfcheck as sc  # noqa: E402
+@@ -46,6 +46,7 @@
  from remitwatch.detect import Detector  # noqa: E402
  from tests.test_audit_money_rules import _env, kind  # noqa: E402,F401  (the three store kinds, the clean environment)
  from tests.test_selfcheck import TODAY, add_item, ema_line, remit  # noqa: E402
@@ -27,7 +27,7 @@ index 02b6118f56e18b762dd0d1797508670c6304c808..b0b76cf2ae958c41cb1455896b8e1d32
  
  SVC = "2026-09-10"                  # the date of service of the denied visit
  TC = dict(payer="TESTCARE HEALTH", payer_id="TC001")
-@@ -441,9 +442,6 @@ def test_the_part_payment_a_denial_is_sized_net_of_is_no_new_money_to_the_precis
+@@ -441,9 +442,6 @@
  
  
  # ---------------------------------------------- DN2 review: who carries the rest, whose answer it is, the level denial's rest

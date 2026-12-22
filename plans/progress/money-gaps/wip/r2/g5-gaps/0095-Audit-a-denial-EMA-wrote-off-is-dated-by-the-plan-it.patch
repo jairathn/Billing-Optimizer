@@ -28,7 +28,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index c1108889e73542e002284a671e205ec6cb34a956..0009d7bddefb5e492dc7a7e6b7119a87b64db7c3 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6519,6 +6519,38 @@ class _Facts:
+@@ -6519,6 +6519,38 @@
                                      LEFT JOIN temp.sc_pr p ON p.line_key = s.line_key
                                      WHERE s.bill = ? AND s.svc = ? AND s.code = ?""", key).fetchall()
  
@@ -67,7 +67,7 @@ index c1108889e73542e002284a671e205ec6cb34a956..0009d7bddefb5e492dc7a7e6b7119a87
      def patient_share(self, key: tuple, group: str) -> int:
          """What a payer group's answers to a service put on the patient's share (PR 1-3, a reversal's own taken back), as
          the run's 835 table keys it: the patient's to pay, never the payer's."""
-@@ -7026,6 +7058,7 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7026,6 +7058,7 @@
      claim EMA shows voided (its newest status) while its charge stays, with no item that holds it, is counted apart
      (voided: its count, its usual payment and the charge of one no usual payment sizes), never a gap with no item and
      never dropped."""
@@ -75,7 +75,7 @@ index c1108889e73542e002284a671e205ec6cb34a956..0009d7bddefb5e492dc7a7e6b7119a87
      from .ema_checks import _same_payer
  
      def reached(e: dict) -> bool:
-@@ -7056,6 +7089,10 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7056,6 +7089,10 @@
          by = facts.denier(key, e["den_first"])
          dgrp, dkind = facts.group_of(by)
          second_medicaid = False
@@ -86,7 +86,7 @@ index c1108889e73542e002284a671e205ec6cb34a956..0009d7bddefb5e492dc7a7e6b7119a87
          if dgrp and not _same_payer(dgrp, grp):
              sgrp, skind = facts.group_of(e.get("second"))
              # Medicaid, the second payer on file, denied the share the first payer left: it owes nothing beyond its own
-@@ -7097,11 +7134,21 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7097,11 +7134,21 @@
          # payer's when no reason names one), is matched exactly to an 835 that answered the service (its own line, or the
          # same patient's under another bill), the newest of two such answers as the denial rule dates a service; another
          # payer's 835 posted that day (a supplement's crossover) never dates it; EMA's posting otherwise
@@ -113,7 +113,7 @@ index c1108889e73542e002284a671e205ec6cb34a956..0009d7bddefb5e492dc7a7e6b7119a87
          if not deadline or amount <= 0:
              continue
          if not usual and r835 > int(e["ins_paid"]):
-@@ -7115,9 +7162,6 @@ def _cov_auto_writeoffs(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7115,9 +7162,6 @@
          cents = max(0, min(amount, int(usual) - max(0, got) - moved)) if usual else 0
          if usual and cents <= 0:
              continue
@@ -127,7 +127,7 @@ diff --git a/tests/test_audit_gaps_with_no_item.py b/tests/test_audit_gaps_with_
 index 046a128ca80fc646e0e3e7872c3fe2ab143a7ff7..80d856eb8ba77aaab0f8d3f839cde0e68dae4d5c 100644
 --- a/tests/test_audit_gaps_with_no_item.py
 +++ b/tests/test_audit_gaps_with_no_item.py
-@@ -8,7 +8,9 @@ read it right. Each rule here is the audit reading such a line as the lists do:
+@@ -8,7 +8,9 @@
  - the payer's note that it processed the practice's adjustment request (CO-129 with remark N770) is no answer to the
    service where another answer of that payer stands;
  - a payer that answered a service again with its takeback gave it a new price: a second payer's share worked out again,
@@ -138,7 +138,7 @@ index 046a128ca80fc646e0e3e7872c3fe2ab143a7ff7..80d856eb8ba77aaab0f8d3f839cde0e6
  
  Invented data only (tests/test_selfcheck.py's and tests/test_audit_money_rules.py's builders). Every rule test runs on
  the server's file store, the compact store of the serverless host and that store's image opened again.
-@@ -22,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+@@ -22,7 +24,7 @@
  
  from remitwatch import selfcheck as sc  # noqa: E402
  from tests.test_audit_money_rules import _env, audit, denial, gaps, kind, usual  # noqa: E402,F401  (fixtures)
@@ -147,7 +147,7 @@ index 046a128ca80fc646e0e3e7872c3fe2ab143a7ff7..80d856eb8ba77aaab0f8d3f839cde0e6
  from tests.test_selfcheck import ema_line, remit  # noqa: E402
  
  SVC = "2026-09-20"
-@@ -276,3 +278,110 @@ def test_a_first_payer_that_cut_a_later_procedure_is_not_a_takeback(kind):
+@@ -276,3 +278,110 @@
      back(c, "ZZ00T0063C001", "2026-10-28", "99213", 150, 44, cut)
      assert takebacks(kind) == {f"ZZ00T0062|{SVC}|99213": 4600, f"ZZ00T0063|{SVC}|99213": 9000}
      assert apart(kind) == {"repriced_n": 1, "repriced_cents": 4600}

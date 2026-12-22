@@ -30,7 +30,7 @@ diff --git a/remitwatch/states.py b/remitwatch/states.py
 index ab9971c290699a8f3a5ea48f0f8ba0eac71a6dc2..c4544de0ab80729294ff21555dfd42f941403a3c 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
-@@ -3294,12 +3294,16 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3294,12 +3294,16 @@
                  and ((x["paid"] or 0) > 0 or any(g == "PR" and a > 0 for g, _c, a in x["adj"])))
      first_answers = ([x for x in stand if first_answer(x)] or [x for x in rows if first_answer(x)]) if whole_claim and after else []
      next_payer = bool(first_answers) or second_cov
@@ -53,7 +53,7 @@ diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_p
 index 260f4910b9e8638db6f8534c69d65c38df29ea90..ac4c343715d91c73dc3cb2b3056e2090c9d5ef04 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -442,6 +442,23 @@ def test_NEW1_the_second_payers_own_payment_after_the_first_payers_answer_settle
+@@ -442,6 +442,23 @@
          assert "$30.00 by CIGNA TEST on Apr 20, 2026" in basis, basis
  
  

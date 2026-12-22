@@ -30,7 +30,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index fc495f64684cf4ac4334ad75da1461d4e79e07e2..12ecb4220fb1713954e8d492a7b325f293f87688 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -283,7 +283,9 @@ payer's, or the plan's own on an earlier submission of the bill) is not listed,
+@@ -283,7 +283,9 @@
  in. Where the figure covers the whole share, the item is the share, the same on the list and in the drawer, never the
  claim at the group's rates: its lines and their basis are the plan's own figures, and its hint shows each service's
  figures. A plan whose answers do not show the rule (open_claim_medicaid_rule_unproven), a service the plan has no rate

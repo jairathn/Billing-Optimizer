@@ -39,7 +39,7 @@ diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
 index 749a382ad7a1f3f5dd2db8b733558459ea935092..a05496bc398b7b54e25d32d2c29add1121f37284 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -324,7 +324,7 @@ Every number on Today is a link to a worklist filter that lists exactly the item
+@@ -324,7 +324,7 @@
  
  Measured on the archive (almost three years of remittances): first load in two runs (54 and 36 seconds on a 2.1 GHz core), 1.43 GB peak. A full re-analysis of the live store (420K lines, November 2026) takes 56 seconds and peaks at 1.37 GB, in detection and again in saving. Results match the disk-based store's: the same rates and alerts, and findings within two of 17,400 and about a hundred dollars of $3.7M. The difference is eight pairs of duplicate remittances from late 2024 of which a different copy survives depending on the order the files are read in.
  
@@ -52,7 +52,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 41459912342caf8c06614657658f273371bad55d..d19833b8daee8d94d3ed9fb378053dbbcc6e35da 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1846,10 +1846,13 @@ dropped.
+@@ -1846,10 +1846,13 @@
    before the last run.
  - **Week by week.** One entry per ISO week, 26 weeks, the newest audit of each week (a run by hand that week replaces the
    week's figure; every audit stays in the history). A week the audit did not run is a hole that says "not measured",
@@ -70,7 +70,7 @@ index 41459912342caf8c06614657658f273371bad55d..d19833b8daee8d94d3ed9fb378053dbb
  - **When it runs.** Once per ISO week (Monday to Sunday): the audit is due when no audit of the week exists, and a run by
    hand counts for its week. A server audits by itself in the first cycle of each week, before that cycle's weekly email,
    so the email carries the week's figure. On Vercel the audit runs in the run that follows a press of Run the analysis
-@@ -1877,7 +1880,7 @@ dropped.
+@@ -1877,7 +1880,7 @@
  - **The first audit with new rules.** Every new gap of any kind raises the alert AUDIT_GAPS (the owner's decision 9),
    naming each kind with its dollars. The first audit made by newer money rules than the audit it counts against names
    those rules in its alert: much of what it finds was there before and is counted for the first time (the owner's
@@ -83,7 +83,7 @@ diff --git a/remitwatch/ask_query.py b/remitwatch/ask_query.py
 index 6ce524ca512ac36d09a3003750e4b340773de544..cff66348ead602acbd008e1b2a520c9041a4f072 100644
 --- a/remitwatch/ask_query.py
 +++ b/remitwatch/ask_query.py
-@@ -84,7 +84,7 @@ TABLES = {
+@@ -84,7 +84,7 @@
      "results_items": "The Results tab's per-item figures (money back, how, when).",
      "results_money": "The Results tab's money records.",
      "results_snapshots": "The Results tab's figures as of each run.",
@@ -96,7 +96,7 @@ diff --git a/remitwatch/ask_status.py b/remitwatch/ask_status.py
 index 562bf90fd36d653b9c4e42f9a8c04d25b6c9c3dc..2e36db6aaccaf09580a90652a3d4b4ffeab03958 100644
 --- a/remitwatch/ask_status.py
 +++ b/remitwatch/ask_status.py
-@@ -606,11 +606,19 @@ def _audit(panel: dict, brief: bool = False) -> dict:
+@@ -606,11 +606,19 @@
      out["work_now_items_that_look_settled"]["by_type"] = _by(la.get("wasted_by_signal"), "signal", "type", "items")
      out["new_since_the_audit_before"] = {"lines": _num(la.get("new_gaps_n")), "dollars": _dollars(la.get("new_gaps_cents")),
                                           "items_that_look_settled": _num(la.get("new_wasted_n"))}
@@ -123,7 +123,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 1bb98be1f0bbefc50274d8f5a27900f4db5bb2db..238e5c1d492a792f5bc8699b64988590a0d46a3c 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6358,7 +6358,9 @@ def _week_entry(audit_id: str, at: Any, today: str, why: Any, x: dict) -> dict:
+@@ -6358,7 +6358,9 @@
                                         "on_table_n", "unsized_n", "unsized_charge_cents")},
              "rows": None if rows is None else {k: {f: v.get(f) for f in ROW_FIGURES} for k, v in rows.items() if isinstance(v, dict)},
              "gaps_n": x.get("gaps_n"), "gaps_cents": x.get("gaps_cents"), "wasted_n": x.get("wasted_n"),
@@ -134,7 +134,7 @@ index 1bb98be1f0bbefc50274d8f5a27900f4db5bb2db..238e5c1d492a792f5bc8699b64988590
  
  
  def _audit_weeks(conn: sqlite3.Connection, today: str) -> list[dict]:
-@@ -6379,6 +6381,34 @@ def _audit_weeks(conn: sqlite3.Connection, today: str) -> list[dict]:
+@@ -6379,6 +6381,34 @@
      return [best[k] for k in sorted(best)]
  
  
@@ -169,7 +169,7 @@ index 1bb98be1f0bbefc50274d8f5a27900f4db5bb2db..238e5c1d492a792f5bc8699b64988590
  def _by(rows: list[dict], key: str) -> list[dict]:
      agg: dict[str, list] = defaultdict(lambda: [0, 0])
      for r in rows:
-@@ -13624,7 +13654,8 @@ def money_table(conn: sqlite3.Connection, today: Any = None) -> dict:
+@@ -13624,7 +13654,8 @@
      what the store holds): {'measured' (an audit with the money by kind), 'this_week' (that audit is of today's ISO week),
      'week', 'today', 'latest' {today, at, why, week, audit_id, safe_mode, blind, totals, rows (one per CATEGORY_ROWS row, in
      its order, with its key, label, kind and has_rule)} or None, 'weeks' (the 26 ISO weeks ending with today's: each the
@@ -179,7 +179,7 @@ index 1bb98be1f0bbefc50274d8f5a27900f4db5bb2db..238e5c1d492a792f5bc8699b64988590
      whole and rounded down (99.6% never reads 100%). An older or damaged meta never raises: what cannot be read is left out."""
      t = today_of(today)
      au = meta_get(conn, K_AUDIT, {})
-@@ -13666,9 +13697,13 @@ def money_table(conn: sqlite3.Connection, today: Any = None) -> dict:
+@@ -13666,9 +13697,13 @@
          cell = dict(w, week=wk, measured=True)
          cell["pct"], cell["pct_n"] = _pct_down(w.get("share_cents")), _pct_down(w.get("share_n"))
          cells.append(cell)
@@ -198,7 +198,7 @@ diff --git a/remitwatch/static/results.js b/remitwatch/static/results.js
 index fdc1677929a072f57616508952bf9f5a513170c2..7083d0d9a48c0487f322eef153f714fad677a1fd 100644
 --- a/remitwatch/static/results.js
 +++ b/remitwatch/static/results.js
-@@ -725,11 +725,12 @@ function rsTableHtml(t){
+@@ -725,11 +725,12 @@
      const un = x.unsized_n || 0, allNone = un && !((x.on_table_n || 0) > un);
      const said = x.on_table_cents == null ? 'no figure by kind (an audit from before it)'
        : (un ? rsExact(x.on_table_cents, x.on_table_n, un, x.unsized_charge_cents).replace(/^Exactly/, 'exactly') : 'exactly ' + rsM(x.on_table_cents)) + ' on the table';
@@ -218,7 +218,7 @@ diff --git a/remitwatch/static/rw.css b/remitwatch/static/rw.css
 index 5f526005400382f5f027e63f06af6968a179fa4d..4cee982690ea03f05a88675308bb4ade4c8db23d 100644
 --- a/remitwatch/static/rw.css
 +++ b/remitwatch/static/rw.css
-@@ -1758,6 +1758,7 @@ a.rs-fig:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px;
+@@ -1758,6 +1758,7 @@
    border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
  .rs-week.is-none { color: var(--text-3); border-style: dashed; }
  .rs-week.is-safe { border-color: var(--warning); }

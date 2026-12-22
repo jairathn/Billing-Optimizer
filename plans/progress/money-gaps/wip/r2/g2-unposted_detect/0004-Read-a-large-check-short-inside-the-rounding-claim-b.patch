@@ -24,7 +24,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 30bca8bbf532fb793b15c31dfc31e48ff17dbda0..b37522a35dd92ae4b4f14411931a9cfb16d9fe4b 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -653,6 +653,12 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -653,6 +653,12 @@
    its dollars (no_trace_n, no_trace_cents in meta ema:unposted), and the step names it. One that moved no money is counted the same way, never
    listed as a payment that never arrived. A copy of another 835 (the same payer, date, amounts and claims) is counted
    apart (no_trace_copy_n, no_trace_copy_cents) and never judged twice.
@@ -41,7 +41,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index d1faf03f0729b5cc5da55ae4099e33bdeae2e25a..5ab7e658ccc43c19bd63d386a28679edd3d7a73e 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1171,7 +1171,9 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1171,7 +1171,9 @@
      check) is never offset: it stays listed for what EMA lacks. A difference counts only
      above max($1, 0.5%). An 835 EMA may have posted under a check number a spreadsheet damaged (scientific notation) is
      not listed: it is counted apart (H7 holds a file with many of them). Needs Production at most 14 days old: an absence
@@ -52,7 +52,7 @@ index d1faf03f0729b5cc5da55ae4099e33bdeae2e25a..5ab7e658ccc43c19bd63d386a28679ed
      meta ema:unposted, which the dashboard's copy reads."""
      _prepare(conn)
      fr = freshness(conn, today)
-@@ -1297,7 +1299,13 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1297,7 +1299,13 @@
              summary["damaged_cents"] += paid
              continue                    # EMA may have posted it under a number a spreadsheet changed: never itemized
          diff = paid - posted
@@ -67,7 +67,7 @@ index d1faf03f0729b5cc5da55ae4099e33bdeae2e25a..5ab7e658ccc43c19bd63d386a28679ed
              if beside:
                  # the bonus left out was all the difference: EMA holds the claims' money under the check. An item an earlier
                  # release listed for it leaves on purpose (the review of 11 Dec 2026: with no route, the self-check kept it
-@@ -1325,7 +1333,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1325,7 +1333,7 @@
                        "trace": trace, "posted": posted, "diff": diff, "unmatched": bool(unmatched), "left": diff, "bonus": beside,
                        "bonus_held": 0, "bonus_maybe": maybe, "zero_only": bool(zero_only) and not unmatched,
                        "informational": bool(informational) and diff > 0, "split": sh.get("split") if sh else None,
@@ -76,7 +76,7 @@ index d1faf03f0729b5cc5da55ae4099e33bdeae2e25a..5ab7e658ccc43c19bd63d386a28679ed
      dates = _claim_dates_of(conn, [d["tk"] for d in diffs])
      for d in diffs:
          info = dates.get(d["tk"]) or {"svcs": [], "pcns": []}
-@@ -1402,6 +1410,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1402,6 +1410,8 @@
          if j["missing"] < d["left"]:
              d["accounted"] = d["left"] - j["missing"]
              d["left"] = j["missing"]
@@ -85,7 +85,7 @@ index d1faf03f0729b5cc5da55ae4099e33bdeae2e25a..5ab7e658ccc43c19bd63d386a28679ed
              summary["accounted_n"] += 1
              summary["accounted_cents"] += d["accounted"]
              if j["twice"] > 0:
-@@ -1493,6 +1503,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1493,6 +1503,8 @@
              summary["over_n"] += 1
              summary["over_cents"] += -d["diff"]
              continue
@@ -98,7 +98,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index e935b9f4a94d14b4b4bcabaa2b83c2d2f9231fc2..252c13997c259de96b47ae9857fbbb0568875cad 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -13,6 +13,9 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -13,6 +13,9 @@
    NP10  An 835 with no trace number: C4 never read it. It is now judged by its claims: listed when a claim EMA has a
          claim for lacks the money, counted (never listed) where no EMA claim is on file; copies of one such remittance
          are one payment.
@@ -108,7 +108,7 @@ index e935b9f4a94d14b4b4bcabaa2b83c2d2f9231fc2..252c13997c259de96b47ae9857fbbb05
  
  Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
  (the server's file store and the serverless compact image) run the same detection.
-@@ -345,6 +348,8 @@ def test_an_835_with_no_trace_ema_posted_under_a_paper_number_is_posted(world, t
+@@ -345,6 +348,8 @@
      load(store, lg, tmp_path, [charge(F.link_no(1)), pay(F.link_no(1), "PAPER00090", 90), later()], pairs(1))
      run(store)
      assert said(store, tk) == [], said(store, tk)
@@ -117,7 +117,7 @@ index e935b9f4a94d14b4b4bcabaa2b83c2d2f9231fc2..252c13997c259de96b47ae9857fbbb05
      assert summary(store)["elsewhere_n"] == 1
  
  
-@@ -357,6 +362,8 @@ def test_an_835_with_no_trace_on_a_bill_with_no_ema_claim_is_counted_never_liste
+@@ -357,6 +362,8 @@
      run(store)
      assert said(store, tk) == [], said(store, tk)
      s = summary(store)
@@ -126,7 +126,7 @@ index e935b9f4a94d14b4b4bcabaa2b83c2d2f9231fc2..252c13997c259de96b47ae9857fbbb05
      assert (s["no_trace_n"], s["no_trace_cents"], s["n"]) == (1, 9000, 0), s
  
  
-@@ -369,6 +376,8 @@ def test_an_informational_835_with_no_trace_is_counted_never_listed(world, tmp_p
+@@ -369,6 +376,8 @@
      run(store)
      assert said(store, tk) == [], said(store, tk)
      s = summary(store)
@@ -135,7 +135,7 @@ index e935b9f4a94d14b4b4bcabaa2b83c2d2f9231fc2..252c13997c259de96b47ae9857fbbb05
      assert (s["no_trace_n"], s["no_trace_cents"], s["unfunded_n"]) == (1, 9000, 0), s
  
  
-@@ -434,3 +443,112 @@ def test_an_835_with_no_trace_that_copies_one_ema_posted_is_no_item(world, tmp_p
+@@ -434,3 +443,112 @@
      assert said(store, tk) == [] and said(store, tk2) == [], (said(store, tk), said(store, tk2))
      s = summary(store)
      assert (s["no_trace_copy_n"], s["no_trace_copy_cents"], s["twice_n"], s["n"]) == (1, 9000, 0, 0), s

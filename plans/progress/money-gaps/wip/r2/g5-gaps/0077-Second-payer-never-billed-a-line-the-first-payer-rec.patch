@@ -33,7 +33,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6e2ae2dfb 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -15216,13 +15216,15 @@ class Detector:
+@@ -15216,13 +15216,15 @@
      # the line's pat_paid_joined: such a line still has a second payer to bill (SB10 of the money-gaps catalog)
      SNB_LINE_SQL = "(COALESCE({p}flags,0) & 1) = 0 AND COALESCE({p}facility,0) = 0"
  
@@ -54,7 +54,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
          from . import ema_checks as ec
          from . import ema_reports as er
          out: dict[tuple, dict] = {}
-@@ -15231,21 +15233,22 @@ class Detector:
+@@ -15231,21 +15233,22 @@
          for i in range(0, len(keys), 400):
              part = keys[i:i + 400]
              self.conn.execute("DROP TABLE IF EXISTS temp.dt_keys")
@@ -83,7 +83,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
                                              WHERE """ + self.SNB_LINE_SQL.format(p="l.")).fetchall()
              pays: dict[tuple, list] = defaultdict(list)
              elsewhere: dict[tuple, list] = defaultdict(list)     # (person, date, code) -> payments on the patient's other EMA claims
-@@ -15253,7 +15256,7 @@ class Detector:
+@@ -15253,7 +15256,7 @@
              if rows:
                  self.conn.execute("DROP TABLE IF EXISTS temp.dt_links")
                  self.conn.execute("CREATE TEMP TABLE dt_links (link INTEGER, svc TEXT, cpt TEXT)")
@@ -92,7 +92,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
                  # each payment row and whether it answers (ema_checks.answer_row_sql: a bare $0 row under a check, with no
                  # reason, allowed amount or adjustment, is no second payer's answer), and whether only its check makes it
                  # one (a $0 row on the check that paid another line of the claim: run_secondary_not_billed reads it so)
-@@ -15273,7 +15276,7 @@ class Detector:
+@@ -15273,7 +15276,7 @@
                  # keyed name alone is shared by another patient of the same name, whose payment by another payer is no
                  # answer of this line (SB12, OB4 of the money-gaps catalog). A line with no person (no birth date on
                  # file) has no other claims found: its own postings answer it
@@ -101,7 +101,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
                  if pks:
                      self.conn.execute("DROP TABLE IF EXISTS temp.dt_nk")
                      self.conn.execute("CREATE TEMP TABLE dt_nk (pk INTEGER, svc TEXT, cpt TEXT)")
-@@ -15285,21 +15288,21 @@ class Detector:
+@@ -15285,21 +15288,21 @@
                                 WHERE COALESCE(y.ins_paid,0) > 0"""):
                          elsewhere[(pk, svc, cpt)].append((lk, grp, cents))
                      self.conn.execute("DROP TABLE IF EXISTS temp.dt_nk")
@@ -129,7 +129,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
                                                 "balance": bal or 0, "pat_paid": pat or 0, "charges": chg or 0, "other_paid": other,
                                                 "answers": sorted(answers)})
              self.conn.execute("DROP TABLE IF EXISTS temp.dt_keys")
-@@ -15324,13 +15327,15 @@ class Detector:
+@@ -15324,13 +15327,15 @@
          link = "f.ema_link" if "ema_link" in cols else "NULL"
          from .ema_reports import bill_of_claim
          basis = "f.deadline_basis" if "deadline_basis" in cols else "NULL"
@@ -146,7 +146,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
                      FROM findings f WHERE f.signal = 'SECONDARY_NOT_BILLED' AND f.line_key IS NOT NULL
                       AND (f.status IN ('appealed', 'in_progress')
                            OR (f.status = 'resolved' AND {auto} IS NOT NULL AND {was} IN ('appealed', 'in_progress')))"""):
-@@ -15351,7 +15356,7 @@ class Detector:
+@@ -15351,7 +15356,7 @@
          name seen the same day for the same code is another patient, and his payer's money is never this item's answer
          (review r1 of replay-fix-2a). No date of birth, no other claim: a name alone proves nothing."""
          from . import ema_checks as ec
@@ -155,7 +155,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
          links = {link}
          pk = self.conn.execute("SELECT person FROM ema_lines WHERE link=? AND svc=? AND cpt=?", (link, svc, cpt)).fetchone()
          if pk and pk[0] is not None:
-@@ -15367,17 +15372,40 @@ class Detector:
+@@ -15367,17 +15372,40 @@
                  out.append((posted, payer or grp, grp, str(check or "")[-4:], int(cents), lk))
          return sorted(out)
  
@@ -205,7 +205,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
  
      # how _snb_ema_by_posting found EMA's line of a service whose bill the link map pairs with no EMA claim (the item's
      # evidence, ema_line_found_by)
-@@ -15529,7 +15557,7 @@ class Detector:
+@@ -15529,7 +15557,7 @@
          paying = [x for x in answers if self._claim_paid(x["line_key"]) > 0]
          paid_835 = sum(self._claim_paid(x["line_key"]) for x in paying)
          if e is None and row.get("ema_link") is not None:
@@ -214,7 +214,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
          posts = self._snb_second_postings(e, key) if e else []
          paid_ema = sum(p[4] for p in posts)
          pat_since = max(0, int(e.get("pat_paid") or 0) - int(ev0.get("ema_patient_paid_cents") or 0)) if e else 0
-@@ -15581,7 +15609,7 @@ class Detector:
+@@ -15581,7 +15609,7 @@
          pat_day = None
          if pat_since > 0 and e:
              r = self.conn.execute("SELECT last_posted, as_of FROM ema_lines WHERE link=? AND svc=? AND cpt=?",
@@ -223,7 +223,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
              pat_day = (r[0] or r[1]) if r else None
              proof.append({"date": pat_day, "source": "production", "kind": "patient_payment", "payer": "the patient",
                            "amount_cents": pat_since, "codes": [], "decisive": True,
-@@ -15706,7 +15734,10 @@ class Detector:
+@@ -15706,7 +15734,10 @@
          posting or reason of its own on EMA's line after the first payer's payment, no payment by another payer in EMA,
          the patient has not paid the share, and EMA still shows a balance. A product EMA sold on the claim has no second
          payer; a line on which EMA posted the patient's own payment on the claim still has one (SB10: its patient money is
@@ -235,7 +235,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
          most EMA's balance), dated by the second payer's filing limit as it counts a second claim (codes.second_claim_window). A claim
          the first payer forwarded itself (claim status 19, or a carrier named) is listed only once that second payer's
          usual time has passed, to be chased rather than billed; one whose EMA line the store does not hold is listed from
-@@ -15728,10 +15759,13 @@ class Detector:
+@@ -15728,10 +15759,13 @@
          second_835: dict[tuple, list] = defaultdict(list)       # (bill, date, code) -> second payers' remittances: (date, payer)
          crossed_nil: dict[tuple, str] = {}                      # (bill, date, code) -> first crossover that carried no share of it
          by_account: dict[tuple, Line] = {}                      # (bill, date, code) -> a line whose share PR-187 set off
@@ -250,7 +250,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
              if not code or not dos or code in ("99024", "G2211"):
                  continue
              key = (er.bill_of_claim(l["patient_control_number"]), dos, code)
-@@ -15740,6 +15774,7 @@ class Detector:
+@@ -15740,6 +15774,7 @@
                  # processed as a second (or third) payer, or reversed: an answer from a second payer, whatever it paid
                  second_835[key].append((l.get("payment_date") or l.get("txn_payment_date") or "", l.get("payer_id") or l.get("payer_name")))
                  continue
@@ -258,7 +258,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
              if st == "19" and not (self.standing.get(l["line_key"]) or 0) and l.get("payer_kind") != "supplement" \
                      and sum(a for g, rc, a in self.adj.get(l["line_key"], []) if g == "PR" and rc in SNB_SHARE) <= 100:
                  # the first payer crossed the claim over when it paid nothing of this line and left no share of it
-@@ -15760,6 +15795,15 @@ class Detector:
+@@ -15760,6 +15795,15 @@
              was = cands.get(key)
              if was is None or (l.get("payment_date") or "") > (was.get("payment_date") or ""):
                  cands[key] = l
@@ -274,7 +274,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
          for key, c in cands.items():
              who = c.get("payer_id") or c.get("payer_name")
              if any(p != who for _d, p in second_835.get(key, [])):
-@@ -15768,7 +15812,9 @@ class Detector:
+@@ -15768,7 +15812,9 @@
          # a second line of the code on the bill and date from another payer: paid by it, or answered by another payer group
          # after the first payer's remittance (a supplement's own $0 answer as if primary, a deductible it does not cover)
          for l in self.lines:
@@ -285,7 +285,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
              c = cands.get(key)
              own = own_lines.get(billed_keys[key]) if key in billed_keys else None
              if own is not None and l["line_key"] != own["line_key"] \
-@@ -15793,7 +15839,7 @@ class Detector:
+@@ -15793,7 +15839,7 @@
          # answer closes or lists the person's item instead of leaving it stale
          orphans = [(lk0, r0) for lk0, r0 in billed.items() if r0.get("key") and r0["key"] not in cands and lk0 in own_lines]
          if orphans:
@@ -294,7 +294,7 @@ index 22d4f9b0d5320882533136d47f546c5c43bda17c..8ad75c8d67b23e0e0dfc11273e38f0d6
              for lk0, r0 in orphans:
                  own, key0 = own_lines[lk0], r0["key"]
                  e0 = oema.get(key0)
-@@ -15805,7 +15851,7 @@ class Detector:
+@@ -15805,7 +15851,7 @@
          self._snb_paid_by_account(by_account, cands)
          if not keys:
              return
@@ -307,7 +307,7 @@ diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_p
 index 611694ecb58d3a530e3abe687c2901b1df157350..03a9699e89c3f97cccf2ac4893530593c4aa2c0e 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -16,6 +16,9 @@ test's name), each turned into the behaviour the rules have now:
+@@ -16,6 +16,9 @@
    name where EMA's row has one); for a crossover that names no carrier and whose payment no posting shows, the patient's
    one EMA line of the date and code.
  - Found on the way: the item's title names the item's own code (it named the code of the last line the rule read).
@@ -317,7 +317,7 @@ index 611694ecb58d3a530e3abe687c2901b1df157350..03a9699e89c3f97cccf2ac4893530593
  
  Every row is invented (tests/ema_fixtures.py, the builders of tests/test_ema_wiring.py): ZZ00T bills, invented checks,
  payers and patients. EMA's reports go through the real readers and the posting ledger, the Detector runs as the cycle
-@@ -907,3 +910,239 @@ def test_the_items_title_names_its_own_code_never_the_last_line_the_rule_read(w,
+@@ -907,3 +910,239 @@
          w.run("2026-05-10")
      got = [(f["procedure_code"], f["title"]) for f in w.items("signal = 'SECONDARY_NOT_BILLED'")]
      assert [(c, t.split(":")[0]) for c, t in got] == [("99213", "99213")], got

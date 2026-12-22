@@ -25,7 +25,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 697e483fcfc9ba965e0d2ca4c1ec3364dd996cae..30bca8bbf532fb793b15c31dfc31e48ff17dbda0 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -646,6 +646,13 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -646,6 +646,13 @@
    more than the whole check lacks. What one remittance lacks beyond that sits on the check's other claims: its step
    says to move it, not post it again. The item's title says "one of 2 remittances under this number", and its step
    says what the whole check paid and what EMA holds under it.
@@ -43,7 +43,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bdeae2e25a 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -278,6 +278,12 @@ def _tail(check: Any) -> str:
+@@ -278,6 +278,12 @@
      return re.sub(r"[^A-Za-z0-9]", "", str(check or ""))[-4:]
  
  
@@ -56,7 +56,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
  def _day(iso: Any) -> str:
      d = _d(iso)
      return f"{d:%b} {d.day}, {d.year}" if d else str(iso or "")
-@@ -1131,6 +1137,10 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1131,6 +1137,10 @@
      claims under the number, and together never listed for more than the check lacks (the rest is the payer's money on the
      check's other claims, a posting to move: the evidence's 'shared_check'). A member of a check EMA holds in full leaves
      on purpose.
@@ -67,7 +67,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
      The item is what is left, never more than the trace's difference; what the claims explain is counted apart
      (accounted_n, accounted_cents; the payments made twice also as twice_n, twice_cents, a possible refund). `taken` is
      detection's ledger ({line key: [(day, cents)]}: what reversals and recoupments took from each payment line).
-@@ -1172,6 +1182,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1172,6 +1182,7 @@
                       "unfunded_n": 0, "unfunded_cents": 0, "accounted_n": 0, "accounted_cents": 0, "twice_n": 0,
                       "twice_cents": 0, "copy_n": 0, "copy_cents": 0, "overpaid_n": 0, "overpaid_cents": 0, "offset_self_n": 0,
                       "offset_self_cents": 0, "bonus_n": 0, "bonus_cents": 0, "credited_n": 0, "credited_cents": 0,
@@ -75,7 +75,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
                       "by_group": {}, "by_month": {}, "rows": []}
      if not _full_store(conn) or not fr["production_fresh"] or not _table(conn, "transactions"):
          if save and _full_store(conn):
-@@ -1205,9 +1216,13 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1205,9 +1216,13 @@
                                    (upper(COALESCE(t.payment_method, '')) = 'NON' OR COALESCE(t.payment_amount_cents, 0) = 0)
                                        AND NOT {offset_sql}, rw_ckey(t.trace_number)
                             FROM transactions t LEFT JOIN temp.ec_tt x ON x.tk = t.transaction_key
@@ -91,7 +91,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
      # a check number several standing 835s carry (NP2): EMA's checks of the number are each payment's only as far as they
      # are of its payer, and one payer's 835s under one number are one check, judged claim by claim
      own, splits = _shared_numbers(conn, rows)
-@@ -1216,6 +1231,14 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1216,6 +1231,14 @@
      shared_done: list[str] = []         # the members of a split check EMA holds in full: an item listed before leaves on purpose
      diffs = []
      for tk, paid_on, grp, kind, payer, paid, deposit, trace, ema, zero_only, unmatched, informational, _ckey in rows:
@@ -106,7 +106,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
          sh = own.get(tk)
          split = splits.get(sh["split"]) if sh and sh.get("split") else None
          if sh is not None:
-@@ -1302,7 +1325,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1302,7 +1325,7 @@
                        "trace": trace, "posted": posted, "diff": diff, "unmatched": bool(unmatched), "left": diff, "bonus": beside,
                        "bonus_held": 0, "bonus_maybe": maybe, "zero_only": bool(zero_only) and not unmatched,
                        "informational": bool(informational) and diff > 0, "split": sh.get("split") if sh else None,
@@ -115,7 +115,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
      dates = _claim_dates_of(conn, [d["tk"] for d in diffs])
      for d in diffs:
          info = dates.get(d["tk"]) or {"svcs": [], "pcns": []}
-@@ -1393,6 +1416,20 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1393,6 +1416,20 @@
              if j.get("credited", 0) > 0:
                  summary["credited_n"] += 1      # a takeback EMA posted twice that the payer's credit gave back (no cash)
                  summary["credited_cents"] += min(j["credited"], d["accounted"])
@@ -136,7 +136,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
      # a split check lacks at most what EMA holds under its number short of the whole check: what one remittance's claims
      # lack beyond it sits on another remittance's claims of the check (a posting to move, never money to post)
      by_split: dict[tuple, list] = defaultdict(list)
-@@ -1458,9 +1495,10 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1458,9 +1495,10 @@
              continue
          accounted = int(d.get("accounted") or 0)        # what the payment's claims explain (K8), counted apart
          moved = int(d.get("moved") or 0)                # a split check's money on another remittance's claims of it
@@ -149,7 +149,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
          left = d["left"]
          of_n = f", one of {len(splits[d['split']]['members'])} remittances under this number" if d.get("split") else ""
          svc0 = min(d["svcs"]) if d["svcs"] else None
-@@ -1469,7 +1507,12 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1469,7 +1507,12 @@
                   "service_date": svc0, "year": (svc0 or d["paid_on"] or "")[:4] or None, "procedure_code": None, "charge_cents": None}
          ev = {"trace_tail": _tail(d["trace"]), "claims": len(d["pcns"]), "claim_paid_cents": d["paid"], "deposit_cents": d["deposit"],
                "ema_posted_cents": d["posted"], "payment_date": d["paid_on"], "production_as_of": fr["production_as_of"],
@@ -163,7 +163,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
          if d.get("split"):
              sp = splits[d["split"]]
              # one check of the payer on several remittances: the drawer says so, with what the check paid and EMA holds
-@@ -1477,11 +1520,13 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1477,11 +1520,13 @@
              if moved:
                  ev["shared_check"]["on_other_claims_cents"] = moved
          j = d.get("judged")
@@ -181,7 +181,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
              if j.get("over_claims"):
                  # the claims EMA holds more of under this check than the payment left on them: where the named claims' money
                  # may sit, for the step (a posting to move, then what is left to post)
-@@ -1530,7 +1575,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1530,7 +1575,7 @@
              # shows the payment: the money never arrived. Never "post it": ask the payer for it (R14, PM case C54)
              if left <= UNPOSTED_MIN_CENTS:
                  continue
@@ -190,7 +190,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
                       "informational remittance that moved no money: the payment never arrived")
              ev.update(informational=True, payment_method="NON" if not (d["deposit"] or 0) else "other")
              ev["steps"] = [f"Ask {payer} (or the plan behind it) whether the payment it reported was issued: date, amount, EFT trace or check number.",
-@@ -1543,10 +1588,10 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1543,10 +1588,10 @@
          elif d["unmatched"]:
              if left <= UNPOSTED_MIN_CENTS:
                  continue
@@ -203,7 +203,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
                           "it not posted in EMA")
              ev["steps"] = ["Find the deposit in the bank statement or the payer's portal.",
                             "If EMA posted it under another number, fix the number in EMA.",
-@@ -1563,7 +1608,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1563,7 +1608,7 @@
          else:
              if left < SHORT_MIN:
                  continue
@@ -212,7 +212,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
                       f"{_usd(d['posted'])}, {_usd(left)} short")
              ev.update(short=True, short_cents=left)
              hint = _missing_hint(ev) or (
-@@ -1588,6 +1633,37 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1588,6 +1633,37 @@
      return out
  
  
@@ -250,7 +250,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
  def _missing_hint(ev: dict) -> str | None:
      """The hint of a payment whose every claim the item names a person reversed in EMA under its own check, or whose
      charge EMA voided (states' post_backed_out and post_charge_voided): what to check first, never "post it". The same
-@@ -1742,7 +1818,7 @@ def _own_offset_proto(d: dict, j: dict, ev: dict, claim: dict, payer: str) -> di
+@@ -1742,7 +1818,7 @@
      facts = dict(j.get("offset_self_facts") or {}, cents=x, payment_date=d["paid_on"], deposit_cents=d["deposit"],
                   unmatched=bool(d["unmatched"]), trace_tail=_tail(d["trace"]))
      ev = dict(ev, own_offset=facts)
@@ -259,7 +259,7 @@ index f815fae74e621a8af6f97137571233eb99e7e1b9..d1faf03f0729b5cc5da55ae4099e33bd
               "lines and taken back on the same remittance; EMA holds the rest")
      return _proto("REMIT_NOT_POSTED", "fees", "low", "review", title, key_parts=(d["tk"],), claim=claim, expected=x, shortfall=x,
                    evidence=ev, source="835", hint="Nothing to post: the remittance took back what it added", only_if_listed=True)
-@@ -1760,7 +1836,7 @@ def _overpaid_proto(d: dict, j: dict, ev: dict, claim: dict, payer: str) -> dict
+@@ -1760,7 +1836,7 @@
      ev["steps"] = [f"Confirm in EMA why {_usd(over)} of this payment is not posted: " + "; or ".join(words[h] for h in how if h in words) + ".",
                     f"Wait for {payer} to take it back (a takeback on a later remittance closes this), or refund it if it asks.",
                     "If it was owed after all, post it in EMA under this payment's trace."]
@@ -272,7 +272,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 271428383e1ed5d6b7a44e0d09a6a47ba12ca0c6..0d57f07802f1d6bf691c258a9b1035657f110d22 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -1846,7 +1846,8 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+@@ -1846,7 +1846,8 @@
              # decides on, never "never posted" alone
              return done(_posted_short_sentence(f, ev_, ns), ns, "proven" if ns else "one_source")
          paid = f.get("paid_cents") or f.get("shortfall_cents")
@@ -282,7 +282,7 @@ index 271428383e1ed5d6b7a44e0d09a6a47ba12ca0c6..0d57f07802f1d6bf691c258a9b103565
                      "proven" if ns else "one_source")
      if sig == "SECONDARY_NOT_BILLED":
          return done(*_secondary_sentence(fx, story, st, today)[:2])
-@@ -3768,6 +3769,17 @@ def _post_step(f: dict, fx: dict, st: dict):
+@@ -3768,6 +3769,17 @@
      steps = ["Find the deposit on the bank statement (or the payer's portal) for that date and amount.",
               "Post each claim line of the remittance in EMA under that trace: payment, contractual adjustment and patient share as the 835 shows.",
               "If EMA posted it under another number, correct the number; if it never arrived, ask the payer to reissue it."]
@@ -300,7 +300,7 @@ index 271428383e1ed5d6b7a44e0d09a6a47ba12ca0c6..0d57f07802f1d6bf691c258a9b103565
      shared = _shared_check_words(ev, _payer_words(f), f.get("shortfall_cents")) if f.get("signal") == "REMIT_NOT_POSTED" else None
      if shared:
          steps.insert(0, shared)
-@@ -4058,7 +4070,8 @@ def _posted_short_sentence(f: dict, ev: dict, ns: Sequence[int]) -> str:
+@@ -4058,7 +4070,8 @@
      trace = ev.get("trace_tail")
      if not ev.get("short"):
          head = (f"The 835 paid {usd(f.get('paid_cents') or f.get('shortfall_cents'))}"
@@ -314,7 +314,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index b874f9dff03fc2e9219cbce5ba31c76a532acafc..e935b9f4a94d14b4b4bcabaa2b83c2d2f9231fc2 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -10,6 +10,9 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -10,6 +10,9 @@
          ledger's trace_key), and C4 skipped every other one as "matched by a key no EMA check carries": a payer's check
          split over two 835s, or another payer's 835 under the same paper number, was on no list. One payer's 835s under
          one number are now judged as one check, claim by claim, and another payer's 835 under it as its own payment.
@@ -324,7 +324,7 @@ index b874f9dff03fc2e9219cbce5ba31c76a532acafc..e935b9f4a94d14b4b4bcabaa2b83c2d2
  
  Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
  (the server's file store and the serverless compact image) run the same detection.
-@@ -19,6 +22,8 @@ from __future__ import annotations
+@@ -19,6 +22,8 @@
  import datetime as dt
  import json
  
@@ -333,7 +333,7 @@ index b874f9dff03fc2e9219cbce5ba31c76a532acafc..e935b9f4a94d14b4b4bcabaa2b83c2d2
  from remitwatch import ema_checks as ec
  from remitwatch import selfcheck as sc
  from tests import ema_fixtures as F
-@@ -307,3 +312,125 @@ def test_a_second_payers_share_ema_posted_under_another_number_is_posted_whateve
+@@ -307,3 +312,125 @@
      load(store, lg, tmp_path, rows, ar)
      run(store)
      assert said(store, a) == [] and said(store, b) == []

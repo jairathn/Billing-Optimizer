@@ -26,7 +26,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 74baab6e9e130a8fd58a85fdb49a0418e97709fe..2a2d02074e671e3f7b3c0c5dfbde2ae342a0aef2 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -705,3 +705,38 @@ def test_a_paper_repayment_a_later_835_reversal_takes_back_again_is_no_money(kin
+@@ -705,3 +705,38 @@
      kind.reopen()
      audit(kind.conn, ON)
      assert [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")] == [("ZZ00T0191|2026-03-02|99213", gap)]

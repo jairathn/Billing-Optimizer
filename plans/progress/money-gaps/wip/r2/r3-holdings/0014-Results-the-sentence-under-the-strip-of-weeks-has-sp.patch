@@ -16,7 +16,7 @@ diff --git a/remitwatch/static/results.js b/remitwatch/static/results.js
 index 7083d0d9a48c0487f322eef153f714fad677a1fd..eafd8a278914e4f4838de5c49e135cceace8905b 100644
 --- a/remitwatch/static/results.js
 +++ b/remitwatch/static/results.js
-@@ -730,7 +730,7 @@ function rsTableHtml(t){
+@@ -730,7 +730,7 @@
    }).join('');
    return `<div class="panel" id="rs-table">${title}${lead}${table}
      <div class="rs-strip mt-2" aria-label="The share of the dollars on the lists, week by week">${weeks}</div>${w.weeks ? `

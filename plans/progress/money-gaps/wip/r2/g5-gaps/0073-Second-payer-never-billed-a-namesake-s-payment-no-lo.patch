@@ -25,7 +25,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 5b2566684194faaa53516dae3e9b4300606f2810..29dfe95e5a68b5312fd4944d5d67ef7b6415ac4c 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -15219,7 +15219,8 @@ class Detector:
+@@ -15219,7 +15219,8 @@
      def _ema_lines_for(self, keys: list[tuple]) -> dict[tuple, dict]:
          """EMA's line for each (bill, date, code) of a remittance, through the map (no conflict, never the ASC's facility
          claim, never a product line: SNB_LINE_SQL): {key: {link, secondary_payer, primary_payer, payer_group, balance,
@@ -35,7 +35,7 @@ index 5b2566684194faaa53516dae3e9b4300606f2810..29dfe95e5a68b5312fd4944d5d67ef7b
          from . import ema_checks as ec
          from . import ema_reports as er
          out: dict[tuple, dict] = {}
-@@ -15232,13 +15233,13 @@ class Detector:
+@@ -15232,13 +15233,13 @@
              self.conn.executemany("INSERT INTO temp.dt_keys VALUES (?,?,?)", part)
              self.conn.execute("CREATE INDEX temp.ix_dt_keys ON dt_keys(bill)")
              rows = self.conn.execute("""SELECT k.bill, k.svc, k.cpt, l.link, l.secondary_payer, l.primary_payer, l.payer_group, l.balance,
@@ -51,7 +51,7 @@ index 5b2566684194faaa53516dae3e9b4300606f2810..29dfe95e5a68b5312fd4944d5d67ef7b
              reasons: dict[tuple, list] = defaultdict(list)       # the payers' own reasons (not PR) on the line, with who and when
              if rows:
                  self.conn.execute("DROP TABLE IF EXISTS temp.dt_links")
-@@ -15259,21 +15260,25 @@ class Detector:
+@@ -15259,21 +15260,25 @@
                             WHERE COALESCE(z.grp, '') NOT IN ('', 'PR')"""):
                      reasons[(lk, svc, cpt)].append((zg, code, payer, first, cents))
                  self.conn.execute("DROP TABLE IF EXISTS temp.dt_links")
@@ -91,7 +91,7 @@ diff --git a/tests/test_detect_second_payer_more.py b/tests/test_detect_second_p
 index fb1088691df44b6214e91eb9db75f1ee32fb81e1..4cc088166d087c7c80974234f7e318ba419319c0 100644
 --- a/tests/test_detect_second_payer_more.py
 +++ b/tests/test_detect_second_payer_more.py
-@@ -8,6 +8,8 @@ test's name), each turned into the behaviour the rules have now:
+@@ -8,6 +8,8 @@
    report read its status.
  - SB10: a 'Patient' row EMA posted on the claim's own link flags EMA's line (flag 16), and the rule no longer drops it:
    only a product line (flag 1) has no second payer. The patient's payment there is in the line's patient money already.
@@ -100,7 +100,7 @@ index fb1088691df44b6214e91eb9db75f1ee32fb81e1..4cc088166d087c7c80974234f7e318ba
  
  Every row is invented (tests/ema_fixtures.py, the builders of tests/test_ema_wiring.py): ZZ00T bills, invented checks,
  payers and patients. EMA's reports go through the real readers and the posting ledger, the Detector runs as the cycle
-@@ -497,3 +499,66 @@ def test_SB10_with_NEW1_the_diagnosis_case_the_claim_and_the_share_both_stay_lis
+@@ -497,3 +499,66 @@
      got = [x for x in claim_items(w) if x[0] == CLAIM_SIG[status]]
      assert [x[:3] for x in got] == [(CLAIM_SIG[status], "99213", "work_now")], claim_items(w)
      assert [x[:2] + (x[4],) for x in w.snb()] == [("work_now", "open", 2000)], w.snb()

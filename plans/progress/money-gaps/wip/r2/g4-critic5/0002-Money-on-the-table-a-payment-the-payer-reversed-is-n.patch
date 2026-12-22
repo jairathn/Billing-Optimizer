@@ -29,7 +29,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 6c889a4f63c536abface8b3623b2440bc12b66f4..ce905f1193fafafcf3493ebab62b10377c1754e1 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1169,7 +1169,9 @@ dropped.
+@@ -1169,7 +1169,9 @@
    makes one. A service the payer split into pieces that share its line control number on one remittance (MA15) is
    judged by its pieces together. A shortfall the same payer made up since (paid again, a supplemental payment, or a
    later answer that allowed 99% of the rate) is no money, nor is one EMA shows paid in full by insurance and the
@@ -44,7 +44,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index d699fb78a9438e9fd70805196c4fa004a5aca6c5..3298ae94bff34f889abd200b58ce72e4558a1682 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -8345,6 +8345,59 @@ def _made_up_since(facts: _Facts, key: tuple, grp: str, paid_on: str, exp: int,
+@@ -8345,6 +8345,59 @@
      return bool(row) and int(row[0] or 0) >= int(0.99 * exp)
  
  
@@ -104,7 +104,7 @@ index d699fb78a9438e9fd70805196c4fa004a5aca6c5..3298ae94bff34f889abd200b58ce72e4
  def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
      """Short payments (answer key R8, simplified): a 2025+ one-unit CPT line its payer paid, with no modifier, below the
      payer's own consistent rate for the code that year (the most frequent allowed amount, at least 60% of at least 8 lines)
-@@ -8362,8 +8415,9 @@ def _cov_short_pay(facts: _Facts, idx: dict) -> list[dict]:
+@@ -8362,8 +8415,9 @@
      payer's adjustments), for the rates, the ranks and the lines; the rate is capped at the line's charge (a payer allows
      the lesser of the two); a service the payer split is judged by its pieces together (SPLIT_SQL); and a shortfall the
      same payer made up since (_made_up_since), or that EMA shows paid in full by insurance and the patient with no
@@ -116,7 +116,7 @@ index d699fb78a9438e9fd70805196c4fa004a5aca6c5..3298ae94bff34f889abd200b58ce72e4
      another line of business is read in that line's base), and a line is held to the lower of its base's rate and the
      rate of its own plan (its employer group, product type or contract class, or the product in its office's state,
      the first with a rate of its own: _plan_rate), so a plan that pays less is the owner's contract question, never a
-@@ -8522,10 +8576,14 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+@@ -8522,10 +8576,14 @@
                  or _paid_as_cut(allowed, rate, exp, share, code, mppr):
              continue
          short.append((pcn, svc, code, paid_on, name, cfi, allowed, cc, pid, charge, grp_no, lpid, rate, setting, unrated,
@@ -132,7 +132,7 @@ index d699fb78a9438e9fd70805196c4fa004a5aca6c5..3298ae94bff34f889abd200b58ce72e4
      # the plans of the lines short of their base's rate, and the rates those plans pay the code that year in that setting
      # (one more pass, counting only the plans, codes and settings these lines need)
      plans.states = _office_states(conn)
-@@ -8543,7 +8601,10 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+@@ -8543,7 +8601,10 @@
                      if (k, code, yr, setting) in want:
                          own[(k, code, yr, setting)][allowed] += 1
      out = []
@@ -148,7 +148,7 @@ diff --git a/tests/test_audit_money_rules.py b/tests/test_audit_money_rules.py
 index a76b3537b722ddb05537af535703d439fcef3e2b..054e2d1f5e08ce25bc82d8193bff8aec1dfa4bbb 100644
 --- a/tests/test_audit_money_rules.py
 +++ b/tests/test_audit_money_rules.py
-@@ -1672,6 +1672,55 @@ def test_a_short_payment_the_same_payer_made_up_since_is_no_money(kind, case):
+@@ -1672,6 +1672,55 @@
      assert got == ((1, gap) if gap else (0, 0)), (case, lines)
  
  

@@ -42,7 +42,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index eb259acd5d36a5507e064b044564aa69a91aa52d..9f1bc2f0f3a001fefe317e32d2fc1204965557e6 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7516,13 +7516,15 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7516,13 +7516,15 @@
      an answer that stands and denies the service, is the denial rule's line when that rule counted it sized by a usual
      amount (its window, its reading of EMA, the denial's items; detection makes no TAKEBACK beside the new answer), and
      one answered again onto the patient (PR-204, PR-96) is the patient's, counted apart (TB10: _redenied). Else worth
@@ -65,7 +65,7 @@ index eb259acd5d36a5507e064b044564aa69a91aa52d..9f1bc2f0f3a001fefe317e32d2fc1204
      can set the price in one pass (_after_other_payer). The recoupments a payer takes from whole payments (PLB WO, FB,
      J1) are counted in the account of the payments' own adjustments (_cov_fees), not judged claim by claim here: that
      needs detection's ledger of what each took (ledger_taken). In every part of the rule (what stands, the share moved,
-@@ -7536,7 +7538,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7536,7 +7538,7 @@
      and in TB10: UMR's new answer onto the deductible after Wausau's reversal is the patient's, as detection reads it as
      the work, and in TB10 the reversal undoes that payment, never Wausau's own new answer beside it (the fourth
      review). The filing indicator's payer group sets only the usual amount, the window and the group the line names
@@ -74,7 +74,7 @@ index eb259acd5d36a5507e064b044564aa69a91aa52d..9f1bc2f0f3a001fefe317e32d2fc1204
      if not facts.has_835:
          return []
      conn = facts.conn
-@@ -7647,22 +7649,25 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7647,22 +7649,25 @@
          if taken < 100 or _takeback_settled(on_835 + d["elsewhere"], left, worth) or not key[0]:
              continue
          payer, cfi, plan, pid = d["who"]
@@ -115,7 +115,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 65f4accac06641a367894cf736eb2c920bd5d118..640c45bf02c0005f04132f449cef6b05dcb0b3e9 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -18,10 +18,11 @@ every unit it paid, and a repayment its payer took back again is no repayment; t
+@@ -18,10 +18,11 @@
  835 on file carries took that payment, as if it were on file: counted, never dropped, and in every part of the rule the
  taking payer's rows are told from another payer's by payer id, else name (two ids under one name are one payer), never
  by the filing indicator, and two ids under two names are two payers unless the reversal names the payment's own claim
@@ -131,7 +131,7 @@ index 65f4accac06641a367894cf736eb2c920bd5d118..640c45bf02c0005f04132f449cef6b05
  
  Invented data only: made-up claim ids (ZZ00T..., CB...), payers (TESTCARE HEALTH, OTHERPLAN HEALTH), members, names and
  amounts (tests/test_selfcheck.py's builders). Every test runs on the server's file store, the compact store of the
-@@ -110,10 +111,12 @@ TESTCARE = dict(payer="TESTCARE HEALTH", payer_id="TC001")
+@@ -110,10 +111,12 @@
  
  
  def _answer_as(pcn: str, status: str, charge: str, paid: str, lines: str, cfi: str, ctl: str = "PC1",
@@ -147,7 +147,7 @@ index 65f4accac06641a367894cf736eb2c920bd5d118..640c45bf02c0005f04132f449cef6b05
  
  
  def _both_read(w: World) -> tuple[list, list]:
-@@ -1342,7 +1345,7 @@ MA_END, CI_END = "2026-07-05", "2026-10-28"     # Testcare's windows from May 1:
+@@ -1342,7 +1345,7 @@
      ("16", None, True, ("past_window", MA_END)),    # the reversal names no CLP06: the Medicare Advantage payment's window
      ("16", "16", True, ("past_window", MA_END)),    # it names the payment's own
      ("16", "CI", True, ("past_window", MA_END)),    # it names another: the plan that paid, as the item on the paying line
@@ -156,7 +156,7 @@ index 65f4accac06641a367894cf736eb2c920bd5d118..640c45bf02c0005f04132f449cef6b05
      (None, None, False, ("gap", CI_END)),           # no payment on file to take: the reversal's own, none named
      ("16", None, False, ("gap", CI_END)),           # the payment is another bill's: nothing on this one taken, its own
  ])
-@@ -1351,8 +1354,9 @@ def test_a_takeback_is_dated_by_the_filing_indicator_of_the_payment_it_took(kind
+@@ -1351,8 +1354,9 @@
      1. Detection's TAKEBACK sits on the paying line, and the states date it by that line's plan: a payment by Testcare's
      Medicare Advantage plan (CLP06 16) taken back is worked inside that plan's window, whatever filing indicator the
      reversal names or none. On Aug 1 that window (from May 1) has closed: the $90 is past its window, never a gap inside
@@ -168,7 +168,7 @@ index 65f4accac06641a367894cf736eb2c920bd5d118..640c45bf02c0005f04132f449cef6b05
      c = kind.conn
      remit(c, PAID_ON, "ZZ00T0411C001" if on_file else "ZZ00T0412C001", [line(c)], cfi=pay_cfi)
      remit(c, TAKEN_ON, "ZZ00T0411C001", [back(c)], status="22", cfi=rev_cfi)
-@@ -1420,6 +1424,106 @@ def test_a_takeback_with_no_filing_indicator_across_a_year_end_is_dated_by_the_p
+@@ -1420,6 +1424,106 @@
      assert got[0][3] < "2026-03-31" and a["rows"]["takebacks"].get("gap_cents", 0) == 0
  
  

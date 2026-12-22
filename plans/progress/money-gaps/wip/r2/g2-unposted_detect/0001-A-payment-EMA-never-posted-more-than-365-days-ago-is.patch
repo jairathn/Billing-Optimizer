@@ -22,7 +22,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index b30599cbf1833b87c02c12735e01a6388a3fba73..b04c5b749c41c10a629c7fa68523550c659a377d 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -630,6 +630,14 @@ is under way, and its answer may be a refund instead of a posting. A person's Se
+@@ -630,6 +630,14 @@
  works what the person sent. A Sent the person then set back to To do ends nothing: To do shows the check again, and a
  Started after that keeps it. Only a Sent after the To do (or a fax sent through the app after it) ends the check again.
  
@@ -41,7 +41,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..978c189f7fd3319f8d023f7dbec68b63a6ac5c47 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -116,6 +116,7 @@ ALERT_FEED_GAP_CENTS, ALERT_FEED_GAP_CHECKS = 200_000, 2
+@@ -116,6 +116,7 @@
  # C4
  UNPOSTED_MIN_CENTS = 100
  UNPOSTED_DAYS = 365
@@ -49,7 +49,7 @@ index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..978c189f7fd3319f8d023f7dbec68b63
  UNPOSTED_SERVICE_LAG = 21
  UNPOSTED_POSTED = (-3, 21)
  UNPOSTED_HIGH = 100_000
-@@ -1027,11 +1028,26 @@ def _proto(signal: str, category: str, severity: str, actionable: str, title: st
+@@ -1027,11 +1028,26 @@
      return out
  
  
@@ -78,7 +78,7 @@ index cb7a24eec1059aeae34e4a3dd06904d7569f4c2f..978c189f7fd3319f8d023f7dbec68b63
        - its trace matches no EMA check exactly or loosely, its claims paid over $1, and C1 did not pair it with a
          misnumbered EMA check ("not posted in EMA"); or
        - EMA posted less under it than its claims paid (CLP04, never the deposit) by $25 or more ("posted short").
-@@ -1091,7 +1107,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1091,7 +1107,7 @@
              conn.commit()
          return []
      boxes = fr["boxes"]

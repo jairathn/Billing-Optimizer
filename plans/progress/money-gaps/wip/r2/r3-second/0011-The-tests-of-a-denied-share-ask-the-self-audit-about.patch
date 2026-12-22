@@ -21,7 +21,7 @@ diff --git a/tests/test_second_payer_denies_the_share.py b/tests/test_second_pay
 index 2bb518b38ed4b6ffbbcb750b5d61c88768f7dc5d..a09b84b963497030eccc48a4b6900dfa1a632a54 100644
 --- a/tests/test_second_payer_denies_the_share.py
 +++ b/tests/test_second_payer_denies_the_share.py
-@@ -81,7 +81,7 @@ def test_a_share_a_person_billed_is_one_item_when_the_second_payer_denies_it(w,
+@@ -81,7 +81,7 @@
      """Blue Cross paid the 99213 as a 99212 and left $30; a person billed Cigna from the item, and Cigna denied it. The person's
      item works that answer. Named by the code paid alone, the denial was listed beside it, the same $30 twice in Work now."""
      recoded(w)
@@ -30,7 +30,7 @@ index 2bb518b38ed4b6ffbbcb750b5d61c88768f7dc5d..a09b84b963497030eccc48a4b6900dfa
      w.run("2026-05-10")
      fid = w.items("signal = 'SECONDARY_NOT_BILLED'")[0]["finding_id"]
      assert actions.apply_status(w.conn, fid, "appealed", "Billed: Cigna", None, "Biller One", at="2026-05-10T15:00:00+00:00")
-@@ -90,8 +90,10 @@ def test_a_share_a_person_billed_is_one_item_when_the_second_payer_denies_it(w,
+@@ -90,8 +90,10 @@
      w.load([late(D(2026, 5, 22))])
      w.run(TODAY)
      assert shares(w) == [("SECONDARY_NOT_BILLED", "work_now", "appealed", "Anthem / BCBS", 3000)], shares(w)
@@ -43,7 +43,7 @@ index 2bb518b38ed4b6ffbbcb750b5d61c88768f7dc5d..a09b84b963497030eccc48a4b6900dfa
  
  
  @pytest.mark.parametrize("ema_code", ["99213", "99212"])
-@@ -100,7 +102,7 @@ def test_the_denial_of_a_recoded_lines_share_is_listed_once(w, code, billed, ema
+@@ -100,7 +102,7 @@
      """The same, nobody billed Cigna from the item (the claim went to it by itself). Whichever code its line names, and whichever EMA
      holds, the $30 is listed once, as Cigna's denial. Where Cigna's line named the code billed, or both codes, it was on no list."""
      recoded(w)
@@ -52,7 +52,7 @@ index 2bb518b38ed4b6ffbbcb750b5d61c88768f7dc5d..a09b84b963497030eccc48a4b6900dfa
      cigna_denies(w, code, billed)
      w.load([late(D(2026, 5, 22))])
      w.run(TODAY)
-@@ -109,11 +111,14 @@ def test_the_denial_of_a_recoded_lines_share_is_listed_once(w, code, billed, ema
+@@ -109,11 +111,14 @@
      ss = json.loads(it["evidence"])["second_share"]
      assert (ss["first_payer"], ss["first_paid_cents"], ss["share_cents"], ss["left_cents"], ss["ema_balance_cents"]) == \
          ("Anthem / BCBS", 9000, 3000, 3000, 3000), ss
@@ -71,7 +71,7 @@ index 2bb518b38ed4b6ffbbcb750b5d61c88768f7dc5d..a09b84b963497030eccc48a4b6900dfa
  
  
  @pytest.mark.parametrize("paid,left", [(2000, 1000), (3000, 0)])
-@@ -185,7 +190,7 @@ ON_DEDUCTIBLE = [(S, "99213", 150, 0, [("CO", "45", 30), ("PR", "1", 120)], {"al
+@@ -185,7 +190,7 @@
  def _all_on_the_deductible(w, *, more=(), paid=0, balance=120):
      """Blue Cross allowed $120 of the visit and put all of it on the patient's deductible; EMA's line shows it so."""
      first_payer(w, 8, lines=ON_DEDUCTIBLE, last=ME[0], first=ME[1])
@@ -80,7 +80,7 @@ index 2bb518b38ed4b6ffbbcb750b5d61c88768f7dc5d..a09b84b963497030eccc48a4b6900dfa
             [ar(8, current=balance)])
  
  
-@@ -197,8 +202,7 @@ def test_a_share_that_is_the_whole_deductible_is_listed_when_the_second_payer_de
+@@ -197,8 +202,7 @@
      cigna_denies(w, left=120)
      w.run(TODAY)
      assert shares(w) == denied(left), shares(w)

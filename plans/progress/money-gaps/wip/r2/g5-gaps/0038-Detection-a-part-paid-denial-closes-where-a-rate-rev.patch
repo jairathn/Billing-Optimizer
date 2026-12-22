@@ -48,7 +48,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 5cc21ecd836a739faa16ad09ba30c6fe7c9e1d89..f27e71883e390e5906475061ed7561bee874d311 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -4896,9 +4896,11 @@ class Detector:
+@@ -4896,9 +4896,11 @@
          settles it only at half of that, or at 80% of it with what those answers put on the patient's share (PR 1-3): the
          self-audit's test for the same money (selfcheck._cov_denials). A token ($3.50 of a usual $90) or $40 of $90 closes
          nothing here: the line is recorded in self.paid_short, and the denial stays listed at the rest, unless the paying
@@ -63,7 +63,7 @@ index 5cc21ecd836a739faa16ad09ba30c6fe7c9e1d89..f27e71883e390e5906475061ed7561be
          The event carries (LaterPayment.wants) what the closure's recovery is measured from (_recover): the service, the
          line's own units, every later payment of the service that counts as paying it, and the part of the service the
          line bills. A payment pays the line's own part only (component_of, pays_part): a TC payment on the same bill never
-@@ -4953,11 +4955,17 @@ class Detector:
+@@ -4953,11 +4955,17 @@
          cents paid, cents they put on the patient's share, the claims they came on), or None when they settle it. Unsettled:
          the payer that denied it paid them all, together under half of what the line is worth (`expected`, the item's own
          size) and, with the patient's share on those answers (PR 1-3), under 80% of it: the self-audit's test
@@ -86,7 +86,7 @@ index 5cc21ecd836a739faa16ad09ba30c6fe7c9e1d89..f27e71883e390e5906475061ed7561be
              return None
          # the -59 twin paid in the denial's own answer (once.twin_paid) paid another unit of the code: its money is never
          # this line's, which only the payments after it can settle
-@@ -4970,6 +4978,14 @@ class Detector:
+@@ -4970,6 +4978,14 @@
              return None
          return min(events), paid, moved, list(dict.fromkeys(e[4] for e in sorted(events)))
  
@@ -101,7 +101,7 @@ index 5cc21ecd836a739faa16ad09ba30c6fe7c9e1d89..f27e71883e390e5906475061ed7561be
      def _note_paid_short(self) -> None:
          """A denial whose later payment did not settle it (later_payment's `denied`, _paid_short) stays listed for the rest
          (DN2, AW7b): its size is what that payment and the patient's share on its answer leave of the item's own size (the
-@@ -4979,13 +4995,20 @@ class Detector:
+@@ -4979,13 +4995,20 @@
          checks that answer first, and no bulk appeal takes it). Where the paying line's own short payment is listed (an
          underpayment or a downcode the rate rules measured on it: a corrected claim paid, or reprocessed, below the payer's
          rate), that item carries the rest: the denial closes on the payment as before, its recovery counted as _emit counts
@@ -124,7 +124,7 @@ index 5cc21ecd836a739faa16ad09ba30c6fe7c9e1d89..f27e71883e390e5906475061ed7561be
          for f in self.findings.values():
              got = self.paid_short.get(f.get("line_key") or "")
              if not got or f.get("auto_status") or (f.get("shortfall_cents") or 0) <= 0:
-@@ -7443,6 +7466,7 @@ class Detector:
+@@ -7443,6 +7466,7 @@
          self._note_paid_short()         # a denial's later payment that did not settle it: listed for the rest (DN2, AW7b)
          self._note_second_shares()      # a second payer's denial of the share: the share in its item's evidence (DN7)
          self.__dict__.pop("_svc_by_payer", None)       # (_svc_index: no rule reads it after the line rules)
@@ -136,7 +136,7 @@ diff --git a/remitwatch/states.py b/remitwatch/states.py
 index be6762227be570808f9dc3bff46a94ecb587ccde..97286fb6039b12be2d858cfdbf53a4f7cb8735fe 100644
 --- a/remitwatch/states.py
 +++ b/remitwatch/states.py
-@@ -3282,6 +3282,12 @@ def paid_proof(fx: dict) -> dict | None:
+@@ -3282,6 +3282,12 @@
              mine_ = [x for x in later_paid if _same_payer(row_group(x)[0], denier) and x["status"] not in SECOND_STATUS]
              taken = sum(x["paid"] or 0 for x in own if x.get("reversed_by") and (x["paid"] or 0) > 0)
              net = sum(x["paid"] or 0 for x in mine_) - taken
@@ -153,7 +153,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index af0c7447e141c824ed8d23e3eeee78839710c912..02b6118f56e18b762dd0d1797508670c6304c808 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -7,8 +7,11 @@ held.
+@@ -7,8 +7,11 @@
    its later answers must reach half of what the service brings, or with what those answers put on the patient's share
    (PR 1-3) 80% of it: the self-audit's own test for the same money (selfcheck._cov_denials). A token payment ($3.50 of
    $90) or $40 of $90 leaves the denial listed, sized at the rest, the payment its evidence and a hint to check it. Another
@@ -167,7 +167,7 @@ index af0c7447e141c824ed8d23e3eeee78839710c912..02b6118f56e18b762dd0d1797508670c
  - TB7: a payment the payer took back, then an answer of the same payer paying $0 with a reason no rule lists. The whole
    charge as CO-45: the payment taken back answers nothing, so the CO-45 is listed as the payer's denial with the takeback
    named on it. OA-23 (another payer adjudicated it) with no other payer's answer on file: the takeback stays listed. A
-@@ -437,6 +440,163 @@ def test_the_part_payment_a_denial_is_sized_net_of_is_no_new_money_to_the_precis
+@@ -437,6 +440,163 @@
      assert (got[fid]["total"], got[fid]["same_payer"]) == (rest, rest), got
  
  

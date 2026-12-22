@@ -18,7 +18,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index 0277e2a5d4dc58a258275c22adc34d2617a9876e..ed69506d71a2639298464341a797870aa49d0116 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -17,9 +17,9 @@ each fixed in the audit's own rule (never detection's code):
+@@ -17,9 +17,9 @@
  - NP8 (4): a takeback (PLB) whose reference holds no claim id names the claim whose payer's own claim number it is, when
    that payer's number is on exactly one claim; on a bill EMA has no line for, a takeback takes from the money to post as
    the bill-by-bill comparison takes it (after what the checks EMA posted paid the bill).

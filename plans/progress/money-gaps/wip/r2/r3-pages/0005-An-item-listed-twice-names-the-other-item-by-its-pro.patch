@@ -23,7 +23,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index f43f69fa31c2b66555405aa33ccd5ec9fb0e7d27..ad70431599368d5d47152eaa280cab4686330f7e 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -1537,11 +1537,7 @@ def _verdict(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: s
+@@ -1537,11 +1537,7 @@
          sent, ns, strength, why = _work_now_sentence(conn, fx, story, st, t)
      dup = _duplicates(conn, f)
      if dup:
@@ -36,7 +36,7 @@ index f43f69fa31c2b66555405aa33ccd5ec9fb0e7d27..ad70431599368d5d47152eaa280cab46
      tw = story.get("twin")
      if tw and tw["insurer_paid_cents"] and state != "done" and not any((p["cents"] or 0) > 0 for p in fx["ema"]["pays"]):
          tn = [r["n"] for r in rows if "twin" in r["tags"]]
-@@ -2156,6 +2152,21 @@ def _duplicates(conn: sqlite3.Connection, f: dict) -> list[dict]:
+@@ -2156,6 +2152,21 @@
      return sorted(out, key=lambda d: (d.get("payment_date") or "", d["finding_id"]))
  
  
@@ -58,7 +58,7 @@ index f43f69fa31c2b66555405aa33ccd5ec9fb0e7d27..ad70431599368d5d47152eaa280cab46
  def _siblings(conn: sqlite3.Connection, f: dict) -> list[dict]:
      """Other open items of the same visit (the bill's other codes on the date of service), to work together."""
      if not f.get("patient_control_number") or not f.get("service_date") or not S._table(conn, "findings"):
-@@ -2175,16 +2186,12 @@ def _siblings(conn: sqlite3.Connection, f: dict) -> list[dict]:
+@@ -2175,16 +2186,12 @@
  def _sibling_words(sib: list[dict]) -> str:
      """The visit's other open items in words, repeats of one code folded: '17003 x3 (denied: too many units or too often,
      $270.00, due Jun 1, 2026)'."""
@@ -80,7 +80,7 @@ diff --git a/tests/test_story.py b/tests/test_story.py
 index 93209579524a2757079bfdf01a445bf255b16952..e0580f395529d3869906b0ca0b8c475b56ece02b 100644
 --- a/tests/test_story.py
 +++ b/tests/test_story.py
-@@ -465,12 +465,21 @@ def test_paid_later_on_a_check_with_no_835_names_the_row_and_asks_for_the_era(st
+@@ -465,12 +465,21 @@
  
  
  def test_listed_twice_names_the_other_item(store, ledger, tmp_path):

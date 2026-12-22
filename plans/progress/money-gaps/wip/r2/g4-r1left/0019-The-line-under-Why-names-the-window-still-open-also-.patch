@@ -35,7 +35,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 8bd4284b4f6b6030edff992d0356ef070b436ea6..9b61ad192792bfcc89ea2e34be557e54a52423ab 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -708,7 +708,9 @@ closed windows before that day passes. With two later windows, the row shows the
+@@ -708,7 +708,9 @@
  nearer window beside it ("Act by Mar 20, late, in 60 days; correct by Dec 18 first"). The item's panel and the Write-off
  policy page name the same days as the row. The payer's limit they show is the last day of the item's own request (the
  appeal, or the corrected claim), never another request's later limit; once that day has passed they show the later window
@@ -50,7 +50,7 @@ diff --git a/remitwatch/static/features.js b/remitwatch/static/features.js
 index 97dcdc97e7a41fc3c508dff39e7552269b2e65f8..d9d579e8bd2a0aec833d4b542e887733211b5fdc 100644
 --- a/remitwatch/static/features.js
 +++ b/remitwatch/static/features.js
-@@ -614,10 +614,12 @@ function xpBoxHtml(f, x, r){
+@@ -614,10 +614,12 @@
    const follow = ws === 'waiting' && (vd.follow_up_on || st.follow_up_on || f.follow_up_on);
    const rowsCited = (vd.rows || []).filter(n => n != null);
    const strength = vd.strength ? `<span${vd.strength === 'inferred' && vd.rule ? ` title="${esc('Rule: ' + vd.rule)}"` : ''}>${esc(XP_STRENGTH[vd.strength] || vd.strength)}</span>` : '';
@@ -68,7 +68,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index e5a489dc1cc7421dc932fbf17726a5c22e18f895..cc8be6bcb4feead04d5b3118f614afada9eb35cf 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -1692,6 +1692,21 @@ def _late_words(st: dict, f: dict | None = None) -> str:
+@@ -1692,6 +1692,21 @@
      return f"Its own deadline passed on {day(own)}; {late['what']} is open until {day(late['date'])} ({_short(late['basis'], 120)})."
  
  
@@ -90,7 +90,7 @@ index e5a489dc1cc7421dc932fbf17726a5c22e18f895..cc8be6bcb4feead04d5b3118f614afad
  def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: str) -> tuple[str, list[int], str, str | None]:
      f = fx["item"]
      rows = story["rows"]
-@@ -1699,13 +1714,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+@@ -1699,13 +1714,10 @@
      oc = o.get("outcome")
      rule = st.get("rule") or ""
      sig = f.get("signal") or ""
@@ -105,7 +105,7 @@ index e5a489dc1cc7421dc932fbf17726a5c22e18f895..cc8be6bcb4feead04d5b3118f614afad
      resolved = str(o.get("status") or "").lower().startswith("resolved") or o.get("status_class") in ("paid", "settled")
      carcs = _carcs(fx)
      wo = usd(o.get("written_off") or o.get("contractual_routine"))
-@@ -2020,7 +2032,7 @@ def _short_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, t
+@@ -2020,7 +2032,7 @@
          ns += en
          ema = f" A person wrote the difference off in EMA on {day(o.get('outcome_on'))} {_refs(en)}."
      chk = _short_check(conn, fx)
@@ -114,7 +114,7 @@ index e5a489dc1cc7421dc932fbf17726a5c22e18f895..cc8be6bcb4feead04d5b3118f614afad
      if chk and chk["kind"] == "reduced":
          return (f"Check first: {chk['text']}. {head}{ema}", ns, "inferred", "a same-day procedure or the facility rate may explain the cut")
      if chk and chk["kind"] == "top_cut":
-@@ -3392,6 +3404,12 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+@@ -3392,6 +3404,12 @@
      last_day = max(d for d in (deadline, st.get("legal_deadline"), (late or {}).get("date")) if d) if (
          deadline or st.get("legal_deadline") or late) else None
      appeal_ok = route in ("appeal", "rate") and st["work_state"] == "work_now" and not appeal_block and not (last_day and last_day < t)

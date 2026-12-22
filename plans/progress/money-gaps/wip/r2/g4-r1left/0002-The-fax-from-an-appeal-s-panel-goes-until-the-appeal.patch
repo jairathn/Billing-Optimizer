@@ -29,7 +29,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 8e668ebcadc5f2009580f0869c860ee234a3e34f..d76ad288eaae85317e6b8300a044f744ae0a3740 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1671,7 +1671,7 @@ Each finding shows its filing date and where the window comes from. Read in the
+@@ -1671,7 +1671,7 @@
  
  A claim fixed and sent again runs on a different clock from an appeal. Where the payer publishes it, the finding's date is that clock: Medicare Part B takes no corrected claims, so a clerical error (a wrong or missing modifier or code) is fixed by a reopening within one year of the remittance, information or records the claim lacked go in a redetermination within 120 days (a reopening takes no documents), and a claim returned as unprocessable (remark MA130, on the line or the claim) needs a new claim within one calendar year of the date of service; the instructions on the item say which; Humana Medicare Advantage takes a corrected claim within one year (its tip sheet counts from the original determination, its manual's filing limit from the date of service, so the earlier date is shown); Anthem Medicare Advantage within 365 days of the date of service; Humana's Kentucky Medicaid plan within 365 days of the date of service (marked not confirmed, because the remittance does not say whether the member is in the Kentucky or the Indiana plan, and Indiana's limits are shorter). For other payers the participation agreement sets the corrected-claim limit, usually counted from the date of service and often 90 days, so the finding keeps the appeal date, says so, and counts on the Data tab as resting on a window not yet confirmed. UHC Integrated Services (Wausau) is treated like UMR: UnitedHealthcare's 12 months, not confirmed for the plan itself. A participation agreement can set different periods for anything here, so treat the dates as estimates. To change a window, edit `APPEAL_RULES` or `CORRECTED_RULES` in `remitwatch/codes.py`.
  
@@ -42,7 +42,7 @@ diff --git a/remitwatch/api.py b/remitwatch/api.py
 index a9de589069e4ab53790659e54f513072e986049a..8b304130dd98e51ea7780739bb61ac2e22dee688 100644
 --- a/remitwatch/api.py
 +++ b/remitwatch/api.py
-@@ -6654,7 +6654,14 @@ def appeals_send(body: dict = Body(default={}), user: str = Depends(require_auth
+@@ -6654,7 +6654,14 @@
      # the safe date (appeal_deadline) is what a bulk send keeps to (BULK_RULE); one item a person sends goes until the last
      # window closes: the payer's own limit (legal_deadline) when it is later (orchestrator decision 2)
      today = _day(0)                 # open until midnight where the practice is
@@ -62,7 +62,7 @@ diff --git a/tests/test_appeal_own_limit_row.py b/tests/test_appeal_own_limit_ro
 index 12fe2dc07bdfdc765e634cab3d494fa6aeb88ff5..5fe8ad2886d63b3c4d7ae88f9463b6bc592e6f22 100644
 --- a/tests/test_appeal_own_limit_row.py
 +++ b/tests/test_appeal_own_limit_row.py
-@@ -171,3 +171,21 @@ def test_the_lists_sql_reads_the_items_own_last_day_as_row_legal_does(tmp_path):
+@@ -171,3 +171,21 @@
      # with an alias, as a join reads it
      assert conn.execute(f"SELECT {states.row_legal_sql('x')} FROM findings x WHERE finding_id = 'a'").fetchone()[0] == "2026-09-12"
  

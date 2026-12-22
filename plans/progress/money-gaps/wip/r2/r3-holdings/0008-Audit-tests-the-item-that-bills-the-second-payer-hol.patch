@@ -21,7 +21,7 @@ diff --git a/tests/test_audit_second_payer_more.py b/tests/test_audit_second_pay
 index 59f279ab1ecece33afd306abc1531abd081952b3..45412014197c37550bf3eaf22092a1b676217665 100644
 --- a/tests/test_audit_second_payer_more.py
 +++ b/tests/test_audit_second_payer_more.py
-@@ -1758,14 +1758,15 @@ def test_other2_only_an_item_that_works_the_next_payer_holds_its_line(kind, sign
+@@ -1758,14 +1758,15 @@
  
  def test_other2_the_first_payers_item_still_holds_the_first_payers_own_line(kind):
      """The guard: the same first payer's item still holds the first payer's own money on the service (its denial, its

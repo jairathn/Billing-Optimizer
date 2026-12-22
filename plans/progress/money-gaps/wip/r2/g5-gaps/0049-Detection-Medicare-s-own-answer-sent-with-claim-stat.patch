@@ -24,7 +24,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index f8b27e60b8432e35b721cb38761f6f3ca2621190..38846cd32de70c540b4cc1fe54812ac80803fc42 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -4749,10 +4749,12 @@ class Detector:
+@@ -4749,10 +4749,12 @@
              # another payer's payment as second payer: by its claim status, or a status 1 or 19 answer of another payer
              # processed after another payer's (a supplement's share, fx-ledger-r1-3), as later_payment reads that share: the
              # same share sent with claim status 2 (DN2 third review). Whose answer it is by its payer group, as later_payment
@@ -44,7 +44,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index 7f373f6104d529beb0d98aa6d1d31d620fd98c03..de37a4e72456cfb7995bdecdd7bd0e26a1be797c 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -1037,6 +1037,25 @@ def test_medicares_part_payment_beside_the_supplements_share_stays_listed_with_e
+@@ -1037,6 +1037,25 @@
      assert failing_checks(det) == []
  
  

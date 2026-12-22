@@ -25,7 +25,7 @@ diff --git a/tests/test_corrected_change_alone.py b/tests/test_corrected_change_
 index d59025d94a20ca1d3a1d253aea23bd84becbe8b0..e28a320251a5ff21d8413d46f8a98af31f899f13 100644
 --- a/tests/test_corrected_change_alone.py
 +++ b/tests/test_corrected_change_alone.py
-@@ -10,8 +10,13 @@ for a post-op visit with 24 (and the visits with 25 and 57), "if the note shows
+@@ -10,8 +10,13 @@
  it go" for a missing 79. The biller sent a corrected claim identical to the original, the payer denied it again, and the
  dispute that could still have worked was delayed. Only how the claim is sent is left out now.
  
@@ -41,7 +41,7 @@ index d59025d94a20ca1d3a1d253aea23bd84becbe8b0..e28a320251a5ff21d8413d46f8a98af3
  """
  from __future__ import annotations
  
-@@ -21,6 +26,8 @@ from remitwatch import states as S
+@@ -21,6 +26,8 @@
  from remitwatch import story
  from tests.test_corrected_claim_limit_late import _item, _postop_visit
  from tests.test_expected_amounts import KINDS, World
@@ -50,7 +50,7 @@ index d59025d94a20ca1d3a1d253aea23bd84becbe8b0..e28a320251a5ff21d8413d46f8a98af3
  
  TODAY = "2026-07-20"
  
-@@ -59,3 +66,48 @@ def test_each_change_keeps_what_follows_the_send_unless_it_is_how_to_send(signal
+@@ -59,3 +66,48 @@
      alone = story._corrected_change(f, fx, tail=False)
      assert whole.endswith(tail), whole
      assert alone.endswith(tail) is kept and "resubmit as a corrected claim" not in alone, alone

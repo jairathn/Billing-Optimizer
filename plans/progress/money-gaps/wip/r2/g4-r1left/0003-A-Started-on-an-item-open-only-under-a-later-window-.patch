@@ -31,7 +31,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..15ef2fb56972be5d4c674d3b80c7a01c4287a9aa 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -1646,8 +1646,12 @@ def _open_answer(st: dict, today: str | None) -> dict | None:
+@@ -1646,8 +1646,12 @@
  DATED_WORDS = ("medicare_open",)
  
  # the rules whose item may be open only under a later window (states' late_window): its next step is that window's work

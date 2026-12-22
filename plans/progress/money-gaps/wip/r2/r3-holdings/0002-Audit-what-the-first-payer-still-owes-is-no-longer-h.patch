@@ -37,7 +37,7 @@ diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
 index 3609e089740d86e8ca54c39b1b42ad0b8bf2aa2d..749a382ad7a1f3f5dd2db8b733558459ea935092 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -324,7 +324,7 @@ Every number on Today is a link to a worklist filter that lists exactly the item
+@@ -324,7 +324,7 @@
  
  Measured on the archive (almost three years of remittances): first load in two runs (54 and 36 seconds on a 2.1 GHz core), 1.43 GB peak. A full re-analysis of the live store (420K lines, November 2026) takes 56 seconds and peaks at 1.37 GB, in detection and again in saving. Results match the disk-based store's: the same rates and alerts, and findings within two of 17,400 and about a hundred dollars of $3.7M. The difference is eight pairs of duplicate remittances from late 2024 of which a different copy survives depending on the order the files are read in.
  
@@ -50,7 +50,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 839aa0c088a5e74609ce73b5a026109da88703f6..c04c06ee0c2f45c25d88964ab01b28aa66273527 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1303,7 +1303,9 @@ dropped.
+@@ -1303,7 +1303,9 @@
    decided or a gap by the items on its own service that are about its own money. A next payer's line (a second payer never
    billed, or its denial of the share, whether or not EMA wrote that denial off) is held only by an item that works that
    payer. The first payer's item on the service asks nobody for that share, so neither the item nor a person's decision on
@@ -65,7 +65,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index 74e054add8b956b5987d042c48c7418273aa5e3b..085cdbe69b2a4143326e7a5ef823b3d18f3ddfbd 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -398,8 +398,9 @@ reaches half of the usual amount on its own; a second lesion denied as the first
+@@ -398,8 +398,9 @@
  newest answer, whatever bill or code that answer is under; a claim never answered waited for as long as its item
  waits; a claim EMA calls resolved with no answer and a balance open; a claim rejected before it reached the payer; a
  second payer's share EMA wrote off; a check of money to post judged as one payer's and posted in full only within $1;
@@ -81,7 +81,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 7111f001db5392740277cd752efb7791a594367d..d334e7bfc2527fef5ad22bcb0eabe91ccbcb0404 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5331,6 +5331,32 @@ def _next_payers_entries(idx: dict, ents: list, second_groups: Iterable[Any]) ->
+@@ -5331,6 +5331,32 @@
      return [e for e in ents if e[3] in NEXT_PAYER_SIGNALS or any(_same_payer(groups.get(e[0]), g) for g in names)]
  
  
@@ -114,7 +114,7 @@ index 7111f001db5392740277cd752efb7791a594367d..d334e7bfc2527fef5ad22bcb0eabe91c
  def _g2211_em_items(idx: dict, parts: tuple) -> list:
      """The second payer items listed on an E/M of a G2211's bill and date (SB8 and OB5 of the money-gaps catalog). Detection
      makes no second payer item for a G2211 (it leaves G2211 out), and the work of the E/M's item bills the claim, the G2211
-@@ -5386,8 +5412,9 @@ def _alt_entries(idx: dict, ln: dict) -> list:
+@@ -5386,8 +5412,9 @@
  
  def _line_entries(idx: dict, ln: dict) -> list:
      """The items of a line, as every reader of the audit reads them (the rules' 'held', the listed and held lists, a gap's
@@ -126,7 +126,7 @@ index 7111f001db5392740277cd752efb7791a594367d..d334e7bfc2527fef5ad22bcb0eabe91c
      item), the whole-claim denial of its bill that lists its service, for a denial, a write-off, or a takeback of a
      payment the denial came on or after (_whole_entries), the owner's G2211 question of a G2211 denial's payer and year
      (its 'g2211': the payer group and the payer's own name, stakes.g2211_who), the items for many claims whose evidence
-@@ -5428,14 +5455,15 @@ def _line_entries(idx: dict, ln: dict) -> list:
+@@ -5428,14 +5455,15 @@
          if len(parts) >= 3 and parts[2] == "G2211" and _covered(got) is None:
              got = got + _g2211_em_items(idx, parts)
          return got
@@ -146,7 +146,7 @@ index 7111f001db5392740277cd752efb7791a594367d..d334e7bfc2527fef5ad22bcb0eabe91c
      if ln.get("category") == "era_payment_not_posted":
          # an item in Work now about other money on the service asks nobody to post this, and one set aside by itself is no
          # item about it (NP-L): the payments' items, then the service's items of the posting kind (another bill's items of
-@@ -5834,12 +5862,14 @@ ON_TABLE_KINDS = ("collect", "post")
+@@ -5834,12 +5862,14 @@
  # first's copy counted as detection's duplicate rule counts it (critic-3); a denied service read on every answer its
  # payer gave it, on whatever claim, bill or code (_Answers); the never-answered review's (NA2: a claim EMA calls
  # resolved with no answer and its balance open; NA3: detection's own clock, and a claim rejected before the payer, which
@@ -167,7 +167,7 @@ index 7111f001db5392740277cd752efb7791a594367d..d334e7bfc2527fef5ad22bcb0eabe91c
  # The first audit of a new version names its new rules in its alert (NEW_RULES_WORDS, in the same order)
  AUDIT_VERSION = "5"
  NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted only in part, money a payer sends to the second payer "
-@@ -5868,8 +5898,9 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+@@ -5868,8 +5898,9 @@
                          "read on the payer's newest answer, whatever bill or code that answer is under; a claim never "
                          "answered waited for as long as its item waits; a claim EMA calls resolved with no answer and a "
                          "balance open; a claim rejected before it reached the payer; a second payer's share EMA wrote off; a "
@@ -179,7 +179,7 @@ index 7111f001db5392740277cd752efb7791a594367d..d334e7bfc2527fef5ad22bcb0eabe91c
  AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
  PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
  PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
-@@ -6122,7 +6153,9 @@ def _past_window(past: list[tuple], inwin: set, idx: dict, today: str) -> tuple[
+@@ -6122,7 +6153,9 @@
                                             "second_group": second, "also_keys": also})
              else:
                  ents = _key_entries(idx, key)
@@ -194,7 +194,7 @@ diff --git a/tests/test_audit_other_money.py b/tests/test_audit_other_money.py
 index c293579dc8779f15e9ee32a4a0518a24b1803326..f82f25b44f02eafba32d23a44f0822ba1a15f5ef 100644
 --- a/tests/test_audit_other_money.py
 +++ b/tests/test_audit_other_money.py
-@@ -5,6 +5,8 @@ other money on the same service or bill, so the coverage figure read better than
+@@ -5,6 +5,8 @@
  
  - H2: a next payer's denial of the share, once EMA's posting rule wrote it off, read as held by the first payer's item on
    the service, or by a person's decision on that item.
@@ -203,7 +203,7 @@ index c293579dc8779f15e9ee32a4a0518a24b1803326..f82f25b44f02eafba32d23a44f0822ba
  
  Invented data only (the builders of tests/test_selfcheck.py, tests/test_audit_money_rules.py and
  tests/test_audit_more_writeoffs.py). Every test runs on the server's file store, the serverless host's compact store and
-@@ -22,9 +24,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+@@ -22,9 +24,9 @@
  
  from remitwatch import selfcheck as sc  # noqa: E402
  from tests.test_audit_holdings import _listed_holders_of_gaps  # noqa: E402
@@ -215,7 +215,7 @@ index c293579dc8779f15e9ee32a4a0518a24b1803326..f82f25b44f02eafba32d23a44f0822ba
  
  WRITTEN_OFF, SHORT = "auto_written_off_appealable", "short_vs_payer_rate"
  
-@@ -119,3 +121,89 @@ def test_a_next_payers_denial_of_the_whole_claim_works_the_share_when_ema_names_
+@@ -119,3 +121,89 @@
      audit(kind.conn, "2026-05-03")
      want = (SHARE_KEY + "|denials|next", WRITTEN_OFF, 2000, "F-cdu-690" if held else None)
      assert want in lines(kind.conn, "listed" if held else "gap"), (lines(kind.conn, "listed"), lines(kind.conn, "gap"))

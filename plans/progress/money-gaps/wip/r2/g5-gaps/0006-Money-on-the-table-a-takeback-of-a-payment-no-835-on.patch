@@ -41,7 +41,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index d5e20e866097775a51f8ea06ee89378e0d875883..02fb0adffdf2d01e6616711a2c9124dda10536f0 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7466,22 +7466,26 @@ def _short_pay_lines(facts: _Facts, idx: dict, mppr: frozenset) -> list[dict]:
+@@ -7466,22 +7466,26 @@
  def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
      """Takebacks (plan step 3c): a 2025+ service a payer paid and then took back (a reversal, claim status 22, or a line
      paid below zero), never paid again. Per service: what was taken (the takebacks' sum), the days of the first and the
@@ -84,7 +84,7 @@ index d5e20e866097775a51f8ea06ee89378e0d875883..02fb0adffdf2d01e6616711a2c9124dd
      Nothing when N reaches half of W (paid again, or a duplicate payment returned) or less than $1 was taken. The share
      the taking payer's answers since the first takeback put on the patient (PR 1-3, net of the reversals' own:
      re-processed to a deductible or a coinsurance) is the patient's to pay, never the payer's: a line it brings to half of
-@@ -7519,7 +7523,7 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7519,7 +7523,7 @@
              code, paid_on, paid, payer, cfi, plan, pid, st, _tk, ck, svc = r[:11]
              if code not in taken_codes:
                  continue
@@ -93,7 +93,7 @@ index d5e20e866097775a51f8ea06ee89378e0d875883..02fb0adffdf2d01e6616711a2c9124dd
                                                  "firsts": [], "paid1": None, "svcs": set(), "elsewhere": 0, "again": [],
                                                  "also": {(b, day, c) for c in merged.get(code, ())}, "rows": [],
                                                  "units": 1.0, "taken_by": {}})
-@@ -7536,7 +7540,6 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7536,7 +7540,6 @@
              elif paid > 0:
                  d["top"] = max(d["top"], paid)
                  d["units"] = max(d["units"], r[13])        # the most units a payment of it paid (one at least)
@@ -101,7 +101,7 @@ index d5e20e866097775a51f8ea06ee89378e0d875883..02fb0adffdf2d01e6616711a2c9124dd
                  if d["paid1"] is None or (paid_on, str(ck)) < d["paid1"]:
                      d["paid1"] = (paid_on, str(ck))     # the service's first payment, and its claim (its patient: TB9)
                  if st in ("1", "19"):
-@@ -7555,8 +7558,15 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7555,8 +7558,15 @@
      back = _ema_paid_back(facts, {k: d["first"] for k, d in per.items() if d["taken"] >= 100 and k[0]})
      out = []
      for key, d in per.items():
@@ -119,7 +119,7 @@ index d5e20e866097775a51f8ea06ee89378e0d875883..02fb0adffdf2d01e6616711a2c9124dd
          # what the service is worth: once a payer has paid it as primary since the first takeback (paid again, or the right
          # primary paid: coordination of benefits), that payer's usual amount for the code when known and below the largest
          # payment; else the largest payment. Never more than one payment's worth: a second takeback of a payment no 835 on
-@@ -7608,6 +7618,32 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7608,6 +7618,32 @@
      return out
  
  
@@ -152,7 +152,7 @@ index d5e20e866097775a51f8ea06ee89378e0d875883..02fb0adffdf2d01e6616711a2c9124dd
  def _newest_first(p: tuple) -> tuple:
      """The order _cov_takebacks finds the newest answer since a takeback by: its date, then its other values (payer, filing
      indicator, code), each missing one read as empty, so two answers of a day never compare a missing value with a word."""
-@@ -7753,9 +7789,10 @@ def _rebilled_payments(facts: _Facts, want: dict[tuple, dict]) -> None:
+@@ -7753,9 +7789,10 @@
      who.clear()
  
  
@@ -166,7 +166,7 @@ index d5e20e866097775a51f8ea06ee89378e0d875883..02fb0adffdf2d01e6616711a2c9124dd
      the proof the takeback's own state rule closes it on (states: repaid_after_takeback). A posting of an 835's check (one
      the ledger matched to an 835 payment, exactly or loosely, or a number it found mistyped or damaged, as ema_checks reads
      them) is that 835's own money, already in the service's payments: never counted twice. A posting below zero after the
-@@ -7773,7 +7810,7 @@ def _ema_paid_back(facts: _Facts, since: dict[tuple, str]) -> dict[tuple, int]:
+@@ -7773,7 +7810,7 @@
      else:
          sql = """SELECT y.posted, COALESCE(y.ins_paid, 0), COALESCE(y.in_835, 0), NULL, NULL, 0 FROM ema_line_payments y
                   WHERE y.link = ? AND substr(y.svc, 1, 10) = ? AND COALESCE(y.cpt, '') = ?"""
@@ -175,7 +175,7 @@ index d5e20e866097775a51f8ea06ee89378e0d875883..02fb0adffdf2d01e6616711a2c9124dd
      for key, first in since.items():
          links = (facts.ema.get(key) or {}).get("links") or []
          if not links or not first:
-@@ -7790,7 +7827,7 @@ def _ema_paid_back(facts: _Facts, since: dict[tuple, str]) -> dict[tuple, int]:
+@@ -7790,7 +7827,7 @@
              continue
          got = sum(c for p, c in rows if c > 0) + sum(c for p, c in rows if c < 0 and p > again)
          if got > 0:
@@ -188,7 +188,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 9e5a8b21be3b3a54964354d66b952c80ffa6e0db..4dff12f4b740e33f6e96ae665ff3353615774ca1 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -8,7 +8,8 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own
+@@ -8,7 +8,8 @@
  
  And the independent review's findings on the rule (plans/progress/money-gaps/review/), each under its id: takebacks-6, a
  malformed 835 (a value missing) never stops the audit; takebacks-1, a takeback paid again is worth the usual amount of
@@ -198,7 +198,7 @@ index 9e5a8b21be3b3a54964354d66b952c80ffa6e0db..4dff12f4b740e33f6e96ae665ff33536
  
  Invented data only: made-up claim ids (ZZ00T...), payers (TESTCARE HEALTH, OTHERPLAN HEALTH), members, names and amounts
  (tests/test_selfcheck.py's builders). Every test runs on the server's file store, the compact store of the serverless host
-@@ -25,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+@@ -25,7 +26,7 @@
  
  from remitwatch import selfcheck as sc  # noqa: E402
  from tests.test_audit_money_rules import OTHER, _env, audit, gaps, kind, tk_of, usual  # noqa: E402,F401  (fixtures by name)
@@ -207,7 +207,7 @@ index 9e5a8b21be3b3a54964354d66b952c80ffa6e0db..4dff12f4b740e33f6e96ae665ff33536
  
  SVC_DAY, PAID_ON, TAKEN_ON, ON = "2026-03-02", "2026-03-10", "2026-05-01", "2026-06-01"
  
-@@ -275,9 +276,12 @@ def _svc06(c, case: str) -> None:
+@@ -275,9 +276,12 @@
                  status="22", **payer)[0]
      if case != "payment_billed_as":
          billed_as(c, rev, "17312")
@@ -221,7 +221,7 @@ index 9e5a8b21be3b3a54964354d66b952c80ffa6e0db..4dff12f4b740e33f6e96ae665ff33536
      elif case == "to_patient":                  # answered again with the reversal, SVC06 17312: all on the deductible
          again = add_claim(c, tk_of(c, rev), "ZZ00T0091C001", [("17311", 300, 0, [("PR", "1", 200), ("CO", "45", 100)], SVC_DAY)])[0]
          billed_as(c, again, "17312")
-@@ -285,22 +289,24 @@ def _svc06(c, case: str) -> None:
+@@ -285,22 +289,24 @@
  
  @pytest.mark.parametrize("case,want", [
      ("repaid", None),                        # reversed and paid again, both with SVC06 17312: the service is paid
@@ -251,7 +251,7 @@ index 9e5a8b21be3b3a54964354d66b952c80ffa6e0db..4dff12f4b740e33f6e96ae665ff33536
      c = kind.conn
      _svc06(c, case)
      kind.reopen()
-@@ -415,3 +421,53 @@ def test_a_repayment_the_payer_took_back_again_is_no_repayment(kind, case, gap):
+@@ -415,3 +421,53 @@
      audit(kind.conn, ON)
      got = [(x["key"], x["cents"]) for x in gaps(kind.conn, "takebacks")]
      assert got == ([] if gap is None else [("ZZ00T0131|2026-03-02|99213", gap)])

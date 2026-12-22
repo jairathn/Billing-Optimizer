@@ -40,7 +40,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 0205ff5776f1655ae9b8ca7c4392d1936b1f8ed9..0d8d868a76c48de8a470c8f8e68e905e207fbb3e 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6500,9 +6500,12 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6500,9 +6500,12 @@
      took some, as C4 reads it (NP8 (3)): any other adjustment on it is the administrator's report too; one its payer's
      adjustments took below $0 moved money whatever their reason. One that moved none and no EMA check was matched to is
      no bill's 835 money either: what it says its claims were paid came, if at all, on another 835, whichever payer sent
@@ -56,7 +56,7 @@ index 0205ff5776f1655ae9b8ca7c4392d1936b1f8ed9..0d8d868a76c48de8a470c8f8e68e905e
      from .ema_checks import OFFSET_PLB
      conn = facts.conn
      if not _has_table(conn, "transactions"):
-@@ -6520,9 +6523,12 @@ def _cov_unposted(facts: _Facts, idx: dict) -> list[dict]:
+@@ -6520,9 +6523,12 @@
          f"""SELECT DISTINCT transaction_key FROM plb WHERE COALESCE(amount_cents, 0) > 0
              AND upper(COALESCE(reason_code, '')) IN ({','.join("'" + c + "'" for c in sorted(OFFSET_PLB))})""")}
                if _has_table(conn, "plb") else set())
@@ -70,7 +70,7 @@ index 0205ff5776f1655ae9b8ca7c4392d1936b1f8ed9..0d8d868a76c48de8a470c8f8e68e905e
      checked: set = set()            # matched to an EMA check, paid up to the cut: its bills are checked line by line
      early: set = set()              # of those, paid before Production's first posting (EMA posted it on or after it)
      recent: set = set()             # matched to an EMA check, paid after the cut: EMA's postings of it are known
-@@ -6662,6 +6668,59 @@ def _unposted_blind(conn: sqlite3.Connection, paid_on: dict[str, str]) -> set[tu
+@@ -6662,6 +6668,59 @@
      return {key for key, days in svcs.items() if _remit_covered(boxes, need[key[0]], days) is None}
  
  
@@ -134,7 +134,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index 67a66fc792076cde2f2eed2d9c5d6aa0b333d123..8831731810a705799085c79f83636e0213cf7d00 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -17,7 +17,9 @@ each fixed in the audit's own rule (never detection's code):
+@@ -17,7 +17,9 @@
    lists it nor is named by its gap, and a person's decision on the service still holds it.
  - NP8 (3): a remittance that moved no money (BPR04 'NON', or a $0 deposit) funds nothing unless the payer took the money
    by a recovery (a PLB reason of C4's OFFSET_PLB that took money): its claims' money is no money to post, whoever else paid
@@ -145,7 +145,7 @@ index 67a66fc792076cde2f2eed2d9c5d6aa0b333d123..8831731810a705799085c79f83636e02
  - NP8 (4): a takeback (PLB) whose reference holds no claim id names the claim whose payer's own claim number it is, when
    that payer's number is on exactly one claim; on a bill EMA has no line for, a takeback takes from the money to post as
    the bill-by-bill comparison takes it (after what the checks EMA posted paid the bill).
-@@ -819,6 +821,110 @@ def test_np8_3_a_remittance_that_moved_no_money_is_no_part_of_a_check_judged_who
+@@ -819,6 +821,110 @@
      assert o["gaps"] == [] and o["lines"] == [] and moved(o) == (1, 5000), (o["gaps"], o["row"], o["elsewhere"])
  
  

@@ -29,7 +29,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 9f1bc2f0f3a001fefe317e32d2fc1204965557e6..dbc2ce3c625463ce77cab52de295bb70dd97cade 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7490,7 +7490,8 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7490,7 +7490,8 @@
      codes: a takeback that matches a payment of its payer under one other code of the same SVC01 exactly, with none of
      its own amount before it under its own code, joins that payment's service, and never merges two services of a day;
      beside another service of its own code, its payer's answers of that code since it at its charge join with it (the
@@ -39,7 +39,7 @@ index 9f1bc2f0f3a001fefe317e32d2fc1204965557e6..dbc2ce3c625463ce77cab52de295bb70
      usual amount for the code paid of the payer that has paid the service as primary since the first takeback (or under
      such a key) by a payment that stands (one its payer took back after it is no payment again: nothing of that
      payer stands, and its own payments say the price; an answer processed after another payer's, CARC 22 or 23 by the
-@@ -8008,18 +8009,22 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+@@ -8008,18 +8009,22 @@
      reprocessing's payment again, written without SVC06 as its reversal was, is the joined service paid again, never the
      other service's (the third review of TB14). When the two services' charges are equal, a payment of the other service
      repriced since (another amount) cannot be told from the joined one's and joins it, and the joined one's paid again at
@@ -71,7 +71,7 @@ index 9f1bc2f0f3a001fefe317e32d2fc1204965557e6..dbc2ce3c625463ce77cab52de295bb70
      held: dict[str, set] = defaultdict(set)
      for r in rows:
          if r[2] >= 0 or r[0] is None or not r[11]:
-@@ -8044,10 +8049,18 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+@@ -8044,10 +8049,18 @@
              alone[r[14]] = other
              for p in mine:
                  if p[1] >= r[1] and abs(p[15]) == abs(r[15]) and (abs(p[15]), abs(p[2])) not in own:
@@ -95,7 +95,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 640c45bf02c0005f04132f449cef6b05dcb0b3e9..cb5b8ae61f460b869d9b1b68a917910d9c88305b 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -637,6 +637,63 @@ def test_two_services_filed_under_another_code_and_taken_back_each_join_their_ow
+@@ -637,6 +637,63 @@
                                          ("gap", "ZZ00T0395|2026-03-02|11104", 4000, None)]
  
  

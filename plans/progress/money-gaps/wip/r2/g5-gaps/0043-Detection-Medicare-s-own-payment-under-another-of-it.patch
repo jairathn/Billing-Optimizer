@@ -37,7 +37,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 96a477ea771682a75b0bae55329b5363439ef71f..bec99a57a0122790187ccf5584dccdfa93c14f81 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1167,6 +1167,7 @@ Every day (whoever works the claims):
+@@ -1167,6 +1167,7 @@
     A service the payer put on the patient (no referral on file, a routine service or one the plan excludes) says "Bill the patient $X": the amount the payer put on the patient, never more than the charge less what any payer paid, never more than what the next payer (a supplement, a Medicaid plan) left on the patient when it answered after, less what EMA shows the patient already paid. No payer's deadline closes it. When EMA has no line for the service and no Production report covers its date of service, it says "Can't check" with the amount instead: check the patient's account in EMA before billing. When EMA shows the patient paid it, or the line closed with the patient's payment and what was taken off the patient's balance, it is done by itself. It is on the list only while EMA still holds the money on the insurance side (the owner's order of 8 Dec 2026). Before it is listed, RemitWatch reads what EMA's reports hold, and each of these takes it off the list by itself, with EMA's rows as proof: an insurance payment after the denial that left nothing open, with nothing written off beside it; EMA's newest A/R holding the balance on the patient's own account (the patient was billed in EMA, and EMA's statements collect it; when another payer paid part since, what is left is enough); EMA's line closed, shown so by a Production report from after the payer's answer, and its newest A/R holding nothing for the service; the patient's share written off in EMA. EMA's A/R names no claim on a patient's row, so RemitWatch ties the row to the line by the patient EMA names, the date and the code, and only when they point to one patient: two patients with the same name seen the same day for the same code stay listed. A write-off a person posted is that person's decision and goes on the owner's report of staff write-offs. One EMA's posting rule made the day it posted a remittance is nobody's decision: it is counted every week with the money given up without a decision, and to collect it someone reverses the write-off in EMA and bills the patient (the next analysis lists it again if the money is back on the insurance side). Where EMA's A/R holds the money on a payer's claim, the next step says so, with the claim's status: move it to the patient's responsibility, then bill. Where EMA's reports cannot tell (no A/R of a date after the payer's answer), the item is listed as before. Bill the patient in EMA, then press "Billed the patient": the item waits for the patient's payment and closes by itself when EMA shows it; if nothing is paid 60 days later it comes back to send another statement. Or press "Done" to close it yourself (it counts as done by you, nothing recovered). For a missing referral, a retroactive referral and a corrected claim are offered too.
     A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
     When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
@@ -49,7 +49,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 656490f0dc19f06eaa074f64559fc73a0051f114..34eea1255192d3666ecbe80a869134bdc8a3c937 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -4693,8 +4693,8 @@ class Detector:
+@@ -4693,8 +4693,8 @@
          that answer's claim paid on its other services and the new answer no longer pays them though it allows them alike
          (the denial moved the deductible onto them: _shifted_by_denial), never more than the line was allowed then. Else, for
          traditional Medicare, its 80 percent share of the line's worth where another payer's payment of the coinsurance
@@ -60,7 +60,7 @@ index 656490f0dc19f06eaa074f64559fc73a0051f114..34eea1255192d3666ecbe80a869134bd
          claim status 1 or 19 processed after another payer's answer (CARC 22 or 23: a supplement's share, fx-ledger-r1-3;
          _another_payers_share, as later_payment reads that share), so the share sent with claim status 1 sizes the denial as
          the same share sent with claim status 2 does (DN2 third review). Any other line keeps `exp`."""
-@@ -4752,8 +4752,10 @@ class Detector:
+@@ -4752,8 +4752,10 @@
              other = [e for e in events if e[6] != payer and (e[3] in ("2", "3", "20", "21")
                                                               or (e[3] in ("1", "19") and self._another_payers_share(e, denier)))]
              # Medicare paid the service again since (its own payment stands): the item is closed by that payment, and what came
@@ -77,7 +77,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index 7895783ef8e9a40e6ea2eabe2563105e4693c96c..156f7697fcaebb58044bff5bb6b67b1a725a0116 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -853,6 +853,64 @@ def test_medicares_own_answer_under_another_payer_id_is_never_another_payers_sha
+@@ -853,6 +853,64 @@
      assert failing_checks(det) == []
  
  

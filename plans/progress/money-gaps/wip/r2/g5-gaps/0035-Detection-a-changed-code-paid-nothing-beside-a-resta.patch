@@ -33,7 +33,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 05d017b9bc38e0db247b319dc4b289eff3c19571..df25449dd002cd147ff841ea52a76039482a94dd 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -6913,8 +6913,9 @@ class Detector:
+@@ -6913,8 +6913,9 @@
              level_amt = sum(a for g, rc, a in adj if rc in LEVEL_CARCS and g in ("CO", "PI", "OA"))
              level_flag = bool(carcs & LEVEL_CARCS) or (code in EM_CODES and any(r in LEVEL_RARCS for r in rarcs))
  
@@ -45,7 +45,7 @@ index 05d017b9bc38e0db247b319dc4b289eff3c19571..df25449dd002cd147ff841ea52a76039
                  # re-adjudication remits split lines into pieces (B13 "previously paid", token charges): not appealable events
                  claim_lines = self.lines_by_claim.get(l["claim_key"], [])
                  readjudicated = any(rc == "B13" for ln in claim_lines for _g, rc, _a in self.adj.get(ln["line_key"], [])) \
-@@ -7680,6 +7681,29 @@ class Detector:
+@@ -7680,6 +7681,29 @@
                               f"the claim on to this payer: this CO-45 follows that answer, which is the one to work. Kept listed because a "
                               "person worked it.")
  
@@ -79,7 +79,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index 128dbf53b7af4b4711ac1100f2a2d95e8e7f2bdc..93842eed326824304d23e97a1c3d5d252e6eafef 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -12,6 +12,11 @@ held.
+@@ -12,6 +12,11 @@
    charge as CO-45: the payment taken back answers nothing, so the CO-45 is listed as the payer's denial with the takeback
    named on it. OA-23 (another payer adjudicated it) with no other payer's answer on file: the takeback stays listed. A
    standing payment, the patient's share, a second payer's payment or another payer's answer on file is an answer as before.
@@ -91,7 +91,7 @@ index 128dbf53b7af4b4711ac1100f2a2d95e8e7f2bdc..93842eed326824304d23e97a1c3d5d25
  
  Invented data only: claim ids ZZ00T....C..., the payers TESTCARE HEALTH, OTHERPLAN HEALTH and the 835 builder's ANTHEM,
  invented patients, amounts and dates.
-@@ -641,3 +646,149 @@ def test_an_answer_saying_nothing_that_a_rule_lists_is_that_items_work(kind):
+@@ -641,3 +646,149 @@
      det.findings.pop("planted")
      det._taken_back_items()
      assert [g["signal"] for g in det.findings.values() if g.get("signal") == "TAKEBACK"] == ["TAKEBACK"]

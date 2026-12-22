@@ -27,7 +27,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 052e0fe00f7e71b7ddc3358be3fd68c109553ac1..eefdece4ce456dba4f3b50bc985b4fb94b78674c 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -650,9 +650,9 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -650,9 +650,9 @@
    it is judged by its claims alone. It is listed only for what the claims EMA has a claim for lack. Its title says "no
    trace number", and its step says to find the deposit by its date and amount and post it under the deposit's own
    number. What it paid on claims with no EMA claim on file is never listed: the check's saved summary counts it with
@@ -40,7 +40,7 @@ index 052e0fe00f7e71b7ddc3358be3fd68c109553ac1..eefdece4ce456dba4f3b50bc985b4fb9
  - A large check EMA posted short by a little. A difference of up to $1, or 0.5% of the check, is rounding. On a
    $10,000 check that is up to $50, which can be one claim EMA never posted. So a check short by $25 or more inside that
    margin is now read claim by claim. It is listed as posted short only when its claims lack at least $25, and never for
-@@ -666,6 +666,11 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -666,6 +666,11 @@
    names that money so the biller checks it while posting. A payment whose every claim is before the report's dates is
    still not judged.
  
@@ -56,7 +56,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index 554f7f8aec3ec72575fffc76b596eb5c9b04d086..6ddeae069dfcef2a782b2bc7ad6267ccee50a519 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -136,7 +136,9 @@ EMA's checks of the item's 835 trace hold its paid amount within $1 or 0.5%); it
+@@ -136,7 +136,9 @@
  sent again, under a later submission number or under the same claim id (`sent_again`: an 837 of it, or EMA's submission
  date, after the send the item is about, whenever that 837 was read; for an item that names no send, on or after the
  practice's day it was first seen); the owner's accepted pattern; new facts on its own claim (an item about a payment,
@@ -67,7 +67,7 @@ index 554f7f8aec3ec72575fffc76b596eb5c9b04d086..6ddeae069dfcef2a782b2bc7ad6267cc
  delivered twice; or a rule that stops raising it on purpose and counts its dollars elsewhere (`retired:<counter>`:
  `snb_past_limit`, a second payer's share a month past its last day, named with its dollars on the Data tab's "Running on
  its own" panel every run; `unseen`, a claim no source can show the answer to, when EMA's claim for it was not found
-@@ -156,9 +158,12 @@ but it is not retired: a listed one stays on Work now and an expired one is coun
+@@ -156,9 +158,12 @@
  payer's remittances never empties the list in silence. Detection hands the check the ids it retired, and the decision
  log names the same counter as the rule of the item's "gone" row (`detect:snb_past_limit`, where it used to say
  `detect:no_longer_raised`). The retired route is only for an item nobody worked: one a person worked stays on the list.
@@ -86,7 +86,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..35322627a396a5bcbf58179cca2609e55774e1e3 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -91,6 +91,7 @@ VERSION = "1"                       # this rule set's version (the history and t
+@@ -91,6 +91,7 @@
  # ------------------------------------------------------------------------------------------------------------ words
  MONEY = ("denial", "bundling", "downcoding", "underpayment")
  OPEN_STATUSES = ("open", "in_progress", "appealed")
@@ -94,7 +94,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..35322627a396a5bcbf58179cca2609e5
  CLOSED_STATUSES = ("resolved", "lost", "dismissed")
  STATES = ("work_now", "waiting", "done", "accepted", "expired", "cant_check")
  LISTED = ("work_now", "waiting")
-@@ -482,8 +483,10 @@ FACTS_VERSION = "3"
+@@ -482,8 +483,10 @@
  # the version of the part only an item about an 835 payment itself has (a transaction and no line or claim:
  # REMIT_NOT_POSTED, TAKEBACK): EMA's checks of that payment. Raised on its own, so a build that changes only that part
  # leaves out only those items' stored fingerprints, and its first run still compares every other item's (byte for byte
@@ -107,7 +107,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..35322627a396a5bcbf58179cca2609e5
  # ... and of the part only a routine-rate review or a repricing request has (_pattern_bills: the 835 answers on the bills of
  # the claims it lists, in place of the feed as a whole). 1: the insurer map's check 4 (2026-12-08)
  K_FACTS_PATTERN = "selfcheck:facts_pattern_version"
-@@ -1871,7 +1874,11 @@ def _no_route(conn: sqlite3.Connection, cands: list[dict], routes: Counter, fact
+@@ -1871,7 +1874,11 @@
          kept_left = []
          for r in left:
              old, new = facts.get(r["finding_id"]), now_fp.get(r["finding_id"])
@@ -120,7 +120,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..35322627a396a5bcbf58179cca2609e5
                  routes["facts_changed"] += 1
              else:
                  kept_left.append(r)
-@@ -2042,9 +2049,11 @@ def _facts_of(conn: sqlite3.Connection, items: list[dict]) -> dict[str, str]:
+@@ -2042,9 +2049,11 @@
      request (detect.PATTERN_SIGNALS), which lists its claims: the 835 answers on each of their bills (_pattern_bills; the
      feed as a whole made any day's remittance, about any claim, new facts on every review, so on a release's first run the
      self-check kept none of the reviews its rules no longer make, and a review a person worked was left on no list: the
@@ -135,7 +135,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..35322627a396a5bcbf58179cca2609e5
      so an item that left between them left because a rule changed, not because its claim did."""
      out: dict[str, str] = {}
      if not items:
-@@ -2053,6 +2062,8 @@ def _facts_of(conn: sqlite3.Connection, items: list[dict]) -> dict[str, str]:
+@@ -2053,6 +2062,8 @@
      has_lines = _has_table(conn, "ema_lines")
      has_ar = _has_table(conn, "ema_ar")
      by_trace = _ema_checks_of(conn, [it.get("transaction_key") for it in items if _about_payment(it)])
@@ -144,7 +144,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..35322627a396a5bcbf58179cca2609e5
      feed = list(conn.execute("SELECT COUNT(*), MAX(payment_date) FROM transactions WHERE COALESCE(superseded, 0) = 0")
                  .fetchone()) if has_835 else None
      by_bill: dict[str, list] = {}
-@@ -2073,6 +2084,8 @@ def _facts_of(conn: sqlite3.Connection, items: list[dict]) -> dict[str, str]:
+@@ -2073,6 +2084,8 @@
          if b and has_835:
              bill_facts(b)
          own = _pattern_bills(it) if not b and has_835 else None
@@ -153,7 +153,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..35322627a396a5bcbf58179cca2609e5
          link = it.get("ema_link")
          try:
              link = int(link) if link is not None else None
-@@ -2089,7 +2102,7 @@ def _facts_of(conn: sqlite3.Connection, items: list[dict]) -> dict[str, str]:
+@@ -2089,7 +2102,7 @@
                                                         WHERE link = ? AND as_of = (SELECT MAX(as_of) FROM ema_ar WHERE link = ?)
                                                         GROUP BY 1 ORDER BY 1""", (link, link))]
              by_link[link] = [ema, ar]
@@ -162,7 +162,7 @@ index 7b1feec6ef52fc0a656e2a4ff6dfa396ad85d52a..35322627a396a5bcbf58179cca2609e5
                   by_link.get(link) if link is not None else None]
          svc, code = str(it.get("service_date") or "")[:10], it.get("procedure_code")
          if link is None and b and has_lines and svc and code:
-@@ -2127,6 +2140,21 @@ def _pattern_bills(it: dict) -> list[str] | None:
+@@ -2127,6 +2140,21 @@
      return bills or None
  
  
@@ -188,7 +188,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index 291ba581045cecd4f821e97ed147922c112a18d3..c7029fcf5291be2d621c4f72ab2bd75b9a1d67ee 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -19,6 +19,12 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -19,6 +19,12 @@
    NP6   A payment one of whose claims is for a service before Production's service box was dropped whole, though its
          other claim EMA never posted is in the box. It is now judged on the claims Production covers, and what it paid on
          the others is counted apart (outside_box_n, outside_box_cents), never listed and never read as short.
@@ -201,7 +201,7 @@ index 291ba581045cecd4f821e97ed147922c112a18d3..c7029fcf5291be2d621c4f72ab2bd75b
  
  Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
  (the server's file store and the serverless compact image) run the same detection.
-@@ -656,3 +662,115 @@ def test_a_payment_beside_a_claim_before_productions_box_whose_covered_claim_ema
+@@ -656,3 +662,115 @@
      assert said(store, tk) == [], said(store, tk)
      s = summary(store)
      assert (s["accounted_n"], s["accounted_cents"], s["outside_box_cents"]) == (1, 7000, 9000), s

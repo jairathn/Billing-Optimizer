@@ -31,7 +31,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 1f559cccc5504e3c7a26f2a028fd2f844f506082..eb259acd5d36a5507e064b044564aa69a91aa52d 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7534,8 +7534,9 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7534,8 +7534,9 @@
      it, as detection's ledger pairs it (Wausau for UMR: _what_stands, the third review of takebacks-2), and the payer of
      the payment one of the taking payer's takebacks took so answers the service as the taking payer, in the share moved
      and in TB10: UMR's new answer onto the deductible after Wausau's reversal is the patient's, as detection reads it as
@@ -43,7 +43,7 @@ index 1f559cccc5504e3c7a26f2a028fd2f844f506082..eb259acd5d36a5507e064b044564aa69
      if not facts.has_835:
          return []
      conn = facts.conn
-@@ -7675,8 +7676,9 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7675,8 +7676,9 @@
          # the same payer: detect._taken_back_items), so the money is the denial rule's, judged by its reading of EMA, the
          # patient's share and the denial's own window, and held by the denial's own items. One that put the service on the
          # patient (PR-204 not covered by the plan, PR-96) is the patient's money, counted apart as the share a new answer
@@ -55,7 +55,7 @@ index 1f559cccc5504e3c7a26f2a028fd2f844f506082..eb259acd5d36a5507e064b044564aa69
          if again == "denial" and facts.denied_sized("|".join(key)):
              continue
          if again == "patient":
-@@ -7881,19 +7883,25 @@ def _answer_reasons(conn: sqlite3.Connection, answers: set[tuple]) -> dict[str,
+@@ -7881,19 +7883,25 @@
      return {lk: own.get(lk) or claim.get(ck) or [] for lk, ck in answers if lk}
  
  
@@ -84,7 +84,7 @@ index 1f559cccc5504e3c7a26f2a028fd2f844f506082..eb259acd5d36a5507e064b044564aa69
          if cands:
              undone.add(max(cands, key=lambda i: (bool(mirror) and sorted(why.get(rows[i][14], [])) == mirror,
                                                   rows[i][2] == -x[2], rows[i][1] < x[1], rows[i][1], str(rows[i][14] or ""))))
-@@ -7944,7 +7952,7 @@ def _second_shares_owed_nothing(rows: list[tuple], why: dict) -> list[tuple]:
+@@ -7944,7 +7952,7 @@
      return [r for r in rows if r[14] not in drop] if drop else rows
  
  
@@ -93,7 +93,7 @@ index 1f559cccc5504e3c7a26f2a028fd2f844f506082..eb259acd5d36a5507e064b044564aa69
      """TB10: how the payer that took a service's payment back (its _payer_key: by payer id, else name, never the filing
      indicator, so a reversal that names none beside a new answer under the plan's own is one payer's: the review of
      takebacks-2; with the payer of a payment one of its takebacks took by claim number within its company, so UMR's new
-@@ -7954,13 +7962,14 @@ def _redenied(rows: list[tuple], takers: list[tuple], why: dict) -> str | None:
+@@ -7954,13 +7962,14 @@
      denies the service by a reason the denial rule counts (_denies); 'patient' when such an answer puts it on the
      patient instead (PR, a reason other than the deductible, coinsurance and copay, 1 to 3, which the takeback rule
      reads as a share moved), denying nothing on the practice; else None (paid again, no new answer, its new answer
@@ -114,7 +114,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index c5d7b40903c6cca37426b638e663f8effb36fc92..65f4accac06641a367894cf736eb2c920bd5d118 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -1278,6 +1278,56 @@ def test_detection_and_the_audit_read_the_paying_payers_new_answer_after_its_com
+@@ -1278,6 +1278,56 @@
      w.store.close()
  
  

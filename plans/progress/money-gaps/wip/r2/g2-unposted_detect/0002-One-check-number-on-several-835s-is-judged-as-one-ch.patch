@@ -26,7 +26,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index b04c5b749c41c10a629c7fa68523550c659a377d..697e483fcfc9ba965e0d2ca4c1ec3364dd996cae 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -637,6 +637,15 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -637,6 +637,15 @@
  - Every payment inside the span Production covers. That is the last 365 days, or from Production's first posting when
    the report reaches back further, never before Jan 1, 2025 (the same population the weekly self-audit measures). A
    payment paid before Production's first posting is not judged: EMA may have posted it before the report starts.
@@ -46,7 +46,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb99e7e1b9 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1042,6 +1042,72 @@ def _unposted_since(conn: sqlite3.Connection, t: str) -> str:
+@@ -1042,6 +1042,72 @@
      return since
  
  
@@ -119,7 +119,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
  def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save: bool = True,
                      taken: dict | None = None, gone: dict | None = None) -> list[dict]:
      """C4: the 835 payments EMA did not post. One REMIT_NOT_POSTED item per 835 payment (not superseded) dated within 365
-@@ -1059,6 +1125,12 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1059,6 +1125,12 @@
      remittance's number offset against it.
      A payment whose own number EMA carries only as $0 rows is first tested, like one no EMA check carries, for money
      posted under another number, by the payer EMA names on those rows (_zero_row_payers).
@@ -132,7 +132,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
      The item is what is left, never more than the trace's difference; what the claims explain is counted apart
      (accounted_n, accounted_cents; the payments made twice also as twice_n, twice_cents, a possible refund). `taken` is
      detection's ledger ({line key: [(day, cents)]}: what reversals and recoupments took from each payment line).
-@@ -1131,13 +1203,47 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1131,13 +1203,47 @@
                                    t.payer_name, COALESCE(t.claim_paid_total_cents, 0), t.payment_amount_cents, t.trace_number, x.ema,
                                    x.n_rows > 0 AND x.n_rows = x.n_zero, t.transaction_key IN (SELECT tk FROM temp.ec_ut),
                                    (upper(COALESCE(t.payment_method, '')) = 'NON' OR COALESCE(t.payment_amount_cents, 0) = 0)
@@ -182,7 +182,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
          if unmatched and tk in paired:
              continue                    # C1 paired it with an EMA check under another number
          if not unmatched and ema is None:
-@@ -1195,7 +1301,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1195,7 +1301,8 @@
          diffs.append({"tk": tk, "paid_on": paid_on, "grp": grp, "kind": kind, "payer": payer, "paid": paid, "deposit": deposit,
                        "trace": trace, "posted": posted, "diff": diff, "unmatched": bool(unmatched), "left": diff, "bonus": beside,
                        "bonus_held": 0, "bonus_maybe": maybe, "zero_only": bool(zero_only) and not unmatched,
@@ -192,7 +192,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
      dates = _claim_dates_of(conn, [d["tk"] for d in diffs])
      for d in diffs:
          info = dates.get(d["tk"]) or {"svcs": [], "pcns": []}
-@@ -1235,7 +1342,8 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1235,7 +1342,8 @@
      # is no money to post: the item is what is left, and the rest is counted apart
      # (and each payment with a payer's bonus beside its claims, over-posted too: where EMA holds the bonus is read from its
      # claims, bonus_on_claims)
@@ -202,7 +202,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
      # a payer's bonus EMA may hold on a claim ('maybe'): a claim, or the claims together, holding the bonus beyond what the
      # payment left on them under its check, or on the lines it paid there (bonus_on_claims; when EMA holds more under the
      # check than its claims paid, the claims together holding the bonus and at most what the check's own claims lack
-@@ -1285,6 +1393,19 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1285,6 +1393,19 @@
              if j.get("credited", 0) > 0:
                  summary["credited_n"] += 1      # a takeback EMA posted twice that the payer's credit gave back (no cash)
                  summary["credited_cents"] += min(j["credited"], d["accounted"])
@@ -222,7 +222,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
      # differences of one payer that offset within 60 days are one payment posted under another number
      who = lambda d: d["payer"] if d["grp"] in MANY_PAYER_GROUPS else d["grp"]      # noqa: E731
      by_payer: dict[str, list] = defaultdict(list)
-@@ -1336,17 +1457,25 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1336,17 +1457,25 @@
              summary["over_cents"] += -d["diff"]
              continue
          accounted = int(d.get("accounted") or 0)        # what the payment's claims explain (K8), counted apart
@@ -251,7 +251,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
          j = d.get("judged")
          if j and j.get("missing_claims"):
              # the claims EMA lacks this payment's money on, each with how (the judge read of 11 Dec 2026: an item that named
-@@ -1414,11 +1543,11 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1414,11 +1543,11 @@
          elif d["unmatched"]:
              if left <= UNPOSTED_MIN_CENTS:
                  continue
@@ -267,7 +267,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
              ev["steps"] = ["Find the deposit in the bank statement or the payer's portal.",
                             "If EMA posted it under another number, fix the number in EMA.",
                             "If it never arrived, ask the payer to reissue it."]
-@@ -1434,7 +1563,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1434,7 +1563,7 @@
          else:
              if left < SHORT_MIN:
                  continue
@@ -276,7 +276,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
                       f"{_usd(d['posted'])}, {_usd(left)} short")
              ev.update(short=True, short_cents=left)
              hint = _missing_hint(ev) or (
-@@ -1454,7 +1583,7 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1454,7 +1583,7 @@
      if gone is not None:
          # filled last, so a step that fails part way retires nothing: each payment judged and not listed is counted above
          made = {p["key_parts"][0] for p in out}
@@ -285,7 +285,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
          gone.update((tk, "unposted_bonus") for tk in bonus_tks)
      return out
  
-@@ -2271,7 +2400,7 @@ def payment_shortfalls(conn: sqlite3.Connection, payments: Sequence[dict], taken
+@@ -2271,7 +2400,7 @@
  
  
  def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | None = None,
@@ -294,7 +294,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
      """K8 (the review of 2026-12-01: 18 payments EMA had posted, or nobody had to post, were listed to post): each 835
      payment judged claim by claim, never as one sum. EMA's claims map to bills, so the payment's claims are taken bill by
      bill (the claim id less its submission suffix).
-@@ -2295,7 +2424,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -2295,7 +2424,8 @@
      payment under a number no 835 carries (_unfiled_reversals), is no word on this payment: it and EMA's postings of that
      payment are set aside ('unfiled': their facts, for the item's evidence; 'unfiled_tks': {the remittances of those
      reversals later than this payment: what the reversals took back that EMA did not post there}, an amount never offset
@@ -304,7 +304,7 @@ index 978c189f7fd3319f8d023f7dbec68b63a6ac5c47..f815fae74e621a8af6f97137571233eb
      Returns {transaction key: {'missing', 'kept', 'paid', 'taken_back', 'under_check', 'elsewhere', 'twice', 'fee', 'copy',
      'bonus', 'credited', 'claims', 'claims_missing', 'unfiled' and 'unfiled_tks' where any, 'missing_claims' and
      'over_claims' where any (_missing_claim), 'own_overs' where any (what of the over claims' excess sits on the lines
-@@ -2420,16 +2550,34 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -2420,16 +2550,34 @@
      # EMA's side: the payments' checks, the bills' EMA claims and their insurance postings
      checks_of: dict[str, set] = defaultdict(set)
      zero_of: dict[str, list] = defaultdict(lambda: [0, 0])     # payment -> [EMA's rows under its checks, those of $0]
@@ -343,7 +343,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..271428383e1ed5d6b7a44e0d09a6a47ba12ca0c6 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -3768,6 +3768,9 @@ def _post_step(f: dict, fx: dict, st: dict):
+@@ -3768,6 +3768,9 @@
      steps = ["Find the deposit on the bank statement (or the payer's portal) for that date and amount.",
               "Post each claim line of the remittance in EMA under that trace: payment, contractual adjustment and patient share as the 835 shows.",
               "If EMA posted it under another number, correct the number; if it never arrived, ask the payer to reissue it."]
@@ -353,7 +353,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..271428383e1ed5d6b7a44e0d09a6a47b
      bonus = int(ev.get("bonus_cents") or 0) if f.get("signal") == "REMIT_NOT_POSTED" else 0
      if bonus:
          # ema_checks: a payer's bonus beside the claims is never part of the money to post, but it moves the deposit
-@@ -3920,6 +3923,9 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
+@@ -3920,6 +3923,9 @@
      if held:
          steps.append(held + " If it is in fact a claim's money posted on the wrong claim, move it to that claim and post only what "
                       "is still missing.")
@@ -363,7 +363,7 @@ index 0b3ac6fa6d191de7ad14c671dba3ad545801f8d6..271428383e1ed5d6b7a44e0d09a6a47b
      for u in ev.get("unfiled_reversals") or []:
          if not isinstance(u, dict):
              continue
-@@ -3938,6 +3944,24 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
+@@ -3938,6 +3944,24 @@
      return steps
  
  
@@ -392,7 +392,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index 3fd89db2be4a0c973603a4bee4457eb92ae10d42..b874f9dff03fc2e9219cbce5ba31c76a532acafc 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -6,6 +6,10 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -6,6 +6,10 @@
  
    NP1   C4 judged only the last 365 days, while the audit judges every payment in the span Production covers. C4 now
          judges from Production's first posting when that is older, never before 2025 (the audit's population).
@@ -403,7 +403,7 @@ index 3fd89db2be4a0c973603a4bee4457eb92ae10d42..b874f9dff03fc2e9219cbce5ba31c76a
  
  Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guard_unposted_claims.py); both store kinds
  (the server's file store and the serverless compact image) run the same detection.
-@@ -13,13 +17,16 @@ Every row is invented (tests/ema_fixtures.py and the builders of tests/test_guar
+@@ -13,13 +17,16 @@
  from __future__ import annotations
  
  import datetime as dt
@@ -421,7 +421,7 @@ index 3fd89db2be4a0c973603a4bee4457eb92ae10d42..b874f9dff03fc2e9219cbce5ba31c76a
  
  D = dt.date
  
-@@ -96,3 +103,207 @@ def test_productions_span_never_reaches_before_2025(world, tmp_path):
+@@ -96,3 +103,207 @@
  def test_c4s_floor_is_the_population_the_audit_measures():
      """C4's floor is the audit's: services from 2025 on (selfcheck.SERVICE_FROM)."""
      assert ec.UNPOSTED_FROM == sc.SERVICE_FROM

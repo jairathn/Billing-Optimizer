@@ -24,7 +24,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 81cadf172c0bf8f725c3c2c58c106680f6e22c8c..4209a764f973c551b7e7fbdd65d8276e0bc602a2 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7653,9 +7653,9 @@ def _replaced_payments(rows: list[tuple], code: str, first: str, grp: str) -> li
+@@ -7653,9 +7653,9 @@
      claim that pays: PAID_ANSWERS, with money on it) that either came in the remittance of a takeback of `code`, or
      answered the claim again whole after it (every other code the first answer had beside it): exactly `code` gone of the
      first answer's codes and exactly one code new is a recode (14301 answered again as 14021), as detection's
@@ -37,7 +37,7 @@ index 81cadf172c0bf8f725c3c2c58c106680f6e22c8c..4209a764f973c551b7e7fbdd65d8276e
      group = lambda r: _group_kind(r[3], r[4])[0]       # noqa: E731
      claims: dict[Any, list] = defaultdict(list)
      for r in rows:
-@@ -7678,7 +7678,8 @@ def _replaced_payments(rows: list[tuple], code: str, first: str, grp: str) -> li
+@@ -7678,7 +7678,8 @@
              with_reversal = rs[0][8] in reversals and at >= at0
              whole_again = bool(others) and others <= now and at > at0
              new = now - had
@@ -51,7 +51,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 3fd96ba9f1c2969dc6163dd998026de2a32bd2fa..d7430a3cc1d1dcd47945ab159e7926ce6e3fbb4b 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -103,6 +103,8 @@ def _recoded(c, case: str) -> None:
+@@ -103,6 +103,8 @@
          add_claim(c, tk, "ZZ00T0071C001", [("11104", 150, 0, [("CO", "97", 150)], SVC_DAY)])
      elif case == "two_new":                     # two new codes: which one replaced 11102 is not known
          add_claim(c, tk, "ZZ00T0071C001", [line(c, "11104"), line(c, "11105", paid=50)])
@@ -60,7 +60,7 @@ index 3fd96ba9f1c2969dc6163dd998026de2a32bd2fa..d7430a3cc1d1dcd47945ab159e7926ce
      elif case == "taken_code_answered":         # the new answer denies 11102 itself and pays another code: no recode
          add_claim(c, tk, "ZZ00T0071C001", [("11102", 150, 0, [("CO", "97", 150)], SVC_DAY), line(c, "11104")])
      elif case == "later_remit":                 # a code paid on a remittance of its own, the first answer had only 11102
-@@ -121,6 +123,7 @@ def _recoded(c, case: str) -> None:
+@@ -121,6 +123,7 @@
      ("same_remit_token", 3000),              # $10 of a usual $40 for 11104: $30 short of it, never the $90 taken
      ("same_remit_denied", 9000),             # the new code denied, $0: nothing came back
      ("two_new", 9000),                       # two new codes: which replaced 11102 is unknown, the takeback stands
@@ -68,7 +68,7 @@ index 3fd96ba9f1c2969dc6163dd998026de2a32bd2fa..d7430a3cc1d1dcd47945ab159e7926ce
      ("taken_code_answered", 9000),           # 11102 answered again on the new claim: the new code is no recode of it
      ("later_remit", 9000),                   # another code paid on its own later: a service of its own, not a recode
      ("another_payer", 9000),                 # another payer's payment of another code is no recode by the payer
-@@ -133,7 +136,8 @@ def test_a_takeback_paid_again_under_another_code_on_the_claim_is_settled_by_tha
+@@ -133,7 +136,8 @@
      had, beside it), and the new answer leaves 11102 out: the service was paid again under its new code (a payer's recode,
      or a corrected claim), and what came back is that payment, judged against the payer's usual amount for the code paid
      (detection decides its takeback done: once.replaced_by). Two new codes, a new answer that still answers 11102, a code

@@ -31,7 +31,7 @@ diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
 index 1b7b5f11729d4f6c0642c2ac952a7d43835b00f7..8e5a56d9fc7040517907fdc236cf7660dde8fb8a 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
-@@ -33,7 +33,7 @@ The office state of a visit (`Detector._office_state`, used by a payer's PA and
+@@ -33,7 +33,7 @@
  - A line paid short once on a claim whose other line a routine-rate review lists (`Detector._second_schedule_lines`, after the routine-rate pass), where something shows the payer priced it on that lower schedule (`Detector._schedule_mark`: its share of its own rate is the review's, within two points; its code is allowed the same amount on another claim the review lists; or the payer takes sequestration, CO-253, on 90 percent of its other paid claims that year and neither the line's claim nor most of the review's carry it; else it stays a one-off), the one-off becomes a routine-rate review of its own code and amount (`SECOND_RATE`, the owner's work), its evidence naming the claim's review (`with_review`, kept by `_emit_pattern` on a worked review) and its step naming it (`story._with_review_words`; the claim's review names it back, `_companion_words`); the one-off leaves by its rule (`claim_on_second_schedule`). Not beside a review at the PA/NP 85 percent or a multiple-procedure half, nor for a one-off with an argument of its own (`Detector.OWN_ARGUMENT`), one a later payment closed or a person worked.
  - Expected amount for a downcoded line: the payer's usual rate for the billed code; where the payer has no baseline for that setting, the amount actually allowed scaled by the payer's office-setting ratio between the two codes.
  - Expected amount for a denied line the payer priced on its own answer (`detect.answer_price`: the charge less CO-45 and any CO-59 cut, a reason of its own denying the rest, the amounts adding up to the charge): never more than that price, and that price where no rate sizes the line. `story._expected` reads the same function, so the list and the drawer agree.
@@ -44,7 +44,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index d76ad288eaae85317e6b8300a044f744ae0a3740..ad6e0211b645848d0b984093edc9972896d764aa 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1639,7 +1639,7 @@ Every day (whoever works the claims):
+@@ -1639,7 +1639,7 @@
     A cast or strapping code (CPT 29000 to 29799, such as a compression wrap) denied CO-96 with N180 (not the criteria of the category it was billed under) on a claim whose same-day surgery the payer paid is the payer's coding rule for a strap applied with a surgery, not a benefit the plan excludes. It is listed as a procedure bundled into that surgery ("Appeal on the coding rules"), never as a benefits check: dispute it with the operative note showing a separate service, send a corrected claim with XS (or 59) only where the note shows a distinct site, let it go if it was part of the surgery's own care, and never bill the patient (the denial is the practice's, group CO). The visit's other open items are named beside it, to work together. A strap with no paid surgery that day, a CO-96 with another remark or none, and any other code keep the benefits check.
     A code its payer almost never pays (5% or less of the lines it answered since 2025), or one whose payer's published rule was researched, opens with "Why (payer) does not pay (code)": what the remittances show (lines answered and paid by year, the payer's reasons and remarks, modifiers, place of service, the codes billed with it, how often it paid the claim's other services), what EMA's books show (one row per billed service, so a claim denied again and again counts once there: when EMA shows most of them paid, the payer pays once the claim is right), the payer's rule with its sources, and what the note or the claim must show. Several codes of one claim under the same rule get that rule once. These items stay on Work now: nothing is accepted by default. When the rule says "Not payable under the payer's published rule", no note changes it: check what the rule still allows (an approved authorization, a radiation service outside the surface radiation codes), and if nothing, the owner accepts the pattern on the write-off policy page (Accept takes every such item off Work now at the next run; they stay counted there, and Pursue brings them back) or a person lets the item go with the reason. A rule that changed on a date is two patterns there, one per period. The appeal packet's "Before you send it" list repeats the rule and what to show (it is never sent to the payer), and the note review is told the rule. The rules live in `remitwatch/data/payer_code_rules.json` (public facts about payers only, each source read twice); to add or correct one, change that file, and the next analysis uses it.
  4. When step 1 is done, clear a batch: one kind of work for one payer (for example "Ask for the usual rate, Humana Medicare Advantage"), so one portal and one kind of letter cover the pile. An item's row names the same kind of work as its list and count: a denial only EMA shows (no remittance on file) is sorted as a whole claim's denial is, by what it needs (a corrected claim, or the kind of work its reason names). About a fifth of the items are worth less than $20 each and together a few percent of the money; the Worklist's amount filter hides them. An item whose amount reads "not known" has no usual rate to compare with and can be large, so it is never hidden.
@@ -57,7 +57,7 @@ diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
 index 1955fa64535a1dc7b2fb4d5258578ef040715503..08d7214522266150c2da2053d3c974321d9ad028 100644
 --- a/remitwatch/archive_rules.py
 +++ b/remitwatch/archive_rules.py
-@@ -68,6 +68,7 @@ import json
+@@ -68,6 +68,7 @@
  import re
  import sqlite3
  from collections import Counter, defaultdict
@@ -65,7 +65,7 @@ index 1955fa64535a1dc7b2fb4d5258578ef040715503..08d7214522266150c2da2053d3c97432
  from functools import lru_cache
  from statistics import median
  from typing import Any, Callable, Iterable, Mapping, Sequence
-@@ -3288,13 +3289,16 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
+@@ -3288,13 +3289,16 @@
      pays less (the merge review of 14 Dec 2026, L1). With one or two of the year's lines (no middle) own_amounts still
      takes the nearest other year's agreeing amounts for it, an older path left as it is. A lookup that fails says so in
      the basis, is logged with its stack in the run's error log and is counted in rate.errors by its kind only (the hook's
@@ -85,7 +85,7 @@ index 1955fa64535a1dc7b2fb4d5258578ef040715503..08d7214522266150c2da2053d3c97432
          except Exception as e:                  # counted and shown, never silent
              # in the run's error log with its stack; the summary names its kind only, never its message (which can hold a
              # value read from a file: the release review's amounts-7)
-@@ -3315,18 +3319,19 @@ def _det_rate(det) -> Callable[..., tuple[int, str] | None]:
+@@ -3315,18 +3319,19 @@
              # where the year's own lines show the plan pays less (L1)
              line = dict(line, own_only=True)
          try:
@@ -121,7 +121,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384b5b1fe37 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -92,6 +92,7 @@ import sqlite3
+@@ -92,6 +92,7 @@
  from array import array
  from bisect import bisect_left, bisect_right
  from collections import Counter, defaultdict
@@ -129,7 +129,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
  from datetime import date, datetime, timedelta, timezone
  
  from .codes import (ADD_ON_CODES, AGREEMENT_FILING_NOTE, DRUG_RE, EM_CODES, EM_LEVEL, GLOBAL_DAYS, MEDICARE_SAME_DAY_EM, MPPR_CODES,
-@@ -3039,13 +3040,13 @@ class Detector:
+@@ -3039,13 +3040,13 @@
          return rule
  
      def _few_own(self, rg: str, grp: str, year: str, code: str, pos: str, comp: str) -> tuple[int, int, int] | None:
@@ -148,7 +148,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
                  continue
              full = self._halves_dropped(cnt, code)
              if not full:
-@@ -3057,8 +3058,9 @@ class Detector:
+@@ -3057,8 +3058,9 @@
          return None
  
      def _own_median(self, rg: str, grp: str, year: str, code: str, pos: str, comp: str) -> tuple[int, int] | None:
@@ -160,7 +160,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
          halves and, for a clinician's own service, the PA/NP lines are left out (the full rate is read without them). Its
          plan's lines first, else the payer group's, as _few_own reads them: never the lines of another plan read apart from
          the payer group (the review of 11 Dec 2026: the payer's rate book holds every plan's lines, and a large employer
-@@ -3067,7 +3069,7 @@ class Detector:
+@@ -3067,7 +3069,7 @@
          for g in ((rg, grp) if rg != grp else (rg,)):
              key = (g, year, code, pos, comp)
              cnt = self.yard_obs.get(key)
@@ -169,7 +169,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
                  continue
              if professional_service(code) and key in np_few:
                  cnt = cnt - np_few[key]
-@@ -3586,9 +3588,10 @@ class Detector:
+@@ -3586,9 +3588,10 @@
                  elif in_band(np_mode / r["mode"], NP_BAND):
                      r["np"] = np_mode
              self.yard[key] = r
@@ -182,7 +182,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
          # the rate groups and codes with a facility rate of their own (usual_rate looks for one only there)
          self._fac_codes = {(k[0], k[2]) for k in self.yard if k[3] == "facility"}
          # the payer's PA/NP rate over every code: how its PAs' and NPs' amounts sit against its full rate; and the same in each
-@@ -3721,14 +3724,48 @@ class Detector:
+@@ -3721,14 +3724,48 @@
                        for (y, c, p), v in self.comp_split.items() if c == code and p == comp)
          return (near[0][2], near[0][1]) if near else None
  
@@ -235,7 +235,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
              if r:
                  return r, y
          return None, year
-@@ -3829,8 +3866,9 @@ class Detector:
+@@ -3829,8 +3866,9 @@
              few = self._few_own(rg, grp, year, code, pos, comp)
              if few:
                  rate = int(round(few[0] * NP_TIER)) if tier == "nonphysician" and professional_service(code) and np_q == NP_TIER else few[0]
@@ -247,7 +247,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
              # the middle of the payer's own lines of the code in the service's year, in the line's own schedule, where they are
              # too few for a rate and agree on no amount (_own_median): its own figure of the year, before Medicare's fee and
              # before another year's few amounts (the check of 11 Dec 2026: a Medicare Advantage plan's denial of 2026 was sized
-@@ -3843,7 +3881,7 @@ class Detector:
+@@ -3843,7 +3881,7 @@
              if med:
                  rate = int(round(med[0] * NP_TIER)) if tier == "nonphysician" and professional_service(code) and np_q == NP_TIER else med[0]
                  return rate, (f"{grp}'s own {year} median for {part} ({tier}{where}): the middle of its {med[1]} lines that year, "
@@ -256,7 +256,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
              if kind in MEDICARE_PRICED:
                  # Medicare's own rate: the fee schedule a Medicare Advantage plan follows, the amount a supplement pays its
                  # share of, and what the VA's community care and TRICARE pay by regulation
-@@ -5136,7 +5174,11 @@ class Detector:
+@@ -5136,7 +5174,11 @@
      def line_expected(self, l, code: str | None = None, units: float | None = None) -> tuple[int | None, str]:
          """What a line's denial is worth: the payer's own rate per unit for the line (expected_allowed: its component, rank
          and the clinician's recognised tier) times the units it billed, never above the charge billed (a payer allows the
@@ -269,7 +269,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
          code = code or l.get("procedure_code")
          exp, basis, rec = self._expected_allowed(l, code)
          units = self.billed_units(l) if units is None else units
-@@ -5145,8 +5187,7 @@ class Detector:
+@@ -5145,8 +5187,7 @@
          # (fix7c-r1-4: a surgery center's claim sized by the payer's share of charges, or by another payer's amounts, below
          # every amount it pays there itself); a later procedure's own reduction (its claim's rank, or its day's for a denial:
          # _unpaid_rank) and a PA's or NP's rate stay below it
@@ -279,7 +279,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
          floor = (self._own_floor(l, code) if code and rec is None and not is_unlisted(code) and rank < 2
                   and l.get("provider_tier") != "nonphysician" else None)
          if exp is None:
-@@ -5199,7 +5240,8 @@ class Detector:
+@@ -5199,7 +5240,8 @@
          if not code or code != l.get("procedure_code") or is_surgical(code) or not l.get("service_date") \
                  or not l.get("rendering_provider_npi") or self.billed_units(l) != 1:
              return exp, basis
@@ -289,7 +289,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
          if r is not None and self._backed(r):
              return exp, basis
          idx = self.__dict__.get("_sibling_lines")
-@@ -5354,15 +5396,21 @@ class Detector:
+@@ -5354,15 +5396,21 @@
                  codes.append(x.get("procedure_code") or "")
          return cents, sorted(set(codes))
  
@@ -314,7 +314,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
          ck = (l.get("line_key"), code)
          if ck in cache:
              return cache[ck]
-@@ -7422,7 +7470,8 @@ class Detector:
+@@ -7422,7 +7470,8 @@
          for ln in ls:
              key = (ln["procedure_code"], ln["service_date"])
              if key in units:
@@ -324,7 +324,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
          if all(rate[key] > 0 for key in units):
              total = sum(rate[key] for key in units)
              return {key: exp * rate[key] / total for key in units}
-@@ -7665,8 +7714,10 @@ class Detector:
+@@ -7665,8 +7714,10 @@
                      continue
                  if is_downcode(orig, code) and stakes.hmo_zero(l, adj, pr, allowed, paid):
                      # guard JLM (K20): $0 allowed and the whole charge written down on an HMO product is a contract question
@@ -337,7 +337,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
                      self._emit(stakes.HMO_SIGNAL, "contract", "medium", "review",
                                 f"{orig} billed, {code} shown, $0 allowed with the whole charge written down on an HMO product "
                                 f"({l['payer_group']}): capitated, or no benefit? Confirm with the payer or the EOB", l, exp, exp, top, rarc,
-@@ -7796,7 +7847,8 @@ class Detector:
+@@ -7796,7 +7847,8 @@
  
              # ---- level-of-service denials on unpaid visits (CARC 150/186 or a level remark)
              if level_flag and code in EM_CODES and paid == 0 and allowed == 0:
@@ -347,7 +347,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
                  if stakes.modifier_question(carcs, rarcs, mods):
                      # guard JLM (K19): CO-16 N657 on a visit with 24 or 57 is a modifier question on a procedure day (resend
                      # with the right modifier and the note), never a level denial; the id it had stays. A denial, so never
-@@ -8417,7 +8469,8 @@ class Detector:
+@@ -8417,7 +8469,8 @@
                  self.ema_counts["co45_follows_first_payers_denial"] += 1
                  continue
              code = l["procedure_code"]
@@ -357,7 +357,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
              if exp is not None:
                  # what the line's denial is worth: the rate per unit times the units billed, never above the charge
                  # (line_expected), as every other denial is sized; one unit's rate for 13 units was a twelfth of it
-@@ -9507,8 +9560,10 @@ class Detector:
+@@ -9507,8 +9560,10 @@
                      k = need.setdefault((ln["procedure_code"], ln.get("service_date")), [0, 0])
                      k[0] += self.billed_units_of(ln)
                      k[1] += e or 0
@@ -370,7 +370,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
                  unpaid: dict[tuple, list] = {}          # (code, date) -> [units unpaid, expected for them]
                  pays: list[tuple] = []
                  wants: list[tuple] = []                 # every code and date the claim lists, with its later payments (_recover)
-@@ -11722,7 +11777,8 @@ class Detector:
+@@ -11722,7 +11777,8 @@
          remittances, or its allowed amounts in EMA's postings), never a stand-in (its product class's typical amount,
          Medicare's fee, or nothing)."""
          grp, kind = line.get("payer_group"), line.get("payer_kind")
@@ -380,7 +380,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
          # (usual_rate writes the payer's own few amounts under the line's rate base, the insurer map's name for them)
          own = r is not None or basis.startswith(f"{self._base(line)}'s own")
          if own:
-@@ -14845,12 +14901,13 @@ class Detector:
+@@ -14845,12 +14901,13 @@
          Medicare's fee prices it (_priced_kind: the VA's community care at Medicare's rate), else as before."""
          if not code:
              return None
@@ -400,7 +400,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
          return None
  
      def _priced_kind(self, payer_group: str | None) -> str | None:
-@@ -15017,7 +15074,8 @@ class Detector:
+@@ -15017,7 +15074,8 @@
          its own yet (its G2211 answers went to the patient's deductible, or too few were paid), the middle of the amounts the
          payer allowed on its G2211 answers that year that paid G2211 or put it on the patient (_g2211_counts), never above the
          charge."""
@@ -410,7 +410,7 @@ index ceb1409e9150ca1bf5aebb0a9601b07d5bad4445..b9736b2f3043cd2483f77584defe2384
          vals = sorted((self._g2211_counts().get(stakes.g2211_who(l) + (l["year"],)) or {}).get("allowed_amounts") or [])
          if rate is not None or not vals:
              return self.line_expected(l, "G2211")
-@@ -15072,7 +15130,8 @@ class Detector:
+@@ -15072,7 +15130,8 @@
                  "pos": pos if fac else None, "office_837": state}
          for kind in self._priced_kinds(payer_group):
              for p in (("facility", "any") if fac else ("office", "facility", "any")):
@@ -424,7 +424,7 @@ diff --git a/tests/test_expected_amounts.py b/tests/test_expected_amounts.py
 index 017bd3eda245c023572b25634553fc088ff16dbb..d2395b625be0797f2a76fd7561d4bdb677ba1ff2 100644
 --- a/tests/test_expected_amounts.py
 +++ b/tests/test_expected_amounts.py
-@@ -329,6 +329,78 @@ def test_the_list_the_drawer_the_export_and_ask_show_the_new_answers_price(host,
+@@ -329,6 +329,78 @@
      assert got == {"list": 30000, "drawer": 30000, "export": 30000, "ask": 30000}, got
  
  
@@ -507,7 +507,7 @@ diff --git a/tests/test_medicaid_plan_own_few_amounts.py b/tests/test_medicaid_p
 index 929cd06c32226e5f30ef2a25c96ca898c8bd0a79..cd8cf949c9604df0227779c7b092aecd4eae5432 100644
 --- a/tests/test_medicaid_plan_own_few_amounts.py
 +++ b/tests/test_medicaid_plan_own_few_amounts.py
-@@ -64,13 +64,15 @@ def test_amounts_of_its_own_that_do_not_agree_size_nothing(tmp_path, compact):
+@@ -64,13 +64,15 @@
          store.close()
  
  
@@ -527,7 +527,7 @@ index 929cd06c32226e5f30ef2a25c96ca898c8bd0a79..cd8cf949c9604df0227779c7b092aecd
  def test_amounts_of_the_year_that_do_not_agree_leave_it_to_another_years_that_agree(tmp_path, compact, amounts):
      """The reviews of 14 Dec 2026 (M2, then its residual): the year's own amounts do not agree and the year before's do. For
      a Medicaid plan the year's amounts that do not agree size nothing, so the year before's agreeing amounts, the plan's own
-@@ -92,7 +94,7 @@ def test_amounts_of_the_year_that_do_not_agree_leave_it_to_another_years_that_ag
+@@ -92,7 +94,7 @@
  
  
  @pytest.mark.parametrize("compact", [False, True], ids=["store_file", "compact_image"])

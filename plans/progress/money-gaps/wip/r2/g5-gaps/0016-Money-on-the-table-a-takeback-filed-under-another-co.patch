@@ -27,7 +27,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 7794dcbab7384195abf314b888daf3b35a2beed4..dec19f33738d4a90b6a050fda0fb07f244959ab0 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7488,8 +7488,9 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7488,8 +7488,9 @@
      and date on the patient's other bills since its first payment (billed again on another bill: _rebilled_payments). A
      payer that writes the billed code in SVC06 on some processings of a service and not on others files it under two
      codes: a takeback that matches a payment of its payer under one other code of the same SVC01 exactly, with none of
@@ -39,7 +39,7 @@ index 7794dcbab7384195abf314b888daf3b35a2beed4..dec19f33738d4a90b6a050fda0fb07f2
      usual amount for the code paid of the payer that has paid the service as primary since the first takeback (or under
      such a key) by a payment that stands (one its payer took back after it is no payment again: nothing of that
      payer stands, and its own payments say the price; an answer processed after another payer's, CARC 22 or 23 by the
-@@ -7923,14 +7924,20 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+@@ -7923,14 +7924,20 @@
      that matches no payment or several codes' payments. Nor does a join ever merge two services of a day (the review of
      TB14): when its payer paid the takeback's own code before it, a service of its own (11102 paid beside 11103 answered
      as 11102, and the 11103 payment taken back under 11102), only that takeback joins the other code's service (another
@@ -68,7 +68,7 @@ index 7794dcbab7384195abf314b888daf3b35a2beed4..dec19f33738d4a90b6a050fda0fb07f2
      who = lambda r: _payer_key(r[3], r[6])       # noqa: E731
      moves: dict[tuple, str] = {}
      alone: dict[Any, str] = {}                  # a takeback's line -> the code whose service it joins alone
-@@ -7948,8 +7955,17 @@ def _one_service(rows: list[tuple]) -> tuple[list[tuple], dict[str, set]]:
+@@ -7948,8 +7955,17 @@
          if max(Counter(p[9] for p in rows if p[0] == other and p[2] > 0 and p[1] < r[1]).values()) > 1:
              held[r[0]].add(other)       # two services coded alike on one answer: left unjoined, held by their code's items
              continue
@@ -92,7 +92,7 @@ diff --git a/tests/test_audit_more_takebacks.py b/tests/test_audit_more_takeback
 index 7527ae844d829bc85c50c277e0deb790d4d74211..2cb820cbe3fb34d8f4a86a0f4e97a6ab1c4a8994 100644
 --- a/tests/test_audit_more_takebacks.py
 +++ b/tests/test_audit_more_takebacks.py
-@@ -5,7 +5,8 @@ the catalog of plans/progress/money-gaps.md names, each fixed in the audit's own
+@@ -5,7 +5,8 @@
  - TB9: paid again under another code on the same claim (the payer recoded it, or a corrected claim replaced the code),
    or billed again on another bill of the same patient and paid there; a denial of that new bill holds the line.
  - TB14: one service a payer filed under two codes (its SVC06 on some processings only) is one takeback, and two
@@ -102,7 +102,7 @@ index 7527ae844d829bc85c50c277e0deb790d4d74211..2cb820cbe3fb34d8f4a86a0f4e97a6ab
  - TB15: a second payer's share taken back after the first payer's standing denial (nothing paid, nothing on the patient)
    was owed nothing: no takeback; the money is the first payer's denial.
  - TB10: the payer that took a payment back answered the service again with a denial: the denial rule's line (its window,
-@@ -527,6 +528,158 @@ def test_detection_and_the_audit_read_a_takeback_filed_under_another_code_alike(
+@@ -527,6 +528,158 @@
      w.store.close()
  
  

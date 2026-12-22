@@ -30,7 +30,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index e40769356e79adb2746def6b3357250c2966bdac..18029c791154577e9830f8f7982fedec689298da 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -608,7 +608,9 @@ A sweep of every listed item found items already worked or settled that the rule
+@@ -608,7 +608,9 @@
    file that holds no line of the service, the share is counted (snb_check_on_835), not listed. A service whose
    remittance is on file under a bill the claim map cannot pair with EMA's claim is left to the rule above, so one share
    is never two items. When the first payer's 835 arrives later, the item on that remittance takes the old one over, with
@@ -41,7 +41,7 @@ index e40769356e79adb2746def6b3357250c2966bdac..18029c791154577e9830f8f7982fedec
  - A second payer with nothing on file is not "never billed" before the practice's usual time to bill it has passed (Dec
    11, 2026). EMA sends the second claim when it posts the first payer's payment, most often within days. For 30 days after
    the first payer's payment the item waits. The wait counts from the first payer's first answer that left the share: a
-@@ -2127,7 +2129,7 @@ Every day (whoever works the claims):
+@@ -2127,7 +2129,7 @@
     A payer's answer that the patient had no coverage on the date of service (PR-26 not started, PR-27 ended, PR-200 lapsed) is not Work now (the owner's decision of 7 Dec 2026): nothing can be recovered from a payer, and EMA bills the patient as any patient balance. The item is "Done" by itself, with the payer's answer as its proof; it counts as settled in the self-audit and as moved to the patient on the Results tab. The one exception: when EMA holds another plan, of another company, as the claim's primary payer, the item stays listed to send the claim to that plan.
     When a payer that denied a service as primary later pays it as secondary, what it paid counts as recovered. If it paid less than it owes in that role (its allowed amount, less what the other payers paid and the patient's share), the item stays listed for the rest, to ask that payer for.
     A payment after a denial closes it only when it settles it: what the payer that denied the service paid on its later answers has to reach half of what the service brings, or 80 percent of it with what those answers put on the patient's share. (The weekly self-audit asks for the same half, of the payer's usual payment. Where the payer priced the line on its denial below its usual payment, the item closes at half of that price, and the audit still counts what is left up to the usual one.) Short of that (a token $3.50 of a usual $90, or $40 of it), the denial stays in Work now for the rest, with the payment as its evidence and a hint that starts "Partly paid": check that answer first. No batch takes such an item. Where the paying line's own short payment is listed (an underpayment or a downcoding measured on it), or the paying line goes to a review of many claims (the payer's routine lower amount, one plan's, a clinician's own level, the payer's previous year's schedule), that item carries the rest and the denial closes on the payment, so the money is on one item. A review a person worked carries it the same way: the denial never comes back beside it, and money a person gave up (Lost, Let go) is never listed again. Another payer's payment as the payer that pays first (another payer group, the company's Medicaid or Medicare Advantage plan among them, or another name in a group of many payers) is that payer's answer at its own rate and closes the denial at any amount. Another payer's share as second payer (claim status 2, 3, 20 or 21, or reason 22 or 23 on its answer) never counts toward settling the denial while it is under half of the amount. With no usual rate for the code, any later payment closes the denial. The per-run check that no item to work was already paid after its denial and the weekly list precision count only money beyond the payment the item is already sized net of, and so do the item states for a visit's level denial.
@@ -54,7 +54,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index 74e054add8b956b5987d042c48c7418273aa5e3b..2a37940b1df49c30c1495bc05da6dd9fcc144c96 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -142,8 +142,8 @@ a whole: since Dec 17, 2026 an 835 about another claim is no new facts on it); a
+@@ -142,8 +142,8 @@
  delivered twice; or a rule that stops raising it on purpose and counts its dollars elsewhere (`retired:<counter>`:
  `snb_past_limit`, a second payer's share a month past its last day, named with its dollars on the Data tab's "Running on
  its own" panel every run; `snb_ema_voided`, a second payer's share on a claim EMA voided with no other entered for it;
@@ -69,7 +69,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index 006286858655f6b83a0aed75f2ed36a9aa783e8f..49c60400b40af08e33f4296bb4e214ad53c2a0fd 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -9071,6 +9071,9 @@ class Detector:
+@@ -9071,6 +9071,9 @@
          older one that still stands (a payment more, with no reversal on file) leaves the older one's.
          Where this answer speaks for several lines of the service (two lesions), a line it denied is worth its own line's share,
          whatever it paid on the one beside it (_share_by_line).
@@ -79,7 +79,7 @@ index 006286858655f6b83a0aed75f2ed36a9aa783e8f..49c60400b40af08e33f4296bb4e214ad
          None for a Medicaid second payer (it pays the share only up to its own rate, and its member is never billed: the
          answer key's R3); with no standing answer of the service by another payer as primary that left a share (a first payer
          that denied the service: its denial is the service's item); with $1 or less of share left, or second payers' payments
-@@ -9089,15 +9092,26 @@ class Detector:
+@@ -9089,15 +9092,26 @@
          # (that answer may be taken back since), or this payer was not asked for its share yet
          other = lambda x: when(x) and (x.get("payer_id") or x.get("payer_name")) != me and x.get("payer_group") != l.get("payer_group")     # noqa: E731
          every = [x for x in facts["firsts"].get(key, ()) if other(x)]
@@ -108,7 +108,7 @@ index 006286858655f6b83a0aed75f2ed36a9aa783e8f..49c60400b40af08e33f4296bb4e214ad
          if by_line:
              share = sum(by_line["shares"].values())         # of every line this answer denied: the tests below are of them all
          e = facts["ema"].get(key)
-@@ -9136,18 +9150,23 @@ class Detector:
+@@ -9136,18 +9150,23 @@
                      share, left, newest = c, c - cut, by_line["lines"][lk]
              if left <= 100:
                  return None
@@ -136,7 +136,7 @@ index 006286858655f6b83a0aed75f2ed36a9aa783e8f..49c60400b40af08e33f4296bb4e214ad
          if since and day > on:
              ev["since"] = (f"{grp} answered this service again on {day}, after this denial: the share is what that answer leaves. Send its "
                             "newest EOB.")
-@@ -9176,12 +9195,13 @@ class Detector:
+@@ -9176,12 +9195,13 @@
              return "denied" if (x.get("charge_cents") or 0) > 100 else None
          return "answered" if carcs and "209" not in carcs else None
  
@@ -152,7 +152,7 @@ index 006286858655f6b83a0aed75f2ed36a9aa783e8f..49c60400b40af08e33f4296bb4e214ad
          A line it answered beside the denied ones (_share_said) covers the share closest to what it paid or put on the patient,
          and one that owes nothing a line with no share, else the largest: what is left is the denied lines' (the review of
          release 2: Cigna paid one lesion's $30.00 and denied the other's, and the payment read as half of the two shares, so no
-@@ -9217,7 +9237,7 @@ class Detector:
+@@ -9217,7 +9237,7 @@
          denied.sort(key=lambda x: (-asked(x), x["line_key"]))
          out: dict = {"shares": {}, "lines": {}, "paid": sum(paid_of(x) for x in beside), "patient": sum(share_of(x) for x in beside)}
          if len(rows) < len(denied) + len(beside):
@@ -161,7 +161,7 @@ index 006286858655f6b83a0aed75f2ed36a9aa783e8f..49c60400b40af08e33f4296bb4e214ad
              charges = sum(x["charge_cents"] for x in denied)
              for i, x in enumerate(denied):
                  c = left if i == len(denied) - 1 else int(round(total * x["charge_cents"] / charges))
-@@ -9282,8 +9302,9 @@ class Detector:
+@@ -9282,8 +9302,9 @@
          standing: never a supplement's answer after another payer's, _after_other_payer); 'first_ever' (those lines and the ones
          whose payment or share was taken back since); 'pays' (second payers' payments as
          (date, cents, line key): the ledger's standing amount for claim status 2 and 3 and the paid amount for 20 and 21, which
@@ -173,7 +173,7 @@ index 006286858655f6b83a0aed75f2ed36a9aa783e8f..49c60400b40af08e33f4296bb4e214ad
          (_snb_ema_lines), or found by its posting where the claim map pairs no EMA claim with the bill (_snb_ema_by_posting: m5-2,
          what the patient had paid was not read there)."""
          got = self.__dict__.get("_second_share_cache")
-@@ -9348,9 +9369,25 @@ class Detector:
+@@ -9348,9 +9369,25 @@
              found = self._snb_ema_by_posting({k: x for k, x in line_of.items() if k not in ema})
              for k, e in (self._ema_lines_for(list(found), links={k: v[0] for k, v in found.items()}) if found else {}).items():
                  ema[k] = dict(e, found_by=found[k][1])
@@ -201,7 +201,7 @@ index 006286858655f6b83a0aed75f2ed36a9aa783e8f..49c60400b40af08e33f4296bb4e214ad
          return got
  
      def _note_second_shares(self) -> None:
-@@ -19449,24 +19486,16 @@ class Detector:
+@@ -19449,24 +19486,16 @@
          from . import ema_checks as ec
          from . import ema_reports as er
          c = self.conn
@@ -235,7 +235,7 @@ index 006286858655f6b83a0aed75f2ed36a9aa783e8f..49c60400b40af08e33f4296bb4e214ad
                  del found[key]
          for key in self._snb_on_unpaired_remittance(found):
              del found[key]
-@@ -19498,6 +19527,12 @@ class Detector:
+@@ -19498,6 +19527,12 @@
              owed = int(e["balance"])
              if x["allowed"] >= x["paid"]:
                  owed = min(owed, x["allowed"] - x["paid"] - pat)
@@ -248,7 +248,7 @@ index 006286858655f6b83a0aed75f2ed36a9aa783e8f..49c60400b40af08e33f4296bb4e214ad
              if x["on_check"]:
                  # the check EMA posted is on a remittance on file, which was not found to hold this service: the payment is not
                  # known to EMA alone, and what that remittance says of the claim is not known. Counted apart, never listed, and
-@@ -19529,7 +19564,6 @@ class Detector:
+@@ -19529,7 +19564,6 @@
              rule = filing_rule(sgrp, skind, payer_name=sec)
              deadline, last, counted = second_claim_window(rule, key[1], x["paid_on"], first_payer=e["payer_group"])
              deadline, last, counted = stakes.second_limit(rule, deadline, last, counted)    # guard JLM (C22)
@@ -256,7 +256,7 @@ index 006286858655f6b83a0aed75f2ed36a9aa783e8f..49c60400b40af08e33f4296bb4e214ad
              if (last or deadline) and (last or deadline) < (_add_days(self.today, -30) or ""):
                  self._snb_left("snb_past_limit", owed)
                  self.retired[fid] = "snb_past_limit"
-@@ -19549,6 +19583,34 @@ class Detector:
+@@ -19549,6 +19583,34 @@
                                  + ("" if rule["verified"] else ", not confirmed against the payer's current manual"))
              self.ema_counts["snb_from_ema_only"] += 1
  
@@ -295,7 +295,7 @@ diff --git a/tests/test_second_payer_denies_the_share.py b/tests/test_second_pay
 index ffba946dc63e7528bfb546f0b18214e5ec403afa..8467cded3f2007eaad0380100d61289b82d06d33 100644
 --- a/tests/test_second_payer_denies_the_share.py
 +++ b/tests/test_second_payer_denies_the_share.py
-@@ -789,3 +789,161 @@ def test_a_share_sent_again_and_paid_in_part_comes_back_for_the_rest(w):
+@@ -789,3 +789,161 @@
      assert (rest["work_state"], rest["shortfall_cents"], rest["payment_date"]) == ("work_now", 2000, MAY), rest
      assert rest["appeal_deadline"] > it[fid]["appeal_deadline"]
      assert audited(w) == counted(2000) and failing_checks(w, TODAY) == []

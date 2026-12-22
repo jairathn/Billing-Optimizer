@@ -26,7 +26,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index ea7b6ff29d54a6f5447037d81213f778c002257e..6828c694019e199654a52d14caeca5c4c4da2a72 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -852,7 +852,10 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+@@ -852,7 +852,10 @@
    as paid twice. So when EMA had not posted the correction, the money it added was an "Overpaid" item to wait on. That
    claim was never paid twice: what the correction left on it, and EMA lacks, is now listed to post. When the takeback
    came on a remittance of its own, what EMA still holds of the first payment counts for the new one. Only two payments
@@ -42,7 +42,7 @@ diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b175095f8f 100644
 --- a/remitwatch/ema_checks.py
 +++ b/remitwatch/ema_checks.py
-@@ -1933,6 +1933,10 @@ def unposted_remits(conn: sqlite3.Connection, *, today: str | None = None, save:
+@@ -1933,6 +1933,10 @@
              # the payer's reversals of a payment no 835 on file carries, set aside with EMA's postings of that payment and
              # of its reversal (_unfiled_reversals): the drawer says what they were and that they are not this payment's money
              ev["unfiled_reversals"] = j["unfiled"]
@@ -53,7 +53,7 @@ index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b1
          if accounted and j:
              # what the claims explained, for the drawer: the person sees why the item is less than the trace's difference
              ev["claims_explained_cents"] = accounted
-@@ -2894,6 +2898,60 @@ def _missing_claim(x: dict, cents: int, how: str, back: dict | None = None, firs
+@@ -2894,6 +2898,60 @@
      return m
  
  
@@ -114,7 +114,7 @@ index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b1
  def _voided_charges(conn: sqlite3.Connection, out: dict[str, dict], own: dict, lines_of: dict, procs: dict, who: dict) -> None:
      """The judge read of 11 Dec 2026: a check of many claims EMA posted to the cent but for one claim, whose claim id no EMA
      report holds, so K8 found no EMA claim for it ('no_ema_claim') and the item said "find which claims are missing and
-@@ -3112,7 +3170,8 @@ def payment_shortfalls(conn: sqlite3.Connection, payments: Sequence[dict], taken
+@@ -3112,7 +3170,8 @@
  def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict | None = None,
                       fees: dict[str, int] | None = None, own_checks: dict[str, dict] | None = None,
                       leave: dict[str, set] | None = None, mates: dict[str, set] | None = None,
@@ -124,7 +124,7 @@ index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b1
      """K8 (the review of 2026-12-01: 18 payments EMA had posted, or nobody had to post, were listed to post): each 835
      payment judged claim by claim, never as one sum. EMA's claims map to bills, so the payment's claims are taken bill by
      bill (the claim id less its submission suffix).
-@@ -3151,6 +3210,10 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3151,6 +3210,10 @@
      claims with no EMA claim on file) and 'beyond' (what EMA holds on its claims under the check beyond what all the check's
      835s paid there), for _whole_check; `nets` ({transaction key: {bill: cents}}, _whole_check's) is what of that comes off
      its money to post ('check_takeback').
@@ -135,7 +135,7 @@ index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b1
      Returns {transaction key: {'missing', 'kept', 'paid', 'taken_back', 'under_check', 'elsewhere', 'twice', 'fee', 'copy',
      'bonus', 'credited', 'claims', 'claims_missing', 'unfiled' and 'unfiled_tks' where any, 'missing_claims' and
      'over_claims' where any (_missing_claim), 'own_overs' where any (what of the over claims' excess sits on the lines
-@@ -3162,6 +3225,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3162,6 +3225,8 @@
      if not tks:
          return out
      fees = fees if fees is not None else _trace_fees(conn, tks)
@@ -144,7 +144,7 @@ index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b1
      when = {d["tk"]: str(d.get("paid_on") or "")[:10] for d in diffs}
      who: dict[str, tuple] = {}
      day_of: dict[str, str] = {}
-@@ -3352,7 +3417,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3352,7 +3417,7 @@
          res = {"missing": 0, "kept": 0, "paid": 0, "taken_back": 0, "under_check": 0, "elsewhere": 0, "twice": 0, "fee": 0,
                 "copy": 0, "claims": 0, "claims_missing": 0, "overpaid": 0, "overpaid_on": "", "overpaid_how": [], "offset_self": 0,
                 "bonus": bonus_of.get(tk, 0), "credited": 0, "check_takeback": 0, "held": 0, "any": False, "owed": {},
@@ -153,7 +153,7 @@ index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b1
          here: dict[str, list] = defaultdict(list)       # bill -> what this 835 did there, and what the other 835s of its check
          beside: dict[str, list] = defaultdict(list)     # did (NP2, _part_of_check)
          for m in sorted((mates or {}).get(tk) or ()) + ([tk] if (mates or {}).get(tk) else []):
-@@ -3403,10 +3468,10 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3403,10 +3468,10 @@
              if not rows_of[b] or not bill_pcns.get(b):
                  continue
              ps_b = [p for pcn in sorted(bill_pcns[b]) for p in procs.get(pcn, ())]
@@ -167,7 +167,7 @@ index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b1
                  drop_of[b] = drop
                  res.setdefault("unfiled", []).extend(facts)
                  # those reversals' remittances, when later than this payment (the reading before took them from it), with what
-@@ -3492,6 +3557,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3492,6 +3557,8 @@
                  # another 835 of the check took money back from this very claim, and EMA has not posted that either: only the
                  # rest is to post (_whole_check)
                  net = max(0, min(x["paid"] - part, int(((nets or {}).get(tk) or {}).get(b) or 0)))
@@ -176,7 +176,7 @@ index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b1
              if links and (x["paid"] < 0 or x["word"]):
                  # the payer's later word lowered what this payment left on the claim, or this payment took money back: what
                  # EMA holds from the payer in all must still reach the payer's final word (the review's RIGHT check: EMA
-@@ -3580,6 +3647,7 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3580,6 +3647,7 @@
                              twice += k
                              twice_on = max(twice_on, p[1] or "")
                          break
@@ -184,7 +184,7 @@ index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b1
              if any(q != tk for q in undone.values()):
                  # the payer paid the lines, took them back on a remittance before this one and paid them again here: EMA's
                  # posting of the first payment holds this one as far as EMA has not taken it back too. What EMA holds of
-@@ -3603,6 +3671,11 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3603,6 +3671,11 @@
                  copy += max(0, held)
              el = min(short, max(0, paper))
              cp = min(short - el, copy)
@@ -196,7 +196,7 @@ index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b1
              dup = min(short - el - cp, twice)
              res["elsewhere"] += el
              res["copy"] += cp
-@@ -3634,6 +3707,8 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3634,6 +3707,8 @@
                  out_ = _person_back_out(rows, mine, kept, left) if x["kept_all"] and not x["word"] else None
                  named.append(_missing_claim(x, left, "backed_out" if out_ else "short", out_,
                                              _first_answer(x, procs, who.get(tk) or (None, None)) if out_ else None))
@@ -205,7 +205,7 @@ index 151cd3523b72efa9a27730ebfaca914337173805..dffe7e1672df6caf6fdf8a9de30c86b1
          fee = max(0, int((fees or {}).get(tk) or 0))
          if 0 < res["missing"] <= fee + 100:
              res["fee"] = res["missing"]         # what the payment's own fee took never arrived
-@@ -3658,6 +3733,11 @@ def _claims_unposted(conn: sqlite3.Connection, diffs: list[dict], taken: dict |
+@@ -3658,6 +3733,11 @@
              res["offset_self_facts"] = {"plb": off["plb"], "cas": [list(r[:4]) for r in off["cas"]], "ema": sorted(set(ema_seen)),
                                          "claims_paid": res["paid"], "by": off.get("by") or "cas"}
          out[tk] = res
@@ -221,7 +221,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index b98b405e40c93612dd5e5a50f4fffa00c66eba8b..831628e8b432f090db0f85479e99c9e721115fd3 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -3898,6 +3898,8 @@ def _post_step(f: dict, fx: dict, st: dict):
+@@ -3898,6 +3898,8 @@
      copied = _copied_words(ev) if f.get("signal") == "REMIT_NOT_POSTED" else None
      if copied:
          steps.insert(2, copied)
@@ -230,7 +230,7 @@ index b98b405e40c93612dd5e5a50f4fffa00c66eba8b..831628e8b432f090db0f85479e99c9e7
      outside = _outside_box_words(ev) if f.get("signal") == "REMIT_NOT_POSTED" else None
      if outside:
          steps.insert(2, outside)
-@@ -4065,6 +4067,7 @@ def _named_claims_steps(f: dict, ev: dict, payer: str) -> list[str]:
+@@ -4065,6 +4067,7 @@
      before = _number_before_words(ev)
      if before:
          steps.insert(0, before)
@@ -238,7 +238,7 @@ index b98b405e40c93612dd5e5a50f4fffa00c66eba8b..831628e8b432f090db0f85479e99c9e7
      for words in (_copied_words(ev), _outside_box_words(ev)):
          if words:
              steps.append(words)
-@@ -4112,6 +4115,16 @@ def _copied_words(ev: dict) -> str | None:
+@@ -4112,6 +4115,16 @@
              "remittances, so it is not in this item: do not post it twice.")
  
  
@@ -259,7 +259,7 @@ diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_mor
 index c473edb4c9a29f3c21e3ec48ef379ecc9e670de9..bcda095a36a31cc5cdc40a6ee04adcab252b8391 100644
 --- a/tests/test_detect_unposted_more.py
 +++ b/tests/test_detect_unposted_more.py
-@@ -53,6 +53,8 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+@@ -53,6 +53,8 @@
          takeback read as money posted too much, and hid a payment EMA lacked on another 835 of the check (G1). What EMA
          holds beyond the whole check is read on the claims that hold it (G2). A claim on two versions of one remittance
          under one number was listed on both; it counts once (G3).
@@ -268,7 +268,7 @@ index c473edb4c9a29f3c21e3ec48ef379ecc9e670de9..bcda095a36a31cc5cdc40a6ee04adcab
    C     (the same review) EMA filed one claim of the second payer under the first payer's name, and the name then stood for
          the second payer on its other claims too: the first payer's own posting there hid the second payer's share.
    K8    A claim the payer took back and paid again (often corrected, on one remittance) read as "paid the same lines twice":
-@@ -2460,3 +2462,91 @@ def test_the_first_payers_own_posting_on_paper_never_posts_the_second_payers_sha
+@@ -2460,3 +2462,91 @@
      assert said(store, a) == [] and got(store, b) == [("post_payment", 6000)], (said(store, a), said(store, b))
      ev = json.loads(listed(store, b)[0]["evidence"])
      assert [(m["claim"], m["cents"]) for m in ev["missing_claims"]] == [(F.claim_id(3), 6000)], ev

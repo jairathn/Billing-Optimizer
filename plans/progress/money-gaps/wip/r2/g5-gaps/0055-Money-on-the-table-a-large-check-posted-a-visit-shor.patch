@@ -29,7 +29,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index b68b14cbf1aefe477ab407fa6b22b7f984014ad5..a6af7e8b4c794b26e9a2e3c13438db7bc0802364 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -6951,9 +6951,11 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+@@ -6951,9 +6951,11 @@
      """The checks the 835 payments `tks` came on, each judged whole, as detection's own check of unposted payments (ema_checks
      C4) judges a payment: what the 835's claims under the check's number paid (CLP04, every remittance of that number not
      superseded) against EMA's insurance postings under it (its checks of that number, ema_ledger.check_key, and those C1
@@ -44,7 +44,7 @@ index b68b14cbf1aefe477ab407fa6b22b7f984014ad5..a6af7e8b4c794b26e9a2e3c13438db7b
      (C4's own claim-by-claim reading, ema_checks.payment_shortfalls: taken back since, the payer's newer word, a recoupment
      of another claim, money posted under another number, a payment made twice, the payment's own fee), read for a payment
      whose every bill has an EMA claim on file (the claim-link map C4 reads: without it C4 sees nothing of EMA's side, and
-@@ -6968,7 +6970,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+@@ -6968,7 +6970,7 @@
      'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment with no check number has no
      check."""
      from . import ema_reports as er
@@ -53,7 +53,7 @@ index b68b14cbf1aefe477ab407fa6b22b7f984014ad5..a6af7e8b4c794b26e9a2e3c13438db7b
      from .ema_ledger import check_key
      want = {str(t) for t in tks if t}
      out_tk: dict[str, tuple] = {}
-@@ -7050,9 +7052,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str],
+@@ -7050,9 +7052,10 @@
      for k, ms in members.items():
          p = sum(paid.get(tk, 0) for tk, _d in ms)
          short = p - posted.get(k, 0)
@@ -71,7 +71,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index 32d20ae8fd21e49feb19f75d2d186c0da7f7b9d0..a6002062f3c4d5e24977511e2a4a59ef8c1481bc 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -6,6 +6,8 @@ each fixed in the audit's own rule (never detection's code):
+@@ -6,6 +6,8 @@
  - NP7: a check is one payer's. Its 835s and EMA's money under its number are keyed by the number and the payer group, so a
    number another payer used is another check; an 835 paid before Production's first posting that no EMA check names is
    left out (the audit counts it unchecked), unless another 835 of the check was paid the same day (one check split in two).
@@ -80,7 +80,7 @@ index 32d20ae8fd21e49feb19f75d2d186c0da7f7b9d0..a6002062f3c4d5e24977511e2a4a59ef
  
  Each scenario builds a store with the builders of tests/test_guard_unposted_claims.py (835s written straight into the
  store, EMA's Production and A/R reports read by the real readers and the ledger), runs the real detection, then the weekly
-@@ -358,3 +360,57 @@ def test_np7_emas_check_the_ledger_matched_to_another_payers_835_is_that_payers(
+@@ -358,3 +360,57 @@
      kind.reopen()
      _of, checks = sc._whole_checks(kind.conn, [mine], "2026-08-01")
      assert {k: (v["paid"], v["posted"]) for k, v in checks.items()} == {("PAPER0959", "=testcare health"): (9000, 0)}

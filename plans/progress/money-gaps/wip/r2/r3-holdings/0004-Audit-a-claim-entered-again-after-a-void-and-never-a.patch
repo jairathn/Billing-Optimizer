@@ -35,7 +35,7 @@ diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 7b3e5621cb8bb13ff35420324f1ecb8e9a1aa90f..7944fb38d08c945fd75f5fe30462e72a505d3f01 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -1486,8 +1486,10 @@ dropped.
+@@ -1486,8 +1486,10 @@
  - **Claims never answered.** A line on a claim EMA billed to insurance, with a balance open and no answer in EMA or in
    the 835s, is worth the payer's usual payment less what came in, up to EMA's own amount. Whatever EMA's status says,
    only a voided claim is left out: a claim EMA calls Resolved/Paid or Resolved/Other, with no answer on file and its
@@ -52,7 +52,7 @@ diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
 index 085cdbe69b2a4143326e7a5ef823b3d18f3ddfbd..d4c8f402d1285a163255ae7942f5cfeca3d70160 100644
 --- a/docs/TROUBLESHOOTING.md
 +++ b/docs/TROUBLESHOOTING.md
-@@ -396,11 +396,12 @@ again with a denial counted as that denial; a second payer's denial counted as a
+@@ -396,11 +396,12 @@
  payer's money or the patient's deductible; a second payer's share settling a denial or a takeback only where it
  reaches half of the usual amount on its own; a second lesion denied as the first's copy; a denial read on the payer's
  newest answer, whatever bill or code that answer is under; a claim never answered waited for as long as its item
@@ -74,7 +74,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index d8d5f89007d17bae07ca3b24db2f88d59d0a28de..178f64954829318422f3753b34d126fade5026fa 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -5889,9 +5889,10 @@ ON_TABLE_KINDS = ("collect", "post")
+@@ -5889,9 +5889,10 @@
  # payer gave it, on whatever claim, bill or code (_Answers); the never-answered review's (NA2: a claim EMA calls
  # resolved with no answer and its balance open; NA3: detection's own clock, and a claim rejected before the payer, which
  # waits for no answer; NA10: a remittance line dated by its service period or statement); a second payer's share EMA
@@ -88,7 +88,7 @@ index d8d5f89007d17bae07ca3b24db2f88d59d0a28de..178f64954829318422f3753b34d126fa
  # takes lines out, holds them or counts them apart (AW6a, AW9a, AW10, SP6; one service under two bills counted once; a
  # G2211 EMA wrote off held by the question of the payer its 835 names; takebacks-6; NP8 (3), NP8 (4), NP6b, NP11 and
  # NP12's payment fee; a G2211 detection would not list counted apart; the denials review's DN3, DN4, DN5, DN9, DN10 and
-@@ -5923,10 +5924,11 @@ NEW_RULES_WORDS = {"2": "takebacks, credits, payment fees, checks EMA posted onl
+@@ -5923,10 +5924,11 @@
                          "reaches half of the usual amount on its own; a second lesion denied as the first's copy; a denial "
                          "read on the payer's newest answer, whatever bill or code that answer is under; a claim never "
                          "answered waited for as long as its item waits; a claim EMA calls resolved with no answer and a "
@@ -104,7 +104,7 @@ index d8d5f89007d17bae07ca3b24db2f88d59d0a28de..178f64954829318422f3753b34d126fa
  AUDIT_LISTS = ("gap", "wasted", "listed", "held", "past_window")
  PAST_RECENT_DAYS = 90               # a line past its window closed within these days is listed (selfcheck_audit_items)
  PAST_FIGURES = ("n", "cents", "recent_n", "recent_cents", "unsized_n", "unsized_charge_cents", "recent_unsized_n",
-@@ -8982,10 +8984,36 @@ def _not_sent_listed(today: str, day: Any, word: Any, first: Any) -> bool:
+@@ -8982,10 +8984,36 @@
      return age is not None and age >= (INVALID_DAYS if str(word or "").strip().lower() == "invalid" else NOT_SENT_DAYS)
  
  
@@ -142,7 +142,7 @@ index d8d5f89007d17bae07ca3b24db2f88d59d0a28de..178f64954829318422f3753b34d126fa
      bill that went out, by its newest send, ema_checks.sent_due; a claim EMA alone knows, by its first charge,
      ema_checks.g8_due), up to the last day its item
      is worked, as detection dates that item (ema_checks.never_answered_dates, G8's own call, from the line's date of
-@@ -9013,12 +9041,16 @@ def _cov_unanswered(facts: _Facts, idx: dict) -> list[dict]:
+@@ -9013,12 +9041,16 @@
      groups = (turn.get("groups") or {}) if isinstance(turn, dict) else {}
      out, found = [], []
      for key, e in facts.ema.items():

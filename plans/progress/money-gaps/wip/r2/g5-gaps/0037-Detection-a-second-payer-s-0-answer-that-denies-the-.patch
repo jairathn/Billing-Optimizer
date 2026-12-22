@@ -45,7 +45,7 @@ diff --git a/remitwatch/archive_rules.py b/remitwatch/archive_rules.py
 index 40cec024e3f02609fcb950512a5834a4c75bf243..68e9defd72461f4d2334be620618e47ea1a73033 100644
 --- a/remitwatch/archive_rules.py
 +++ b/remitwatch/archive_rules.py
-@@ -1271,7 +1271,9 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
+@@ -1271,7 +1271,9 @@
      the patient since (a secondary's payment or cost share; the denying payer's own payment on another line of the same
      service counts too), for the item's units of what the primary paid. Nothing left: 'done'. Something left: that is all
      the denial is about (a Medicaid crossover denied for enrollment, a Medigap's denial), and the item stays to work at
@@ -56,7 +56,7 @@ index 40cec024e3f02609fcb950512a5834a4c75bf243..68e9defd72461f4d2334be620618e47e
      it is sent again as a secondary claim with the primary's payment. Where it says the patient or the claim is not its
      at all (B11, 109, 27, N418, ...) and no other plan answered the service, no payer owes the share: the patient's
      share is billed as usual ('done', the share kept as information); another plan that answered gets it as secondary.
-@@ -1363,6 +1365,12 @@ def other_payer_paid_first(conn: sqlite3.Connection, items: Iterable[Mapping], *
+@@ -1363,6 +1365,12 @@
                       "Fix what it asks and send it as a secondary claim, or bill the patient where the plan allows it (never a Medicaid member).")
          else:
              hint += f": this denial by {who} is another payer's answer, not a denial to appeal. Nothing is left to collect from a payer."
@@ -73,7 +73,7 @@ diff --git a/remitwatch/detect.py b/remitwatch/detect.py
 index df25449dd002cd147ff841ea52a76039482a94dd..5cc21ecd836a739faa16ad09ba30c6fe7c9e1d89 100644
 --- a/remitwatch/detect.py
 +++ b/remitwatch/detect.py
-@@ -187,6 +187,8 @@ DUP_CARCS = {"18", "B13"}
+@@ -187,6 +187,8 @@
  # CARC 22 (covered by another payer) and 23 (the prior payer's adjudication) on an answer: processed after another payer's
  # answer, whatever claim status it reports (fx-ledger-r1-3; states.AFTER_OTHER_CARCS)
  AFTER_OTHER_CARCS = frozenset({"22", "23"})
@@ -82,7 +82,7 @@ index df25449dd002cd147ff841ea52a76039482a94dd..5cc21ecd836a739faa16ad09ba30c6fe
  CONTRACT_REMARKS = {"N381"}         # "consult our contractual agreement": a CO-45 the contract explains, not a denial
  PAIR_ORDER_MIN, PAIR_ORDER_SHARE = 5, 0.8   # a payer's own ranking of two procedures: claims needed, share ranked first
  IGNORE_CARCS = {"45", "253", "144", "23", "94", "187", "59", "131", "237", "A2", "P1", "W1", "3", "2", "1"}
-@@ -1812,6 +1814,8 @@ class Detector:
+@@ -1812,6 +1814,8 @@
          # event, the line): a denial's later payment that did not settle it (later_payment's `denied`; _note_paid_short lists
          # the rest)
          self.paid_short: dict[str, tuple] = {}
@@ -91,7 +91,7 @@ index df25449dd002cd147ff841ea52a76039482a94dd..5cc21ecd836a739faa16ad09ba30c6fe
          # the whole-charge CO-45 lines whose only answer elsewhere was a payment taken back since: their item carries the
          # takeback (_settle_co45_candidates, _taken_back_items: TB7)
          self.co45_after_takeback: set[str] = set()
-@@ -7066,11 +7070,16 @@ class Detector:
+@@ -7066,11 +7070,16 @@
                          stakes.retire(self, _fid("CODE_CHANGED", l["line_key"]), "code_change_nothing_short", 0)
                      continue
  
@@ -110,7 +110,7 @@ index df25449dd002cd147ff841ea52a76039482a94dd..5cc21ecd836a739faa16ad09ba30c6fe
                  exp, basis = self.expected_allowed(l, code)
                  if stakes.modifier_question(carcs, rarcs, mods):
                      # guard JLM (K19): CO-16 N657 on a visit with 24 or 57 is a modifier question on a procedure day (resend
-@@ -7109,8 +7118,9 @@ class Detector:
+@@ -7109,8 +7118,9 @@
                      continue
                  self.__dict__.setdefault("_co45_cands", []).append((l, rarc))
                  continue
@@ -122,7 +122,7 @@ index df25449dd002cd147ff841ea52a76039482a94dd..5cc21ecd836a739faa16ad09ba30c6fe
                      and (l.get("charge_cents") or 0) > 0 and top:
                  cat = code_category(code)
                  if code == "99024" or (code == "G2211" and not self._g2211_correctable(l, top)) \
-@@ -7119,9 +7129,18 @@ class Detector:
+@@ -7119,9 +7129,18 @@
                  # each unit billed is a service of its own (a second Mohs stage, a third specimen): the denial is of all of
                  # them, each at the payer's rate for the part billed, never above the charge (T-C7); a payment the payer took
                  # back before this answer, or Medicare's share once another payer paid the coinsurance, is what it is worth
@@ -143,7 +143,7 @@ index df25449dd002cd147ff841ea52a76039482a94dd..5cc21ecd836a739faa16ad09ba30c6fe
                  emit = self._emit
                  self._emit = lambda *a, **k: emit(*a, **dict(k, resolved_by=later))  # noqa: E731
                  if top in FORWARD_CARCS:
-@@ -7422,6 +7441,7 @@ class Detector:
+@@ -7422,6 +7441,7 @@
          self._settle_unpaid_lines()
          self._emit_rests()
          self._note_paid_short()         # a denial's later payment that did not settle it: listed for the rest (DN2, AW7b)
@@ -151,7 +151,7 @@ index df25449dd002cd147ff841ea52a76039482a94dd..5cc21ecd836a739faa16ad09ba30c6fe
          self.__dict__.pop("_svc_by_payer", None)       # (_svc_index: no rule reads it after the line rules)
  
      def _emit_rests(self) -> None:
-@@ -7681,6 +7701,107 @@ class Detector:
+@@ -7681,6 +7701,107 @@
                               f"the claim on to this payer: this CO-45 follows that answer, which is the one to work. Kept listed because a "
                               "person worked it.")
  
@@ -263,7 +263,7 @@ diff --git a/remitwatch/story.py b/remitwatch/story.py
 index 7dbede5a327ccc0ee0e91f61f1acc94df9e2b92e..2948576da899fd0256d3c28642c8f0be059caa84 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -3943,12 +3943,17 @@ def _expected(f: dict, fx: dict, story: dict | None = None) -> tuple[int, str |
+@@ -3943,12 +3943,17 @@
      """What working the item is worth, with the basis of the figure (orchestrator decision 5): its shortfall (a $0 shortfall
      is worth $0), else its expected amount; never more than the charge, never more than the payer's own allowed amount when
      its remittance shows one (the charge less its contractual reduction), and for a denial only EMA saw, never more than
@@ -286,7 +286,7 @@ diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money
 index ceefe713a59f34cb4562f6f8af8efc832fa9e02e..af0c7447e141c824ed8d23e3eeee78839710c912 100644
 --- a/tests/test_detect_more_money_gaps.py
 +++ b/tests/test_detect_more_money_gaps.py
-@@ -18,6 +18,12 @@ held.
+@@ -18,6 +18,12 @@
    the payer's re-adjudication, which left this one on no list: its own denial is now read by the rule for lines paid
    nothing. A token charge under $20, a line paid something or put on the patient's share, a B13 on the line or on the
    claim, and a visit the payer paid before stay as they were.
@@ -299,7 +299,7 @@ index ceefe713a59f34cb4562f6f8af8efc832fa9e02e..af0c7447e141c824ed8d23e3eeee7883
  
  Invented data only: claim ids ZZ00T....C..., the payers TESTCARE HEALTH, OTHERPLAN HEALTH and the 835 builder's ANTHEM,
  invented patients, amounts and dates.
-@@ -36,7 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+@@ -36,7 +42,7 @@
  from remitwatch import selfcheck as sc  # noqa: E402
  from remitwatch.detect import Detector  # noqa: E402
  from tests.test_audit_money_rules import _env, kind  # noqa: E402,F401  (the three store kinds, the clean environment)
@@ -308,7 +308,7 @@ index ceefe713a59f34cb4562f6f8af8efc832fa9e02e..af0c7447e141c824ed8d23e3eeee7883
  
  SVC = "2026-09-10"                  # the date of service of the denied visit
  TC = dict(payer="TESTCARE HEALTH", payer_id="TC001")
-@@ -822,3 +828,251 @@ def test_what_the_code_change_rule_lets_fall_through(kind):
+@@ -822,3 +828,251 @@
      assert det._restated_beside(l, adj + [("CO", "B13", 100)], 0, 0) is False   # it restates itself
      assert det._restated_beside(dict(l, charge_cents=1999), adj, 0, 0) is False  # a token piece under $20
      assert det._restated_beside(dict(l, charge_cents=2000), adj, 0, 0) is True   # $20 is no token

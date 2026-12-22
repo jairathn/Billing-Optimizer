@@ -17,7 +17,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index 6f615486f055f62b3a0a3612e04782af282b05ff..23000348a8cb21fd5c42fb2296f3d6c3f77e6e2f 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7516,25 +7516,24 @@ def _cov_takebacks(facts: _Facts, idx: dict) -> list[dict]:
+@@ -7516,25 +7516,24 @@
      an answer that stands and denies the service, is the denial rule's line when that rule counted it sized by a usual
      amount (its window, its reading of EMA, the denial's items; detection makes no TAKEBACK beside the new answer), and
      one answered again onto the patient (PR-204, PR-96) is the patient's, counted apart (TB10: _redenied). Else worth

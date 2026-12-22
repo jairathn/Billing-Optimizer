@@ -37,7 +37,7 @@ diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
 index d141aeed11ed532c2a422fe45bb7ad392233e825..0205ff5776f1655ae9b8ca7c4392d1936b1f8ed9 100644
 --- a/remitwatch/selfcheck.py
 +++ b/remitwatch/selfcheck.py
-@@ -7113,7 +7113,10 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7113,7 +7113,10 @@
      the bill-by-bill comparison has already netted the payer's own takebacks). A check whose payment has no such link is
      capped at what it is short by less the money the payer added to the payment's own lines and kept back on the same
      remittance (_own_recoveries, NP11: C4's P4, as its claim-by-claim reading nets it): EMA's posting of the deposit is
@@ -49,7 +49,7 @@ index d141aeed11ed532c2a422fe45bb7ad392233e825..0205ff5776f1655ae9b8ca7c4392d193
      EMA's checks are keyed by the check's number and the payer group (ema_reports' groups for the 835's payer name and
      for EMA's, compared by company where the two can spell a product apart: ema_checks._family), so a number another
      payer used is another check; EMA's money under the number goes to the 835 the ledger matched it to (its trace_key,
-@@ -7127,7 +7130,7 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7127,7 +7130,7 @@
      'short' (what it is short by), 'cap' (what can be money to post), 'full'}}); a payment with no check number has no
      check."""
      from . import ema_reports as er
@@ -58,7 +58,7 @@ index d141aeed11ed532c2a422fe45bb7ad392233e825..0205ff5776f1655ae9b8ca7c4392d193
      from .ema_ledger import check_key
      want = {str(t) for t in tks if t}
      out_tk: dict[str, tuple] = {}
-@@ -7255,18 +7258,33 @@ def _whole_checks(conn: sqlite3.Connection, tks: Iterable[str], lo: str | None =
+@@ -7255,18 +7258,33 @@
              _caught(exc, "whole_check")
              missing = {}
      own: dict[str, int] = {}
@@ -97,7 +97,7 @@ diff --git a/tests/test_audit_unposted_more.py b/tests/test_audit_unposted_more.
 index 51701b5ea719464b012369fbc0d510122d68a8a1..67a66fc792076cde2f2eed2d9c5d6aa0b333d123 100644
 --- a/tests/test_audit_unposted_more.py
 +++ b/tests/test_audit_unposted_more.py
-@@ -10,6 +10,8 @@ each fixed in the audit's own rule (never detection's code):
+@@ -10,6 +10,8 @@
    be told.
  - NP12: a check is posted in full only within $1 (or over), never within C4's 0.5% share: a large check's short line goes
    to the posted-elsewhere note only up to what EMA posted over the 835 on the check's other bills; the rest stays a line.
@@ -106,7 +106,7 @@ index 51701b5ea719464b012369fbc0d510122d68a8a1..67a66fc792076cde2f2eed2d9c5d6aa0
  - NP-L (the line lookup): a line of money to post is listed and named only by an item that asks someone to post it (the
    payment's REMIT_NOT_POSTED item, or one of that kind on the service); an item of another kind on the service neither
    lists it nor is named by its gap, and a person's decision on the service still holds it.
-@@ -500,6 +502,59 @@ def test_np12_the_payments_own_fee_explains_what_the_big_check_is_short_by(world
+@@ -500,6 +502,59 @@
      assert o["gaps"] == [] and not moved(o)[0] and o["row"].get("explained_cents") == 4000
  
  
