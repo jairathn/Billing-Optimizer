@@ -1,514 +1,767 @@
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
-index 5479285c9909b8eec825f7ba7c8d311696e90f21..cf9f6895dc7c96fdd3716a3aead4996f20bc7c3e 100644
+index 8bd4284b4f6b6030edff992d0356ef070b436ea6..9b61ad192792bfcc89ea2e34be557e54a52423ab 100644
 --- a/docs/OPERATIONS.md
 +++ b/docs/OPERATIONS.md
-@@ -801,7 +801,11 @@ closes it as a person's decision in EMA, not the owner's policy. The keywords de
- state a fact about the payer ("no appeal rights", "not appealable"), work not done yet ("not yet appealed", "for now"), or
- work written beside them ("no appeal rights, resubmit corrected claim") keep the item on Work now for a person to read;
- its row then says "Decide by" its last day, never "Appeal by". Its What to do, in the item, the export and Ask alike, says
--to confirm the decision and Let go with that reason, or appeal by that day.
-+to confirm the decision and Let go with that reason, or else what can still go and by when: appeal by that day (or send
-+the corrected claim, where that is what fixes the denial). Once the payer's window to appeal has closed and only its
-+corrected-claim limit is open, it says to send a corrected claim by that limit and when the window to appeal closed, never
-+to appeal, and its kind of work is "Fix and resubmit"; the item then lists what the corrected claim changes. The other
-+way round, past a corrected-claim limit, it says to dispute the payer's answer by the end of that window.
- Where the AI reads the notes, it can keep such a note on Work now (when it reads more in it), never take one off on its
- own reading. A note read before Dec 3, 2026 is read by a person first, until the next A/R reads it again. Reopen in its
- panel puts it back as To do; a payer's answer, a send of the claim or a newer note brings it back by itself. An item's
-diff --git a/remitwatch/api.py b/remitwatch/api.py
-index 3cc392282a0aa76a8a7bd86133393f0b0a895318..6b561ea55c86d8e498f73c048eca84d15ff0aa18 100644
---- a/remitwatch/api.py
-+++ b/remitwatch/api.py
-@@ -2132,16 +2132,17 @@ def file_by_day(r: dict, today: str, own: str | None = None) -> str | None:
-     that date in its Due column; its File by stays the day to file by (the merge review of 14 Dec 2026, C). An item past
-     its own date and the payer's own limit, open only under a later window (states' open_late), by
-     that window's last day; let go by the owner's skin substitute policy, the last day still open; else our target while it
--    is open, then the payer's own limit while it is open (the last chance), then a later window the run named (closes_on)
-+    is open, then the payer's own limit for the item's own request while it is open (the last chance: states.row_legal, on
-+    a row read whole too, whose column may keep another request's limit), then a later window the run named (closes_on)
-     while it is open, whatever rule keeps the item in Work now (a person's Started, a follow-up with nothing sent:
-     states.LATE_KIND_RULES); once every window has closed, the last of them. The export dated a row by its later window
-     under open_late alone, so after a person's Started its File by fell back to the target that had passed while the row,
-     Ask and Today's counts said the later window's last day (the review of the merge, 14 Dec 2026, N1)."""
-     def day(x: Any) -> str | None:
-         return str(x)[:10] if x else None
--    own_day, legal, closes, late = day(own) or day(r.get("appeal_deadline")), day(r.get("legal_deadline")), \
--        day(r.get("closes_on")), day(r.get("late_until"))
--    from .states import SKIN_RULE
-+    from .states import SKIN_RULE, row_legal
-+    own_day, legal, closes, late = day(own) or day(r.get("appeal_deadline")), day(row_legal(r)), day(r.get("closes_on")), \
-+        day(r.get("late_until"))
-     if r.get("state_rule") == "open_late" and (late or closes):
-         return closes or late
-     if r.get("state_rule") == SKIN_RULE:
-@@ -2200,7 +2201,7 @@ def _worklist_csv(data: list[dict], deadline: str | None, w: str, params: list)
-             # what is due now under a follow-up or a check first (insights.due_now), never its first problem's step; else the
-             # step its evidence decides (a step that rests on it reads it, as the drawer does)
-             again = due_now(r.get("signal"), r.get("actionable"), r.get("carc"), r.get("state_rule"), r.get("state_basis"),
--                            state=r.get("work_state"), by=file_by(r))
-+                            state=r.get("work_state"), item=r, today=today)
-             row = [file_by(r) or "", kind, label,
-                    again or next_step(dict(r, evidence=evidence[r["finding_id"]]) if r["finding_id"] in evidence else r) or nxt, r.get("payer_group"), code, r.get("skin_kind") or "", SERVICE_ROW_WORDS[r.get("service_family") or "unlabeled"],
-                    r.get(FLAGS_CSV_COLUMN) or "", r.get("service_date"), r.get("patient_control_number")] \
-@@ -2401,7 +2402,7 @@ def finding_page(finding_id: str, story: int = Query(0, ge=0, le=1), _: str = De
-     # signal's step: under a follow-up or a check first, what is due now, as the export and Ask say it (insights.due_now)
-     from .insights import due_now
-     f["next_step"] = due_now(f.get("signal"), f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"),
--                             state=f.get("work_state"), by=file_by_day(f, _day(0))) or f.get("next_step")
-+                             state=f.get("work_state"), item=f, today=_day(0)) or f.get("next_step")
-     _with_flags([f])                    # its red boxes at the top of the panel, its one press, its chance (remitwatch.flags)
-     # "Already worked or paid?" (remitwatch.mistakes): the report in force with its words and "Put it back on the list"; on an
-     # item still on a list, whether it can be reported and the hint of a similar item a person reported
-diff --git a/remitwatch/ask_items.py b/remitwatch/ask_items.py
-index 3807c9baf90bfc83f1ac477b110d288253e38a18..560fda22751fc2fcdc19d2a5340d07348a5291d5 100644
---- a/remitwatch/ask_items.py
-+++ b/remitwatch/ask_items.py
-@@ -362,7 +362,7 @@ def _work_kind(f: dict) -> dict:
+@@ -708,7 +708,9 @@ closed windows before that day passes. With two later windows, the row shows the
+ nearer window beside it ("Act by Mar 20, late, in 60 days; correct by Dec 18 first"). The item's panel and the Write-off
+ policy page name the same days as the row. The payer's limit they show is the last day of the item's own request (the
+ appeal, or the corrected claim), never another request's later limit; once that day has passed they show the later window
+-that is still open, and never say the filing window closed before the last one has.
++that is still open, and never say the filing window closed before the last one has. The line under "Why" and Ask's answer
++say the same: which request can no longer go, what can still go and until when. That holds after a person pressed Started,
++and where a billing note has to be read first.
  
- def _base(f: dict, secrets: tuple) -> dict:
-     """The fields every answer about an item carries."""
--    from .api import SERVICE_ROW_WORDS, file_by_day
-+    from .api import SERVICE_ROW_WORDS
-     from .insights import SIGNAL_LABELS, STATUS_LABELS, due_now
-     from .runtime import practice_today
-     from .states import LABELS
-@@ -374,8 +374,8 @@ def _base(f: dict, secrets: tuple) -> dict:
-     # the export and the item's What to do box say it (appeals.next_step: a dispute past a corrected claim's limit, a
-     # corrected claim past the window to appeal, a Medicare route; the review of 14 Dec 2026, L2), else its signal's step
-     from .appeals import next_step
--    again = due_now(sig, f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"), state=ws,
--                    by=file_by_day(f, practice_today()))
-+    again = due_now(sig, f.get("actionable"), f.get("carc"), f.get("state_rule"), f.get("state_basis"), state=ws, item=f,
-+                    today=practice_today())
-     step = None if again else next_step(f)
-     return {
-         "id": f.get("finding_id"), "type": sig, "what_happened": said[0] if said else None,
-diff --git a/remitwatch/insights.py b/remitwatch/insights.py
-index cbda53375067bb19170d65dbb0364a984410a165..783149ce27bfce9a812dfab53051a5ee5fae1a1f 100644
---- a/remitwatch/insights.py
-+++ b/remitwatch/insights.py
-@@ -239,29 +239,87 @@ def work_type(signal: str | None, actionable: str | None, carc: str | None = Non
-     return own
+ ### The flags and the likeliest wins (the owner's orders of Dec 8, 2026)
  
+diff --git a/remitwatch/api_chat.py b/remitwatch/api_chat.py
+index 2dc0a311a1a310b4ba117f05abf5b0140aeaaf11..0901ac88389738692c9bf8d77f15b39ff1476a60 100644
+--- a/remitwatch/api_chat.py
++++ b/remitwatch/api_chat.py
+@@ -522,7 +522,10 @@ def due_words(f: dict) -> Optional[str]:
+         return "Act by the payer's own limit: " + ("last day" if m == 0 else f"{m} day{'s' if m != 1 else ''} left") + ", last chance"
+     k = _days_left(closes) if closes and str(closes) > str(own) else None
+     if k is not None and k >= 0:
+-        return "Act by: late, " + ("last day" if k == 0 else _when_words(k))
++        # the later window's own verb where the run stored it for that day (a person's Started keeps it), as under open_late;
++        # "Act by" where it has not named one, or where a person confirms a decision (the row's "Decide by")
++        named = f.get("late_until") == closes and f.get("state_rule") != "decided_no_appeal"
++        return f"{(LATE_VERB.get(f.get('late_kind') or '') if named else None) or 'Act by'}: late, " + ("last day" if k == 0 else _when_words(k))
+     shut = max((d for d in (legal, closes) if d and str(d) > str(own)), default=own)
+     return f"Window closed {-(_days_left(shut) or 0)} days ago"
  
--def decided_no_appeal_step(basis: str | None, by: str | None) -> str:
-+# The words of the work a later window takes, in a decision's sentence (decided_no_appeal_step), by the window's kind
-+# (states.windows' process, findings.late_kind)
-+LATE_REQUEST = {"corrected": "send a corrected claim", "appeal": "dispute the payer's answer",
-+                "reopening": "ask Medicare for a reopening (a clerical error only)"}
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 2b5b583276044d648e421c1861c3199ee388b29c..af2e2adc64167f545867de7c377510ef44338139 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -92,7 +92,7 @@ import sqlite3
+ from array import array
+ from bisect import bisect_left, bisect_right
+ from collections import Counter, defaultdict
+-from contextlib import contextmanager
++from contextlib import contextmanager, nullcontext
+ from datetime import date, datetime, timedelta, timezone
+ 
+ from .codes import (ADD_ON_CODES, AGREEMENT_FILING_NOTE, DRUG_RE, EM_CODES, EM_LEVEL, GLOBAL_DAYS, MEDICARE_SAME_DAY_EM, MPPR_CODES,
+@@ -3802,6 +3802,14 @@ class Detector:
+         finally:
+             self._sizing_denial = was
+ 
++    def _change_sizing(self, allowed: int):
++        """The rates a line answered under another code, or at a lower level than was billed, is sized by: the payer allowed
++        nothing for it, so it is worth what a denial of the billed code is (denial_sizing); it allowed something, so it is
++        judged as a paid line. Sized outside it, a biopsy answered under another code at $0 was listed at $200.00, the
++        highest of five amounts the payer allowed once each, beside the same code's plain denial at their middle, $70.00
++        (the gate review, r1left-7)."""
++        return nullcontext() if allowed else self.denial_sizing()
 +
-+
-+def _own_request(item: dict) -> tuple[str, str, str]:
-+    """An item's own request in the words that end "if not, ...": (what to do, its kind among states.windows' processes,
-+    what its own last day closed). An appeal, or what takes its place: a corrected claim where one fixes the denial, a
-+    corrected or new claim to a payer that takes no appeal (Kentucky Medicaid), the reopening or the new claim a Medicare
-+    Part B denial is dated by (it takes no corrected claims), and the claim itself, or the bill, where no answer was given."""
-+    from .appeals import _medicare_route
-+    from .states import CLAIM_SIGNALS, no_appeal
-+    sig = item.get("signal")
-+    if SIGNAL_WORK.get(sig or "") == "chase":
-+        return "ask the payer where it stands", "first_filing", "its filing limit passed"
-+    if sig in CLAIM_SIGNALS:
-+        return "send the claim", "first_filing", "its filing limit passed"
-+    if SIGNAL_WORK.get(sig or "") == "bill":
-+        return "bill the second payer", "first_filing", "its filing limit passed"
-+    if no_appeal(item):
-+        return "send a corrected or new claim", "corrected", "the limit for a corrected or new claim passed"
-+    if item.get("actionable") == "correct_and_resubmit":
-+        route = _medicare_route(item) if item.get("payer_kind") == "medicare" else None
-+        if route == "reopening":
-+            return "ask Medicare for a reopening", "reopening", "the year to ask for a reopening ended"
-+        if route == "new_claim":
-+            return "send a new claim", "corrected", "the limit to send a new claim passed"
-+        if route is None:
-+            return "send the corrected claim", "corrected", "the limit for a corrected claim passed"
-+    return "appeal", "appeal", "the window to appeal closed"
-+
-+
-+def decided_no_appeal_step(item: dict, today: str) -> str:
-     """What to do on a decision not to appeal that EMA's billing note records beside other work, in Work now (states'
--    decided_no_appeal): confirm the decision and Let go, or appeal by the day. The drawer's sentence (story's decide step),
--    which the export, Ask and the item's What to do box say too (the release review's story_export-3)."""
--    from .states import day
--    return (f"{str(basis or '').strip().rstrip('.')}. If that decision stands, Let go with that reason; if not, appeal"
--            + (f" by {day(by)}." if by else " it."))
-+    decided_no_appeal): confirm the decision and Let go, or do the work that can still go, by its own day. One sentence,
-+    worked out from the item's own windows, for the drawer (story's decide step), the export, Ask and the item's What to do
-+    box (the release review's story_export-3): the item's own request (_own_request) by our target while it is open, then by
-+    its own last day (states.row_legal), and past that the later window still open, with the one that closed. It said to
-+    appeal by whatever day the row was dated by: Kentucky's Anthem Medicaid takes a corrected claim for months after its
-+    window to appeal closed, so a biller read "appeal by Apr 1, 2027" where the appeal closed on Sep 12 and only a corrected
-+    claim could still go (the gate review, r1left-3). A row older than the day its own limit passed names no later window
-+    yet: its last day, and what closed."""
-+    from .appeals import UNCONFIRMED_LIMIT_NEXT, limit_unconfirmed
-+    from .states import day, row_legal
-+    target, legal, closes, until = (str(x)[:10] if x else None for x in (item.get("appeal_deadline"), row_legal(item),
-+                                                                        item.get("closes_on"), item.get("late_until")))
-+    lead = f"{str(item.get('state_basis') or '').strip().rstrip('.')}. If that decision stands, Let go with that reason; if not, "
-+    act, process, shut = _own_request(item)
-+    if not target:
-+        return lead + ("appeal it." if act == "appeal" else f"{act}.")
-+    own = next((d for d in (target, legal) if d and d >= today), None)
-+    if own:
-+        return f"{lead}{act} by {day(own)}."
-+    passed = max(d for d in (target, legal) if d)
-+    late = item.get("late_kind") if until and until >= today else None
-+    by = until if late else closes if closes and closes >= today else None
-+    if not by:
-+        return f"{lead}nothing can be sent any more: its last window closed on {day(max(d for d in (passed, closes) if d))}."
-+    if late == process:
-+        return f"{lead}{act} by {day(by)}."
-+    # (a corrected-claim limit RemitWatch only estimates is said so, as every other place says it: appeals.limit_unconfirmed)
-+    check = f" {UNCONFIRMED_LIMIT_NEXT}" if late == "appeal" and process == "corrected" and limit_unconfirmed(item) else ""
-+    return f"{lead}{LATE_REQUEST.get(late or '', 'act')} by {day(by)}: {shut} on {day(passed)}.{check}"
- 
- 
- def due_now(signal: str | None, actionable: str | None, carc: str | None, rule: str | None, basis: str | None,
--            state: str | None = None, by: str | None = None) -> str | None:
-+            state: str | None = None, item: dict | None = None, today: str | None = None) -> str | None:
-     """What to do on an item the lists call a follow-up or a check first (states.WORK_AGAIN, under the kind work_type names
-     for it): its state's own words, which say what happened and what is due now (its row shows them on hover, and its
-     panel's next step starts from them), else that kind's short words. None for any other item: its signal's step says
-     what to do (SIGNAL_LABELS), and a claim no payer ever answered keeps "Chase the payer" and its step. The Worklist's
-     export, Ask's item and the item's What to do box say these words, never the first step of the item's first problem
-     (the review of 11 Dec 2026: a second payer a person billed six weeks ago read "Send the claim to the second payer").
--    A decision not to appeal in Work now (`state`) says to confirm it or appeal by `by`, the day its row shows
--    (decided_no_appeal_step): its signal's step was the appeal alone, so a biller working from the export or Ask appealed
--    a claim a person had decided not to appeal (the release review's story_export-3)."""
--    from .states import WORK_AGAIN
-+    A decision not to appeal in Work now (`state`) says to confirm it, or what can still go and by when, read from its row
-+    (`item`) on the practice's day (`today`; decided_no_appeal_step): its signal's step was the appeal alone, so a biller
-+    working from the export or Ask appealed a claim a person had decided not to appeal (the release review's
-+    story_export-3)."""
-+    from .states import WORK_AGAIN, _today
-     if rule == "decided_no_appeal" and state == "work_now":
--        return decided_no_appeal_step(basis, by)
-+        return decided_no_appeal_step(dict(item or {}, state_basis=basis), _today(today))
-     kind = WORK_AGAIN.get(rule or "")
-     if not kind or work_type(signal, actionable, carc, rule) != kind:
+     def _record(self, key: tuple) -> dict | None:
+         """The payer's rate record for a key as the reader at hand reads one: where a denial is sized (denial_sizing), a usual
+         rate only (_usual_record); where a paid line is judged, any record (five lines or more: full_rate), whose readers
+@@ -7840,7 +7848,8 @@ class Detector:
+                                id_signal="DOWNCODE_SVC06")
+                     continue
+                 if is_downcode(orig, code):
+-                    exp, basis = self.downcode_expected(l, orig, code, allowed)
++                    with self._change_sizing(allowed):
++                        exp, basis = self.downcode_expected(l, orig, code, allowed)
+                     short = (exp - allowed) if exp else None
+                     ev = {"basis": basis, "original_modifiers": l.get("original_modifiers"), "claim_status": status}
+                     if level_flag:
+@@ -7849,7 +7858,8 @@ class Detector:
+                                f"Billed {orig}, paid as {code} ({l['payer_group']})", l, exp, short, top, rarc, ev,
+                                resolved_by=self.later_payment(l, orig, expected=exp))
+                 else:
+-                    exp, basis = self.expected_allowed(l, orig)
++                    with self._change_sizing(allowed):
++                        exp, basis = self.expected_allowed(l, orig)
+                     short = (exp - allowed) if exp else None
+                     if short and short > 100:
+                         # a line answered under another code and paid nothing is settled, as a downcode is, by the billed
+@@ -7875,7 +7885,8 @@ class Detector:
+                 # the claim file or EMA shows a higher level was billed and the remit does not admit to a change
+                 hb = self.billed_higher(l, code)
+                 if hb:
+-                    exp, basis = self.downcode_expected(l, hb[0], code, allowed)
++                    with self._change_sizing(allowed):
++                        exp, basis = self.downcode_expected(l, hb[0], code, allowed)
+                     short = (exp - allowed) if exp else None
+                     self._emit("DOWNCODE_VS_BILLED", "downcoding", "high", "appeal",
+                                f"Billed {hb[0]} per the {hb[1]}, remit shows {code} with no code change reported ({l['payer_group']})",
+@@ -7884,7 +7895,8 @@ class Detector:
+                     continue
+                 implied = self.fees.implied_original(l["year"], code, l.get("charge_cents"))
+                 if implied:
+-                    exp, basis = self.downcode_expected(l, implied, code, allowed)
++                    with self._change_sizing(allowed):
++                        exp, basis = self.downcode_expected(l, implied, code, allowed)
+                     short = (exp - allowed) if exp else None
+                     self._emit("DOWNCODE_CHARGE", "downcoding", "high", "appeal",
+                                f"Charge matches the {implied} fee but paid as {code} ({l['payer_group']})", l, exp, short, top, rarc,
+diff --git a/remitwatch/selfcheck.py b/remitwatch/selfcheck.py
+index 784d10c96bf685ad5bca791e3887b430bc13fc41..841fc96c9b75d669684b3004781273b4f09d7800 100644
+--- a/remitwatch/selfcheck.py
++++ b/remitwatch/selfcheck.py
+@@ -10110,20 +10110,26 @@ def medicaid_nothing_owed(conn: sqlite3.Connection) -> dict | None:
+     the Data tab's panel counts them with their dollars (the shares those claims carry) as claims kept for that check (the
+     review of 11 Dec 2026, F5, and the second review's R2-3). Read from the items as their states left them, the ones on
+     Work now that no person closed since: detection counted each claim as it emitted it, before its state was decided, so a
+-    claim a person let go, or one expired or decided, stayed counted (the release review's patient-2). {'n', 'cents'}, or
+-    None when there is none. The dashboard's copy holds the items, so it shows the same."""
++    claim a person let go, or one expired or decided, stayed counted (the release review's patient-2). A status a person set
++    since the newest run decides the item until the next one, as every list reads it (api._state_expr): a claim marked Sent
++    is waiting, off Work now and off this count at once, and one started or reopened is back on both (the gate review,
++    r1left-10). {'n', 'cents'}, or None when there is none. The dashboard's copy holds the items, so it shows the same."""
+     cols = _findings_ok(conn)
+     if not {"work_state", "evidence", "status"} <= cols:
          return None
-diff --git a/remitwatch/states.py b/remitwatch/states.py
-index fc74ed45040ebbe745b84016755e85e6c1a992ce..40f8c509b1d863376c373e48ce67544462cfab8a 100644
---- a/remitwatch/states.py
-+++ b/remitwatch/states.py
-@@ -6669,7 +6669,12 @@ def paid_as_billed(f: dict) -> dict | None:
- # appeals.late_fix and late_dispute, api._letter_kind, today.js signalKindFor through the brief's late_kind_rules). The
- # review of 14 Dec 2026 (M1): a person's Started past a corrected claim's limit kept the dispute in its step, while its
- # packet, kind, export and fax went back to the corrected claim the payer no longer takes. None is a rule of WORK_AGAIN.
--LATE_KIND_RULES = ("open_late", "person_started", "person_reopened", NOTHING_SENT_RULE, RESEND_UNCHANGED_RULE, "medicare_open")
-+# One more is read with them, though its route is the decision itself (decide): a decision not to appeal that a person
-+# confirms (decided_no_appeal). What is left if the decision does not stand is the later window's work, so its kind, its
-+# day and its sentence (insights.decided_no_appeal_step) are that window's: it kept "Appeal with the visit note" and
-+# "appeal by" the corrected-claim limit months after the window to appeal closed (the gate review, r1left-3).
-+LATE_KIND_RULES = ("open_late", "person_started", "person_reopened", NOTHING_SENT_RULE, RESEND_UNCHANGED_RULE, "medicare_open",
-+                   "decided_no_appeal")
+     stale = "COALESCE(stale, 0) = 0 AND " if "stale" in cols else ""
++    run = conn.execute("SELECT MAX(started_at) FROM detection_runs").fetchone()[0] if _has_table(conn, "detection_runs") else None
++    listed, args = "(work_state = 'work_now' AND status NOT IN ('resolved', 'lost', 'dismissed'))", ()
++    if run and "status_changed_at" in cols:
++        listed, args = f"CASE WHEN COALESCE(status_changed_at, '') > ? THEN status IN ('open', 'in_progress') ELSE {listed} END", (run,)
+     size = "COALESCE(shortfall_cents, 0)" if "shortfall_cents" in cols else "0"
+     n, cents = conn.execute(
+         f"""SELECT COUNT(*), COALESCE(SUM(MAX(0, COALESCE(json_extract(evidence, '$.medicaid_check_first.share_cents'),
+                                                           json_extract(evidence, '$.medicaid_check_first.size_cents'), {size}))), 0)
+             FROM findings
+-            WHERE {stale}work_state = 'work_now' AND status NOT IN ('resolved', 'lost', 'dismissed')
++            WHERE {stale}{listed}
+               AND instr(evidence, '"medicaid_check_first"') > 0
+-              AND json_extract(evidence, '$.medicaid_check_first.owed_cents') <= 0""").fetchone()
++              AND json_extract(evidence, '$.medicaid_check_first.owed_cents') <= 0""", args).fetchone()
+     return {"n": int(n), "cents": int(cents or 0)} if n else None
  
  
- def route_of(fx: dict, st: dict, conn: sqlite3.Connection | None = None) -> str:
+diff --git a/remitwatch/static/desk.js b/remitwatch/static/desk.js
+index a918464ef1e14dd9872dad477dfa0f146828634e..2451a7d8248a4da91aedbe4533f65e86d62f5c84 100644
+--- a/remitwatch/static/desk.js
++++ b/remitwatch/static/desk.js
+@@ -590,12 +590,13 @@ function dueOf(b, r){
+     return {l1: d ? `${open.length ? 'Window open until' : 'Window closed'} ${shortDay(d)}` : 'No filing date', l2: 'not pursued', cls: 'muted', title: SKIN_TIP}; }
+   // past its own deadline and the payer's own limit, open under a later window (a Medicare reopening, a corrected claim):
+   // that window's own last day, marked late, the state's basis on hover; never "Window closed" over a window still open
+-  if(r.state_rule === 'open_late' && (r.late_until || r.closes_on)){
++  const late = title => {
+     // one last day for the row and every count above it (states.last_day: closes_on); a nearer window still ahead beside it
+     const last = r.closes_on || r.late_until, near = r.late_until && r.late_until < last && daysUntil(r.late_until) >= 0 ? r.late_until : null;
+-    const m = daysUntil(last), verb = r.late_until === last ? (LATE_VERB[r.late_kind] || 'Act by') : 'Act by';
++    const m = daysUntil(last), verb = decide ? 'Decide by' : r.late_until === last ? (LATE_VERB[r.late_kind] || 'Act by') : 'Act by';
+     return {l1: `${verb} ${shortDay(last)}`, l2: 'late, ' + (m < 0 ? 'closed' : m === 0 ? 'last day' : left(m)) + (near ? `; ${(LATE_VERB[r.late_kind] || 'Act by').toLowerCase()} ${shortDay(near)} first` : ''),
+-            cls: m < 7 ? 'due-now' : 'due-soon', last: true, title: r.state_basis || `Past its own deadline; open until ${shortDay(last)}`}; }
++            cls: m < 7 ? 'due-now' : 'due-soon', last: true, title}; };
++  if(r.state_rule === 'open_late' && (r.late_until || r.closes_on)) return late(r.state_basis || `Past its own deadline; open until ${shortDay(r.closes_on || r.late_until)}`);
+   if(!own) return {l1: 'No filing date', l2: '', cls: 'muted', title: 'No filing date: a person says what the item is'};
+   const n = daysUntil(own), limit = legal && legal > own ? `; the payer's own limit is ${shortDay(legal)}` : '';
+   if(n >= 0) return {l1: `${verb} ${shortDay(own)}`, l2: left(n), cls: n < 7 ? 'due-now' : '',
+@@ -603,11 +604,11 @@ function dueOf(b, r){
+   if(legal && daysUntil(legal) >= 0){ const m = daysUntil(legal);
+     return {l1: `${verb} ${shortDay(legal)}`, l2: (m === 0 ? 'last day' : `${m} day${m === 1 ? '' : 's'} left`) + ', last chance', cls: m < 7 ? 'due-now' : 'due-soon', last: true,
+             title: `Last chance: our target ${shortDay(own)} passed; the payer's own limit is ${shortDay(legal)}${est}`}; }
+-  // past its own date and the payer's own limit, open under a later window the run has not named yet (closes_on: the one
+-  // last day every count above the row uses, states.last_day): never "Window closed" over it, never left out of a batch
+-  if(r.closes_on && r.closes_on > own && daysUntil(r.closes_on) >= 0){ const m = daysUntil(r.closes_on);
+-    return {l1: `Act by ${shortDay(r.closes_on)}`, l2: 'late, ' + (m === 0 ? 'last day' : left(m)), cls: m < 7 ? 'due-now' : 'due-soon', last: true,
+-            title: `Past its own deadline ${shortDay(own)}; a later window is open until ${shortDay(r.closes_on)}${est}`}; }
++  // past its own date and the payer's own limit, open under a later window by any other rule (a person's Started, a decision
++  // to confirm), or by one the run has not named yet, which says "Act by" (closes_on: the one last day every count above the
++  // row uses, states.last_day): never "Window closed" over it, never left out of a batch. The same words as before the Started
++  if(r.closes_on && r.closes_on > own && daysUntil(r.closes_on) >= 0)
++    return late(`Past its own deadline ${shortDay(own)}; a later window is open until ${shortDay(r.closes_on)}${est}`);
+   const shut = [legal, r.closes_on].filter(d => d && d > own).sort().pop() || own;
+   return {l1: `Window closed ${shortDay(shut)}`, l2: '', cls: 'muted', closed: true, title: `The last window closed on ${shortDay(shut)}${est}`};
+ }
+diff --git a/remitwatch/static/features.js b/remitwatch/static/features.js
+index 97dcdc97e7a41fc3c508dff39e7552269b2e65f8..d9d579e8bd2a0aec833d4b542e887733211b5fdc 100644
+--- a/remitwatch/static/features.js
++++ b/remitwatch/static/features.js
+@@ -614,10 +614,12 @@ function xpBoxHtml(f, x, r){
+   const follow = ws === 'waiting' && (vd.follow_up_on || st.follow_up_on || f.follow_up_on);
+   const rowsCited = (vd.rows || []).filter(n => n != null);
+   const strength = vd.strength ? `<span${vd.strength === 'inferred' && vd.rule ? ` title="${esc('Rule: ' + vd.rule)}"` : ''}>${esc(XP_STRENGTH[vd.strength] || vd.strength)}</span>` : '';
++  // the payer's limit is named beside the day to act by only where it is later: past the item's own last day the step is dated
++  // by the later window still open, and the limit that passed beside it read as the last day of that window
+   const legal = st.legal_deadline || f.legal_deadline;
+   const fu = follow ? panelDue(f, x) : null;
+   const due = fu ? `Follow up <b>${esc(longDate(follow))}</b> <span class="${fu.now ? 'due-now' : ''}">(${esc(fu.words)})</span>`
+-    : nx.deadline ? `By <b${nx.basis ? ` title="${esc(nx.basis)}"` : ''}>${esc(longDate(nx.deadline))}</b> <span class="${closesText(nx.deadline).cls}">(${esc(closesText(nx.deadline).text)})</span>${legal && legal !== nx.deadline ? ` · Payer's limit: <b>${esc(longDate(legal))}</b>` : ''}` : '';
++    : nx.deadline ? `By <b${nx.basis ? ` title="${esc(nx.basis)}"` : ''}>${esc(longDate(nx.deadline))}</b> <span class="${closesText(nx.deadline).cls}">(${esc(closesText(nx.deadline).text)})</span>${legal && legal > nx.deadline ? ` · Payer's limit: <b>${esc(longDate(legal))}</b>` : ''}` : '';
+   const rec = nx.recovery || {};
+   const worth = nx.expected_cents ? `At stake <b>${money2(nx.expected_cents)}</b>${nx.ranked_cents != null ? ` · ranked by about <b>${money2(nx.ranked_cents)}</b> expected back` : ''}` : '';
+   const hasPacket = (r.packets || []).length > 0;
 diff --git a/remitwatch/story.py b/remitwatch/story.py
-index 575c5ba958bb445369be4521ec22f90630196d21..e5a489dc1cc7421dc932fbf17726a5c22e18f895 100644
+index e5a489dc1cc7421dc932fbf17726a5c22e18f895..cc8be6bcb4feead04d5b3118f614afada9eb35cf 100644
 --- a/remitwatch/story.py
 +++ b/remitwatch/story.py
-@@ -4854,9 +4854,15 @@ def _decide_choices(conn: sqlite3.Connection, f: dict, fx: dict, st: dict, today
-                 "waiver).", ["The owner signs any refund to the patient; post it in EMA so the line shows it."],
-                 "Biller; the owner signs a refund", ["build_packet", "copy_instructions", "log_outcome", "let_go"])
-     if rule == "decided_no_appeal":
--        # the export, Ask and the item's What to do box say the same sentence (insights.decided_no_appeal_step)
-+        # the export, Ask and the item's What to do box say the same sentence (insights.decided_no_appeal_step), read here
-+        # from the windows as they stand today. Past the window to appeal only a corrected claim can go, and only with what
-+        # it can change: that change is a step of its own
-         from .insights import decided_no_appeal_step
--        return decided_no_appeal_step(st.get("state_basis"), deadline), [], "Biller", std
-+        lw = st.get("late_window") or {}
-+        own = dict(f, state_basis=st.get("state_basis"), appeal_deadline=deadline, legal_deadline=st.get("legal_deadline"),
-+                   closes_on=(st.get("last_window") or {}).get("date"), late_kind=lw.get("process"), late_until=lw.get("date"))
-+        fix = [f"If it does not stand: {_corrected_change(f, fx)}."] if lw.get("process") == "corrected" else []
-+        return decided_no_appeal_step(own, S._today(today)), fix, "Biller", std
-     if rule == "note_says_paid":
-         return (f"{S.NOTE_PAID_WORDS}. If the payer's payment is there, post it and the item closes on it; if it is not, ask the "
-                 "payer when and how it paid (check or EFT number, date, amount), or work the denial.", [], "Biller", check)
-diff --git a/tests/test_decided_no_appeal_words.py b/tests/test_decided_no_appeal_words.py
-index 59a97b1b438c8527e6a3da7cf1f2c8d5b87ada41..875977d1f7147c322a5f770e52a14a130474354f 100644
---- a/tests/test_decided_no_appeal_words.py
-+++ b/tests/test_decided_no_appeal_words.py
-@@ -8,21 +8,32 @@ export or Ask appealed a claim a person had decided not to appeal, without confi
- drawer's sentence (insights.decided_no_appeal_step), with the day the row shows. The kind of work stays the signal's: it
- is the work if the decision does not stand.
+@@ -1692,6 +1692,21 @@ def _late_words(st: dict, f: dict | None = None) -> str:
+     return f"Its own deadline passed on {day(own)}; {late['what']} is open until {day(late['date'])} ({_short(late['basis'], 120)})."
+ 
+ 
++def _verdict_window(f: dict, st: dict, today: str, route: str, second: str | None = None) -> tuple[str, str]:
++    """What a Work now verdict says of the item's window: (words that lead the line, words that end it), one of them ''. An
++    item open only under a later window (_late_words) says which one is open and what can still go: first, under every rule
++    whose step is that window's work (LATE_RULES), and after what a person checks first under any other. Any other item ends
++    with its own window (_window). Read under open_late alone, the line under "Why" said "The window to send a corrected
++    claim closed on Sep 12, 2026" after a person's Started, right below a step that sends one until Apr 1, 2027 (the gate
++    review, r1left-5). The rule whose own words name its windows is given none of these (DATED_WORDS)."""
++    rule = st.get("rule") or ""
++    late = "" if rule in DATED_WORDS else _late_words(st, f)
++    if late:
++        return (late, "") if rule in LATE_RULES else ("", f" {late}")
++    return "", _window(st.get("deadline"), today, st.get("legal_deadline"), route, second, st.get("deadline_basis"),
++                       no_appeal=S.no_appeal(f))
++
++
+ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, today: str) -> tuple[str, list[int], str, str | None]:
+     f = fx["item"]
+     rows = story["rows"]
+@@ -1699,13 +1714,10 @@ def _work_now_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict
+     oc = o.get("outcome")
+     rule = st.get("rule") or ""
+     sig = f.get("signal") or ""
+-    deadline = st.get("deadline")
+     route = st.get("route") or S.route_of(fx, st, conn)
+     ns: list[int] = []
+     started = rule == "person_started"
+-    late = _late_words(st, f) if rule == "open_late" else ""
+-    window = "" if late else _window(deadline, today, st.get("legal_deadline"), route, S._ev(f).get("second_payer"), st.get("deadline_basis"),
+-                                     no_appeal=S.no_appeal(f))
++    late, window = _verdict_window(f, st, today, route, S._ev(f).get("second_payer"))
+     resolved = str(o.get("status") or "").lower().startswith("resolved") or o.get("status_class") in ("paid", "settled")
+     carcs = _carcs(fx)
+     wo = usd(o.get("written_off") or o.get("contractual_routine"))
+@@ -2020,7 +2032,7 @@ def _short_sentence(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, t
+         ns += en
+         ema = f" A person wrote the difference off in EMA on {day(o.get('outcome_on'))} {_refs(en)}."
+     chk = _short_check(conn, fx)
+-    window = _window(st.get("deadline"), today, st.get("legal_deadline"), st.get("route") or "rate", no_appeal=S.no_appeal(f))
++    _lead, window = _verdict_window(f, st, today, st.get("route") or "rate")     # (what leads the line is said by its caller)
+     if chk and chk["kind"] == "reduced":
+         return (f"Check first: {chk['text']}. {head}{ema}", ns, "inferred", "a same-day procedure or the facility rate may explain the cut")
+     if chk and chk["kind"] == "top_cut":
+@@ -3392,6 +3404,12 @@ def _next(conn: sqlite3.Connection, fx: dict, story: dict, st: dict, verdict: di
+     last_day = max(d for d in (deadline, st.get("legal_deadline"), (late or {}).get("date")) if d) if (
+         deadline or st.get("legal_deadline") or late) else None
+     appeal_ok = route in ("appeal", "rate") and st["work_state"] == "work_now" and not appeal_block and not (last_day and last_day < t)
++    lw = st.get("late_window") or {}
++    if working and not late and lw.get("date") and deadline and str(deadline)[:10] < t:
++        # under any other rule (a billing note nobody could read) the day to act by is still our own target, gone by with the
++        # item's own last day: the step is dated by the window still open, as its row is (desk.js rowDay), never by a day that
++        # passed. What may be sent (appeal_ok) is as it was: a person checks first
++        deadline, basis = lw["date"], lw.get("basis")
+     instructions = _instructions(f, fx, action, steps, needs, deadline, basis)
+     btn = []
+     for b in buttons:
+diff --git a/tests/test_corrected_change_alone.py b/tests/test_corrected_change_alone.py
+index d59025d94a20ca1d3a1d253aea23bd84becbe8b0..e28a320251a5ff21d8413d46f8a98af31f899f13 100644
+--- a/tests/test_corrected_change_alone.py
++++ b/tests/test_corrected_change_alone.py
+@@ -10,8 +10,13 @@ for a post-op visit with 24 (and the visits with 25 and 57), "if the note shows
+ it go" for a missing 79. The biller sent a corrected claim identical to the original, the payer denied it again, and the
+ dispute that could still have worked was delayed. Only how the claim is sent is left out now.
  
 -Every claim, patient, payer and amount here is invented (tests/test_corrected_claim_limit_late's post-op visit and its
--builders). Each test runs on the server's store file and on the serverless host's compact store and dashboard copy.
-+The gate review of the branch (r1left-3): the sentence gave the corrected-claim limit as the day to appeal. Between our
-+target and the appeal's own last day Ask and the item's What to do box read the stored row, whose last day is the
-+corrected-claim limit ("if not, appeal by Apr 1, 2027" beside "23 days left, last chance"). Past the appeal's own last day
-+the export, Ask and the box said to appeal by the corrected-claim limit, and the drawer to appeal by a target that had
-+passed; none named the corrected claim, the only thing that can still go. Now one sentence, worked out from the item's own
-+windows (insights.decided_no_appeal_step), names the work that can still go and its day in all four places, and the kind of
-+work in the lists is that work's (states.LATE_KIND_RULES).
+-builders); each test runs on the server's store file and on the compact in-memory store.
++The modifier 79 changes are the ones a practice reaches: a site preparation left without the 79 its graft carries, worked
++past a plan's common corrected-claim limit, has the step that checks the agreement first name the change alone (the gate
++review of the branch, r1left-9).
 +
 +Every claim, patient, payer and amount here is invented (tests/test_corrected_claim_limit_late's post-op visit, tests/
-+test_dispute_after_corrected_limit's surgery day, and EMA's reports in tests/ema_fixtures). Each test runs on the server's
-+store file and on the serverless host's compact store and dashboard copy.
++test_global_period_79's graft, and their builders); each test runs on the server's store file and on the compact in-memory
++store.
  """
  from __future__ import annotations
  
- import csv
-+import datetime as dt
- import io
- import json
+@@ -21,6 +26,8 @@ from remitwatch import states as S
+ from remitwatch import story
+ from tests.test_corrected_claim_limit_late import _item, _postop_visit
+ from tests.test_expected_amounts import KINDS, World
++from tests.test_global_period_79 import PLAN, _graft_days
++from tests.test_global_period_79 import _item as _graft_item
  
- import pytest
+ TODAY = "2026-07-20"
  
- from remitwatch import insights
--from tests.test_appeal_own_limit_row import _pin
--from tests.test_corrected_claim_limit_late import _item, _postop_visit
--from tests.test_dispute_after_corrected_limit import _send_site
-+from tests import test_dispute_after_corrected_limit as surgery
-+from tests.test_appeal_own_limit_row import _due_cell, _pin
-+from tests.test_corrected_claim_limit_late import PLAN, VISIT, _item, _postop_visit
-+from tests.test_dispute_after_corrected_limit import _send_site, _surgery_day
- from tests.test_expected_amounts import World
- 
- TODAY = "2026-07-20"            # inside our target for the appeal (Aug 8, 2026)
-@@ -34,12 +45,64 @@ ASK_STEP = ("EMA's billing note records a decision not to appeal (first on the A
- 
- 
- def test_the_words_are_the_drawers_and_only_for_the_decision_in_work_now():
--    assert insights.decided_no_appeal_step(BASIS, "2026-08-08") == STEP
--    assert insights.decided_no_appeal_step(BASIS, None) == BASIS + ". If that decision stands, Let go with that reason; if not, appeal it."
--    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "decided_no_appeal", BASIS, state="work_now", by="2026-08-08") == STEP
-+    row = {"signal": "EM_BUNDLED_MOD24", "actionable": "appeal", "carc": "97", "payer_group": "Plan A", "payer_kind": "commercial",
-+           "appeal_deadline": "2026-08-08", "state_basis": BASIS}
-+    assert insights.decided_no_appeal_step(row, TODAY) == STEP
-+    assert insights.decided_no_appeal_step(dict(row, appeal_deadline=None), TODAY) == \
-+        BASIS + ". If that decision stands, Let go with that reason; if not, appeal it."
-+    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "decided_no_appeal", BASIS, state="work_now", item=row, today=TODAY) == STEP
-     # accepted: the person's decision stands and is no work; and any other rule keeps what it had
--    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "decided_no_appeal", BASIS, state="accepted", by="2026-08-08") is None
--    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "open", BASIS, state="work_now", by="2026-08-08") is None
-+    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "decided_no_appeal", BASIS, state="accepted", item=row, today=TODAY) is None
-+    assert insights.due_now("EM_BUNDLED_MOD24", "appeal", "97", "open", BASIS, state="work_now", item=row, today=TODAY) is None
+@@ -59,3 +66,48 @@ def test_each_change_keeps_what_follows_the_send_unless_it_is_how_to_send(signal
+     alone = story._corrected_change(f, fx, tail=False)
+     assert whole.endswith(tail), whole
+     assert alone.endswith(tail) is kept and "resubmit as a corrected claim" not in alone, alone
 +
 +
-+LEAD = BASIS + ". If that decision stands, Let go with that reason; if not, "
-+APPEAL = {"signal": "EM_BUNDLED_MOD24", "actionable": "appeal", "carc": "97", "payer_group": "Plan A", "payer_kind": "commercial",
-+          "appeal_deadline": "2026-08-08", "legal_deadline": "2026-09-12", "closes_on": "2027-04-01", "state_basis": BASIS}
-+FIX = dict(APPEAL, signal="DENIED_MISSING_MODIFIER", actionable="correct_and_resubmit", carc="16", appeal_deadline="2026-05-31",
-+           legal_deadline=None, closes_on="2027-04-06")
-+MEDICARE = {"payer_group": "Medicare", "payer_kind": "medicare"}
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("line,signal,lead,end", [
++    ({}, "DENIED_MISSING_MODIFIER", "Add modifier 79 to 15002, as 15220-79 on the same claim, which UHC Medicare Advantage paid",
++     "; if the note shows 15002 was part of that surgery's own care, let it go"),
++    ({"graft_mods": ""}, "PROCEDURE_BUNDLED", "CO-97 with M144 puts 15002 inside another surgery's global period",
++     "; if it was part of that surgery's own care, let it go"),
++    ({"line_mods": "79"}, "PROCEDURE_BUNDLED", "15002 already carries modifier 79", "; if it was part of that surgery's own care, let it go"),
++    ({"line_mods": "58"}, "PROCEDURE_BUNDLED", "15002 already carries modifier 58",
++     "as billed, or part of that surgery's own care, a corrected claim changes nothing: let it go"),
++], ids=["79 left off", "no 79 on the claim", "billed with 79", "billed with 58"])
++def test_the_modifier_79_changes_keep_their_let_go_case(tmp_path, kind, line, signal, lead, end):
++    """A line denied as inside an earlier surgery's global period: whether the claim lacks the 79, carries it, or carries 58,
++    the change alone still says when to let the line go, and names no way of sending it."""
++    w = World(tmp_path, kind)
++    _graft_days(w, PLAN, **line)
++    w.run(today="2026-05-01")
++    f = _graft_item(w)
++    assert f["signal"] == signal, f["signal"]
++    fx = S.facts_of(w.store.conn, [f], today="2026-05-01")[f["finding_id"]]
++    whole, alone = story._corrected_change(f, fx), story._corrected_change(f, fx, tail=False)
++    assert whole.endswith(end) and alone.endswith(end), alone
++    assert alone.startswith(lead), alone
++    assert "resubmit as a corrected claim" in whole and "resubmit" not in alone and "frequency 7" not in alone, alone
++    w.store.close()
 +
 +
-+@pytest.mark.parametrize("row,today,want", [
-+    (APPEAL, "2026-08-08", "appeal by Aug 8, 2026."),
-+    (APPEAL, "2026-08-09", "appeal by Sep 12, 2026."),
-+    (APPEAL, "2026-09-12", "appeal by Sep 12, 2026."),
-+    (dict(APPEAL, late_kind="corrected", late_until="2027-04-01"), "2026-09-13",
-+     "send a corrected claim by Apr 1, 2027: the window to appeal closed on Sep 12, 2026."),
-+    # the row of the run before the appeal's own last day passed names no later window yet: the day, and what closed
-+    (APPEAL, "2026-09-13", "act by Apr 1, 2027: the window to appeal closed on Sep 12, 2026."),
-+    (dict(APPEAL, late_kind="corrected", late_until="2027-04-01"), "2027-04-02",
-+     "nothing can be sent any more: its last window closed on Apr 1, 2027."),
-+    # an appeal inside its payer's longer dispute window is still the appeal
-+    (dict(APPEAL, late_kind="appeal", late_until="2027-04-01"), "2026-09-13", "appeal by Apr 1, 2027."),
-+    # two later windows: the nearer one's work by its own day
-+    (dict(APPEAL, late_kind="corrected", late_until="2026-12-01"), "2026-09-13",
-+     "send a corrected claim by Dec 1, 2026: the window to appeal closed on Sep 12, 2026."),
-+    # a denial a corrected claim fixes: never "appeal by" its corrected-claim limit
-+    (FIX, "2026-05-01", "send the corrected claim by May 31, 2026."),
-+    (dict(FIX, late_kind="appeal", late_until="2027-04-06"), "2026-07-15",
-+     "dispute the payer's answer by Apr 6, 2027: the limit for a corrected claim passed on May 31, 2026."),
-+    # Medicare Part B takes no corrected claim: a reopening, or a new claim for one it returned
-+    (dict(FIX, **MEDICARE, deadline_basis="Medicare reopening of a clerical error, within one year of the remittance"), "2026-05-01",
-+     "ask Medicare for a reopening by May 31, 2026."),
-+    (dict(FIX, **MEDICARE, deadline_basis="returned as unprocessable (MA130): a new claim within one year of the service"), "2026-05-01",
-+     "send a new claim by May 31, 2026."),
-+    (dict(APPEAL, **MEDICARE, late_kind="reopening", late_until="2027-04-01"), "2026-09-13",
-+     "ask Medicare for a reopening (a clerical error only) by Apr 1, 2027: the window to appeal closed on Sep 12, 2026."),
-+], ids=["our target's day", "past our target", "its own last day", "a corrected claim only", "no run since", "every window closed",
-+        "a longer dispute window", "two later windows", "a corrected claim's denial", "a dispute only", "a Medicare reopening",
-+        "a new claim to Medicare", "Medicare past its appeal"])
-+def test_the_sentence_names_the_work_that_can_still_go_and_its_day(row, today, want):
-+    assert insights.decided_no_appeal_step(row, today) == LEAD + want
++@pytest.mark.parametrize("kind", KINDS)
++def test_the_step_that_checks_the_agreement_first_says_when_to_let_the_line_go(tmp_path, kind):
++    """Past the plan's common corrected-claim limit and inside its window to dispute, the step sends the corrected claim only
++    where the agreement's own limit has not passed, and still says when to let the line go."""
++    today = "2026-07-15"
++    w = World(tmp_path, kind)
++    _graft_days(w, PLAN)
++    w.run(today=today)
++    f = _graft_item(w)
++    assert (f["signal"], f["state_rule"], f["late_kind"]) == ("DENIED_MISSING_MODIFIER", "open_late", "appeal"), f["state_basis"]
++    steps = story.next_step(w.store.conn, f["finding_id"], today=today)["steps"]
++    said = [s for s in steps if s.startswith("First check the corrected-claim limit in UHC Medicare Advantage's participation agreement.")]
++    assert len(said) == 1, steps
++    assert "send the corrected claim (frequency 7) instead: add modifier 79 to 15002, as 15220-79 on the same claim" in said[0], said[0]
++    assert "if the note shows 15002 was part of that surgery's own care, let it go; then Mark sent." in said[0], said[0]
++    assert "original claim number" not in said[0], said[0]
++    w.store.close()
+diff --git a/tests/test_medicaid_kept_count_after_states.py b/tests/test_medicaid_kept_count_after_states.py
+index b69e8fcf147a9d89eacb22a1ff2765ed47868bb1..516450403b2a00ddb7d00cf8ea4f186ade91caca 100644
+--- a/tests/test_medicaid_kept_count_after_states.py
++++ b/tests/test_medicaid_kept_count_after_states.py
+@@ -50,3 +50,50 @@ def test_a_claim_a_person_let_go_is_no_longer_counted_as_kept_on_the_list(tmp_pa
+         assert panel.get("medicaid_nothing_owed") == {"n": 1, "cents": 4300}, panel.get("medicaid_nothing_owed")
+         assert money["claims_to_medicaid_kept_for_a_check"]["claims"] == 1, money
+     s.close()
 +
 +
-+def test_a_payer_that_takes_no_appeal_is_sent_a_corrected_or_new_claim():
-+    """Kentucky Medicaid takes no appeal of a claim denial (907 KAR 1:671): the sentence never says to appeal."""
-+    row = dict(APPEAL, payer_group="Medicaid KY", payer_kind="medicaid", payer_name="KENTUCKY MEDICAID TEST")
-+    from remitwatch import states
-+    assert states.no_appeal(row)
-+    assert insights.decided_no_appeal_step(row, TODAY) == LEAD + "send a corrected or new claim by Aug 8, 2026."
- 
- 
- @pytest.mark.parametrize("host", ["server", "serverless"])
-@@ -66,3 +129,137 @@ def test_the_export_and_ask_give_the_decision_to_confirm_never_the_appeal(host,
-     table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text))
-              if r["Claim ID"] == f["patient_control_number"] and r["Code"] == "99214"]
-     assert [(r["File by"], r["What to do"]) for r in table] == [("2026-08-08", STEP)], table
++@pytest.mark.parametrize("kind", KINDS)
++def test_a_claim_marked_sent_leaves_the_count_at_once_and_one_reopened_comes_back(tmp_path, kind, monkeypatch):
++    """The gate review of the branch, r1left-10: Biller One marks the $43.00 claim Sent after the newest run. Every list reads
++    it as Waiting from that moment (a status a person set since the run decides), while the panel still counted it on Work
++    now until the next run. To do puts it back on Work now, and in the count. The next run's own state then stands, on the
++    store and on the dashboard's copy of it."""
++    import datetime as dt
++
++    from tests.test_story import dashboard_copy
++
++    def count(conn):
++        return selfcheck.panel(conn).get("medicaid_nothing_owed")
++
++    s, lg = m1_world(tmp_path, kind, monkeypatch)
++    _run(s, lg, today=TODAY)
++    fid = s.conn.execute("SELECT finding_id FROM findings WHERE patient_control_number = ? AND signal = 'NO_ANSWER'",
++                         (F.claim_id(77),)).fetchone()[0]
++    one = {"n": 1, "cents": 4300}
++    assert count(s.conn) == one
++    run = dt.datetime.fromisoformat(s.conn.execute("SELECT MAX(started_at) FROM detection_runs").fetchone()[0])
++
++    def mark(status: str, hours: int) -> None:
++        assert actions.apply_status(s.conn, fid, status, "a person's note", None, "Biller One", at=(run + dt.timedelta(hours=hours)).isoformat())
++        s.conn.commit()
++
++    mark("appealed", 1)
++    assert s.conn.execute("SELECT status, work_state FROM findings WHERE finding_id = ?", (fid,)).fetchone()[:] == ("appealed", "work_now")
++    assert count(s.conn) is None, count(s.conn)
++    assert ask_status._money(selfcheck.panel(s.conn))["claims_to_medicaid_kept_for_a_check"] is None
++    copy = dashboard_copy(s, tmp_path)
++    assert count(copy.conn) is None, count(copy.conn)
++    copy.close()
++    mark("open", 2)
++    assert count(s.conn) == one, count(s.conn)
++    # an item the run had waiting, started since: on Work now again, and counted
++    s.conn.execute("UPDATE findings SET work_state = 'waiting' WHERE finding_id = ?", (fid,))
++    mark("in_progress", 3)
++    assert count(s.conn) == one, count(s.conn)
++    # with no newer status the state the run stored decides: Sent before the run and put back on Work now by it is counted
++    s.conn.execute("UPDATE findings SET status = 'appealed', status_changed_at = ?, work_state = 'work_now' WHERE finding_id = ?",
++                   ((run - dt.timedelta(days=60)).isoformat(), fid))
++    assert count(s.conn) == one, count(s.conn)
++    s.conn.execute("UPDATE findings SET work_state = 'waiting' WHERE finding_id = ?", (fid,))
++    assert count(s.conn) is None, count(s.conn)
++    s.close()
+diff --git a/tests/test_changed_code_paid_nothing.py b/tests/test_changed_code_paid_nothing.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..fab849ee318c47bac530d6b5f2669e6f5fb180b5
+--- /dev/null
++++ b/tests/test_changed_code_paid_nothing.py
+@@ -0,0 +1,109 @@
++"""
++A line the payer answered under another code, or at a lower level than was billed, and allowed nothing is worth what the
++billed code's plain denial is worth (the gate review of the branch, r1left-7).
++
++A payer's lines of a code in a year that agree on no amount are no usual rate where a denial is sized: the denial is worth
++their middle (Detector.denial_sizing). A line answered under another code was sized outside it even where the payer allowed
++nothing, by the record made for judging paid lines, whose amount is only the highest of the tied ones. So a biopsy answered
++as another code at $0.00 was listed at $200.00 beside the same biopsy's plain denial at $70.00, for the same work: the
++amount asked for in the appeal and the rank on the list were both wrong.
++
++A line the payer did allow something for is judged as a paid line, as before (tests/test_no_majority_paid_lines.py, N1).
++
++Every payer, claim, amount and date here is invented (tests/test_features's builders). Each test runs on the server's store
++file and on the compact in-memory store the serverless cycle builds.
++"""
++from __future__ import annotations
++
++import csv
++import io
++
++import pytest
++
++from remitwatch import api_chat, ask_items, story
++from remitwatch.x12_837 import DDL as DDL_837
++from tests.test_dispute_after_corrected_limit import _send_site
++from tests.test_expected_amounts import KINDS, World, ev
++from tests.test_features import claim, svc
++from tests.test_no_majority_paid_lines import BIGCO, DOS, TODAY, paid
++
++SPLIT = ["50.00", "60.00", "70.00", "80.00", "200.00"]          # the payer's five 2026 lines of the billed code
++CHANGED, PLAIN = "CB0000900C017", "CB0000901C017"
++# how the line shows another code was billed: (billed, answered as, the signal, how the billed code is known)
++CASES = {"a lower level": ("99214", "99213", "DOWNCODE_SVC06", "the remittance"),
++         "another code": ("11102", "11104", "CODE_CHANGED", "the remittance"),
++         "the claim file's level": ("99214", "99213", "DOWNCODE_VS_BILLED", "the claim file"),
++         "the charge's level": ("99214", "99213", "DOWNCODE_CHARGE", "the charge")}
 +
 +
-+# EMA's billing notes that record the decision beside other work, or a payer's rule and no decision: a person reads them first
-+NOTES = {"decision and a call": "per payer rules no appeal, called payer 6/1", "no appeal rights": "no appeal rights"}
-+SHORT_PLAN = {"payer": "ANTHEM MEDICARE ADVANTAGE TEST", "payer_id": "AMATS"}      # appeal closed on our target's own day
++def _world(tmp_path, kind: str, case: str, allowed: str | None = None) -> World:
++    """The payer's five lines of the billed code at five amounts; one line billed as that code and answered as the other, at
++    $0.00 with a missing authorization (CO-197), or allowed `allowed`; and the billed code's plain denial for the same
++    reason."""
++    billed, answered, _signal, known = CASES[case]
++    w = World(tmp_path, kind)
++    got, cas = (allowed, f"CAS*CO*45*{250 - float(allowed):.2f}~") if allowed else ("0.00", "CAS*CO*197*250.00~")
++    line = svc(answered, "250.00", got, allowed, cas, dos=DOS, orig=billed if known == "the remittance" else "")
++    lines = [paid(100 + i, billed, "250.00", a) for i, a in enumerate(SPLIT)]
++    lines += [paid(200 + i, answered, "150.00", "40.00") for i in range(25)]       # the answered code's own fee and rate
++    lines += [claim(900, line, cfi="CI", plan="", dos=DOS),
++              claim(901, svc(billed, "250.00", "0.00", None, "CAS*CO*197*250.00~", dos=DOS), cfi="CI", plan="", dos=DOS)]
++    w.remit(lines, "20260410", **BIGCO)
++    if known == "the charge":       # twelve lines at one charge make it the practice's fee: another payer's, at its own rate
++        w.remit([paid(300 + i, billed, "250.00", "90.00") for i in range(12)], "20260411", payer="OTHERCO HEALTH", payer_id="OTH01")
++    if known == "the claim file":
++        w.store.conn.executescript(DDL_837)
++        w.store.conn.execute("INSERT INTO lines_837 (line_837_key, claim_837_key, patient_control_number, line_seq, procedure_code, "
++                             "charge_cents, units, service_date) VALUES ('k1','c1',?,1,?,25000,1,'2026-03-10')", (CHANGED, billed))
++        w.store.conn.commit()
++    w.run(today=TODAY)
++    return w
 +
 +
-+def _noted(w: World, tmp_path, *, claim: str, code: str, charge: float, svc: dt.date, posted: dt.date, note: str, on: dt.date) -> None:
-+    """EMA's Production report shows the claim denied and open, and its A/R report the billing note, both read on `on`."""
-+    from remitwatch import ema_ledger as el
-+    from tests import ema_fixtures as F
-+    from tests.test_states import charge as billed
-+    from tests.test_states import later, load, pay
-+    ledger = el.Ledger.open(str(tmp_path / "ema_ledger.sqlite"))
-+    link = F.link_no(1)
-+    load(w.store, ledger, tmp_path,
-+         [billed(link, cpt=code, amount=charge, svc=svc, status="Denied"),
-+          pay(link, F.check_no(1), 0, cpt=code, svc=svc, posted=posted, status="Denied"), later(posted=on + dt.timedelta(days=4))],
-+         ar_rows=[F.ar_row(claim=claim, link=link, svc=svc, cpt=code, current=charge, denial=charge, status="Denied", note=note, aging=on)])
-+    ledger.close()
++def _one(w: World, pcn: str) -> dict:
++    got = w.rows("patient_control_number=?", pcn)
++    assert len(got) == 1, [(r["signal"], r["procedure_code"], r["shortfall_cents"]) for r in got]
++    return got[0]
 +
 +
-+def _read_everywhere(w: World, host: str, tmp_path, monkeypatch, f: dict, day: str) -> dict:
-+    """What every place a biller reads says of the item on `day`: Ask's item, the item's What to do box, the drawer's next
-+    step, and the export's row."""
-+    from remitwatch import ask_items
-+    monkeypatch.setattr(ask_items, "mask_question", lambda t: (t, 0))
-+    ask = ask_items._base(dict(f, evidence=json.loads(f["evidence"])), ())
-+    c = _send_site(w, host, tmp_path, monkeypatch, day)
-+    page = c.get(f"/api/findings/{f['finding_id']}?story=1").json()
-+    row = next(r for r in c.get("/api/findings?status=open,in_progress&limit=200").json()["items"] if r["finding_id"] == f["finding_id"])
-+    table = [r for r in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text))
-+             if r["Claim ID"] == f["patient_control_number"] and r["Code"] == f["procedure_code"]]
-+    assert len(table) == 1, table
-+    return {"ask": ask["what_to_do"], "ask_kind": ask["kind_of_work"]["key"], "box": page["finding"]["next_step"],
-+            "drawer": page["explain"]["next_step"], "export": table[0], "row": _due_cell(row, day)}
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", CASES)
++def test_a_code_changed_and_allowed_nothing_is_worth_the_billed_codes_plain_denial(tmp_path, kind, case):
++    billed, answered, signal, _known = CASES[case]
++    w = _world(tmp_path, kind, case)
++    f, plain = _one(w, CHANGED), _one(w, PLAIN)
++    assert (f["signal"], f["procedure_code"], plain["signal"]) == (signal, answered, "DENIED_AUTH"), (f["signal"], plain["signal"])
++    assert (f["expected_cents"], f["shortfall_cents"]) == (plain["expected_cents"], plain["shortfall_cents"]) == (7000, 7000), \
++        (f["expected_cents"], f["shortfall_cents"], ev(f).get("basis"))
++    assert f"own 2026 median for {billed}" in (ev(f).get("basis") or ""), ev(f).get("basis")
++    assert f["work_state"] == "work_now"
++    assert story.next_step(w.store.conn, f["finding_id"], today=TODAY)["expected_cents"] == 7000
++    w.store.close()
 +
 +
 +@pytest.mark.parametrize("host", ["server", "serverless"])
-+@pytest.mark.parametrize("note", NOTES, ids=str)
-+@pytest.mark.parametrize("plan,day,days,want", [
-+    (PLAN, "2026-08-20", "[in 23 days]", "appeal by Sep 12, 2026."),
-+    (PLAN, "2026-09-20", "[in 193 days]", "send a corrected claim by Apr 1, 2027: the window to appeal closed on Sep 12, 2026."),
-+    (SHORT_PLAN, "2026-10-15", "[in 168 days]", "send a corrected claim by Apr 1, 2027: the window to appeal closed on Sep 7, 2026."),
-+], ids=["inside its own last day", "past it", "another plan past it"])
-+def test_a_real_note_gives_one_sentence_in_the_export_ask_the_box_and_the_drawer(host, note, plan, day, days, want, tmp_path, monkeypatch):
-+    """The review's cases by the real rule, on each host: EMA's note keeps the denial on Work now for a person. Between our
-+    target (Aug 8) and the appeal's own last day (Sep 12) every place says to appeal by Sep 12; past it, to send a corrected
-+    claim by Apr 1, 2027, and that the window to appeal closed. Its kind of work there is the corrected claim's, and the
-+    drawer is dated by that window and says what the corrected claim changes."""
++def test_the_list_the_drawer_the_export_and_ask_show_that_amount(host, tmp_path, monkeypatch):
++    """(the export names the changed code by its pair, so its row is found by the claim)"""
++    w = _world(tmp_path, "file" if host == "server" else "compact", "another code")
++    f = _one(w, CHANGED)
++    c = _send_site(w, host, tmp_path, monkeypatch, TODAY)
++    monkeypatch.setattr(api_chat, "_MASKER", {"at": 0.0, "db": None, "names": frozenset(), "keep": frozenset()})
++    page = c.get(f"/api/findings/{f['finding_id']}?story=1").json()
++    row = next(x for x in c.get("/api/findings?status=open,in_progress&limit=200").json()["items"] if x["finding_id"] == f["finding_id"])
++    rows = [x for x in csv.DictReader(io.StringIO(c.get("/api/findings.csv?view=worklist").text)) if x["Claim ID"] == CHANGED]
++    assert len(rows) == 1, rows
++    got = {"list": row["shortfall_cents"], "drawer": page["explain"]["next_step"]["expected_cents"],
++           "export": round(float(rows[0]["Amount ($)"]) * 100), "ask": round(ask_items.item_answer(f["finding_id"], "all")["dollars"] * 100)}
++    assert got == {"list": 7000, "drawer": 7000, "export": 7000, "ask": 7000}, got
++
++
++@pytest.mark.parametrize("kind", KINDS)
++@pytest.mark.parametrize("case", CASES)
++def test_a_code_changed_and_allowed_something_is_judged_as_a_paid_line_as_before(tmp_path, kind, case):
++    """The payer allowed $40.00 for the lower code: the year's own record judges it, as the gate's N1 keeps it listed."""
++    billed, _answered, signal, _known = CASES[case]
++    w = _world(tmp_path, kind, case, allowed="40.00")
++    f = _one(w, CHANGED)
++    assert (f["signal"], f["expected_cents"], f["shortfall_cents"]) == (signal, 20000, 16000), (f["signal"], f["expected_cents"], f["shortfall_cents"])
++    assert "usual 2026 rate" in (ev(f).get("basis") or ""), ev(f).get("basis")
++    w.store.close()
+diff --git a/tests/test_due_cell_after_started.py b/tests/test_due_cell_after_started.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..88e149b62665892e9ab79fdbba1d16c455c7492c
+--- /dev/null
++++ b/tests/test_due_cell_after_started.py
+@@ -0,0 +1,88 @@
++"""
++The row's Due cell names the later window an item is open under the same way before and after a person's Started (the gate
++review of the branch, r1left-8).
++
++Past its own last day, a denial still open for a corrected claim says "Correct by Apr 1, 2027, late, in 91 days" on the
++Worklist, and a corrected claim still open to dispute says "Dispute by". After a Started, the same row said only "Act by",
++where release 1 had named an action: a biller could not tell from the list what may still go. The run stores the window and
++its kind under every rule that keeps such an item on Work now (states.LATE_KIND_RULES), so the cell and Ask read them there
++too. A decision not to appeal that a person confirms keeps "Decide by". Where the last analysis was before the item's own
++last day, the run has not named the window, and the cell still says "Act by" (tests/test_appeal_own_limit_row.py).
++
++Every claim, patient, payer and amount is invented. Detection runs on the server's store file and on the serverless host's
++compact store, and the rows are the ones each host's own site serves.
++"""
++from __future__ import annotations
++
++import datetime as dt
++
++import pytest
++
++from remitwatch import api_chat
++from tests import test_dispute_after_corrected_limit as surgery
++from tests.test_appeal_own_limit_row import _due_cell, _pin
++from tests.test_corrected_claim_limit_late import LATE, VISIT, _item, _postop_visit
++from tests.test_decided_no_appeal_words import NOTES, _noted
++from tests.test_dispute_after_corrected_limit import _surgery_day
++from tests.test_expected_amounts import World
++from tests.test_late_started_step import _started
++from tests.test_own_limit_on_the_pages import _site
++
++HOSTS = ["server", "serverless"]
++CASES = {"a corrected claim": (_postop_visit, _item, LATE, "Correct by", "Apr 1, 2027", "in 91 days"),
++         "a dispute": (_surgery_day, surgery._item, surgery.LATE, "Dispute by", "Apr 6, 2027", "in 265 days")}
++
++
++def _world(host: str, tmp_path) -> World:
++    return World(tmp_path, "file" if host == "server" else "compact")
++
++
++@pytest.mark.parametrize("host", HOSTS)
++@pytest.mark.parametrize("started", [False, True], ids=["untouched", "started"])
++@pytest.mark.parametrize("case", CASES)
++def test_the_due_cell_names_what_can_still_go_before_and_after_a_started(host, case, started, tmp_path, monkeypatch):
++    build, find, day, verb, last, left = CASES[case]
 +    _pin(monkeypatch, day)
-+    w = World(tmp_path, "file" if host == "server" else "compact")
-+    _postop_visit(w, payer=plan)
-+    _noted(w, tmp_path, claim=VISIT, code="99214", charge=210, svc=dt.date(2026, 4, 1), posted=dt.date(2026, 5, 12), note=NOTES[note],
++    w = _world(host, tmp_path)
++    build(w)
++    w.run(today=day)
++    f = find(w)
++    if started:
++        f = _started(w, f, day)
++    assert f["state_rule"] == ("person_started" if started else "open_late"), f["state_basis"]
++    _c, _page, row = _site(w, host, tmp_path, monkeypatch, f, day)
++    assert api_chat.due_words(row) == f"{verb}: late, {left}", api_chat.due_words(row)
++    cell = _due_cell(row, day)
++    if cell:
++        assert (cell["l1"], cell["l2"]) == (f"{verb} {last}", f"late, {left}"), cell
++        assert cell["twDue"] == row["closes_on"], cell
++
++
++@pytest.mark.parametrize("host", HOSTS)
++def test_a_decision_not_to_appeal_past_the_appeals_own_day_is_decided_by_the_day_a_corrected_claim_ends(host, tmp_path, monkeypatch):
++    """The row asks for the person's decision, as it does before the appeal closes, never for the corrected claim itself."""
++    day = "2026-09-20"
++    _pin(monkeypatch, day)
++    w = _world(host, tmp_path)
++    _postop_visit(w)
++    _noted(w, tmp_path, claim=VISIT, code="99214", charge=210, svc=dt.date(2026, 4, 1), posted=dt.date(2026, 5, 12),
++           note=NOTES["no appeal rights"], on=dt.date(2026, 6, 5))
++    w.run(today=day)
++    f = _item(w)
++    assert (f["work_state"], f["state_rule"], f["late_kind"]) == ("work_now", "decided_no_appeal", "corrected"), f["state_basis"]
++    _c, _page, row = _site(w, host, tmp_path, monkeypatch, f, day)
++    assert api_chat.due_words(row) == "Act by: late, in 193 days", api_chat.due_words(row)
++    cell = _due_cell(row, day)
++    if cell:
++        assert (cell["l1"], cell["l2"]) == ("Decide by Apr 1, 2027", "late, in 193 days"), cell
++
++
++@pytest.mark.parametrize("rule", ["open_late", "person_started"])
++def test_a_started_row_open_under_two_later_windows_names_the_nearer_one_too(rule):
++    """The last day the counts use leads, and the nearer window stands beside it, whatever the rule (docs/OPERATIONS.md)."""
++    row = {"finding_id": "F1", "signal": "EM_BUNDLED_MOD24", "actionable": "appeal", "carc": "97", "status": "in_progress", "work_state": "work_now",
++           "state_rule": rule, "appeal_deadline": "2026-01-05", "legal_deadline": None, "late_until": "2026-12-18", "late_kind": "corrected",
++           "closes_on": "2027-03-20", "state_basis": "Past its own deadline"}
++    cell = _due_cell(row, "2026-12-10")
++    if cell:
++        assert (cell["l1"], cell["l2"]) == ("Act by Mar 20, 2027", "late, in 100 days; correct by Dec 18 first"), cell
+diff --git a/tests/test_late_why_line.py b/tests/test_late_why_line.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e1aa89593652cc9fc66f21f4334b2f61e51d50b
+--- /dev/null
++++ b/tests/test_late_why_line.py
+@@ -0,0 +1,166 @@
++"""
++The line under "Why" of an item open only under a later window names that window, whatever keeps the item on Work now (the
++gate review of the branch, r1left-5).
++
++Past a request's last day another request may still go: a corrected claim after the window to appeal closed, a dispute after
++a corrected-claim limit, a dispute window longer than our target. The item's next step names that window and its day under
++every rule that works it by it (states.LATE_KIND_RULES), a person's Started too. The verdict's own sentence, the line under
++"Why" in the item's panel and Ask's verdict, read it under open_late only: after a Started it said "The window to send a
++corrected claim closed on Sep 12, 2026" right under a step that sends one until Apr 1, 2027, and "The appeal window closed on
++May 31, 2026" under a step whose dispute window is open until Apr 6, 2027. The date line above it put "Payer's limit: Sep 12,
++2026" beside "By Apr 1, 2027". A biller who believes it lets a claim go that can still be sent.
++
++Now the later window's words lead that line under each of those rules (story._verdict_window) and follow what a person checks
++first under any other (a billing note nobody could read), and never sit beside "the window closed". A short payment's own
++sentence reads the same words. Medicare's denial that another payer answered keeps its own words, which name its windows
++already. The payer's limit is shown beside the day to act by only where it is later.
++
++Every claim, patient, payer and amount here is invented (tests/test_corrected_claim_limit_late's post-op visit, tests/
++test_dispute_after_corrected_limit's surgery day, tests/test_story's Blue Cross line, tests/test_medicare_window). Detection
++runs on the server's store file and on the serverless host's compact store, and the pages read each host's own site.
++"""
++from __future__ import annotations
++
++import datetime as dt
++
++import pytest
++
++from remitwatch import states, story
++from tests import ema_fixtures as F
++from tests import test_dispute_after_corrected_limit as surgery
++from tests.test_appeal_own_limit_row import _pin
++from tests.test_corrected_claim_limit_late import LATE, VISIT, _item, _postop_visit
++from tests.test_decided_no_appeal_words import NOTES, _noted
++from tests.test_dispute_after_corrected_limit import _surgery_day
++from tests.test_expected_amounts import World
++from tests.test_late_started_step import _started
++from tests.test_medicare_window import _env, medicaid_answer, medicare_denial, store  # noqa: F401  (store: both store kinds)
++from tests.test_own_limit_on_the_pages import _date_line, _drawn, _site
++from tests.test_story import denied, event, item, line_key
++
++HOSTS = ["server", "serverless"]
++APPEAL_LEAD = ("Do not appeal: Anthem / BCBS Medicaid's window to appeal closed on Sep 12, 2026. A corrected claim can still go until "
++               "Apr 1, 2027")
++FIX_LEAD = "Do not send a corrected claim: UHC Medicare Advantage's limit for one passed on May 31, 2026"
++CASES = {"appeal": (_postop_visit, _item, LATE, APPEAL_LEAD, "By Apr 1, 2027 (in 91 days)"),
++         "fix": (_surgery_day, surgery._item, surgery.LATE, FIX_LEAD, "By Apr 6, 2027 (in 265 days)")}
++SHUT = ("The window to send a corrected claim closed", "The appeal window closed", "The payer's window closed")
++
++
++def _world(host: str, tmp_path) -> World:
++    return World(tmp_path, "file" if host == "server" else "compact")
++
++
++@pytest.mark.parametrize("host", HOSTS)
++@pytest.mark.parametrize("started", [False, True], ids=["untouched", "started"])
++@pytest.mark.parametrize("case", CASES)
++def test_the_why_line_names_the_window_still_open_before_and_after_a_started(host, case, started, tmp_path, monkeypatch):
++    """The review's cases, both ways round: a denial past its window to appeal inside the plan's corrected-claim year, and a
++    corrected claim's denial past its limit inside the dispute window. The panel's Why line, Ask's verdict and the date line
++    above it say the same window before a person's Started and after the next analysis."""
++    from remitwatch import ask_items
++    monkeypatch.setattr(ask_items, "mask_question", lambda t: (t, 0))
++    build, find, day, lead, line = CASES[case]
++    _pin(monkeypatch, day)
++    w = _world(host, tmp_path)
++    build(w)
++    w.run(today=day)
++    f = find(w)
++    if started:
++        f = _started(w, f, day)
++    assert f["state_rule"] == ("person_started" if started else "open_late"), f["state_basis"]
++    c, page, _row = _site(w, host, tmp_path, monkeypatch, f, day)
++    said = page["explain"]["verdict"]["sentence"]
++    assert said.startswith(lead), said
++    assert not any(x in said for x in SHUT), said
++    assert ("Started by Biller One on " in said) is started, said
++    told = ask_items.item_answer(f["finding_id"], part="next_step")["verdict"]
++    assert told["headline"].startswith(lead.split(":")[0]) and not any(x in f"{told['headline']} {told['more']}" for x in SHUT), told
++    drawn = _drawn(c.get("/api/brief").json(), page=page)
++    if drawn:
++        assert _date_line(drawn["drawer"]) == line, _date_line(drawn["drawer"])
++
++
++@pytest.mark.parametrize("host", HOSTS)
++@pytest.mark.parametrize("day,said_end,line", [
++    ("2026-08-20", "The safe date passed on Aug 8, 2026; the payer's own limit is Sep 12, 2026.",
++     "By Aug 8, 2026 (passed 12 days ago) · Payer's limit: Sep 12, 2026"),
++    ("2026-09-20", None, "By Apr 1, 2027 (in 193 days)"),
++], ids=["inside its own last day", "past it"])
++@pytest.mark.parametrize("note,rule", [(NOTES["no appeal rights"], "decided_no_appeal"), ("WO per LM", "note_unread")],
++                         ids=["a decision to confirm", "a note nobody could read"])
++def test_a_billing_note_to_read_first_never_says_the_window_closed_over_one_still_open(host, note, rule, day, said_end, line, tmp_path,
++                                                                                      monkeypatch):
++    """EMA's note keeps the denial on Work now for a person. Past the appeal's own last day the Why line says a corrected claim
++    can still go and until when, and the date line above it that day, as the row does ("Check first, file by Apr 1, 2027"): it
++    named only two days gone by, our target and the appeal's own last day. Before it, both say the payer's own limit. Nothing
++    may be sent before the person reads the note."""
++    _pin(monkeypatch, day)
++    w = _world(host, tmp_path)
++    _postop_visit(w)
++    _noted(w, tmp_path, claim=VISIT, code="99214", charge=210, svc=dt.date(2026, 4, 1), posted=dt.date(2026, 5, 12), note=note,
 +           on=dt.date(2026, 6, 5))
 +    w.run(today=day)
 +    f = _item(w)
-+    assert (f["work_state"], f["state_rule"]) == ("work_now", "decided_no_appeal"), (f["state_rule"], f["state_basis"])
-+    got = _read_everywhere(w, host, tmp_path, monkeypatch, f, day)
-+    end = "If that decision stands, Let go with that reason; if not, " + want
-+    assert got["export"]["What to do"].endswith(end), got["export"]
-+    assert got["box"].endswith(end), got["box"]
-+    assert got["drawer"]["action"].endswith(end), got["drawer"]["action"]
-+    late = "corrected" in want
-+    assert f"{'send a corrected claim' if late else 'appeal'} by {days}" in got["ask"], got["ask"]
-+    # the kind of work, the day and the change: the corrected claim's once only it can go
-+    assert (got["export"]["Kind of work"], got["ask_kind"]) == (("Fix and resubmit", "fix") if late else ("Appeal with the visit note", "note"))
-+    assert got["export"]["File by"] == ("2027-04-01" if late else "2026-09-12"), got["export"]
-+    if late:
-+        assert got["drawer"]["deadline"] == "2027-04-01", got["drawer"]["deadline"]
-+        assert any("If it does not stand: Read the visit note" in s and "frequency 7" in s for s in got["drawer"]["steps"]), got["drawer"]["steps"]
++    assert (f["work_state"], f["state_rule"]) == ("work_now", rule), (f["state_rule"], f["state_basis"])
++    c, page, row = _site(w, host, tmp_path, monkeypatch, f, day)
++    said, step = page["explain"]["verdict"]["sentence"], page["explain"]["next_step"]
++    assert not any(x in said for x in SHUT), said
++    assert not step["appeal_ok"] and step["deadline"] == ("2026-08-08" if said_end else row["closes_on"]), step["deadline"]
++    drawn = _drawn(c.get("/api/brief").json(), page=page)
++    if drawn:
++        assert _date_line(drawn["drawer"]) == line, _date_line(drawn["drawer"])
++    if said_end:
++        assert said.endswith(said_end) and APPEAL_LEAD not in said, said
 +    else:
-+        assert not any("frequency 7" in s for s in got["drawer"]["steps"]), got["drawer"]["steps"]
-+        assert got["row"] is None or (got["row"]["l1"], got["row"]["l2"]) == ("Decide by Sep 12", "23 days left, last chance"), got["row"]
++        assert APPEAL_LEAD in said and said.count("can still go until") == 1, said
++        # what a person reads first leads the line of a note nobody could read
++        assert said.startswith("Read EMA's billing note first") is (rule == "note_unread"), said
 +
 +
-+@pytest.mark.parametrize("host", ["server", "serverless"])
-+@pytest.mark.parametrize("day,days,want,kind", [
-+    ("2026-05-01", "[in 30 days]", "send the corrected claim by May 31, 2026.", ("Fix and resubmit", "fix")),
-+    ("2026-07-15", "[in 265 days]", "dispute the payer's answer by Apr 6, 2027: the limit for a corrected claim passed on May 31, 2026. The "
-+     "corrected-claim limit used here is not confirmed for this practice: check the participation agreement first, and if it allows a "
-+     "corrected claim later, send one instead.", ("Appeal with the visit note", "note")),
-+], ids=["inside the corrected-claim limit", "past it"])
-+def test_the_other_way_round_a_corrected_claims_denial_names_its_own_work(host, day, days, want, kind, tmp_path, monkeypatch):
-+    """A modifier denial a corrected claim fixes, at a plan whose dispute window runs later: the same note never says to
-+    appeal by the corrected-claim limit. Inside the limit it is the corrected claim, past it the dispute, by its own day."""
-+    _pin(monkeypatch, day)
-+    w = World(tmp_path, "file" if host == "server" else "compact")
-+    _surgery_day(w)
-+    _noted(w, tmp_path, claim=surgery.VISIT, code="99215", charge=260, svc=dt.date(2026, 3, 2), posted=dt.date(2026, 4, 8),
-+           note="per payer rules no appeal, called payer 4/20", on=dt.date(2026, 4, 24))
-+    w.run(today=day)
-+    f = surgery._item(w)
-+    assert (f["work_state"], f["state_rule"]) == ("work_now", "decided_no_appeal"), (f["state_rule"], f["state_basis"])
-+    got = _read_everywhere(w, host, tmp_path, monkeypatch, f, day)
-+    end = "If that decision stands, Let go with that reason; if not, " + want
-+    assert got["export"]["What to do"].endswith(end), got["export"]
-+    assert got["box"].endswith(end) and got["drawer"]["action"].endswith(end), (got["box"], got["drawer"]["action"])
-+    assert f"by {days}" in got["ask"], got["ask"]
-+    assert (got["export"]["Kind of work"], got["ask_kind"]) == kind
-+    assert got["drawer"]["deadline"] == got["export"]["File by"] == ("2026-05-31" if day < "2026-05-31" else "2027-04-06")
++@pytest.mark.parametrize("started", [False, True], ids=["untouched", "started"])
++def test_a_short_payment_names_the_dispute_window_and_never_that_the_appeal_window_closed(store, started):
++    """A line the payer paid short, past our target (Apr 20, 2026) inside its two-year dispute window: its sentence said both
++    that the window is open until Mar 28, 2028 and that the appeal window closed on Apr 20."""
++    tk = denied(store, reason=("CO", "45"))
++    item(store, line_key=line_key(store, tk), claim_key=f"{tk}-0", transaction_key=tk, signal="PAID_BELOW_USUAL", category="underpayment",
++         carc="45", appeal_deadline="2026-04-20", allowed_cents=8000, paid_cents=8000, expected_cents=12000, shortfall_cents=4000)
++    if started:
++        event(store, "F1", "manual", at="2026-04-28T09:00:00", frm="open", to="in_progress", actor="Biller One")
++        store.conn.execute("UPDATE findings SET status='in_progress', status_changed_at='2026-04-28'")
++        store.conn.commit()
++    out = story.explain(store.conn, "F1", today="2026-05-01")
++    said = out["verdict"]["sentence"]
++    assert out["state"]["rule"] == ("person_started" if started else "open_late"), out["state"]["state_basis"]
++    assert said.startswith("Its own deadline passed on Apr 20, 2026; the payer's dispute window is open until Mar 28, 2028"), said
++    assert "Paid short: " in said and "closed" not in said and ("Started by Biller One" in said) is started, said
 +
 +
-+@pytest.mark.parametrize("host", ["server", "serverless"])
-+def test_the_day_after_the_appeals_own_last_day_with_no_analysis_since_nothing_says_to_appeal(host, tmp_path, monkeypatch):
-+    """The serverless host analyses only when someone presses the button. The row the run of Aug 20 stored names no later
-+    window yet: on Sep 13 the export and the box say the day still open and that the window to appeal closed, and the
-+    drawer, which reads the windows as they are that day, names the corrected claim."""
-+    after = "2026-09-13"
-+    w = World(tmp_path, "file" if host == "server" else "compact")
-+    _postop_visit(w)
-+    _noted(w, tmp_path, claim=VISIT, code="99214", charge=210, svc=dt.date(2026, 4, 1), posted=dt.date(2026, 5, 12),
-+           note=NOTES["decision and a call"], on=dt.date(2026, 6, 5))
-+    w.run(today="2026-08-20")
-+    f = _item(w)
-+    assert (f["state_rule"], f["late_kind"]) == ("decided_no_appeal", None), f["state_basis"]
-+    _pin(monkeypatch, after)
-+    got = _read_everywhere(w, host, tmp_path, monkeypatch, f, after)
-+    closed = "by Apr 1, 2027: the window to appeal closed on Sep 12, 2026."
-+    assert got["export"]["What to do"].endswith("if not, act " + closed) and got["box"].endswith("if not, act " + closed), got["box"]
-+    assert got["drawer"]["action"].endswith("if not, send a corrected claim " + closed), got["drawer"]["action"]
-+    assert (got["export"]["File by"], got["drawer"]["deadline"]) == ("2027-04-01", "2027-04-01")
++def test_medicares_own_denial_keeps_its_own_words_for_its_windows(store):
++    """Traditional Medicare's denial another payer answered (medicare_open), past the redetermination and inside the reopening
++    year: its verdict names the day to act by and Medicare's window itself, so the later window's words are not said twice."""
++    medicare_denial(store, reason=("CO", "50"), signal="DENIED_MEDICAL_NECESSITY", crossover=None, rmk=())
++    medicaid_answer(store, pcn=F.claim_id(1, sub=2), status="1", received="2026-07-15", paid_on="2026-07-20")
++    out = story.explain(store.conn, "F1", today="2026-08-05")
++    st, said = out["state"], out["verdict"]["sentence"]
++    assert st["rule"] == "medicare_open" and st["late_window"], (st["rule"], st["state_basis"])
++    assert said.startswith("Work now: ") and "Its own deadline passed" not in said and "Medicare" in said, said
 +
 +
-+def test_a_rows_file_by_reads_the_items_own_last_day_whether_or_not_it_carries_its_evidence():
-+    """api.file_by_day on a row read whole (the item's page, Ask), whose column keeps the corrected-claim limit, gives the day
-+    it gives the list's row, which already carries the appeal's own last day (states.row_legal)."""
-+    from remitwatch import api
-+    whole = {"actionable": "appeal", "appeal_deadline": "2026-08-08", "legal_deadline": "2027-04-01", "closes_on": "2027-04-01",
-+             "evidence": json.dumps({"legal_route": {"process": "corrected", "date": "2027-04-01", "own_limit": "2026-09-12"}})}
-+    listed = {"actionable": "appeal", "appeal_deadline": "2026-08-08", "legal_deadline": "2026-09-12", "closes_on": "2027-04-01"}
-+    for day, want in (("2026-08-01", "2026-08-08"), ("2026-08-20", "2026-09-12"), ("2026-09-12", "2026-09-12"), ("2026-09-13", "2027-04-01"),
-+                      ("2027-04-02", "2027-04-01")):
-+        assert (api.file_by_day(whole, day), api.file_by_day(listed, day)) == (want, want), day
-diff --git a/tests/test_late_window_after_started.py b/tests/test_late_window_after_started.py
-index 380a78cd64f28f78abfb836a907fdaccef4512da..ce37f2ea6082cbe4cb2db2fa5b65e00b2505cf6c 100644
---- a/tests/test_late_window_after_started.py
-+++ b/tests/test_late_window_after_started.py
-@@ -150,6 +150,8 @@ def test_each_hosts_export_and_fax_keep_the_dispute_a_person_started(host, tmp_p
- # rules of signals that are not denials (a takeback's fees, a fee schedule's repricing, the owner's contract questions, a
- # second payer's bill), whose routes go by those signals first
- NOT_LATE = {"open", "stored", "fees", "repricing", "owner_decision", "second_needs_new_answer"}
-+# the rule whose route is a person's decision, and whose other choice is the later window's work: a decision not to appeal
-+DECIDED = {"decided_no_appeal"}
- 
- 
- def _work_now_rules() -> set[str]:
-@@ -163,8 +165,9 @@ def _work_now_rules() -> set[str]:
- 
- def test_the_rules_that_keep_a_later_windows_work_are_the_ones_route_of_reads_it_under():
-     """states.LATE_KIND_RULES is exactly the Work now rules under which route_of works a denial by its later window (a
--    dispute past a corrected claim's limit, a corrected claim past the window to appeal), less NOT_LATE; none of them is a
--    rule of WORK_AGAIN, whose own kind comes first."""
-+    dispute past a corrected claim's limit, a corrected claim past the window to appeal), less NOT_LATE, and the one rule
-+    whose route is a decision with that work as its other choice (DECIDED: "if not, send a corrected claim by ..."; the gate
-+    review, r1left-3); none of them is a rule of WORK_AGAIN, whose own kind comes first."""
-     fix = {"signal": "DENIED_MISSING_MODIFIER", "category": "denial", "actionable": "correct_and_resubmit", "carc": "16",
-            "payer_group": "Plan A", "payer_kind": "commercial"}
-     appeal = {"signal": "EM_BUNDLED_MOD24", "category": "bundling", "actionable": "appeal", "carc": "97", "payer_group": "Plan A",
-@@ -178,7 +181,8 @@ def test_the_rules_that_keep_a_later_windows_work_are_the_ones_route_of_reads_it
-                for f, p in ((fix, "appeal"), (appeal, "corrected"))]
-         if got == ["appeal", "corrected"]:
-             late.add(rule)
--    assert late - NOT_LATE == set(states.LATE_KIND_RULES), sorted(late - NOT_LATE)
-+    assert late - NOT_LATE == set(states.LATE_KIND_RULES) - DECIDED, sorted(late - NOT_LATE)
-+    assert DECIDED == set(states.DECIDE_RULES) & set(states.LATE_KIND_RULES) and not DECIDED & late
-     assert not set(states.LATE_KIND_RULES) & set(states.WORK_AGAIN)
- 
- 
++def test_the_words_lead_under_every_rule_whose_step_is_that_windows_work():
++    """story._verdict_window rule by rule: the later window's words lead under the rules the step reads it under (LATE_RULES),
++    less the one whose words name its windows itself, and end the line under any other; without a later window every rule
++    ends with the item's own window, as before."""
++    f = {"signal": "EM_BUNDLED_MOD24", "actionable": "appeal", "carc": "97", "payer_group": "Plan A", "payer_kind": "commercial",
++         "legal_deadline": "2027-04-01", "evidence": {"legal_route": {"process": "corrected", "date": "2027-04-01", "own_limit": "2026-09-12"}}}
++    st = {"deadline": "2026-08-08", "legal_deadline": "2026-09-12",
++          "late_window": {"process": "corrected", "date": "2027-04-01", "what": "a corrected claim", "basis": "one year from the visit"}}
++    words = ("Do not appeal: Plan A's window to appeal closed on Sep 12, 2026. A corrected claim can still go until Apr 1, 2027 (one year from "
++             "the visit).")
++    own = story._window("2026-08-08", "2026-09-20", "2026-09-12", "corrected")
++    assert own == " The window to send a corrected claim closed on Sep 12, 2026."
++    for rule in sorted(set(states.LATE_KIND_RULES) | {"note_unread", "check_first", "open", "stored"}):
++        got = story._verdict_window(f, dict(st, rule=rule), "2026-09-20", "corrected")
++        want = ("", own) if rule in story.DATED_WORDS else (words, "") if rule in story.LATE_RULES else ("", f" {words}")
++        assert got == want, (rule, got)
++        assert story._verdict_window(f, dict(st, rule=rule, late_window=None), "2026-09-20", "corrected") == ("", own), rule

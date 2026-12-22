@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 00:00:27 +0000
+Subject: [PATCH 13/13] A claim answered in part no longer names another payer
+ ID or a lost batch
+
+What the biller saw: a claim its payer answered on some of its lines stays
+listed for the lines left open (NA9). When the same patient's earlier claim
+had gone unanswered under this claim's payer ID and was paid under another
+one, the item said to send this claim under that other ID, though the payer
+had already answered it under its own. And the Data tab counted such a claim
+among the claims of its send week that got no answer, the sign of a batch
+that may have been lost.
+
+What the rule does now: an item for the lines of a claim answered in part
+names no other payer ID (detect._payer_id_twins), and the count of a send
+week's unanswered claims leaves it out (insights.unanswered_weeks). A claim
+of the same patient and week that nothing answers keeps both.
+
+Found while building NA1 on top of NA9. Tested on the server's store and on
+the compact store; each half undone on its own fails the test.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                   |  2 ++
+ remitwatch/detect.py                 |  5 ++++-
+ remitwatch/insights.py               | 11 ++++++++---
+ tests/test_detect_unanswered_more.py | 29 ++++++++++++++++++++++++++++
+ 4 files changed, 43 insertions(+), 4 deletions(-)
+
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 565a8b87ac87115dc4735219f9b225fb19691dcd..a586d6d3f8de2306b7d592a950aa049c7bfd491f 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -231,6 +231,8 @@ A line is not listed either when the owner accepted, on the Write-off policy pag
+ decides, the line is listed, as the payer's denials of the code are.
+ A payment below the line's charge, posted with no write-down and no patient share beside it, may be the whole check too,
+ and EMA cannot show it: the open line stays listed, and the item says that check may have paid it (Dec 21, 2026).
++Such a claim reached the payer: its item never says to send it under another payer ID, and the Data tab's count of a
++send week's claims with no answer (a week that stands out may be a lost batch) leaves it out (Dec 21, 2026).
+ When the check for a line left unpaid after the payer answered (EMA_DENIED) lists the same line, that item carries it.
+ The never-answered item then stays listed for the claim's other open lines alone, at their own amount, and says that the
+ first line has an item of its own; with no other line open, it waits under that item. A person's decision on that item
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 6be65b00bf59f1999278d923a2bff83e68caed4c..5147296614750161742e987dfe23303392214c04 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -12987,7 +12987,8 @@ class Detector:
+         other id and the claim that shows it ('payer_id_twin': {'sent_to', 'use', 'service_date', 'resent', 'paid_on'}, the
+         newest such claim), and its step says to send it there. One patient as the one-visit rule tells one: the 837's keyed
+         name and its member id's core. A claim its payer answered under the first id, or one paid only before the second
+-        send, shows nothing. Returns how many items name one."""
++        send, shows nothing; and an item for the lines of a claim its payer answered in part (NA9) names none: the claim
++        reached that payer. Returns how many items name one."""
+         want: dict[str, tuple] = {}
+         for fid, f in self.findings.items():
+             if f.get("signal") != "NO_ANSWER" or f.get("stale") or not f.get("payer_group"):
+@@ -12999,6 +13000,8 @@ class Detector:
+                 runlog.caught(exc, "detect.payer_id_twins", level="warning")
+                 continue
+             s8 = ev.get("sent_837") if isinstance(ev, dict) else None
++            if isinstance(ev, dict) and ev.get("answered_in_part"):
++                continue                    # its payer answered the claim's other lines: the claim reached it under that id
+             if isinstance(s8, dict) and str(s8.get("payer_id") or "").strip() and s8.get("claim_837_key"):
+                 # the group its own 837 names the payer by: a send under another id must name the same group
+                 own = normalize_payer(s8["payer"])[0] if s8.get("payer") else f["payer_group"]
+diff --git a/remitwatch/insights.py b/remitwatch/insights.py
+index 8517fa698f3083ef29f2fe6950ef3189416f64bd..6d65c701fa0b82830808bf946f6a12bf82c01a6f 100644
+--- a/remitwatch/insights.py
++++ b/remitwatch/insights.py
+@@ -858,7 +858,9 @@ def unanswered_weeks(conn: sqlite3.Connection) -> dict:
+     send (the item's evidence 'sent_837'), against the claims the 837s show sent that week (detect.WAITING_837_META's
+     sent_by_week): {"weeks": [{"week", "unanswered", "cents", "sent", "share", "payers": [[group, n]]}], "usual_share",
+     "stand_out": [the weeks that stand out]}. Both sides count the same claims, the 837s' sends: a claim no 837 carried
+-    (EMA's exports alone date it) is in neither, so a week never shows more claims unanswered than sent (fx-837-r2-7).
++    (EMA's exports alone date it) is in neither, so a week never shows more claims unanswered than sent (fx-837-r2-7). A
++    claim its payer answered in part, listed for the lines it left open (evidence 'answered_in_part': NA9), reached the
++    payer: it is no sign of a lost batch and is not counted as unanswered here.
+     Reads only the findings and the meta, so the dashboard's copy shows it too."""
+     from .detect import WAITING_837_META, week_of
+     from . import runlog
+@@ -874,9 +876,12 @@ def unanswered_weeks(conn: sqlite3.Connection) -> dict:
+         rows = []
+     for ev, cents, grp in rows:
+         try:
+-            s837 = (json.loads(ev or "{}") or {}).get("sent_837")
++            ev = json.loads(ev or "{}") or {}
++            if ev.get("answered_in_part"):
++                continue
++            s837 = ev.get("sent_837")
+             day = s837.get("day") if isinstance(s837, dict) else None
+-        except (ValueError, TypeError) as exc:
++        except (ValueError, TypeError, AttributeError) as exc:
+             runlog.caught(exc, "insights.unanswered_weeks")
+             day = None
+         wk = week_of(day)
+diff --git a/tests/test_detect_unanswered_more.py b/tests/test_detect_unanswered_more.py
+index 8663c270dfed1b9dd7400927b7305ab390afa8c1..9b2f2344f59c2c233c366706924fa608be5da5ba 100644
+--- a/tests/test_detect_unanswered_more.py
++++ b/tests/test_detect_unanswered_more.py
+@@ -636,6 +636,35 @@ def test_NA9_c_an_837_claim_answered_in_part_weeks_ago_waits_and_is_never_retire
+     s.close()
+ 
+ 
++@pytest.mark.parametrize("kind", KINDS)
++def test_NA9_c_a_claim_answered_in_part_is_no_sign_of_a_lost_batch_or_of_a_wrong_payer_id(tmp_path, kind, monkeypatch):
++    """Claim 91 again: Blue Cross answered its 99214, so the claim reached Blue Cross. Its item, for the 17000, said to send
++    the claim under another payer id (Sample Bravo's claim 90 of February 23 went unanswered under this one and was paid
++    under the other), and the Data tab counted the claim among those of its send week no payer answered, the sign of a lost
++    batch. Neither is so. Claim 93 of the same patient and send, which nothing answers, keeps both."""
++    from remitwatch import insights
++    from tests.test_837_sends import send
++    from tests.test_fx_837 import clm837
++    from tests.test_rv_a_content_bridge_patient import BC
++    s, lg = _send_91_two_lines(tmp_path, kind, monkeypatch, late=True)
++    me = {"member": "MEMBER000091", "subscriber": ("SAMPLE", "BRAVO", "19610714")}
++    send(s, tmp_path, [clm837(F.claim_id(90), [("99213", "150.00", "20260223")], payer=BC, **me)], "20260225")
++    send(s, tmp_path, [clm837(F.claim_id(93), [("99213", "150.00", "20260309")], payer=BC, **me)], "20260320")
++    send(s, tmp_path, [clm837(F.claim_id(90, 2), [("99213", "150.00", "20260223")], payer=(BC[0], "BCT02"), **me)], "20260410")
++    remit(s, trace=F.check_no(90), paid_on="2026-05-01", payer=BC[0],
++          claims=[{"pcn": F.claim_id(90, 2), "last": "SAMPLE", "first": "BRAVO", "member": "MEMBER000091", "status": "1",
++                   "lines": [("2026-02-23", "99213", 150, 80, [("CO", "45", 70)])]}])
++    run(s, lg, today="2026-05-27")
++    ev = {n: json.loads(chases(s)[F.claim_id(n)]["evidence"]) for n in (91, 93)}
++    assert (ev[91]["codes"], ev[91]["answered_in_part"]["codes"]) == (["17000"], ["99214"]), ev[91]
++    assert (ev[93].get("payer_id_twin") or {}).get("use") == "BCT02", ev[93]
++    assert "payer_id_twin" not in ev[91], ev[91]["payer_id_twin"]
++    weeks = {w["week"]: (w["unanswered"], w["sent"]) for w in insights.unanswered_weeks(s.conn)["weeks"]}
++    assert weeks["2026-03-16"] == (1, 2), weeks
++    lg.close()
++    s.close()
++
++
+ @pytest.mark.parametrize("kind", KINDS)
+ def test_NA9_c_a_weekly_exports_claim_answered_in_ema_on_one_line_keeps_the_line_left_unanswered(tmp_path, kind, monkeypatch):
+     """Claim 93, listed by EMA's weekly exports (submitted March 5): Sample Bravo's visit of March 2, a 99214 at $200 and a
+-- 
+2.43.0
+

@@ -54,12 +54,19 @@ for root, dirs, files in os.walk(main):
         except OSError: pass
 import subprocess  # what the work branch already holds is public too: only what the save adds new can leak
 public |= {t.lower() for t in re.findall(r"[A-Za-z0-9]{5,}", subprocess.run(["git", "grep", "-h", "-I", "-o", "-E", "[A-Za-z0-9]{5,}", "HEAD"], capture_output=True, text=True, errors="ignore").stdout)}
+# a calendar date an invented test writes as eight digits (the day of an 835) is no number of a claim
+for f in glob.glob(".claude/worktrees/*/tests/*.py"):
+    try: allow |= set(re.findall(r"\b20(?:2[4-7])(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b", open(f, encoding="utf-8", errors="ignore").read()))
+    except OSError: pass
 hit = digits = 0
 for line in sys.stdin:
     if not line.startswith("+") or line.startswith("+++"): continue
     for t in re.findall(r"[A-Za-z0-9]{5,}", line[1:]):
         if t.lower() in ids and t.lower() not in public: hit += 1
-        if re.fullmatch(r"\d{7,}", t) and t not in allow and t.lower() not in public: digits += 1
+        if re.fullmatch(r"\d{7,}", t) and t not in allow and t.lower() not in public:
+            # (a short commit hash can be digits alone: one that names a commit of this repository is no number of a claim)
+            named = subprocess.run(["git", "cat-file", "-t", t], capture_output=True, text=True).stdout.strip()
+            digits += named != "commit"
 print(hit, digits)' "$RW_MAIN")
   [ "$idr" = "0 0" ] || bad="$bad ids-or-digits($idr)"
   if [ -d "${RW_TASKS:-/nonexistent}" ]; then

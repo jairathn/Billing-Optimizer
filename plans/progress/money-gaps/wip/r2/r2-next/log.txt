@@ -1,3 +1,90 @@
+bc749d92289e573e32b576383df2499469bc532e 7d0bc5a9dcffd364b9730e1a750dabbe107912ce
+Leftovers of the merges: a helper nothing calls, a probe that tests nothing, a broken line in the runbook
+
+- selfcheck._held read how a next payer's line is held. It had two callers: one
+  side of the merges replaced each, so nothing calls it now.
+- tests/test_zz_probe_second.py came in with a preview commit made for GitHub's
+  checks only (7f227052, "never merged"). It prints two readings and asserts
+  nothing, and merge/r2 does not have it.
+- A sentence of docs/OPERATIONS.md had one word alone on a line where the never
+  answered merge joined two paragraphs.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+7d0bc5a9dcffd364b9730e1a750dabbe107912ce 8c3bd35c8917c976aea3fee8ecd48880ec117275
+Docs: the audit gaps entry names second_audit's three rules, and the runbook says how a split check is listed
+
+The merge added three rules to the words of the audit's alert (a second payer's
+share EMA wrote off, a next payer's $0 answer counted apart, and its lines counted
+as not checked while the second payer rule failed or is behind).
+docs/TROUBLESHOOTING.md is where the reader matches each to a cause, and it left
+them out. The runbook now says which remittance of a split check is listed first,
+and that one that moved no money never makes the others look short.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+8c3bd35c8917c976aea3fee8ecd48880ec117275 a993b51c8160b932046ea543e6f58b6eff8090cd
+Money on the table: the note on a next payer's $0 answer reads a whole claim's item as the denials row does
+
+A next payer's denial of a whole claim is one item. The denials row reads which
+services it works: those it lists, and the share left on those it names as paid,
+which is what the item is worth. The note on $0 answers (a claim EMA calls paid)
+counted any such item on the bill, so an answer nobody works could read "each has
+an item or a person's decision". Both rows use one reader now (_whole_entries).
+
+The test runs every shape of the item's evidence over both rows. second_audit's
+newer commit (480f9a39) found the same fault. It takes an item that names the
+service as paid as saying nothing of it. Here that item is worth exactly that
+share and says so ("about the patient's share the primary left, $30.00"), so it
+holds the share.
+
+The runbook says how a next payer's denial is counted since the merge: in the
+denials row on a claim EMA does not call paid, one line for two payers' denials,
+and in the note otherwise.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+a993b51c8160b932046ea543e6f58b6eff8090cd 6cf8be3491263e14411376bed8be2886957be51a
+Tests: money EMA never posted is on the list now, and the audit's own rule for it stays proven
+
+Release 2's detection lists the payments it left out before: a check split over
+two 835s, a number two payers used, a large check posted $40 short, a payment
+some of whose claims Production cannot show (NP2, NP5, NP6, NP12, N1, L5). The
+audit's tests of the same money still expected it on no list.
+
+Each of the 16 now says both halves. Detection's item is there, in Work now on
+the right 835, and it lists the audit's line at the same cents. Then the items of
+the payments are taken out of the store and the audit is run again: the same line
+is a gap no item holds, and what the audit counts apart is the same to the cent.
+So the audit's rule is still tested for the day detection misses the money.
+
+Two tests of a remittance that moved no money now also say detection lists
+nothing to post on the funded check beside it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+6cf8be3491263e14411376bed8be2886957be51a 9c808021104a7a11ca72e548240bc44fa5e3767a
+Payments to post: what a remittance that moved no money reported is never what the funded check lacks
+
+A payer can send a 'NON' remittance under the number of its own funded check. It
+reports claims paid and moves no money, so EMA never has to hold what it
+reported. The split check's rule (NP2) added its claims to what the check paid,
+so a check EMA had posted in full looked short by that amount, and money EMA had
+put on another claim of the check (a posting to move) could be listed as money to
+post. The old order hid this only when the copy reported more than the money to
+move, and the order of the commit before this one stopped hiding it.
+
+The copy's money is taken out of what the funded remittances can lack, as the
+self-audit already reads the two (its NP8 (3)). The copy keeps its own item: ask
+the payer for the payment it reported.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 9c808021104a7a11ca72e548240bc44fa5e3767a fe7036552219a476d677770229376bfc032c5f82
 Payments to post: a split check lacks what EMA shows missing before a claim nobody can read
 

@@ -1430,10 +1430,27 @@ index baf0a07f9f319d5ddac5947af4704a37f440bfbc..b7f5f13ccb2476188e2733de906e1745
      # case: [(charge, allowed) of each piece, in the remittance's order], the line control numbers alike, the gap it leaves
      "pieces_add_up_to_the_rate": ([(100, 70), (50, 20)], True, 0),
 diff --git a/tests/test_audit_more_denials.py b/tests/test_audit_more_denials.py
-index 940dd2847b0fccb1fcd960aaeab6b0a7dd9e3932..d3058b738b3c6aa456e50b46628d2e61a078118d 100644
+index 940dd2847b0fccb1fcd960aaeab6b0a7dd9e3932..1676e92e5311ce968870186ca6adbc5c85d487aa 100644
 --- a/tests/test_audit_more_denials.py
 +++ b/tests/test_audit_more_denials.py
-@@ -2724,6 +2724,24 @@ def test_one_service_withdrawn_is_said_once_whatever_rules_read_it(kind):
+@@ -1090,12 +1090,13 @@ def _repeated(c, status: str = "4", first: dict = AE, again: dict = AE, carc: st
+ 
+ 
+ def _dated(kind, today: str = TODAY) -> tuple:
+-    """(the denials' gap lines, the denials past their window that closed in the last 90 days), each line as (key, dollars,
+-    last day)."""
++    """(the denials' gap lines, the denials past their window that closed in the last 90 days, a second payer's of its share
++    among them), each line as (key, dollars, last day)."""
+     kind.reopen()
+     audit(kind.conn, today)
+     return ([(x["key"], x["cents"], x["deadline"]) for x in gaps(kind.conn, "denials")],
+-            [(x["key"], x["cents"], x["deadline"]) for x in gaps(kind.conn, lst="past_window") if x["category"] == "denial_in_window"])
++            [(x["key"], x["cents"], x["deadline"]) for x in gaps(kind.conn, lst="past_window")
++             if x["category"] in ("denial_in_window", "second_payer_denied")])
+ 
+ 
+ @pytest.mark.parametrize("payer, pid, dated", [
+@@ -2724,6 +2725,24 @@ def test_one_service_withdrawn_is_said_once_whatever_rules_read_it(kind):
      assert (d["withdrawn_n"] + t["withdrawn_n"], d["withdrawn_cents"] + t["withdrawn_cents"]) == (1, 9000)
  
  
@@ -1629,6 +1646,28 @@ index 4e4ce45ac7437eb01248dd9cc7ac41f05f8c584c..b6bc0247dff1038902a96f5b9dd02e5c
  
  
  @pytest.mark.parametrize("ema_name", [ZORBLE_EMA, ZORBLE], ids=["ema_spells_it_otherwise", "same_name"])
+diff --git a/tests/test_detect_more_money_gaps.py b/tests/test_detect_more_money_gaps.py
+index 991b7022ab10a9d32b385bfc7ff948cb7be2cad6..d525c11a219c5a364d685f2ae49ef584fd6b1e3d 100644
+--- a/tests/test_detect_more_money_gaps.py
++++ b/tests/test_detect_more_money_gaps.py
+@@ -1965,7 +1965,7 @@ def test_a_second_payers_zero_answer_denying_the_share_is_listed_at_the_share(ki
+     assert (ss["first_payer"], ss["first_paid_cents"], ss["first_paid_on"], ss["share_cents"], ss["left_cents"]) == \
+         ("Testcare Health", 7200, "2026-09-25", 1800, 1800), ss
+     assert "share" in it["evidence"]["basis"], it["evidence"]["basis"]
+-    assert audit_line(c, DN7_KEY) == [("listed", 1800)]
++    assert audit_line(c, DN7_KEY, "second_payer_denied") == [("listed", 1800)] and audit_line(c, DN7_KEY) == []
+ 
+ 
+ def test_the_second_payers_denial_is_dated_by_its_own_window_from_its_answer(kind):
+@@ -2043,7 +2043,7 @@ def test_the_second_payer_paying_the_share_later_closes_its_denial(kind):
+     c = kind.conn
+     den = [i for i in items(c, "ZZ00T0131") if i["signal"] == "DENIED_MISSING_INFO"]
+     assert [(i["work_state"], i["status"], i["recovered_cents"]) for i in den] == [("done", "resolved", 1800)], items(c, "ZZ00T0131")
+-    assert audit_line(c, DN7_KEY) == []
++    assert audit_line(c, DN7_KEY, "second_payer_denied") == [] and audit_line(c, DN7_KEY) == []
+ 
+ 
+ @pytest.mark.parametrize("more, want", [(8, ("work_now", "open", None)), (80, ("done", "resolved", 1800))],
 diff --git a/tests/test_docs.py b/tests/test_docs.py
 index c6545de4507caeecd5a31990a0297f51c29a9358..f1091058869cd92e51f29cf51097b01850405337 100644
 --- a/tests/test_docs.py
