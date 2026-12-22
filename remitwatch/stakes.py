@@ -1045,6 +1045,17 @@ def claim_lines(f: dict) -> list[tuple]:
     return out
 
 
+def _bill_lines(conn: sqlite3.Connection, bill: str, cols: str) -> list:
+    """The remittance lines of one bill, on any submission (`cols` of l, its claim c and its remittance t; a superseded copy
+    aside), by claim id and as filed. Read by its claims: both hosts' stores have an index on a claim's id and on a line's
+    claim, and the serverless image has none on the id a line repeats, where each look read every line on file (CROSS JOIN
+    keeps that order). A caller leaves out another bill whose id starts with this one's (_bill)."""
+    return conn.execute(f"""SELECT {cols} FROM claims c CROSS JOIN lines l ON l.claim_key = c.claim_key
+                            CROSS JOIN transactions t ON t.transaction_key = l.transaction_key
+                            WHERE c.patient_control_number >= ? AND c.patient_control_number < ? AND COALESCE(t.superseded, 0) = 0
+                            ORDER BY c.patient_control_number, l.rowid""", (bill, bill + "~")).fetchall()
+
+
 def _standing(rows: list[dict]) -> list[dict]:
     """The answers to one service on one bill that still stand: each reversal (claim status 22, or a negative charge or
     payment) takes back the answer it repeats below zero, the one of its charge, of the same payment first, the newest
@@ -1145,13 +1156,10 @@ def _global_facts(conn: sqlite3.Connection, items: list[dict], out: dict) -> Non
     # than the answer (Anthem's processing of a void comes under the id with its prefix), and the reversal cancels it
     seen = {r[11] for r in rows}
     for b in sorted({_bill(r[10]) for r in rows if r[10] and not {"26", "TC"} & _mods(r[3])}):
-        rows += [r for r in conn.execute(
-            """SELECT TRIM(c.patient_id), l.procedure_code, COALESCE(l.service_date, c.statement_from), l.modifiers,
-                      l.paid_cents, l.allowed_cents, COALESCE(l.paid_units, l.original_units, 1), t.payment_date, t.payer_name,
-                      l.claim_key, l.patient_control_number, l.line_key, l.charge_cents, c.claim_status_code
-               FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
-               WHERE l.patient_control_number >= ? AND l.patient_control_number < ? AND COALESCE(t.superseded, 0) = 0""",
-            (b, b + "~")) if r[11] not in seen and _bill(r[10]) == b]
+        rows += [r for r in _bill_lines(conn, b, """TRIM(c.patient_id), l.procedure_code, COALESCE(l.service_date, c.statement_from),
+                      l.modifiers, l.paid_cents, l.allowed_cents, COALESCE(l.paid_units, l.original_units, 1), t.payment_date,
+                      t.payer_name, l.claim_key, l.patient_control_number, l.line_key, l.charge_cents, c.claim_status_code""")
+                 if r[11] not in seen and _bill(r[10]) == b]
     by: dict[tuple, list] = defaultdict(list)        # (bill, code, date): the whole service's answers on the bill
     mine: dict[tuple, set] = defaultdict(set)        # (member id, code, date): the bills that member id's answers are on
     for pid, code, dos, mods, paid, allowed, units, paid_on, payer, ck, pcn, lk, charge, status in rows:
@@ -1403,13 +1411,10 @@ def _part_followed(conn: sqlite3.Connection, code: str, dos: str, part: str, bil
     last = None
     for b in bills:
         rows = []
-        for pcn, mods, pd, al, d, on, ch, st in conn.execute(
-                """SELECT l.patient_control_number, l.modifiers, l.paid_cents, l.allowed_cents,
-                          COALESCE(l.service_date, c.statement_from), t.payment_date, l.charge_cents, c.claim_status_code
-                   FROM lines l JOIN claims c ON c.claim_key = l.claim_key JOIN transactions t ON t.transaction_key = l.transaction_key
-                   WHERE l.patient_control_number >= ? AND l.patient_control_number < ? AND l.procedure_code IN (?, ?)
-                     AND COALESCE(t.superseded, 0) = 0""", (b, b + "~", code, code.lower())):
-            if _bill(pcn) == b and str(d or "")[:10] == dos and _mods(mods) & set(PARTS) == {part}:
+        for pcn, pc, mods, pd, al, d, on, ch, st in _bill_lines(
+                conn, b, """l.patient_control_number, l.procedure_code, l.modifiers, l.paid_cents, l.allowed_cents,
+                            COALESCE(l.service_date, c.statement_from), t.payment_date, l.charge_cents, c.claim_status_code"""):
+            if _bill(pcn) == b and pc in (code, code.lower()) and str(d or "")[:10] == dos and _mods(mods) & set(PARTS) == {part}:
                 rows.append({"charge": ch, "paid": pd, "allowed": al, "date": on, "status": st})
         for x in _standing(rows):
             if (x["paid"] or 0) > 0 or (x["allowed"] or 0) > 0:

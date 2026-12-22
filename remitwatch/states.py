@@ -71,6 +71,8 @@ RESPONSE_KEY = "states:response_days"
 # the items' own bills of the 837s, so it reads the feed's span from here
 SPAN_837_KEY = "states:span_837"
 CHUNK = 500
+ONE_PASS = 50           # more bills or items than this at once, in a store without the index: read the table once (_export_rows, _keep_persons)
+PERSONS = "st_person"   # the temporary table of _keep_persons
 
 MONEY = ("denial", "bundling", "downcoding", "underpayment")
 CLAIM_SIGNALS = ("NO_ANSWER", "REJECTED_PRE_PAYER", "NOT_SENT")
@@ -439,6 +441,13 @@ def _cols(conn: sqlite3.Connection, table: str) -> set[str]:
         return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
     except sqlite3.Error:
         return set()
+
+
+def _indexed(conn: sqlite3.Connection, table: str, column: str) -> bool:
+    """Whether an index of the table starts with the column: the server's store has one for most lookups, the serverless image
+    keeps two (store.COMPACT_INDEXES), and there a lookup by any other column reads the whole table."""
+    return any(got and got[2] == column for r in conn.execute(f"PRAGMA index_list({table})").fetchall()
+               for got in (conn.execute(f"PRAGMA index_info('{r[1]}')").fetchone(),))
 
 
 def _meta(conn: sqlite3.Connection, key: str, default: Any = None) -> Any:
@@ -2048,18 +2057,25 @@ def _export_rows(conn: sqlite3.Connection, items: list[dict]) -> dict[str, list]
         b = bill_of(f.get("patient_control_number"))
         if b:
             want.setdefault(b, []).append(f["finding_id"])
-    for part in _chunks(sorted(want)):
-        _temp(conn, "st_eb", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
-        for b, cid, st, sub, den, svc, cpt in conn.execute(
-                """SELECT b.bill, e.claim_id, e.claim_status, e.claim_submission_date, e.denial_date, e.service_date, e.cpt
-                   FROM temp.st_eb b JOIN ema_rows e ON e.claim_id >= b.bill AND e.claim_id < b.hi
-                   WHERE e.family = 'claim_status'"""):
-            if bill_of(cid) != b:
-                continue
-            for fid in want[b]:
-                out[fid].append({"claim_id": cid, "status": st, "submitted": (sub or "")[:10] or None, "denied": (den or "")[:10] or None,
-                                 "svc": (svc or "")[:10] or None, "cpt": cpt})
-    _drop(conn, "st_eb")
+
+    def rows():
+        cols = "e.claim_id, e.claim_status, e.claim_submission_date, e.denial_date, e.service_date, e.cpt"
+        if len(want) > ONE_PASS and not _indexed(conn, "ema_rows", "claim_id"):
+            # the serverless image keeps no index on the exports' claim ids: one pass over them, never one for every bill (a run
+            # of all the items spent 42 seconds of the 300 it has here, 22 Dec 2026). The same rows in the same order
+            yield from ((bill_of(r[0]), *r) for r in conn.execute(f"SELECT {cols} FROM ema_rows e WHERE e.family = 'claim_status'"))
+            return
+        for part in _chunks(sorted(want)):
+            _temp(conn, "st_eb", ["bill TEXT PRIMARY KEY", "hi TEXT"], [(b, b + "~") for b in part])
+            yield from conn.execute(f"""SELECT b.bill, {cols} FROM temp.st_eb b JOIN ema_rows e ON e.claim_id >= b.bill AND e.claim_id < b.hi
+                                        WHERE e.family = 'claim_status'""")
+        _drop(conn, "st_eb")
+    for b, cid, st, sub, den, svc, cpt in rows():
+        if b not in want or bill_of(cid) != b:
+            continue
+        for fid in want[b]:
+            out[fid].append({"claim_id": cid, "status": st, "submitted": (sub or "")[:10] or None, "denied": (den or "")[:10] or None,
+                             "svc": (svc or "")[:10] or None, "cpt": cpt})
     return out
 
 
@@ -6705,13 +6721,30 @@ def _policy_words(key: str) -> str:
     return f"{who} {what} " + (f"of {code}{('-' + mod) if mod else ''}" if code else "on every code")
 
 
+def _keep_persons(conn: sqlite3.Connection) -> bool:
+    """For a run of many items (states_of) in a store with no index on the lines' dates of service (the serverless image): each
+    claim by the core of its patient's member id, so that _same_patient_rows reads the patient's own claims, where it read every
+    line of the store for each item (107 seconds of the 300 a run has there, 22 Dec 2026). The caller drops the table (PERSONS)
+    when it is done. False, and nothing kept, where the store has the index or holds no member ids."""
+    if "patient_id" not in _cols(conn, "claims") or not _table(conn, "lines") or _indexed(conn, "lines", "service_date"):
+        return False
+    from .codes import register_member_core
+    register_member_core(conn)
+    _drop(conn, PERSONS)
+    conn.execute(f"CREATE TEMP TABLE {PERSONS} (core TEXT, claim INTEGER, PRIMARY KEY (core, claim)) WITHOUT ROWID")
+    conn.execute(f"""INSERT INTO temp.{PERSONS} SELECT rw_member_core(patient_id), rowid FROM claims
+                     WHERE rw_member_core(patient_id) IS NOT NULL""")
+    return True
+
+
 def _same_patient_rows(conn: sqlite3.Connection, claim_key: Any, sql: str, params: tuple) -> list[tuple]:
     """The rows `sql` gives for the patient of the 835 claim `claim_key`, by detection's own rule for "this patient"
     (detect.patient_keys: the member id by its core, codes.member_core, so one written with the payer's plan prefix and one
     without are one id; and the last and first name, so a family on one subscriber id is not one patient). `sql` takes the
     member id's core as its last parameter (compared as rw_member_core(c.patient_id) = ?, which narrows the rows first) and
-    ends its columns with c.patient_id, c.patient_last, c.patient_first, which are checked and left off. [] when the claim
-    names no patient a key can be made of (no member id, one too short to tell people apart, or no name)."""
+    ends its columns with c.patient_id, c.patient_last, c.patient_first, which are checked and left off; it names the claims `c`
+    and the lines `l` and ends with its conditions (_keep_persons' claims are one more). [] when the claim names no patient a key
+    can be made of (no member id, one too short to tell people apart, or no name)."""
     from .codes import member_core, register_member_core
     from .detect import patient_keys
     if not claim_key or not {"patient_id", "patient_last", "patient_first"} <= _cols(conn, "claims"):
@@ -6721,7 +6754,11 @@ def _same_patient_rows(conn: sqlite3.Connection, claim_key: Any, sql: str, param
     if not key:
         return []
     register_member_core(conn)
-    return [r[:-3] for r in conn.execute(sql, params + (member_core(me[0]),)) if patient_keys(*r[-3:])[0] == key]
+    params += (member_core(me[0]),)
+    if conn.execute("SELECT 1 FROM sqlite_temp_master WHERE name = ?", (PERSONS,)).fetchone():
+        # (in the order of a read of every line, so the answer is the same to the row)
+        sql, params = sql + f" AND c.rowid IN (SELECT claim FROM temp.{PERSONS} WHERE core = ?) ORDER BY l.rowid", params + params[-1:]
+    return [r[:-3] for r in conn.execute(sql, params) if patient_keys(*r[-3:])[0] == key]
 
 
 def same_day_lines(conn: sqlite3.Connection, f: dict) -> list[dict]:
@@ -9481,6 +9518,16 @@ def states_of(conn: sqlite3.Connection, items: Iterable[dict], *, outcomes: dict
     ctx = _context(conn, t)
     ctx["response"] = response_table(conn)
     out: dict[str, dict] = {}
+    kept = len(items) > ONE_PASS and _keep_persons(conn)
+    try:
+        return _states_of(conn, items, outcomes, t, facts, ctx, out)
+    finally:
+        if kept:
+            _drop(conn, PERSONS)
+
+
+def _states_of(conn: sqlite3.Connection, items: list[dict], outcomes: dict | None, t: str, facts: dict | None, ctx: dict,
+               out: dict[str, dict]) -> dict[str, dict]:
     for part in _chunks(items, 2000):
         fx_all = facts or facts_of(conn, part, outcomes=outcomes if outcomes is not None else None, today=t, context=ctx)
         for f in part:

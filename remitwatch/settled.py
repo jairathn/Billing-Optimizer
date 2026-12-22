@@ -1749,19 +1749,26 @@ def fees_stopped(fx: dict, today: str, put) -> dict | None:
     f = fx["item"]
     conn = fx.get("_conn")
     payer = f.get("payer_name")
-    if conn is None or not payer or not S._table(conn, "plb") or not S._table(conn, "transactions"):
+    if conn is None or not payer:
         return None
-    try:
-        newest = conn.execute("""SELECT MAX(payment_date) FROM plb WHERE payer_name=? AND COALESCE(amount_cents, 0) > 0
-                                 AND (reason_code='AH' OR (reason_code IN ('CS','72','J1') AND UPPER(COALESCE(reference,'')) LIKE '%FEE%'))""",
-                              (payer,)).fetchone()[0]
-        if not newest:
+    ctx = fx.get("ctx")
+    seen = ctx.setdefault("vendor_fees", {}) if ctx is not None else {}     # {payer: its newest fee and its payments since}, once a run
+    if payer not in seen:
+        if not S._table(conn, "plb") or not S._table(conn, "transactions"):
             return None
-        paid = conn.execute("""SELECT COUNT(*), MAX(payment_date) FROM transactions WHERE payer_name=? AND payment_date > ?
-                               AND COALESCE(superseded, 0) = 0""", (payer, newest)).fetchone()
-    except sqlite3.Error as exc:
-        from . import runlog
-        runlog.caught(exc, "settled:fees", level="warning")      # a read: the fee item stays as it was
+        try:
+            newest = conn.execute("""SELECT MAX(payment_date) FROM plb WHERE payer_name=? AND COALESCE(amount_cents, 0) > 0
+                                     AND (reason_code='AH' OR (reason_code IN ('CS','72','J1') AND UPPER(COALESCE(reference,'')) LIKE '%FEE%'))""",
+                                  (payer,)).fetchone()[0]
+            paid = tuple(conn.execute("""SELECT COUNT(*), MAX(payment_date) FROM transactions WHERE payer_name=? AND payment_date > ?
+                                         AND COALESCE(superseded, 0) = 0""", (payer, newest)).fetchone()) if newest else None
+        except sqlite3.Error as exc:
+            from . import runlog
+            runlog.caught(exc, "settled:fees", level="warning")      # a read: the fee item stays as it was
+            return None
+        seen[payer] = (newest, paid)
+    newest, paid = seen[payer]
+    if not newest:
         return None
     quiet = S._days(newest, today)
     if not paid or not paid[0] or quiet is None or quiet < FEE_QUIET_DAYS:

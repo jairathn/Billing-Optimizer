@@ -11782,7 +11782,8 @@ class Detector:
 
     def _lines_837(self, claims: dict[str, str]) -> dict[str, list[tuple]]:
         """The service lines of these 837 claims ({claim_837_key: claim id}): {claim_837_key: [(code, date, charge, units,
-        modifiers)]}, by the claim id's index (lines_837 has none on its own key)."""
+        modifiers)]}, by the claim id's index (lines_837 has none on its own key). CROSS JOIN: each claim asked, then its
+        lines. Left to choose, SQLite read every line on file for each 500 claims and looked each one's claim up."""
         out: dict[str, list[tuple]] = defaultdict(list)
         c = self.conn
         items = sorted(claims.items())
@@ -11793,7 +11794,7 @@ class Detector:
             c.executemany("INSERT OR IGNORE INTO temp.d837_k VALUES (?, ?)", part)
             for key, code, dos, chg, units, mods in c.execute(
                     """SELECT l.claim_837_key, l.procedure_code, l.service_date, l.charge_cents, l.units, l.modifiers
-                       FROM temp.d837_k x JOIN lines_837 l ON l.patient_control_number = x.pcn AND l.claim_837_key = x.k
+                       FROM temp.d837_k x CROSS JOIN lines_837 l ON l.patient_control_number = x.pcn AND l.claim_837_key = x.k
                        ORDER BY l.claim_837_key, l.line_seq"""):
                 if code:
                     out[key].append((code, real_day(dos), abs(chg or 0), units, mods))

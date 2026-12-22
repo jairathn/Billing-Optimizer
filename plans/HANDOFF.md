@@ -5,8 +5,8 @@ in `CLAUDE.md` (at the repository's root, on main), then this file: section 00 a
 Everything below the "Released" blocks is history, kept for background. `wip/plans:plans/README.md` holds the original
 plan, briefs and research.
 
-Last updated: 22 Dec 2026, 08:45 UTC (the "Now" block: release 2 is checked and goes to main; what is left waits on the owner's
-answers).
+Last updated: 22 Dec 2026, 09:20 UTC (the "Now" block: release 2 is live on both sites; a faster analysis for the Vercel site
+follows it; what is left waits on the owner's answers).
 
 ## 00. Two sessions take turns (read this first, every time you resume)
 
@@ -33,10 +33,11 @@ The owner alternates two Claude sessions as their usage limits run out. Either c
   `/RemitWatch-state/store.sqlite.gz` in Dropbox, the four EMA reports are in Dropbox too): about 30 minutes. Every 837,
   for the measure, takes about an hour more (`plans/tools/world3/README.md`).
 
-### Now (22 Dec 2026, 08:45 UTC, session on `claude/epic-davinci-imb6tj`): release 2 is checked and goes to main; what is left waits on the owner's answers
+### Now (22 Dec 2026, 09:20 UTC, session on `claude/epic-davinci-imb6tj`): release 2 is live; what is left waits on the owner's answers
 
 **Start here.** Release 2 (the money no list named) passed every check of the owner's rule ("Release when all checks
-pass") and goes to main as one commit (below); whether both sites run it is in the progress file's newest notes. The next
+pass") and is live: main `a7c4d820`, 22 Dec, 08:49 UTC; Vercel built it, and the server's /api/health showed it at 08:51.
+A small release follows it: the same lists, worked out faster (the Vercel site, below). The next
 session reads, in order: this block, then `plans/progress/money-gaps.md` on the work branch ("Resume here, 22 Dec").
 Nothing is half done: what is left is the list below, and most of it waits on an answer of the owner's.
 
@@ -74,7 +75,7 @@ the whole and one last fix round:
 - The scans of the release diff: no private word, name, id, address, real figure or secret beyond what main holds, and
   the docs test passes with the private word list.
 
-**How it goes to main:** one new signed commit on main (git commit-tree, parent main), never the branch's history. Its tree is
+**How a release goes to main:** one new signed commit on main (git commit-tree, parent main), never the branch's history. Its tree is
 the release tree's without `plans/progress/list-quality/`, `plans/progress/money-gaps/` and the work branch's own test
 workflow (`.github/workflows/release-checks.yml`, which runs the whole suite in three environments on GitHub for the
 commit named in `plans/progress/money-gaps/ci/ref.txt`). Then both sites' /api/health must show the new commit.
@@ -184,14 +185,20 @@ work branch: sk_audit, sk_pages, sk_unposted, sk_second, last_readers, r3_fix_a 
    own), AW3 (capitation on lines no 835 covers), NA8 (a whole claim hidden for one product line), NA4 (a claim nobody can
    check yet: held, or a gap?), NP9 (a Production report older than 14 days), SB4 and SB8 (the second payer's share).
 
-**The Vercel site** (as in release 1, found while timing this release). Nobody has pressed "Run the analysis now" there since the
+**The Vercel site** (as in release 1, found while timing release 2). Nobody has pressed "Run the analysis now" there since the
 daily run stopped: its lists stand as the analysis of 24 Nov left them (status.json and the store's own date, read 22 Dec). And a
-press may no longer finish: on a copy of its image, on the test machine, the analysis step alone took 422 seconds and 2,086 MB with
-release 1's code and 467 seconds and 2,174 MB with this one, and a run there has 300 seconds and 2,278 MB (docs/VERCEL_SETUP.md says
-so now). It saves nothing when it is stopped, and the page says it. The server is not affected. More than half of the time is the
-states step, a third of the whole in two lookups the image has no index for. A fix for those two, with tests, is on the work branch
-as `r2-fast` (not in this release); the memory is not touched yet. Vercel's Pro plan also allows 800 seconds and 4 GB. The owner's
-choice: make the analysis cheaper there, change the plan, or let that site show what the server worked out.
+press may no longer finish. It saves nothing when it is stopped, and the page says it. The server is not affected.
+- Timed side by side on a copy of its image, on the test machine: the analysis step alone took 368 seconds with release 2, and
+  202 with the small release after it (states._keep_persons and _export_rows, settled.fees_stopped, detect._lines_837,
+  stakes._bill_lines: what the image has no index for is read once, or by the claims). The same 19,263 items, to the row.
+- In November that site ran about 1.75 times slower than the test machine: expect about 350 seconds there. A run has 300
+  seconds and 2,278 MB, and the peak is 2,175 MB here in both. So the fix alone is not enough on the plan it has.
+- What would come next (counted in one run of 210 seconds): letting go of the tables only the rules read before the save (the peak
+  was then 2,014 MB, the same items); the match of every payer recoupment with every claim id, done again for each 2,000 items
+  (most of states._r835's 14 seconds); the titles of second payers' takebacks, which read every adjustment 24 times (10 seconds);
+  split_codes, read 20 times (3 seconds). About 25 seconds in all: not enough on their own either.
+- The owner's choice: Vercel's Pro plan (800 seconds and 4 GB, docs/VERCEL_SETUP.md says what to set), a cheaper analysis, or that
+  site showing what the server worked out.
 
 **Private files** (never in git): the private download (the judge's verdicts, the word lists, main's measure) is needed again
 in a new container; the measures can be made again with measure.sh. Results, with no private value, are in
