@@ -1,3 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 06:28:00 +0000
+Subject: [PATCH 15/15] Audit: a second payer's denial only EMA shows is no
+ longer held by the first payer's item
+
+The practice posted two answers on one day: Blue Cross paid $30 and left $20, and Otherplan, second on file, denied that $20.
+Otherplan's own remittance is not on file, so EMA's postings alone show the denial. The self-audit read the $20 as Blue Cross's
+money. So Blue Cross's own item, or a decision to let it go, held it, and the $40 Blue Cross paid short dropped out of the
+audit without a word: one of the two was kept.
+
+Now the line is Otherplan's, as it is when Otherplan's remittance is on file: EMA names it as the claim's second payer, and a
+payment came before the denial. Only an item that works Otherplan holds the $20, and Blue Cross's $40 is a line of its own.
+Where nothing was paid on the line, the audit is not sure whose money it is and reads it as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ docs/OPERATIONS.md                 | 11 ++++++-----
+ remitwatch/selfcheck.py            |  9 +++++++--
+ tests/test_audit_more_writeoffs.py |  7 ++++---
+ tests/test_audit_other_money.py    | 24 ++++++++++++++++++------
+ 4 files changed, 35 insertions(+), 16 deletions(-)
+
 diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
 index 06b863fbef0e2a6829385c23d2be0073aa450857..8b8dd511d4ff0631a0f0766f58a0a94361e3fd77 100644
 --- a/docs/OPERATIONS.md
@@ -154,3 +178,6 @@ index 519eb7a313be93571ad3c32b3b09f174aafe68f9..ffb9d20803ec0773a4a591005336685b
  
  
  def test_a_next_payers_denial_ema_wrote_off_past_its_window_never_names_the_first_payers_item(kind):
+-- 
+2.43.0
+

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 05:53:27 +0000
-Subject: [PATCH 08/11] A second payer's denial is listed when the first payer
+Subject: [PATCH 08/12] A second payer's denial is listed when the first payer
  paid by a check only EMA shows (finding E)
 
 Blue Cross paid $90.00 by a paper check that no 835 carries, and left $30.00. The biller had an item for Cigna, "second payer never

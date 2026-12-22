@@ -1,3 +1,92 @@
+99bd3e1c3b1d61f46f42b5bb7f0ccbdcda75ee91 435d191775d12d69e9dabc5fd2cde032df773298 0ecfe775d02b1745d1909e30c0baa9112a6952c1
+Merge r3-holdings: a second payer's denial only EMA shows is no longer held by the first payer's item
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+435d191775d12d69e9dabc5fd2cde032df773298 3b1b22bc1b11cf9a37cdd567dcb7da79dd74fb24 b1c4843d8916f5978aefbffd08acdf8e081a3cbe
+Merge r3-second: a denied share stays listed when EMA posts the denial
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+# Conflicts:
+#	remitwatch/detect.py
+
+b1c4843d8916f5978aefbffd08acdf8e081a3cbe 11db8beb978f78bb2ea2d87dbe1524cf1ff1d3f5
+A share the second payer denied stays listed when EMA posts the denial
+
+Cigna denied the $30.00 Blue Cross left (CO-16), and the item asked the biller to answer it. Days later EMA posted that same denial and, as
+it does with a first payer's denial, took the $30.00 off its balance by the denial's reason. The rule read a closed line as a share nobody
+owes: the item left the lists, one a biller had started or sent too, and the self-audit counted $30.00 with no item. (Found by the probe
+of the reviewer's candidate 9.)
+
+Now EMA's balance is read as it stood before the second payer's answers: what EMA took off under that payer's name is still owed. The item
+stays at $30.00 with the same step and day, and says "EMA wrote it off the day it posted, while the payer was still waiting for
+information". When a person takes it off later, the item is that person's decision, on the list of staff write-offs, as for a first
+payer's denial. The same where the first payer's payment is in EMA alone. What the patient paid still comes off, and the second payer's own
+payment still closes the item as Paid.
+
+The state no longer reads the first payer's money on EMA's line as money that settled the share ("EMA shows this line settled: insurance
+paid $90.00").
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+0ecfe775d02b1745d1909e30c0baa9112a6952c1 10bac70d0853d031543f3dc85dfb0835c8256477
+Audit: a second payer's denial only EMA shows is no longer held by the first payer's item
+
+The practice posted two answers on one day: Blue Cross paid $30 and left $20, and Otherplan, second on file, denied that $20.
+Otherplan's own remittance is not on file, so EMA's postings alone show the denial. The self-audit read the $20 as Blue Cross's
+money. So Blue Cross's own item, or a decision to let it go, held it, and the $40 Blue Cross paid short dropped out of the
+audit without a word: one of the two was kept.
+
+Now the line is Otherplan's, as it is when Otherplan's remittance is on file: EMA names it as the claim's second payer, and a
+payment came before the denial. Only an item that works Otherplan holds the $20, and Blue Cross's $40 is a line of its own.
+Where nothing was paid on the line, the audit is not sure whose money it is and reads it as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+3b1b22bc1b11cf9a37cdd567dcb7da79dd74fb24 bc5e370daa4875b82161094e86b558ce5c7fb29a
+Two lesions a payer paid on paper on two days each have their allowed amount
+
+EMA's line held two units of a code, and the first payer paid each on a day of its own by a check no 835 carries. The largest allowed
+amount stood for both payments, so the share the second payer owes ($100 of $200 allowed) was in no item and no figure of the
+self-audit. A line of two or more units now adds them up, while the line's charge holds the sum; one line paid in parts keeps one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+bc5e370daa4875b82161094e86b558ce5c7fb29a b874601272f161e8bfbf20e7536575c1f6de653e
+Five payments EMA never posted that dropped off the list are listed again
+
+The last review of release 2 proved each on a small invented world.
+- One check paid a claim on one 835 and took it back on another, neither posted; a later check paid it again. The takeback, already
+  square with its own check, was set off against the later payment ($100 listed by release 1, nothing here).
+- A remittance that takes a claim back and pays it again comes to $0. With only the takeback posted, EMA lacks the payment, but the claim
+  read as nothing to post, and the remittance as one that moved no money.
+- One 835 of a check paid a claim and took it back itself; another 835 of the check paid it. That is no copy of a payment the payer undid.
+- A later takeback of one patient's claim hid another patient's payment on the other 835 of the same check: EMA's rows of the check name
+  one 835 only.
+The takeback EMA posted is the payer's: the step no longer says that a person reversed the payment.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+11db8beb978f78bb2ea2d87dbe1524cf1ff1d3f5 f837cc7f130def750baa7c677b487b20449729f2
+The tests of a denied share ask the self-audit about that share (finding H)
+
+Three older tests checked that the weekly self-audit finds no gap on a share the second payer denied. They could not fail: they asked for
+two other categories only, and gave EMA's claim the status "Resolved/Paid", under which the audit reads no such share at all.
+
+They now give EMA's claim a pending status and read every line the audit gives: the share is counted as held by Cigna's denial, or by the
+item a person billed, at the same amount as the list. With the rule taken out, they show the gap ($120.00 or $30.00 with no item). No code
+changes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 b874601272f161e8bfbf20e7536575c1f6de653e 60072d6ca7c000a43b544f5fe0869a4e0910502b f837cc7f130def750baa7c677b487b20449729f2
 Merge r3-second (to f837cc7f): a second payer's denial beside a paper payment, a share EMA does not name, a small paper check
 

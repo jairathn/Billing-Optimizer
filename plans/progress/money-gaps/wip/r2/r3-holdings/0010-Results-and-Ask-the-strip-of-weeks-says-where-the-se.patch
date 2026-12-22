@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 05:02:44 +0000
-Subject: [PATCH 10/14] Results and Ask: the strip of weeks says where the
+Subject: [PATCH 10/15] Results and Ask: the strip of weeks says where the
  self-audit's rules changed
 
 What people saw: Results shows 26 weeks of the self-audit side by side, one

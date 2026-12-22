@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 06:09:57 +0000
-Subject: [PATCH 10/11] A small paper check comes off a denied share and never
+Subject: [PATCH 10/12] A small paper check comes off a denied share and never
  closes the rest
 
 Cigna denied the $30.00 Blue Cross left, then $10.00 of it came by a check only EMA shows. An earlier commit here (the second payer's own

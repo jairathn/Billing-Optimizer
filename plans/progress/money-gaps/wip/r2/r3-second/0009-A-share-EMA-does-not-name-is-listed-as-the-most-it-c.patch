@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 05:59:05 +0000
-Subject: [PATCH 09/11] A share EMA does not name is listed as the most it can
+Subject: [PATCH 09/12] A share EMA does not name is listed as the most it can
  be (finding G)
 
 EMA showed a $1,000.00 charge with $240.00 paid by Blue Cross on a paper check, and neither an allowed amount nor a write-down. The

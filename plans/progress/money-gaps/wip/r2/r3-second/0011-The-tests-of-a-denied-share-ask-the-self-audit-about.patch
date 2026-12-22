@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 06:12:07 +0000
-Subject: [PATCH 11/11] The tests of a denied share ask the self-audit about
+Subject: [PATCH 11/12] The tests of a denied share ask the self-audit about
  that share (finding H)
 
 Three older tests checked that the weekly self-audit finds no gap on a share the second payer denied. They could not fail: they asked for

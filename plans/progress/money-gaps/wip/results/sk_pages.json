@@ -1,0 +1,73 @@
+[
+ {
+  "verdict": "fix",
+  "findings": [
+   {
+    "id": "SK-1",
+    "severity": "high",
+    "commit": "e2596df2",
+    "summary": "A claim answered twice under one claim number loses the newer item's own corrected-claim limit. The item is read as Expired about five months early, and the Write-off policy page says nothing can still be recovered.",
+    "scenario": "Anthem Medicare Advantage or Anthem Kentucky Medicaid. Visit of Apr 1, 2026, denied May 10 and again Jul 10 under the same claim number, $88.00. Affected denials: a visit with modifier 25 (CO-97), a bundled procedure, a bundled add-on, a clinician not enrolled (CO-B7).\n- 054e1f76 and live keep the item in Work now as late: 'A corrected claim can still go until Apr 1, 2027'.\n- c71c4fb4 reads Expired from Nov 7, 2026 (Nov 12 at the Medicaid plan): 'Nothing can be recovered: the last window closed on Nov 7, 2026'.\n- The same claim answered once keeps Apr 1, 2027 on every tree.\n- If EMA wrote the item off, the policy page on Nov 20, 2026 shows $0.00 still appealable and $0.00 in a later window, so the Accept question names no recoverable money. This breaks what bfb54dd6 promises. (I set the EMA outcome and pattern on the item by hand for this check.)\nWhy: archive_rules.apply_actions (fold_into) overwrites legal_deadline with the first answer's own_limit. The carrier's legal_route date then no longer matches legal_deadline, and states.windows() recomputes the corrected-claim limit only for the correctable and authorization denials.\nHumana Medicare Advantage, commercial Anthem and United showed no difference, and an authorization denial keeps its day.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_pages/probes/p_twice3.py <new|base|live> <compact|file> MA,MCD (tw3_new.txt, tw3_base.txt, tw3_new_file.txt); policy page: probes/p_twice_policy.py <new|base> compact",
+    "live_now_has_it": false,
+    "fix": "In fold_into, read mine = legal_route(into) before the days move. Where mine is a corrected-claim route later than the first answer's own days, keep into['legal_deadline'] = mine['date'] (the earlier of the two answers' corrected limits if both have one) and set ev['legal_route'] = dict(mine, own_limit=<the first answer's own last day>). The appeal is still dated by the first answer. I tried this in a scratch copy (/tmp/claude-0/s/############/scratchpad/sk_pages/fix, not in the repository): all five Medicare Advantage cases stay workable until Apr 1, 2027, and the policy page shows 1 item, $88.00, in a later window. The commit's own test passes once its raw legal_deadline assertion reads states.row_legal (4 of its cases need that)."
+   },
+   {
+    "id": "SK-2",
+    "severity": "high",
+    "commit": "39429bf5",
+    "summary": "A line the payer still owes an answer on leaves every list because EMA's weekly exports hold a $0 refusal of it, even one from the second payer, or a payment that was taken back. On a host with no Production report nothing on any page says so.",
+    "scenario": "Blue Cross answers a claim's 99214 and leaves the 17110 ($130 billed, $100.00 expected) out of its remittance. EMA's weekly export holds an ERA line for the 17110 that is one of:\n- Blue Cross's own $0 denial (CO-16, CO-197, CO-252, OA-18, PI-15);\n- the SECOND payer's $0 refusal (CO-22 or CO-16), though Blue Cross never answered;\n- a $70 payment and its -$70 takeback, against the commit's own words 'an insurer's payment nobody took back'.\n054e1f76 lists $100.00 in Work now for all of them. c71c4fb4 lists nothing.\nWith no Production report (the serverless site) the self-audit is silent too; only the run counter left_out_in_exports holds it, and no page shows that counter. With a Production report older than the ERA line, the audit names a $100.00 gap with no item until the next report.\ndocs/TROUBLESHOOTING.md says this about a denial on purpose, but not about a second payer's refusal or a taken-back ERA payment.\nLive lists nothing in these cases either, because it has no rule for lines a remittance left out. The money is therefore lost against 054e1f76, not against live.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_pages/probes/p_exports2.py and p_exports1.py <new|base|live> <compact|file> (exp2_new.txt, exp2_base.txt, exp2_live.txt, exp1_*.txt)",
+    "live_now_has_it": true,
+    "fix": "In ema_checks._in_the_exports, set 'since' only where the line is settled in the exports: insurer money that stands (ERA rows netted, as the payment rows already are) or a PR- reason. For a $0 denial or a taken-back payment keep the item with the existing 'read that answer in EMA first' words. Also read the ERA row's payer, so a second payer's answer never stands for the first payer's. Tried in the scratch copy without the payer check: every case keeps its $100.00 item. 54 of the 68 'exports' tests pass; the 14 that fail assert that a $0 CO-97 line takes the line off, which is the claim to change. Otherwise leave the commit out."
+   },
+   {
+    "id": "SK-3",
+    "severity": "medium",
+    "commit": "e2596df2",
+    "summary": "PA/NP lines are now read apart from physicians' lines even where the payer is known to pay PAs and NPs in full. Agreeing amounts are lost, halved second procedures become the rate, and some Medicaid denials go back to the whole charge.",
+    "scenario": "All amounts are 054e1f76 -> c71c4fb4:\n- Medicaid plan that pays NPs in full, 99203 paid $61.40 on one physician's and one NP's line (this year or last): both missing-referral denials (PR-288) go $61.40 -> $210.00, the whole charge, 'no rate of the plan's own on file'.\n- Commercial payer paying NPs in full, one physician and one NP line at $100.00: the NP's denial this year, and both denials when the lines are last year's, go $100.00 -> $78.06.\n- Same payer, two physicians at $100 and two NP second procedures at $50: the NP's denial goes $100.00 -> $50.00.\n- NPs paid 85%, two physicians' second procedures at $50 and two NP lines at $85: the physician's denial goes $78.06 -> $50.00.\n- A plan paying 60% of the network, with 3 physician lines of its own at $60.00: its NP denial goes $51.00 -> $85.00, the network's amount.\n- The basis can say '2 of its 2 lines, all a PA's or NP's' when the payer has a third line, a physician's.\nOver 8,712 crossed denials 343 moved: 213 nearer the invented truth, 116 farther. For payers paying in full, 32 went farther and 6 nearer. For payers paying 85% it is a net gain.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_pages/probes/p_medicaid_gate.py, p_full.py, p_plan_group.py <new|base|live> <compact|file>; crossed set: p_sizes.py with cmp_sizes.py",
+    "live_now_has_it": false,
+    "fix": "In _few_own, take the PA/NP lines apart only where the payer's PA/NP ratio of the service year is not 1.0. Drop a half against the other clinicians' full amount too (x 0.85 for an NP's line, / 0.85 for a physician's). Tried in the scratch copy: all the 'in full' cases return to $100.00 and $61.40. Payers paying in full move 5 denials instead of 41 (2 farther instead of 32), and the gain at commercial 85% payers stays (43 nearer, 13 farther). tests/test_pa_np_lines_apart.py and the 87 Medicaid sizing tests pass. Still to do, not tried: read a plan's own lines, PA/NP and physicians', before the group's, and count the physicians' lines in the words."
+   },
+   {
+    "id": "SK-4",
+    "severity": "low",
+    "commit": "e2596df2",
+    "summary": "A Medicaid plan's contract-rate line (PR-147, DENIED_CONTRACT_RATE) falls to $0.00 where it was sized by the plan's own older amounts.",
+    "scenario": "Medicaid plan, 99203. In 2025 it paid five lines that agree on no amount ($57.50 to $62.00); in 2024 two lines at $59.00; none in 2026. A PR-147 denial of March 2026 goes from $59.00 (054e1f76; $62.00 on live) to $0.00, 'no rate of the plan's own'. The plan's referral and authorization denials of the same visit get $60.00, last year's middle.\nWhy: _few_own_other_year now stops at the year beside the service when its lines disagree, and own_amounts refuses that year's middle for a line that is not own_only.\nWithout the 2024 lines, 054e1f76 already gives $0.00, so the commit widens an older gap.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_pages/probes/p_medicaid_147.py and p_medicaid_147b.py <new|base|live> <compact|file> (m147_*.txt, m147b_*.txt)",
+    "live_now_has_it": false,
+    "fix": "In Detector.own_amounts, answer yes when _split_beside has a record as well as when _few_own_other_year has one, since _yardstick sizes the line by it. Tried in the scratch copy: $60.00, and the 87 Medicaid sizing tests pass."
+   },
+   {
+    "id": "SK-5",
+    "severity": "low",
+    "commit": "e2596df2",
+    "summary": "Past the window to appeal, under two rules, the drawer now shows a day that passed while the list row, the export and Ask still show the later one.",
+    "scenario": "Rules patient_paid_co (the patient paid a denial put on the practice) and corrected_denied_again, at the Medicare Advantage plan. On Oct 15, 2026 the row says 'Check first, file by Apr 1, 2027, last chance', the export says File by 2027-04-01 and Ask says 'Correct by: late, in 168 days'. The drawer says 'By Sep 7, 2026 (passed 38 days ago)'. On 054e1f76 all four said Apr 1, 2027. Checked on the file store only.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_pages/probes/p_day.py <new|base|live> file (day_new.txt, day_base.txt)",
+    "live_now_has_it": true,
+    "fix": "Date the row (desk.js rowDay), the export (api.file_by_day) and Ask by the same day for these two rules, or drop the exception for them in story._next."
+   }
+  ],
+  "suspected": [
+   "fc37a107 (probed, meaning unclear; probes/p_void_beside.py): a professional claim voided and never entered again beside a standing claim for the same patient, day and code (the surgery center's). The patient's $30 for the voided claim is tied to the standing one, so its $30 second-payer share is in no list and the audit is silent (054e1f76: item 'done', audit gap $30). A $150 payment makes a $120 credit there. A self-pay bill entered again to insurance has the same records, and there the tie is right.",
+   "39429bf5: a line Production shows open, but whose ema_lines row was not kept or has map_method 'conflict', counts as 'not still open', so the exports' word would take it off.",
+   "bfb54dd6: a pattern whose only money is in a later window sorts as $0 still appealable and can fall past the 40 shown before 'Show all'; the totals line still says it.",
+   "bfb54dd6: an item with no closes_on (a store analysed before that column, or a failed states step) whose later limit stands only in legal_deadline is in neither count until the next run.",
+   "cb3400da: for a second payer known only as a group of many insurers (Medigap), the export and Ask may name the group where the drawer names EMA's insurer.",
+   "6bf66c8f: an answered-in-part claim whose answer has no posting day would read 'answered 99213 on , and nothing is posted'.",
+   "e2596df2: an NP's denial can read an older year's physician lines before last year's own agreeing NP lines (96912: $81.60 became $93.84 in the crossed set); it goes with the order in SK-3."
+  ],
+  "older_faults": [
+   "_middle_rate / _np_rate can take a halved second-procedure amount for the payer's PA/NP rate (an NP's denial at $40.80, 'the payer's PA/NP amount for it, 53% of that').",
+   "The middle of a record whose lines disagree counts multiple-procedure halves ($48 twice and $96 twice gives $48).",
+   "A Medicaid plan's PR-147 line is $0.00 where its only own amounts are last year's five disagreeing lines, though the plan's other denials get that year's middle."
+  ],
+  "read": "All nine commits' changes under remitwatch, including static/policy.js and static/data.js, and the code they call: detect.py (_few_own, _own_median, _few_own_other_year, _yardstick, own_amounts, _left_out), archive_rules.apply_actions, ema_checks (_in_the_exports, answered_in_part, lines_left_open), states.py (legal_route, row_legal, windows), story.py (_next, short_step, _verdict_window, _duplicate_words), api_ema.policy_table and ema_ledger._part_a. Of their tests I read the parts I needed for builders and claims. Docs: the OPERATIONS.md and TROUBLESHOOTING.md paragraphs of 39429bf5 and bfb54dd6, but not the short OPERATIONS.md lines of fc37a107 and 563420fd.\n\nNo fault found in:\n- 563420fd and fc37a107: 64 crossed cases of a claim entered again. Wherever an item is listed, the list, drawer and audit agree. The one new silence (the patient's payment posted on the claim's own number) follows the older rule for a share moved to the patient.\n- cb3400da: the short step matched the drawer's step, except that a payment with no trace number leads with a different sentence of the same instruction.\n- bfb54dd6: its counts are right by themselves; SK-1 is what empties them.\n- 6bf66c8f, a6ae61c1 and b338379f.\n- Speed: the exports are read in one scan (160,000 rows for 2,000 services in 0.24 s on the compact store).",
+  "tests_run": "On c71c4fb4: tests/test_pa_np_lines_apart.py, test_step_day_past_the_window.py, test_step_from_evidence.py, test_own_limit_on_the_pages.py and test_detect_line_left_out.py: 525 passed in 376 s. The 43 G1, G2, L1 and L2 cases of tests/test_audit_second_payer_more.py on the compact store: 43 passed. I ran python3 only, not the other three environments or the node checks.\n\nProbes with invented data, in /tmp/claude-0/s/############/scratchpad/sk_pages/probes (notes in /tmp/claude-0/s/############/scratchpad/sk_pages/NOTES.md). SK-1 to SK-4 were shown on the compact and file stores of c71c4fb4 and compared with 054e1f76 and live; the policy-page and plan-against-network checks ran on compact only, and SK-5 on the file store only.\n\nTree comparisons of every item's amount, days, state, step and Why line over existing tests: about 340 items plus 130 more with no difference (both runs were cut short by time), and the 43 second-payer cases with only the differences the commits claim. Crossed sizes: 8,712 denials over six payer kinds.\n\nThe fixes for SK-1 to SK-4 were tried only in a scratch copy, /tmp/claude-0/s/############/scratchpad/sk_pages/fix. The full suite was not run with them. Nothing in any repository was changed."
+ }
+]

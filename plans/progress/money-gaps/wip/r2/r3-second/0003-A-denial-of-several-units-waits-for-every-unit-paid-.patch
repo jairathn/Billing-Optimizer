@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 04:57:09 +0000
-Subject: [PATCH 03/11] A denial of several units waits for every unit paid
+Subject: [PATCH 03/12] A denial of several units waits for every unit paid
  again, as before (a slip in finding A's commit)
 
 The commit for finding A named its new argument like a name the rule already used, so the

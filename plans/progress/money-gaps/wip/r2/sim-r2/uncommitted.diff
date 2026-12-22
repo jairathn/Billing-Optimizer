@@ -1,79 +1,311 @@
-diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
-index bcda095a36a31cc5cdc40a6ee04adcab252b8391..7c33d6f5c9e9fcc175027281842eefdec27daff2 100644
---- a/tests/test_detect_unposted_more.py
-+++ b/tests/test_detect_unposted_more.py
-@@ -2295,6 +2295,44 @@ def test_a_claim_one_check_paid_took_back_and_paid_again_is_paid_twice_over(worl
-     assert listed_ == want, [said(store, tk) for tk in tks]
+diff --git a/remitwatch/detect.py b/remitwatch/detect.py
+index 0706e4f3ef6e394dc6dd44876e0b2133ff8efe34..ca72646ba89ab8018ec9e2e07bb43a91cbb0b5e1 100644
+--- a/remitwatch/detect.py
++++ b/remitwatch/detect.py
+@@ -5807,7 +5807,7 @@ class Detector:
+         standing = self.paid_cover(bill_of(l.get("patient_control_number")), code, l.get("service_date"), expected, part=part)
+         if share_first is not None:
+             standing = [e for e in standing if not self._first_payers_own(e, share_first)]
+-            standing += [e for e in self._paid_part_of_share(l, code, expected) if e not in standing]
++            standing += [e for e in self._paid_part_of_share(l, code, expected, whole=rest_of) if e not in standing]
+             standing = [e for e in standing if e[8] not in share_first["others"]]
+         # later: after this remittance, or in it on another claim of the bill (a corrected claim paid as the original was denied),
+         # or in it on this claim's -59 twin line of the code (remitwatch.once.twin_paid: the code billed twice, the line with
+@@ -5890,15 +5890,19 @@ class Detector:
+         second payer denied (`first`: _second_share_denied's), and not a payment it made as second payer."""
+         return e[3] not in SECOND_ROLE and self._who_answered(self._line_of(e[8]) or {}) in first["by"]
+ 
+-    def _paid_part_of_share(self, l: dict, code: str | None, expected: int | None) -> list[tuple]:
++    def _paid_part_of_share(self, l: dict, code: str | None, expected: int | None, whole: bool = False) -> list[tuple]:
+         """The payments (paid_events) of a second payer that denied the share the first payer left (DN7, its line `l`) which paid
+-        part of that share and denied the rest of it again for a reason a person can work (rest_denied), on or after that denial."""
++        part of that share and denied the rest of it again for a reason a person can work (rest_denied), on or after that denial.
++        `whole`: `l` holds the rest of a share it paid part of (_emit_rests), and a payment after it of no more than that rest, which
++        denies nothing again, is its whole answer of the rest at its own price: counted too, however small (the last review of
++        release 2: $7.00 of the $20.00 and the rest its CO-45 left the $20.00 on the lists for good)."""
+         mine, who = l.get("payment_date") or l.get("txn_payment_date") or "", self._who_answered(l)
+         part = component_of(l.get("modifiers_list"))
++        again = lambda e: rest_denied([(e[0], e[2], self.adj.get(e[8], ()), e[8])], expected)      # noqa: E731
+         return [e for e in self._events_of((bill_of(l.get("patient_control_number")), code, l.get("service_date")))
+                 if e[3] in SECOND_ROLE and (e[0] or "") >= mine and pays_part(event_part(e), part)
+                 and self._who_answered(self._line_of(e[8]) or {}) == who
+-                and rest_denied([(e[0], e[2], self.adj.get(e[8], ()), e[8])], expected)]
++                and (again(e) or whole and (e[0] or "") > mine and (e[2] or 0) <= (expected or 0) + 100)]
+ 
+     @staticmethod
+     def _who_answered(x: dict) -> tuple:
+@@ -8857,6 +8861,20 @@ class Detector:
+                     self.second_shares[lk], paid_since_cents=self.second_shares[lk]["paid_since_cents"] + rest["paid"], left_cents=rest["cents"])
+             closed = self.later_payment(l2, code, expected=rest["cents"], rest_of=True, share_first=self.share_first.get(lk))
+             todo += sorted((k, v) for k, v in self.rest_denied.items() if k not in seen)
++            again = [] if closed is not None or lk not in self.share_first else self._rest_denied_again(l2, rest)
++            if lk in self.share_first and closed is None:
++                self.second_shares[l2["line_key"]].update(self._rest_on_patient(l2, rest, self.share_first[lk]["others"]))
++            if again:
++                # one share, one item: the one a person worked keeps it (an answer whose file arrives late is read after the item of a
++                # newer one was started or sent), else the rest's, whose line stays from run to run
++                from .archive_rules import worked_ids
++                worked = worked_ids(self.conn, again)
++                if worked and not worked_ids(self.conn, [f"{x}" for x in self._rest_ids(l2)]):
++                    self.ema_counts["second_share_rest_kept_by_person"] += 1
++                    del self.second_shares[l2["line_key"]]
++                    self.ema_counts["rest_listed"] += 1
++                    self._rest_goes_to(of.get(lk), rest)
++                    continue
+             self._emit(sig, "denial", sev, act, f"{code} paid in part, the rest denied: {words} ({rest.get('top')})", l2,
+                        rest["cents"], rest["cents"], rest.get("top"), ",".join(rarcs) if rarcs else None,
+                        {"basis": "the rest the payer denied again when it paid part of the service", "rest_denied": rest,
+@@ -9164,6 +9182,8 @@ class Detector:
+                 share = min(share, asked)
+         by_line = self._share_by_line(l, facts["seconds"].get(key, ()), newest, [x for x in every if when(x) < day], share if alone else None)
+         if by_line:
++            if l["line_key"] not in by_line["shares"]:
++                return None                 # refused as a copy of the line this payer answered before: that answer stands
+             share = sum(by_line["shares"].values())         # of every line this answer denied: the tests below are of them all
+         e = facts["ema"].get(key)
+         # what second payers paid of it by then (their 835s; or EMA's money from payers other than the first, where more). Its
+@@ -9319,19 +9339,32 @@ class Detector:
+                              else max(x.get("paid_cents") or 0, 0))
+         when = lambda x: x.get("payment_date") or x.get("txn_payment_date") or ""       # noqa: E731
+         who, on = self._who_answered(l), when(l)
++        back = self._second_share_facts()["taken_back"]
++        seconds = [x for x in seconds if x["claim_key"] == l["claim_key"] or x["line_key"] not in back]
+         own = [x for x in seconds if x["claim_key"] == l["claim_key"]]
+-        denied = [x for x in own if self._share_said(x) == "denied"]
+-        beside = [x for x in own if self._share_said(x) == "answered"]
++        same = self._same_lesions(own, seconds)
++        before = {k: [y for y in ys if when(y) <= on and self._share_said(y) == "answered"] for k, ys in same.items()}
++        # a line refused as a copy (CO-18, B13) of one the payer answered before: that answer stands, and this line asks for nothing
++        copy_of = {x["line_key"]: before[x["line_key"]][-1] for x in own if before.get(x["line_key"]) and self._line_carcs(x)[1] in DUP_CARCS}
++        if l["line_key"] in copy_of:
++            return {"shares": {}}
++        denied = [x for x in own if self._share_said(x) == "denied" and x["line_key"] not in copy_of]
++        beside = [copy_of.get(x["line_key"], x) for x in own if x["line_key"] in copy_of or self._share_said(x) == "answered"]
++        # what the payer answered before of the lesions it answers here, by the line that answers them: theirs, never the denied one's
++        earlier = {copy_of.get(k, {"line_key": k})["line_key"]: [y for y in ys if y is not copy_of.get(k)] for k, ys in before.items()
++                   if k not in {x["line_key"] for x in denied}}
+         lines = self._other_claims_lines(newest, older, len(denied) + len(beside))
+         if len(lines) > len(denied) + len(beside):
+             answers = [x for x in seconds if x["claim_key"] != l["claim_key"] and self._who_answered(x) == who and when(x) <= on
+-                       and self._share_said(x) == "answered"]
++                       and self._share_said(x) == "answered" and x not in beside]
+             beside += self._other_claims_lines([l], answers, 1 + len(lines) - len(denied) - len(beside))[1:]
+         if len(denied) < 2 and not beside:
+             return None
++        theirs = {y["line_key"]: y for x in beside for y in (x, *earlier.get(x["line_key"], ()))}
++        gives = lambda x: sum(paid_of(y) + share_of(y) for y in (x, *earlier.get(x["line_key"], ())))      # noqa: E731
+         rows = sorted((share_of(x), x["line_key"], x) for x in lines)
+         denied.sort(key=lambda x: (-asked(x), x["line_key"]))
+-        out: dict = {"shares": {}, "lines": {}, "paid": sum(paid_of(x) for x in beside), "patient": sum(share_of(x) for x in beside)}
++        out: dict = {"shares": {}, "lines": {}, "paid": sum(paid_of(x) for x in theirs.values()), "patient": sum(share_of(x) for x in theirs.values())}
+         if len(rows) < len(denied) + len(beside):
+             left = total = max(0, (sum(r[0] for r in rows) if whole is None else whole) - out["paid"] - out["patient"])
+             charges = sum(x["charge_cents"] for x in denied)
+@@ -9340,30 +9373,52 @@ class Detector:
+                 left -= c
+                 out["shares"][x["line_key"]], out["lines"][x["line_key"]] = c, lines
+         else:
+-            for money in sorted((paid_of(x) + share_of(x) for x in beside), reverse=True):
++            for money in sorted((gives(x) for x in beside), reverse=True):
+                 rows.remove(min(rows, key=lambda r: (abs(r[0] - money), -r[0], r[1])) if money > 0 else rows[0] if not rows[0][0] else rows[-1])
+             for x in denied:
+                 r = min(rows, key=lambda r: (abs(r[0] - asked(x)), -r[0], r[1]))
+                 rows.remove(r)
+                 out["shares"][x["line_key"]], out["lines"][x["line_key"]] = r[0], [r[2]]
+-        # each answer since that paid or put a share on the patient is one denied line's, or all of theirs
+-        others: dict[str, set] = {x["line_key"]: {b["line_key"] for b in beside} for x in denied}
+-        known, unpaid = {x["line_key"] for x in [*own, *beside]}, dict(out["shares"])
++        # each answer since that paid or put a share on the patient is one denied line's, or all of theirs: the line of the same
++        # place where the claim came again whole, else the closest one's. A line it paid part of, denying the rest, waits for one too
++        others: dict[str, set] = {x["line_key"]: set(theirs) for x in denied}
++        known, unpaid = {x["line_key"] for x in own} | set(theirs), dict(out["shares"])
++        unpaid.update({x["line_key"]: asked(x) for x in own if x["line_key"] in theirs and paid_of(x) > 0 and asked(x) > 100})
++        place = {y["line_key"]: k for k, ys in same.items() for y in ys}
+         for _day, lk, c in sorted((when(x), x["line_key"], paid_of(x) + share_of(x)) for x in seconds
+                                   if x["line_key"] not in known and when(x) >= on and self._share_said(x) == "answered"):
+             if not unpaid or c <= 0:
+                 continue
+-            one = min(unpaid, key=lambda k: (abs(unpaid[k] - c), -unpaid[k], k))
+-            if len(unpaid) > 1 and abs(sum(unpaid.values()) - c) < abs(unpaid[one] - c):
++            one = place.get(lk) or min(unpaid, key=lambda k: (abs(unpaid[k] - c), -unpaid[k], k))
++            if lk not in place and len(unpaid) > 1 and abs(sum(unpaid.values()) - c) < abs(unpaid[one] - c):
+                 continue                        # one answer for them all: every line's
+             for k in others:
+                 if k != one:
+                     others[k].add(lk)
+-            if 2 * c >= unpaid[one]:
++            if 2 * c >= unpaid.get(one, 2 * c + 1):
+                 del unpaid[one]
+         out["others"] = {k: frozenset(v) for k, v in others.items()}
+         return out
+ 
++    def _same_lesions(self, own: list, seconds: list) -> dict[str, list]:
++        """{each line of a second payer's claim that speaks for several lines of the service (`own`): the lines of the same place on that
++        payer's other claims of as many, the oldest answer first}. A claim sent again carries the same lesions in the same order, so what
++        the payer said of one before, or says of it later, is that one's (the last review of release 2). Empty for a claim of one line."""
++        if len(own) < 2:
++            return {}
++        when = lambda x: x.get("payment_date") or x.get("txn_payment_date") or ""       # noqa: E731
++        place = lambda x: (len(x["line_key"]), x["line_key"])       # noqa: E731  (a line's key ends in its place on its claim)
++        claims: dict[str, list] = defaultdict(list)
++        for x in seconds:
++            if x["claim_key"] != own[0]["claim_key"] and self._who_answered(x) == self._who_answered(own[0]):
++                claims[x["claim_key"]].append(x)
++        out: dict[str, list] = {x["line_key"]: [] for x in own}
++        for _k, xs in sorted(claims.items(), key=lambda kv: (when(kv[1][0]), kv[0])):
++            if len(xs) == len(own):
++                for mine, x in zip(sorted(own, key=place), sorted(xs, key=place)):
++                    out[mine["line_key"]].append(x)
++        return out
++
+     def _other_claims_lines(self, newest: list, older: list, want: int) -> list:
+         """The first payer's lines a second payer answered: `newest`, and while they are fewer than `want`, its older answers'
+         lines (`older`), the newest day first, on claims of its that are none of those already read (two lesions on two claims):
+@@ -9398,7 +9453,8 @@ class Detector:
+         standing: never a supplement's answer after another payer's, _after_other_payer); 'first_ever' (those lines and the ones
+         whose payment or share was taken back since); 'pays' (second payers' payments as
+         (date, cents, line key): the ledger's standing amount for claim status 2 and 3 and the paid amount for 20 and 21, which
+-        the ledger never holds); 'billed' (the services of the SECONDARY_NOT_BILLED items a person billed); 'alone' (a service no
++        the ledger never holds); 'taken_back' (second payers' lines whose answer a reversal took back since);
++        'billed' (the services of the SECONDARY_NOT_BILLED items a person billed); 'alone' (a service no
+         remittance on file answered as primary -> the first payer's payment EMA alone shows: _ema_first_paid, its line in 'ema');
+         and, with EMA's reports on file, 'ema': EMA's line of the services a second payer answered paying nothing, by the code billed or paid
+         (_snb_ema_lines), or found by its posting where the claim map pairs no EMA claim with the bill (_snb_ema_by_posting: m5-2,
+@@ -9458,6 +9514,17 @@ class Detector:
+                 pays[key].append((when(x), cents, x["line_key"]))
+             elif not (x.get("paid_cents") or 0):
+                 zero.add(key)
++        # a second payer's answers a reversal took back since (claim status 22 restates the answer with every amount negated): they
++        # settle nothing, what they put on the patient included (the last review of release 2: it came off the shares denied after)
++        taken_back: set[str] = set()
++        for key, back in undone.items():
++            for r in sorted(back, key=lambda x: (when(x), x["line_key"])):
++                told = (-(r.get("charge_cents") or 0), -(r.get("paid_cents") or 0), sorted((g, rc, -a) for g, rc, a in self.adj.get(r["line_key"], ())))
++                same = [x for x in by_service.get(paid_as.get(key) or key, ()) if x["line_key"] not in taken_back
++                        and x.get("payer_group") == r.get("payer_group") and x.get("transaction_key") != r.get("transaction_key") and when(x) <= when(r)
++                        and (x.get("charge_cents") or 0, x.get("paid_cents") or 0, sorted(self.adj.get(x["line_key"], ()))) == told]
++                if same:
++                    taken_back.add(max(same, key=lambda x: (when(x), x["line_key"]))["line_key"])
+         ema: dict[tuple, dict] = {}
+         if self.ema_on:
+             line_of = {k: max(firsts[k], key=when) for k in zero if k[0] and firsts.get(k)}
+@@ -9485,7 +9552,8 @@ class Detector:
+                 alone[k] = dict(x, share=min(left, x["allowed"] - x["paid"]) if x["allowed"] >= x["paid"] else left,
+                                 known=self._ema_share_known(x, left))
+         got = self.__dict__["_second_share_cache"] = {
+-            "service": of, "seconds": by_service, "firsts": firsts, "first_ever": ever, "pays": pays, "ema": ema, "alone": alone, "billed": billed}
++            "service": of, "seconds": by_service, "firsts": firsts, "first_ever": ever, "pays": pays, "ema": ema, "alone": alone, "billed": billed,
++            "taken_back": taken_back}
+         return got
+ 
+     def _note_second_shares(self) -> None:
+diff --git a/tests/test_second_payer_denies_the_share.py b/tests/test_second_payer_denies_the_share.py
+index 4e39242cd76d2f5a013bc4ac7293169b4d527f25..8d40e775212fdfea8ffd4de70d3fbbee23f0e455 100644
+--- a/tests/test_second_payer_denies_the_share.py
++++ b/tests/test_second_payer_denies_the_share.py
+@@ -965,6 +965,105 @@ def test_a_share_sent_again_and_paid_in_part_comes_back_for_the_rest(w):
+     assert audited(w) == counted(2000) and failing_checks(w, TODAY) == []
  
  
-+@pytest.mark.parametrize("first,again,posted,want", [
-+    (45, 80, [], 8000), (100, 100, [], 10000), (100, 100, [(1, 100), (1, -100)], 10000), (45, 80, [(1, 45)], 3500)],
-+    ids=["nothing_posted", "equal_amounts", "both_posted", "only_the_first_posted"])
-+def test_a_takeback_that_nets_its_own_check_is_never_set_off_against_a_later_check(world, tmp_path, first, again, posted, want):
-+    """The last review of release 2 (22 Dec 2026). One check pays claim 1 on one 835 and takes it back on another; a later
-+    check pays the claim again, and EMA never posted that one. With neither of the first two posted, EMA is square on the
-+    first check, but the takeback was offered to the later one as money EMA posted too much: the payment lost that much of its
-+    amount, all of it where the two were equal. Only a takeback whose payment EMA did post is still set off against it."""
-+    store, lg = world
-+    a, b = (remit(store, trace=SPLIT, paid_on="2026-03-17", claims=[_cl(1, d, "22" if d < 0 else "1")]) for d in (first, -first))
-+    late = remit(store, trace=NEXT, paid_on="2026-03-24", claims=[_cl(1, again)])
-+    rows, ar = _ema(1)
-+    load(store, lg, tmp_path, rows + _posts(*posted), ar)
-+    run(store)
-+    assert got(store, late) == [("post_payment", want)], said(store, late)
-+    assert listed(store, a) == listed(store, b) == [], (said(store, a), said(store, b))
++COPY = (S, LESION, 150, 0, [("CO", "18", 150)], {})
++PAID_WITH_SHARE = (S, LESION, 150, 24, [("OA", "23", 120), ("PR", "2", 6)], {})
++RESENT = {      # Cigna's answers to a claim of two lesions, $30.00 left on each, line for line: what stays open, what was recovered
++    "the_paid_one_is_a_copy": ([[_refused(30), PAID_WITH_SHARE], [_refused(30), COPY]], [3000], 0),
++    "the_other_payers_copy_reason": ([[_refused(30), _paid(30)], [_refused(30), (S, LESION, 150, 0, [("OA", "18", 30), ("OA", "23", 120)], {})]], [3000], 0),
++    "the_copy_is_line_1": ([[_on_patient(30), _refused(30)], [COPY, _refused(30)]], [3000], 0),
++    "part_paid_then_on_the_patient": ([[_refused(30), _part(10, 20)], [_refused(30), _on_patient(20)]], [3000], 0),
++    "both_paid_in_part": ([[_part(10, 20), _part(10, 20)], [_refused(20), _on_patient(20)]], [2000], 0),
++    "the_part_paid_one_answered_alone": ([[_refused(30), _part(10, 20)], [_on_patient(20)]], [3000], 0),
++}
 +
 +
-+@pytest.mark.parametrize("one_check", [True, False], ids=["on_two_835s_of_one_check", "on_two_checks"])
-+@pytest.mark.parametrize("again,posted,want", [(100, [-100], 10000), (130, [-100], 13000), (100, [-100, 100], None), (100, [], None),
-+                                               (130, [], 3000)],
-+                         ids=["only_the_takeback", "only_the_takeback_corrected", "both", "neither", "neither_corrected"])
-+def test_a_claim_taken_back_and_paid_again_on_one_remittance_lacks_the_payment_ema_left_out(world, tmp_path, one_check, again, posted, want):
-+    """The same review. A remittance takes claim 1's $100 back and pays it again. EMA posted the older payment and the takeback,
-+    never the new payment, so it holds $0 of the claim while the payer paid it. The two came to $0 on that remittance, so what
-+    it left on the claim read as nothing to post: the $100 was on no list (a corrected $130 was). With neither posted, EMA
-+    still holds the older $100, and only what the new payment adds is to post."""
-+    store, lg = world
-+    under = SPLIT if one_check else OLDER
-+    older = remit(store, trace=under, paid_on="2026-03-16" if one_check else "2026-03-05", claims=[_cl(1, 100)])
-+    tk = remit(store, trace=SPLIT, paid_on="2026-03-17", claims=[_cl(1, -100, "22"), _cl(1, again)])
-+    rows, ar = _ema(1)
-+    load(store, lg, tmp_path, rows + _posts((1, 100), check=under) + [pay(F.link_no(1), SPLIT, d, posted=D(2026, 4, 21 + i))
-+                                                                     for i, d in enumerate(posted)], ar)
-+    run(store)
-+    assert got(store, tk) == ([("post_payment", want)] if want else []) and listed(store, older) == [], (said(store, older), said(store, tk))
++@pytest.mark.parametrize("ema", [True, False], ids=["ema", "no_ema"])
++@pytest.mark.parametrize("shape", RESENT)
++def test_what_a_payer_answered_of_one_lesion_before_never_comes_off_the_other(w, shape, ema):
++    """The last review of release 2 (22 Dec 2026). Cigna answers a claim of two lesions, and the claim is sent again. Cigna denies the
++    first lesion again and refuses the second as a duplicate (CO-18): what it paid on the second one came off the first one's share, and
++    its $30.00 was on no list. The same where it had paid part of the second one before."""
++    answers, want, back = RESENT[shape]
++    _lesions(w, [_left(30)] * 2, [(day, F.claim_id(8, sub=1 + i), lines) for i, (day, lines) in enumerate(zip((APR, MAY), answers))], ema=ema)
++    w.run(TODAY)
++    assert _open(w) == want, (_open(w), [(f["shortfall_cents"], f["work_state"], f["hint"]) for f in w.items("payer_group = 'Cigna'")])
++    assert sum(f["recovered_cents"] or 0 for f in w.items("payer_group = 'Cigna'")) == back
++    assert audited(w) == counted(sum(want)), audited(w)
++    assert failing_checks(w, TODAY) == [], failing_checks(w, TODAY)
 +
 +
- # ------------------------------------------------ G3 (the release review of 22 Dec 2026): two versions of one remittance
- def _versions(store, *claims, on=("2026-03-20", "2026-03-21")) -> list[str]:
-     """A payer's remittance sent more than once under one number (SPLIT), each version with `claims` of its own. The store
-@@ -2404,6 +2442,29 @@ def test_a_claim_one_check_paid_twice_is_no_version_of_one_remittance(world, tmp
-     assert summary(store)["trace_copy_n"] == 0, summary(store)
++@pytest.mark.parametrize("before,back", [([_refused(30), _on_patient(30)], 0), ([_refused(30), PAID_WITH_SHARE], 2400), ([_on_patient(30)] * 2, 0)],
++                         ids=["put_on_the_patient", "paid_with_a_share", "both_on_the_patient"])
++def test_an_answer_the_second_payer_took_back_settles_nothing(w, before, back):
++    """The same review. Cigna takes its answer to two lesions back (claim status 22) and denies both: $30.00 each is work. What the answer
++    it took back had put on the patient came off the two shares."""
++    first_payer(w, 8, lines=[_left(30)] * 2, last=ME[0], first=ME[1])
++    remit(w.s, trace=F.check_no(400), paid_on=APR, payer="CIGNA TEST", status="2",
++          claims=[{"pcn": F.claim_id(8), "last": ME[0], "first": ME[1], "lines": before}])
++    undo = [(x[0], x[1], -x[2], -x[3], [(g, rc, -c) for g, rc, c in x[4]], {}) for x in before]
++    remit(w.s, trace=F.check_no(401), paid_on=MAY, payer="CIGNA TEST", status="2",
++          claims=[{"pcn": F.claim_id(8), "status": "22", "last": ME[0], "first": ME[1], "lines": undo},
++                  {"pcn": F.claim_id(8), "last": ME[0], "first": ME[1], "lines": [_refused(30)] * 2}])
++    w.run(TODAY)
++    assert _open(w) == [3000, 3000], (_open(w), [(f["shortfall_cents"], f["work_state"], f["hint"]) for f in w.items("payer_group = 'Cigna'")])
++    assert audited(w) == counted(6000) and failing_checks(w, TODAY) == []
++
++
++@pytest.mark.parametrize("last,back", [(_on_patient(20), 1000), (_part(7, 13, "45"), 1700)], ids=["on_the_patient", "its_own_price"])
++@pytest.mark.parametrize("ema", [True, False], ids=["ema", "no_ema"])
++def test_a_rest_the_second_payer_answers_in_full_is_no_work(w, last, back, ema):
++    """The same review. Cigna paid $10.00 of the denied $30.00 and denied $20.00 again; its third answer puts the $20.00 on the patient, or
++    pays $7.00 at its own price. That is its whole answer of the rest, and the item of $20.00 never closed."""
++    _lesions(w, [_left(30)], [(APR, F.claim_id(8), [_refused(30)]), (MAY, F.claim_id(8, sub=2), [_part(10, 20)]),
++                              (ON, F.claim_id(8, sub=3), [last])], ema=ema)
++    w.run(TODAY)
++    assert _open(w) == [], _open(w)
++    assert sum(f["recovered_cents"] or 0 for f in w.items("payer_group = 'Cigna'")) == back
++    assert audited(w) == [] and failing_checks(w, TODAY) == [], (audited(w), failing_checks(w, TODAY))
++
++
++@pytest.mark.parametrize("listed_before", [False, True], ids=["one_run", "listed_before"])
++def test_another_lesions_denial_never_goes_with_the_rest_of_the_first(w, listed_before):
++    """The same review. Blue Cross answered two lesions on two claims of its own, $30.00 left on each. Cigna denied the first, paid $10.00 of
++    it and denied $20.00 again, then denied the second one's $30.00. That last denial was read as the $20.00 denied once more and left the
++    lists without a word."""
++    for i, day in enumerate(("2026-04-01", "2026-04-02")):
++        tk = first_payer(w, 8, lines=[_left(30)], last=ME[0], first=ME[1], paid_on=day, trace=F.check_no(108 + i), pcn=F.claim_id(8, sub=1 + i))
++        w.s.conn.execute("UPDATE claims SET payer_claim_control_number = ? WHERE transaction_key = ?", (("CLAIM-A", "CLAIM-B")[i], tk))
++    for i, (day, number, line) in enumerate(((APR, "CLAIM-C", _refused(30)), (MAY, "CLAIM-C", _part(10, 20)), (ON, "CLAIM-D", _refused(30)))):
++        if listed_before and i == 2:
++            w.s.conn.commit()
++            w.run("2026-05-10")
++            assert _open(w) == [2000]
++        tk = remit(w.s, trace=F.check_no(400 + i), paid_on=day, payer="CIGNA TEST", status="2",
++                   claims=[{"pcn": F.claim_id(8, sub=1 + (i == 2)), "last": ME[0], "first": ME[1], "lines": [line]}])
++        w.s.conn.execute("UPDATE claims SET payer_claim_control_number = ? WHERE transaction_key = ?", (number, tk))
++    w.s.conn.commit()
++    w.run(TODAY)
++    assert _open(w) == [2000, 3000], _open(w)
++
++
++@pytest.mark.parametrize("status", ["in_progress", "appealed"])
++def test_a_persons_item_stays_when_an_older_answer_arrives_late(w, status):
++    """The same review. On file: Cigna's denial of the $30.00 share (Apr 20) and of the $20.00 left (May 12), whose item a biller started or
++    sent. Then the file of May 1 arrives, which paid $10.00 and denied the $20.00: one share, one item, the biller's own. It left every list,
++    and a new open item of the same $20.00 took its place."""
++    first_payer(w, 8, lines=[_left(30)], last=ME[0], first=ME[1])
++    for i, (day, line) in enumerate(((APR, _refused(30)), ("2026-05-12", _refused(20)))):
++        remit(w.s, trace=F.check_no(400 + i), paid_on=day, payer="CIGNA TEST", status="2",
++              claims=[{"pcn": F.claim_id(8, sub=1 + i), "last": ME[0], "first": ME[1], "lines": [line]}])
++    w.run("2026-05-14")
++    mine = max(w.items("payer_group = 'Cigna' AND COALESCE(stale, 0) = 0"), key=lambda f: f["payment_date"])["finding_id"]
++    assert actions.apply_status(w.conn, mine, status, "Sent Cigna the first payer's EOB", None, "Biller One", at="2026-05-14T15:00:00+00:00")
++    w.conn.commit()
++    remit(w.s, trace=F.check_no(402), paid_on=MAY, payer="CIGNA TEST", status="2",
++          claims=[{"pcn": F.claim_id(8, sub=3), "last": ME[0], "first": ME[1], "lines": [_part(10, 20)]}])
++    w.run(TODAY)
++    live = [f for f in w.items("payer_group = 'Cigna' AND COALESCE(stale, 0) = 0") if f["status"] not in ("resolved", "written_off")]
++    assert [(f["finding_id"], f["status"], f["shortfall_cents"]) for f in live] == [(mine, status, 2000)], \
++        [(f["status"], f["shortfall_cents"], f["payment_date"]) for f in live]
++
++
+ # --- The first payer's payment is in EMA alone (a paper check, a payer that sends no 835): finding E --------------------
  
- 
-+@pytest.mark.parametrize("second", ["2026-03-20", "2026-03-21"], ids=["the_same_day", "a_day_later"])
-+@pytest.mark.parametrize("case,posted,want", [
-+    ("paid_and_taken_back", [], (8000, 6000)), ("paid_and_taken_back", [(1, 60), (1, -60), (3, 80)], (None, 6000)),
-+    ("paid_twice_and_taken_back_once", [], (14000, None)), ("an_older_payment_taken_back", [], (8000, None)),
-+    ("the_whole_claim_sent_again", [], (8000, None))],
-+    ids=["nothing_posted", "the_first_posted", "one_still_stands", "the_takeback_is_of_an_older_one", "sent_again_whole"])
-+def test_a_payment_a_remittance_took_back_itself_is_no_version_of_a_later_one(world, tmp_path, second, case, posted, want):
-+    """The last review of release 2 (22 Dec 2026), G3's guard. One 835 of a check pays claim 1 $60 and takes it back itself (and
-+    pays claim 3 $80); another 835 of the check pays claim 1 $60. That is the payment made again, not a version of one the
-+    payer undid: read as a copy, the $60 was on no list. It is still one payment on two remittances where the first 835 holds
-+    another $60 that stands, where its takeback is of an older payment, or where the second carries the takeback too."""
-+    store, lg = world
-+    if case == "an_older_payment_taken_back":
-+        remit(store, trace=OLDER, paid_on="2026-03-05", claims=[_cl(1, 60)])
-+    first = [_cl(1, 60), _cl(1, -60, "22"), _cl(3, 80)] + ([_cl(1, 60)] if case == "paid_twice_and_taken_back_once" else [])
-+    v1, v2 = _versions(store, first, first[:2] if case == "the_whole_claim_sent_again" else [_cl(1, 60)], on=("2026-03-20", second))
-+    rows, ar = _ema(1, 3)
-+    load(store, lg, tmp_path, rows + (_posts((1, 60), check=OLDER) if case == "an_older_payment_taken_back" else []) + _posts(*posted), ar)
-+    run(store)
-+    listed_ = tuple(sum(c for _r, c in got(store, tk)) or None for tk in (v1, v2))
-+    assert listed_ == want, (said(store, v1), said(store, v2))
-+
-+
- def test_two_versions_that_share_a_takeback_count_it_once(world, tmp_path):
-     """G3. Both versions take $100 of claim 1 back; one also pays claim 2 $50, the other claim 3 $80. EMA posted the
-     takeback once, and claim 3. The $50 is listed in full, and its step says which takeback not to post again."""
+ def _paper(w, n=8, *, run=None, person=None, patient=0, current=None, **kw):

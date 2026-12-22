@@ -1,0 +1,86 @@
+[
+ {
+  "verdict": "fix",
+  "findings": [
+   {
+    "id": "A1-paid-lesion-still-a-denial",
+    "severity": "medium",
+    "commit": "8bda6b52",
+    "summary": "A second lesion, side or part that was refused on a claim of its own and then PAID is still called an open denial: a false gap of $90 ($72 where a 20% share was left, $50 for 88305-26 paid after 88305-TC).",
+    "scenario": "EMA's line holds two 11102 ($300). Claim 1 pays the first $90. The second, sent alone, is denied (CO-16) and then paid $90 on the corrected claim. Nothing is owed. The new branch of beyond_copies returns the refused line because EMA's charge is more than the paid copies before it, and never asks whether the payer has allowed the service since that denial. So the line is a $90 denial_in_window that no list holds. With detection run first, the item is done ('Paid on a later remittance') and the audit still names the gap. It happens whether EMA's status is answered or EMA has no line on file, and also with status paid where a share was left. In 800 crossed cases of two lesions, 60 that 054e1f76 had right are now too high, all by this fault; 41 that it had too low are now right, as the commit intended.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_audit/pa.py, worlds b, c, d, f, g ($90) and e, e2 ($72); pf.py (88305-TC and -26, $50). Run from that folder: python3 h.py <tree> pa [--detect]. New: gap. 054e1f76 and 5a4e0ae9: nothing. Crossed set: fz/g5.py read by fz/oracle.py.",
+    "live_now_has_it": false,
+    "fix": "In beyond_copies (_cov_denials), the branch `if not (on_others or resent)`: return 0, (n if there and not of.allowed_since(lks[0]) and (not e or int(e[\"charges\"]) > sum(r[15] for r in there)) else 0). Tried on a scratch copy: every false gap of pa.py and pf.py goes, all 60 crossed cases are right again, the 41 improvements stay, and tests/test_audit_release_review.py passes (258)."
+   },
+   {
+    "id": "A2-share-by-largest-posting",
+    "severity": "medium",
+    "commit": "b660bf72",
+    "summary": "A second payer's share known to EMA alone falls out of every figure when the first payer paid two lesions of one code on two days. The largest allowed amount of one posting stands for both payments. This hides money, but the shape is rare.",
+    "scenario": "One EMA line, two 11102, $300. The first payer sends no 835 and pays $80 of $100 allowed on Sep 3, then $20 of $100 allowed on Sep 10 (the rest went to the deductible). A second payer is on file and was never billed, and EMA shows $100 open. _share_by_ema takes SUM(ins_paid) = $100 and MAX(allowed) = $100, so nothing is left and the line is dropped without a word. Detection sizes its item the same way and lists nothing, so the audit's $100 gap was the only place this share showed. The status may be answered or paid.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_audit/pj.py, worlds two_payments_80_20 and two_payments_80_20_paid (compact and file store). New: nothing at all. 054e1f76 and 5a4e0ae9: gap secondary_not_billed $100. Controls are the same in 6b82029c and 054e1f76: both lesions on one check, 80 and 80, one line paid in two parts, a posting without an allowed amount.",
+    "live_now_has_it": false,
+    "fix": "In _share_by_ema take SUM(COALESCE(allowed, 0)) instead of MAX; EMA's balance stays the cap. Tried on a scratch copy: the $100 gap is back and all the controls stay. Detector.run_secondary_ema_alone has the same MAX and should get the same change, so that the share is also listed."
+   },
+   {
+    "id": "A3-payment-left-on-a-voided-claim",
+    "severity": "low",
+    "commit": "a749b054",
+    "summary": "A claim its payer paid on paper, voided in EMA and entered again with the payment left on the voided claim, is now a 'never answered' gap of $90 beside the credit item for the same $90.",
+    "scenario": "EMA voids the claim, its $90 payment (on no 835) stays there as a credit, and the claim entered again shows nothing posted. The payer did answer: the work is to move the payment, which the credit item says. _cov_unanswered now reads only the claims that stand, and _Facts.copies misses the voided one because its charge is 0. Detection makes no never-answered item, since it reads the payment on the other claim. Where a second payer was never billed, the false line also takes the place of its share: 054e1f76 named that share as a gap, the new audit names only 'never answered'. A payment that was moved, one on an 835, and a denial are all read right.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_audit/whole/test_whole.py::test_void_paid[payment_left] and [payment_and_co45_left] (detection, then the audit); pb.py worlds v_paid_on_paper_payment_left_on_void and v_paid_two_voids; the swallowed share: fz/g7.py seeds 160 and 166. New: gap unanswered_in_filing_limit $90. 054e1f76 and 5a4e0ae9 on the first two probes: only the credit.",
+    "live_now_has_it": false,
+    "fix": "Where _cov_unanswered reads a line through _claims_that_stand, count it apart as a copy (copy_n) when a voided claim of the same service still holds money of the same payer group, as detection reads it (_paid_on_another_claim, 'same'). Tried on a scratch copy: the false gaps of pb.py go, and the never-answered and denied controls stay gaps."
+   },
+   {
+    "id": "A4-share-paid-by-the-first-payers-own-group",
+    "severity": "low",
+    "commit": "87be8ec6",
+    "summary": "A share that the first payer's own group PAID as second payer, or put on the patient, is counted as never billed when EMA names another group as second payer.",
+    "scenario": "A local Blue plan pays first and leaves $40, then answers again in second place (claim status 2 or 3) and pays the $40. EMA names the federal Blue plan as second payer, which reads as another group. Because the plan's payment as first payer still stands, its second answer is ignored whatever it said, and $40 is a secondary_not_billed gap. The commit's own case, a $0 CO-22 answer in second place that put nothing on the patient, is right. Detection already lists such a share in both trees (an older fault), so where an item exists the audit now agrees with a wrong item.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_audit/pc2.py, worlds paid_by_own_group_not_posted, paid_by_own_group_st3, paid_by_own_group_same_claim_id, on_patient_by_own_group; pc.py world same_group_pays_share_posted_balance0 ($18 though EMA's balance is 0). New: gap. 054e1f76 and 5a4e0ae9: nothing.",
+    "live_now_has_it": false,
+    "fix": "In _cov_secondary's `if any(...)`: for the first payer's own group use `st in SECOND_ANSWER and (not stands or p > 0 or (pr or 0) > 0)`, so only a $0 answer that put nothing on the patient leaves the share open. Tried on a scratch copy: the four pc2.py worlds go and the never-billed control stays."
+   },
+   {
+    "id": "A5-price-on-the-patient-with-no-usual",
+    "severity": "low",
+    "commit": "836432c4",
+    "summary": "With no usual payment on file, a line whose whole price the payer put on the patient's deductible beside its denial is an unsized gap again. 054e1f76 counted it apart, and docs/OPERATIONS.md still says 'with no usual payment on file the line is counted apart, unless an item lists it'.",
+    "scenario": "A $150 charge answered CO-242 $85 and PR-1 $65, with no usual payment for the code. The new bar for 'this is the price' is half of the worth, and with no usual payment the worth is the whole charge ($75). A payer's price is seldom half of a charge, so the $65 is not read as the price and the line is a gap that counts in the coverage lines ($0, $150 charged). With a usual payment on file the same answer is settled and names nothing.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_audit/ph.py, worlds usual_False_CO242_PR1_65 and usual_False_CO16_PR1_65. New: gap with $0 and $150 charged. 054e1f76: note part_paid. 5a4e0ae9: the same gap as new.",
+    "live_now_has_it": true,
+    "fix": "`shared += priced if not exp or priced >= SETTLED_SHARE * exp else 0`: with no usual payment the line is counted apart, as the document says. That also counts apart a line with only a $20 copay, as 054e1f76 did. To keep that one a gap, ask for a deductible or coinsurance (PR-1, PR-2) when there is no usual payment. Or leave the code and correct the sentence."
+   },
+   {
+    "id": "A6-line-answered-another-way-beside-a-listed-one",
+    "severity": "low",
+    "commit": "8e839934",
+    "summary": "A line the payer's remittance did answer another way is now a 'never answered' gap when the line beside it is listed. The commit calls such lines ones no file can tell about, but here the remittance tells.",
+    "scenario": "A claim bills 99214, 17110 ($130) and 11102. The remittance pays the 99214 and pays $70 on 17000 at the 17110's exact charge (the payer changed the code), and does not name the 11102. Detection's reader (ema_checks.left_out_by_835) takes the 17110 as answered and lists the 11102 alone. The audit now calls the paid 17110 a $100 gap. The same happens when its charge sits inside the 99214's line, or when it was denied on another bill that has its own $100 item and no line in EMA. Before, the neighbour's item held it. Alone on its claim it was a false gap already (see older_faults), so the added part is the false gap beside a listed line; it lowers the coverage figure only.",
+    "probe": "/tmp/claude-0/s/############/scratchpad/sk_audit/whole/test_code_changed.py (code_changed and charge_in_other_line, neighbour), run with the plugin plug/auditdiff.py; and the world of tests/test_detect_line_left_out.py::test_NA1_a_line_answered_on_another_bill_leaves_the_claims_other_line_listed. New: gap $100. 054e1f76 and 5a4e0ae9: listed.",
+    "live_now_has_it": false,
+    "fix": "_left_out_since already calls that reader but keeps only the lines left open. Keep also the lines it finds answered (asked about, neither open nor set aside) and count them apart in the row, never as a gap. This also clears the older fault of such a line alone. I did not try this one."
+   }
+  ],
+  "suspected": [
+   "8bda6b52: with no EMA line on file (Vercel reads no Production report), one paid line sent again under an added modifier (59, RT) and refused for a reason other than CO-18 reads as another lesion: a $90 gap, while detection closes it as already paid. Nothing on file can tell which it is (sk_audit/pe.py; with EMA's line showing one line billed there is no gap).",
+   "dbea5dc1: where the voided claim named a second payer and the claim entered again names none, the share is now in no figure and no note (it was a $30 gap; fz/g7.py). Detection reads it the same way, but a second payer left off at re-entry is one way such a share gets lost.",
+   "When the next payer denied the share and the first payer then took its payment back, the audit now names both the takeback ($72) and the share's denial ($18); 054e1f76 named the takeback alone (fz/g1.py seeds 48, 118, 219). The two add up to the visit's worth, so this may be right.",
+   "87be8ec6: a first payer that answered CO-22 in second place and then paid as first, with Medicaid named second or a payment under 30 days old, is now in no figure; it was a second_payer_denied gap before. Probably by design.",
+   "fz/g1.py seed 74: the note of next payers' $0 answers says $120 for a $90 service that its first payer allowed on two claims with different shares."
+  ],
+  "older_faults": [
+   "A next payer's 835 denial (claim status 1 or 4) of a service whose first payer paid on paper is in no figure of the audit, though detection lists it at $90 (sk_audit/p6.py).",
+   "A next payer's denial known to EMA alone, beside a first payer's 835 that left $18, is in no figure and on no list (sk_audit/p6.py).",
+   "A refused lesion is settled in silence by another lesion's later payment or patient share: 406 of 800 crossed cases name less than is owed, in both trees (fz/g5.py).",
+   "Detection lists a share that the first payer's own group already paid as second payer (whole/test_whole.py::test_own_group_pays_share).",
+   "Detection closes a second lesion's denial as 'Already paid' by the first lesion's payment.",
+   "A line the remittance answered under another code or inside another line is a never-answered gap in the audit when it is alone on its claim (whole/test_code_changed.py, alone).",
+   "Money EMA holds under another check number is on the list, but the audit names less than the item does (fz/unp.py, 9 of 260 random worlds).",
+   "A CO-29 denial is a work-now item on the list, and 'filed late: lost' in the audit (sk_audit/pg.py)."
+  ],
+  "read": "I read the whole diff 054e1f76..6b82029c of remitwatch/selfcheck.py, ask_status.py, ask_query.py, static/results.js and static/rw.css, the changed paragraphs of docs/OPERATIONS.md and ARCHITECTURE.md, and nearly all the commit messages. In full: _item_index with the entries family and claim_names, most of _Facts, _cov_denials, _second_denials and _second_denial, _cov_auto_writeoffs, _cov_secondary with _share_left, _share_by_ema, _put_on_patient and _zero_answered, _cov_unanswered with _claims_that_stand and _left_out_since, _cov_unposted with _whole_checks and _by_whole_check, the _Answers family, the row notes, and the strip of weeks. In detection: run_secondary_ema_alone, left_out_by_835, _left_out_in_ema, answered_in_part, _owner_split and _keep_open_lines. Of the tests I read test_audit_same_money.py and parts of four others. I ran but did not read test_audit_week_rules.py and most of test_audit_release_review.py and test_audit_other_money.py. I found no proven added mistake in fc55e3df, dbea5dc1, ########, d3433cdf, 34d636f2, dbed2646, 9393c5d8, 8f74a1ae, fb6b244b, ######## and ########; the strip of weeks (########) I checked by reading only. My worktree is clean at 6b82029c, and nothing of mine is still running.",
+  "tests_run": "All on Python 3.13.18 with SQLite 3.53.1 only; I ran neither the 3.12 nor the 3.11 environment, and never the whole suite.\n1. The repository's tests on 6b82029c: test_audit_same_money + test_audit_week_rules 207 passed; test_audit_release_review + test_audit_other_money 392 passed.\n2. Crossed and random worlds, new against 054e1f76: about 450 and 500 (mixed answers, 300 and 350 of them also after detection), 700 and 800 (two lesions, against an oracle), 420 (voided and entered again, after detection), 760 (two lesions with two payers), and 260 through the readers, detection and the audit (money to post by bill). No crash; in the mixed-answer sets no money named before is lost.\n3. Both audits over the stores that the repository's detection tests build (plug/auditdiff.py): 405 detection runs of 313 tests, 20 differences, all explained (16 intended, 4 are A6). A second group of about 230 tests showed no difference before I stopped it.\n4. Cost on the compact store: 8,400 EMA lines take 4.3 s (054e1f76: 3.9 s), 2,100 lines 3.3 s (2.7 s). It grows with the data, not with its square; the new lookups go by the tables' own keys.\n5. The fixes for A1 to A5 together on a scratch copy (sk_audit/fix3): their probes pa, pf, pb, pc2, ph and pj come out right; test_audit_release_review 258 passed; test_audit_same_money + test_audit_other_money + test_audit_money_rules 730 passed and none failed when my time limit stopped that run at about 86%.\nNotes and probes: /tmp/claude-0/s/############/scratchpad/sk_audit/NOTES.md"
+ }
+]
