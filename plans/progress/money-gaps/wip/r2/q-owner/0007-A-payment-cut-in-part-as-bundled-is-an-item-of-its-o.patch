@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 14:45:51 +0000
-Subject: [PATCH 07/10] A payment cut in part as "bundled" is an item of its
+Subject: [PATCH 07/11] A payment cut in part as "bundled" is an item of its
  own, counted every week and explained (the owner's decision of 22 Dec 2026)
 
 - A line the payer allowed and then cut under CO-97, B10, 234 or 236 is listed as a short payment of its own kind. The cut

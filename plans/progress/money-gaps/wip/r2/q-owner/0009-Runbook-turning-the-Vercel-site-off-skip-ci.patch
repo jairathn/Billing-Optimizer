@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 15:43:34 +0000
-Subject: [PATCH 09/10] Runbook: turning the Vercel site off [skip ci]
+Subject: [PATCH 09/11] Runbook: turning the Vercel site off [skip ci]
 
 The owner's decision of 22 Dec 2026 (question 8): the Vercel site is being retired, since the server does all it did. The
 runbook says which addresses to check first, what stops, that its keys are the server's too and are not to be revoked, and
