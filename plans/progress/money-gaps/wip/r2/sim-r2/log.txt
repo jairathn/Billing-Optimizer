@@ -1,3 +1,13 @@
+6b82029cb0fd42b93b6c4ec65b5a8f745cfb1115 e2596df2d2f0451f5317fed41390fcdde02c81e6 64546646b9e23c9ea814618157b5cf690335af3b
+Merge r3-holdings (to 64546646): a next payer's $0 answer given as the second payer is named in the row
+
+One reading of the share a first payer left (_share_left) stays: its own answers, one given twice counted once, the next payer's
+own deductible never beside it. New from the branch: another payer's $0 answer sent as the second payer's, whatever its day, is
+named with its dollars in the second payer row (before: dropped without a word).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
 e2596df2d2f0451f5317fed41390fcdde02c81e6 2a8fdf836c513b55d6f94f5f7f65d23ad5f5985b
 A physician's denial never takes a PA's or NP's amount, and a step is dated by its own window (the review of the leftovers)
 
@@ -10,6 +20,39 @@ The second review of the amounts and late-window changes found four things; the 
   the day that passed; a corrected claim denied again no longer says another can still go.
 - A claim answered twice under one claim number handed the corrected claim's limit to its appeal: every page said the appeal
   could go until next April. It hands on the appeal's own last day. Release 1 has this one too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+64546646b9e23c9ea814618157b5cf690335af3b 79958153041abed425cfd23f202e584e3242fcc6
+Docs: the paragraph on a next payer's $0 answer is wrapped like the rest
+
+The commit before this one left a line of 170 characters in
+docs/OPERATIONS.md. Same words, wrapped.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+
+79958153041abed425cfd23f202e584e3242fcc6 f58997a56319c54ea9c97ae78d025651cfdf0fec
+Audit: a second payer's $0 answer given as the second payer is named in the row
+
+What was wrong: the first payer paid a visit and left $30, and the second
+payer answered with $0: it refused the $30, or put it on its own deductible.
+EMA never posted that answer. docs/OPERATIONS.md say the row's note names
+such dollars, so that a wrong answer is never silent. It did when the second
+payer answered as if it came first. When it answered as the second payer, as
+it nearly always does, the audit said nothing: no line, no figure, no note.
+
+The same rule added what the second payer put on its own deductible to the
+share the first payer left, though both are the same $30. Where EMA never
+posted the first payer's write-down, the audit counted $60 where the item
+says $30. Where the patient had paid the $30, it called $30 a gap that
+nobody owes.
+
+What the rule does now: another payer's payment settles the line, as before.
+Its $0 answer as the second payer is counted apart in the row, with its
+dollars, and with whether an item works it. The share is read from the first
+payer's own answers only.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG

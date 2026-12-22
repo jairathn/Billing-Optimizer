@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 04:37:18 +0000
-Subject: [PATCH 05/13] Audit: a share is counted though its first payer had
+Subject: [PATCH 05/14] Audit: a share is counted though its first payer had
  first answered as the second
 
 Blue Cross answered a visit as the second payer first, paying nothing (CO-22,

@@ -1,3 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 05:25:10 +0000
+Subject: [PATCH 14/14] Results: the sentence under the strip of weeks has
+ space above it
+
+It sat tight against the boxes. Looks only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CEMVgEtRgxAPMTNCdMiAoG
+---
+ remitwatch/static/results.js | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
 diff --git a/remitwatch/static/results.js b/remitwatch/static/results.js
 index 7083d0d9a48c0487f322eef153f714fad677a1fd..eafd8a278914e4f4838de5c49e135cceace8905b 100644
 --- a/remitwatch/static/results.js
@@ -11,3 +25,6 @@ index 7083d0d9a48c0487f322eef153f714fad677a1fd..eafd8a278914e4f4838de5c49e135cce
      <div class="note">Each box is one week, oldest first: the share of the money on the table that the lists hold, and the money on the table. A dash is a week the self-audit did not measure. On this site's own schedule it runs once a week; a run by hand that week replaces that week's figure. Each figure in the table opens its lines; a line with no item opens the item RemitWatch set aside, when there is one. Denials here include what EMA wrote off by itself that can still be appealed, by the self-audit's own rule; the scoreboard's Given up without a decision counts every write-off nobody decided, inside a window or not: two different figures.</div></div>`;
  }
  function rsDueHtml(d){
+-- 
+2.43.0
+

@@ -1,3 +1,40 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index e5c4e02ea762faea92fa6de9ed61421af677152c..3dfc8377b704910a17e3fa267e72cb1e802f9fa7 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -807,6 +807,15 @@ Detection judges an 835 payment for "Post the payment" only where EMA's Producti
+   EMA then counts for one of the two payments only, the older one first.
+   EMA can also hold more under the number than the whole check paid. The extra is read on the claims that hold it. It
+   explains another payment EMA seems to lack only when it sits on that payment's claims or on its patient.
++  The payer can also send one remittance twice under its own number: again a few days later, or with one claim added and
++  another left out. A claim on both, dated within 7 days and paid the same (the same lines, each for the same amount), is
++  one payment. It counts once, on the version with the most claims (then the most money, then the newest), and it is
++  counted apart on the other (trace_copy_n, trace_copy_cents in meta ema:unposted). The other version is judged on its
++  other claims, and its step names what it leaves out, so nothing is posted twice. With no other claim it is never
++  judged, and an item already listed on it leaves: the kept version's item takes the person's Started and their note.
++  Where EMA posted the claim once for each version, the second posting never covers another payment. A claim the payer
++  took back or paid again on a third remittance in between is two payments, not one. So is a claim the payer answered
++  under two claim numbers of its own.
+   The item's title says "one of 2 remittances under this number", and its step says what the whole check paid and what
+   EMA holds under it.
+ - A number a payer uses for separate payments, such as the placeholder 000000. When the first and the last remittance
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index 74e054add8b956b5987d042c48c7418273aa5e3b..5ce091a8c854d9173d846b1a4c4cd0e6f41fca03 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -158,9 +158,9 @@ paid, a visit with modifier 25 or no visit that day, a group of many payers now
+ `unposted_explained`, a payment to post whose own claims now explain what EMA lacks (nothing left to post, $1 or less),
+ `unposted_not_listed`, one with money still missing that the check does not list (less than the $25 floor for a check
+ posted short, or set against another check of the payer) or that it can no longer check (an 835 with no trace number none
+-of whose claims has an EMA claim on file any more), `unposted_copy`, a payment with no trace number that is a copy
+-or an earlier version of another 835 of the payer (that 835's item carries its money, and takes the person's Started and
+-their note), and `unposted_bonus`, a payer's bonus
++of whose claims has an EMA claim on file any more), `unposted_copy`, a payment that is a copy or an earlier version of
++another 835 of the payer, with no trace number or under the same one (that 835's item carries its money, and takes the
++person's Started and their note), and `unposted_bonus`, a payer's bonus
+ check (every line procedure code BONUS), or a check whose claims EMA holds once the payer's bonus beside them is left
+ out, never money to post, all counted in meta ema:unposted; the unseen claims are
+ counted in meta ema:unanswered_unseen and on the Data tab, the others in meta ema:wiring). A claim whose payer's
 diff --git a/remitwatch/ema_checks.py b/remitwatch/ema_checks.py
 index e9306ceb6f255bf5d03b1032056d8970af07d45a..b4aacf3b4f494b8a5bc6acebf94799f26777384f 100644
 --- a/remitwatch/ema_checks.py
@@ -490,3 +527,164 @@ index e44ad44d00ca3be413d0fc47e01465832d77bca5..b98b405e40c93612dd5e5a50f4fffa00
      if moved:
          bits.append(f"EMA holds {usd(moved)} on the claims of "
                      + ("the payer's other remittances under this number" if sc.get("first") else "this check's other remittances")
+diff --git a/tests/test_detect_unposted_more.py b/tests/test_detect_unposted_more.py
+index 881265780dc4143e8e987a0184cd2b512cdaa760..c359fb61e0041e2dac48a707e6cd814bf160ae24 100644
+--- a/tests/test_detect_unposted_more.py
++++ b/tests/test_detect_unposted_more.py
+@@ -49,6 +49,10 @@ a way an 835 payment EMA never posted, in whole or in part, landed on no list wh
+         A number a payer used for payments months apart is not called one check, and a trace of punctuation alone is no
+         trace (L4). An older payment under the number, too old to be judged, keeps EMA's posting of its own claims, so a
+         newer payment EMA never posted is listed (L5).
++  G1-G3 (the release review of 22 Dec 2026) One check on several 835s, one of which takes money back: EMA's posting of the
++        takeback read as money posted too much, and hid a payment EMA lacked on another 835 of the check (G1). What EMA
++        holds beyond the whole check is read on the claims that hold it (G2). A claim on two versions of one remittance
++        under one number was listed on both; it counts once (G3).
+   K8    A claim the payer took back and paid again (often corrected, on one remittance) read as "paid the same lines twice":
+         the money the correction added, never posted, was an overpayment to wait on. A payment the payer took back is not
+         one of two: what EMA still holds of it, net of the takeback, is all that counts for the new one. And what EMA
+@@ -2285,3 +2289,145 @@ def test_a_claim_one_check_paid_took_back_and_paid_again_is_paid_twice_over(worl
+     run(store)
+     listed_ = {i: sum(c for _r, c in got(store, tk)) for i, tk in enumerate(tks) if got(store, tk)}
+     assert listed_ == want, [said(store, tk) for tk in tks]
++
++
++# ------------------------------------------------ G3 (the release review of 22 Dec 2026): two versions of one remittance
++def _versions(store, *claims, on=("2026-03-20", "2026-03-21")) -> list[str]:
++    """A payer's remittance sent more than once under one number (SPLIT), each version with `claims` of its own. The store
++    keeps two standing that share a date when each holds something the other lacks, and any two of different dates."""
++    return [remit(store, trace=SPLIT, paid_on=d, claims=c) for d, c in zip(on, claims)]
++
++
++def _posts(*what, check=SPLIT):
++    """EMA's postings under the number: (claim, dollars), in order."""
++    return [pay(F.link_no(n), check, d, patient=n - 1) for n, d in what]
++
++
++@pytest.mark.parametrize("second", ["2026-03-20", "2026-03-21"], ids=["the_same_day", "a_day_later"])
++@pytest.mark.parametrize("posted,want", [
++    ([], (15000, 8000)), ([(1, 100)], (5000, 8000)), ([(2, 50)], (10000, 8000)), ([(3, 80)], (15000, None)),
++    ([(1, 100), (2, 50)], (None, 8000)), ([(1, 100), (2, 50), (2, 50)], (None, 8000)), ([(1, 100), (2, 50), (3, 80)], (None, None)),
++    ([(1, 100), (2, 50), (2, 50), (3, 80)], (None, None))],
++    ids=["none", "claim_1", "claim_2", "claim_3", "claims_1_and_2", "claim_2_for_each_version", "all", "all_and_claim_2_again"])
++def test_a_claim_on_two_versions_of_one_remittance_is_listed_once(world, tmp_path, second, posted, want):
++    """G3. Version 1 pays claim 1 $100 and claim 2 $50, version 2 claim 2 $50 and claim 3 $80, under one number. Both were
++    listed for claim 2, so $280 was listed where EMA lacks $230. Claim 2 is one payment, version 1's. EMA's posting of it
++    for each version is no money of claim 3's."""
++    store, lg = world
++    v1, v2 = _versions(store, [_cl(1, 100), _cl(2, 50)], [_cl(2, 50), _cl(3, 80)], on=("2026-03-20", second))
++    rows, ar = _ema(1, 2, 3)
++    load(store, lg, tmp_path, rows + _posts(*posted), ar)
++    run(store)
++    listed_ = tuple(sum(c for _r, c in got(store, tk)) or None for tk in (v1, v2))
++    assert listed_ == want, (said(store, v1), said(store, v2))
++    s = summary(store)
++    assert (s["trace_copy_n"], s["trace_copy_cents"], s["no_trace_copy_n"], s["over_n"]) == (1, 5000, 0, 0), s
++
++
++@pytest.mark.parametrize("posted,want", [([], 16000), ([(1, 90)], 7000), ([(1, 90), (2, 70)], None), ([(1, 90), (2, 70)] * 2, None)],
++                         ids=["none", "claim_1", "all", "all_for_each_version"])
++def test_a_remittance_sent_again_under_its_own_number_is_listed_once(world, tmp_path, posted, want):
++    """G3. The payer sent the whole remittance ($90 for claim 1, $70 for claim 2) again three days later under the same
++    number: $320 was listed for $160, or $140 for the $70 EMA lacks. Another check of the payer for the same patient, which
++    EMA never posted, stays listed even where EMA posted the remittance once for each version."""
++    store, lg = world
++    a, b = _versions(store, [_cl(1, 90), _cl(2, 70)], [_cl(1, 90), _cl(2, 70)], on=("2026-03-20", "2026-03-23"))
++    other = remit(store, trace=NEXT, paid_on="2026-03-28", claims=[dict(_cl(2, 60), pcn=F.claim_id(4))])
++    rows = [charge(F.link_no(1)), charge(F.link_no(2), patient=1), charge(F.link_no(4), patient=1), later()]
++    load(store, lg, tmp_path, rows + _posts(*posted), pairs(1) + pairs(2, 4, patient=1))
++    run(store)
++    assert listed(store, a) == [], said(store, a)
++    assert [c for _r, c in got(store, b)] == ([want] if want else []), said(store, b)
++    assert got(store, other) == [("post_payment", 6000)], said(store, other)
++    assert "remittances" not in "".join(t for t, *_x in said(store, b)), said(store, b)
++
++
++@pytest.mark.parametrize("worked", [False, True], ids=["nobody_worked", "worked"])
++def test_an_item_on_an_earlier_version_under_the_same_number_leaves_once_the_newer_one_arrives(world, tmp_path, worked):
++    """G3. Run 1 lists the remittance ($160). The payer sends it again three days later under the same number. The first
++    one's item leaves on purpose, and what a person did on it comes to the newer one's item."""
++    from remitwatch.detect import _fid
++    store, lg = world
++    a = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[_cl(1, 90), _cl(2, 70)])
++    rows, ar = _ema(1, 2)
++    load(store, lg, tmp_path, rows, ar)
++    run(store)
++    assert got(store, a) == [("post_payment", 16000)], said(store, a)
++    if worked:
++        _start(store, listed(store, a)[0]["finding_id"])
++    b = remit(store, trace=SPLIT, paid_on="2026-03-23", claims=[_cl(1, 90), _cl(2, 70)])
++    det = run(store, today="2026-05-04")
++    assert said(store, a) == [] and got(store, b) == [("post_payment", 16000)], (said(store, a), said(store, b))
++    assert det.retired.get(_fid("REMIT_NOT_POSTED", a)) == "unposted_copy", det.retired
++    van = _vanished(store)
++    assert van["info"]["routes"] == ({"unposted_copy": 1} if worked else {"retired:unposted_copy": 1}) and not van.get("keys"), van
++    new = listed(store, b)[0]
++    assert (new["status"], new["notes"]) == (("in_progress", "posting it") if worked else ("open", None)), (new["status"], new["notes"])
++
++
++def test_a_line_emas_posting_of_one_version_leaves_open_is_listed_in_full(world, tmp_path):
++    """G3. Claim 1's two lines ($50 and $80) are on both versions, and EMA posted only the $50 line. The other version's
++    $50 line is no second payment that would explain part of the $80."""
++    store, lg = world
++    two = {"pcn": F.claim_id(1), "lines": [ln("99213", 150, 50, [("CO", "45", 100)]), ln("11102", 200, 80, [("CO", "45", 120)])]}
++    a, b = _versions(store, [two], [two], on=("2026-03-20", "2026-03-23"))
++    load(store, lg, tmp_path, [charge(F.link_no(1)), charge(F.link_no(1), cpt="11102", amount=200), later(),
++                               pay(F.link_no(1), SPLIT, 50)], pairs(1))
++    run(store)
++    assert listed(store, a) == [] and got(store, b) == [("post_payment", 8000)], (said(store, a), said(store, b))
++
++
++@pytest.mark.parametrize("case", ["taken_back_between", "another_claim_number"])
++def test_a_claim_one_check_paid_twice_is_no_version_of_one_remittance(world, tmp_path, case):
++    """G3's guard. The payer paid claim 1 $100 on two remittances of one number and one day, and took it back on a third
++    one that day; or answered it under two claim numbers of its own. Those are two payments, each to post."""
++    store, lg = world
++    between = case == "taken_back_between"
++    a = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[dict(_cl(1, 100), icn="ICN-1"), _cl(4, 40)])
++    c = remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[dict(_cl(1, 100), icn="ICN-1" if between else "ICN-2"), _cl(3, 80)])
++    if between:
++        remit(store, trace=SPLIT, paid_on="2026-03-20", claims=[_cl(1, -100, "22"), _cl(2, 50)])
++    rows, ar = _ema(1, 2, 3, 4)
++    load(store, lg, tmp_path, rows + (_posts((1, 100), (4, 40), (1, -100), (2, 50), (3, 80)) if between else []), ar)
++    run(store)
++    listed_ = sorted(cents for tk in (a, c) for _r, cents in got(store, tk))
++    assert listed_ == ([10000] if between else [14000, 18000]), (said(store, a), said(store, c))
++    assert summary(store)["trace_copy_n"] == 0, summary(store)
++
++
++def test_two_versions_that_share_a_takeback_count_it_once(world, tmp_path):
++    """G3. Both versions take $100 of claim 1 back; one also pays claim 2 $50, the other claim 3 $80. EMA posted the
++    takeback once, and claim 3. The $50 is listed in full, and its step says which takeback not to post again."""
++    store, lg = world
++    older = remit(store, trace=OLDER, paid_on="2026-03-05", claims=[_cl(1, 100)])
++    v1, v2 = _versions(store, [_cl(1, -100, "22"), _cl(2, 50)], [_cl(1, -100, "22"), _cl(3, 80)])
++    rows, ar = _ema(1, 2, 3)
++    load(store, lg, tmp_path, rows + _posts((1, 100), check=OLDER) + _posts((3, 80), (1, -100)), ar)
++    run(store)
++    assert listed(store, older) == listed(store, v2) == [] and got(store, v1) == [("post_payment", 5000)], (
++        said(store, v1), said(store, v2))
++    d = _drawer(store, listed(store, v1)[0], "2026-05-03")
++    assert ("The 835 also took back $100.00 on 1 claim that the payer's 835 of Mar 21, 2026 (trace ending 0005) took back the "
++            "same. That is one takeback on two remittances") in d["text"], d["text"]
++
++
++def test_the_step_of_a_second_version_says_what_the_other_one_carries(world, tmp_path):
++    """G3's words. Version 2 pays claims 2 ($50) and 4 ($40), as version 1 does, and claim 3 ($80 and $30); EMA posted only
++    the $30. The figures add up to the cent: $200 paid, $30 held, $90 on the other version, $80 to post."""
++    store, lg = world
++    third = {"pcn": F.claim_id(3), "last": F.x12_name(2)[0], "first": F.x12_name(2)[1],
++             "lines": [ln("99213", 150, 80, [("CO", "45", 70)]), ln("11102", 200, 30, [("CO", "45", 170)])]}
++    v1, v2 = _versions(store, [_cl(1, 150), _cl(2, 50), _cl(4, 40)], [_cl(2, 50), _cl(4, 40), third])
++    rows, ar = _ema(1, 2, 3, 4)
++    load(store, lg, tmp_path, rows + [charge(F.link_no(3), cpt="11102", amount=200, patient=2),
++                                      pay(F.link_no(3), SPLIT, 30, cpt="11102", patient=2)], ar)
++    run(store)
++    assert got(store, v1) == [("post_payment", 24000)] and got(store, v2) == [("post_payment", 8000)], (said(store, v1), said(store, v2))
++    assert "Paid $200.00 by" in said(store, v2)[0][0] and "EMA posted $30.00, $80.00 short" in said(store, v2)[0][0], said(store, v2)
++    d = _drawer(store, listed(store, v2)[0], "2026-05-03")
++    assert d["expected"] == 8000 and "it paid $200.00 on Mar 21, 2026" in d["text"], d["text"]
++    assert ("EMA holds $30.00 under it, $170.00 less. Of that, $90.00 is on claims another remittance under this number paid the "
++            "same: $80.00 short.") in d["text"], d["text"]
++    assert ("The 835 also paid $90.00 on 2 claims that the payer's 835 of Mar 20, 2026 (trace ending 0005) paid the same. That is "
++            "one payment on two remittances, so it is not in this item: do not post it twice.") in d["text"], d["text"]
++    assert "together they paid $350.00, and EMA holds $30.00 under the number" in d["text"], d["text"]

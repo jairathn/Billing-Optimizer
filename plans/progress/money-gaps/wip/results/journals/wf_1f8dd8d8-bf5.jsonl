@@ -1,0 +1,2 @@
+{"type":"launched","inputSha256":"aaba0d0a42b066b66d8b690bb4761755cbe8c8ecb17a7403679f60427add8b48"}
+{"type":"started","key":"v2:0871cf6fb400b762ee7ea338943b06fcbc87fc4a45b560c5e70750217f698afa","agentId":"af8cb68b4a638efec","worktree":"wf_1f8dd8d8-bf5-1","spots":["v2:846de79de0ae4bee3db61a30d3274f30ad4904005f996322d0c14cc042fc1d5d","v2:7df905ca37c89cbf2a7ac2ad163bc5f3c01809ee00d34ea6fc620f90d7334aef",".0#1"],"label":"skeptic-audit","phase":"Read"}
